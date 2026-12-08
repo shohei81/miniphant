@@ -6,6 +6,7 @@
     <string name="cancel">Cancel</string>
 
     <string name="sessions">Sessions</string>
+    <string name="bots">Bots</string>
     <string name="machines">Machines</string>
     <string name="inbox">Waiting for you</string>
     <string name="no_sessions">No sessions</string>
@@ -24,14 +25,11 @@
     <string name="machine_connected">Connected</string>
     <string name="machine_offline">herdr is not running on this machine</string>
     <string name="machine_retrying">Reconnecting: %1$s</string>
-    <string name="machine_stopped">This phone is no longer paired: %1$s</string>
+    <string name="machine_rejected">The machine no longer knows this phone. Pair it again.</string>
+    <string name="machine_untrusted">The hub\'s certificate is not the one this phone was paired with. Either the hub\'s identity was reset or something sits between the phone and the machine. Check the machine before pairing again.</string>
+    <string name="read_only">This phone is paired read-only.</string>
 
-    <string name="error_unreachable">Cannot reach the hub: %1$s</string>
-    <string name="error_untrusted">The hub\'s certificate does not match: %1$s</string>
-    <string name="error_rejected">The hub rejected this phone</string>
-    <string name="error_closed">Not connected: %1$s</string>
-    <string name="error_protocol">Unexpected data from the hub: %1$s</string>
-    <string name="error_invalid_link">Not a Miniphant pairing link</string>
+    <string name="pairing_link_invalid">Not a Miniphant pairing link</string>
 
     <string name="session_ended">This session has ended.</string>
     <string name="prompt_hint">Prompt</string>
@@ -57,22 +55,77 @@
     <string name="pair">Pair</string>
 
     <string name="add_machine">Add a machine</string>
-    <string name="machine_actions">Actions for %1$s</string>
+    <string name="actions_for">Actions for %1$s</string>
     <string name="rename">Rename</string>
     <string name="rename_title">Rename machine</string>
     <string name="rename_hint">Only on this phone. Leave empty to use the machine\'s own name.</string>
     <string name="save">Save</string>
     <string name="remove">Remove</string>
     <string name="remove_title">Remove %1$s?</string>
-    <string name="remove_body">This phone forgets the pairing. To end its access on the machine as well, run \"mphantd revoke\" there.</string>
+    <string name="remove_machine_body">This phone forgets the pairing. To end its access on the machine as well, run \"mphantd revoke\" there.</string>
     <string name="notifications_off">Notifications are off, so you will not hear about sessions waiting for you.</string>
     <string name="local_network_off">Access to the local network is off, so machines on your Wi-Fi cannot be reached. Allow \"Nearby devices\" in the app\'s permissions.</string>
     <string name="open_settings">Open settings</string>
+
+    <string name="no_bots">No bots</string>
+    <string name="new_bot">New bot</string>
+    <string name="new_bot_on">New bot on %1$s</string>
+    <string name="bot_running">Running</string>
+    <string name="bot_stopped">Stopped</string>
+    <string name="start">Start</string>
+    <string name="remove_bot_body">Its instructions and its memory are deleted from the machine. A session it is running carries on as an ordinary session.</string>
+    <string name="bot_title">Title</string>
+    <string name="bot_title_hint">What the bot is called, e.g. Mail bot.</string>
+    <string name="bot_name">Name</string>
+    <string name="identifier_hint">Up to 32 lowercase letters, digits and hyphens.</string>
+    <string name="bot_harness">Harness</string>
+    <string name="bot_harness_hint">The agent that runs the bot. Any kind the machine\'s herdr can start.</string>
+    <string name="bot_cwd">Working directory</string>
+    <string name="bot_cwd_hint">Optional. An existing directory on the machine; the bot\'s own when empty.</string>
+    <string name="bot_instructions">Instructions</string>
+    <string name="bot_instructions_hint">The bot\'s role, read at every start.</string>
+    <string name="create">Create</string>
+    <string name="bot_session">Session</string>
+    <string name="bot_routines">Routines</string>
+    <string name="bot_not_running">%1$s is not running</string>
+    <string name="bot_start_body">Starting it opens a workspace on %1$s and launches %2$s there.</string>
+
+    <plurals name="routines">
+        <item quantity="one">%1$d routine</item>
+        <item quantity="other">%1$d routines</item>
+    </plurals>
+    <string name="no_routines">No routines. A routine is work the bot starts by itself, at a time of day or on an interval.</string>
+    <string name="add_routine">Add routine</string>
+    <string name="new_routine_for">New routine for %1$s</string>
+    <string name="routine_until">%1$s · until %2$s</string>
+    <string name="routine_acts">Acts</string>
+    <string name="routine_reports">Reports only</string>
+    <string name="remove_named">Remove %1$s</string>
+    <string name="remove_routine_body">%1$s stops doing this by itself.</string>
+    <string name="routine_what">What to do</string>
+    <string name="routine_what_hint">The instruction the bot gets, in your words.</string>
+    <string name="routine_name">Name</string>
+    <string name="routine_at">At a time</string>
+    <string name="routine_interval">On an interval</string>
+    <string name="routine_every">Every</string>
+    <string name="routine_time">Time</string>
+    <string name="routine_time_hint">By the machine\'s clock.</string>
+    <string name="routine_days_hint">Every day when no day is chosen.</string>
+    <string name="minutes">Minutes</string>
+    <string name="hours">Hours</string>
+    <string name="routine_report">Report only</string>
+    <string name="routine_report_hint">The bot changes nothing and tells you what it found.</string>
+    <string name="routine_last_day">Last day</string>
+    <string name="routine_last_day_hint">The routine ends after it.</string>
+    <string name="routine_no_last_day">None</string>
+    <string name="clear">Clear</string>
 
     <string name="channel_connection">Connection</string>
     <string name="channel_connection_description">Shown while Miniphant stays connected to your machines.</string>
     <string name="channel_waiting">Waiting for you</string>
     <string name="channel_waiting_description">A session needs your answer.</string>
+    <string name="channel_notices">Notices from bots</string>
+    <string name="channel_notices_description">Something a bot wants you to see now.</string>
     <string name="notification_blocked_title">%1$s is waiting for you</string>
     <plurals name="notification_waiting">
         <item quantity="one">%1$d session waiting for you</item>

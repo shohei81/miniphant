@@ -4,13 +4,3 @@ generate_immutable_records = true
 # Without this the bindings call Reference.reachabilityFence, which Android
 # only has from API 28; the app's minSdk is 26.
 java_8_compatible = true
-
-# The Kotlin generator turns every error into a Throwable subclass and emits
-# the variant fields as properties; a field called `message` collides with
-# Throwable.message and the binding does not compile.
-[crates.mphant_ffi.bindings.kotlin.rename]
-"HubError.Unreachable.message" = "reason"
-"HubError.Untrusted.message" = "reason"
-"HubError.Closed.message" = "reason"
-"HubError.Protocol.message" = "reason"
-"HubError.Refused.message" = "reason"

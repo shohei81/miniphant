@@ -3,14 +3,20 @@ package dev.miniphant.app
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import uniffi.mphant_ffi.Bot
 import uniffi.mphant_ffi.Hub
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.HubObserver
 import uniffi.mphant_ffi.Machine
+import uniffi.mphant_ffi.Notice
+import uniffi.mphant_ffi.Routine
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.Status
 import uniffi.mphant_ffi.pairingLinkAddress
@@ -32,10 +38,21 @@ data class MachineState(
      * does not empty the list, and dropped once the pairing stops working.
      */
     val snapshot: Machine?,
+    /** The machine's bots, kept and dropped like [snapshot]. Null until the hub has listed them. */
+    val bots: List<Bot>?,
 ) {
     val name: String get() = localName ?: hubName ?: address
     val sessions: List<Session> get() = snapshot?.sessions.orEmpty()
+
+    /** The hub said this phone may watch and read but not type or manage bots. */
+    val readOnly: Boolean get() = snapshot?.control == false
+
+    /** Prompts, keys and bot management can be sent right now. */
+    val controllable: Boolean get() = status is Status.Connected && snapshot?.control == true
 }
+
+/** Something a bot on [machineId] wants the user to see. */
+class MachineNotice(val machineId: String, val notice: Notice)
 
 /** Keeps one live [Hub] per paired machine and publishes what they report. */
 class HubRepository(
@@ -49,10 +66,15 @@ class HubRepository(
     private val connections = HashMap<String, Connection>()
     private val state = MutableStateFlow(emptyList<MachineState>())
 
+    // The hub sends a notice once, so a few are buffered rather than lost
+    // while the collector is busy with an earlier one.
+    private val incoming = MutableSharedFlow<MachineNotice>(extraBufferCapacity = 16)
+
     /** One thread, so saves reach the disk in the order they were made. */
     private val writer = Dispatchers.IO.limitedParallelism(1)
 
     val machines: StateFlow<List<MachineState>> = state.asStateFlow()
+    val notices: SharedFlow<MachineNotice> = incoming.asSharedFlow()
 
     init {
         synchronized(lock) {
@@ -64,6 +86,7 @@ class HubRepository(
                     hubName = saved.hubName,
                     status = Status.Connecting,
                     snapshot = null,
+                    bots = null,
                 )
                 connect(saved.id, saved.link)
             }
@@ -88,6 +111,7 @@ class HubRepository(
                 hubName = existing?.hubName,
                 status = Status.Connecting,
                 snapshot = null,
+                bots = null,
             )
             connections.remove(machine.id)?.close()
             state.value =
@@ -116,20 +140,55 @@ class HubRepository(
         }
     }
 
+    /**
+     * Retries every failed connection now instead of after its backoff. For
+     * the moments a retry is likely to work: the network came back, or the
+     * user is looking.
+     */
+    fun reconnect() {
+        synchronized(lock) {
+            for (connection in connections.values) connection.hub.reconnect()
+        }
+    }
+
     @Throws(HubException::class)
     suspend fun read(session: SessionKey, lines: UInt): String =
-        hub(session).read(session.sessionId, lines)
+        hub(session.machineId).read(session.sessionId, lines)
 
     @Throws(HubException::class)
     suspend fun prompt(session: SessionKey, text: String) =
-        hub(session).prompt(session.sessionId, text)
+        hub(session.machineId).prompt(session.sessionId, text)
 
     @Throws(HubException::class)
     suspend fun keys(session: SessionKey, keys: List<String>) =
-        hub(session).keys(session.sessionId, keys)
+        hub(session.machineId).keys(session.sessionId, keys)
 
-    private fun hub(session: SessionKey): Hub =
-        synchronized(lock) { connections[session.machineId]?.hub }
+    @Throws(HubException::class)
+    suspend fun createBot(
+        machineId: String,
+        name: String,
+        title: String,
+        harness: String,
+        cwd: String?,
+        instructions: String,
+    ) = hub(machineId).createBot(name, title, harness, cwd, instructions)
+
+    @Throws(HubException::class)
+    suspend fun startBot(machineId: String, bot: String) = hub(machineId).startBot(bot)
+
+    @Throws(HubException::class)
+    suspend fun removeBot(machineId: String, bot: String) = hub(machineId).removeBot(bot)
+
+    @Throws(HubException::class)
+    suspend fun setRoutine(machineId: String, bot: String, routine: Routine) =
+        hub(machineId).setRoutine(bot, routine)
+
+    @Throws(HubException::class)
+    suspend fun removeRoutine(machineId: String, bot: String, routine: String) =
+        hub(machineId).removeRoutine(bot, routine)
+
+    private fun hub(machineId: String): Hub =
+        synchronized(lock) { connections[machineId]?.hub }
             ?: throw HubException.Closed("this machine is no longer paired")
 
     private fun connect(id: String, link: String) {
@@ -164,10 +223,14 @@ class HubRepository(
         override fun statusChanged(status: Status) {
             synchronized(lock) {
                 if (!active) return
+                // The core stops trying in these two states, so what it
+                // last reported will not be refreshed.
+                val over = status is Status.Rejected || status is Status.Untrusted
                 update(id) {
                     it.copy(
                         status = status,
-                        snapshot = it.snapshot.takeUnless { status is Status.Stopped },
+                        snapshot = it.snapshot.takeUnless { over },
+                        bots = it.bots.takeUnless { over },
                     )
                 }
             }
@@ -180,6 +243,16 @@ class HubRepository(
                 update(id) { it.copy(hubName = machine.name, snapshot = machine) }
                 if (renamed) persist()
             }
+        }
+
+        override fun botsChanged(bots: List<Bot>) {
+            synchronized(lock) {
+                if (active) update(id) { it.copy(bots = bots) }
+            }
+        }
+
+        override fun notice(notice: Notice) {
+            incoming.tryEmit(MachineNotice(id, notice))
         }
     }
 }

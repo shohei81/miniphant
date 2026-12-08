@@ -19,8 +19,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedSecureTextField
@@ -41,7 +39,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -95,11 +92,7 @@ fun PairingScreen(
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.pairing_title)) },
-                navigationIcon = {
-                    IconButton(onClick = stepBack) {
-                        Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.back))
-                    }
-                },
+                navigationIcon = { BackButton(stepBack) },
             )
         },
     ) { padding ->
@@ -189,7 +182,7 @@ private fun Enter(onFound: (Candidate) -> Unit, onScan: () -> Unit, modifier: Mo
             modifier = Modifier.fillMaxWidth(),
             label = { Text(stringResource(R.string.pairing_link)) },
             supportingText = if (invalid) {
-                { Text(stringResource(R.string.error_invalid_link)) }
+                { Text(stringResource(R.string.pairing_link_invalid)) }
             } else {
                 null
             },

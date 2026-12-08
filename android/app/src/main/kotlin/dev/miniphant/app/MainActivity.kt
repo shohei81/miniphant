@@ -34,6 +34,8 @@ class MainActivity : ComponentActivity() {
             // A foreground service may only be started while the app is
             // visible, which is also when the first machine gets paired.
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // Someone is looking: do not make them wait out a backoff.
+                app.hubs.reconnect()
                 app.hubs.machines.map { it.isNotEmpty() }.distinctUntilChanged().collect { paired ->
                     if (paired) HubService.start(this@MainActivity)
                 }

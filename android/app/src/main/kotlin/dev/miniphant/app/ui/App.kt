@@ -25,9 +25,15 @@ import dev.miniphant.app.Visible
 import dev.miniphant.app.permissionsToRequestOnPairing
 
 private sealed interface Screen {
-    data object Sessions : Screen
+    data object Home : Screen
 
     data class Session(val key: SessionKey) : Screen
+
+    data class Bot(val machineId: String, val name: String) : Screen
+
+    data class NewBot(val machineId: String) : Screen
+
+    data class NewRoutine(val machineId: String, val bot: String) : Screen
 
     /** [replaces] is the machine being paired again, if any. */
     data class Pairing(val replaces: String?) : Screen
@@ -37,9 +43,12 @@ private sealed interface Screen {
     /** Also the screen's key for saved state. The session id comes last because it is the hub's to choose. */
     fun encode(): String =
         when (this) {
-            Sessions -> "sessions"
+            Home -> "home"
             Machines -> "machines"
             is Pairing -> "pairing|${replaces.orEmpty()}"
+            is NewBot -> "new-bot|$machineId"
+            is Bot -> "bot|$machineId|$name"
+            is NewRoutine -> "new-routine|$machineId|$bot"
             is Session -> "session|${key.machineId}|${key.sessionId}"
         }
 
@@ -47,9 +56,12 @@ private sealed interface Screen {
         fun decode(text: String): Screen {
             val parts = text.split('|', limit = 3)
             return when (parts[0]) {
-                "sessions" -> Sessions
+                "home" -> Home
                 "machines" -> Machines
                 "pairing" -> Pairing(parts[1].ifEmpty { null })
+                "new-bot" -> NewBot(parts[1])
+                "bot" -> Bot(parts[1], parts[2])
+                "new-routine" -> NewRoutine(parts[1], parts[2])
                 else -> Session(SessionKey(parts[1], parts[2]))
             }
         }
@@ -61,7 +73,7 @@ private val backStackSaver = listSaver<SnapshotStateList<Screen>, String>(
     restore = { saved -> saved.map(Screen::decode).toMutableStateList() },
 )
 
-/** The whole UI: a back stack of screens over the session list. */
+/** The whole UI: a back stack of screens over the two home tabs. */
 @Composable
 fun App(
     hubs: HubRepository,
@@ -69,7 +81,8 @@ fun App(
     requested: SessionKey?,
     onRequestShown: () -> Unit,
 ) {
-    val backStack = rememberSaveable(saver = backStackSaver) { mutableStateListOf(Screen.Sessions) }
+    val backStack = rememberSaveable(saver = backStackSaver) { mutableStateListOf(Screen.Home) }
+    var tab by rememberSaveable { mutableStateOf(HomeTab.Sessions) }
     val savedStates = rememberSaveableStateHolder()
     val machines by hubs.machines.collectAsStateWithLifecycle()
     val screen = backStack.last()
@@ -87,10 +100,10 @@ fun App(
         }
     }
 
-    LifecycleResumeEffect(screen) {
+    LifecycleResumeEffect(screen, tab) {
         notifier.setVisible(
             when (screen) {
-                Screen.Sessions -> Visible.Inbox
+                Screen.Home -> Visible.Inbox.takeIf { tab == HomeTab.Sessions }
                 is Screen.Session -> Visible.Detail(screen.key)
                 else -> null
             },
@@ -110,9 +123,14 @@ fun App(
 
     savedStates.SaveableStateProvider(screen.encode()) {
         when (screen) {
-            Screen.Sessions -> SessionsScreen(
+            Screen.Home -> HomeScreen(
+                hubs = hubs,
                 machines = machines,
-                onOpen = { backStack += Screen.Session(it) },
+                tab = tab,
+                onTab = { tab = it },
+                onOpenSession = { backStack += Screen.Session(it) },
+                onOpenBot = { machineId, bot -> backStack += Screen.Bot(machineId, bot) },
+                onNewBot = { backStack += Screen.NewBot(it) },
                 onPair = { replaces -> backStack += Screen.Pairing(replaces) },
                 onMachines = { backStack += Screen.Machines },
             )
@@ -121,6 +139,29 @@ fun App(
                 hubs = hubs,
                 machine = machines.find { it.id == screen.key.machineId },
                 key = screen.key,
+                onBack = ::back,
+            )
+
+            is Screen.Bot -> BotScreen(
+                hubs = hubs,
+                machine = machines.find { it.id == screen.machineId },
+                name = screen.name,
+                onAddRoutine = { backStack += Screen.NewRoutine(screen.machineId, screen.name) },
+                onBack = ::back,
+            )
+
+            is Screen.NewBot -> NewBotScreen(
+                hubs = hubs,
+                machine = machines.find { it.id == screen.machineId },
+                onDone = ::back,
+                onBack = ::back,
+            )
+
+            is Screen.NewRoutine -> NewRoutineScreen(
+                hubs = hubs,
+                machine = machines.find { it.id == screen.machineId },
+                bot = screen.bot,
+                onDone = ::back,
                 onBack = ::back,
             )
 

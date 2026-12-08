@@ -4,9 +4,12 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import java.util.concurrent.atomic.AtomicInteger
+import uniffi.mphant_ffi.Notice
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.Status
 
@@ -18,11 +21,19 @@ sealed interface Visible {
     data class Detail(val session: SessionKey) : Visible
 }
 
-/** Posts the app's notifications: one per session that starts waiting for the user. */
+/**
+ * Posts the app's notifications: one per session that starts waiting for the
+ * user, and one per notice a bot sends.
+ */
 class Notifier(private val context: Context) {
     private val manager = NotificationManagerCompat.from(context)
     private var blocked = emptySet<SessionKey>()
     private var visible: Visible? = null
+
+    // Notices do not replace each other, so each gets an id of its own;
+    // starting from the clock keeps a restarted process from reusing the
+    // ids of notices still on screen.
+    private val noticeIds = AtomicInteger(SystemClock.elapsedRealtime().toInt())
 
     init {
         manager.createNotificationChannel(
@@ -36,6 +47,12 @@ class Notifier(private val context: Context) {
             NotificationChannelCompat.Builder(CHANNEL_WAITING, NotificationManagerCompat.IMPORTANCE_HIGH)
                 .setName(context.getString(R.string.channel_waiting))
                 .setDescription(context.getString(R.string.channel_waiting_description))
+                .build(),
+        )
+        manager.createNotificationChannel(
+            NotificationChannelCompat.Builder(CHANNEL_NOTICES, NotificationManagerCompat.IMPORTANCE_HIGH)
+                .setName(context.getString(R.string.channel_notices))
+                .setDescription(context.getString(R.string.channel_notices_description))
                 .build(),
         )
     }
@@ -63,6 +80,34 @@ class Notifier(private val context: Context) {
     fun setVisible(visible: Visible?) {
         this.visible = visible
         if (visible is Visible.Detail) manager.cancel(visible.session.tag, WAITING_ID)
+    }
+
+    /**
+     * Shows what a bot on [machine] wants the user to see. Tapping it opens
+     * the bot's session, if it has one.
+     */
+    fun notice(machine: MachineState?, notice: Notice) {
+        if (!manager.areNotificationsEnabled()) return
+        val bot = machine?.bots?.find { it.name == notice.bot }
+        val session = bot?.session
+        val intent =
+            if (session != null) {
+                MainActivity.sessionIntent(context, SessionKey(machine.id, session))
+            } else {
+                Intent(context, MainActivity::class.java)
+            }
+        val id = noticeIds.incrementAndGet()
+        val notification = NotificationCompat.Builder(context, CHANNEL_NOTICES)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(notice.title)
+            .setContentText(notice.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(notice.body))
+            .setSubText(bot?.title ?: notice.bot)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setContentIntent(open(intent, requestCode = id))
+            .setAutoCancel(true)
+            .build()
+        manager.notify(NOTICE_TAG, id, notification)
     }
 
     /** The ongoing notification of [HubService]. */
@@ -101,7 +146,9 @@ class Notifier(private val context: Context) {
         if (!manager.areNotificationsEnabled()) return
         val notification = NotificationCompat.Builder(context, CHANNEL_WAITING)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(context.getString(R.string.notification_blocked_title, session.agent))
+            .setContentTitle(
+                context.getString(R.string.notification_blocked_title, machine.owner(session)?.title ?: session.agent),
+            )
             .setContentText(listOfNotNull(session.title, session.workspace, machine.name).joinToString(" · "))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentIntent(open(MainActivity.sessionIntent(context, key), requestCode = key.hashCode()))
@@ -123,6 +170,8 @@ class Notifier(private val context: Context) {
     private companion object {
         const val CHANNEL_CONNECTION = "connection"
         const val CHANNEL_WAITING = "waiting"
+        const val CHANNEL_NOTICES = "notices"
         const val WAITING_ID = 1
+        const val NOTICE_TAG = "notice"
     }
 }

@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- To hear that the network is back and reconnect at once. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- From Android 17 on, reaching a hub on the same Wi-Fi or Ethernet
          network needs the user's consent; connections through a VPN such as
          Tailscale do not. -->

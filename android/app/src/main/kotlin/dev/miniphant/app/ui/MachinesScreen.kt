@@ -62,11 +62,7 @@ fun MachinesScreen(
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.machines)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.back))
-                    }
-                },
+                navigationIcon = { BackButton(onBack) },
                 actions = {
                     IconButton(onClick = { onPair(null) }) {
                         Icon(painterResource(R.drawable.ic_add), stringResource(R.string.add_machine))
@@ -109,23 +105,15 @@ fun MachinesScreen(
         )
     }
     machines.find { it.id == removing }?.let { machine ->
-        AlertDialog(
-            onDismissRequest = { removing = null },
-            title = { Text(stringResource(R.string.remove_title, machine.name)) },
-            text = { Text(stringResource(R.string.remove_body)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onRemove(machine.id)
-                        removing = null
-                    },
-                ) {
-                    Text(stringResource(R.string.remove))
-                }
+        ConfirmDialog(
+            title = stringResource(R.string.remove_title, machine.name),
+            text = stringResource(R.string.remove_machine_body),
+            confirm = stringResource(R.string.remove),
+            onConfirm = {
+                onRemove(machine.id)
+                removing = null
             },
-            dismissButton = {
-                TextButton(onClick = { removing = null }) { Text(stringResource(R.string.cancel)) }
-            },
+            onDismiss = { removing = null },
         )
     }
 }
@@ -205,7 +193,7 @@ private fun MachineRow(
                 IconButton(onClick = { menuOpen = true }) {
                     Icon(
                         painterResource(R.drawable.ic_more_vert),
-                        stringResource(R.string.machine_actions, machine.name),
+                        stringResource(R.string.actions_for, machine.name),
                     )
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {

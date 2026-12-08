@@ -93,9 +93,9 @@ private class QrDecoder {
         val source = PlanarYUVLuminanceSource(
             luminance, plane.rowStride, image.height, 0, 0, image.width, image.height, false,
         )
-        // `mphantd pair` draws the code with block characters in the
-        // terminal's text color, which on a dark terminal comes out
-        // light-on-dark: the inverse of what the reader looks for.
+        // The hub prints its code black on white, but it is made of text: a
+        // terminal that ignores the colors, or a copy pasted into a dark
+        // one, shows it light-on-dark, which the reader does not look for.
         return read(source) ?: read(source.invert())
     }
 

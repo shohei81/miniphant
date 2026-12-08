@@ -21,7 +21,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -30,7 +29,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,11 +50,10 @@ import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
 import dev.miniphant.app.SessionKey
-import dev.miniphant.app.describe
 import dev.miniphant.app.describeStatus
 import dev.miniphant.app.kind
+import dev.miniphant.app.owner
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.Status
@@ -83,7 +80,7 @@ private val quickKeys = listOf(
     QuickKey("n", "n"),
 )
 
-/** One session: its terminal, a prompt field, and the keys that answer an agent's questions. */
+/** One session on a screen of its own. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SessionScreen(
@@ -97,54 +94,13 @@ fun SessionScreen(
         LaunchedEffect(Unit) { onBack() }
         return
     }
-    val resources = LocalResources.current
     val current = machine.sessions.find { it.id == key.sessionId }
     // Keeps the title in place after the session ends.
     val lastSeen = remember { Ref<Session>() }
     if (current != null) lastSeen.value = current
     val known = lastSeen.value
-
-    var screen by remember { mutableStateOf("") }
-    var readError by remember { mutableStateOf<String?>(null) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(key, current != null) {
-        if (current == null) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                try {
-                    screen = hubs.read(key, SCREEN_LINES).trimEnd()
-                    readError = null
-                } catch (e: HubException) {
-                    readError = e.describe(resources)
-                }
-                delay(REFRESH_MILLIS)
-            }
-        }
-    }
-
-    val connected = machine.status is Status.Connected
-    val notice = when {
-        !connected -> machine.describeStatus(resources)
-        current == null && machine.snapshot != null -> stringResource(R.string.session_ended)
-        else -> readError
-    }
-    val usable = connected && current != null
-
-    val scope = rememberCoroutineScope()
-    val snackbars = remember { SnackbarHostState() }
-    var prompt by rememberSaveable { mutableStateOf("") }
-
-    /** Runs a command and shows why it failed, if it did: the hub refuses with a reason worth reading. */
-    fun send(command: suspend () -> Unit) {
-        scope.launch {
-            try {
-                command()
-            } catch (e: HubException) {
-                snackbars.currentSnackbarData?.dismiss()
-                snackbars.showSnackbar(e.describe(resources))
-            }
-        }
-    }
+    val bot = known?.let(machine::owner)
+    val commands = rememberCommands()
 
     Scaffold(
         // On the scaffold rather than its content, so that the snackbar
@@ -159,11 +115,16 @@ fun SessionScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             known?.let { StatusDot(it.kind) }
-                            Text(known?.agent ?: machine.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                bot?.title ?: known?.agent ?: machine.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         Text(
                             listOfNotNull(
                                 known?.let { stringResource(it.kind.label) },
+                                known?.agent.takeIf { bot != null },
                                 known?.title,
                                 known?.workspace,
                                 machine.name.takeIf { known != null },
@@ -175,67 +136,109 @@ fun SessionScreen(
                         )
                     }
                 },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.back))
-                    }
-                },
+                navigationIcon = { BackButton(onBack) },
             )
         },
-        snackbarHost = { SnackbarHost(snackbars) },
+        snackbarHost = { SnackbarHost(commands.refusals) },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            Terminal(screen, Modifier.weight(1f))
-            if (notice != null) {
-                Text(
-                    notice,
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+        SessionPane(hubs, machine, key, commands, Modifier.fillMaxSize().padding(padding))
+    }
+}
+
+/**
+ * A session's terminal, kept current while it is on screen, with a prompt
+ * field and the keys that answer an agent's questions.
+ */
+@Composable
+fun SessionPane(
+    hubs: HubRepository,
+    machine: MachineState,
+    key: SessionKey,
+    commands: Commands,
+    modifier: Modifier = Modifier,
+) {
+    val resources = LocalResources.current
+    val live = machine.sessions.any { it.id == key.sessionId }
+
+    var screen by remember(key) { mutableStateOf("") }
+    var readError by remember(key) { mutableStateOf<String?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(key, live) {
+        if (!live) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                try {
+                    screen = hubs.read(key, SCREEN_LINES).trimEnd()
+                    readError = null
+                } catch (e: HubException) {
+                    readError = e.message
+                }
+                delay(REFRESH_MILLIS)
+            }
+        }
+    }
+
+    val trouble = when {
+        machine.status !is Status.Connected -> machine.describeStatus(resources)
+        !live && machine.snapshot != null -> stringResource(R.string.session_ended)
+        else -> readError
+    }
+    val usable = live && machine.controllable
+    var prompt by rememberSaveable(key) { mutableStateOf("") }
+
+    Column(modifier) {
+        Terminal(screen, Modifier.weight(1f))
+        if (trouble != null) {
+            Text(
+                trouble,
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        } else if (machine.readOnly) {
+            ReadOnlyLine()
+        }
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (quick in quickKeys) {
+                val spoken = quick.spoken?.let { stringResource(it) }
+                AssistChip(
+                    onClick = { commands.send { hubs.keys(key, listOf(quick.key)) } },
+                    label = {
+                        Text(
+                            quick.cap,
+                            if (spoken != null) Modifier.semantics { contentDescription = spoken } else Modifier,
+                        )
+                    },
+                    enabled = usable,
                 )
             }
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (quick in quickKeys) {
-                    val spoken = quick.spoken?.let { stringResource(it) }
-                    AssistChip(
-                        onClick = { send { hubs.keys(key, listOf(quick.key)) } },
-                        label = {
-                            Text(
-                                quick.cap,
-                                if (spoken != null) Modifier.semantics { contentDescription = spoken } else Modifier,
-                            )
-                        },
-                        enabled = usable,
-                    )
-                }
-            }
-            OutlinedTextField(
-                value = prompt,
-                onValueChange = { prompt = it },
-                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                enabled = usable,
-                placeholder = { Text(stringResource(R.string.prompt_hint)) },
-                trailingIcon = {
-                    IconButton(
-                        onClick = {
-                            val text = prompt
-                            send {
-                                hubs.prompt(key, text)
-                                // Only a delivered prompt leaves the field; a refused one stays to be sent again.
-                                if (prompt == text) prompt = ""
-                            }
-                        },
-                        enabled = usable && prompt.isNotBlank(),
-                    ) {
-                        Icon(painterResource(R.drawable.ic_send), stringResource(R.string.send))
-                    }
-                },
-                maxLines = 4,
-            )
         }
+        OutlinedTextField(
+            value = prompt,
+            onValueChange = { prompt = it },
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+            enabled = usable,
+            placeholder = { Text(stringResource(R.string.prompt_hint)) },
+            trailingIcon = {
+                IconButton(
+                    onClick = {
+                        val text = prompt
+                        commands.send {
+                            hubs.prompt(key, text)
+                            // Only a delivered prompt leaves the field; a refused one stays to be sent again.
+                            if (prompt == text) prompt = ""
+                        }
+                    },
+                    enabled = usable && prompt.isNotBlank(),
+                ) {
+                    Icon(painterResource(R.drawable.ic_send), stringResource(R.string.send))
+                }
+            },
+            maxLines = 4,
+        )
     }
 }
 
