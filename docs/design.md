@@ -27,7 +27,7 @@ Grok Bot.
 | Android client | Kotlin, Jetpack Compose. Chat view instead of a terminal. Keeps its own connection to the hub for notifications. |
 | CLI | `mphant`. |
 | License | Apache-2.0. |
-| Voice | A call is the bot's chat, spoken: speech to text, the bot's engine, text to speech. Each direction is done by the device's own system voice, or by any provider with OpenAI's audio API that the hub is given; the hub makes those calls so keys stay in its vault. Every engine can be called, and a call leaves the same transcript as typing. |
+| Voice | A call connects the device's microphone and speaker to a speech-to-speech model, through the hub: device ⇄ hub over the existing TLS connection as raw audio, hub ⇄ provider over the provider's realtime WebSocket. The key stays in the hub's vault. For the length of the call that model is the bot: same instructions and memory, same tools and approval rules, plus a tool that hands work to the bot's engine and returns its answer. Transcripts of both sides go into the bot's chat, and the engine is told what was said before its next turn. The provider is pluggable: anything that speaks the Realtime protocol. |
 
 ## Model
 
@@ -171,8 +171,10 @@ on Android. A bot's main pane is the same chat everywhere.
 
 ## Open
 
-- Speech-to-speech models (OpenAI Realtime, Gemini Live). They answer by
-  themselves, so they would replace a bot's engine rather than sit beside it.
+- Providers whose voice API is not the Realtime protocol (Gemini Live,
+  OpenAI's newer Live API). Each needs its own dialect in the hub.
+- Sending call audio compressed. It travels as raw PCM, about 48 kB/s each
+  way, which is fine on Wi-Fi and a tailnet and heavy on a weak mobile link.
 - Wake word on Android.
 - Bot-to-bot messaging and group conversations.
 - Giving a harness the apps as native tools (ACP lets a client hand MCP

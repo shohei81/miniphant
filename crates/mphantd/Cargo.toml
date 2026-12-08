@@ -11,7 +11,7 @@ serde.workspace = true
 serde_json.workspace = true
 mphant-protocol = { path = "../mphant-protocol" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "process", "io-std"] }
-tokio-tungstenite = "0.30.0"
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3.34"
 sha2 = "0.11.3"
 getrandom = "0.4.4"
@@ -22,12 +22,15 @@ qrcode = { version = "0.15.0", default-features = false }
 toml = "1.2.3"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
 rpassword = "7.5.5"
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "http2", "multipart"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "http2"] }
 libc = "0.2.191"
 base64 = "0.23.1"
 
 [dev-dependencies]
+base64 = "0.23.1"
+futures-util = "0.3.34"
 mphant-client = { path = "../mphant-client" }
+tokio-tungstenite = "0.30.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7.0"

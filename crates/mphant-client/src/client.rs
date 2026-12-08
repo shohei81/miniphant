@@ -10,7 +10,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
-use crate::{Connection, Error, Result};
+use crate::{Connection, Error, Received, Result};
 
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const SLOWEST_RETRY: Duration = Duration::from_secs(30);
@@ -62,12 +62,23 @@ pub trait Observer: Send + Sync + 'static {
     fn chat_answered(&self, bot: String, seq: u64);
     /// The bot's conversation was started over.
     fn chat_cleared(&self, bot: String);
+    /// What the bot says on the voice call, to be played in order: raw
+    /// audio at the call's sample rate, mono, 16-bit little-endian.
+    fn call_audio(&self, audio: Vec<u8>);
+    /// The user spoke over the bot: drop the audio not played yet.
+    fn call_interrupted(&self);
+    /// The voice call is over, for `reason` unless the client ended it.
+    fn call_ended(&self, reason: Option<String>);
 }
 
 type Reply = oneshot::Sender<Result<ServerMessage>>;
 
+/// Pieces of microphone audio that may wait for the connection.
+const AUDIO_BACKLOG: usize = 64;
+
 pub struct Client {
     commands: mpsc::Sender<(Command, Reply)>,
+    audio: mpsc::Sender<Vec<u8>>,
     retry_now: Arc<Notify>,
     task: JoinHandle<()>,
 }
@@ -77,10 +88,12 @@ impl Client {
     /// runtime. Dropping the client closes the connection.
     pub fn start(addr: String, code: PairingCode, observer: Arc<dyn Observer>) -> Self {
         let (commands, queue) = mpsc::channel(16);
+        let (audio, heard) = mpsc::channel(AUDIO_BACKLOG);
         let retry_now = Arc::new(Notify::new());
-        let task = tokio::spawn(run(addr, code, observer, queue, retry_now.clone()));
+        let task = tokio::spawn(run(addr, code, observer, queue, heard, retry_now.clone()));
         Self {
             commands,
+            audio,
             retry_now,
             task,
         }
@@ -106,6 +119,15 @@ impl Client {
     }
 }
 
+impl Client {
+    /// Hands over what the microphone hears during a voice call. Never
+    /// waits: audio the connection cannot take in time is dropped, which
+    /// is better for a call than hearing it late.
+    pub fn send_audio(&self, audio: Vec<u8>) {
+        let _ = self.audio.try_send(audio);
+    }
+}
+
 impl Drop for Client {
     fn drop(&mut self) {
         self.task.abort();
@@ -121,6 +143,7 @@ async fn run(
     code: PairingCode,
     observer: Arc<dyn Observer>,
     mut queue: mpsc::Receiver<(Command, Reply)>,
+    mut heard: mpsc::Receiver<Vec<u8>>,
     retry_now: Arc<Notify>,
 ) {
     let mut retry = FIRST_RETRY;
@@ -130,7 +153,9 @@ async fn run(
             Ok(mut hub) => {
                 observer.status_changed(Status::Connected);
                 retry = FIRST_RETRY;
-                pump(&mut hub, &*observer, &mut queue).await
+                // Nothing recorded before this connection belongs on it.
+                while heard.try_recv().is_ok() {}
+                pump(&mut hub, &*observer, &mut queue, &mut heard).await
             }
             Err(e) => e,
         };
@@ -165,13 +190,30 @@ async fn pump(
     hub: &mut Connection,
     observer: &dyn Observer,
     queue: &mut mpsc::Receiver<(Command, Reply)>,
+    heard: &mut mpsc::Receiver<Vec<u8>>,
 ) -> Error {
     let mut waiting: HashMap<u64, Reply> = HashMap::new();
-    loop {
+    // The request that asked for a call, and whether the call is on.
+    let mut calling: Option<u64> = None;
+    let mut in_call = false;
+    let error = loop {
         tokio::select! {
-            message = hub.recv() => match message {
-                Err(e) => return e,
-                Ok(ServerMessage::Sessions { machine, online, sessions }) => {
+            received = hub.receive() => match received.map(|r| match r {
+                Received::Audio(audio) => {
+                    observer.call_audio(audio);
+                    None
+                }
+                Received::Message(message) => Some(message),
+            }) {
+                Err(e) => break e,
+                Ok(None) => {}
+                Ok(Some(ServerMessage::CallInterrupted)) => observer.call_interrupted(),
+                Ok(Some(ServerMessage::CallEnded { reason })) => {
+                    in_call = false;
+                    observer.call_ended(reason);
+                }
+                Ok(Some(message)) => match message {
+                ServerMessage::Sessions { machine, online, sessions } => {
                     observer.machine_changed(Machine {
                         name: machine,
                         online,
@@ -180,34 +222,56 @@ async fn pump(
                         sessions,
                     });
                 }
-                Ok(ServerMessage::Bots { bots }) => observer.bots_changed(bots),
-                Ok(ServerMessage::Approvals { approvals }) => {
-                    observer.approvals_changed(approvals);
-                }
-                Ok(ServerMessage::Notice { bot, title, body }) => {
+                ServerMessage::Bots { bots } => observer.bots_changed(bots),
+                ServerMessage::Approvals { approvals } => observer.approvals_changed(approvals),
+                ServerMessage::Notice { bot, title, body } => {
                     observer.notice(Notice { bot, title, body });
                 }
-                Ok(ServerMessage::Chat { bot, message }) => observer.chat_message(bot, message),
-                Ok(ServerMessage::Answered { bot, seq }) => observer.chat_answered(bot, seq),
-                Ok(ServerMessage::Cleared { bot }) => observer.chat_cleared(bot),
-                Ok(reply) => {
-                    if let Some(caller) = reply.reply_id().and_then(|id| waiting.remove(&id)) {
+                ServerMessage::Chat { bot, message } => observer.chat_message(bot, message),
+                ServerMessage::Answered { bot, seq } => observer.chat_answered(bot, seq),
+                ServerMessage::Cleared { bot } => observer.chat_cleared(bot),
+                reply => {
+                    let id = reply.reply_id();
+                    if id.is_some() && id == calling.take_if(|asked| Some(*asked) == id) {
+                        in_call = matches!(reply, ServerMessage::Done { .. });
+                    }
+                    if let Some(caller) = id.and_then(|id| waiting.remove(&id)) {
                         let _ = caller.send(Ok(reply));
                     }
                 }
-            },
-            queued = queue.recv() => match queued {
-                None => return Error::Closed("client stopped".into()),
-                Some((command, reply)) => match hub.send(command).await {
-                    Ok(id) => {
-                        waiting.insert(id, reply);
-                    }
-                    Err(e) => {
-                        refuse(reply);
-                        return e;
-                    }
                 },
             },
+            queued = queue.recv() => match queued {
+                None => break Error::Closed("client stopped".into()),
+                Some((command, reply)) => {
+                    let starts = matches!(command, Command::StartCall { .. });
+                    if matches!(command, Command::EndCall) {
+                        in_call = false;
+                    }
+                    match hub.send(command).await {
+                        Ok(id) => {
+                            if starts {
+                                calling = Some(id);
+                            }
+                            waiting.insert(id, reply);
+                        }
+                        Err(e) => {
+                            refuse(reply);
+                            break e;
+                        }
+                    }
+                }
+            },
+            Some(audio) = heard.recv() => {
+                if let Err(e) = hub.send_audio(audio).await {
+                    break e;
+                }
+            }
         }
+    };
+    // A call does not outlive its connection; say so rather than go silent.
+    if in_call {
+        observer.call_ended(Some("the connection to the machine was lost".into()));
     }
+    error
 }

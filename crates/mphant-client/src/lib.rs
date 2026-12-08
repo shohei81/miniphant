@@ -128,6 +128,13 @@ impl ServerCertVerifier for Pinned {
 
 type Socket = WebSocketStream<TlsStream<TcpStream>>;
 
+/// What the hub sent.
+pub enum Received {
+    Message(ServerMessage),
+    /// What the bot says on a voice call, as raw audio.
+    Audio(Vec<u8>),
+}
+
 pub struct Connection {
     sink: SplitSink<Socket, Message>,
     source: SplitStream<Socket>,
@@ -215,8 +222,9 @@ impl Connection {
         &self.herdr_socket
     }
 
-    /// The next message from the hub. The first one is always the session list.
-    pub async fn recv(&mut self) -> Result<ServerMessage> {
+    /// The next thing from the hub: a message, or what the bot says on a
+    /// voice call.
+    pub async fn receive(&mut self) -> Result<Received> {
         loop {
             match self.source.next().await {
                 None => return Err(Error::Closed("connection lost".into())),
@@ -226,11 +234,33 @@ impl Connection {
                     return Err(Error::Closed(reason));
                 }
                 Some(Ok(Message::Text(text))) => {
-                    return serde_json::from_str(&text).map_err(|e| Error::Protocol(e.to_string()));
+                    return serde_json::from_str(&text)
+                        .map(Received::Message)
+                        .map_err(|e| Error::Protocol(e.to_string()));
                 }
+                Some(Ok(Message::Binary(audio))) => return Ok(Received::Audio(audio.into())),
                 Some(Ok(_)) => {}
             }
         }
+    }
+
+    /// The next message from the hub, skipping call audio. The first one is
+    /// always the session list.
+    pub async fn recv(&mut self) -> Result<ServerMessage> {
+        loop {
+            if let Received::Message(message) = self.receive().await? {
+                return Ok(message);
+            }
+        }
+    }
+
+    /// Sends what the microphone hears during a voice call: raw audio at
+    /// [`mphant_protocol::CALL_SAMPLE_RATE`], mono, 16-bit little-endian.
+    pub async fn send_audio(&mut self, audio: Vec<u8>) -> Result<()> {
+        self.sink
+            .send(Message::binary(audio))
+            .await
+            .map_err(|e| Error::Closed(e.to_string()))
     }
 
     /// Sends a command and returns the id its reply will carry.

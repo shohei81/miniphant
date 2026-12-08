@@ -5,12 +5,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
-use mphant_client::Connection;
+use mphant_client::{Connection, Received};
 use mphant_protocol::{
-    Bot, ChatMessage, Command, EngineKind, Listener, PairingLink, Role, Routine, ServerMessage,
-    Session, Speaker, VoiceSettings,
+    Bot, CALL_SAMPLE_RATE, ChatMessage, Command, EngineKind, PairingLink, Role, Routine,
+    ServerMessage, Session, VoiceSettings,
 };
 
 const USAGE: &str = "usage: mphant <command>
@@ -21,11 +19,9 @@ const USAGE: &str = "usage: mphant <command>
   prompt <session> <text>    send a prompt
   keys <session> <key>...    press keys, e.g. `enter`, `esc`, `1`
   engines                    list the engines a bot can have
-  voice                      show which models voice calls use
-  voice listen <provider> <model> [language] | voice listen device
-  voice speak <provider> <model> <voice>     | voice speak device
-  voice transcribe <file>    turn a recording into text with the hub's listener
-  voice say <file> <text>    write the hub's speech for the text to a file
+  voice                      show which speech-to-speech model calls use
+  voice <provider> <model> <voice> | voice off
+  call <bot>                 a voice call: raw 24 kHz mono 16-bit audio on stdin and stdout
   bots                       list bots
   bot new <name> <engine> [--model M] [--title T] [--cwd DIR] [--instructions FILE]
                              <engine> is a harness (opencode, codex, claude, gemini,
@@ -263,85 +259,97 @@ fn show(message: &ChatMessage, with_user: bool) {
     }
 }
 
-async fn voice_settings(hub: &mut Connection) -> Result<VoiceSettings> {
-    match hub.call(Command::Voice).await? {
-        ServerMessage::Voice { voice, .. } => Ok(voice),
-        ServerMessage::Failed { message, .. } => bail!(message),
-        _ => bail!("the hub did not answer"),
-    }
-}
-
 async fn voice(args: &[&str]) -> Result<()> {
     let mut hub = connect().await?;
-    match *args {
+    let voice = match *args {
         [] => {
-            let voice = voice_settings(&mut hub).await?;
-            match voice.listen {
-                Some(l) => println!(
-                    "listen\t{}\t{}\t{}",
-                    l.engine,
-                    l.model,
-                    l.language.as_deref().unwrap_or("any language")
-                ),
-                None => println!("listen\tdevice"),
-            }
-            match voice.speak {
-                Some(s) => println!("speak\t{}\t{}\t{}", s.engine, s.model, s.voice),
-                None => println!("speak\tdevice"),
-            }
-        }
-        ["listen", ref how @ ..] => {
-            let mut voice = voice_settings(&mut hub).await?;
-            voice.listen = match *how {
-                ["device"] => None,
-                [engine, model] | [engine, model, _] => Some(Listener {
-                    engine: engine.to_owned(),
-                    model: model.to_owned(),
-                    language: how.get(2).map(|l| (*l).to_owned()),
-                }),
-                _ => bail!("give `device`, or a provider, a model and optionally a language"),
-            };
-            call(&mut hub, Command::SetVoice { voice }).await?;
-        }
-        ["speak", ref how @ ..] => {
-            let mut voice = voice_settings(&mut hub).await?;
-            voice.speak = match *how {
-                ["device"] => None,
-                [engine, model, name] => Some(Speaker {
-                    engine: engine.to_owned(),
-                    model: model.to_owned(),
-                    voice: name.to_owned(),
-                }),
-                _ => bail!("give `device`, or a provider, a model and a voice"),
-            };
-            call(&mut hub, Command::SetVoice { voice }).await?;
-        }
-        ["transcribe", file] => {
-            let format = file.rsplit_once('.').map_or("", |(_, extension)| extension);
-            let audio = fs::read(file).with_context(|| format!("cannot read {file}"))?;
-            let heard = Command::Transcribe {
-                audio: BASE64.encode(audio),
-                format: format.to_owned(),
-            };
-            if let Some(text) = call(&mut hub, heard).await? {
-                println!("{text}");
-            }
-        }
-        ["say", file, ref words @ ..] if !words.is_empty() => {
-            let text = words.join(" ");
-            match hub.call(Command::Speak { text }).await? {
-                ServerMessage::Audio { audio, format, .. } => {
-                    fs::write(file, BASE64.decode(audio).context("unreadable audio")?)
-                        .with_context(|| format!("cannot write {file}"))?;
-                    eprintln!("wrote {file} ({format})");
+            match hub.call(Command::Voice).await? {
+                ServerMessage::Voice { voice: Some(v), .. } => {
+                    println!("{}\t{}\t{}", v.engine, v.model, v.voice);
+                }
+                ServerMessage::Voice { voice: None, .. } => {
+                    println!("No voice model is chosen; calls cannot be placed.");
                 }
                 ServerMessage::Failed { message, .. } => bail!(message),
-                _ => bail!("the hub sent no audio"),
+                _ => {}
+            }
+            return Ok(());
+        }
+        ["off"] => None,
+        [engine, model, name] => Some(VoiceSettings {
+            engine: engine.to_owned(),
+            model: model.to_owned(),
+            voice: name.to_owned(),
+        }),
+        _ => bail!("give a provider, a model and a voice, or `off`"),
+    };
+    call(&mut hub, Command::SetVoice { voice }).await?;
+    Ok(())
+}
+
+/// A voice call over the standard streams: raw audio in from standard
+/// input, the bot's voice out to standard output, both at the call's sample
+/// rate, mono, 16-bit little-endian. Ends when the input does and the bot
+/// has been quiet for a moment, or when the hub ends the call.
+async fn voice_call(bot: &str) -> Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// 50 ms of audio.
+    const PIECE: usize = (CALL_SAMPLE_RATE as usize / 20) * 2;
+    /// How long after the last input the call stays up for an answer.
+    const LINGER: std::time::Duration = std::time::Duration::from_secs(8);
+
+    let mut hub = connect().await?;
+    call(&mut hub, Command::StartCall { bot: bot.to_owned() }).await?;
+    let (mut input, mut output) = (tokio::io::stdin(), tokio::io::stdout());
+    let mut piece = vec![0; PIECE];
+    let mut pace = tokio::time::interval(std::time::Duration::from_millis(50));
+    let mut open = true;
+    let hang_up = tokio::time::sleep(std::time::Duration::MAX);
+    tokio::pin!(hang_up);
+    loop {
+        tokio::select! {
+            // Read at the speed of speech, so a file plays like a voice.
+            _ = pace.tick(), if open => match input.read(&mut piece).await? {
+                0 => {
+                    open = false;
+                    hang_up.as_mut().reset(tokio::time::Instant::now() + LINGER);
+                }
+                read => hub.send_audio(piece[..read - read % 2].to_vec()).await?,
+            },
+            received = hub.receive() => match received? {
+                Received::Audio(said) => {
+                    output.write_all(&said).await?;
+                    output.flush().await?;
+                    if !open {
+                        hang_up.as_mut().reset(tokio::time::Instant::now() + LINGER);
+                    }
+                }
+                Received::Message(ServerMessage::CallInterrupted) => eprintln!("(interrupted)"),
+                Received::Message(ServerMessage::CallEnded { reason }) => {
+                    if let Some(reason) = reason {
+                        bail!("the call ended: {reason}");
+                    }
+                    return Ok(());
+                }
+                Received::Message(ServerMessage::Chat { bot: from, message }) if from == bot && message.done => {
+                    // The words go to the terminal, beside the audio.
+                    let who = match message.role {
+                        Role::User => "you",
+                        Role::Bot => "bot",
+                        Role::Action => "  ·",
+                        _ => "  !",
+                    };
+                    eprintln!("{who}: {}", message.text.trim_end());
+                }
+                Received::Message(_) => {}
+            },
+            () = &mut hang_up, if !open => {
+                call(&mut hub, Command::EndCall).await?;
+                return Ok(());
             }
         }
-        _ => bail!("see `mphant` for the voice commands"),
     }
-    Ok(())
 }
 
 /// Says `text` to the bot and prints what it does until it has answered.
@@ -351,7 +359,6 @@ async fn chat(bot: &str, text: &str) -> Result<()> {
         .send(Command::Say {
             bot: bot.to_owned(),
             text: text.to_owned(),
-            spoken: false,
         })
         .await?;
     // The message as the hub numbered it; the bot may still be answering
@@ -438,6 +445,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             run(&mut hub, pane, |session| Command::Keys { session, keys }).await?;
         }
         ["voice", ref rest @ ..] => voice(rest).await?,
+        ["call", bot] => voice_call(bot).await?,
         ["engines"] => match connect().await?.call(Command::Engines).await? {
             ServerMessage::Engines { engines, .. } => {
                 for engine in engines {

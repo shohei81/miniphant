@@ -26,8 +26,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
     Approval, Bot, ChatMessage, Command, EngineChoice, MAX_MESSAGE_BYTES, PairingCode, PairingLink, Request,
@@ -55,6 +53,7 @@ use devices::Device;
 use identity::Identity;
 use serde_json::Value;
 use vault::Vault;
+use voice::CallOut;
 
 /// herdr emits bursts of events (a spinner in a terminal title fires several
 /// per second); one snapshot per window covers them all.
@@ -71,10 +70,8 @@ const MAX_NOTICE_BODY: usize = 4000;
 /// Notices and chat updates a connection may fall behind by. One that falls
 /// further is closed, so its client connects again and reads what it missed.
 const EVENT_BACKLOG: usize = 512;
-/// Put before what the user said on a voice call.
-const SPOKEN_HINT: &str = "(Voice call: the user said this aloud and will hear your reply read \
-    out. Answer in one to three short spoken sentences, in the language they spoke, without \
-    Markdown, lists, code or links.)";
+/// Pieces of call audio that may wait in either direction.
+const CALL_BACKLOG: usize = 64;
 /// How long a request waits for the user's decision before it fails.
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Characters of a request's detail shown to the user.
@@ -124,8 +121,6 @@ struct Hub {
     busy: Mutex<HashSet<String>>,
     /// Why bots were left out of the list, as last reported in the log.
     skipped: Mutex<Vec<String>>,
-    /// For calling voice providers.
-    http: reqwest::Client,
     /// Running app servers by app name. Each has its own lock, so a slow
     /// call to one app does not hold up another.
     apps: tokio::sync::Mutex<HashMap<String, Slot>>,
@@ -182,9 +177,22 @@ enum Outcome {
     Text(String),
     History(Vec<ChatMessage>),
     Engines(Vec<EngineChoice>),
-    Voice(VoiceSettings),
-    /// Base64 audio and its format.
-    Audio(String, String),
+    Voice(Option<VoiceSettings>),
+}
+
+/// A voice call in progress on one connection. Dropping it hangs up.
+struct Call {
+    /// What the device's microphone hears.
+    mic: mpsc::Sender<Vec<u8>>,
+    /// What the device is to play and to know.
+    out: mpsc::Receiver<CallOut>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 impl Hub {
@@ -718,11 +726,7 @@ impl Hub {
                 self.reload_bots()?;
             }
             Command::RemoveBot { bot } => self.remove_bot(&bot)?,
-            Command::Say { bot, text, spoken } => {
-                // Said aloud, the reply has to work without a screen.
-                let prompt = spoken.then(|| format!("{SPOKEN_HINT}\n\n{}", text.trim()));
-                self.say(&bot, Role::User, &text, prompt.as_deref())?;
-            }
+            Command::Say { bot, text } => self.say(&bot, Role::User, &text, None)?,
             Command::History { bot, limit } => {
                 return self.history(&bot, limit as usize).map(Outcome::History);
             }
@@ -761,22 +765,14 @@ impl Hub {
             }
             Command::Voice => return voice::settings(home).map(Outcome::Voice),
             Command::SetVoice { voice } => {
-                // Whoever chooses the listener hears everything said.
+                // Whoever chooses the provider chooses who hears the calls.
                 if device.name.starts_with("bot:") {
                     bail!("bots cannot change the voice settings");
                 }
                 voice::set(home, voice)?;
             }
-            Command::Transcribe { audio, format } => {
-                let audio = BASE64.decode(audio).ok().context("the audio is not base64")?;
-                return voice::transcribe(&self.http, home, &self.vault(), audio, &format)
-                    .await
-                    .map(Outcome::Text);
-            }
-            Command::Speak { text } => {
-                let (audio, format) =
-                    voice::speak(&self.http, home, &self.vault(), &text).await?;
-                return Ok(Outcome::Audio(BASE64.encode(audio), format));
+            Command::StartCall { .. } | Command::EndCall => {
+                bail!("a call belongs to the connection it was started on");
             }
             Command::Notify { title, body } => {
                 self.notify(device.name.strip_prefix("bot:"), &title, &body)?;
@@ -814,6 +810,32 @@ impl Hub {
         Ok(Outcome::Done)
     }
 
+    /// Places a voice call for `device` with the bot. The call ends when
+    /// what is returned is dropped.
+    fn start_call(self: &Arc<Self>, device: &Device, bot: &str) -> Result<Call> {
+        if !device.control {
+            bail!("this device is paired read-only");
+        }
+        // A call costs money by the minute, and is for a person.
+        if device.name.starts_with("bot:") {
+            bail!("bots cannot place calls");
+        }
+        let bot = bots::load(&self.config.home, bot)?;
+        let line = voice::line(&self.config.home, &self.vault())?;
+        let (mic, heard) = mpsc::channel(CALL_BACKLOG);
+        let (said, out) = mpsc::channel(CALL_BACKLOG);
+        let hub = self.clone();
+        let task = tokio::spawn(async move {
+            let reason = match voice::call(hub, bot, line, heard, said.clone()).await {
+                Ok(reason) => reason,
+                Err(e) => format!("{e:#}"),
+            };
+            let reason = Some(reason).filter(|reason| !reason.is_empty());
+            let _ = said.send(CallOut::Ended(reason)).await;
+        });
+        Ok(Call { mic, out, task })
+    }
+
     /// Runs a command and serializes the one reply it gets.
     async fn reply(self: &Arc<Self>, id: u64, device: &Device, command: Command) -> String {
         let reply = match self.execute(device, command).await {
@@ -822,7 +844,6 @@ impl Hub {
             Ok(Outcome::History(messages)) => ServerMessage::History { id, messages },
             Ok(Outcome::Engines(engines)) => ServerMessage::Engines { id, engines },
             Ok(Outcome::Voice(voice)) => ServerMessage::Voice { id, voice },
-            Ok(Outcome::Audio(audio, format)) => ServerMessage::Audio { id, audio, format },
             Err(e) => ServerMessage::Failed {
                 id,
                 message: format!("{e:#}"),
@@ -842,6 +863,7 @@ impl Hub {
         let mut paired = self.paired.subscribe();
         let mut events = self.events.subscribe();
         let mut approvals = self.approvals_json.subscribe();
+        let mut call: Option<Call> = None;
         let welcome = ServerMessage::Welcome {
             control: device.control,
             herdr_socket: self.config.herdr_socket.display().to_string(),
@@ -895,32 +917,71 @@ impl Hub {
                     sink.send(Message::text(&*json)).await?;
                 }
                 Some(reply) = outbox.recv() => sink.send(Message::text(reply)).await?,
+                out = async {
+                    match &mut call {
+                        Some(call) => call.out.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => match out {
+                    Some(CallOut::Audio(said)) => sink.send(Message::binary(said)).await?,
+                    Some(CallOut::Interrupted) => {
+                        let json = serde_json::to_string(&ServerMessage::CallInterrupted)?;
+                        sink.send(Message::text(json)).await?;
+                    }
+                    ended => {
+                        call = None;
+                        let reason = match ended {
+                            Some(CallOut::Ended(reason)) => reason,
+                            _ => None,
+                        };
+                        let json = serde_json::to_string(&ServerMessage::CallEnded { reason })?;
+                        sink.send(Message::text(json)).await?;
+                    }
+                },
                 incoming = source.next() => match incoming {
                     None | Some(Ok(Message::Close(_))) => return Ok(()),
                     Some(Ok(Message::Text(text))) => {
                         let Request { id, command } =
                             serde_json::from_str(&text).context("malformed request")?;
-                        let slow = matches!(
-                            command,
-                            Command::AppCall { .. }
-                                | Command::Transcribe { .. }
-                                | Command::Speak { .. }
-                        );
-                        if slow {
-                            // An app call may wait minutes for the user, and
-                            // speech takes seconds. These run beside the
-                            // connection so everything else keeps flowing,
-                            // and end with the connection.
-                            let hub = self.clone();
-                            let device = device.clone();
-                            let answers = answers.clone();
-                            calls.spawn(async move {
-                                let reply = hub.reply(id, &device, command).await;
-                                let _ = answers.send(reply).await;
-                            });
-                        } else {
-                            let reply = self.reply(id, &device, command).await;
-                            sink.send(Message::text(reply)).await?;
+                        let reply = match command {
+                            // A call lives and ends with this connection.
+                            Command::StartCall { bot } => {
+                                let reply = match self.start_call(&device, &bot) {
+                                    Ok(started) => {
+                                        call = Some(started);
+                                        ServerMessage::Done { id }
+                                    }
+                                    Err(e) => ServerMessage::Failed { id, message: format!("{e:#}") },
+                                };
+                                serde_json::to_string(&reply)?
+                            }
+                            Command::EndCall => {
+                                call = None;
+                                serde_json::to_string(&ServerMessage::Done { id })?
+                            }
+                            Command::AppCall { .. } => {
+                                // An app call may wait minutes for the user. It
+                                // runs beside the connection so everything else
+                                // keeps flowing, and ends with the connection.
+                                let hub = self.clone();
+                                let device = device.clone();
+                                let answers = answers.clone();
+                                calls.spawn(async move {
+                                    let reply = hub.reply(id, &device, command).await;
+                                    let _ = answers.send(reply).await;
+                                });
+                                continue;
+                            }
+                            command => self.reply(id, &device, command).await,
+                        };
+                        sink.send(Message::text(reply)).await?;
+                    }
+                    Some(Ok(Message::Binary(heard))) => {
+                        // What the microphone hears. Audio that arrives
+                        // faster than the provider takes it is dropped
+                        // rather than played late.
+                        if let Some(call) = &call {
+                            let _ = call.mic.try_send(heard.into());
                         }
                     }
                     // A client that just went away (app killed, network gone)
@@ -982,11 +1043,6 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         chats: Mutex::new(HashMap::new()),
         busy: Mutex::new(HashSet::new()),
         skipped: Mutex::new(Vec::new()),
-        http: reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(30))
-            // A key is for the configured address and nobody else.
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?,
         apps: tokio::sync::Mutex::new(HashMap::new()),
         waiting: Mutex::new(BTreeMap::new()),
         approvals_json: watch::Sender::new("".into()),

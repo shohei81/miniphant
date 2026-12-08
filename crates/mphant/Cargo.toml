@@ -7,7 +7,6 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-base64 = "0.23.1"
 mphant-client = { version = "0.0.1", path = "../mphant-client" }
 mphant-protocol = { version = "0.0.1", path = "../mphant-protocol" }
-tokio = { version = "1.54.1", features = ["rt", "macros"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "io-std", "io-util", "time"] }

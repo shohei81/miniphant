@@ -148,26 +148,30 @@ Before the hub makes a call it decides who has to agree:
 
 ### Voice
 
-A voice call with a bot is its chat, spoken: what you say is turned into
-text and said in the conversation, and the reply is read out. Any bot can be
-called, whatever its engine, and the call shows up in the chat like the rest.
-
-Out of the box the device listens and speaks with what its system offers, so
-nothing needs setting up. To use a model instead, give the hub any provider
-with OpenAI's audio API, for either direction or both:
+A voice call connects you to a speech-to-speech model: it hears you and
+answers in its own voice, with no text in between, and you can talk over it.
+During the call that model is the bot. It has the bot's instructions and
+memory, uses the bot's tools under the same approval rules, and hands real
+work to the bot's engine (a harness that runs commands, say) and tells you
+the outcome. What both of you said is written into the bot's chat.
 
 ```sh
-mphant voice listen openai gpt-4o-mini-transcribe ja   # speech to text
-mphant voice speak openai gpt-4o-mini-tts alloy         # text to speech
-mphant voice speak device                               # back to the device's own voice
-mphant voice
+mphantd vault set xai
+mphant voice xai grok-voice-latest eve      # provider, model, voice
+mphant voice                                 # show it; `mphant voice off` removes it
 ```
 
-The key is the vault secret named like the provider. A provider of your own,
-for example a local Whisper or Kokoro server, goes into `~/.mphant/voice.toml`
-with `base_url` (and `key`, if it wants one), as for a bot's engine. The hub
-makes the calls: the key stays on it, and the phone only talks to the hub.
-Speech-to-speech models that replace the bot's engine are not supported.
+`xai` and `openai` are known by name. Any other provider that speaks OpenAI's
+Realtime protocol over a WebSocket goes into `~/.mphant/voice.toml` with
+`base_url` (and `key`, a vault secret's name; `dialect = "xai"` if it takes
+its session settings the way xAI does). `transcribe = "<model>"` names the
+model that writes down what you say, where the provider wants one named.
+
+The hub holds the connection to the provider, so the key stays in its vault
+and the phone only talks to the hub. A call in which nobody speaks for five
+minutes is ended. `mphant call <bot>` is a call over standard input and
+output, as raw 24 kHz mono 16-bit audio, for trying a provider without an
+app; it has no echo cancellation, so use headphones.
 
 ## Security
 

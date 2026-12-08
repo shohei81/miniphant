@@ -13,7 +13,6 @@ name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
 [dependencies]
-base64 = "0.23.1"
 mphant-client = { path = "../mphant-client" }
 mphant-protocol = { path = "../mphant-protocol" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread"] }

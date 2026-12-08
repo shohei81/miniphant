@@ -255,39 +255,17 @@ pub struct EngineChoice {
     pub ready: bool,
 }
 
-/// Recorded speech a client may send in one [`Command::Transcribe`].
-pub const MAX_AUDIO_BYTES: usize = 700_000;
-/// Text a client may send in one [`Command::Speak`].
-pub const MAX_SPOKEN_CHARS: usize = 1500;
+/// Samples per second of call audio, in both directions.
+pub const CALL_SAMPLE_RATE: u32 = 24_000;
 
-/// A speech-to-text model behind an OpenAI-compatible API.
+/// The speech-to-speech model a hub uses for voice calls.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Listener {
-    /// A provider name such as `openai` or `groq`.
-    pub engine: String,
-    pub model: String,
-    /// The language spoken, as an ISO 639-1 code; detected when absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub language: Option<String>,
-}
-
-/// A text-to-speech model behind an OpenAI-compatible API.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Speaker {
-    pub engine: String,
-    pub model: String,
-    /// The provider's name for the voice, e.g. `alloy`.
-    pub voice: String,
-}
-
-/// Which models a hub uses for voice calls. Where one is absent, the
-/// device listens or speaks by itself.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceSettings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub listen: Option<Listener>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub speak: Option<Speaker>,
+    /// A provider with a realtime voice API: `openai` or `xai`.
+    pub engine: String,
+    pub model: String,
+    /// The provider's name for the voice, e.g. `marin` or `eve`.
+    pub voice: String,
 }
 
 /// Sent by a client. The hub answers every request with exactly one
@@ -325,14 +303,8 @@ pub enum Command {
     /// Deletes a bot's definition, memory and conversation.
     RemoveBot { bot: String },
     /// Says something to a bot. The reply arrives as [`ServerMessage::Chat`]
-    /// messages; a bot that is busy takes it up afterwards. `spoken` tells
-    /// the bot that the user is on a voice call and will hear the reply.
-    Say {
-        bot: String,
-        text: String,
-        #[serde(default)]
-        spoken: bool,
-    },
+    /// messages; a bot that is busy takes it up afterwards.
+    Say { bot: String, text: String },
     /// Asks for the last `limit` messages of a bot's conversation.
     History { bot: String, limit: u32 },
     /// Interrupts what the bot is doing right now.
@@ -356,18 +328,17 @@ pub enum Command {
     /// Stores a secret in the hub's vault, e.g. the API key of the provider
     /// with that name. Secrets cannot be read back. Bots cannot do this.
     SetSecret { name: String, secret: String },
-    /// How this hub turns speech into text and text into speech.
+    /// Which speech-to-speech model this hub uses for calls.
     Voice,
-    /// Replaces the voice settings. Bots cannot do this.
-    SetVoice { voice: VoiceSettings },
-    /// Turns recorded speech into text with the hub's listener. `audio` is
-    /// base64 of a file in `format` (`m4a`, `mp3`, `wav`, `webm`, `ogg` or
-    /// `flac`), at most [`MAX_AUDIO_BYTES`] before encoding.
-    Transcribe { audio: String, format: String },
-    /// Turns text into speech with the hub's speaker; answered with
-    /// [`ServerMessage::Audio`]. At most [`MAX_SPOKEN_CHARS`] characters:
-    /// speak a long reply sentence by sentence.
-    Speak { text: String },
+    /// Chooses the voice model, or none. Bots cannot do this.
+    SetVoice { voice: Option<VoiceSettings> },
+    /// Starts a voice call with a bot on this connection, which carries one
+    /// call at a time. From then on the client sends what the microphone
+    /// hears and receives what the bot says as binary messages of raw audio
+    /// ([`CALL_SAMPLE_RATE`], mono, 16-bit little-endian), until
+    /// [`Command::EndCall`] or [`ServerMessage::CallEnded`].
+    StartCall { bot: String },
+    EndCall,
     /// Shows a notice on every connected device.
     Notify { title: String, body: String },
     /// Adds a routine to a bot, replacing the one with the same name.
@@ -453,17 +424,18 @@ pub enum ServerMessage {
         id: u64,
         engines: Vec<EngineChoice>,
     },
-    /// Answers [`Command::Voice`].
+    /// Answers [`Command::Voice`]. Absent while no voice model is chosen.
     Voice {
         id: u64,
-        voice: VoiceSettings,
+        voice: Option<VoiceSettings>,
     },
-    /// Answers [`Command::Speak`]: the speech, base64-encoded, in `format`
-    /// (`mp3` unless the provider chose otherwise).
-    Audio {
-        id: u64,
-        audio: String,
-        format: String,
+    /// The user started speaking over the bot: drop the audio not played
+    /// yet.
+    CallInterrupted,
+    /// The call on this connection is over. `reason` says why when the
+    /// client did not end it itself.
+    CallEnded {
+        reason: Option<String>,
     },
     Done {
         id: u64,
@@ -487,7 +459,6 @@ impl ServerMessage {
             | Self::History { id, .. }
             | Self::Engines { id, .. }
             | Self::Voice { id, .. }
-            | Self::Audio { id, .. }
             | Self::Failed { id, .. } => Some(*id),
             Self::Welcome { .. }
             | Self::Sessions { .. }
@@ -496,6 +467,8 @@ impl ServerMessage {
             | Self::Chat { .. }
             | Self::Answered { .. }
             | Self::Cleared { .. }
+            | Self::CallInterrupted
+            | Self::CallEnded { .. }
             | Self::Notice { .. } => None,
         }
     }

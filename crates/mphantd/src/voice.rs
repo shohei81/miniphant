@@ -1,284 +1,477 @@
-//! Voice calls: speech to text and text to speech through any provider that
-//! follows OpenAI's audio API, chosen in `<home>/voice.toml`:
+//! Voice calls. A call connects the user's microphone and speaker to a
+//! speech-to-speech model: the model hears the user and answers in its own
+//! voice, with no text in between. The model is chosen in
+//! `<home>/voice.toml`:
 //!
 //! ```toml
-//! [listen]
-//! engine = "openai"
-//! model = "gpt-4o-mini-transcribe"
-//! language = "ja"            # optional
-//!
-//! [speak]
-//! engine = "openai"
-//! model = "gpt-4o-mini-tts"
-//! voice = "alloy"
+//! engine = "xai"                 # or "openai"
+//! model = "grok-voice-latest"
+//! voice = "eve"
 //! ```
 //!
-//! A section left out means the device does that part itself. A provider not
-//! known by name takes `base_url` and, if it needs one, `key` (the name of a
-//! vault secret), like a bot's engine.
+//! Any provider that speaks OpenAI's Realtime protocol over a WebSocket
+//! works: give `base_url` (and `key`, a vault secret's name) for one not
+//! known by name, and `dialect = "xai"` if it takes its session settings the
+//! way xAI does. `transcribe` names the model that writes down what the user
+//! says where the provider wants one named.
 //!
-//! The hub makes the calls, so keys stay in its vault and a phone only ever
-//! talks to the hub.
+//! During a call the model is the bot: it gets the bot's instructions and
+//! memory, the bot's tools under the usual approval rules, and one more tool
+//! that hands real work to the bot's engine. What both sides say is written
+//! into the bot's conversation. The hub holds the connection to the
+//! provider, so the key stays in its vault and a phone only talks to the hub.
 
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use mphant_protocol::{Listener, MAX_AUDIO_BYTES, MAX_SPOKEN_CHARS, Speaker, VoiceSettings};
-use reqwest::multipart::{Form, Part};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use futures_util::{SinkExt, StreamExt};
+use mphant_protocol::{CALL_SAMPLE_RATE, ChatMessage, Role, VoiceSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
+use tokio::task::JoinSet;
+use tokio::time::{Instant, sleep, sleep_until, timeout};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 
+use crate::bots::{self, Definition, Engine};
+use crate::chat::Reply;
 use crate::vault::Vault;
-use crate::{bots, store};
+use crate::{Hub, provider, store};
 
-const TIMEOUT: Duration = Duration::from_secs(60);
-/// Speech larger than this would not fit in one message to the client.
-const MAX_SPEECH_BYTES: usize = 720_000;
-/// Recording formats and what a provider is told they are.
-const FORMATS: &[(&str, &str)] = &[
-    ("m4a", "audio/mp4"),
-    ("mp3", "audio/mpeg"),
-    ("wav", "audio/wav"),
-    ("webm", "audio/webm"),
-    ("ogg", "audio/ogg"),
-    ("flac", "audio/flac"),
-];
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// A call in which nobody speaks for this long is ended, so a forgotten
+/// call does not run up a bill.
+const QUIET_LIMIT: Duration = Duration::from_secs(5 * 60);
+/// How often a transcript that is still growing is shown again.
+const FLUSH: Duration = Duration::from_millis(100);
+/// Earlier messages the voice model is told about.
+const RECALLED_MESSAGES: usize = 12;
+const RECALLED_CHARS: usize = 300;
+/// The tool that hands work to the bot's engine.
+const WORK: &str = "work";
 
-#[derive(Default, Serialize, Deserialize)]
-struct File {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    listen: Option<Section>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    speak: Option<Section>,
+/// Where a session's settings go differs between providers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Dialect {
+    Openai,
+    Xai,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Section {
+struct File {
     engine: String,
     model: String,
+    voice: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    language: Option<String>,
+    transcribe: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    voice: Option<String>,
+    dialect: Option<Dialect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     base_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<String>,
 }
 
-impl Section {
-    /// Where to call and with which key.
-    fn provider(&self, vault: &Vault) -> Result<(String, Option<String>)> {
-        let (base_url, key) = bots::provider(&self.engine, self.base_url.as_deref(), self.key.as_deref())?
-            .with_context(|| format!("unknown voice provider `{}`", self.engine))?;
-        let key = match key {
-            Some(name) => Some(vault.get(&name).with_context(|| {
-                format!("the API key is missing; store it with `mphantd vault set {name}`")
-            })?),
-            None => None,
-        };
-        Ok((base_url, key))
-    }
+/// Everything needed to place a call.
+pub(crate) struct Line {
+    url: String,
+    key: Option<String>,
+    dialect: Dialect,
+    voice: String,
+    transcribe: Option<String>,
+}
 
-    /// Fails unless the section names a provider and a model.
-    fn check(&self) -> Result<()> {
-        if self.model.trim().is_empty() {
-            bail!("a voice provider needs a model");
-        }
-        bots::provider(&self.engine, self.base_url.as_deref(), self.key.as_deref())?
-            .with_context(|| format!("unknown voice provider `{}`", self.engine))?;
-        Ok(())
-    }
+/// What a call sends to the device.
+pub(crate) enum CallOut {
+    /// What the bot says, as raw audio.
+    Audio(Vec<u8>),
+    /// The user spoke over the bot.
+    Interrupted,
+    Ended(Option<String>),
 }
 
 fn path(home: &Path) -> PathBuf {
     home.join("voice.toml")
 }
 
-fn load(home: &Path) -> Result<File> {
+fn load(home: &Path) -> Result<Option<File>> {
     let path = path(home);
     match fs::read_to_string(&path) {
-        Ok(text) => toml::from_str(&text).with_context(|| format!("{} is not valid", path.display())),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(File::default()),
+        Ok(text) => toml::from_str(&text)
+            .map(Some)
+            .with_context(|| format!("{} is not valid", path.display())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
     }
 }
 
-pub fn settings(home: &Path) -> Result<VoiceSettings> {
-    let file = load(home)?;
-    Ok(VoiceSettings {
-        listen: file.listen.map(|s| Listener {
-            engine: s.engine,
-            model: s.model,
-            language: s.language,
-        }),
-        speak: file.speak.map(|s| Speaker {
-            engine: s.engine,
-            model: s.model,
-            voice: s.voice.unwrap_or_default(),
-        }),
-    })
+impl File {
+    /// The provider's realtime address and the vault secret with its key.
+    fn provider(&self) -> Result<(String, Option<String>)> {
+        // Of the providers known by name, these have a realtime voice API.
+        if self.base_url.is_none() && !matches!(self.engine.as_str(), "openai" | "xai") {
+            bail!(
+                "`{}` has no voice model known here; use openai or xai, or give a base_url in voice.toml",
+                self.engine
+            );
+        }
+        let (base_url, key) =
+            bots::provider(&self.engine, self.base_url.as_deref(), self.key.as_deref())?
+                .with_context(|| format!("unknown voice provider `{}`", self.engine))?;
+        let socket = match base_url.split_once("://") {
+            Some(("https", rest)) => format!("wss://{rest}"),
+            Some((_, rest)) => format!("ws://{rest}"),
+            None => bail!("`{base_url}` is not an address"),
+        };
+        Ok((format!("{socket}/realtime"), key))
+    }
+
+    fn dialect(&self) -> Dialect {
+        self.dialect.unwrap_or(match self.engine.as_str() {
+            "xai" => Dialect::Xai,
+            _ => Dialect::Openai,
+        })
+    }
 }
 
-/// Replaces the settings. A hand-written address and key stay with a
-/// section while its provider's name does.
-pub fn set(home: &Path, voice: VoiceSettings) -> Result<()> {
-    let old = load(home)?;
-    let keep = |old: Option<Section>, engine: &str| match old {
-        Some(old) if old.engine == engine => (old.base_url, old.key),
-        _ => (None, None),
+pub fn settings(home: &Path) -> Result<Option<VoiceSettings>> {
+    Ok(load(home)?.map(|file| VoiceSettings {
+        engine: file.engine,
+        model: file.model,
+        voice: file.voice,
+    }))
+}
+
+/// Chooses the voice model, or none. What was written into the file by
+/// hand stays while the provider's name does.
+pub fn set(home: &Path, voice: Option<VoiceSettings>) -> Result<()> {
+    let Some(voice) = voice else {
+        return match fs::remove_file(path(home)) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        };
     };
-    let listen = voice.listen.map(|l| {
-        let (base_url, key) = keep(old.listen, &l.engine);
-        Section {
-            engine: l.engine.trim().to_owned(),
-            model: l.model.trim().to_owned(),
-            language: l.language.map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()),
-            voice: None,
-            base_url,
-            key,
-        }
-    });
-    let speak = voice.speak.map(|s| {
-        let (base_url, key) = keep(old.speak, &s.engine);
-        Section {
-            engine: s.engine.trim().to_owned(),
-            model: s.model.trim().to_owned(),
-            language: None,
-            voice: Some(s.voice.trim().to_owned()),
-            base_url,
-            key,
-        }
-    });
-    for section in listen.iter().chain(&speak) {
-        section.check()?;
+    let old = load(home)?.filter(|old| old.engine == voice.engine.trim());
+    let (transcribe, dialect, base_url, key) = match old {
+        Some(old) => (old.transcribe, old.dialect, old.base_url, old.key),
+        None => (None, None, None, None),
+    };
+    let file = File {
+        engine: voice.engine.trim().to_owned(),
+        model: voice.model.trim().to_owned(),
+        voice: voice.voice.trim().to_owned(),
+        transcribe,
+        dialect,
+        base_url,
+        key,
+    };
+    if file.model.is_empty() || file.voice.is_empty() {
+        bail!("a voice needs a model and a voice name, e.g. `grok-voice-latest` and `eve`");
     }
-    if speak.as_ref().is_some_and(|s| s.voice.as_deref() == Some("")) {
-        bail!("a speaking voice needs a name, e.g. `alloy`");
-    }
-    let file = File { listen, speak };
+    file.provider()?;
     store::write_private(&path(home), toml::to_string(&file)?.as_bytes())
 }
 
-/// What a provider said went wrong, as far as it can be read.
-async fn refusal(response: reqwest::Response) -> anyhow::Error {
-    let status = response.status();
-    let body = response.text().await.unwrap_or_default();
-    let message = serde_json::from_str::<Value>(&body)
-        .ok()
-        .and_then(|v| v["error"]["message"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| body.chars().take(300).collect());
-    anyhow::anyhow!("the provider answered {status}: {message}")
+/// Reads the settings and the key. Fails with what the user has to do when
+/// a call cannot be placed.
+pub(crate) fn line(home: &Path, vault: &Vault) -> Result<Line> {
+    let file = load(home)?.context(
+        "no voice model is chosen for this machine; choose one in the voice settings",
+    )?;
+    let (socket, key) = file.provider()?;
+    let key = match key {
+        Some(name) => Some(vault.get(&name).with_context(|| {
+            format!("the API key is missing; store it with `mphantd vault set {name}`")
+        })?),
+        None => None,
+    };
+    let model: String = file
+        .model
+        .bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' => (b as char).to_string(),
+            other => format!("%{other:02X}"),
+        })
+        .collect();
+    Ok(Line {
+        url: format!("{socket}?model={model}"),
+        key,
+        dialect: file.dialect(),
+        voice: file.voice,
+        transcribe: file.transcribe,
+    })
 }
 
-/// Turns a recording into text.
-pub async fn transcribe(
-    http: &reqwest::Client,
-    home: &Path,
-    vault: &Vault,
-    audio: Vec<u8>,
-    format: &str,
-) -> Result<String> {
-    let listener = load(home)?
-        .listen
-        .context("this hub has no listener; the device has to listen itself")?;
-    let Some((_, mime)) = FORMATS.iter().find(|(known, _)| *known == format) else {
-        let known: Vec<&str> = FORMATS.iter().map(|f| f.0).collect();
-        bail!("recordings can be {}", known.join(", "));
+/// What the voice model is told: who the bot is, how a call differs from
+/// the chat, and what was said there lately.
+fn instructions(hub: &Hub, bot: &Definition, recent: &[ChatMessage]) -> Result<String> {
+    let mut text = bots::instructions(&hub.config.home, bot, None)?;
+    let desk = match &bot.engine {
+        Engine::Harness { .. } => "run commands, read and write files, and take as long as it needs",
+        Engine::Provider { .. } => "think a problem through at length",
     };
-    if audio.is_empty() || audio.len() > MAX_AUDIO_BYTES {
-        bail!("a recording has 1 to {MAX_AUDIO_BYTES} bytes");
+    text.push_str(&format!(
+        "\n## This is a voice call\n\n\
+         You are talking with the user, who hears you and sees nothing. Speak \
+         briefly and naturally, in the language they speak. Never read out \
+         lists, Markdown, code or links.\n\n\
+         Use your tools yourself for quick things. For real work, call `{WORK}`: \
+         it hands the task to your full self at the desk, who can {desk}. It \
+         does not hear this call, so put everything it needs into the task. \
+         Say that you are on it, and when the result comes back tell the user \
+         the outcome in a sentence or two; the details are in the chat.\n\n\
+         When something waits for the user's approval, tell them to look at \
+         their screen.\n"
+    ));
+    let recalled: Vec<String> = recent
+        .iter()
+        .filter_map(|m| {
+            let who = match m.role {
+                Role::User => "User",
+                Role::Bot => "You",
+                _ => return None,
+            };
+            let said: String = m.text.chars().take(RECALLED_CHARS).collect();
+            Some(format!("{who}: {}", said.trim()))
+        })
+        .collect();
+    if !recalled.is_empty() {
+        text.push_str(&format!(
+            "\n## The conversation so far, in the chat\n\n{}\n",
+            recalled.join("\n")
+        ));
     }
-    let (base_url, key) = listener.provider(vault)?;
-    let file = Part::bytes(audio)
-        .file_name(format!("speech.{format}"))
-        .mime_str(mime)?;
-    let mut form = Form::new()
-        .part("file", file)
-        .text("model", listener.model)
-        .text("response_format", "json");
-    if let Some(language) = listener.language {
-        form = form.text("language", language);
-    }
-    let url = format!("{base_url}/audio/transcriptions");
-    let mut request = http.post(&url).multipart(form).timeout(TIMEOUT);
-    if let Some(key) = key {
-        request = request.bearer_auth(key);
-    }
-    let response = request
-        .send()
-        .await
-        .with_context(|| format!("cannot reach {url}"))?;
-    if !response.status().is_success() {
-        return Err(refusal(response).await);
-    }
-    let reply: Value = response.json().await.context("the provider's answer is not JSON")?;
-    let text = reply["text"]
-        .as_str()
-        .context("the provider returned no text")?;
-    Ok(text.trim().to_owned())
+    Ok(text)
 }
 
-/// Turns text into speech. Returns the audio and its format.
-pub async fn speak(
-    http: &reqwest::Client,
-    home: &Path,
-    vault: &Vault,
-    text: &str,
-) -> Result<(Vec<u8>, String)> {
-    let speaker = load(home)?
-        .speak
-        .context("this hub has no speaker; the device has to speak itself")?;
-    let text = text.trim();
-    if text.is_empty() || text.chars().count() > MAX_SPOKEN_CHARS {
-        bail!("speech has 1 to {MAX_SPOKEN_CHARS} characters at a time");
-    }
-    let (base_url, key) = speaker.provider(vault)?;
-    let body = json!({
-        "model": speaker.model,
-        "voice": speaker.voice,
-        "input": text,
-        "response_format": "mp3",
-    });
-    let url = format!("{base_url}/audio/speech");
-    let mut request = http.post(&url).json(&body).timeout(TIMEOUT);
-    if let Some(key) = key {
-        request = request.bearer_auth(key);
-    }
-    let mut response = request
-        .send()
+/// The bot's tools in the shape the realtime protocol wants, plus the one
+/// that reaches the bot's engine.
+async fn tools(hub: &Hub) -> Vec<Value> {
+    let mut tools: Vec<Value> = hub
+        .tools_for_models()
         .await
-        .with_context(|| format!("cannot reach {url}"))?;
-    if !response.status().is_success() {
-        return Err(refusal(response).await);
-    }
-    // Most providers honour the format asked for; the header tells when one
-    // did not.
-    let format = match response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.split(';').next().unwrap_or(v).trim().to_owned())
-        .as_deref()
-    {
-        Some("audio/wav" | "audio/x-wav" | "audio/wave") => "wav",
-        Some("audio/aac") => "aac",
-        Some("audio/ogg" | "audio/opus") => "ogg",
-        Some("audio/flac") => "flac",
-        _ => "mp3",
-    };
-    let mut audio = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        if audio.len() + chunk.len() > MAX_SPEECH_BYTES {
-            bail!("the speech is too long to send at once; speak less text at a time");
+        .into_iter()
+        .map(|mut tool| {
+            let mut function = tool["function"].take();
+            function["type"] = json!("function");
+            function
+        })
+        .collect();
+    tools.push(json!({
+        "type": "function",
+        "name": WORK,
+        "description": "Hand a task to your full self at the desk and get back what it answered. \
+                        It does not hear the call: describe the task completely.",
+        "parameters": {
+            "type": "object",
+            "properties": {"task": {"type": "string"}},
+            "required": ["task"],
+        },
+    }));
+    tools
+}
+
+/// The messages that set a session up. The second one may be refused
+/// without harm; the first must not carry anything a provider may reject.
+fn session(line: &Line, instructions: &str, tools: Vec<Value>) -> Vec<Value> {
+    let format = json!({"type": "audio/pcm", "rate": CALL_SAMPLE_RATE});
+    match line.dialect {
+        Dialect::Openai => {
+            let mut updates = vec![json!({
+                "type": "session.update",
+                "session": {
+                    "type": "realtime",
+                    "instructions": instructions,
+                    "output_modalities": ["audio"],
+                    "audio": {
+                        "input": {"format": format, "turn_detection": {"type": "semantic_vad"}},
+                        "output": {"format": format, "voice": line.voice},
+                    },
+                    "tools": tools,
+                    "tool_choice": "auto",
+                },
+            })];
+            if let Some(model) = &line.transcribe {
+                updates.push(json!({
+                    "type": "session.update",
+                    "session": {
+                        "type": "realtime",
+                        "audio": {"input": {"transcription": {"model": model}}},
+                    },
+                }));
+            }
+            updates
         }
-        audio.extend_from_slice(&chunk);
+        Dialect::Xai => vec![json!({
+            "type": "session.update",
+            "session": {
+                "voice": line.voice,
+                "instructions": instructions,
+                "turn_detection": {"type": "server_vad"},
+                "tools": tools,
+                "audio": {"input": {"format": format}, "output": {"format": format}},
+            },
+        })],
     }
-    if audio.is_empty() {
-        bail!("the provider returned no audio");
+}
+
+impl Line {
+    /// Whether the provider writes down what the user says.
+    fn transcribes(&self) -> bool {
+        self.dialect == Dialect::Xai || self.transcribe.is_some()
     }
-    Ok((audio, format.to_owned()))
+}
+
+/// Runs a call until the provider or the silence ends it, and says why.
+/// Dropping it hangs up. `mic` carries what the device hears.
+pub(crate) async fn call(
+    hub: Arc<Hub>,
+    bot: Definition,
+    line: Line,
+    mut mic: mpsc::Receiver<Vec<u8>>,
+    out: mpsc::Sender<CallOut>,
+) -> Result<String> {
+    let mut request = line
+        .url
+        .as_str()
+        .into_client_request()
+        .context("the voice provider's address is not valid")?;
+    if let Some(key) = &line.key {
+        let bearer = format!("Bearer {key}")
+            .parse()
+            .ok()
+            .context("the API key cannot be sent as a header")?;
+        request.headers_mut().insert(AUTHORIZATION, bearer);
+    }
+    let (socket, _) = timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(request))
+        .await
+        .context("the voice provider did not answer in time")?
+        .context("cannot reach the voice provider")?;
+    let (mut sink, mut source) = socket.split();
+
+    let state = hub.call_state(&bot)?;
+    let recent = hub.history(&bot.name, RECALLED_MESSAGES)?;
+    let told = instructions(&hub, &bot, &recent)?;
+    for update in session(&line, &told, tools(&hub).await) {
+        sink.send(Message::text(update.to_string())).await?;
+    }
+
+    let mut reply = Reply::new(&hub, &bot, &state);
+    // Tool calls under way, and how many results the provider still waits for.
+    let mut running: JoinSet<(String, Result<String>)> = JoinSet::new();
+    let mut owed = 0usize;
+    let mut quiet_since = Instant::now();
+    let ended = loop {
+        tokio::select! {
+            heard = mic.recv() => {
+                // The device is gone; whoever dropped it tells the user.
+                let Some(heard) = heard else { break String::new() };
+                let append = json!({"type": "input_audio_buffer.append", "audio": BASE64.encode(heard)});
+                sink.send(Message::text(append.to_string())).await?;
+            }
+            message = source.next() => {
+                let text = match message {
+                    None | Some(Ok(Message::Close(_))) => break "the voice provider ended the call".to_owned(),
+                    Some(Err(e)) => break format!("the connection to the voice provider failed: {e}"),
+                    Some(Ok(Message::Text(text))) => text,
+                    Some(Ok(_)) => continue,
+                };
+                let Ok(event) = serde_json::from_str::<Value>(&text) else { continue };
+                match event["type"].as_str() {
+                    Some("response.output_audio.delta" | "response.audio.delta") => {
+                        if let Some(audio) = event["delta"].as_str().and_then(|a| BASE64.decode(a).ok())
+                            && out.send(CallOut::Audio(audio)).await.is_err()
+                        {
+                            break String::new();
+                        }
+                    }
+                    Some("input_audio_buffer.speech_started") => {
+                        quiet_since = Instant::now();
+                        // Whatever the bot was saying is cut off here.
+                        reply.close_text();
+                        if line.transcribes() {
+                            reply.user_speaking();
+                        }
+                        if out.send(CallOut::Interrupted).await.is_err() {
+                            break String::new();
+                        }
+                    }
+                    Some("conversation.item.input_audio_transcription.completed") => {
+                        reply.user(event["transcript"].as_str().unwrap_or_default());
+                    }
+                    Some("response.output_audio_transcript.delta" | "response.audio_transcript.delta") => {
+                        reply.text(event["delta"].as_str().unwrap_or_default());
+                    }
+                    Some("response.output_audio_transcript.done" | "response.audio_transcript.done") => {
+                        quiet_since = Instant::now();
+                        if let Some(said) = event["transcript"].as_str().filter(|s| !s.trim().is_empty()) {
+                            reply.hear(format!("You: {}", said.trim()));
+                        }
+                        reply.close_text();
+                    }
+                    Some("response.function_call_arguments.done") => {
+                        let field = |key: &str| event[key].as_str().unwrap_or_default().to_owned();
+                        let (id, name, arguments) = (field("call_id"), field("name"), field("arguments"));
+                        reply.action(&id, Some(&provider::title(&name)), Some("in_progress"));
+                        owed += 1;
+                        let (hub, bot) = (hub.clone(), bot.clone());
+                        running.spawn(async move {
+                            let result = if name == WORK {
+                                match serde_json::from_str::<Value>(&arguments) {
+                                    Ok(given) => {
+                                        let task = given["task"].as_str().unwrap_or_default();
+                                        hub.hand_over(&bot, task).await
+                                    }
+                                    Err(_) => Err(anyhow::anyhow!("the arguments must be a JSON object")),
+                                }
+                            } else {
+                                hub.bot_tool(&bot, &name, &arguments).await
+                            };
+                            (id, result)
+                        });
+                    }
+                    Some("error") => {
+                        let message = event["error"]["message"].as_str().unwrap_or("an error");
+                        reply.problem(&format!("The voice provider reported: {message}"));
+                    }
+                    _ => {}
+                }
+            }
+            Some(finished) = running.join_next() => {
+                let Ok((id, result)) = finished else { continue };
+                let (status, output) = match result {
+                    Ok(output) => ("completed", output),
+                    // The model is told, so it can tell the user.
+                    Err(e) => ("failed", format!("error: {e:#}")),
+                };
+                reply.action(&id, None, Some(status));
+                let item = json!({
+                    "type": "conversation.item.create",
+                    "item": {"type": "function_call_output", "call_id": id, "output": output},
+                });
+                sink.send(Message::text(item.to_string())).await?;
+                owed -= 1;
+                // The model answers once it has every result it asked for.
+                if owed == 0 {
+                    sink.send(Message::text(json!({"type": "response.create"}).to_string())).await?;
+                }
+                quiet_since = Instant::now();
+            }
+            () = sleep_until(quiet_since + QUIET_LIMIT), if owed == 0 => {
+                break format!("nobody spoke for {} minutes", QUIET_LIMIT.as_secs() / 60);
+            }
+            () = sleep(FLUSH), if reply.dirty() => reply.flush(),
+        }
+    };
+    reply.finish();
+    Ok(ended)
 }

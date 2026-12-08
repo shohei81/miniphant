@@ -145,7 +145,7 @@ fn callable(name: &str) -> bool {
 }
 
 /// What an action is called in the chat.
-fn title(tool: &str) -> String {
+pub(crate) fn title(tool: &str) -> String {
     match tool {
         "remember" => "Remember a fact".to_owned(),
         "notify" => "Send a notification".to_owned(),
@@ -340,7 +340,7 @@ impl Model {
 impl Hub {
     /// Every tool a model may call: the bot's own and those of the apps.
     /// An app that does not start is left out and reported in the log.
-    async fn tools_for_models(&self) -> Vec<Value> {
+    pub(crate) async fn tools_for_models(&self) -> Vec<Value> {
         let mut tools = own_tools();
         let apps = match apps::load(&self.config.home) {
             Ok(apps) => apps,
@@ -373,7 +373,7 @@ impl Hub {
     }
 
     /// Carries out a tool call a model made as `bot`.
-    async fn bot_tool(
+    pub(crate) async fn bot_tool(
         self: &Arc<Self>,
         bot: &Definition,
         name: &str,

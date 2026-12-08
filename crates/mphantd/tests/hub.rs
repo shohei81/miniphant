@@ -380,6 +380,9 @@ enum Seen {
     Chat(String, ChatMessage),
     Answered(String),
     Cleared(String),
+    CallAudio(Vec<u8>),
+    CallInterrupted,
+    CallEnded(Option<String>),
     Notice(Notice),
 }
 
@@ -410,6 +413,18 @@ impl Observer for Recorder {
 
     fn chat_cleared(&self, bot: String) {
         let _ = self.0.send(Seen::Cleared(bot));
+    }
+
+    fn call_audio(&self, audio: Vec<u8>) {
+        let _ = self.0.send(Seen::CallAudio(audio));
+    }
+
+    fn call_interrupted(&self) {
+        let _ = self.0.send(Seen::CallInterrupted);
+    }
+
+    fn call_ended(&self, reason: Option<String>) {
+        let _ = self.0.send(Seen::CallEnded(reason));
     }
 
     fn notice(&self, notice: Notice) {
@@ -528,9 +543,9 @@ async fn bot_definitions_are_validated() {
     let duplicate = refusal(&client, create_bot("mail", "codex", None)).await;
     assert!(duplicate.contains("already exists"), "{duplicate}");
 
-    let say = Command::Say { bot: "ghost".into(), text: "hi".into(), spoken: false };
+    let say = Command::Say { bot: "ghost".into(), text: "hi".into() };
     assert_eq!(refusal(&client, say).await, "no bot named `ghost`");
-    let empty = Command::Say { bot: "mail".into(), text: "  ".into(), spoken: false };
+    let empty = Command::Say { bot: "mail".into(), text: "  ".into() };
     assert!(refusal(&client, empty).await.starts_with("a message has 1 to"));
 }
 
@@ -542,7 +557,7 @@ async fn read_only_device_can_read_a_chat_but_not_take_part() {
     for command in [
         create_bot("mail", "codex", None),
         Command::RemoveBot { bot: "mail".into() },
-        Command::Say { bot: "mail".into(), text: "hi".into(), spoken: false },
+        Command::Say { bot: "mail".into(), text: "hi".into() },
         Command::Stop { bot: "mail".into() },
         Command::NewChat { bot: "mail".into() },
         Command::Notify { title: "hi".into(), body: String::new() },
@@ -987,7 +1002,6 @@ fn say(text: &str) -> Command {
     Command::Say {
         bot: "pal".into(),
         text: text.into(),
-        spoken: false,
     }
 }
 
@@ -1422,192 +1436,270 @@ async fn bot_engine_can_be_changed_once_its_key_is_stored() {
     assert_eq!(vault.get("openai").unwrap(), "sk-live");
 }
 
-/// A provider with OpenAI's audio API. It logs each request, "hears" the
-/// size of the recording, and "speaks" the text back as bytes.
-const FAKE_VOICE: &str = r#"
-import json, sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
-
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
-    def do_POST(self):
-        body = self.rfile.read(int(self.headers["Content-Length"]))
-        entry = {"path": self.path, "auth": self.headers.get("Authorization"),
-                 "type": self.headers.get("Content-Type", "").split(";")[0]}
-        if self.path.endswith("/audio/speech"):
-            request = json.loads(body)
-            entry["body"] = request
-            if "forbidden" in request["input"]:
-                answer, kind, status = json.dumps({"error": {"message": "no such voice"}}).encode(), "application/json", 400
-            else:
-                answer, kind, status = b"MP3:" + request["input"].encode(), "audio/mpeg", 200
-        else:
-            text = body.decode("latin-1")
-            entry["fields"] = sorted(
-                part.split('name="')[1].split('"')[0] for part in text.split("\r\n--")[0:] if 'name="' in part)
-            entry["model"] = "whisper-test" in text
-            entry["language"] = 'name="language"\r\n\r\nja' in text
-            entry["file"] = 'filename="speech.m4a"' in text and "RECORDED-SPEECH" in text
-            answer, kind, status = json.dumps({"text": " こんにちは "}).encode(), "application/json", 200
-        with open(sys.argv[1], "a") as log:
-            log.write(json.dumps(entry) + "\n")
-        self.send_response(status)
-        self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(answer)))
-        self.end_headers()
-        self.wfile.write(answer)
-
-server = HTTPServer(("127.0.0.1", 0), Handler)
-print(server.server_address[1], flush=True)
-server.serve_forever()
-"#;
-
-#[tokio::test]
-async fn voice_goes_through_the_provider_the_hub_is_given() {
+/// A speech-to-speech provider speaking the Realtime protocol. It records
+/// what it is sent and plays a scripted call: audio that reads "hello" is
+/// answered with speech and a call to `remember`, "work" with a call to
+/// `work`, and "bye" by hanging up.
+async fn start_voice_provider(log: Arc<std::sync::Mutex<Vec<Value>>>) -> u16 {
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD as BASE64;
-    use mphant_protocol::{Listener, Speaker, VoiceSettings};
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 
-    let home = Home::new("voice");
-    let (client, mut seen) = observed(&home.0, "laptop", true).await;
-    wait_for(&mut seen, |s| matches!(s, Seen::Machine(_))).await;
-    let voice = || async {
-        match client.call(Command::Voice).await.unwrap() {
-            ServerMessage::Voice { voice, .. } => voice,
-            other => panic!("expected the voice settings, got {other:?}"),
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let log = log.clone();
+            tokio::spawn(async move {
+                let note = |entry: Value| log.lock().unwrap().push(entry);
+                let dialled = |request: &Request, response: Response| {
+                    let key = request.headers().get("authorization").and_then(|v| v.to_str().ok());
+                    note(json!({"dialled": request.uri().to_string(), "auth": key}));
+                    Ok(response)
+                };
+                let mut socket = tokio_tungstenite::accept_hdr_async(stream, dialled).await.unwrap();
+                let event = |body: Value| Message::text(body.to_string());
+                let speech = |bytes: &str| BASE64.encode(bytes);
+                while let Some(Ok(Message::Text(text))) = socket.next().await {
+                    let message: Value = serde_json::from_str(&text).unwrap();
+                    let said = match message["type"].as_str().unwrap() {
+                        "input_audio_buffer.append" => {
+                            let audio = BASE64.decode(message["audio"].as_str().unwrap()).unwrap();
+                            String::from_utf8(audio).unwrap()
+                        }
+                        kind => {
+                            note(message.clone());
+                            kind.to_owned()
+                        }
+                    };
+                    let answers = match said.as_str() {
+                        "hello" => vec![
+                            json!({"type": "input_audio_buffer.speech_started"}),
+                            json!({"type": "conversation.item.input_audio_transcription.completed",
+                                   "transcript": "what do I like"}),
+                            json!({"type": "response.output_audio_transcript.delta", "delta": "You like "}),
+                            json!({"type": "response.output_audio.delta", "delta": speech("VOICE1")}),
+                            json!({"type": "response.function_call_arguments.done", "call_id": "c1",
+                                   "name": "remember", "arguments": "{\"fact\": \"likes hojicha\"}"}),
+                        ],
+                        "response.create" => vec![
+                            json!({"type": "response.output_audio_transcript.delta", "delta": "tea."}),
+                            json!({"type": "response.output_audio.delta", "delta": speech("VOICE2")}),
+                            json!({"type": "response.output_audio_transcript.done", "transcript": "You like tea."}),
+                        ],
+                        "work" => vec![
+                            json!({"type": "response.function_call_arguments.done", "call_id": "c2",
+                                   "name": "work", "arguments": "{\"task\": \"say hi\"}"}),
+                        ],
+                        "bye" => {
+                            let _ = socket.close(None).await;
+                            break;
+                        }
+                        _ => vec![],
+                    };
+                    for answer in answers {
+                        socket.send(event(answer)).await.unwrap();
+                    }
+                }
+            });
         }
-    };
-    let transcribe = || Command::Transcribe {
-        audio: BASE64.encode("RECORDED-SPEECH"),
-        format: "m4a".into(),
+    });
+    port
+}
+
+/// The next `count` finished chat messages, as `bot_says` writes them.
+async fn chat_lines(seen: &mut mpsc::UnboundedReceiver<Seen>, count: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    while lines.len() < count {
+        if let Seen::Chat(_, message) = timeout(WAIT, seen.recv()).await.unwrap().unwrap()
+            && message.done
+        {
+            lines.push(match message.role {
+                Role::Bot => message.text,
+                role => format!("{role:?}: {}", message.text),
+            });
+        }
+    }
+    lines
+}
+
+#[tokio::test]
+async fn voice_call_connects_the_device_to_a_speech_model_that_acts_as_the_bot() {
+    use mphant_protocol::VoiceSettings;
+
+    let home = Home::new("call");
+    let (client, mut seen) = observed(&home.0, "phone", true).await;
+    create_fake_bot(&client, &home.0).await;
+    let start = || Command::StartCall { bot: "pal".into() };
+    let voice = |engine: &str| VoiceSettings {
+        engine: engine.into(),
+        model: "voice-model".into(),
+        voice: "marin".into(),
     };
 
-    // Out of the box the device listens and speaks; the hub has nothing to
-    // call and says so.
-    assert_eq!(voice().await, VoiceSettings::default());
-    let unset = refusal(&client, transcribe()).await;
-    assert_eq!(unset, "this hub has no listener; the device has to listen itself");
-    let unset = refusal(&client, Command::Speak { text: "hi".into() }).await;
-    assert_eq!(unset, "this hub has no speaker; the device has to speak itself");
-
-    // Settings are checked when they are saved.
-    let chosen = VoiceSettings {
-        listen: Some(Listener {
-            engine: "openai".into(),
-            model: "whisper-test".into(),
-            language: Some("ja".into()),
-        }),
-        speak: Some(Speaker {
-            engine: "openai".into(),
-            model: "tts-test".into(),
-            voice: "alloy".into(),
-        }),
+    // No model, no call; and only providers with such a model can be chosen.
+    let unset = refusal(&client, start()).await;
+    assert!(unset.starts_with("no voice model is chosen for this machine"), "{unset}");
+    let wrong = refusal(&client, Command::SetVoice { voice: Some(voice("groq")) }).await;
+    assert!(wrong.starts_with("`groq` has no voice model known here"), "{wrong}");
+    let chosen = client.call(Command::SetVoice { voice: Some(voice("openai")) }).await.unwrap();
+    assert!(matches!(chosen, ServerMessage::Done { .. }), "{chosen:?}");
+    let ServerMessage::Voice { voice: saved, .. } = client.call(Command::Voice).await.unwrap() else {
+        panic!("the voice settings were not returned");
     };
-    let mut unknown = chosen.clone();
-    unknown.listen.as_mut().unwrap().engine = "nobody".into();
-    let refused = refusal(&client, Command::SetVoice { voice: unknown }).await;
-    assert_eq!(refused, "unknown voice provider `nobody`");
-    let mut mute = chosen.clone();
-    mute.speak.as_mut().unwrap().voice = " ".into();
-    let refused = refusal(&client, Command::SetVoice { voice: mute }).await;
-    assert!(refused.starts_with("a speaking voice needs a name"), "{refused}");
-    let saved = client.call(Command::SetVoice { voice: chosen.clone() }).await.unwrap();
-    assert!(matches!(saved, ServerMessage::Done { .. }), "{saved:?}");
-    assert_eq!(voice().await, chosen);
-
-    // Without the provider's key nothing is sent anywhere.
-    let keyless = refusal(&client, transcribe()).await;
+    assert_eq!(saved, Some(voice("openai")));
+    // Without the provider's key nothing is dialled.
+    let keyless = refusal(&client, start()).await;
     assert!(keyless.contains("mphantd vault set openai"), "{keyless}");
 
-    // Point both at a provider of the user's own, as `voice.toml` allows.
-    std::fs::write(home.0.join("fake_voice.py"), FAKE_VOICE).unwrap();
-    let mut provider = tokio::process::Command::new("python3")
-        .arg(home.0.join("fake_voice.py"))
-        .arg(home.0.join("voice.log"))
-        .stdout(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let mut port = String::new();
-    let mut stdout = BufReader::new(provider.stdout.take().unwrap());
-    timeout(WAIT, stdout.read_line(&mut port)).await.unwrap().unwrap();
-    let base = format!("base_url = \"http://127.0.0.1:{}/v1\"\nkey = \"voice-key\"\n", port.trim());
+    // A provider of the user's own, as `voice.toml` allows.
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let port = start_voice_provider(log.clone()).await;
     let config = format!(
-        "[listen]\nengine = \"mine\"\nmodel = \"whisper-test\"\nlanguage = \"ja\"\n{base}\n\
-         [speak]\nengine = \"mine\"\nmodel = \"tts-test\"\nvoice = \"alloy\"\n{base}"
+        "engine = \"mine\"\nmodel = \"voice-model\"\nvoice = \"marin\"\ntranscribe = \"stt-test\"\n\
+         base_url = \"http://127.0.0.1:{port}/v1\"\nkey = \"voice-key\"\n"
     );
     std::fs::write(home.0.join("voice.toml"), config).unwrap();
     let vault = Vault { home: home.0.clone(), backend: Backend::File };
     vault.set("voice-key", "sk-voice").unwrap();
 
-    let ServerMessage::Text { text, .. } = client.call(transcribe()).await.unwrap() else {
-        panic!("the recording was not transcribed");
-    };
-    assert_eq!(text, "こんにちは");
-    let spoken = client.call(Command::Speak { text: "Good morning.".into() }).await.unwrap();
-    let ServerMessage::Audio { audio, format, .. } = spoken else {
-        panic!("nothing was spoken: {spoken:?}");
-    };
-    assert_eq!(format, "mp3");
-    assert_eq!(BASE64.decode(audio).unwrap(), b"MP3:Good morning.");
+    assert!(matches!(client.call(start()).await.unwrap(), ServerMessage::Done { .. }));
+    client.send_audio(b"hello".to_vec());
 
-    let log: Vec<Value> = std::fs::read_to_string(home.0.join("voice.log"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
+    // The user cut in, was written down, and the model answered in its own
+    // voice, using one of the bot's tools on the way.
+    wait_for(&mut seen, |s| matches!(s, Seen::CallInterrupted)).await;
+    wait_for(&mut seen, |s| matches!(s, Seen::CallAudio(audio) if audio == b"VOICE1")).await;
+    wait_for(&mut seen, |s| matches!(s, Seen::CallAudio(audio) if audio == b"VOICE2")).await;
+    let memory = std::fs::read_to_string(home.0.join("bots/pal/MEMORY.md")).unwrap();
+    assert_eq!(memory, "- likes hojicha\n");
+    let kept: Vec<String> = history(&client)
+        .await
+        .into_iter()
+        .map(|m| match m.role {
+            Role::Bot => m.text,
+            role => format!("{role:?}: {}", m.text),
+        })
         .collect();
-    assert_eq!(log[0]["path"], "/v1/audio/transcriptions");
-    assert_eq!(log[0]["auth"], "Bearer sk-voice");
-    assert_eq!(log[0]["type"], "multipart/form-data");
-    assert_eq!((&log[0]["model"], &log[0]["language"], &log[0]["file"]), (&json!(true), &json!(true), &json!(true)));
-    assert_eq!(log[1]["path"], "/v1/audio/speech");
-    let asked = json!({"model": "tts-test", "voice": "alloy", "input": "Good morning.", "response_format": "mp3"});
-    assert_eq!(log[1]["body"], asked);
+    assert_eq!(kept, ["User: what do I like", "You like ", "Action: Remember a fact", "tea."]);
 
-    // What the provider refuses and what is out of bounds reach the caller.
-    let refused = refusal(&client, Command::Speak { text: "forbidden word".into() }).await;
-    assert_eq!(refused, "the provider answered 400 Bad Request: no such voice");
-    let long = refusal(&client, Command::Speak { text: "a".repeat(1501) }).await;
-    assert_eq!(long, "speech has 1 to 1500 characters at a time");
-    let odd = Command::Transcribe { audio: BASE64.encode("x"), format: "exe".into() };
-    assert_eq!(refusal(&client, odd).await, "recordings can be m4a, mp3, wav, webm, ogg, flac");
+    // The session was set up as the bot, with its tools and one that reaches
+    // its engine, and the key went only to the provider.
+    {
+        let log = log.lock().unwrap();
+        assert_eq!(log[0], json!({"dialled": "/v1/realtime?model=voice-model", "auth": "Bearer sk-voice"}));
+        let session = &log[1]["session"];
+        assert_eq!((&log[1]["type"], &session["type"]), (&json!("session.update"), &json!("realtime")));
+        let told = session["instructions"].as_str().unwrap();
+        assert!(told.contains("# Pal") && told.contains("This is a voice call"), "{told}");
+        assert_eq!(session["audio"]["output"]["voice"], "marin");
+        assert_eq!(session["audio"]["input"]["format"], json!({"type": "audio/pcm", "rate": 24000}));
+        let offered: Vec<&str> = session["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| {
+                assert_eq!(tool["type"], "function");
+                tool["name"].as_str().unwrap()
+            })
+            .collect();
+        assert!(offered.contains(&"remember") && offered.last() == Some(&"work"), "{offered:?}");
+        assert_eq!(log[2]["session"]["audio"]["input"]["transcription"]["model"], "stt-test");
+        let result = json!({"type": "function_call_output", "call_id": "c1", "output": "Remembered."});
+        assert_eq!(log[3]["item"], result);
+        assert_eq!(log[4]["type"], "response.create");
+    }
 
-    // A setting saved from a device keeps the hand-written address.
-    let mut retuned = voice().await;
-    retuned.speak.as_mut().unwrap().voice = "nova".into();
-    client.call(Command::SetVoice { voice: retuned }).await.unwrap();
-    let kept = std::fs::read_to_string(home.0.join("voice.toml")).unwrap();
-    assert!(kept.contains("voice = \"nova\"") && kept.matches("base_url").count() == 2, "{kept}");
+    // Real work goes to the bot's engine, which is told what was said on the
+    // call it did not hear, and its answer goes back to the model.
+    client.send_audio(b"work".to_vec());
+    let worked = chat_lines(&mut seen, 4).await;
+    assert_eq!(
+        worked,
+        ["Action: From the call: say hi", "Hello there", "Action: look around", "You said: say hi"]
+            .map(|line| line.replace("You said: say hi", &worked[3]))
+    );
+    let prompt = agent_log(&home.0).pop().unwrap().pop().unwrap();
+    assert!(prompt.contains("User: what do I like\nYou: You like tea."), "{prompt}");
+    assert!(prompt.ends_with("\n\nsay hi"), "{prompt}");
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let handed_back = loop {
+        let found = log.lock().unwrap().iter().find(|e| e["item"]["call_id"] == "c2").cloned();
+        match found {
+            Some(entry) => break entry,
+            None => assert!(tokio::time::Instant::now() < deadline, "the result never went back"),
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let output = handed_back["item"]["output"].as_str().unwrap();
+    assert!(output.starts_with("Hello thereYou said: "), "{output}");
 
-    // A bot does not choose who listens, and a read-only device costs nothing.
+    // When the provider hangs up, the device is told why.
+    client.send_audio(b"bye".to_vec());
+    wait_for(&mut seen, |s| {
+        matches!(s, Seen::CallEnded(Some(reason)) if reason == "the voice provider ended the call")
+    })
+    .await;
+
+    // Calls are for people: not for bots, not for devices that only watch.
     let addr = std::fs::read_to_string(home.0.join("listen")).unwrap();
-    let mut bot = Connection::connect(&addr, &pair(&home.0, "bot:pal", true)).await.unwrap();
-    let set = Command::SetVoice { voice: VoiceSettings::default() };
-    let ServerMessage::Failed { message, .. } = bot.call(set).await.unwrap() else {
+    for (device, control, refused) in [
+        ("bot:caller", true, "bots cannot place calls"),
+        ("tablet", false, "this device is paired read-only"),
+    ] {
+        let mut other = Connection::connect(&addr, &pair(&home.0, device, control)).await.unwrap();
+        let ServerMessage::Failed { message, .. } = other.call(start()).await.unwrap() else {
+            panic!("{device} placed a call");
+        };
+        assert_eq!(message, refused);
+    }
+    let mut bot = Connection::connect(&addr, &pair(&home.0, "bot:x", true)).await.unwrap();
+    let ServerMessage::Failed { message, .. } =
+        bot.call(Command::SetVoice { voice: None }).await.unwrap()
+    else {
         panic!("a bot changed the voice settings");
     };
     assert_eq!(message, "bots cannot change the voice settings");
-    let mut watcher = Connection::connect(&addr, &pair(&home.0, "tablet", false)).await.unwrap();
-    assert!(matches!(watcher.call(Command::Voice).await.unwrap(), ServerMessage::Voice { .. }));
-    let ServerMessage::Failed { message, .. } = watcher.call(transcribe()).await.unwrap() else {
-        panic!("a read-only device used the listener");
-    };
-    assert_eq!(message, "this device is paired read-only");
 }
 
 #[tokio::test]
-async fn spoken_message_asks_the_bot_for_a_spoken_answer() {
-    let home = Home::new("spoken");
-    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+async fn hanging_up_ends_the_call_at_the_provider() {
+    let home = Home::new("hangup");
+    let (client, mut seen) = observed(&home.0, "phone", true).await;
     create_fake_bot(&client, &home.0).await;
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let port = start_voice_provider(log.clone()).await;
+    // This one takes its settings the way xAI does and needs no key.
+    let config = format!(
+        "engine = \"mine\"\nmodel = \"grok voice\"\nvoice = \"eve\"\ndialect = \"xai\"\n\
+         base_url = \"http://127.0.0.1:{port}/v1\"\n"
+    );
+    std::fs::write(home.0.join("voice.toml"), config).unwrap();
 
-    let spoken = Command::Say { bot: "pal".into(), text: "what time is it".into(), spoken: true };
-    client.call(spoken).await.unwrap();
-    // The chat shows what was said; the engine is also told it was said aloud.
-    let said = bot_says(&mut seen).await;
-    assert_eq!(said[0], "User: what time is it");
-    let prompt = agent_log(&home.0).pop().unwrap().pop().unwrap();
-    assert!(prompt.starts_with("(Voice call:") && prompt.ends_with("\n\nwhat time is it"), "{prompt}");
+    let start = Command::StartCall { bot: "pal".into() };
+    assert!(matches!(client.call(start).await.unwrap(), ServerMessage::Done { .. }));
+    client.send_audio(b"hello".to_vec());
+    wait_for(&mut seen, |s| matches!(s, Seen::CallAudio(_))).await;
+    {
+        let log = log.lock().unwrap();
+        assert_eq!(log[0], json!({"dialled": "/v1/realtime?model=grok%20voice", "auth": null}));
+        let session = &log[1]["session"];
+        assert_eq!((&session["voice"], &session["turn_detection"]["type"]), (&json!("eve"), &json!("server_vad")));
+        assert!(session.get("type").is_none(), "{session}");
+    }
+
+    // After hanging up nothing more is played, and the device is not told
+    // about an end it asked for itself.
+    assert!(matches!(client.call(Command::EndCall).await.unwrap(), ServerMessage::Done { .. }));
+    while seen.try_recv().is_ok() {}
+    client.send_audio(b"hello".to_vec());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    while let Ok(event) = seen.try_recv() {
+        assert!(!matches!(event, Seen::CallAudio(_) | Seen::CallEnded(_)), "{event:?}");
+    }
+    // What was being written when the call was cut is finished, not left open.
+    assert!(history(&client).await.iter().all(|m| m.done));
 }

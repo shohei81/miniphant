@@ -15,8 +15,8 @@ use anyhow::{Context, Result, bail};
 use mphant_protocol::{ChatMessage, Role, ServerMessage};
 use serde_json::{Value, json};
 use tokio::sync::futures::Notified;
-use tokio::sync::{Notify, mpsc};
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use crate::acp::{self, Incoming};
 use crate::bots::{self, Definition, Engine};
@@ -32,6 +32,12 @@ const FLUSH: Duration = Duration::from_millis(100);
 const STOP_GRACE: Duration = Duration::from_secs(10);
 const MAX_SAY_CHARS: usize = 20_000;
 const MAX_HISTORY: usize = 500;
+/// How long a voice call waits for work it handed to the engine.
+const HAND_OVER_WAIT: Duration = Duration::from_secs(10 * 60);
+/// Lines of voice calls kept for the engine's next turn.
+const MAX_HEARD_LINES: usize = 60;
+/// Shown for speech on a call that could not be written down.
+const INAUDIBLE: &str = "(inaudible)";
 
 /// A bot's conversation while the hub runs.
 pub(crate) struct Chat {
@@ -40,15 +46,21 @@ pub(crate) struct Chat {
     state: Arc<Mutex<State>>,
 }
 
-struct State {
+pub(crate) struct State {
     next_seq: u64,
     /// Messages still being written; they are not in the file yet.
     live: Vec<ChatMessage>,
+    /// What was said on voice calls since the engine last took a turn.
+    heard: Vec<String>,
 }
 
 enum Job {
-    /// Answer the message `seq`.
-    Turn { seq: u64, text: String },
+    /// Answer the message `seq`. `answer` also gets what the bot said.
+    Turn {
+        seq: u64,
+        text: String,
+        answer: Option<oneshot::Sender<String>>,
+    },
     /// Start the conversation over.
     Reset,
 }
@@ -116,10 +128,14 @@ pub(crate) struct Reply<'a> {
     actions: Vec<(String, ChatMessage)>,
     shown: Instant,
     dirty: bool,
+    /// Everything the bot wrote in words during this turn.
+    said: String,
+    /// The user's message while they are still speaking on a call.
+    speaking: Option<ChatMessage>,
 }
 
 impl<'a> Reply<'a> {
-    fn new(hub: &'a Hub, bot: &'a Definition, state: &'a Mutex<State>) -> Self {
+    pub(crate) fn new(hub: &'a Hub, bot: &'a Definition, state: &'a Mutex<State>) -> Self {
         Self {
             hub,
             bot,
@@ -128,7 +144,44 @@ impl<'a> Reply<'a> {
             actions: Vec::new(),
             shown: Instant::now(),
             dirty: false,
+            said: String::new(),
+            speaking: None,
         }
+    }
+
+    /// Marks the place of what the user is saying right now, so it stays
+    /// ahead of the bot's answer once its words are known.
+    pub(crate) fn user_speaking(&mut self) {
+        if self.speaking.is_none() {
+            let message = self.message(Role::User, "…", false);
+            self.show(&message);
+            self.speaking = Some(message);
+        }
+    }
+
+    /// Shows what the user said aloud, and keeps it for the engine.
+    pub(crate) fn user(&mut self, text: &str) {
+        let text = text.trim();
+        let mut message = match self.speaking.take() {
+            Some(message) => message,
+            None if text.is_empty() => return,
+            None => self.message(Role::User, "", true),
+        };
+        message.text = if text.is_empty() { INAUDIBLE } else { text }.to_owned();
+        message.done = true;
+        self.show(&message);
+        if !text.is_empty() {
+            self.hear(format!("User: {text}"));
+        }
+    }
+
+    /// Keeps a line of a voice call to tell the engine about later.
+    pub(crate) fn hear(&self, line: String) {
+        let mut state = self.state.lock().expect("chat lock");
+        if state.heard.len() == MAX_HEARD_LINES {
+            state.heard.remove(0);
+        }
+        state.heard.push(line);
     }
 
     fn message(&self, role: Role, text: &str, done: bool) -> ChatMessage {
@@ -168,6 +221,7 @@ impl<'a> Reply<'a> {
         if chunk.is_empty() {
             return;
         }
+        self.said.push_str(chunk);
         match &mut self.text {
             Some(message) => message.text.push_str(chunk),
             None => self.text = Some(self.message(Role::Bot, chunk, false)),
@@ -226,8 +280,11 @@ impl<'a> Reply<'a> {
     }
 
     /// Ends everything still open, however the turn ended.
-    fn finish(&mut self) {
+    pub(crate) fn finish(&mut self) {
         self.close_text();
+        if self.speaking.is_some() {
+            self.user("");
+        }
         for (_, mut message) in std::mem::take(&mut self.actions) {
             message.done = true;
             self.show(&message);
@@ -311,6 +368,7 @@ impl Hub {
             state: Arc::new(Mutex::new(State {
                 next_seq,
                 live: Vec::new(),
+                heard: Vec::new(),
             })),
         });
         chats.insert(bot.name.clone(), chat.clone());
@@ -347,9 +405,44 @@ impl Hub {
             .send(Job::Turn {
                 seq: message.seq,
                 text: prompt.unwrap_or(text).to_owned(),
+                answer: None,
             })
             .ok()
             .context("the bot was removed")
+    }
+
+    /// The bot's conversation, for a voice call to write into.
+    pub(crate) fn call_state(self: &Arc<Self>, bot: &Definition) -> Result<Arc<Mutex<State>>> {
+        Ok(self.chat(bot)?.state.clone())
+    }
+
+    /// Hands a task from a voice call to the bot's engine and waits for
+    /// what it answers. The work shows in the chat like any other turn.
+    pub(crate) async fn hand_over(self: &Arc<Self>, bot: &Definition, task: &str) -> Result<String> {
+        let task = task.trim();
+        if task.is_empty() || task.chars().count() > MAX_SAY_CHARS {
+            bail!("a task has 1 to {MAX_SAY_CHARS} characters");
+        }
+        let chat = self.chat(bot)?;
+        let shown = format!("From the call: {task}");
+        let message = Reply::new(self, bot, &chat.state).message(Role::Action, &shown, true);
+        self.show(bot, &chat.state, &message);
+        let (answer, answered) = oneshot::channel();
+        chat.jobs
+            .send(Job::Turn {
+                seq: message.seq,
+                text: task.to_owned(),
+                answer: Some(answer),
+            })
+            .ok()
+            .context("the bot was removed")?;
+        match timeout(HAND_OVER_WAIT, answered).await {
+            Ok(Ok(said)) if said.trim().is_empty() => Ok("Done; there was nothing to report.".to_owned()),
+            Ok(Ok(said)) => Ok(said),
+            Ok(Err(_)) => bail!("the bot was removed"),
+            // The work goes on; only the caller stops waiting.
+            Err(_) => Ok("This is taking long. It keeps running and the result will be in the chat.".to_owned()),
+        }
     }
 
     /// The last `limit` messages, including the ones being written.
@@ -430,8 +523,8 @@ impl Hub {
                     continue;
                 }
             };
-            let (seq, text) = match job {
-                Job::Turn { seq, text } => (seq, text),
+            let (seq, mut text, answer) = match job {
+                Job::Turn { seq, text, answer } => (seq, text, answer),
                 Job::Reset => {
                     running = None;
                     if let Err(e) = self.reset(&name, &state) {
@@ -449,6 +542,15 @@ impl Hub {
                     continue;
                 }
             };
+            // What was said on a voice call never went through the engine.
+            let heard = std::mem::take(&mut state.lock().expect("chat lock").heard);
+            if !heard.is_empty() {
+                text = format!(
+                    "(Since your last message here you were on a voice call with the user. \
+                     What was said:\n{}\n)\n\n{text}",
+                    heard.join("\n")
+                );
+            }
             self.set_busy(&name, true);
             let mut reply = Reply::new(&self, &bot, &state);
             let stopped = stop.notified();
@@ -459,11 +561,17 @@ impl Hub {
                 .turn(&bot, &mut running, &text, stopped, &mut reply)
                 .await;
             reply.finish();
+            let mut said = std::mem::take(&mut reply.said);
             if let Err(e) = outcome {
                 // Whatever state the engine is in, the next turn starts a
                 // new one.
                 running = None;
                 reply.problem(&format!("{e:#}"));
+                said = format!("error: {e:#}");
+            }
+            if let Some(answer) = answer {
+                // Whoever handed this over may have stopped waiting.
+                let _ = answer.send(said);
             }
             let answered = serde_json::to_string(&ServerMessage::Answered {
                 bot: name.clone(),
@@ -665,3 +773,10 @@ impl Hub {
 
 /// Chats by bot name.
 pub(crate) type Chats = Mutex<HashMap<String, Arc<Chat>>>;
+
+impl Drop for Reply<'_> {
+    /// A turn or a call that is abandoned leaves no message half written.
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
