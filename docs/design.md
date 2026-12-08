@@ -19,6 +19,7 @@ Grok Bot.
 | Transport | TLS 1.3 WebSocket. The hub holds a self-signed certificate; clients pin its SHA-256, learned from the pairing code. No certificate authority, no plaintext mode. |
 | Auth | Each device pairs once and gets a pairing code: certificate fingerprint plus a bearer secret, sent in the WebSocket upgrade. The hub stores only the secret's SHA-256. Devices are control or read-only. Revoking closes open connections. |
 | Runtime | herdr owns agent terminals. Miniphant depends on it through the socket API and never forks it. |
+| Bots | The hub owns the conversation, memory, routines, apps and approvals. What answers is pluggable per bot: a harness over the Agent Client Protocol, or a model provider's API with the hub running the tool loop. Bots do not run in herdr. |
 | Hub | `mphantd`, one per machine, written in Rust, single binary, SQLite and plain files. Runs next to herdr because the herdr socket is local. |
 | Machines | Local, remote (HTTPS and WebSocket, Tailscale as the documented path), SSH, cloud. A cloud host is just another machine. |
 | Client core | Rust library shared by all native clients, exposed to Swift and Kotlin through UniFFI. Shares protocol types with the hub. |
@@ -31,41 +32,64 @@ Grok Bot.
 ## Model
 
 - **Machine**: a host running `mphantd` and herdr.
-- **Bot**: a named, harness-independent definition. Instructions, memory,
-  skills, routines, allowed apps, default harness and model. The assistant and
-  a coding bot differ only in this definition.
-- **Session**: one run of a harness on a machine in a working directory,
-  optionally bound to a bot. Sessions started by hand in a terminal are
-  discovered from herdr and listed without a bot.
+- **Bot**: a named assistant with a conversation. Instructions, memory,
+  routines, apps, and the engine that answers. The engine can change; the
+  rest stays.
+- **Session**: a coding agent in a herdr terminal on a machine. Started by
+  hand or by herdr, discovered from herdr, shown as a live terminal.
 
-Each bot has one session. One-off work becomes separate sessions.
+Bots are for talking to; sessions are for watching and steering agents at
+work. A bot can look at sessions and instruct them.
 
-### Bot definition on disk
+### Conversations and engines
+
+The hub owns each bot's conversation. A device says something
+(`Command::Say`); the hub appends it to the transcript, hands it to the bot's
+engine, and relays what the engine does as chat messages to every device.
+Messages are numbered; one that is still being written is sent again with
+the same number as it grows, so clients replace rather than append and a
+reconnect only needs the history. One message is answered at a time;
+routines enter the same queue.
+
+An engine is one of:
+
+- **Harness over ACP.** The hub starts the harness's ACP server as a child
+  process (`opencode acp`, `npx @zed-industries/codex-acp`, ...), opens a
+  session in the bot's working directory, and sends prompts. Text chunks
+  become the bot's message, tool calls become action lines, and
+  `session/request_permission` becomes an approval on the user's devices. The
+  first prompt of a session carries the bot's instructions, since ACP has no
+  system prompt. The session id is kept so the conversation survives the
+  harness being stopped when idle. The hub offers the harness neither its
+  file system nor a terminal. One protocol covers every harness, and the
+  harness keeps its own sign-in, so subscriptions work.
+- **Provider.** The hub calls an OpenAI-compatible chat completions API and
+  runs the tool loop itself. The model gets the bot's instructions as the
+  system prompt and a fixed set of tools: remember, notify, routines, read
+  and (with approval) instruct coding sessions, and the tools of the
+  configured apps under the usual approval rules. It has no shell and no
+  files, so those rules cannot be bypassed.
 
 ```
 <home>/USER.md      facts about the user, shared by every bot
 <home>/bots/<name>/
-  bot.toml          title, harness, working directory
+  bot.toml          title, engine, model, working directory
   BOT.md            role and instructions, written by the user
   MEMORY.md         what this bot learned, written by the bot
   routines.toml     what, when, act or report, until
-  AGENTS.md         generated on every start from the files above
+  chat.jsonl        the conversation; older ones in chats/
+  session           the harness's id for the conversation
+  context.json      what a provider's model is shown again
 ```
 
-Starting a bot opens a herdr workspace, launches the harness with
-`agent.start`, waits until it accepts input, and prompts it to read
-`AGENTS.md`. This needs nothing harness-specific, so every harness herdr can
-start works. Harnesses that load `AGENTS.md` from the working directory by
-themselves simply see it twice.
+### How a harness bot reaches the hub
 
-### How bots reach the hub
-
-Bots use the `mphant` command line, the same way agents drive herdr through
+It runs the `mphant` command line, the same way agents drive herdr through
 its CLI. Every harness can run a shell command, so nothing needs configuring
 per harness. Each bot is paired as its own device (`bot:<name>`) and finds its
-link through `MPHANT_HOME` in its workspace, so the hub knows which bot is
-calling. A bot can notify the user's devices, look at and prompt other
-sessions, and manage its own routines.
+link through `MPHANT_HOME` in its environment, so the hub knows which bot is
+calling. A bot can notify the user's devices, look at and prompt coding
+sessions, and manage its own routines. A provider bot gets the same as tools.
 
 - **Memory**: a plain file the bot reads and appends to. Facts in `USER.md`
   reach every bot; facts in `MEMORY.md` stay with one.
@@ -98,9 +122,12 @@ A sidebar with two tabs, the same on macOS and Android.
 - **Sessions**: every session on every machine, grouped by machine, with
   status, last activity, pinning, search, and the inbox.
 - **Bots**: the roster of bots, grouped by machine. Selecting a bot opens its
-  permanent conversation; its routines sit beside it.
+  conversation as a chat, with what it did inline and its routines beside it.
+- **Inbox**: sessions waiting for an answer and approvals waiting for a
+  decision, from every machine.
 
-The main pane shows the real terminal on macOS and a chat rendering on Android.
+A session's main pane shows the real terminal on macOS and a text rendering
+on Android. A bot's main pane is the same chat everywhere.
 
 ## Verified against herdr 0.9.5
 
@@ -114,9 +141,12 @@ The main pane shows the real terminal on macOS and a chat rendering on Android.
   then has no `agent` field and refuses prompts until `interactive_ready`.
 - `agent.read` with `source: recent` is refused for a busy full-screen agent
   (`agent_not_idle`); `source: visible` always works.
-- A bot on opencode read its instructions and memory, then ran
-  `mphant notify`; the notice arrived on a connected client. A routine with a
-  one-minute interval started that bot by itself and got the same result.
+- A bot on opencode, driven over ACP (`opencode acp`, 1.19.6): it was told its
+  instructions in the first prompt, appended to its memory file, ran
+  `mphant notify` (the notice arrived on a connected client), was interrupted
+  with `session/cancel`, and continued its session after the hub restarted
+  (`session/load`). `omp acp` and `hermes acp` exist on the same machine and
+  are untested.
 
 ## Risks
 
@@ -127,15 +157,22 @@ The main pane shows the real terminal on macOS and a chat rendering on Android.
 - The inbox depends on herdr reporting `blocked`. An opencode permission
   dialog was reported as `working`, so that prompt did not reach the inbox.
   herdr's per-harness integrations (`herdr integration install`) may be needed.
-- A conversation cannot move between harnesses losslessly; switching hands over
-  a summary.
+- A conversation cannot move between engines losslessly: after a switch the
+  new engine starts with the bot's instructions and memory, not the old
+  context. The transcript stays readable for the user.
+- A harness bot runs with the user's rights on the hub's machine. Approvals
+  cover what the harness asks about and what goes through apps; the harness's
+  own permission settings decide the rest. A provider bot has no such gap.
 - Whether subscription plans allow scheduled, unattended runs is unchecked.
 
 ## Open
 
 - Voice model and transport.
 - Wake word on Android.
-- Bot-to-bot messaging and group conversations beyond what herdr provides.
+- Bot-to-bot messaging and group conversations.
+- Giving a harness the apps as native tools (ACP lets a client hand MCP
+  servers to a session) instead of through the `mphant` command line.
+- Images and files in a conversation.
 
 ## Order of work
 

@@ -6,7 +6,9 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use mphant_client::Connection;
-use mphant_protocol::{Bot, Command, PairingLink, Routine, ServerMessage, Session};
+use mphant_protocol::{
+    Bot, ChatMessage, Command, PairingLink, Role, Routine, ServerMessage, Session,
+};
 
 const USAGE: &str = "usage: mphant <command>
   login <link>               save the link printed by `mphantd pair`
@@ -16,9 +18,14 @@ const USAGE: &str = "usage: mphant <command>
   prompt <session> <text>    send a prompt
   keys <session> <key>...    press keys, e.g. `enter`, `esc`, `1`
   bots                       list bots
-  bot new <name> <harness> [--title T] [--cwd DIR] [--instructions FILE]
-  bot start <name>           make sure the bot's session is running
-  bot remove <name>          delete the bot's definition and memory
+  bot new <name> <engine> [--model M] [--title T] [--cwd DIR] [--instructions FILE]
+                             <engine> is a harness (opencode, codex, claude, gemini,
+                             omp, hermes) or a provider with --model (openai,
+                             anthropic, google, xai, openrouter, groq, ollama)
+  chat <bot> [text]          talk to a bot; without text, show the conversation
+  bot stop <name>            interrupt what the bot is doing
+  bot reset <name>           start the bot's conversation over
+  bot remove <name>          delete the bot's definition, memory and conversation
   notify <title> <body>      show a notice on every connected device
   notices                    print notices as they arrive
   routines                   list every bot's routines
@@ -28,13 +35,15 @@ const USAGE: &str = "usage: mphant <command>
   apps                       list the apps configured on the hub
   app tools <app>            describe an app's tools as JSON
   app call <app> <tool> [json]  call a tool; may wait for approval
-  approvals                  list app calls waiting for approval
+  approvals                  list what waits for your approval
   approve <id> | deny <id>   answer one
 <session> is the pane shown in `sessions`, e.g. w1:p1";
 
 /// Lines of terminal shown per waiting session in `inbox`.
 const INBOX_LINES: u32 = 15;
 const DEFAULT_READ_LINES: u32 = 40;
+/// Messages shown by `chat <bot>`.
+const CHAT_LINES: u32 = 30;
 
 fn login_path() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("MPHANT_HOME") {
@@ -109,13 +118,10 @@ fn print(machine: &Machine) {
             println!("  {}", s.workspace);
             workspace = Some(&s.workspace);
         }
-        let agent = match &s.bot {
-            Some(bot) => format!("{} · {bot}", s.agent),
-            None => s.agent.clone(),
-        };
         println!(
-            "    [{}] {agent} ({}) {}",
+            "    [{}] {} ({}) {}",
             s.status,
+            s.agent,
             s.pane_id,
             s.title.as_deref().unwrap_or("")
         );
@@ -202,8 +208,9 @@ fn parse_routine(name: &str, options: &[&str]) -> Result<Routine> {
     Ok(routine)
 }
 
-async fn new_bot(name: &str, harness: &str, options: &[&str]) -> Result<()> {
-    let (mut title, mut cwd, mut instructions) = (name.to_owned(), None, String::new());
+async fn new_bot(name: &str, engine: &str, options: &[&str]) -> Result<()> {
+    let (mut title, mut model, mut cwd) = (name.to_owned(), None, None);
+    let mut instructions = String::new();
     let mut options = options.iter();
     while let Some(option) = options.next() {
         let value = *options
@@ -211,6 +218,7 @@ async fn new_bot(name: &str, harness: &str, options: &[&str]) -> Result<()> {
             .with_context(|| format!("{option} needs a value"))?;
         match *option {
             "--title" => title = value.to_owned(),
+            "--model" => model = Some(value.to_owned()),
             "--cwd" => cwd = Some(value.to_owned()),
             "--instructions" => {
                 instructions = fs::read_to_string(value)
@@ -222,12 +230,57 @@ async fn new_bot(name: &str, harness: &str, options: &[&str]) -> Result<()> {
     let create = Command::CreateBot {
         name: name.to_owned(),
         title,
-        harness: harness.to_owned(),
+        engine: engine.to_owned(),
+        model,
         cwd,
         instructions,
     };
     call(&mut connect().await?, create).await?;
     Ok(())
+}
+
+/// Prints one message of a conversation. What the user said is only worth
+/// showing when reading back, not right after typing it.
+fn show(message: &ChatMessage, with_user: bool) {
+    let text = message.text.trim_end();
+    match message.role {
+        Role::User if with_user => println!("> {text}"),
+        Role::User => {}
+        Role::Routine => println!("> [routine] {text}"),
+        Role::Bot => println!("{text}"),
+        Role::Action => println!("  · {text}"),
+        Role::Problem => println!("  ! {text}"),
+    }
+}
+
+/// Says `text` to the bot and prints what it does until it has answered.
+async fn chat(bot: &str, text: &str) -> Result<()> {
+    let mut hub = connect().await?;
+    let said = hub
+        .send(Command::Say {
+            bot: bot.to_owned(),
+            text: text.to_owned(),
+        })
+        .await?;
+    // The message as the hub numbered it; the bot may still be answering
+    // earlier ones.
+    let mut mine = None;
+    loop {
+        match hub.recv().await? {
+            ServerMessage::Failed { id, message } if id == said => bail!(message),
+            ServerMessage::Chat { bot: from, message } if from == bot && message.done => {
+                if mine.is_none() && message.role == Role::User && message.text == text.trim() {
+                    mine = Some(message.seq);
+                } else if mine.is_some() {
+                    show(&message, false);
+                }
+            }
+            ServerMessage::Answered { bot: from, seq } if from == bot && Some(seq) == mine => {
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
 }
 
 async fn notices() -> Result<()> {
@@ -295,18 +348,40 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         ["bots"] => {
             let bots = bots(&mut connect().await?).await?;
             if bots.is_empty() {
-                println!("No bots. Create one with `mphant bot new <name> <harness>`.");
+                println!("No bots. Create one with `mphant bot new <name> <engine>`.");
             }
             for bot in bots {
-                let state = if bot.session.is_some() { "running" } else { "stopped" };
-                println!("{}\t{state}\t{}\t{}", bot.name, bot.harness, bot.title);
+                let state = if bot.busy { "busy" } else { "idle" };
+                let engine = match &bot.model {
+                    Some(model) => format!("{}:{model}", bot.engine),
+                    None => bot.engine.clone(),
+                };
+                println!("{}\t{state}\t{engine}\t{}", bot.name, bot.title);
             }
         }
-        ["bot", "new", name, harness, ref options @ ..] => new_bot(name, harness, options).await?,
-        ["bot", "start", name] => {
+        ["bot", "new", name, engine, ref options @ ..] => new_bot(name, engine, options).await?,
+        ["bot", "stop", name] => {
             let bot = (*name).to_owned();
-            call(&mut connect().await?, Command::StartBot { bot }).await?;
+            call(&mut connect().await?, Command::Stop { bot }).await?;
         }
+        ["bot", "reset", name] => {
+            let bot = (*name).to_owned();
+            call(&mut connect().await?, Command::NewChat { bot }).await?;
+        }
+        ["chat", bot] => {
+            let history = Command::History {
+                bot: (*bot).to_owned(),
+                limit: CHAT_LINES,
+            };
+            match connect().await?.call(history).await? {
+                ServerMessage::History { messages, .. } => {
+                    messages.iter().for_each(|m| show(m, true));
+                }
+                ServerMessage::Failed { message, .. } => bail!(message),
+                _ => {}
+            }
+        }
+        ["chat", bot, ref words @ ..] => chat(bot, &words.join(" ")).await?,
         ["bot", "remove", name] => {
             let bot = (*name).to_owned();
             call(&mut connect().await?, Command::RemoveBot { bot }).await?;
@@ -374,7 +449,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             }
             for a in waiting {
                 let who = a.bot.as_deref().unwrap_or("a device");
-                println!("#{}  {who} wants {}.{}\n{}", a.id, a.app, a.tool, a.arguments);
+                println!("#{}  {who}: {}\n{}", a.id, a.title, a.detail);
             }
         }
         [verdict @ ("approve" | "deny"), id] => {

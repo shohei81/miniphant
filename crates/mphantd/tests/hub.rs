@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use mphant_client::{Client, Connection, Error, Machine, Notice, Observer, Status};
 use mphant_protocol::{
-    Approval, Bot, Command, PairingCode, PairingLink, Routine, ServerMessage, Session,
+    Approval, Bot, ChatMessage, Command, PairingCode, Role, Routine, ServerMessage, Session,
 };
 use mphantd::vault::{Backend, Vault};
 use mphantd::{Config, devices};
@@ -377,6 +377,9 @@ enum Seen {
     Machine(Machine),
     Bots(Vec<Bot>),
     Approvals(Vec<Approval>),
+    Chat(String, ChatMessage),
+    Answered(String),
+    Cleared(String),
     Notice(Notice),
 }
 
@@ -395,6 +398,18 @@ impl Observer for Recorder {
 
     fn approvals_changed(&self, approvals: Vec<Approval>) {
         let _ = self.0.send(Seen::Approvals(approvals));
+    }
+
+    fn chat_message(&self, bot: String, message: ChatMessage) {
+        let _ = self.0.send(Seen::Chat(bot, message));
+    }
+
+    fn chat_answered(&self, bot: String, _seq: u64) {
+        let _ = self.0.send(Seen::Answered(bot));
+    }
+
+    fn chat_cleared(&self, bot: String) {
+        let _ = self.0.send(Seen::Cleared(bot));
     }
 
     fn notice(&self, notice: Notice) {
@@ -478,97 +493,15 @@ async fn refusal(client: &Client, command: Command) -> String {
     }
 }
 
-fn create_bot(name: &str, harness: &str, cwd: Option<&str>) -> Command {
+fn create_bot(name: &str, engine: &str, cwd: Option<&str>) -> Command {
     Command::CreateBot {
         name: name.into(),
         title: "Mail bot".into(),
-        harness: harness.into(),
+        engine: engine.into(),
+        model: None,
         cwd: cwd.map(str::to_owned),
         instructions: "Sort my inbox.".into(),
     }
-}
-
-#[tokio::test]
-async fn bot_starts_once_gets_its_instructions_and_can_notify() {
-    let home = Home::new("bot");
-    let mut herdr = start_herdr(&home.0);
-    let (client, mut seen) = observed(&home.0, "laptop", true).await;
-    let dir = home.0.join("bots/mail");
-
-    let created = client.call(create_bot("mail", "opencode", None)).await.unwrap();
-    assert!(matches!(created, ServerMessage::Done { .. }), "{created:?}");
-    wait_for(&mut seen, |s| {
-        matches!(s, Seen::Bots(bots) if bots.len() == 1 && bots[0].name == "mail" && bots[0].session.is_none())
-    })
-    .await;
-
-    let start = || Command::StartBot { bot: "mail".into() };
-    assert!(matches!(client.call(start()).await.unwrap(), ServerMessage::Done { .. }));
-    let workspace = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
-    assert_eq!(workspace["method"], "workspace.create");
-    assert_eq!(workspace["params"]["cwd"], dir.to_str().unwrap());
-    assert_eq!(workspace["params"]["label"], "Mail bot");
-    assert_eq!(
-        workspace["params"]["env"]["MPHANT_HOME"],
-        dir.join(".mphant").to_str().unwrap()
-    );
-    let agent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
-    assert_eq!(agent["method"], "agent.start");
-    assert_eq!(
-        agent["params"],
-        json!({ "name": "mail", "kind": "opencode", "pane_id": "w2:p1", "args": [] })
-    );
-
-    // Once the harness is ready it is told to read the generated instructions.
-    let briefing = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
-    assert_eq!(briefing["method"], "agent.prompt");
-    assert_eq!(briefing["params"]["target"], "w2:p1");
-    let instructions = dir.join("AGENTS.md");
-    assert!(briefing["params"]["text"].as_str().unwrap().contains(instructions.to_str().unwrap()));
-    let rendered = std::fs::read_to_string(&instructions).unwrap();
-    assert!(rendered.contains("Sort my inbox."), "{rendered}");
-    assert!(rendered.contains("/opt/mphant/bin/mphant notify"), "{rendered}");
-
-    // The bot list and the session list each learn about the session, in
-    // either order.
-    let (mut bot_running, mut session_owned) = (false, false);
-    while !(bot_running && session_owned) {
-        match timeout(WAIT, seen.recv()).await.unwrap().unwrap() {
-            Seen::Bots(bots) => bot_running = bots[0].session.as_deref() == Some("term_bot"),
-            Seen::Machine(m) => {
-                session_owned = m.sessions.iter().any(|s| s.bot.as_deref() == Some("mail"));
-            }
-            _ => {}
-        }
-    }
-
-    // Starting a running bot does nothing.
-    assert!(matches!(client.call(start()).await.unwrap(), ServerMessage::Done { .. }));
-    assert!(herdr.try_recv().is_err());
-
-    // The bot's own link lets it reach the user's devices under its name.
-    let link: PairingLink = std::fs::read_to_string(dir.join(".mphant/login"))
-        .unwrap()
-        .parse()
-        .unwrap();
-    let mut bot = Connection::connect(&link.addr, &link.code).await.unwrap();
-    let notify = Command::Notify {
-        title: "Done".into(),
-        body: "Inbox sorted".into(),
-    };
-    assert!(matches!(bot.call(notify).await.unwrap(), ServerMessage::Done { .. }));
-    wait_for(&mut seen, |s| {
-        matches!(s, Seen::Notice(n) if n.bot.as_deref() == Some("mail") && n.title == "Done" && n.body == "Inbox sorted")
-    })
-    .await;
-
-    // Removing the bot deletes its files and its access.
-    let remove = Command::RemoveBot { bot: "mail".into() };
-    assert!(matches!(client.call(remove).await.unwrap(), ServerMessage::Done { .. }));
-    wait_for(&mut seen, |s| matches!(s, Seen::Bots(bots) if bots.is_empty())).await;
-    assert!(!dir.exists());
-    let again = Connection::connect(&link.addr, &link.code).await;
-    assert!(matches!(again, Err(Error::Rejected)), "{:?}", again.err());
 }
 
 #[tokio::test]
@@ -583,45 +516,43 @@ async fn bot_definitions_are_validated() {
     let relative = refusal(&client, create_bot("mail", "codex", Some("src/project"))).await;
     assert!(relative.contains("absolute directory"), "{relative}");
 
+    let unknown = refusal(&client, create_bot("mail", "emacs", None)).await;
+    assert!(unknown.contains("unknown engine `emacs`"), "{unknown}");
+    // A provider cannot answer without knowing which model to call.
+    let modelless = refusal(&client, create_bot("mail", "openai", None)).await;
+    assert_eq!(modelless, "the engine `openai` needs a model");
+    assert!(!home.0.join("bots/mail").exists());
+
     let first = client.call(create_bot("mail", "codex", None)).await.unwrap();
     assert!(matches!(first, ServerMessage::Done { .. }), "{first:?}");
     let duplicate = refusal(&client, create_bot("mail", "codex", None)).await;
     assert!(duplicate.contains("already exists"), "{duplicate}");
 
-    let missing = refusal(&client, Command::StartBot { bot: "ghost".into() }).await;
-    assert_eq!(missing, "no bot named `ghost`");
+    let say = Command::Say { bot: "ghost".into(), text: "hi".into() };
+    assert_eq!(refusal(&client, say).await, "no bot named `ghost`");
+    let empty = Command::Say { bot: "mail".into(), text: "  ".into() };
+    assert!(refusal(&client, empty).await.starts_with("a message has 1 to"));
 }
 
 #[tokio::test]
-async fn read_only_device_cannot_manage_bots_or_notify() {
+async fn read_only_device_can_read_a_chat_but_not_take_part() {
     let home = Home::new("botro");
     let (client, mut seen) = observed(&home.0, "tablet", false).await;
     wait_for(&mut seen, |s| matches!(s, Seen::Machine(m) if !m.control)).await;
     for command in [
         create_bot("mail", "codex", None),
-        Command::StartBot { bot: "mail".into() },
         Command::RemoveBot { bot: "mail".into() },
+        Command::Say { bot: "mail".into(), text: "hi".into() },
+        Command::Stop { bot: "mail".into() },
+        Command::NewChat { bot: "mail".into() },
         Command::Notify { title: "hi".into(), body: String::new() },
     ] {
         assert_eq!(refusal(&client, command).await, "this device is paired read-only");
     }
     assert!(!home.0.join("bots").exists());
-}
-
-#[tokio::test]
-async fn failed_start_reports_herdr_and_closes_the_workspace() {
-    let home = Home::new("botfail");
-    let mut herdr = start_herdr(&home.0);
-    let (client, _seen) = observed(&home.0, "laptop", true).await;
-    client.call(create_bot("mail", "nonsense", None)).await.unwrap();
-
-    let message = refusal(&client, Command::StartBot { bot: "mail".into() }).await;
-    assert_eq!(message, "herdr: no such agent kind (unknown_kind)");
-    let created = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
-    assert_eq!(created["method"], "workspace.create");
-    let closed = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
-    assert_eq!(closed["method"], "workspace.close");
-    assert_eq!(closed["params"]["workspace_id"], "w2");
+    // Reading is allowed; there is just no such bot.
+    let history = Command::History { bot: "mail".into(), limit: 10 };
+    assert_eq!(refusal(&client, history).await, "no bot named `mail`");
 }
 
 /// Schedules of every routine of every bot, as people read them.
@@ -645,14 +576,13 @@ fn every_minute(name: &str) -> Routine {
 }
 
 #[tokio::test]
-async fn due_routine_starts_its_bot_and_prompts_it_once() {
+async fn due_routine_is_said_in_the_bots_conversation_once() {
     let home = Home::new("routine");
-    let mut herdr = start_herdr(&home.0);
     let (client, mut seen) = observed(&home.0, "laptop", true).await;
-    client.call(create_bot("mail", "opencode", None)).await.unwrap();
+    create_fake_bot(&client, &home.0).await;
 
     let set = Command::SetRoutine {
-        bot: "mail".into(),
+        bot: "pal".into(),
         routine: every_minute("brief"),
     };
     assert!(matches!(client.call(set).await.unwrap(), ServerMessage::Done { .. }));
@@ -660,35 +590,30 @@ async fn due_routine_starts_its_bot_and_prompts_it_once() {
         matches!(s, Seen::Bots(bots) if schedules(bots) == ["every 1m"])
     })
     .await;
-    // Nothing is due yet, so the bot stays stopped.
+    // Nothing is due yet, so the bot stays quiet.
     tokio::time::sleep(Duration::from_millis(400)).await;
-    assert!(herdr.try_recv().is_err());
+    assert_eq!(agent_log(&home.0), Vec::<Vec<String>>::new());
 
     // As if the routine had last run long ago.
     std::fs::write(
-        home.0.join("bots/mail/routines.state.json"),
+        home.0.join("bots/pal/routines.state.json"),
         r#"{"brief":"2020-01-01T00:00:00"}"#,
     )
     .unwrap();
 
-    let mut methods = Vec::new();
-    let routine_prompt = loop {
-        let request = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
-        methods.push(request["method"].as_str().unwrap().to_owned());
-        let text = request["params"]["text"].as_str().unwrap_or_default().to_owned();
-        if text.starts_with("Routine") {
-            break text;
-        }
-    };
-    assert_eq!(routine_prompt, "Routine `brief`: Summarize my inbox.");
-    assert_eq!(methods[..2], ["workspace.create", "agent.start"]);
+    let instruction = "Routine `brief`: Summarize my inbox.";
+    let said = next_chat(&mut seen).await;
+    assert_eq!((said.role, said.text.as_str()), (Role::Routine, instruction));
+    let answer = bot_says(&mut seen).await;
+    assert_eq!(answer.last().unwrap(), &format!("You said: {instruction}"));
 
-    // It ran; it is not sent again on the following ticks.
+    // It ran; it is not said again on the following ticks.
     tokio::time::sleep(Duration::from_millis(500)).await;
-    while let Ok(request) = herdr.try_recv() {
-        let text = request["params"]["text"].as_str().unwrap_or_default();
-        assert!(!text.starts_with("Routine"), "{text}");
-    }
+    let prompts = agent_log(&home.0)
+        .into_iter()
+        .filter(|entry| entry[0] == "prompt")
+        .count();
+    assert_eq!(prompts, 1);
 }
 
 #[tokio::test]
@@ -876,8 +801,8 @@ async fn outward_app_call_waits_until_the_user_allows_it() {
 
     let approval = waiting_approval(&mut seen).await;
     assert_eq!(approval.bot.as_deref(), Some("mail"));
-    assert_eq!((approval.app.as_str(), approval.tool.as_str()), ("mail", "send_mail"));
-    assert!(approval.arguments.contains("boss@example.com"), "{}", approval.arguments);
+    assert_eq!(approval.title, "mail: send_mail");
+    assert!(approval.detail.contains("boss@example.com"), "{}", approval.detail);
     // Nothing has been sent while the user has not answered.
     assert_eq!(app_calls(&home.0), "");
 
@@ -918,7 +843,7 @@ async fn denied_and_abandoned_app_calls_never_run() {
     let mut bot = Connection::connect(&addr, &bot_code).await.unwrap();
     let wiping = tokio::spawn(async move { bot.call(app_call("wipe", "{}")).await });
     let approval = waiting_approval(&mut seen).await;
-    assert_eq!(approval.tool, "wipe");
+    assert_eq!(approval.title, "mail: wipe");
     let deny = Command::Decide { approval: approval.id, allow: false };
     user.call(deny).await.unwrap();
     let denied = timeout(WAIT, wiping).await.unwrap().unwrap().unwrap();
@@ -950,4 +875,488 @@ async fn paying_is_refused_without_asking() {
     while let Ok(event) = seen.try_recv() {
         assert!(!matches!(&event, Seen::Approvals(a) if !a.is_empty()), "{event:?}");
     }
+}
+
+/// A harness speaking ACP. It logs what it is asked and answers by keyword:
+/// "slow" waits to be cancelled, "danger" asks for permission first.
+const FAKE_AGENT: &str = r#"
+import json, sys
+
+def note(*parts):
+    with open(sys.argv[1], "a") as log:
+        log.write(json.dumps(parts) + "\n")
+
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+def read():
+    line = sys.stdin.readline()
+    if not line:
+        sys.exit(0)
+    return json.loads(line)
+
+def update(session, body):
+    send({"jsonrpc": "2.0", "method": "session/update",
+          "params": {"sessionId": session, "update": body}})
+
+def chunk(session, text):
+    update(session, {"sessionUpdate": "agent_message_chunk",
+                     "content": {"type": "text", "text": text}})
+
+while True:
+    message = read()
+    method, params = message.get("method"), message.get("params", {})
+    def reply(result):
+        send({"jsonrpc": "2.0", "id": message["id"], "result": result})
+    if method == "initialize":
+        reply({"protocolVersion": 1, "agentCapabilities": {"loadSession": True}})
+    elif method == "session/new":
+        note("new", params["cwd"])
+        reply({"sessionId": "first-session"})
+    elif method == "session/load":
+        note("load", params["sessionId"])
+        chunk(params["sessionId"], "an old message, replayed")
+        reply({})
+    elif method == "session/prompt":
+        session = params["sessionId"]
+        texts = [block["text"] for block in params["prompt"]]
+        note("prompt", *texts)
+        said = texts[-1]
+        if "slow" in said:
+            chunk(session, "starting")
+            while read().get("method") != "session/cancel":
+                pass
+            note("cancelled")
+            reply({"stopReason": "cancelled"})
+        elif "danger" in said:
+            update(session, {"sessionUpdate": "tool_call", "toolCallId": "t1",
+                             "title": "rm -rf build", "kind": "execute", "status": "pending",
+                             "rawInput": {"command": "rm -rf build"}})
+            send({"jsonrpc": "2.0", "id": 900, "method": "session/request_permission",
+                  "params": {"sessionId": session, "toolCall": {"toolCallId": "t1"},
+                             "options": [
+                                 {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+                                 {"optionId": "no", "name": "Reject", "kind": "reject_once"}]}})
+            outcome = read()["result"]["outcome"]
+            allowed = outcome.get("optionId") == "yes"
+            update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "t1",
+                             "status": "completed" if allowed else "failed"})
+            chunk(session, "deleted" if allowed else "kept")
+            reply({"stopReason": "end_turn"})
+        else:
+            chunk(session, "Hello ")
+            chunk(session, "there")
+            update(session, {"sessionUpdate": "tool_call", "toolCallId": "t0",
+                             "title": "look around", "kind": "read", "status": "pending"})
+            update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "t0",
+                             "status": "completed"})
+            chunk(session, "You said: " + said)
+            reply({"stopReason": "end_turn"})
+"#;
+
+/// Creates the bot `pal`, answered by the fake harness.
+async fn create_fake_bot(client: &Client, home: &Path) {
+    let created = client.call(create_bot("pal", "opencode", None)).await.unwrap();
+    assert!(matches!(created, ServerMessage::Done { .. }), "{created:?}");
+    std::fs::write(home.join("fake_agent.py"), FAKE_AGENT).unwrap();
+    point_at_fake_agent(home, "");
+}
+
+/// Makes the fake harness the bot's engine. A different `extra` argument
+/// makes it a different engine as far as the hub can tell.
+fn point_at_fake_agent(home: &Path, extra: &str) {
+    let manifest = format!(
+        "title = \"Pal\"\nengine = \"fake\"\ncommand = [\"python3\", {:?}, {:?}, {extra:?}]\n",
+        home.join("fake_agent.py"),
+        home.join("agent.log"),
+    );
+    std::fs::write(home.join("bots/pal/bot.toml"), manifest).unwrap();
+}
+
+/// What the fake harness was asked, one entry per request.
+fn agent_log(home: &Path) -> Vec<Vec<String>> {
+    std::fs::read_to_string(home.join("agent.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn say(text: &str) -> Command {
+    Command::Say {
+        bot: "pal".into(),
+        text: text.into(),
+    }
+}
+
+/// The next finished message of the conversation with `pal`.
+async fn next_chat(seen: &mut mpsc::UnboundedReceiver<Seen>) -> ChatMessage {
+    loop {
+        if let Seen::Chat(bot, message) = timeout(WAIT, seen.recv()).await.unwrap().unwrap()
+            && bot == "pal"
+            && message.done
+        {
+            return message;
+        }
+    }
+}
+
+/// Everything the bot shows until it has answered, as `role: text` lines
+/// for all but its own words.
+async fn bot_says(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Vec<String> {
+    let mut said = Vec::new();
+    loop {
+        match timeout(WAIT, seen.recv()).await.unwrap().unwrap() {
+            Seen::Chat(bot, message) if bot == "pal" && message.done => said.push(match message.role {
+                Role::Bot => message.text,
+                role => format!("{role:?}: {}", message.text),
+            }),
+            Seen::Answered(bot) if bot == "pal" => return said,
+            _ => {}
+        }
+    }
+}
+
+async fn history(client: &Client) -> Vec<ChatMessage> {
+    let history = Command::History { bot: "pal".into(), limit: 100 };
+    match client.call(history).await.unwrap() {
+        ServerMessage::History { messages, .. } => messages,
+        other => panic!("expected the conversation, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn harness_bot_answers_in_a_conversation_the_hub_keeps() {
+    let home = Home::new("chat");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    create_fake_bot(&client, &home.0).await;
+
+    assert!(matches!(client.call(say("hi")).await.unwrap(), ServerMessage::Done { .. }));
+    let said = bot_says(&mut seen).await;
+    assert_eq!(said, ["User: hi", "Hello there", "Action: look around", "You said: hi"]);
+
+    // The first prompt of a session tells the harness who the bot is and how
+    // to reach the hub; the session is remembered for later.
+    let log = agent_log(&home.0);
+    let bot_dir = home.0.join("bots/pal");
+    assert_eq!(log[0], ["new", bot_dir.to_str().unwrap()]);
+    assert_eq!(log[1].len(), 3, "{:?}", log[1]);
+    assert!(log[1][1].contains("# Pal") && log[1][1].contains("Sort my inbox."), "{}", log[1][1]);
+    assert!(log[1][1].contains("/opt/mphant/bin/mphant notify"), "{}", log[1][1]);
+    assert_eq!(log[1][2], "hi");
+    assert_eq!(std::fs::read_to_string(bot_dir.join("session")).unwrap(), "first-session");
+
+    // Later prompts carry only what was said.
+    client.call(say("and again")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await.last().unwrap(), "You said: and again");
+    assert_eq!(agent_log(&home.0)[2], ["prompt", "and again"]);
+
+    // Any device can read the whole conversation, in order.
+    let kept = history(&client).await;
+    let texts: Vec<&str> = kept.iter().map(|m| m.text.as_str()).collect();
+    let expected = [
+        "hi", "Hello there", "look around", "You said: hi",
+        "and again", "Hello there", "look around", "You said: and again",
+    ];
+    assert_eq!(texts, expected);
+    assert!(kept.windows(2).all(|pair| pair[0].seq < pair[1].seq));
+    assert!(kept.iter().all(|m| m.done));
+
+    // A harness that was restarted continues its session: it is not told who
+    // it is again, and what it replays is not shown twice.
+    point_at_fake_agent(&home.0, "restarted");
+    client.call(say("still there?")).await.unwrap();
+    assert_eq!(
+        bot_says(&mut seen).await,
+        ["User: still there?", "Hello there", "Action: look around", "You said: still there?"]
+    );
+    let log = agent_log(&home.0);
+    assert_eq!(log[3..], [vec!["load", "first-session"], vec!["prompt", "still there?"]]);
+
+    // The harness reaches the hub as the bot, with a link of its own, and
+    // loses it when the bot is removed.
+    let link: mphant_protocol::PairingLink = std::fs::read_to_string(bot_dir.join(".mphant/login"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut bot = Connection::connect(&link.addr, &link.code).await.unwrap();
+    let notify = Command::Notify { title: "Done".into(), body: "Inbox sorted".into() };
+    assert!(matches!(bot.call(notify).await.unwrap(), ServerMessage::Done { .. }));
+    wait_for(&mut seen, |s| {
+        matches!(s, Seen::Notice(n) if n.bot.as_deref() == Some("pal") && n.title == "Done")
+    })
+    .await;
+    let remove = Command::RemoveBot { bot: "pal".into() };
+    assert!(matches!(client.call(remove).await.unwrap(), ServerMessage::Done { .. }));
+    wait_for(&mut seen, |s| matches!(s, Seen::Bots(bots) if bots.is_empty())).await;
+    assert!(!bot_dir.exists());
+    let again = Connection::connect(&link.addr, &link.code).await;
+    assert!(matches!(again, Err(Error::Rejected)), "{:?}", again.err());
+}
+
+#[tokio::test]
+async fn harness_permission_request_is_decided_by_the_user() {
+    let home = Home::new("chatask");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    create_fake_bot(&client, &home.0).await;
+
+    for (allow, outcome) in [(false, ["Action: rm -rf build (failed)", "kept"]), (true, ["Action: rm -rf build", "deleted"])] {
+        client.call(say("do the danger thing")).await.unwrap();
+        let approval = waiting_approval(&mut seen).await;
+        assert_eq!(approval.bot.as_deref(), Some("pal"));
+        assert_eq!(approval.title, "rm -rf build");
+        assert!(approval.detail.contains("rm -rf build"), "{}", approval.detail);
+        let decide = Command::Decide { approval: approval.id, allow };
+        assert!(matches!(client.call(decide).await.unwrap(), ServerMessage::Done { .. }));
+        let said = bot_says(&mut seen).await;
+        assert_eq!(said[said.len() - 2..], outcome);
+    }
+}
+
+#[tokio::test]
+async fn bot_can_be_stopped_and_its_conversation_started_over() {
+    let home = Home::new("chatstop");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    create_fake_bot(&client, &home.0).await;
+
+    client.call(say("be slow")).await.unwrap();
+    // The bot is seen writing before it is done, and is busy meanwhile.
+    wait_for(&mut seen, |s| {
+        matches!(s, Seen::Chat(bot, m) if bot == "pal" && m.text == "starting" && !m.done)
+    })
+    .await;
+    let unfinished = history(&client).await;
+    assert_eq!(unfinished.last().map(|m| (m.text.as_str(), m.done)), Some(("starting", false)));
+
+    let stop = Command::Stop { bot: "pal".into() };
+    assert!(matches!(client.call(stop).await.unwrap(), ServerMessage::Done { .. }));
+    assert_eq!(bot_says(&mut seen).await, ["starting"]);
+    assert!(agent_log(&home.0).contains(&vec!["cancelled".to_owned()]));
+    wait_for(&mut seen, |s| matches!(s, Seen::Bots(bots) if !bots[0].busy)).await;
+
+    // Starting over empties the conversation and the harness's session; the
+    // bot is told who it is again.
+    let over = Command::NewChat { bot: "pal".into() };
+    assert!(matches!(client.call(over).await.unwrap(), ServerMessage::Done { .. }));
+    wait_for(&mut seen, |s| matches!(s, Seen::Cleared(bot) if bot == "pal")).await;
+    assert_eq!(history(&client).await, []);
+    client.call(say("hello again")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await.last().unwrap(), "You said: hello again");
+    let log = agent_log(&home.0);
+    let fresh = &log[log.len() - 2..];
+    assert_eq!(fresh[0][0], "new");
+    assert_eq!((fresh[1].len(), fresh[1][2].as_str()), (3, "hello again"));
+    assert_eq!(history(&client).await.len(), 4);
+}
+
+#[tokio::test]
+async fn missing_harness_is_reported_in_the_chat() {
+    let home = Home::new("chatmissing");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    create_fake_bot(&client, &home.0).await;
+    let manifest = "title = \"Pal\"\nengine = \"fake\"\ncommand = [\"/nonexistent/harness\"]\n";
+    std::fs::write(home.0.join("bots/pal/bot.toml"), manifest).unwrap();
+
+    client.call(say("hi")).await.unwrap();
+    let said = bot_says(&mut seen).await;
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[1].starts_with("Problem: cannot run `/nonexistent/harness`"), "{}", said[1]);
+}
+
+/// A model provider with OpenAI's streaming chat completions. It logs each
+/// request and answers by keyword, calling a tool where the words ask for it.
+const FAKE_PROVIDER: &str = r#"
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+def call(name, arguments):
+    half = len(arguments) // 2
+    start = {"index": 0, "id": "call_" + name, "type": "function",
+             "function": {"name": name, "arguments": arguments[:half]}}
+    rest = {"index": 0, "function": {"arguments": arguments[half:]}}
+    return [{"tool_calls": [start]}, {"tool_calls": [rest]}]
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        with open(sys.argv[1], "a") as log:
+            entry = {"path": self.path, "auth": self.headers.get("Authorization"), "body": body}
+            log.write(json.dumps(entry) + "\n")
+        last = body["messages"][-1]
+        said = last.get("content") or ""
+        if last["role"] == "tool":
+            deltas = [{"content": "Result: "}, {"content": said}]
+        elif "broken" in said:
+            self.send_response(401)
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": {"message": "bad key"}}).encode())
+            return
+        elif "note" in said:
+            deltas = call("mail__read_note", '{"id": 7}')
+        elif "send" in said:
+            deltas = call("mail__send_mail", '{"to": "boss@example.com"}')
+        elif "remember" in said:
+            deltas = call("remember", '{"fact": "likes hojicha"}')
+        else:
+            deltas = [{"content": "Hi "}, {"content": "there"}]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for delta in deltas:
+            event = {"choices": [{"index": 0, "delta": delta}]}
+            self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
+            self.wfile.flush()
+        self.wfile.write(b"data: [DONE]\n\n")
+
+server = HTTPServer(("127.0.0.1", 0), Handler)
+print(server.server_address[1], flush=True)
+server.serve_forever()
+"#;
+
+/// Starts the fake provider and creates the bot `pal` answered by it, with
+/// its key in the vault. The provider stops when the returned child drops.
+async fn create_model_bot(client: &Client, home: &Path) -> tokio::process::Child {
+    std::fs::write(home.join("fake_provider.py"), FAKE_PROVIDER).unwrap();
+    let mut provider = tokio::process::Command::new("python3")
+        .arg(home.join("fake_provider.py"))
+        .arg(home.join("provider.log"))
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut port = String::new();
+    let mut stdout = BufReader::new(provider.stdout.take().unwrap());
+    timeout(WAIT, stdout.read_line(&mut port)).await.unwrap().unwrap();
+
+    let created = client.call(create_bot("pal", "opencode", None)).await.unwrap();
+    assert!(matches!(created, ServerMessage::Done { .. }), "{created:?}");
+    let manifest = format!(
+        "title = \"Pal\"\nengine = \"mine\"\nmodel = \"test-model\"\nkey = \"llm\"\nbase_url = \"http://127.0.0.1:{}/v1\"\n",
+        port.trim()
+    );
+    std::fs::write(home.join("bots/pal/bot.toml"), manifest).unwrap();
+    let vault = Vault {
+        home: home.to_owned(),
+        backend: Backend::File,
+    };
+    vault.set("llm", "sk-test").unwrap();
+    provider
+}
+
+/// The requests the fake provider received.
+fn provider_log(home: &Path) -> Vec<Value> {
+    std::fs::read_to_string(home.join("provider.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn model_bot_answers_with_the_tools_the_hub_gives_it() {
+    let home = Home::new("model");
+    install_app(&home.0);
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    let _provider = create_model_bot(&client, &home.0).await;
+
+    client.call(say("hello")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await, ["User: hello", "Hi there"]);
+    let request = &provider_log(&home.0)[0];
+    assert_eq!(request["path"], "/v1/chat/completions");
+    assert_eq!(request["auth"], "Bearer sk-test");
+    assert_eq!(request["body"]["model"], "test-model");
+    let system = request["body"]["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("# Pal") && system.contains("Sort my inbox."), "{system}");
+    // It is offered its own tools and the app's, and nothing like a shell.
+    let offered: Vec<&str> = request["body"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["function"]["name"].as_str().unwrap())
+        .collect();
+    let expected = [
+        "remember", "notify", "routine_set", "routine_remove", "routine_list", "session_list",
+        "session_read", "session_prompt", "mail__read_note", "mail__send_mail",
+        "mail__pay_invoice", "mail__wipe",
+    ];
+    assert_eq!(offered, expected);
+
+    // A harmless app tool runs at once and its result goes back to the model.
+    client.call(say("read the note")).await.unwrap();
+    assert_eq!(
+        bot_says(&mut seen).await,
+        ["User: read the note", "Action: mail: read_note", "Result: read_note ok token=s3cret"]
+    );
+    assert_eq!(app_calls(&home.0), "read_note {\"id\": 7}\n");
+    // The model saw the earlier exchange again.
+    let log = provider_log(&home.0);
+    let replayed: Vec<&str> = log[1]["body"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .skip(1)
+        .map(|m| m["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(replayed, ["hello", "Hi there", "read the note"]);
+
+    // What it remembers is in its instructions from then on.
+    client.call(say("remember my tea")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await[1..], ["Action: Remember a fact", "Result: Remembered."]);
+    let memory = std::fs::read_to_string(home.0.join("bots/pal/MEMORY.md")).unwrap();
+    assert_eq!(memory, "- likes hojicha\n");
+    client.call(say("hello")).await.unwrap();
+    bot_says(&mut seen).await;
+    let log = provider_log(&home.0);
+    let system = log.last().unwrap()["body"]["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("- likes hojicha"), "{system}");
+}
+
+#[tokio::test]
+async fn model_bot_cannot_send_without_the_user() {
+    let home = Home::new("modelask");
+    install_app(&home.0);
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    let _provider = create_model_bot(&client, &home.0).await;
+
+    client.call(say("send it")).await.unwrap();
+    let approval = waiting_approval(&mut seen).await;
+    assert_eq!((approval.bot.as_deref(), approval.title.as_str()), (Some("pal"), "mail: send_mail"));
+    assert!(approval.detail.contains("boss@example.com"), "{}", approval.detail);
+    let deny = Command::Decide { approval: approval.id, allow: false };
+    client.call(deny).await.unwrap();
+    // The model is told, and nothing was sent.
+    assert_eq!(
+        bot_says(&mut seen).await,
+        ["Action: mail: send_mail (failed)", "Result: error: the user denied this call"]
+    );
+    assert_eq!(app_calls(&home.0), "");
+}
+
+#[tokio::test]
+async fn provider_failure_is_reported_and_forgotten() {
+    let home = Home::new("modelfail");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    let _provider = create_model_bot(&client, &home.0).await;
+
+    client.call(say("broken")).await.unwrap();
+    let said = bot_says(&mut seen).await;
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[1].starts_with("Problem: the provider answered 401"), "{}", said[1]);
+    assert!(said[1].ends_with("bad key"), "{}", said[1]);
+
+    // The failed turn is not part of what the model is shown next.
+    client.call(say("hello")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await, ["User: hello", "Hi there"]);
+    let log = provider_log(&home.0);
+    assert_eq!(log[1]["body"]["messages"].as_array().unwrap().len(), 2);
+
+    // Without its key the bot says how to store it.
+    std::fs::remove_file(home.0.join("vault-secrets.json")).unwrap();
+    client.call(say("hello")).await.unwrap();
+    let said = bot_says(&mut seen).await;
+    assert!(said[1].contains("mphantd vault set llm"), "{}", said[1]);
 }

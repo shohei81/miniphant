@@ -3,12 +3,12 @@
 Personal assistants and coding agents, on every machine you own, in one place.
 
 Miniphant sits on top of [herdr](https://github.com/herdrdev/herdr). herdr keeps
-agent terminals alive; Miniphant adds a hub per machine, named bots with memory
-and routines, an approval inbox, and native clients for macOS and Android.
+agent terminals alive; Miniphant adds a hub per machine, bots you chat with
+(answered by the harness or model you choose) with memory, routines, apps and
+approvals, and native clients for macOS and Android.
 
-Status: early. The hub serves one machine's sessions to paired devices, and the
-CLI can watch them, read their terminals, and answer them. See
-[docs/design.md](docs/design.md).
+Status: early. The hub and the CLI do everything described here; the apps are
+catching up. See [docs/design.md](docs/design.md).
 
 ## Build and run
 
@@ -28,32 +28,48 @@ herdr.
 
 ## Bots
 
-A bot is a named agent that keeps its instructions and memory whichever
-harness runs it. Its definition is a directory of plain files on the hub's
-machine, `~/.mphant/bots/<name>/`:
+A bot is a named assistant you talk to in a chat. Miniphant keeps its
+instructions, memory, routines and conversation; what answers is an engine
+you choose per bot and can change later:
+
+| Engine | What it is | Can do |
+| --- | --- | --- |
+| A harness: `opencode`, `codex`, `claude`, `gemini`, `omp`, `hermes` | The coding agent you already use, with its own sign-in and model settings. Miniphant talks to it over the [Agent Client Protocol](https://agentclientprotocol.com). | Whatever the harness can: shell, files, its own tools. Its permission requests come to you as approvals. |
+| A provider: `openai`, `anthropic`, `google`, `xai`, `openrouter`, `groq`, `ollama` | A model called directly through its OpenAI-compatible API, with a key from the vault. | Only what Miniphant hands it: apps, memory, notifications, routines, and looking at coding sessions. No shell. |
+
+```sh
+mphant bot new mail opencode --title "Mail bot" --instructions mail.md
+mphant bot new pal openai --model gpt-5      # after: mphantd vault set openai
+mphant chat pal What is on my calendar today?
+mphant chat pal                              # read the conversation back
+mphant bot stop pal                          # interrupt it
+mphant bot reset pal                         # start the conversation over
+mphant bots
+```
+
+The same conversation shows on every device, including what the bot did and
+what waits for your approval. The engine starts when you say something and is
+stopped after 15 idle minutes; the conversation continues where it was.
+
+A bot is a directory of plain files on the hub's machine,
+`~/.mphant/bots/<name>/`:
 
 | File | Written by | Purpose |
 | --- | --- | --- |
-| `bot.toml` | you | Title, harness, working directory. |
+| `bot.toml` | you | Title, engine, model, working directory. |
 | `BOT.md` | you | Role and instructions. |
-| `MEMORY.md` | the bot | Lasting facts it learned. |
-| `AGENTS.md` | Miniphant | Generated on every start from the files above and `~/.mphant/USER.md`. |
+| `MEMORY.md` | the bot | Lasting facts it learned. They survive `bot reset`. |
+| `chat.jsonl` | Miniphant | The conversation. |
 
-```sh
-mphant bot new mail codex --title "Mail bot" --instructions mail.md
-mphant bot start mail      # opens a herdr workspace and starts the harness
-mphant bots
-mphant notices             # follow what bots tell you
-```
+`~/.mphant/USER.md` holds facts about you that every bot is told. For a
+harness or provider not in the table, set `command = ["my-agent", "acp"]` or
+`base_url = "https://…/v1"` (with `key = "<vault name>"`) in `bot.toml`. A
+provider must be reached over HTTPS unless it runs on the hub's machine.
 
-Starting a bot opens a herdr workspace in its working directory, launches the
-harness, and tells it to read `AGENTS.md`. That works with every harness herdr
-can start, without per-harness configuration. A bot has one session; starting
-a running bot does nothing.
-
-Inside its session a bot can run `mphant` as itself: `mphant notify` reaches
-your devices, and `mphant sessions`, `read` and `prompt` let it work with the
-other agents on the machine.
+A harness bot reaches Miniphant by running `mphant` as itself: `mphant notify`
+reaches your devices, and `mphant sessions`, `read` and `prompt` let it work
+with the coding agents on the machine. A provider bot has the same abilities
+as tools, and instructing a coding agent asks you first.
 
 ### Routines
 
@@ -67,11 +83,11 @@ mphant routines
 mphant routine remove mail watch
 ```
 
-When a routine is due the hub starts the bot if needed and gives it the
-instruction. `--report` tells the bot to change nothing and only notify you.
-`--until YYYY-MM-DD` ends a routine. A time of day that passed while the hub
-was off is caught up the same day. Bots can add routines for themselves, so
-"do this every Monday" in a conversation is enough.
+When a routine is due the hub says its instruction in the bot's conversation,
+and the bot answers there. `--report` tells the bot to change nothing and only
+tell you. `--until YYYY-MM-DD` ends a routine. A time of day that passed while
+the hub was off is caught up the same day. Bots can add routines for
+themselves, so "do this every Monday" in a conversation is enough.
 
 Routines are stored in `routines.toml` in the bot's directory.
 

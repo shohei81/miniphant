@@ -1,0 +1,660 @@
+//! Bot conversations. The hub owns each bot's conversation: it keeps the
+//! messages, takes what the user says from any device, and has the bot's
+//! engine answer one message at a time. Clients only show it.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, bail};
+use mphant_protocol::{ChatMessage, Role, ServerMessage};
+use serde_json::{Value, json};
+use tokio::sync::futures::Notified;
+use tokio::sync::{Notify, mpsc};
+use tokio::time::{Instant, sleep, sleep_until};
+
+use crate::acp::{self, Incoming};
+use crate::bots::{self, Definition, Engine};
+use crate::provider;
+use crate::{Hub, Verdict};
+
+/// An engine nobody talks to is stopped after this long. Its conversation
+/// continues when the next message starts it again.
+const IDLE: Duration = Duration::from_secs(15 * 60);
+/// A message that is still being written is shown again at most this often.
+const FLUSH: Duration = Duration::from_millis(100);
+/// How long an engine has to wind down after being told to stop.
+const STOP_GRACE: Duration = Duration::from_secs(10);
+const MAX_SAY_CHARS: usize = 20_000;
+const MAX_HISTORY: usize = 500;
+
+/// A bot's conversation while the hub runs.
+pub(crate) struct Chat {
+    jobs: mpsc::UnboundedSender<Job>,
+    stop: Arc<Notify>,
+    state: Arc<Mutex<State>>,
+}
+
+struct State {
+    next_seq: u64,
+    /// Messages still being written; they are not in the file yet.
+    live: Vec<ChatMessage>,
+}
+
+enum Job {
+    /// Answer the message `seq`.
+    Turn { seq: u64, text: String },
+    /// Start the conversation over.
+    Reset,
+}
+
+/// A started engine.
+pub(crate) enum Running {
+    Harness {
+        made_for: (Engine, PathBuf),
+        agent: Box<acp::Agent>,
+        session: String,
+        /// The session has not been told who the bot is yet.
+        fresh: bool,
+    },
+    Provider {
+        made_for: Engine,
+        model: provider::Model,
+    },
+}
+
+fn log_path(dir: &Path) -> PathBuf {
+    dir.join("chat.jsonl")
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// The finished messages of a conversation, oldest first.
+fn stored(dir: &Path) -> Result<Vec<ChatMessage>> {
+    let path = log_path(dir);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+    };
+    // A line cut short by a crash is skipped rather than fatal.
+    Ok(text
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect())
+}
+
+fn append(dir: &Path, message: &ChatMessage) -> Result<()> {
+    let mut line = serde_json::to_string(message)?;
+    line.push('\n');
+    fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .open(log_path(dir))?
+        .write_all(line.as_bytes())?;
+    Ok(())
+}
+
+/// Collects what the bot produces during one turn and shows it as chat
+/// messages: text grows in place, and each action gets a line of its own.
+pub(crate) struct Reply<'a> {
+    hub: &'a Hub,
+    bot: &'a Definition,
+    state: &'a Mutex<State>,
+    text: Option<ChatMessage>,
+    /// Actions that have not finished, by the engine's id for them.
+    actions: Vec<(String, ChatMessage)>,
+    shown: Instant,
+    dirty: bool,
+}
+
+impl<'a> Reply<'a> {
+    fn new(hub: &'a Hub, bot: &'a Definition, state: &'a Mutex<State>) -> Self {
+        Self {
+            hub,
+            bot,
+            state,
+            text: None,
+            actions: Vec::new(),
+            shown: Instant::now(),
+            dirty: false,
+        }
+    }
+
+    fn message(&self, role: Role, text: &str, done: bool) -> ChatMessage {
+        let mut state = self.state.lock().expect("chat lock");
+        state.next_seq += 1;
+        ChatMessage {
+            seq: state.next_seq,
+            at: now(),
+            role,
+            text: text.to_owned(),
+            done,
+        }
+    }
+
+    fn show(&self, message: &ChatMessage) {
+        self.hub.show(self.bot, self.state, message);
+    }
+
+    /// Whether text arrived that clients have not seen.
+    pub(crate) fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub(crate) fn flush(&mut self) {
+        if self.dirty
+            && let Some(message) = &self.text
+        {
+            self.show(message);
+        }
+        self.dirty = false;
+        self.shown = Instant::now();
+    }
+
+    /// Adds to the message the bot is writing.
+    pub(crate) fn text(&mut self, chunk: &str) {
+        if chunk.is_empty() {
+            return;
+        }
+        match &mut self.text {
+            Some(message) => message.text.push_str(chunk),
+            None => self.text = Some(self.message(Role::Bot, chunk, false)),
+        }
+        self.dirty = true;
+        if self.shown.elapsed() >= FLUSH {
+            self.flush();
+        }
+    }
+
+    /// Ends the message the bot is writing; later text starts a new one.
+    pub(crate) fn close_text(&mut self) {
+        if let Some(mut message) = self.text.take() {
+            message.done = true;
+            self.show(&message);
+        }
+        self.dirty = false;
+    }
+
+    /// The title of an action that has not finished.
+    pub(crate) fn action_title(&self, id: &str) -> Option<&str> {
+        let (_, message) = self.actions.iter().find(|(known, _)| known == id)?;
+        Some(&message.text)
+    }
+
+    /// Starts or updates the line for something the bot does. `status` is
+    /// ACP's: `completed` and `failed` end it.
+    pub(crate) fn action(&mut self, id: &str, title: Option<&str>, status: Option<&str>) {
+        self.close_text();
+        let at = match self.actions.iter().position(|(known, _)| known == id) {
+            Some(at) => at,
+            None => {
+                let message = self.message(Role::Action, "Working", false);
+                self.actions.push((id.to_owned(), message));
+                self.actions.len() - 1
+            }
+        };
+        let message = &mut self.actions[at].1;
+        if let Some(title) = title.map(str::trim).filter(|t| !t.is_empty()) {
+            message.text = title.to_owned();
+        }
+        if status == Some("failed") {
+            message.text.push_str(" (failed)");
+        }
+        message.done = matches!(status, Some("completed" | "failed"));
+        if message.done {
+            let (_, message) = self.actions.remove(at);
+            self.show(&message);
+        } else {
+            self.show(&self.actions[at].1);
+        }
+    }
+
+    /// Says why the bot could not go on.
+    pub(crate) fn problem(&mut self, text: &str) {
+        self.close_text();
+        self.show(&self.message(Role::Problem, text, true));
+    }
+
+    /// Ends everything still open, however the turn ended.
+    fn finish(&mut self) {
+        self.close_text();
+        for (_, mut message) in std::mem::take(&mut self.actions) {
+            message.done = true;
+            self.show(&message);
+        }
+    }
+}
+
+/// What a permission request is about, for the user to judge.
+fn describe(params: &Value, reply: &Reply, inputs: &HashMap<String, Value>) -> (String, String) {
+    let call = &params["toolCall"];
+    let id = call["toolCallId"].as_str().unwrap_or_default();
+    let title = call["title"]
+        .as_str()
+        .or_else(|| reply.action_title(id))
+        .unwrap_or("Use a tool")
+        .to_owned();
+    let input = match &call["rawInput"] {
+        Value::Null => inputs.get(id).unwrap_or(&Value::Null),
+        given => given,
+    };
+    let detail = match input {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        input => serde_json::to_string_pretty(input).unwrap_or_default(),
+    };
+    (title, detail)
+}
+
+impl Hub {
+    /// Sends a message of a conversation to every device, and keeps it:
+    /// in memory while it is being written, in the file once it is done.
+    fn show(&self, bot: &Definition, state: &Mutex<State>, message: &ChatMessage) {
+        {
+            let mut state = state.lock().expect("chat lock");
+            state.live.retain(|m| m.seq != message.seq);
+            if !message.done {
+                state.live.push(message.clone());
+            }
+        }
+        if message.done
+            && let Err(e) = append(&bot.dir, message)
+        {
+            eprintln!("mphantd: cannot keep the chat of `{}`: {e:#}", bot.name);
+        }
+        let json = serde_json::to_string(&ServerMessage::Chat {
+            bot: bot.name.clone(),
+            message: message.clone(),
+        })
+        .expect("chat messages serialize");
+        // No receivers only means no device is connected right now.
+        let _ = self.events.send(json.into());
+    }
+
+    fn set_busy(&self, bot: &str, busy: bool) {
+        {
+            let mut all = self.busy.lock().expect("busy lock");
+            if busy {
+                all.insert(bot.to_owned());
+            } else {
+                all.remove(bot);
+            }
+        }
+        self.publish_bots();
+    }
+
+    pub(crate) fn is_busy(&self, bot: &str) -> bool {
+        self.busy.lock().expect("busy lock").contains(bot)
+    }
+
+    /// The bot's conversation, with a worker that answers what is said.
+    fn chat(self: &Arc<Self>, bot: &Definition) -> Result<Arc<Chat>> {
+        let mut chats = self.chats.lock().expect("chats lock");
+        if let Some(chat) = chats.get(&bot.name) {
+            return Ok(chat.clone());
+        }
+        let next_seq = stored(&bot.dir)?.last().map_or(0, |m| m.seq);
+        let (jobs, queue) = mpsc::unbounded_channel();
+        let chat = Arc::new(Chat {
+            jobs,
+            stop: Arc::new(Notify::new()),
+            state: Arc::new(Mutex::new(State {
+                next_seq,
+                live: Vec::new(),
+            })),
+        });
+        chats.insert(bot.name.clone(), chat.clone());
+        // The worker must not hold the queue's sender, or it would never
+        // see the conversation being dropped.
+        tokio::spawn(self.clone().work(
+            bot.name.clone(),
+            queue,
+            chat.stop.clone(),
+            chat.state.clone(),
+        ));
+        Ok(chat)
+    }
+
+    /// Adds a message to the bot's conversation and has the bot answer it.
+    pub(crate) fn say(self: &Arc<Self>, bot: &str, role: Role, text: &str) -> Result<()> {
+        let text = text.trim();
+        if text.is_empty() || text.chars().count() > MAX_SAY_CHARS {
+            bail!("a message has 1 to {MAX_SAY_CHARS} characters");
+        }
+        let bot = bots::load(&self.config.home, bot)?;
+        let chat = self.chat(&bot)?;
+        let message = Reply::new(self, &bot, &chat.state).message(role, text, true);
+        self.show(&bot, &chat.state, &message);
+        chat.jobs
+            .send(Job::Turn {
+                seq: message.seq,
+                text: text.to_owned(),
+            })
+            .ok()
+            .context("the bot was removed")
+    }
+
+    /// The last `limit` messages, including the ones being written.
+    pub(crate) fn history(&self, bot: &str, limit: usize) -> Result<Vec<ChatMessage>> {
+        let bot = bots::load(&self.config.home, bot)?;
+        let mut messages = stored(&bot.dir)?;
+        if let Some(chat) = self.chats.lock().expect("chats lock").get(&bot.name) {
+            messages.extend(chat.state.lock().expect("chat lock").live.iter().cloned());
+        }
+        messages.sort_by_key(|m| m.seq);
+        let limit = limit.min(MAX_HISTORY);
+        Ok(messages.split_off(messages.len().saturating_sub(limit)))
+    }
+
+    /// Interrupts the turn in progress, if there is one.
+    pub(crate) fn stop_bot(&self, bot: &str) -> Result<()> {
+        bots::load(&self.config.home, bot)?;
+        if let Some(chat) = self.chats.lock().expect("chats lock").get(bot) {
+            // Only a turn that is waiting right now hears this; nothing is
+            // kept for the next one.
+            chat.stop.notify_waiters();
+        }
+        Ok(())
+    }
+
+    /// Stops the bot and starts its conversation over.
+    pub(crate) fn new_chat(self: &Arc<Self>, bot: &str) -> Result<()> {
+        let bot = bots::load(&self.config.home, bot)?;
+        let chat = self.chat(&bot)?;
+        chat.stop.notify_waiters();
+        chat.jobs.send(Job::Reset).ok().context("the bot was removed")
+    }
+
+    /// Ends the bot's worker and engine. For a bot that is being removed.
+    pub(crate) fn drop_chat(&self, bot: &str) {
+        if let Some(chat) = self.chats.lock().expect("chats lock").remove(bot) {
+            chat.stop.notify_waiters();
+        }
+        self.busy.lock().expect("busy lock").remove(bot);
+    }
+
+    fn reset(&self, name: &str, state: &Mutex<State>) -> Result<()> {
+        let bot = bots::load(&self.config.home, name)?;
+        bot.unbind()?;
+        provider::forget(&bot)?;
+        // The old conversation is kept for the user, out of the way.
+        let log = log_path(&bot.dir);
+        if log.exists() {
+            let archive = bot.dir.join("chats");
+            fs::create_dir_all(&archive)?;
+            fs::rename(&log, archive.join(format!("{}.jsonl", now())))?;
+        }
+        state.lock().expect("chat lock").live.clear();
+        let json = serde_json::to_string(&ServerMessage::Cleared {
+            bot: name.to_owned(),
+        })?;
+        let _ = self.events.send(json.into());
+        Ok(())
+    }
+
+    /// Answers a conversation's messages in order until it is dropped.
+    async fn work(
+        self: Arc<Self>,
+        name: String,
+        mut queue: mpsc::UnboundedReceiver<Job>,
+        stop: Arc<Notify>,
+        state: Arc<Mutex<State>>,
+    ) {
+        let mut running: Option<Running> = None;
+        loop {
+            let job = tokio::select! {
+                job = queue.recv() => match job {
+                    Some(job) => job,
+                    None => return,
+                },
+                () = sleep(IDLE), if running.is_some() => {
+                    running = None;
+                    continue;
+                }
+            };
+            let (seq, text) = match job {
+                Job::Turn { seq, text } => (seq, text),
+                Job::Reset => {
+                    running = None;
+                    if let Err(e) = self.reset(&name, &state) {
+                        eprintln!("mphantd: cannot start over with `{name}`: {e:#}");
+                    }
+                    continue;
+                }
+            };
+            // The definition is read for every turn, so edits to the bot's
+            // files apply to the next message.
+            let bot = match bots::load(&self.config.home, &name) {
+                Ok(bot) => bot,
+                Err(e) => {
+                    eprintln!("mphantd: bot `{name}`: {e:#}");
+                    continue;
+                }
+            };
+            self.set_busy(&name, true);
+            let mut reply = Reply::new(&self, &bot, &state);
+            let stopped = stop.notified();
+            tokio::pin!(stopped);
+            // From here on a stop request reaches this turn.
+            stopped.as_mut().enable();
+            let outcome = self
+                .turn(&bot, &mut running, &text, stopped, &mut reply)
+                .await;
+            reply.finish();
+            if let Err(e) = outcome {
+                // Whatever state the engine is in, the next turn starts a
+                // new one.
+                running = None;
+                reply.problem(&format!("{e:#}"));
+            }
+            let answered = serde_json::to_string(&ServerMessage::Answered {
+                bot: name.clone(),
+                seq,
+            })
+            .expect("events serialize");
+            let _ = self.events.send(answered.into());
+            self.set_busy(&name, false);
+        }
+    }
+
+    async fn turn(
+        self: &Arc<Self>,
+        bot: &Definition,
+        running: &mut Option<Running>,
+        text: &str,
+        mut stopped: Pin<&mut Notified<'_>>,
+        reply: &mut Reply<'_>,
+    ) -> Result<()> {
+        match &bot.engine {
+            Engine::Harness { command } => {
+                let wanted = (bot.engine.clone(), bot.workdir().to_owned());
+                if !matches!(running, Some(Running::Harness { made_for, .. }) if *made_for == wanted)
+                {
+                    *running = None;
+                    let started = tokio::select! {
+                        started = self.start_harness(bot, command) => started?,
+                        () = stopped.as_mut() => return Ok(()),
+                    };
+                    *running = Some(Running::Harness {
+                        made_for: wanted,
+                        agent: Box::new(started.0),
+                        session: started.1,
+                        fresh: started.2,
+                    });
+                }
+                let Some(Running::Harness {
+                    agent,
+                    session,
+                    fresh,
+                    ..
+                }) = running
+                else {
+                    unreachable!("the harness was just started");
+                };
+                let mut prompt = Vec::new();
+                if *fresh {
+                    let cli = Some(self.config.cli.as_path());
+                    let who = bots::instructions(&self.config.home, bot, cli)?;
+                    prompt.push(json!({"type": "text", "text": who}));
+                    *fresh = false;
+                }
+                prompt.push(json!({"type": "text", "text": text}));
+                self.prompt_harness(bot, agent, session, prompt, stopped, reply)
+                    .await
+            }
+            Engine::Provider { .. } => {
+                if !matches!(running, Some(Running::Provider { made_for, .. }) if *made_for == bot.engine)
+                {
+                    *running = Some(Running::Provider {
+                        made_for: bot.engine.clone(),
+                        model: provider::Model::load(bot)?,
+                    });
+                }
+                let Some(Running::Provider { model, .. }) = running else {
+                    unreachable!("the model was just loaded");
+                };
+                // A turn that is dropped half way leaves the model's
+                // context as it was before.
+                tokio::select! {
+                    done = model.turn(self, bot, text, reply) => done,
+                    () = stopped.as_mut() => Ok(()),
+                }
+            }
+        }
+    }
+
+    /// Starts the bot's harness and opens its conversation there.
+    async fn start_harness(
+        &self,
+        bot: &Definition,
+        command: &[String],
+    ) -> Result<(acp::Agent, String, bool)> {
+        // The harness reaches the hub with the `mphant` command line, as
+        // the device `bot:<name>`.
+        self.ensure_login(bot)?;
+        let bot_home = bot.dir.join(".mphant");
+        let env = [
+            (
+                "MPHANT_HOME",
+                bot_home.to_str().context("the bot's path is not UTF-8")?,
+            ),
+            ("MPHANT_BOT", bot.name.as_str()),
+        ];
+        let log = bot.dir.join("engine.log");
+        let mut agent = acp::Agent::start(command, bot.workdir(), &env, &log).await?;
+        let (session, fresh) = agent.open(bot.session().as_deref(), bot.workdir()).await?;
+        bot.bind(&session)?;
+        Ok((agent, session, fresh))
+    }
+
+    /// Gives the harness one prompt and relays what it does until the turn
+    /// ends.
+    async fn prompt_harness(
+        self: &Arc<Self>,
+        bot: &Definition,
+        agent: &mut acp::Agent,
+        session: &str,
+        prompt: Vec<Value>,
+        mut stopped: Pin<&mut Notified<'_>>,
+        reply: &mut Reply<'_>,
+    ) -> Result<()> {
+        let cancel = json!({"sessionId": session});
+        let sent = agent
+            .send("session/prompt", json!({"sessionId": session, "prompt": prompt}))
+            .await?;
+        // Set once the agent was told to stop: when it must have done so.
+        let mut deadline: Option<Instant> = None;
+        let mut writing: Option<String> = None;
+        // What each tool call was given. A permission request may name the
+        // call without repeating it.
+        let mut inputs: HashMap<String, Value> = HashMap::new();
+        loop {
+            let incoming = tokio::select! {
+                incoming = agent.read() => incoming?,
+                () = stopped.as_mut(), if deadline.is_none() => {
+                    agent.notify("session/cancel", cancel.clone()).await?;
+                    deadline = Some(Instant::now() + STOP_GRACE);
+                    continue;
+                }
+                () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
+                    bail!("the engine did not stop and was shut down");
+                }
+                () = sleep(FLUSH), if reply.dirty() => {
+                    reply.flush();
+                    continue;
+                }
+            };
+            match incoming {
+                Incoming::Reply { id, result } if id == sent => {
+                    match result?["stopReason"].as_str() {
+                        Some("refusal") => reply.problem("The model refused to answer."),
+                        Some("max_tokens" | "max_turn_requests") => {
+                            reply.problem("The reply was cut short by a limit of the engine.");
+                        }
+                        _ => {}
+                    }
+                    return Ok(());
+                }
+                Incoming::Update(update) => match update["sessionUpdate"].as_str() {
+                    Some("agent_message_chunk") => {
+                        let id = update["messageId"].as_str();
+                        if id.is_some() && id != writing.as_deref() {
+                            reply.close_text();
+                            writing = id.map(str::to_owned);
+                        }
+                        if let Some(chunk) = update["content"]["text"].as_str() {
+                            reply.text(chunk);
+                        }
+                    }
+                    Some("tool_call" | "tool_call_update") => {
+                        if let Some(id) = update["toolCallId"].as_str() {
+                            if !update["rawInput"].is_null() {
+                                inputs.insert(id.to_owned(), update["rawInput"].clone());
+                            }
+                            reply.action(id, update["title"].as_str(), update["status"].as_str());
+                        }
+                    }
+                    _ => {}
+                },
+                Incoming::Permission { id, params } => {
+                    if deadline.is_some() {
+                        agent.permit(&id, None).await?;
+                        continue;
+                    }
+                    reply.close_text();
+                    let (title, detail) = describe(&params, reply, &inputs);
+                    let verdict = tokio::select! {
+                        verdict = self.ask(Some(&bot.name), title, detail) => Some(verdict),
+                        () = stopped.as_mut() => None,
+                    };
+                    match verdict {
+                        Some(verdict) => {
+                            let option = acp::option(&params, verdict == Verdict::Allowed);
+                            agent.permit(&id, option).await?;
+                        }
+                        None => {
+                            agent.permit(&id, None).await?;
+                            agent.notify("session/cancel", cancel.clone()).await?;
+                            deadline = Some(Instant::now() + STOP_GRACE);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Chats by bot name.
+pub(crate) type Chats = Mutex<HashMap<String, Arc<Chat>>>;

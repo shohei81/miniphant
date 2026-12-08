@@ -1,0 +1,523 @@
+//! Bots answered by a model called directly, through any API that follows
+//! OpenAI's chat completions. The hub runs the loop itself: it sends the
+//! conversation, carries out the tool calls the model asks for, and sends
+//! the results back until the model answers in words.
+//!
+//! Such a bot has no shell and no files. It can only do what the tools
+//! below do, so the approval rules cannot be walked around.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use chrono::Local;
+use mphant_protocol::{Routine, ServerMessage};
+use serde_json::{Value, json};
+use tokio::time::timeout;
+
+use crate::bots::{self, Definition, Engine};
+use crate::chat::Reply;
+use crate::vault::Vault;
+use crate::{Hub, MAX_READ_LINES, Verdict, apps, herdr, routines, store};
+
+/// Model calls in one turn before the hub gives up on it.
+const MAX_STEPS: usize = 24;
+/// Messages the model is shown again on the next turn.
+const MAX_CONTEXT: usize = 60;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// A stream that sends nothing for this long is taken for dead.
+const SILENCE: Duration = Duration::from_secs(180);
+const MAX_PARALLEL_CALLS: usize = 32;
+const MAX_FACT_CHARS: usize = 500;
+
+/// A tool call as the model streamed it.
+#[derive(Default)]
+struct Call {
+    id: String,
+    name: String,
+    arguments: String,
+}
+
+#[derive(Default)]
+struct Answer {
+    text: String,
+    calls: Vec<Call>,
+}
+
+pub(crate) struct Model {
+    http: reqwest::Client,
+    /// The conversation as the model sees it, without the instructions.
+    context: Vec<Value>,
+}
+
+fn context_path(bot: &Definition) -> PathBuf {
+    bot.dir.join("context.json")
+}
+
+/// Makes the model start from nothing on its next turn.
+pub(crate) fn forget(bot: &Definition) -> Result<()> {
+    match fs::remove_file(context_path(bot)) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+fn function(name: &str, description: &str, parameters: Value) -> Value {
+    json!({
+        "type": "function",
+        "function": {"name": name, "description": description, "parameters": parameters},
+    })
+}
+
+fn object(properties: Value, required: &[&str]) -> Value {
+    json!({"type": "object", "properties": properties, "required": required})
+}
+
+/// The tools every bot has, whatever apps are connected.
+fn own_tools() -> Vec<Value> {
+    let text = json!({"type": "string"});
+    vec![
+        function(
+            "remember",
+            "Keep one lasting fact about the user or your job. It is shown to you in every future conversation.",
+            object(json!({"fact": text}), &["fact"]),
+        ),
+        function(
+            "notify",
+            "Send a notification to the user's devices.",
+            object(json!({"title": text, "body": text}), &["title"]),
+        ),
+        function(
+            "routine_set",
+            "Make yourself start some work on a schedule, or replace the routine with the same name. Give either `at` or `every`.",
+            object(
+                json!({
+                    "name": {"type": "string", "description": "1 to 32 of a-z, 0-9 and -"},
+                    "what": {"type": "string", "description": "The instruction you will be given"},
+                    "at": {"type": "string", "description": "Time of day, HH:MM"},
+                    "days": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]},
+                        "description": "Weekdays `at` applies to; every day when omitted",
+                    },
+                    "every": {"type": "string", "description": "Interval such as 30m or 2h"},
+                    "report": {"type": "boolean", "description": "Only look and tell the user; change nothing"},
+                    "until": {"type": "string", "description": "Last day, YYYY-MM-DD"},
+                }),
+                &["name", "what"],
+            ),
+        ),
+        function(
+            "routine_remove",
+            "Stop one of your routines.",
+            object(json!({"name": text}), &["name"]),
+        ),
+        function("routine_list", "List your routines.", object(json!({}), &[])),
+        function(
+            "session_list",
+            "List the coding agents running on this machine.",
+            object(json!({}), &[]),
+        ),
+        function(
+            "session_read",
+            "Read the end of a coding agent's terminal.",
+            object(
+                json!({"session": text, "lines": {"type": "integer", "minimum": 1}}),
+                &["session"],
+            ),
+        ),
+        function(
+            "session_prompt",
+            "Give a coding agent an instruction. The user is asked to approve it first.",
+            object(json!({"session": text, "text": text}), &["session", "text"]),
+        ),
+    ]
+}
+
+/// Names a model may call: OpenAI's rule for function names.
+fn callable(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// What an action is called in the chat.
+fn title(tool: &str) -> String {
+    match tool {
+        "remember" => "Remember a fact".to_owned(),
+        "notify" => "Send a notification".to_owned(),
+        "routine_set" => "Set a routine".to_owned(),
+        "routine_remove" => "Remove a routine".to_owned(),
+        "routine_list" => "Look at its routines".to_owned(),
+        "session_list" => "Look at the coding agents".to_owned(),
+        "session_read" => "Read a coding agent's terminal".to_owned(),
+        "session_prompt" => "Instruct a coding agent".to_owned(),
+        other => match other.split_once("__") {
+            Some((app, tool)) => format!("{app}: {tool}"),
+            None => other.to_owned(),
+        },
+    }
+}
+
+impl Model {
+    pub(crate) fn load(bot: &Definition) -> Result<Self> {
+        let context = fs::read(context_path(bot))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let http = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            // The key is for the configured address and nobody else.
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        Ok(Self { http, context })
+    }
+
+    /// Answers `text`. Abandoning the call leaves the context untouched.
+    pub(crate) async fn turn(
+        &mut self,
+        hub: &Arc<Hub>,
+        bot: &Definition,
+        text: &str,
+        reply: &mut Reply<'_>,
+    ) -> Result<()> {
+        let Engine::Provider {
+            base_url,
+            key,
+            model,
+        } = &bot.engine
+        else {
+            bail!("the bot is not answered by a model provider");
+        };
+        let home = &hub.config.home;
+        let key = match key {
+            Some(name) => {
+                let vault = Vault {
+                    home: home.clone(),
+                    backend: hub.config.vault,
+                };
+                Some(vault.get(name).with_context(|| {
+                    format!("the API key is missing; store it with `mphantd vault set {name}`")
+                })?)
+            }
+            None => None,
+        };
+        let system = json!({"role": "system", "content": bots::instructions(home, bot, None)?});
+        let tools = hub.tools_for_models().await;
+        let url = format!("{base_url}/chat/completions");
+
+        let mut context = self.context.clone();
+        context.push(json!({"role": "user", "content": text}));
+        for step in 0..MAX_STEPS {
+            let messages: Vec<&Value> = std::iter::once(&system).chain(&context).collect();
+            let body = json!({"model": model, "messages": messages, "tools": tools, "stream": true});
+            let mut answer = self.complete(&url, key.as_deref(), &body, reply).await?;
+            reply.close_text();
+            if answer.calls.is_empty() {
+                context.push(json!({"role": "assistant", "content": answer.text}));
+                // Keep the newest messages, starting at something the user said.
+                let surplus = context.len().saturating_sub(MAX_CONTEXT);
+                let start = (surplus..context.len())
+                    .find(|&i| context[i]["role"] == "user")
+                    .unwrap_or(0);
+                context.drain(..start);
+                store::write_private(&context_path(bot), &serde_json::to_vec(&context)?)?;
+                self.context = context;
+                return Ok(());
+            }
+            for (index, call) in answer.calls.iter_mut().enumerate() {
+                if call.id.is_empty() {
+                    call.id = format!("call-{step}-{index}");
+                }
+            }
+            let requested: Vec<Value> = answer
+                .calls
+                .iter()
+                .map(|c| {
+                    json!({
+                        "id": c.id,
+                        "type": "function",
+                        "function": {"name": c.name, "arguments": c.arguments},
+                    })
+                })
+                .collect();
+            let said = (!answer.text.is_empty()).then_some(answer.text);
+            context.push(json!({"role": "assistant", "content": said, "tool_calls": requested}));
+            for call in answer.calls {
+                let title = title(&call.name);
+                reply.action(&call.id, Some(&title), Some("in_progress"));
+                let (status, result) = match hub.bot_tool(bot, &call.name, &call.arguments).await {
+                    Ok(result) => ("completed", result),
+                    // The model is told, so it can explain or try otherwise.
+                    Err(e) => ("failed", format!("error: {e:#}")),
+                };
+                reply.action(&call.id, None, Some(status));
+                context.push(json!({"role": "tool", "tool_call_id": call.id, "content": result}));
+            }
+        }
+        bail!("the model did not finish within {MAX_STEPS} steps")
+    }
+
+    /// One streamed model call. Text is shown as it arrives.
+    async fn complete(
+        &self,
+        url: &str,
+        key: Option<&str>,
+        body: &Value,
+        reply: &mut Reply<'_>,
+    ) -> Result<Answer> {
+        let mut request = self.http.post(url).json(body);
+        if let Some(key) = key {
+            request = request.bearer_auth(key);
+        }
+        let mut response = request
+            .send()
+            .await
+            .with_context(|| format!("cannot reach {url}"))?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            let message = serde_json::from_str::<Value>(&body)
+                .ok()
+                .and_then(|v| v["error"]["message"].as_str().map(str::to_owned))
+                .unwrap_or_else(|| body.chars().take(300).collect());
+            bail!("the provider answered {status}: {message}");
+        }
+        let mut answer = Answer::default();
+        let mut buffer: Vec<u8> = Vec::new();
+        loop {
+            let chunk = timeout(SILENCE, response.chunk())
+                .await
+                .context("the provider stopped sending")??;
+            let Some(chunk) = chunk else {
+                return Ok(answer);
+            };
+            buffer.extend_from_slice(&chunk);
+            while let Some(end) = buffer.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = buffer.drain(..=end).collect();
+                let line = String::from_utf8_lossy(&line);
+                let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else {
+                    continue;
+                };
+                if data == "[DONE]" {
+                    return Ok(answer);
+                }
+                let Ok(event) = serde_json::from_str::<Value>(data) else {
+                    continue;
+                };
+                if let Some(message) = event["error"]["message"].as_str() {
+                    bail!("the provider reported: {message}");
+                }
+                let delta = &event["choices"][0]["delta"];
+                if let Some(text) = delta["content"].as_str() {
+                    answer.text.push_str(text);
+                    reply.text(text);
+                }
+                for part in delta["tool_calls"].as_array().into_iter().flatten() {
+                    let index = part["index"].as_u64().unwrap_or(0) as usize;
+                    if index >= MAX_PARALLEL_CALLS {
+                        bail!("the model asked for too many tool calls at once");
+                    }
+                    if answer.calls.len() <= index {
+                        answer.calls.resize_with(index + 1, Call::default);
+                    }
+                    let call = &mut answer.calls[index];
+                    if let Some(id) = part["id"].as_str().filter(|id| !id.is_empty()) {
+                        call.id = id.to_owned();
+                    }
+                    let function = &part["function"];
+                    if let Some(name) = function["name"].as_str() {
+                        call.name.push_str(name);
+                    }
+                    if let Some(arguments) = function["arguments"].as_str() {
+                        call.arguments.push_str(arguments);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Hub {
+    /// Every tool a model may call: the bot's own and those of the apps.
+    /// An app that does not start is left out and reported in the log.
+    async fn tools_for_models(&self) -> Vec<Value> {
+        let mut tools = own_tools();
+        let apps = match apps::load(&self.config.home) {
+            Ok(apps) => apps,
+            Err(e) => {
+                eprintln!("mphantd: {e:#}");
+                return tools;
+            }
+        };
+        for app in apps {
+            let listed = match self.app_tool_list(&app.name).await {
+                Ok(listed) => listed,
+                Err(e) => {
+                    eprintln!("mphantd: {e:#}");
+                    continue;
+                }
+            };
+            for tool in listed {
+                let name = format!("{}__{}", app.name, tool.name);
+                if !callable(&name) {
+                    continue;
+                }
+                let schema = match tool.input_schema {
+                    Value::Object(schema) => Value::Object(schema),
+                    _ => object(json!({}), &[]),
+                };
+                tools.push(function(&name, tool.description.as_deref().unwrap_or(""), schema));
+            }
+        }
+        tools
+    }
+
+    /// Carries out a tool call a model made as `bot`.
+    async fn bot_tool(
+        self: &Arc<Self>,
+        bot: &Definition,
+        name: &str,
+        arguments: &str,
+    ) -> Result<String> {
+        let arguments = match arguments.trim() {
+            "" => "{}",
+            given => given,
+        };
+        let args: Value = serde_json::from_str(arguments)
+            .ok()
+            .filter(Value::is_object)
+            .context("the arguments must be a JSON object")?;
+        let text = |key: &str| {
+            args[key]
+                .as_str()
+                .with_context(|| format!("`{key}` is missing"))
+        };
+        let socket = &self.config.herdr_socket;
+        match name {
+            "remember" => {
+                let fact: String = text("fact")?
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(MAX_FACT_CHARS)
+                    .collect();
+                if fact.is_empty() {
+                    bail!("`fact` is empty");
+                }
+                let path = bots::memory_path(bot);
+                let mut memory = fs::read_to_string(&path).unwrap_or_default();
+                if !memory.is_empty() && !memory.ends_with('\n') {
+                    memory.push('\n');
+                }
+                memory.push_str(&format!("- {fact}\n"));
+                store::write_private(&path, memory.as_bytes())?;
+                Ok("Remembered.".to_owned())
+            }
+            "notify" => {
+                let body = args["body"].as_str().unwrap_or_default();
+                self.notify(Some(&bot.name), text("title")?, body)?;
+                Ok("Sent.".to_owned())
+            }
+            "routine_set" => {
+                let routine: Routine =
+                    serde_json::from_value(args.clone()).context("that is not a routine")?;
+                routines::set(&bot.dir, routine, Local::now().naive_local())?;
+                self.reload_bots()?;
+                Ok("Saved.".to_owned())
+            }
+            "routine_remove" => {
+                routines::remove(&bot.dir, text("name")?)?;
+                self.reload_bots()?;
+                Ok("Removed.".to_owned())
+            }
+            "routine_list" => {
+                let lines: Vec<String> = routines::list(&bot.dir)?
+                    .iter()
+                    .map(|r| format!("{} ({}): {}", r.name, r.schedule(), r.what))
+                    .collect();
+                Ok(match lines.is_empty() {
+                    true => "You have no routines.".to_owned(),
+                    false => lines.join("\n"),
+                })
+            }
+            "session_list" => {
+                let published = self.state.borrow().json.clone();
+                let Ok(ServerMessage::Sessions { sessions, .. }) = serde_json::from_str(&published)
+                else {
+                    bail!("the session list is unavailable");
+                };
+                let lines: Vec<String> = sessions
+                    .iter()
+                    .map(|s| {
+                        format!(
+                            "session={} agent={} status={} workspace={} title={}",
+                            s.id,
+                            s.agent,
+                            s.status,
+                            s.workspace,
+                            s.title.as_deref().unwrap_or("-"),
+                        )
+                    })
+                    .collect();
+                Ok(match lines.is_empty() {
+                    true => "No coding agents are running.".to_owned(),
+                    false => lines.join("\n"),
+                })
+            }
+            "session_read" => {
+                let lines = args["lines"].as_u64().unwrap_or(40).min(MAX_READ_LINES.into());
+                herdr::read(socket, &self.pane(text("session")?)?, lines as u32).await
+            }
+            "session_prompt" => {
+                let pane = self.pane(text("session")?)?;
+                let instruction = text("text")?;
+                // Typing into a coding agent is as good as a shell, which
+                // this bot does not have. The user decides each time.
+                let asked = format!("Instruct the coding agent in {pane}");
+                match self.ask(Some(&bot.name), asked, instruction.to_owned()).await {
+                    Verdict::Allowed => {}
+                    Verdict::Denied => bail!("the user denied this"),
+                    Verdict::Unanswered => bail!("the user did not answer in time"),
+                }
+                herdr::prompt(socket, &pane, instruction).await?;
+                Ok("Sent.".to_owned())
+            }
+            other => {
+                let (app, tool) = other
+                    .split_once("__")
+                    .with_context(|| format!("there is no tool `{other}`"))?;
+                self.app_call(Some(&bot.name), app, tool, arguments).await
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_names_a_model_can_call_are_offered() {
+        assert!(callable("mail__send_mail"));
+        assert!(callable("notes__read-file"));
+        assert!(!callable("mail__send mail"));
+        assert!(!callable("mail__send.mail"));
+        assert!(!callable(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn every_own_tool_has_a_callable_name_and_a_title() {
+        for tool in own_tools() {
+            let name = tool["function"]["name"].as_str().unwrap();
+            assert!(callable(name), "{name}");
+            assert_ne!(title(name), name, "{name} has no title");
+        }
+        assert_eq!(title("mail__send_mail"), "mail: send_mail");
+    }
+}

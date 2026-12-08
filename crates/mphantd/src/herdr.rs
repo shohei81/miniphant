@@ -84,19 +84,6 @@ pub struct Agent {
 }
 
 #[derive(Deserialize)]
-struct WorkspaceCreated {
-    root_pane: Pane,
-}
-
-/// A terminal, with or without an agent in it.
-#[derive(Deserialize)]
-pub struct Pane {
-    pub pane_id: String,
-    pub terminal_id: String,
-    pub workspace_id: String,
-}
-
-#[derive(Deserialize)]
 struct ReadResult {
     read: Read,
 }
@@ -208,36 +195,4 @@ pub async fn read(socket: &Path, pane: &str, lines: u32) -> Result<String> {
         other => other?,
     };
     Ok(result.read.text)
-}
-
-/// Opens a workspace in the background with one shell pane and returns it.
-/// `env` applies to that pane's processes.
-pub async fn create_workspace(
-    socket: &Path,
-    cwd: &Path,
-    label: &str,
-    env: &[(&str, &str)],
-) -> Result<Pane> {
-    let env: serde_json::Map<String, Value> = env
-        .iter()
-        .map(|(key, value)| ((*key).to_owned(), json!(value)))
-        .collect();
-    let params = json!({ "cwd": cwd, "label": label, "env": env, "focus": false });
-    let created: WorkspaceCreated = request(socket, "workspace.create", params).await?;
-    Ok(created.root_pane)
-}
-
-pub async fn close_workspace(socket: &Path, workspace: &str) -> Result<()> {
-    let params = json!({ "workspace_id": workspace });
-    request::<Value>(socket, "workspace.close", params).await?;
-    Ok(())
-}
-
-/// Launches the harness `kind` in a pane that sits at its shell prompt.
-/// Returns once the launch is under way; the agent accepts prompts only
-/// after [`Agent::interactive_ready`] turns true.
-pub async fn start_agent(socket: &Path, pane: &str, name: &str, kind: &str) -> Result<()> {
-    let params = json!({ "name": name, "kind": kind, "pane_id": pane, "args": [] });
-    request::<Value>(socket, "agent.start", params).await?;
-    Ok(())
 }

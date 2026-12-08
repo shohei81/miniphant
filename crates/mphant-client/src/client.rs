@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use mphant_protocol::{Approval, Bot, Command, PairingCode, ServerMessage, Session};
+use mphant_protocol::{Approval, Bot, ChatMessage, Command, PairingCode, ServerMessage, Session};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
@@ -52,9 +52,16 @@ pub trait Observer: Send + Sync + 'static {
     fn status_changed(&self, status: Status);
     fn machine_changed(&self, machine: Machine);
     fn bots_changed(&self, bots: Vec<Bot>);
-    /// Every app call that waits for the user's decision right now.
+    /// Everything that waits for the user's decision right now.
     fn approvals_changed(&self, approvals: Vec<Approval>);
     fn notice(&self, notice: Notice);
+    /// A new message in a bot's conversation, or a newer version of the
+    /// message with the same `seq`.
+    fn chat_message(&self, bot: String, message: ChatMessage);
+    /// The bot finished answering the message `seq`, successfully or not.
+    fn chat_answered(&self, bot: String, seq: u64);
+    /// The bot's conversation was started over.
+    fn chat_cleared(&self, bot: String);
 }
 
 type Reply = oneshot::Sender<Result<ServerMessage>>;
@@ -180,6 +187,9 @@ async fn pump(
                 Ok(ServerMessage::Notice { bot, title, body }) => {
                     observer.notice(Notice { bot, title, body });
                 }
+                Ok(ServerMessage::Chat { bot, message }) => observer.chat_message(bot, message),
+                Ok(ServerMessage::Answered { bot, seq }) => observer.chat_answered(bot, seq),
+                Ok(ServerMessage::Cleared { bot }) => observer.chat_cleared(bot),
                 Ok(reply) => {
                     if let Some(caller) = reply.reply_id().and_then(|id| waiting.remove(&id)) {
                         let _ = caller.send(Ok(reply));

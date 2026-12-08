@@ -2,12 +2,12 @@
 //! read and edit.
 //!
 //! ```text
-//! bot.toml    title, harness, working directory
+//! bot.toml    title, engine, model, working directory
 //! BOT.md      role and instructions, written by the user
 //! MEMORY.md   what the bot learned, written by the bot
-//! AGENTS.md   generated from the above; what the harness is told to read
-//! session     id of the terminal the bot runs in
-//! .mphant/    the bot's own pairing link, so it can call `mphant`
+//! chat.jsonl  the conversation
+//! session     the engine's own id for the conversation, if it keeps one
+//! .mphant/    the bot's own pairing link, so a harness can call `mphant`
 //! ```
 
 use std::fs;
@@ -21,23 +21,74 @@ use mphant_protocol::Routine;
 
 use crate::{apps, routines, store};
 
+/// Harnesses known by name, with the command that makes each speak the
+/// Agent Client Protocol on its standard streams.
+const HARNESSES: &[(&str, &[&str])] = &[
+    ("opencode", &["opencode", "acp"]),
+    ("codex", &["npx", "-y", "@zed-industries/codex-acp"]),
+    ("claude", &["npx", "-y", "@zed-industries/claude-code-acp"]),
+    ("gemini", &["gemini", "--experimental-acp"]),
+    ("omp", &["omp", "acp"]),
+    ("hermes", &["hermes", "acp"]),
+];
+
+/// Model providers known by name, with the base address of their
+/// OpenAI-compatible API and whether they need a key. The key is the vault
+/// secret named like the provider.
+const PROVIDERS: &[(&str, &str, bool)] = &[
+    ("openai", "https://api.openai.com/v1", true),
+    ("anthropic", "https://api.anthropic.com/v1", true),
+    ("google", "https://generativelanguage.googleapis.com/v1beta/openai", true),
+    ("xai", "https://api.x.ai/v1", true),
+    ("openrouter", "https://openrouter.ai/api/v1", true),
+    ("groq", "https://api.groq.com/openai/v1", true),
+    ("ollama", "http://127.0.0.1:11434/v1", false),
+];
+
 #[derive(Serialize, Deserialize)]
 struct Manifest {
     title: String,
-    harness: String,
+    engine: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     cwd: Option<PathBuf>,
+    /// A harness not known by name: the command that speaks ACP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    command: Option<Vec<String>>,
+    /// A provider not known by name: its OpenAI-compatible base address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base_url: Option<String>,
+    /// The vault secret holding the key for `base_url`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+/// What answers for a bot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Engine {
+    /// A coding harness with its own tools, model settings and sign-in.
+    Harness { command: Vec<String> },
+    /// A model called directly. It can only use the tools the hub gives it.
+    Provider {
+        base_url: String,
+        /// Name of the vault secret holding the API key.
+        key: Option<String>,
+        model: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Definition {
     pub name: String,
     pub dir: PathBuf,
     pub title: String,
-    pub harness: String,
+    /// The engine's name as the user chose it.
+    pub engine_name: String,
+    pub model: Option<String>,
+    pub engine: Engine,
     /// Where the bot works; `dir` when absent.
     pub cwd: Option<PathBuf>,
-    /// Terminal the bot was last started in. It may no longer exist.
-    pub session: Option<String>,
     pub routines: Vec<Routine>,
 }
 
@@ -54,6 +105,80 @@ impl Definition {
     pub fn login_path(&self) -> PathBuf {
         self.dir.join(".mphant/login")
     }
+
+    fn session_path(&self) -> PathBuf {
+        self.dir.join("session")
+    }
+
+    /// The engine's id of the bot's conversation, if it has one.
+    pub fn session(&self) -> Option<String> {
+        let id = fs::read_to_string(self.session_path()).ok()?;
+        Some(id.trim().to_owned()).filter(|id| !id.is_empty())
+    }
+
+    pub fn bind(&self, session: &str) -> Result<()> {
+        store::write_private(&self.session_path(), session.as_bytes())
+    }
+
+    pub fn unbind(&self) -> Result<()> {
+        match fs::remove_file(self.session_path()) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Only loopback addresses may be reached without TLS.
+fn encrypted_or_local(base_url: &str) -> bool {
+    let local = |rest: &str| {
+        let host = rest.split(['/', ':']).next().unwrap_or_default();
+        matches!(host, "127.0.0.1" | "localhost") || rest.starts_with("[::1]")
+    };
+    base_url.starts_with("https://") || base_url.strip_prefix("http://").is_some_and(local)
+}
+
+fn engine(manifest: &Manifest) -> Result<Engine> {
+    let name = manifest.engine.as_str();
+    if let Some(command) = &manifest.command {
+        if command.is_empty() {
+            bail!("`command` is empty");
+        }
+        return Ok(Engine::Harness {
+            command: command.clone(),
+        });
+    }
+    if let Some((_, command)) = HARNESSES.iter().find(|(known, _)| *known == name) {
+        return Ok(Engine::Harness {
+            command: command.iter().map(|&part| part.to_owned()).collect(),
+        });
+    }
+    let (base_url, key) = match (&manifest.base_url, PROVIDERS.iter().find(|p| p.0 == name)) {
+        (Some(base_url), _) => (base_url.trim_end_matches('/').to_owned(), manifest.key.clone()),
+        (None, Some(&(_, base_url, needs_key))) => {
+            (base_url.to_owned(), needs_key.then(|| name.to_owned()))
+        }
+        (None, None) => {
+            let known: Vec<&str> = HARNESSES
+                .iter()
+                .map(|h| h.0)
+                .chain(PROVIDERS.iter().map(|p| p.0))
+                .collect();
+            bail!("unknown engine `{name}`; use one of: {}", known.join(", "));
+        }
+    };
+    if !encrypted_or_local(&base_url) {
+        bail!("`{base_url}` is not encrypted; use https, or http only for this machine");
+    }
+    let model = manifest
+        .model
+        .clone()
+        .filter(|m| !m.trim().is_empty())
+        .with_context(|| format!("the engine `{name}` needs a model"))?;
+    Ok(Engine::Provider {
+        base_url,
+        key,
+        model,
+    })
 }
 
 /// Bot names become directory names, so nothing that could leave `bots/`.
@@ -82,17 +207,15 @@ pub fn load(home: &Path, name: &str) -> Result<Definition> {
     };
     let manifest: Manifest =
         toml::from_str(&text).with_context(|| format!("{} is not valid", path.display()))?;
-    let session = fs::read_to_string(dir.join("session"))
-        .ok()
-        .map(|id| id.trim().to_owned());
     Ok(Definition {
         name: name.to_owned(),
         routines: routines::list(&dir)?,
         dir,
+        engine: engine(&manifest).with_context(|| format!("in {}", path.display()))?,
         title: manifest.title,
-        harness: manifest.harness,
+        engine_name: manifest.engine,
+        model: manifest.model,
         cwd: manifest.cwd,
-        session,
     })
 }
 
@@ -137,19 +260,25 @@ pub fn create(
     home: &Path,
     name: &str,
     title: &str,
-    harness: &str,
+    engine_name: &str,
+    model: Option<&str>,
     cwd: Option<&str>,
     instructions: &str,
 ) -> Result<Definition> {
     let dir = dir(home, name)?;
-    if title.trim().is_empty() || harness.trim().is_empty() {
-        bail!("a bot needs a title and a harness");
+    if title.trim().is_empty() {
+        bail!("a bot needs a title");
     }
     let manifest = Manifest {
         title: title.trim().to_owned(),
-        harness: harness.trim().to_owned(),
+        engine: engine_name.trim().to_owned(),
+        model: model.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty()),
         cwd: cwd.map(resolve_cwd).transpose()?,
+        command: None,
+        base_url: None,
+        key: None,
     };
+    engine(&manifest)?;
     if !store::create_private(&dir.join("bot.toml"), toml::to_string(&manifest)?.as_bytes())? {
         bail!("a bot named `{name}` already exists");
     }
@@ -172,71 +301,100 @@ pub fn remove(home: &Path, name: &str) -> Result<()> {
     }
 }
 
-/// Remembers which terminal the bot runs in.
-pub fn bind(bot: &Definition, session: &str) -> Result<()> {
-    store::write_private(&bot.dir.join("session"), session.as_bytes())
+pub fn memory_path(bot: &Definition) -> PathBuf {
+    bot.dir.join("MEMORY.md")
 }
 
-/// Writes `AGENTS.md`, the one file a harness needs to read to become this
-/// bot, and returns its path. `cli` is the `mphant` binary the bot may run.
-pub fn render(home: &Path, bot: &Definition, cli: &Path) -> Result<PathBuf> {
+/// What the engine is told before the conversation: who the bot is, what it
+/// knows, and how it reaches Miniphant. A harness runs commands, so it gets
+/// the `mphant` command line at `cli`; a model called directly gets tools
+/// instead and is told so.
+pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result<String> {
     let read = |path: PathBuf| fs::read_to_string(path).unwrap_or_default();
-    let instructions = read(bot.dir.join("BOT.md"));
+    let role = read(bot.dir.join("BOT.md"));
     let user = read(home.join("USER.md"));
-    let memory = bot.dir.join("MEMORY.md");
-    let cli = cli.display();
+    let memory_path = memory_path(bot);
+    let memory = read(memory_path.clone());
+    let name = &bot.name;
 
-    let mut text = format!(
-        "<!-- Generated by Miniphant on every start. Edit BOT.md instead. -->\n\n# {}\n\n{}\n",
-        bot.title,
-        instructions.trim()
-    );
+    let mut text = format!("# {}\n\n{}\n", bot.title, role.trim());
     if !user.trim().is_empty() {
         text.push_str(&format!("\n## About the user\n\n{}\n", user.trim()));
     }
+    text.push_str("\n## Memory\n\n");
+    if memory.trim().is_empty() {
+        text.push_str("You have not remembered anything yet.\n");
+    } else {
+        text.push_str(&format!("What you remembered so far:\n\n{}\n", memory.trim()));
+    }
     text.push_str(&format!(
-        "\n## Memory\n\n\
-         Your long-term memory is `{memory}`. Read it before you start. When you \
-         learn a lasting fact about the user or your job, append one line to it. \
-         It is the only thing you keep between sessions.\n\
-         \n## Miniphant\n\n\
-         You are the bot `{name}`, running under Miniphant. The user reads your \
-         terminal from other devices and is often away from it.\n\n\
-         - `{cli} notify <title> <body>` sends a notification to the user's \
-         devices. Use it when you finish something they are waiting for or \
-         need a decision from them.\n\
-         - `{cli} sessions` lists the other agents on this machine.\n\
-         - `{cli} read <pane> [lines]` shows another agent's terminal and \
-         `{cli} prompt <pane> <text>` gives it an instruction.\n\
-         - `{cli} routine add {name} <routine-name> --at HH:MM [--days mon,fri] \
-         <what>` makes you start that work by yourself every day at that \
-         time; `--every 30m` repeats on an interval instead, `--report` means \
-         you only look and tell, and `--until YYYY-MM-DD` ends it. Use it when \
-         the user asks for something recurring. `{cli} routines` lists them and \
-         `{cli} routine remove {name} <routine-name>` stops one.\n",
-        memory = memory.display(),
-        name = bot.name,
+        "\n## Miniphant\n\n\
+         You are the bot `{name}`, running under Miniphant. The user talks to you \
+         in a chat on their phone or computer and is often away, so write short, \
+         plain replies. What you remember is the only thing you keep when a \
+         conversation is started over.\n\n"
     ));
     let apps: Vec<String> = apps::load(home)?.into_iter().map(|a| a.name).collect();
-    if !apps.is_empty() {
-        text.push_str(&format!(
-            "\n## Apps\n\n\
-             The user connected these services: {}. Their credentials stay with \
-             Miniphant; you use them through it.\n\n\
-             - `{cli} app tools <app>` describes an app's tools as JSON.\n\
-             - `{cli} app call <app> <tool> '<json arguments>'` calls one and \
-             prints the result.\n\n\
-             Calls that send, share, post or delete wait until the user \
-             approves them on one of their devices. That can take minutes; wait \
-             for the command to finish. A call that is denied or refused is \
-             final: do not try to reach the same end another way.\n",
-            apps.join(", ")
-        ));
+    match cli {
+        Some(cli) => {
+            let cli = cli.display();
+            text.push_str(&format!(
+                "- When you learn a lasting fact about the user or your job, append \
+                 one line to `{}`.\n\
+                 - `{cli} notify <title> <body>` sends a notification to the user's \
+                 devices. Use it for something they should see even when they are \
+                 not looking at this chat.\n\
+                 - `{cli} sessions` lists the coding agents on this machine, \
+                 `{cli} read <pane> [lines]` shows one's terminal and \
+                 `{cli} prompt <pane> <text>` gives it an instruction.\n\
+                 - `{cli} routine add {name} <routine-name> --at HH:MM [--days mon,fri] \
+                 <what>` makes you start that work by yourself every day at that \
+                 time; `--every 30m` repeats on an interval instead, `--report` means \
+                 you only look and tell, and `--until YYYY-MM-DD` ends it. Use it when \
+                 the user asks for something recurring. `{cli} routines` lists them and \
+                 `{cli} routine remove {name} <routine-name>` stops one.\n",
+                memory_path.display(),
+            ));
+            if !apps.is_empty() {
+                text.push_str(&format!(
+                    "\n## Apps\n\n\
+                     The user connected these services: {}. Their credentials stay with \
+                     Miniphant; you use them through it.\n\n\
+                     - `{cli} app tools <app>` describes an app's tools as JSON.\n\
+                     - `{cli} app call <app> <tool> '<json arguments>'` calls one and \
+                     prints the result.\n",
+                    apps.join(", ")
+                ));
+            }
+        }
+        None => {
+            text.push_str(
+                "Your tools are how you act: `remember` keeps a lasting fact, `notify` \
+                 reaches the user's devices even when they are not looking at this \
+                 chat, the `routine` tools make you start work by yourself on a \
+                 schedule (use them when the user asks for something recurring), and \
+                 the `session` tools let you see and instruct the coding agents on \
+                 this machine.\n",
+            );
+            if !apps.is_empty() {
+                text.push_str(&format!(
+                    "\n## Apps\n\n\
+                     The user connected these services: {}. Their tools are named \
+                     `<app>__<tool>`.\n",
+                    apps.join(", ")
+                ));
+            }
+        }
     }
-
-    let path = bot.dir.join("AGENTS.md");
-    store::write_private(&path, text.as_bytes())?;
-    Ok(path)
+    if !apps.is_empty() {
+        text.push_str(
+            "\nCalls that send, share, post or delete wait until the user approves \
+             them on one of their devices. That can take minutes; wait for the \
+             result. A call that is denied or refused is final: do not try to \
+             reach the same end another way.\n",
+        );
+    }
+    Ok(text)
 }
 
 #[cfg(test)]
@@ -251,5 +409,57 @@ mod tests {
         for bad in ["", "..", "../x", "a/b", "A", "-x", "a b", "a.b", &"a".repeat(33)] {
             assert!(!valid_name(bad), "{bad}");
         }
+    }
+
+    fn manifest(engine: &str, model: Option<&str>) -> Manifest {
+        Manifest {
+            title: "T".into(),
+            engine: engine.into(),
+            model: model.map(str::to_owned),
+            cwd: None,
+            command: None,
+            base_url: None,
+            key: None,
+        }
+    }
+
+    #[test]
+    fn engines_resolve_to_a_harness_or_a_provider() {
+        let Engine::Harness { command } = engine(&manifest("opencode", None)).unwrap() else {
+            panic!("opencode is a harness");
+        };
+        assert_eq!(command, ["opencode", "acp"]);
+
+        let openai = engine(&manifest("openai", Some("gpt-5"))).unwrap();
+        let expected = Engine::Provider {
+            base_url: "https://api.openai.com/v1".into(),
+            key: Some("openai".into()),
+            model: "gpt-5".into(),
+        };
+        assert_eq!(openai, expected);
+        let Engine::Provider { key, .. } = engine(&manifest("ollama", Some("llama3"))).unwrap()
+        else {
+            panic!("ollama is a provider");
+        };
+        assert_eq!(key, None);
+
+        assert!(engine(&manifest("openai", None)).is_err(), "a provider needs a model");
+        assert!(engine(&manifest("emacs", None)).is_err());
+    }
+
+    #[test]
+    fn custom_providers_must_be_encrypted_unless_local() {
+        let custom = |base_url: &str| {
+            let mut m = manifest("mine", Some("m"));
+            m.base_url = Some(base_url.into());
+            engine(&m)
+        };
+        assert!(custom("https://llm.example.com/v1/").is_ok());
+        assert!(custom("http://localhost:8080/v1").is_ok());
+        assert!(custom("http://127.0.0.1:8080/v1").is_ok());
+        assert!(custom("http://[::1]:8080/v1").is_ok());
+        assert!(custom("http://llm.example.com/v1").is_err());
+        assert!(custom("http://localhost.example.com/v1").is_err());
+        assert!(custom("http://127.0.0.1.example.com/v1").is_err());
     }
 }

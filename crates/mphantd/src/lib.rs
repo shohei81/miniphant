@@ -10,6 +10,10 @@ pub mod routines;
 pub mod store;
 pub mod vault;
 
+mod acp;
+mod chat;
+mod provider;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::convert::Infallible;
 use std::fs;
@@ -22,13 +26,12 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
-    Approval,
-    Bot, Command, MAX_MESSAGE_BYTES, PairingCode, PairingLink, Request, Routine, ServerMessage,
-    Session,
+    Approval, Bot, ChatMessage, Command, MAX_MESSAGE_BYTES, PairingCode, PairingLink, Request,
+    Role, ServerMessage, Session,
 };
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::{Notify, Semaphore, broadcast, mpsc, oneshot, watch};
+use tokio::sync::{Semaphore, broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_rustls::TlsAcceptor;
@@ -59,17 +62,15 @@ const REVOCATION_POLL: Duration = Duration::from_secs(1);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS: usize = 64;
 const MAX_READ_LINES: u32 = 2000;
-/// How long a freshly started harness may take before it accepts a prompt.
-const READY_TIMEOUT: Duration = Duration::from_secs(120);
-const READY_POLL: Duration = Duration::from_millis(500);
 const MAX_NOTICE_TITLE: usize = 120;
 const MAX_NOTICE_BODY: usize = 4000;
-/// Notices a slow connection may fall behind by before it skips some.
-const NOTICE_BACKLOG: usize = 32;
-/// How long an app call waits for the user before it fails.
+/// Notices and chat updates a connection may fall behind by. One that falls
+/// further is closed, so its client connects again and reads what it missed.
+const EVENT_BACKLOG: usize = 512;
+/// How long a request waits for the user's decision before it fails.
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
-/// Characters of a call's arguments shown to the user.
-const MAX_APPROVAL_ARGUMENTS: usize = 2000;
+/// Characters of a request's detail shown to the user.
+const MAX_APPROVAL_DETAIL: usize = 2000;
 
 pub struct Config {
     /// Private directory holding the TLS identity, devices and bots.
@@ -107,12 +108,12 @@ struct Hub {
     bots: Mutex<Vec<Definition>>,
     /// A serialized [`ServerMessage::Bots`].
     bots_json: watch::Sender<Arc<str>>,
-    /// Serialized [`ServerMessage::Notice`]s, fanned out to every connection.
-    notices: broadcast::Sender<Arc<str>>,
-    /// Bots start one at a time so two requests cannot start the same bot twice.
-    starting: tokio::sync::Mutex<()>,
-    /// Asks the herdr follower for a fresh snapshot outside of herdr events.
-    refresh: Notify,
+    /// Serialized notices and chat messages, fanned out to every connection.
+    events: broadcast::Sender<Arc<str>>,
+    /// Bot conversations that were used since the hub started.
+    chats: chat::Chats,
+    /// Bots that are answering right now.
+    busy: Mutex<HashSet<String>>,
     /// Running app servers by app name. Each has its own lock, so a slow
     /// call to one app does not hold up another.
     apps: tokio::sync::Mutex<HashMap<String, Slot>>,
@@ -155,6 +156,21 @@ impl Drop for Withdraw {
     }
 }
 
+/// How a request for the user's approval ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Allowed,
+    Denied,
+    Unanswered,
+}
+
+/// What a command produced.
+enum Outcome {
+    Done,
+    Text(String),
+    History(Vec<ChatMessage>),
+}
+
 impl Hub {
     fn publish(&self, online: bool, sessions: Vec<Session>, panes: HashMap<String, String>) {
         let json = serde_json::to_string(&ServerMessage::Sessions {
@@ -174,30 +190,26 @@ impl Hub {
             }
             changed
         });
-        self.publish_bots();
     }
 
-    /// Sends the bot list if it differs from what clients last saw. A bot's
-    /// session counts as running only while its terminal exists.
+    /// Sends the bot list if it differs from what clients last saw.
     fn publish_bots(&self) {
-        let state = self.state.borrow().clone();
-        let bots = self
-            .bots
-            .lock()
-            .expect("bots lock")
-            .iter()
-            .map(|bot| Bot {
-                name: bot.name.clone(),
-                title: bot.title.clone(),
-                harness: bot.harness.clone(),
-                cwd: bot.cwd.as_ref().map(|p| p.display().to_string()),
-                session: bot
-                    .session
-                    .clone()
-                    .filter(|id| state.panes.contains_key(id)),
-                routines: bot.routines.clone(),
-            })
-            .collect();
+        let bots: Vec<Bot> = {
+            let defined = self.bots.lock().expect("bots lock");
+            let busy = self.busy.lock().expect("busy lock");
+            defined
+                .iter()
+                .map(|bot| Bot {
+                    name: bot.name.clone(),
+                    title: bot.title.clone(),
+                    engine: bot.engine_name.clone(),
+                    model: bot.model.clone(),
+                    cwd: bot.cwd.as_ref().map(|p| p.display().to_string()),
+                    busy: busy.contains(&bot.name),
+                    routines: bot.routines.clone(),
+                })
+                .collect()
+        };
         let json =
             serde_json::to_string(&ServerMessage::Bots { bots }).expect("bot lists serialize");
         self.bots_json.send_if_modified(|current| {
@@ -209,25 +221,16 @@ impl Hub {
         });
     }
 
-    /// Rereads bot definitions after something changed them. Sessions name
-    /// their bot, so the session list is rebuilt too.
+    /// Rereads bot definitions after something changed them.
     fn reload_bots(&self) -> Result<()> {
         *self.bots.lock().expect("bots lock") = bots::list(&self.config.home)?;
         self.publish_bots();
-        self.refresh.notify_one();
         Ok(())
     }
 
     /// Publishes herdr's current state and returns the panes that hold agents.
     async fn publish_snapshot(&self) -> Result<BTreeSet<String>> {
         let snapshot = herdr::snapshot(&self.config.herdr_socket).await?;
-        let owners: HashMap<String, String> = self
-            .bots
-            .lock()
-            .expect("bots lock")
-            .iter()
-            .filter_map(|bot| Some((bot.session.clone()?, bot.name.clone())))
-            .collect();
         let mut sessions = Vec::with_capacity(snapshot.agents.len());
         let mut panes = HashMap::with_capacity(snapshot.agents.len());
         for ws in &snapshot.workspaces {
@@ -249,7 +252,6 @@ impl Hub {
                     status: a.agent_status.clone(),
                     title: a.terminal_title_stripped.clone(),
                     cwd: a.cwd.clone(),
-                    bot: owners.get(&a.terminal_id).cloned(),
                 });
             }
         }
@@ -275,15 +277,10 @@ impl Hub {
                 continue;
             }
             let closed = || "herdr closed the event stream";
-            tokio::select! {
-                event = events.next_line() => {
-                    event?.with_context(closed)?;
-                    let deadline = Instant::now() + DEBOUNCE;
-                    while let Ok(line) = timeout_at(deadline, events.next_line()).await {
-                        line?.with_context(closed)?;
-                    }
-                }
-                () = self.refresh.notified() => {}
+            events.next_line().await?.with_context(closed)?;
+            let deadline = Instant::now() + DEBOUNCE;
+            while let Ok(line) = timeout_at(deadline, events.next_line()).await {
+                line?.with_context(closed)?;
             }
         }
     }
@@ -386,7 +383,7 @@ impl Hub {
             body: body.to_owned(),
         })?;
         // No receivers only means no device is connected right now.
-        let _ = self.notices.send(json.into());
+        let _ = self.events.send(json.into());
         Ok(())
     }
 
@@ -444,28 +441,27 @@ impl Hub {
         Ok(&mut running.as_mut().expect("the server was just started").server)
     }
 
-    async fn app_tools(&self, name: &str) -> Result<String> {
+    async fn app_tool_list(&self, name: &str) -> Result<Vec<apps::Tool>> {
         let (app, slot) = self.app(name).await?;
         let mut running = slot.lock().await;
         let server = self.server(&app, &mut running).await?;
-        Ok(serde_json::to_string_pretty(&server.tools)?)
+        Ok(server.tools.clone())
     }
 
-    /// Puts the call in front of the user and waits for the answer.
-    async fn ask(self: &Arc<Self>, device: &Device, app: &str, tool: &str, arguments: &Value) -> Result<()> {
+    /// Puts a request in front of the user and waits for the answer.
+    /// Abandoning the wait withdraws the request.
+    async fn ask(self: &Arc<Self>, bot: Option<&str>, title: String, mut detail: String) -> Verdict {
         let id = self.next_approval.fetch_add(1, Ordering::Relaxed);
-        let mut shown = serde_json::to_string_pretty(arguments)?;
-        if let Some((cut, _)) = shown.char_indices().nth(MAX_APPROVAL_ARGUMENTS) {
-            shown.truncate(cut);
-            shown.push('…');
+        if let Some((cut, _)) = detail.char_indices().nth(MAX_APPROVAL_DETAIL) {
+            detail.truncate(cut);
+            detail.push('…');
         }
         let (decide, decision) = oneshot::channel();
         let approval = Approval {
             id,
-            bot: device.name.strip_prefix("bot:").map(str::to_owned),
-            app: app.to_owned(),
-            tool: tool.to_owned(),
-            arguments: shown,
+            bot: bot.map(str::to_owned),
+            title,
+            detail,
         };
         self.waiting
             .lock()
@@ -478,19 +474,15 @@ impl Hub {
             id,
         };
         match timeout(APPROVAL_TIMEOUT, decision).await {
-            Ok(Ok(true)) => Ok(()),
-            Ok(Ok(false)) => bail!("the user denied this call"),
-            Ok(Err(_)) => bail!("the request was withdrawn"),
-            Err(_) => bail!(
-                "the user did not answer within {} minutes",
-                APPROVAL_TIMEOUT.as_secs() / 60
-            ),
+            Ok(Ok(true)) => Verdict::Allowed,
+            Ok(Ok(false)) => Verdict::Denied,
+            Ok(Err(_)) | Err(_) => Verdict::Unanswered,
         }
     }
 
     async fn app_call(
         self: &Arc<Self>,
-        device: &Device,
+        bot: Option<&str>,
         name: &str,
         tool: &str,
         arguments: &str,
@@ -514,7 +506,18 @@ impl Hub {
             Rule::Allow => {}
             // The server is not held while the user thinks, so other calls
             // to the app go on.
-            Rule::Ask => self.ask(device, name, tool, &arguments).await?,
+            Rule::Ask => {
+                let title = format!("{name}: {tool}");
+                let detail = serde_json::to_string_pretty(&arguments)?;
+                match self.ask(bot, title, detail).await {
+                    Verdict::Allowed => {}
+                    Verdict::Denied => bail!("the user denied this call"),
+                    Verdict::Unanswered => bail!(
+                        "the user did not answer within {} minutes",
+                        APPROVAL_TIMEOUT.as_secs() / 60
+                    ),
+                }
+            }
             Rule::Refuse => {
                 bail!("`{tool}` is never done for a bot; ask the user to do it themselves")
             }
@@ -570,83 +573,11 @@ impl Hub {
         };
         store::write_private(&path, link.to_string().as_bytes())
     }
-
-    /// Waits until the bot's harness accepts input, then tells it to read
-    /// its instructions. Every harness can follow that, whatever file it
-    /// loads by itself.
-    async fn brief(&self, pane: &herdr::Pane, instructions: &Path) -> Result<()> {
-        let socket = &self.config.herdr_socket;
-        let deadline = Instant::now() + READY_TIMEOUT;
-        loop {
-            let snapshot = herdr::snapshot(socket).await?;
-            match snapshot
-                .agents
-                .iter()
-                .find(|a| a.terminal_id == pane.terminal_id)
-            {
-                None => bail!("its terminal closed before the agent was ready"),
-                Some(agent) if agent.interactive_ready == Some(true) => break,
-                Some(_) if Instant::now() >= deadline => {
-                    bail!("the agent did not become ready in time")
-                }
-                Some(_) => sleep(READY_POLL).await,
-            }
-        }
-        let text = format!(
-            "Read {} now and follow it for this whole session. Then reply with one short line.",
-            instructions.display()
-        );
-        herdr::prompt(socket, &pane.pane_id, &text).await
-    }
-
-    async fn start_bot(self: &Arc<Self>, name: &str) -> Result<()> {
-        let _one_at_a_time = self.starting.lock().await;
-        let home = &self.config.home;
-        let bot = bots::load(home, name)?;
-        if let Some(id) = &bot.session
-            && self.state.borrow().panes.contains_key(id)
-        {
-            return Ok(());
-        }
-        let instructions = bots::render(home, &bot, &self.config.cli)?;
-        self.ensure_login(&bot)?;
-        let bot_home = bot.dir.join(".mphant");
-        let env = [
-            (
-                "MPHANT_HOME",
-                bot_home.to_str().context("the bot's path is not UTF-8")?,
-            ),
-            ("MPHANT_BOT", name),
-        ];
-        let socket = &self.config.herdr_socket;
-        let pane = herdr::create_workspace(socket, bot.workdir(), &bot.title, &env).await?;
-        if let Err(e) = herdr::start_agent(socket, &pane.pane_id, name, &bot.harness).await {
-            // Do not leave an empty workspace behind for every failed start.
-            if let Err(e) = herdr::close_workspace(socket, &pane.workspace_id).await {
-                eprintln!("mphantd: {e:#}");
-            }
-            return Err(e);
-        }
-        bots::bind(&bot, &pane.terminal_id)?;
-        self.reload_bots()?;
-
-        let hub = self.clone();
-        let name = name.to_owned();
-        tokio::spawn(async move {
-            if let Err(e) = hub.brief(&pane, &instructions).await {
-                eprintln!("mphantd: bot `{name}`: {e:#}");
-                let body = format!("{e:#}");
-                if let Err(e) = hub.notify(Some(&name), "Bot did not get its instructions", &body) {
-                    eprintln!("mphantd: {e:#}");
-                }
-            }
-        });
-        Ok(())
-    }
-
     fn remove_bot(&self, name: &str) -> Result<()> {
         let home = &self.config.home;
         let device = bots::load(home, name)?.device();
+        // Its engine stops before its files go.
+        self.drop_chat(name);
         bots::remove(home, name)?;
         if devices::list(home)?.iter().any(|d| d.name == device) {
             devices::revoke(home, &device)?;
@@ -654,19 +585,8 @@ impl Hub {
         self.reload_bots()
     }
 
-    /// Tells the bot to do the routine's work, starting the bot if needed.
-    /// Fails while the bot cannot take a prompt; the caller tries again.
-    async fn run_routine(self: &Arc<Self>, bot: &str, routine: &Routine) -> Result<()> {
-        self.start_bot(bot).await?;
-        let session = bots::load(&self.config.home, bot)?
-            .session
-            .context("the bot has no session")?;
-        let pane = self.pane(&session)?;
-        herdr::prompt(&self.config.herdr_socket, &pane, &routines::prompt(routine)).await
-    }
-
-    /// Fires routines when they are due. A routine that cannot run yet, e.g.
-    /// because its bot is still starting or waits for the user, stays due
+    /// Fires routines when they are due: the routine's instruction is said
+    /// in the bot's conversation. A routine that cannot run yet stays due
     /// and is tried on every tick; the reason is logged once.
     async fn run_routines(self: &Arc<Self>) {
         let mut waiting: HashSet<(String, String)> = HashSet::new();
@@ -686,9 +606,13 @@ impl Hub {
                 };
                 for routine in due {
                     let key = (bot.name.clone(), routine.name.clone());
-                    let ran = match self.run_routine(&bot.name, &routine).await {
-                        Ok(()) => routines::mark(&bot.dir, &routine.name, now),
-                        Err(e) => Err(e),
+                    // A bot that is still at work gets the routine when it
+                    // is free, instead of a growing queue of them.
+                    let ran = if self.is_busy(&bot.name) {
+                        Err(anyhow::anyhow!("the bot is busy"))
+                    } else {
+                        self.say(&bot.name, Role::Routine, &routines::prompt(&routine))
+                            .and_then(|()| routines::mark(&bot.dir, &routine.name, now))
                     };
                     match ran {
                         Ok(()) => {
@@ -712,8 +636,9 @@ impl Hub {
         self: &Arc<Self>,
         device: &Device,
         command: Command,
-    ) -> Result<Option<String>> {
-        if !device.control && !matches!(command, Command::Read { .. }) {
+    ) -> Result<Outcome> {
+        let reads = matches!(command, Command::Read { .. } | Command::History { .. });
+        if !device.control && !reads {
             bail!("this device is paired read-only");
         }
         let home = &self.config.home;
@@ -723,7 +648,7 @@ impl Hub {
                 let lines = lines.min(MAX_READ_LINES);
                 return herdr::read(socket, &self.pane(&session)?, lines)
                     .await
-                    .map(Some);
+                    .map(Outcome::Text);
             }
             Command::Prompt { session, text } => {
                 herdr::prompt(socket, &self.pane(&session)?, &text).await?;
@@ -734,15 +659,29 @@ impl Hub {
             Command::CreateBot {
                 name,
                 title,
-                harness,
+                engine,
+                model,
                 cwd,
                 instructions,
             } => {
-                bots::create(home, &name, &title, &harness, cwd.as_deref(), &instructions)?;
+                bots::create(
+                    home,
+                    &name,
+                    &title,
+                    &engine,
+                    model.as_deref(),
+                    cwd.as_deref(),
+                    &instructions,
+                )?;
                 self.reload_bots()?;
             }
             Command::RemoveBot { bot } => self.remove_bot(&bot)?,
-            Command::StartBot { bot } => self.start_bot(&bot).await?,
+            Command::Say { bot, text } => self.say(&bot, Role::User, &text)?,
+            Command::History { bot, limit } => {
+                return self.history(&bot, limit as usize).map(Outcome::History);
+            }
+            Command::Stop { bot } => self.stop_bot(&bot)?,
+            Command::NewChat { bot } => self.new_chat(&bot)?,
             Command::Notify { title, body } => {
                 self.notify(device.name.strip_prefix("bot:"), &title, &body)?;
             }
@@ -757,29 +696,34 @@ impl Hub {
             }
             Command::Apps => {
                 let names: Vec<String> = apps::load(home)?.into_iter().map(|a| a.name).collect();
-                return Ok(Some(names.join("\n")));
+                return Ok(Outcome::Text(names.join("\n")));
             }
-            Command::AppTools { app } => return self.app_tools(&app).await.map(Some),
+            Command::AppTools { app } => {
+                let tools = self.app_tool_list(&app).await?;
+                return Ok(Outcome::Text(serde_json::to_string_pretty(&tools)?));
+            }
             Command::AppCall {
                 app,
                 tool,
                 arguments,
             } => {
+                let bot = device.name.strip_prefix("bot:");
                 return self
-                    .app_call(device, &app, &tool, &arguments)
+                    .app_call(bot, &app, &tool, &arguments)
                     .await
-                    .map(Some);
+                    .map(Outcome::Text);
             }
             Command::Decide { approval, allow } => self.decide(device, approval, allow)?,
         }
-        Ok(None)
+        Ok(Outcome::Done)
     }
 
     /// Runs a command and serializes the one reply it gets.
     async fn reply(self: &Arc<Self>, id: u64, device: &Device, command: Command) -> String {
         let reply = match self.execute(device, command).await {
-            Ok(None) => ServerMessage::Done { id },
-            Ok(Some(text)) => ServerMessage::Text { id, text },
+            Ok(Outcome::Done) => ServerMessage::Done { id },
+            Ok(Outcome::Text(text)) => ServerMessage::Text { id, text },
+            Ok(Outcome::History(messages)) => ServerMessage::History { id, messages },
             Err(e) => ServerMessage::Failed {
                 id,
                 message: format!("{e:#}"),
@@ -797,7 +741,7 @@ impl Hub {
         let mut state = self.state.subscribe();
         let mut bots = self.bots_json.subscribe();
         let mut paired = self.paired.subscribe();
-        let mut notices = self.notices.subscribe();
+        let mut events = self.events.subscribe();
         let mut approvals = self.approvals_json.subscribe();
         let welcome = ServerMessage::Welcome {
             control: device.control,
@@ -816,6 +760,26 @@ impl Hub {
         let mut calls = JoinSet::new();
         loop {
             tokio::select! {
+                // In this order, so a revoked device hears nothing more, and
+                // a bot's last message arrives before the news that it is
+                // done.
+                biased;
+                changed = paired.changed() => {
+                    changed?;
+                    if !paired.borrow_and_update().contains(&device.token_sha256) {
+                        eprintln!("mphantd: {} was revoked; closing {peer}", device.name);
+                        let frame = CloseFrame { code: CloseCode::Policy, reason: "device revoked".into() };
+                        sink.send(Message::Close(Some(frame))).await?;
+                        return Ok(());
+                    }
+                }
+                event = events.recv() => match event {
+                    Ok(json) => sink.send(Message::text(&*json)).await?,
+                    // Chat messages were missed. The client reads them
+                    // again when it reconnects.
+                    Err(RecvError::Lagged(_)) => bail!("{} fell too far behind", device.name),
+                    Err(RecvError::Closed) => return Ok(()),
+                },
                 changed = state.changed() => {
                     changed?;
                     let json = state.borrow_and_update().json.clone();
@@ -831,22 +795,7 @@ impl Hub {
                     let json = approvals.borrow_and_update().clone();
                     sink.send(Message::text(&*json)).await?;
                 }
-                notice = notices.recv() => match notice {
-                    Ok(json) => sink.send(Message::text(&*json)).await?,
-                    // This connection was too slow and skipped some notices.
-                    Err(RecvError::Lagged(_)) => {}
-                    Err(RecvError::Closed) => return Ok(()),
-                },
                 Some(reply) = outbox.recv() => sink.send(Message::text(reply)).await?,
-                changed = paired.changed() => {
-                    changed?;
-                    if !paired.borrow_and_update().contains(&device.token_sha256) {
-                        eprintln!("mphantd: {} was revoked; closing {peer}", device.name);
-                        let frame = CloseFrame { code: CloseCode::Policy, reason: "device revoked".into() };
-                        sink.send(Message::Close(Some(frame))).await?;
-                        return Ok(());
-                    }
-                }
                 incoming = source.next() => match incoming {
                     None | Some(Ok(Message::Close(_))) => return Ok(()),
                     Some(Ok(Message::Text(text))) => {
@@ -923,9 +872,9 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         paired: watch::Sender::new(Arc::new(paired)),
         bots: Mutex::new(Vec::new()),
         bots_json: watch::Sender::new("".into()),
-        notices: broadcast::Sender::new(NOTICE_BACKLOG),
-        starting: tokio::sync::Mutex::new(()),
-        refresh: Notify::new(),
+        events: broadcast::Sender::new(EVENT_BACKLOG),
+        chats: Mutex::new(HashMap::new()),
+        busy: Mutex::new(HashSet::new()),
         apps: tokio::sync::Mutex::new(HashMap::new()),
         waiting: Mutex::new(BTreeMap::new()),
         approvals_json: watch::Sender::new("".into()),

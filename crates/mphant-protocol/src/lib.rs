@@ -136,23 +136,23 @@ pub struct Session {
     pub status: String,
     pub title: Option<String>,
     pub cwd: Option<String>,
-    /// The bot this session belongs to, if a bot started it.
-    pub bot: Option<String>,
 }
 
-/// A named agent definition on a machine. A bot keeps its instructions and
-/// memory across sessions and harnesses.
+/// A named assistant on a machine. A bot keeps its instructions, memory and
+/// conversation whichever engine answers for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bot {
     /// Identifier: 1 to 32 of `a-z`, `0-9` and `-`.
     pub name: String,
     pub title: String,
-    /// Harness the bot runs on, e.g. `claude` or `codex`.
-    pub harness: String,
+    /// What answers for the bot: a harness such as `opencode` or `codex`,
+    /// or a model provider such as `openai` or `ollama`.
+    pub engine: String,
+    pub model: Option<String>,
     /// Where the bot works. Its own directory when absent.
     pub cwd: Option<String>,
-    /// [`Session::id`] of the bot's running session, if any.
-    pub session: Option<String>,
+    /// Whether the bot is working on something right now.
+    pub busy: bool,
     pub routines: Vec<Routine>,
 }
 
@@ -192,16 +192,44 @@ impl Routine {
     }
 }
 
-/// A request to use an app that waits for the user's decision.
+/// Something a bot wants to do that waits for the user's decision.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Approval {
     pub id: u64,
     /// The bot that asked, when a bot did.
     pub bot: Option<String>,
-    pub app: String,
-    pub tool: String,
-    /// The tool's arguments as JSON, shortened if very long.
-    pub arguments: String,
+    /// What would be done, e.g. `mail: send_mail` or the command a harness
+    /// wants to run.
+    pub title: String,
+    /// The exact arguments or input, shortened if very long.
+    pub detail: String,
+}
+
+/// Who a [`ChatMessage`] is from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    User,
+    /// An instruction from one of the bot's routines.
+    Routine,
+    Bot,
+    /// Something the bot did, e.g. a command it ran or a tool it called.
+    Action,
+    /// Why the bot could not answer.
+    Problem,
+}
+
+/// One entry of a bot's conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatMessage {
+    /// Position in the conversation, growing with every message.
+    pub seq: u64,
+    /// Seconds since the Unix epoch.
+    pub at: i64,
+    pub role: Role,
+    pub text: String,
+    /// False while the bot is still writing or the action still runs.
+    pub done: bool,
 }
 
 /// Sent by a client. The hub answers every request with exactly one
@@ -225,19 +253,28 @@ pub enum Command {
     Keys { session: String, keys: Vec<String> },
     /// Reads the last `lines` lines of the agent's terminal.
     Read { session: String, lines: u32 },
-    /// Defines a bot. `cwd` must be an existing absolute directory.
+    /// Defines a bot. `engine` names a harness (`opencode`, `codex`, ...) or
+    /// a model provider (`openai`, `ollama`, ...); a provider needs `model`.
+    /// `cwd` must be an existing absolute directory.
     CreateBot {
         name: String,
         title: String,
-        harness: String,
+        engine: String,
+        model: Option<String>,
         cwd: Option<String>,
         instructions: String,
     },
-    /// Deletes a bot's definition and memory. A running session keeps
-    /// running as an ordinary session.
+    /// Deletes a bot's definition, memory and conversation.
     RemoveBot { bot: String },
-    /// Makes sure the bot's session is running, starting it if needed.
-    StartBot { bot: String },
+    /// Says something to a bot. The reply arrives as [`ServerMessage::Chat`]
+    /// messages; a bot that is busy takes it up afterwards.
+    Say { bot: String, text: String },
+    /// Asks for the last `limit` messages of a bot's conversation.
+    History { bot: String, limit: u32 },
+    /// Interrupts what the bot is doing right now.
+    Stop { bot: String },
+    /// Starts the bot's conversation over. Its memory file stays.
+    NewChat { bot: String },
     /// Shows a notice on every connected device.
     Notify { title: String, body: String },
     /// Adds a routine to a bot, replacing the one with the same name.
@@ -292,10 +329,31 @@ pub enum ServerMessage {
         title: String,
         body: String,
     },
-    /// Every app call that waits for the user's decision. Sent on connect
-    /// and again whenever it changes.
+    /// Everything that waits for the user's decision. Sent on connect and
+    /// again whenever it changes.
     Approvals {
         approvals: Vec<Approval>,
+    },
+    /// A new message in a bot's conversation, or a newer version of one
+    /// already sent: a message with a known `seq` replaces the old one.
+    Chat {
+        bot: String,
+        message: ChatMessage,
+    },
+    /// The bot finished answering the message `seq`, successfully or not.
+    /// Sent after the last [`ServerMessage::Chat`] of that answer.
+    Answered {
+        bot: String,
+        seq: u64,
+    },
+    /// The bot's conversation was started over; forget its messages.
+    Cleared {
+        bot: String,
+    },
+    /// Answers [`Command::History`], oldest first.
+    History {
+        id: u64,
+        messages: Vec<ChatMessage>,
     },
     Done {
         id: u64,
@@ -314,11 +372,17 @@ impl ServerMessage {
     /// The request this message answers, if it is a reply.
     pub fn reply_id(&self) -> Option<u64> {
         match self {
-            Self::Done { id } | Self::Text { id, .. } | Self::Failed { id, .. } => Some(*id),
+            Self::Done { id }
+            | Self::Text { id, .. }
+            | Self::History { id, .. }
+            | Self::Failed { id, .. } => Some(*id),
             Self::Welcome { .. }
             | Self::Sessions { .. }
             | Self::Bots { .. }
             | Self::Approvals { .. }
+            | Self::Chat { .. }
+            | Self::Answered { .. }
+            | Self::Cleared { .. }
             | Self::Notice { .. } => None,
         }
     }
