@@ -38,36 +38,50 @@ Grok Bot.
   optionally bound to a bot. Sessions started by hand in a terminal are
   discovered from herdr and listed without a bot.
 
-Each bot has one permanent conversation. One-off work becomes separate sessions.
+Each bot has one session. One-off work becomes separate sessions.
 
 ### Bot definition on disk
 
 ```
-bots/<name>/
-  BOT.md          role and instructions
-  MEMORY.md       what this bot learned
-  skills/         SKILL.md format
-  routines.yaml   what, starts, does, until
-shared/USER.md    facts about the user, shared by every bot
+<home>/USER.md      facts about the user, shared by every bot
+<home>/bots/<name>/
+  bot.toml          title, harness, working directory
+  BOT.md            role and instructions, written by the user
+  MEMORY.md         what this bot learned, written by the bot
+  routines.toml     what, when, act or report, until
+  AGENTS.md         generated on every start from the files above
 ```
 
-At launch the hub renders a definition into the harness's native format
-(CLAUDE.md, AGENTS.md, skill directories, MCP config).
+Starting a bot opens a herdr workspace, launches the harness with
+`agent.start`, waits until it accepts input, and prompts it to read
+`AGENTS.md`. This needs nothing harness-specific, so every harness herdr can
+start works. Harnesses that load `AGENTS.md` from the working directory by
+themselves simply see it twice.
 
-### Hub capabilities
+### How bots reach the hub
 
-All bots reach the same capabilities through one MCP server run by the hub:
-apps (mail, calendar, and so on), memory, routines, prompting other agents,
-notifying the user.
+Bots use the `mphant` command line, the same way agents drive herdr through
+its CLI. Every harness can run a shell command, so nothing needs configuring
+per harness. Each bot is paired as its own device (`bot:<name>`) and finds its
+link through `MPHANT_HOME` in its workspace, so the hub knows which bot is
+calling. A bot can notify the user's devices, look at and prompt other
+sessions, and manage its own routines.
 
-- **Vault**: secrets stay in the hub. Bots never see them.
-- **Approvals**: sending, sharing, posting, and deleting always ask. Payment is
-  always handed to the user. Harness permission prompts, detected by herdr as
-  the blocked state, go to the same inbox.
-- **Routines**: the hub scheduler starts sessions. Each routine has four parts:
-  what, starts (time or event), does (act or report only), until.
-- **Memory scopes**: facts the user adds are shared by all bots; facts a bot
-  learns stay with that bot.
+- **Memory**: a plain file the bot reads and appends to. Facts in `USER.md`
+  reach every bot; facts in `MEMORY.md` stay with one.
+- **Routines**: the hub scheduler fires them. Each has four parts: what, when
+  (time of day with optional weekdays, or an interval), does (act or report
+  only), until.
+
+### Not built yet
+
+- **Apps and vault**: third-party services (mail, calendar) reached through MCP
+  servers that the hub runs with secrets the bot never sees.
+- **Approvals for app actions**: sending, sharing, posting, and deleting always
+  ask; payment is always handed to the user. Needs the hub to sit between bots
+  and those MCP servers. Harness permission prompts already reach the inbox as
+  the blocked state.
+- **Skills**: named procedures in `SKILL.md` format, shared across bots.
 
 ## Client layout
 
@@ -88,6 +102,13 @@ The main pane shows the real terminal on macOS and a chat rendering on Android.
   can drive a chat view without parsing terminal text. Seen for one harness only.
 - Machine names are not in the snapshot; herdr tracks SSH machines separately.
 - `herdr agent attach <target>` attaches to a single agent terminal.
+- `agent.start` returns while the harness is still launching; the agent record
+  then has no `agent` field and refuses prompts until `interactive_ready`.
+- `agent.read` with `source: recent` is refused for a busy full-screen agent
+  (`agent_not_idle`); `source: visible` always works.
+- A bot on opencode read its instructions and memory, then ran
+  `mphant notify`; the notice arrived on a connected client. A routine with a
+  one-minute interval started that bot by itself and got the same result.
 
 ## Risks
 
@@ -95,6 +116,9 @@ The main pane shows the real terminal on macOS and a chat rendering on Android.
   version. The build needs Zig and is Apple silicon only.
 - Structured session logs may not exist for every harness; those fall back to a
   terminal view on Android.
+- The inbox depends on herdr reporting `blocked`. An opencode permission
+  dialog was reported as `working`, so that prompt did not reach the inbox.
+  herdr's per-harness integrations (`herdr integration install`) may be needed.
 - A conversation cannot move between harnesses losslessly; switching hands over
   a summary.
 - Whether subscription plans allow scheduled, unattended runs is unchecked.
@@ -107,9 +131,9 @@ The main pane shows the real terminal on macOS and a chat rendering on Android.
 
 ## Order of work
 
-1. Hub: herdr integration, session list, events.
-2. Hub API and client core.
+1. Hub: herdr integration, session list, events. Done.
+2. Hub API and client core. Done.
 3. Android client: sessions, inbox, approvals, chat.
 4. macOS client with embedded terminal.
-5. Bots, routines, memory, vault.
+5. Bots, routines, memory. Done. Apps, vault, skills: open.
 6. Voice calls.

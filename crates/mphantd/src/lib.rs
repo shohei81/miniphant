@@ -29,7 +29,8 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 use tokio_tungstenite::WebSocketStream;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::error::ProtocolError;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request as Upgrade, Response};
 use tokio_tungstenite::tungstenite::http::{StatusCode, header::AUTHORIZATION};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -593,6 +594,12 @@ impl Hub {
                             Err(e) => ServerMessage::Failed { id, message: format!("{e:#}") },
                         };
                         sink.send(Message::text(serde_json::to_string(&reply)?)).await?;
+                    }
+                    // A client that just went away (app killed, network gone)
+                    // is an ordinary disconnect, not a failure to report.
+                    Some(Err(WsError::Io(_) | WsError::ConnectionClosed | WsError::AlreadyClosed))
+                    | Some(Err(WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake))) => {
+                        return Ok(());
                     }
                     Some(other) => {
                         other?;
