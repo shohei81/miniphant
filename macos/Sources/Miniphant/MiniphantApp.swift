@@ -22,6 +22,15 @@ struct MiniphantApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("New Machine…") { model.pairing = .add }
                     .keyboardShortcut("n")
+                NewBotMenuItem(model: model)
+            }
+            SidebarCommands()
+            CommandGroup(before: .sidebar) {
+                Button("Sessions") { model.tab = .sessions }
+                    .keyboardShortcut("1")
+                Button("Bots") { model.tab = .bots }
+                    .keyboardShortcut("2")
+                Divider()
             }
             CommandGroup(after: .textEditing) {
                 Button("Find Session…") { model.focusSearch() }
@@ -30,7 +39,7 @@ struct MiniphantApp: App {
             // There is no help book; an empty Help menu would only show a dead item.
             CommandGroup(replacing: .help) {}
             CommandMenu("Session") {
-                Button("Show Inbox") { model.selection = .inbox }
+                Button("Show Inbox") { model.showInbox() }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
                 Divider()
                 Button("Previous Session") { model.selectSession(offset: -1) }
@@ -61,6 +70,26 @@ private struct RootView: View {
         .sheet(item: $model.pairing) { request in
             PairingSheet(model: model, request: request)
         }
+        .sheet(isPresented: $model.creatingBot) {
+            NewBotSheet(model: model)
+        }
+        .alert("The Hub Did Not Do That", isPresented: presenting($model.failure), presenting: model.failure) {
+            _ in
+            Button("OK", role: .cancel) {}
+        } message: { message in
+            // The hub's own words: they say what to change.
+            Text(message)
+        }
+        .confirmationDialog(
+            "Remove “\(removingBotTitle)”?", isPresented: presenting($model.removingBot),
+            presenting: model.removingBot
+        ) { ref in
+            Button("Remove", role: .destructive) { model.removeBot(ref) }
+        } message: { _ in
+            Text(
+                "The bot's instructions and memory are deleted from its machine. A session it is running continues as an ordinary session."
+            )
+        }
         .frame(minWidth: 720, minHeight: 420)
         // A closed window keeps its views alive. The model is told, so the
         // detail pane can let go of its terminal until the window is back.
@@ -76,12 +105,32 @@ private struct RootView: View {
         }
     }
 
+    private var removingBotTitle: String {
+        guard let ref = model.removingBot else { return "" }
+        return model.machine(id: ref.machine)?.bot(named: ref.bot)?.title ?? ref.bot
+    }
+
+    private func presenting<Item>(_ item: Binding<Item?>) -> Binding<Bool> {
+        Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
+    }
+
     private func isMainWindow(_ object: Any?) -> Bool {
         (object as? NSWindow)?.identifier?.rawValue == MiniphantApp.windowID
     }
 }
 
-/// Acts on the machine of the selected session; every machine also has these
+/// A view, like `MachineMenuItems`, so it follows the model.
+private struct NewBotMenuItem: View {
+    let model: AppModel
+
+    var body: some View {
+        Button("New Bot…") { model.creatingBot = true }
+            .keyboardShortcut("n", modifiers: [.command, .shift])
+            .disabled(model.machinesForNewBot.isEmpty)
+    }
+}
+
+/// Acts on the machine of the selected session or bot; every machine also has these
 /// in its sidebar context menu. A view, because menu items only follow the
 /// model's changes from inside a view body.
 private struct MachineMenuItems: View {

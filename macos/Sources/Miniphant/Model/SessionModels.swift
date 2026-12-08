@@ -46,28 +46,36 @@ struct SessionRef: Hashable, Codable {
     let session: String
 }
 
+/// A bot on one of the paired machines, by its name there.
+struct BotRef: Hashable, Codable {
+    let machine: UUID
+    let bot: String
+}
+
 enum SidebarSelection: Hashable, Codable {
     case inbox
     case session(SessionRef)
+    case bot(BotRef)
+}
+
+enum SidebarTab: String {
+    case sessions, bots
 }
 
 extension HubError {
-    /// What to tell the user; mirrors the wording of the Rust client core.
-    var userMessage: String {
+    /// The text to show; every case carries one.
+    var message: String {
         switch self {
-        case .Unreachable(let message): "Cannot reach the hub: \(message)"
-        case .Untrusted(let message): "The hub's certificate does not match: \(message)"
-        case .Rejected: "The hub rejected this device."
-        case .Closed(let message): "Not connected: \(message)"
-        case .Protocol(let message): "Unexpected data from the hub: \(message)"
-        case .InvalidLink: "Not a Miniphant pairing link."
-        case .Refused(let message): message
+        case .Unreachable(let message), .Untrusted(let message), .Rejected(let message),
+            .Closed(let message), .Protocol(let message), .InvalidLink(let message),
+            .Refused(let message):
+            message
         }
     }
 }
 
 extension Error {
     var userMessage: String {
-        (self as? HubError)?.userMessage ?? localizedDescription
+        (self as? HubError)?.message ?? localizedDescription
     }
 }

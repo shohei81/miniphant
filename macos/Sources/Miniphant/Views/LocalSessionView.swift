@@ -23,10 +23,17 @@ struct LocalSessionView: View {
                 Color.clear
             }
         }
-        .onAppear { attachment.attach(paneID: session.paneId) }
+        .onAppear(perform: attach)
         .onDisappear { attachment.close() }
-        .onChange(of: session.paneId) { attachment.attach(paneID: session.paneId) }
+        .onChange(of: session.paneId, attach)
+        .onChange(of: machine.herdrSocket, attach)
         .onChange(of: model.promptFocusRequests) { attachment.terminal?.focus() }
+    }
+
+    /// Attaches through the herdr server the machine's hub follows, which is
+    /// not necessarily the one this app's own environment points at.
+    private func attach() {
+        attachment.attach(paneID: session.paneId, socket: machine.herdrSocket)
     }
 
     private var detachedBar: some View {
@@ -36,7 +43,7 @@ struct LocalSessionView: View {
             Text("The terminal detached from this session.")
                 .font(.callout)
             Spacer()
-            Button("Reattach") { attachment.attach(paneID: session.paneId) }
+            Button("Reattach", action: attach)
                 .controlSize(.small)
         }
         .padding(.horizontal, 12)
@@ -56,14 +63,16 @@ private final class Attachment {
     /// Why no terminal can be shown here.
     private(set) var failure: String?
 
-    func attach(paneID: String) {
+    func attach(paneID: String, socket: String) {
         close()
         guard let command = HerdrCLI.attachCommand(paneID: paneID) else {
             failure =
                 "herdr was not found on this Mac, so this shows the hub's view of the terminal."
             return
         }
-        terminal = EmbeddedTerminal(command: command) { [weak self] in
+        terminal = EmbeddedTerminal(
+            command: command, environment: HerdrCLI.environment(socket: socket)
+        ) { [weak self] in
             self?.detached = true
         }
         if terminal == nil {

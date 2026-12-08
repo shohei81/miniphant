@@ -2,7 +2,7 @@ import Foundation
 import MphantFFI
 import Observation
 
-/// One paired machine: its hub connection and the sessions the hub reports.
+/// One paired machine: its hub connection and what the hub reports.
 @MainActor
 @Observable
 final class MachineConnection: Identifiable {
@@ -11,8 +11,12 @@ final class MachineConnection: Identifiable {
         case connected
         /// The connection failed and the client core is retrying.
         case retrying(reason: String)
-        /// The hub no longer accepts this device, or its pairing link is gone.
-        case needsPairing(reason: String)
+        /// The hub no longer knows this device, e.g. after a revoke.
+        case rejected
+        /// The hub's certificate is not the one from the pairing link.
+        case untrusted(reason: String)
+        /// The keychain holds no usable pairing link for this machine.
+        case linkMissing
     }
 
     /// Sessions that changed their need for the user in one hub update.
@@ -29,10 +33,16 @@ final class MachineConnection: Identifiable {
     private(set) var hubName: String?
     /// False while the hub cannot reach herdr on its machine.
     private(set) var herdrOnline = true
+    /// Whether this device may send prompts and keys and manage bots.
+    private(set) var control = true
+    /// The herdr socket the hub follows, a path on the hub's machine.
+    private(set) var herdrSocket = ""
     private(set) var sessions: [Session] = []
+    private(set) var bots: [Bot] = []
 
     /// Runs after every change to `state` or `sessions`.
     @ObservationIgnored var onChange: ((BlockedChange) -> Void)?
+    @ObservationIgnored var onNotice: ((Notice) -> Void)?
     @ObservationIgnored private var hub: Hub?
     /// Identifies the current hub so late events of a replaced one are dropped.
     @ObservationIgnored private var generation = 0
@@ -43,13 +53,10 @@ final class MachineConnection: Identifiable {
     init(id: UUID, customName: String?, link: String?) {
         self.id = id
         self.customName = customName
-        state = .needsPairing(reason: "The pairing link is missing from the Keychain.")
+        state = .linkMissing
         if let link {
-            do {
-                try connect(link: link)
-            } catch {
-                state = .needsPairing(reason: error.userMessage)
-            }
+            // A stored link that no longer parses is as good as none.
+            try? connect(link: link)
         }
     }
 
@@ -63,13 +70,31 @@ final class MachineConnection: Identifiable {
         address.map(HubAddress.isLoopback) ?? false
     }
 
-    var needsPairing: Bool {
-        if case .needsPairing = state { return true }
-        return false
+    /// True in the states that end the connection for good: nothing more
+    /// arrives until the machine is paired again.
+    var isStopped: Bool {
+        switch state {
+        case .rejected, .untrusted, .linkMissing: true
+        case .connecting, .connected, .retrying: false
+        }
     }
 
     func session(id: String) -> Session? {
         sessions.first { $0.id == id }
+    }
+
+    func bot(named name: String) -> Bot? {
+        bots.first { $0.name == name }
+    }
+
+    /// The bot's running session, if it has one.
+    func session(of bot: Bot) -> Session? {
+        bot.session.flatMap(session(id:))
+    }
+
+    /// The title of the bot that owns the session, if a bot does.
+    func botTitle(for session: Session) -> String? {
+        session.bot.flatMap(bot(named:))?.title
     }
 
     /// Replaces the hub connection with one for `link`.
@@ -85,6 +110,7 @@ final class MachineConnection: Identifiable {
         self.address = address
         state = .connecting
         sessions = []
+        bots = []
         herdrOnline = true
         knownStatuses = nil
     }
@@ -94,6 +120,13 @@ final class MachineConnection: Identifiable {
         generation += 1
         hub = nil
     }
+
+    /// Retries a failed connection now instead of after the backoff.
+    func reconnect() {
+        hub?.reconnect()
+    }
+
+    // MARK: - Commands
 
     func prompt(_ text: String, session: String) async throws {
         try await liveHub().prompt(session: session, text: text)
@@ -107,10 +140,37 @@ final class MachineConnection: Identifiable {
         try await liveHub().read(session: session, lines: lines)
     }
 
+    func createBot(
+        name: String, title: String, harness: String, cwd: String?, instructions: String
+    ) async throws {
+        try await liveHub().createBot(
+            name: name, title: title, harness: harness, cwd: cwd, instructions: instructions)
+    }
+
+    func startBot(_ name: String) async throws {
+        try await liveHub().startBot(bot: name)
+    }
+
+    func removeBot(_ name: String) async throws {
+        try await liveHub().removeBot(bot: name)
+    }
+
+    func setRoutine(_ routine: Routine, bot: String) async throws {
+        try await liveHub().setRoutine(bot: bot, routine: routine)
+    }
+
+    func removeRoutine(_ name: String, bot: String) async throws {
+        try await liveHub().removeRoutine(bot: bot, routine: name)
+    }
+
     private func liveHub() throws -> Hub {
-        guard let hub else { throw HubError.Rejected }
+        guard let hub else {
+            throw HubError.Rejected(message: "This device is not paired with the machine.")
+        }
         return hub
     }
+
+    // MARK: - Hub events
 
     private func handle(_ event: HubEvents.Event) {
         var change = BlockedChange()
@@ -121,16 +181,28 @@ final class MachineConnection: Identifiable {
             state = .connected
         case .status(.retrying(let reason)):
             state = .retrying(reason: reason)
-        case .status(.stopped(let reason)):
-            // Final: the client core has given up, so its sessions are gone.
-            state = .needsPairing(reason: reason)
-            hub = nil
-            change.ended = sessions.filter { $0.state == .blocked }.map(\.id)
-            sessions = []
+        case .status(.rejected):
+            change = stop(.rejected)
+        case .status(.untrusted(let reason)):
+            change = stop(.untrusted(reason: reason))
         case .machine(let machine):
             change = apply(machine)
+        case .bots(let bots):
+            if self.bots != bots { self.bots = bots }
+        case .notice(let notice):
+            onNotice?(notice)
         }
         onChange?(change)
+    }
+
+    /// The client core has given up for good, so what it reported is gone.
+    private func stop(_ state: State) -> BlockedChange {
+        self.state = state
+        hub = nil
+        let ended = sessions.filter { $0.state == .blocked }.map(\.id)
+        sessions = []
+        bots = []
+        return BlockedChange(ended: ended)
     }
 
     private func apply(_ machine: Machine) -> BlockedChange {
@@ -138,6 +210,8 @@ final class MachineConnection: Identifiable {
         // repeat snapshots; only real changes should redraw the sidebar.
         if hubName != machine.name { hubName = machine.name }
         if herdrOnline != machine.online { herdrOnline = machine.online }
+        if control != machine.control { control = machine.control }
+        if herdrSocket != machine.herdrSocket { herdrSocket = machine.herdrSocket }
         if sessions != machine.sessions { sessions = machine.sessions }
         // While herdr is down the hub reports no sessions. Keeping the last
         // statuses avoids announcing every blocked session again when it
@@ -166,6 +240,8 @@ private final class HubEvents: HubObserver {
     enum Event: Sendable {
         case status(Status)
         case machine(Machine)
+        case bots([Bot])
+        case notice(Notice)
     }
 
     private let deliver: @MainActor @Sendable (Event) -> Void
@@ -180,6 +256,14 @@ private final class HubEvents: HubObserver {
 
     func machineChanged(machine: Machine) {
         post(.machine(machine))
+    }
+
+    func botsChanged(bots: [Bot]) {
+        post(.bots(bots))
+    }
+
+    func notice(notice: Notice) {
+        post(.notice(notice))
     }
 
     private func post(_ event: Event) {

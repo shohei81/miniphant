@@ -19,10 +19,23 @@ enum HerdrCLI {
             .first(where: FileManager.default.isExecutableFile(atPath:))
     }()
 
+    /// The agent kinds `herdr agent start` accepts, as of herdr 0.9.5. Hubs
+    /// do not report which ones their herdr can start.
+    static let agentKinds = [
+        "claude", "codex", "opencode", "gemini", "pi", "cursor", "devin", "agy", "cline", "omp",
+        "mastracode", "copilot", "kimi", "kiro", "droid", "amp", "grok", "hermes", "kilo",
+        "qodercli", "qwen", "letta", "maki", "muse",
+    ]
+
     /// A shell command line that attaches to one agent terminal, or `nil` if
     /// herdr is not installed here.
     static func attachCommand(paneID: String) -> String? {
         executable.map { "\(shellQuoted($0)) agent attach \(shellQuoted(paneID))" }
+    }
+
+    /// The environment that points herdr at the server a hub follows.
+    static func environment(socket: String) -> [String: String] {
+        ["HERDR_SOCKET_PATH": socket]
     }
 
     /// The pane id comes from the hub; quoting keeps it one argument whatever

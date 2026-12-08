@@ -1,29 +1,46 @@
 import MphantFFI
 import SwiftUI
 
-/// The left rail: inbox, search, and every session grouped by machine and
-/// workspace.
+/// The left rail. Two tabs: every session, grouped by machine and workspace
+/// under an inbox and a search field, and the roster of bots by machine.
 struct SidebarView: View {
     @Bindable var model: AppModel
     @FocusState private var focus: Field?
     @ViewState private var newName = ""
 
     private enum Field {
-        case search, sessions
+        case search, list
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            rail
-            sessionList
+            Picker("Show", selection: $model.tab) {
+                Text("Sessions").tag(SidebarTab.sessions)
+                Text("Bots").tag(SidebarTab.bots)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 10)
+            .padding(.bottom, 8)
+
+            switch model.tab {
+            case .sessions:
+                sessionsRail
+                sessionList
+            case .bots:
+                botsRail
+                botList
+            }
         }
-        // Without this the search field, as the first control, takes the
-        // keyboard when the window opens.
-        .defaultFocus($focus, .sessions)
+        // Without this the search field, as the first text control, takes
+        // the keyboard when the window opens.
+        .defaultFocus($focus, .list)
         .onChange(of: model.searchFocusRequests) {
             focus = .search
         }
-        .alert("Rename Machine", isPresented: presenting($model.renaming), presenting: model.renaming) {
+        .alert(
+            "Rename Machine", isPresented: presenting($model.renaming), presenting: model.renaming
+        ) {
             machine in
             TextField("Name", text: $newName)
             Button("Rename") { model.rename(machine, to: newName) }
@@ -46,13 +63,11 @@ struct SidebarView: View {
         }
     }
 
-    /// The fixed top of the sidebar; only the sessions below it scroll.
-    private var rail: some View {
+    // MARK: - Sessions
+
+    /// The fixed top of the Sessions tab; only the sessions below it scroll.
+    private var sessionsRail: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Sessions")
-                .font(.title3.weight(.semibold))
-                .padding(.horizontal, 8)
-                .padding(.bottom, 6)
             RailButton(title: "New machine", systemImage: "plus") {
                 model.pairing = .add
             }
@@ -76,7 +91,7 @@ struct SidebarView: View {
                 // A search hides machines without a match.
                 if !model.isSearching || !workspaces.isEmpty {
                     Section {
-                        MachineRows(model: model, machine: machine, workspaces: workspaces)
+                        SessionRows(model: model, machine: machine, workspaces: workspaces)
                     } header: {
                         MachineHeader(machine: machine)
                             .contextMenu { machineMenu(machine) }
@@ -90,7 +105,7 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
-        .focused($focus, equals: .sessions)
+        .focused($focus, equals: .list)
     }
 
     private var searchField: some View {
@@ -116,6 +131,38 @@ struct SidebarView: View {
         .padding(.horizontal, 6)
         .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
     }
+
+    // MARK: - Bots
+
+    private var botsRail: some View {
+        RailButton(title: "New bot", systemImage: "plus") {
+            model.creatingBot = true
+        }
+        .disabled(model.machinesForNewBot.isEmpty)
+        .help(
+            model.machinesForNewBot.isEmpty
+                ? "Needs a connected machine this device may control" : "Define a bot on a machine"
+        )
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
+    }
+
+    private var botList: some View {
+        List(selection: $model.selection) {
+            ForEach(model.machines) { machine in
+                Section {
+                    BotRows(model: model, machine: machine)
+                } header: {
+                    MachineHeader(machine: machine)
+                        .contextMenu { machineMenu(machine) }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .focused($focus, equals: .list)
+    }
+
+    // MARK: - Machines
 
     @ViewBuilder
     private func machineMenu(_ machine: MachineConnection) -> some View {
@@ -153,86 +200,140 @@ private struct MachineHeader: View {
         switch machine.state {
         case .connecting: ("Connecting…", .secondary)
         case .connected:
-            machine.herdrOnline ? ("Connected", .secondary) : ("herdr offline", .orange)
+            if !machine.herdrOnline {
+                ("herdr offline", .orange)
+            } else {
+                (machine.control ? "Connected" : "Read-only", .secondary)
+            }
         case .retrying: ("Reconnecting…", .orange)
-        case .needsPairing: ("Not paired", .red)
+        case .rejected, .linkMissing: ("Not paired", .red)
+        case .untrusted: ("Not trusted", .red)
         }
     }
 
     private var detail: String {
         let address = machine.address ?? "No pairing link"
         switch machine.state {
-        case .retrying(let reason), .needsPairing(let reason): return "\(address)\n\(reason)"
-        case .connecting, .connected: return address
+        case .retrying(let reason), .untrusted(let reason): return "\(address)\n\(reason)"
+        case .connecting, .connected, .rejected, .linkMissing: return address
         }
     }
 }
 
-/// What is listed under a machine: its sessions by workspace, or why there
-/// are none.
-private struct MachineRows: View {
+/// What a machine lists instead of sessions or bots while its hub cannot be
+/// used; nothing when it can.
+private struct MachineNotice: View {
+    let model: AppModel
+    let machine: MachineConnection
+
+    var body: some View {
+        switch machine.state {
+        case .rejected, .linkMissing:
+            VStack(alignment: .leading, spacing: 6) {
+                Text("This device must be paired again.")
+                Button("Pair Again…") { model.pairing = .repair(machine) }
+            }
+            .padding(.vertical, 2)
+            .selectionDisabled()
+        case .untrusted:
+            // Pairing again stays in the context menu: it is only right after
+            // the hub itself was checked.
+            note(
+                "The hub's certificate does not match the pairing link. Check the hub before pairing again."
+            )
+        case .retrying(let reason):
+            if machine.sessions.isEmpty { note(reason) }
+        case .connected:
+            if !machine.herdrOnline { note("herdr is not running on this machine.") }
+        case .connecting:
+            EmptyView()
+        }
+    }
+}
+
+/// A machine's sessions by workspace, or why there are none.
+private struct SessionRows: View {
     let model: AppModel
     let machine: MachineConnection
     let workspaces: [AppModel.WorkspaceGroup]
 
     var body: some View {
-        switch machine.state {
-        case .needsPairing(let reason):
-            VStack(alignment: .leading, spacing: 6) {
-                Text("This device must be paired again.")
-                Text("Reason: \(reason)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Button("Pair Again…") { model.pairing = .repair(machine) }
-            }
-            .padding(.vertical, 2)
-        case .connecting, .retrying, .connected:
-            if case .retrying(let reason) = machine.state, machine.sessions.isEmpty {
-                note(reason)
-            } else if !machine.herdrOnline {
-                note("herdr is not running on this machine.")
-            } else if machine.sessions.isEmpty, machine.state == .connected {
-                note("No sessions")
-            }
-            ForEach(workspaces) { workspace in
-                Label(workspace.name, systemImage: "folder")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .selectionDisabled()
-                ForEach(workspace.sessions, id: \.id) { session in
-                    SessionRow(session: session)
-                        .padding(.leading, 12)
-                        .tag(
-                            SidebarSelection.session(
-                                SessionRef(machine: machine.id, session: session.id)))
-                }
+        MachineNotice(model: model, machine: machine)
+        if machine.state == .connected, machine.herdrOnline, machine.sessions.isEmpty {
+            note("No sessions")
+        }
+        ForEach(workspaces) { workspace in
+            Label(workspace.name, systemImage: "folder")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .selectionDisabled()
+            ForEach(workspace.sessions, id: \.id) { session in
+                SessionRow(session: session, botTitle: machine.botTitle(for: session))
+                    .padding(.leading, 12)
+                    .tag(
+                        SidebarSelection.session(
+                            SessionRef(machine: machine.id, session: session.id)))
             }
         }
     }
+}
 
-    private func note(_ text: String) -> some View {
-        Text(text)
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .selectionDisabled()
+/// A machine's bots, or why there are none.
+private struct BotRows: View {
+    let model: AppModel
+    let machine: MachineConnection
+
+    var body: some View {
+        MachineNotice(model: model, machine: machine)
+        if machine.state == .connected, machine.bots.isEmpty {
+            note("No bots")
+        }
+        ForEach(machine.bots, id: \.name) { bot in
+            let ref = BotRef(machine: machine.id, bot: bot.name)
+            let session = machine.session(of: bot)
+            BotRow(bot: bot, session: session)
+                .tag(SidebarSelection.bot(ref))
+                .contextMenu {
+                    Group {
+                        Button("Start") { model.startBot(ref) }
+                            .disabled(session != nil || model.startingBots.contains(ref))
+                        Divider()
+                        Button("Remove…", role: .destructive) { model.removingBot = ref }
+                    }
+                    .disabled(!machine.control)
+                }
+        }
     }
 }
 
-/// Status dot, agent name and terminal title.
+private func note(_ text: String) -> some View {
+    Text(text)
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .lineLimit(4)
+        .selectionDisabled()
+}
+
+/// Status dot, name and terminal title. A session owned by a bot goes by the
+/// bot's title, with the harness next to the terminal title.
 struct SessionRow: View {
     let session: Session
+    let botTitle: String?
 
     var body: some View {
         HStack(spacing: 8) {
             StatusDot(status: session.state)
             VStack(alignment: .leading, spacing: 1) {
-                Text(session.agent)
+                Text(botTitle ?? session.agent)
                     .lineLimit(1)
-                Text(session.displayTitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                Text(
+                    botTitle == nil
+                        ? session.displayTitle : "\(session.agent) · \(session.displayTitle)"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
             }
         }
         .padding(.vertical, 1)
@@ -241,21 +342,57 @@ struct SessionRow: View {
     }
 }
 
+/// Title, harness, whether it runs, and how many routines it has.
+private struct BotRow: View {
+    let bot: Bot
+    /// The bot's running session, if any.
+    let session: Session?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            StatusDot(status: session?.state)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(bot.title)
+                    .lineLimit(1)
+                Text("\(bot.harness) · \(session == nil ? "stopped" : "running") · \(routines)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, 1)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var routines: String {
+        switch bot.routines.count {
+        case 0: "no routines"
+        case 1: "1 routine"
+        case let count: "\(count) routines"
+        }
+    }
+}
+
+/// A session's status, or a hollow ring for a bot that is not running.
 struct StatusDot: View {
-    let status: SessionStatus
+    let status: SessionStatus?
 
     var body: some View {
         Group {
-            // "Unknown" is drawn hollow so it does not read as idle.
-            if status == .unknown {
-                Circle().strokeBorder(status.color, lineWidth: 1.5)
-            } else {
+            // "Unknown" is drawn hollow too so it does not read as idle.
+            if let status, status != .unknown {
                 Circle().fill(status.color)
+            } else {
+                Circle().strokeBorder(.secondary, lineWidth: 1.5)
             }
         }
         .frame(width: 9, height: 9)
-        .help(status.label)
-        .accessibilityLabel(status.label)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
+    private var label: String {
+        status?.label ?? "Stopped"
     }
 }
 

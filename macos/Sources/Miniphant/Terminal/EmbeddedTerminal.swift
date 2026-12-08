@@ -9,12 +9,12 @@ final class EmbeddedTerminal {
     let view: NSView
     private let surface: GhosttySurfaceView
 
-    /// Starts `command` (a shell command line) in a new terminal, or returns
-    /// `nil` if the engine cannot start. `onExit` runs once when the
-    /// command's process ends.
-    init?(command: String, onExit: @escaping () -> Void) {
+    /// Starts `command` (a shell command line) in a new terminal, with
+    /// `environment` added to the app's own, or returns `nil` if the engine
+    /// cannot start. `onExit` runs once when the command's process ends.
+    init?(command: String, environment: [String: String], onExit: @escaping () -> Void) {
         guard let runtime = GhosttyRuntime.shared else { return nil }
-        surface = GhosttySurfaceView(runtime: runtime, command: command)
+        surface = GhosttySurfaceView(runtime: runtime, command: command, environment: environment)
         surface.onExit = onExit
         view = surface
     }

@@ -47,36 +47,43 @@ struct RemoteSessionView: View {
         case .connected: readError
         case .connecting: "Connecting…"
         case .retrying(let reason): "Not connected: \(reason)"
-        case .needsPairing(let reason): reason
+        case .rejected, .untrusted, .linkMissing: nil
         }
     }
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if !machine.control {
+                ReadOnlyLine()
+            }
             if let actionError {
                 Label(actionError, systemImage: "exclamationmark.octagon.fill")
                     .font(.callout)
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("Message \(session.agent)", text: $draft, axis: .vertical)
-                    .lineLimit(1...6)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($promptFocused)
-                    .onSubmit(send)
-                Button("Send", action: send)
-                    .disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            HStack(spacing: 6) {
-                ForEach(QuickKey.all) { key in
-                    Button(key.label) { press(key) }
-                        .help("Press \(key.name) in the session")
-                        .accessibilityLabel(key.name)
+            Group {
+                HStack(alignment: .bottom, spacing: 8) {
+                    TextField("Message \(machine.botTitle(for: session) ?? session.agent)", text: $draft, axis: .vertical)
+                        .lineLimit(1...6)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($promptFocused)
+                        .onSubmit(send)
+                    Button("Send", action: send)
+                        .disabled(
+                            busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+                HStack(spacing: 6) {
+                    ForEach(QuickKey.all) { key in
+                        Button(key.label) { press(key) }
+                            .help("Press \(key.name) in the session")
+                            .accessibilityLabel(key.name)
+                    }
+                }
+                .controlSize(.small)
+                .disabled(busy)
             }
-            .controlSize(.small)
-            .disabled(busy)
+            .disabled(!machine.control)
         }
         .padding(12)
         .background(.bar)
@@ -156,4 +163,13 @@ private struct QuickKey: Identifiable {
         QuickKey(name: "y", label: "y"),
         QuickKey(name: "n", label: "n"),
     ]
+}
+
+/// The one line that explains disabled controls on a read-only pairing.
+struct ReadOnlyLine: View {
+    var body: some View {
+        Label("This device is paired read-only.", systemImage: "lock")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+    }
 }

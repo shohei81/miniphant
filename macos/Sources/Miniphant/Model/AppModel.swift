@@ -31,6 +31,9 @@ final class AppModel {
     }
 
     private(set) var machines: [MachineConnection] = []
+    var tab: SidebarTab {
+        didSet { defaults.set(tab.rawValue, forKey: DefaultsKey.tab) }
+    }
     var selection: SidebarSelection? {
         didSet { saveSelection() }
     }
@@ -39,27 +42,40 @@ final class AppModel {
     /// The machine whose rename alert or removal confirmation is showing.
     var renaming: MachineConnection?
     var removing: MachineConnection?
+    var creatingBot = false
+    /// The bot whose removal is waiting for confirmation.
+    var removingBot: BotRef?
+    /// What a hub answered to an action that has no form to show it in.
+    var failure: String?
+    /// Bots the hub is starting right now; a start takes several seconds.
+    private(set) var startingBots: Set<BotRef> = []
     /// False while the main window is closed.
     var windowOpen = true
     /// Bumped by menu commands; the views that own the fields move focus.
     private(set) var promptFocusRequests = 0
     private(set) var searchFocusRequests = 0
 
-    @ObservationIgnored private let notifier = BlockedNotifier()
+    @ObservationIgnored private let notifier = UserNotifier()
     @ObservationIgnored private let defaults = UserDefaults.standard
+    @ObservationIgnored private var reconnectTriggers: ReconnectTriggers?
 
     init() {
+        tab = defaults.string(forKey: DefaultsKey.tab).flatMap(SidebarTab.init) ?? .sessions
         machines = loadRecords().map { record in
             MachineConnection(
                 id: record.id, customName: record.name, link: PairingStore.link(for: record.id))
         }
         machines.forEach(observe)
         selection = loadSelection()
-        notifier.onOpen = { [weak self] ref in self?.open(ref) }
-        notifier.isInFront = { [weak self] ref in
-            self?.selection == .session(ref) && NSApp.keyWindow != nil
+        notifier.onOpen = { [weak self] target in self?.open(target) }
+        notifier.isInFront = { [weak self] target in
+            guard case .session(let ref) = target else { return false }
+            return self?.selection == .session(ref) && NSApp.keyWindow != nil
         }
         if !machines.isEmpty { notifier.requestAuthorization() }
+        reconnectTriggers = ReconnectTriggers { [weak self] in
+            self?.machines.forEach { $0.reconnect() }
+        }
         updateBadge()
     }
 
@@ -69,9 +85,14 @@ final class AppModel {
         machines.first { $0.id == id }
     }
 
-    /// The machine of the selected session, which the Machine menu acts on.
+    /// The machine of the selected session or bot, which the Machine menu
+    /// acts on.
     var selectedMachine: MachineConnection? {
-        if case .session(let ref) = selection { machine(id: ref.machine) } else { nil }
+        switch selection {
+        case .session(let ref): machine(id: ref.machine)
+        case .bot(let ref): machine(id: ref.machine)
+        case .inbox, nil: nil
+        }
     }
 
     /// Pairs a new machine. The link goes to the keychain before anything
@@ -101,13 +122,12 @@ final class AppModel {
     }
 
     func remove(_ machine: MachineConnection) {
-        notifier.withdraw(
-            machine.sessions.map { SessionRef(machine: machine.id, session: $0.id) })
+        notifier.withdraw(ids: machine.sessions.map { blockedID(machine, session: $0.id) })
         machine.disconnect()
         PairingStore.remove(for: machine.id)
         machines.removeAll { $0.id == machine.id }
         saveRecords()
-        if case .session(let ref) = selection, ref.machine == machine.id {
+        if selectedMachine == nil, selection != .inbox {
             selection = nil
         }
         updateBadge()
@@ -118,6 +138,10 @@ final class AppModel {
             guard let self, let machine else { return }
             self.announce(change, on: machine)
             self.updateBadge()
+        }
+        machine.onNotice = { [weak self, weak machine] notice in
+            guard let self, let machine else { return }
+            self.announce(notice, from: machine)
         }
     }
 
@@ -150,6 +174,11 @@ final class AppModel {
         !searchText.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
+    func showInbox() {
+        tab = .sessions
+        selection = .inbox
+    }
+
     /// Moves the selection through the sessions in sidebar order.
     func selectSession(offset: Int) {
         let refs = machines.flatMap { machine in
@@ -166,6 +195,7 @@ final class AppModel {
             } else {
                 offset > 0 ? 0 : refs.count - 1
             }
+        tab = .sessions
         selection = .session(refs[next])
     }
 
@@ -174,6 +204,7 @@ final class AppModel {
     }
 
     func focusSearch() {
+        tab = .sessions
         searchFocusRequests += 1
     }
 
@@ -181,27 +212,106 @@ final class AppModel {
         let query = searchText.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return true }
         return [
-            session.agent, session.displayTitle, session.workspace, session.cwd ?? "", machine.name,
+            session.agent, session.displayTitle, session.workspace, session.cwd ?? "",
+            machine.botTitle(for: session) ?? "", machine.name,
         ]
         .contains { $0.localizedCaseInsensitiveContains(query) }
     }
 
-    // MARK: - Waiting for the user
+    // MARK: - Bots
 
-    private func announce(_ change: MachineConnection.BlockedChange, on machine: MachineConnection)
-    {
-        notifier.withdraw(change.ended.map { SessionRef(machine: machine.id, session: $0) })
-        for session in change.began {
-            notifier.post(
-                SessionRef(machine: machine.id, session: session.id),
-                title: "\(session.agent) is waiting for you",
-                subtitle: "\(machine.name) · \(session.workspace)",
-                body: session.displayTitle)
+    /// Machines a bot can be created on: connected, with control access.
+    var machinesForNewBot: [MachineConnection] {
+        machines.filter { $0.state == .connected && $0.control }
+    }
+
+    func startBot(_ ref: BotRef) {
+        guard let machine = machine(id: ref.machine), !startingBots.contains(ref) else { return }
+        startingBots.insert(ref)
+        Task {
+            await report { try await machine.startBot(ref.bot) }
+            startingBots.remove(ref)
         }
     }
 
-    private func open(_ ref: SessionRef) {
-        selection = .session(ref)
+    func removeBot(_ ref: BotRef) {
+        guard let machine = machine(id: ref.machine) else { return }
+        Task {
+            let removed = await report { try await machine.removeBot(ref.bot) }
+            if removed, selection == .bot(ref) { selection = nil }
+        }
+    }
+
+    func removeRoutine(_ name: String, from ref: BotRef) {
+        guard let machine = machine(id: ref.machine) else { return }
+        Task {
+            await report { try await machine.removeRoutine(name, bot: ref.bot) }
+        }
+    }
+
+    /// Runs a hub command; a refusal or failure is shown as the hub worded
+    /// it. Returns whether the command went through.
+    @discardableResult
+    private func report(_ command: () async throws -> Void) async -> Bool {
+        do {
+            try await command()
+            return true
+        } catch {
+            failure = error.userMessage
+            return false
+        }
+    }
+
+    // MARK: - Notifications
+
+    private func announce(_ change: MachineConnection.BlockedChange, on machine: MachineConnection)
+    {
+        notifier.withdraw(ids: change.ended.map { blockedID(machine, session: $0) })
+        for session in change.began {
+            notifier.post(
+                id: blockedID(machine, session: session.id),
+                title: "\(machine.botTitle(for: session) ?? session.agent) is waiting for you",
+                subtitle: "\(machine.name) · \(session.workspace)",
+                body: session.displayTitle,
+                target: .session(SessionRef(machine: machine.id, session: session.id)))
+        }
+    }
+
+    /// Something a bot or another device wants the user to see now.
+    private func announce(_ notice: Notice, from machine: MachineConnection) {
+        notifier.post(
+            // Notices never replace one another.
+            id: "notice/\(UUID().uuidString)",
+            title: notice.title,
+            subtitle: notice.bot.map { machine.bot(named: $0)?.title ?? $0 } ?? machine.name,
+            body: notice.body,
+            target: notice.bot.map { .bot(BotRef(machine: machine.id, bot: $0)) })
+    }
+
+    /// One notification per waiting session: a repeat replaces the earlier one.
+    private func blockedID(_ machine: MachineConnection, session: String) -> String {
+        "blocked/\(machine.id.uuidString)/\(session)"
+    }
+
+    private func open(_ target: UserNotifier.Target?) {
+        switch target {
+        case .session(let ref):
+            tab = .sessions
+            selection = .session(ref)
+        case .bot(let ref):
+            // A bot's notice leads to its session when it has one.
+            if let machine = machine(id: ref.machine), let bot = machine.bot(named: ref.bot),
+                let session = machine.session(of: bot)
+            {
+                tab = .sessions
+                selection = .session(SessionRef(machine: machine.id, session: session.id))
+            } else {
+                tab = .bots
+                selection = .bot(ref)
+            }
+        case nil:
+            break
+        }
         NSApp.activate()
         MiniphantApp.showWindow()
     }
@@ -223,6 +333,7 @@ final class AppModel {
     private enum DefaultsKey {
         static let machines = "machines"
         static let selection = "selection"
+        static let tab = "tab"
     }
 
     private func loadRecords() -> [MachineRecord] {

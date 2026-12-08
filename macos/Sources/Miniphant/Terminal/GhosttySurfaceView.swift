@@ -11,6 +11,7 @@ final class GhosttySurfaceView: NSView {
 
     private let runtime: GhosttyRuntime
     private let command: String
+    private let environment: [String: String]
     /// Freed in `deinit`, which is why it is readable off the main actor.
     private nonisolated(unsafe) var surface: ghostty_surface_t?
     private var exited = false
@@ -26,9 +27,10 @@ final class GhosttySurfaceView: NSView {
     private var pointer = NSCursor.iBeam
     private var windowObservers: [NSObjectProtocol] = []
 
-    init(runtime: GhosttyRuntime, command: String) {
+    init(runtime: GhosttyRuntime, command: String, environment: [String: String]) {
         self.runtime = runtime
         self.command = command
+        self.environment = environment
         super.init(frame: .zero)
     }
 
@@ -76,9 +78,24 @@ final class GhosttySurfaceView: NSView {
         // Keep the last output on screen after the process ends, so an error
         // from the command stays readable.
         config.wait_after_command = true
-        surface = command.withCString { command in
-            config.command = command
-            return ghostty_surface_new(app, &config)
+        // The C strings only have to outlive ghostty_surface_new, which copies them.
+        let variables = environment.map { (key: strdup($0.key), value: strdup($0.value)) }
+        defer {
+            for variable in variables {
+                free(variable.key)
+                free(variable.value)
+            }
+        }
+        var entries = variables.map {
+            ghostty_env_var_s(key: UnsafePointer($0.key), value: UnsafePointer($0.value))
+        }
+        surface = entries.withUnsafeMutableBufferPointer { entries in
+            config.env_vars = entries.baseAddress
+            config.env_var_count = entries.count
+            return command.withCString { command in
+                config.command = command
+                return ghostty_surface_new(app, &config)
+            }
         }
         guard let surface else {
             childDidExit()
