@@ -148,8 +148,9 @@ on Android. A bot's main pane is the same chat everywhere.
   (`session/load`). A bot on `hermes acp` answered a prompt. The codex
   adapter (`@agentclientprotocol/codex-acp` 2.13.0) completed the handshake
   and refused a session because codex was not signed in on the machine; the
-  chat showed that. `omp acp`, claude and gemini are untested, and so is a
-  permission request from a real harness (opencode asked for none).
+  chat showed that. With opencode set to ask before shell commands, its
+  permission request arrived as an approval: allowed, the command ran;
+  denied, it did not. `omp acp`, claude and gemini are untested.
 
 ## Risks
 
