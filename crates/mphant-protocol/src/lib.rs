@@ -87,6 +87,41 @@ impl FromStr for PairingCode {
     }
 }
 
+/// A pairing code together with the address to reach its hub:
+/// `mphant://<host:port>/<code>`. This is what `mphantd pair` prints and
+/// encodes as a QR code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairingLink {
+    /// `host:port`.
+    pub addr: String,
+    pub code: PairingCode,
+}
+
+impl fmt::Display for PairingLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "mphant://{}/{}", self.addr, self.code)
+    }
+}
+
+impl FromStr for PairingLink {
+    type Err = InvalidPairingCode;
+
+    fn from_str(link: &str) -> Result<Self, Self::Err> {
+        let (addr, code) = link
+            .trim()
+            .strip_prefix("mphant://")
+            .and_then(|rest| rest.split_once('/'))
+            .ok_or(InvalidPairingCode)?;
+        if addr.is_empty() {
+            return Err(InvalidPairingCode);
+        }
+        Ok(Self {
+            addr: addr.to_owned(),
+            code: code.parse()?,
+        })
+    }
+}
+
 /// One agent terminal on a machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
@@ -151,6 +186,16 @@ pub enum ServerMessage {
     },
 }
 
+impl ServerMessage {
+    /// The request this message answers, if it is a reply.
+    pub fn reply_id(&self) -> Option<u64> {
+        match self {
+            Self::Done { id } | Self::Screen { id, .. } | Self::Failed { id, .. } => Some(*id),
+            Self::Sessions { .. } => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,6 +225,24 @@ mod tests {
             format!("mph1.{}.{SECRET}", FP.replace('0', "g")),
         ] {
             assert_eq!(bad.parse::<PairingCode>(), Err(InvalidPairingCode), "{bad}");
+        }
+    }
+
+    #[test]
+    fn pairing_link_round_trips_and_rejects_malformed_input() {
+        let text = format!("mphant://100.64.0.7:4747/mph1.{FP}.{SECRET}");
+        let link: PairingLink = format!("  {text}\n").parse().unwrap();
+        assert_eq!(link.addr, "100.64.0.7:4747");
+        assert_eq!(link.code.secret, SECRET);
+        assert_eq!(link.to_string(), text);
+
+        for bad in [
+            format!("mph1.{FP}.{SECRET}"),
+            format!("mphant:///mph1.{FP}.{SECRET}"),
+            format!("https://host:1/mph1.{FP}.{SECRET}"),
+            "mphant://host:1/nonsense".to_owned(),
+        ] {
+            assert_eq!(bad.parse::<PairingLink>(), Err(InvalidPairingCode), "{bad}");
         }
     }
 

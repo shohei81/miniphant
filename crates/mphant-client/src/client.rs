@@ -1,0 +1,155 @@
+//! A hub connection that stays up: it reconnects with backoff and reports
+//! what it sees to an observer. This is what the native apps hold.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use mphant_protocol::{Command, PairingCode, ServerMessage, Session};
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+use tokio::time::sleep;
+
+use crate::{Connection, Error, Result};
+
+const FIRST_RETRY: Duration = Duration::from_secs(1);
+const SLOWEST_RETRY: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Machine {
+    pub name: String,
+    /// False while the hub cannot reach herdr.
+    pub online: bool,
+    pub sessions: Vec<Session>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Status {
+    Connecting,
+    Connected,
+    /// The connection failed and will be tried again.
+    Retrying(Error),
+    /// The hub refused this device or failed the certificate check. Retrying
+    /// cannot help; the device must be paired again.
+    Stopped(Error),
+}
+
+/// Called from the client's background task; implementations must not block.
+pub trait Observer: Send + Sync + 'static {
+    fn status_changed(&self, status: Status);
+    fn machine_changed(&self, machine: Machine);
+}
+
+type Reply = oneshot::Sender<Result<ServerMessage>>;
+
+pub struct Client {
+    commands: mpsc::Sender<(Command, Reply)>,
+    task: JoinHandle<()>,
+}
+
+impl Client {
+    /// Starts connecting in the background. Must be called inside a Tokio
+    /// runtime. Dropping the client closes the connection.
+    pub fn start(addr: String, code: PairingCode, observer: Arc<dyn Observer>) -> Self {
+        let (commands, queue) = mpsc::channel(16);
+        let task = tokio::spawn(run(addr, code, observer, queue));
+        Self { commands, task }
+    }
+
+    /// Sends a command and waits for its reply. Fails at once while
+    /// disconnected instead of queueing: a prompt delivered minutes late is
+    /// worse than one that visibly failed.
+    pub async fn call(&self, command: Command) -> Result<ServerMessage> {
+        let (reply, answer) = oneshot::channel();
+        let lost = || Error::Closed("connection lost".into());
+        self.commands
+            .send((command, reply))
+            .await
+            .map_err(|_| lost())?;
+        answer.await.map_err(|_| lost())?
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn refuse(reply: Reply) {
+    let _ = reply.send(Err(Error::Closed("not connected".into())));
+}
+
+async fn run(
+    addr: String,
+    code: PairingCode,
+    observer: Arc<dyn Observer>,
+    mut queue: mpsc::Receiver<(Command, Reply)>,
+) {
+    let mut retry = FIRST_RETRY;
+    loop {
+        observer.status_changed(Status::Connecting);
+        let error = match Connection::connect(&addr, &code).await {
+            Ok(mut hub) => {
+                observer.status_changed(Status::Connected);
+                retry = FIRST_RETRY;
+                pump(&mut hub, &*observer, &mut queue).await
+            }
+            Err(e) => e,
+        };
+        let fatal = matches!(error, Error::Rejected | Error::Untrusted(_));
+        if fatal {
+            observer.status_changed(Status::Stopped(error));
+        } else {
+            observer.status_changed(Status::Retrying(error));
+        }
+        let wait = sleep(retry);
+        tokio::pin!(wait);
+        loop {
+            tokio::select! {
+                () = &mut wait, if !fatal => break,
+                queued = queue.recv() => match queued {
+                    Some((_, reply)) => refuse(reply),
+                    None => return,
+                },
+            }
+        }
+        retry = (retry * 2).min(SLOWEST_RETRY);
+    }
+}
+
+/// Relays messages both ways until the connection fails.
+async fn pump(
+    hub: &mut Connection,
+    observer: &dyn Observer,
+    queue: &mut mpsc::Receiver<(Command, Reply)>,
+) -> Error {
+    let mut waiting: HashMap<u64, Reply> = HashMap::new();
+    loop {
+        tokio::select! {
+            message = hub.recv() => match message {
+                Err(e) => return e,
+                Ok(ServerMessage::Sessions { machine, online, sessions }) => {
+                    observer.machine_changed(Machine { name: machine, online, sessions });
+                }
+                Ok(reply) => {
+                    if let Some(caller) = reply.reply_id().and_then(|id| waiting.remove(&id)) {
+                        let _ = caller.send(Ok(reply));
+                    }
+                }
+            },
+            queued = queue.recv() => match queued {
+                None => return Error::Closed("client stopped".into()),
+                Some((command, reply)) => match hub.send(command).await {
+                    Ok(id) => {
+                        waiting.insert(id, reply);
+                    }
+                    Err(e) => {
+                        refuse(reply);
+                        return e;
+                    }
+                },
+            },
+        }
+    }
+}

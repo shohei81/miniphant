@@ -6,11 +6,10 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use mphant_client::Connection;
-use mphant_protocol::{Command, DEFAULT_ADDR, PairingCode, ServerMessage, Session};
-use serde::{Deserialize, Serialize};
+use mphant_protocol::{Command, PairingLink, ServerMessage, Session};
 
 const USAGE: &str = "usage: mphant <command>
-  login <code> [host:port]   save a pairing code from `mphantd pair`
+  login <link>               save the link printed by `mphantd pair`
   sessions [--watch]         list sessions
   inbox                      show sessions waiting for an answer
   read <session> [lines]     print the end of a session's terminal
@@ -22,53 +21,42 @@ const USAGE: &str = "usage: mphant <command>
 const INBOX_LINES: u32 = 15;
 const DEFAULT_READ_LINES: u32 = 40;
 
-#[derive(Serialize, Deserialize)]
-struct Login {
-    hub: String,
-    code: String,
-}
-
 fn login_path() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("MPHANT_HOME") {
-        return Ok(PathBuf::from(dir).join("client.json"));
+        return Ok(PathBuf::from(dir).join("login"));
     }
     let home = std::env::var_os("HOME").context("HOME is not set")?;
-    Ok(PathBuf::from(home).join(".mphant/client.json"))
+    Ok(PathBuf::from(home).join(".mphant/login"))
 }
 
-/// Saves the hub address and this device's pairing code, readable by the
-/// owner only.
-fn login(code: &str, hub: Option<&str>) -> Result<()> {
-    code.parse::<PairingCode>()?;
+/// Saves this device's pairing link, readable by the owner only.
+fn login(link: &str) -> Result<()> {
+    let link: PairingLink = link.parse()?;
     let path = login_path()?;
     let dir = path.parent().context("login path has no directory")?;
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    let login = Login {
-        hub: hub.unwrap_or(DEFAULT_ADDR).to_owned(),
-        code: code.to_owned(),
-    };
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
         .open(&path)?;
-    file.write_all(&serde_json::to_vec_pretty(&login)?)?;
+    file.write_all(link.to_string().as_bytes())?;
     Ok(())
 }
 
 async fn connect() -> Result<Connection> {
     let path = login_path()?;
-    let bytes = fs::read(&path).context("not logged in; run `mphant login <code>`")?;
-    let invalid = || format!("{} is not valid", path.display());
-    let login: Login = serde_json::from_slice(&bytes).with_context(invalid)?;
-    let code: PairingCode = login.code.parse().with_context(invalid)?;
-    Connection::connect(&login.hub, &code)
+    let saved = fs::read_to_string(&path).context("not logged in; run `mphant login <link>`")?;
+    let link: PairingLink = saved
+        .parse()
+        .with_context(|| format!("{} is not valid", path.display()))?;
+    Connection::connect(&link.addr, &link.code)
         .await
-        .with_context(|| format!("hub at {}", login.hub))
+        .with_context(|| format!("hub at {}", link.addr))
 }
 
 struct Machine {
@@ -172,8 +160,7 @@ async fn inbox() -> Result<()> {
 
 async fn dispatch(args: &[&str]) -> Result<Option<()>> {
     match *args {
-        ["login", code] => login(code, None)?,
-        ["login", code, hub] => login(code, Some(hub))?,
+        ["login", link] => login(link)?,
         ["sessions"] => sessions(false).await?,
         ["sessions", "--watch"] => sessions(true).await?,
         ["inbox"] => inbox().await?,

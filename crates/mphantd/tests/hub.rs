@@ -2,9 +2,10 @@
 //! scripted stand-in for herdr.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
-use mphant_client::{Connection, Error};
+use mphant_client::{Client, Connection, Error, Machine, Observer, Status};
 use mphant_protocol::{Command, PairingCode, ServerMessage};
 use mphantd::{Config, devices};
 use serde_json::{Value, json};
@@ -260,4 +261,82 @@ async fn read_only_device_can_read_but_not_control() {
     let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
     assert_eq!(sent["method"], "agent.read");
     assert!(herdr.try_recv().is_err());
+}
+
+/// Forwards everything a [`Client`] reports.
+struct Recorder(mpsc::UnboundedSender<Seen>);
+
+#[derive(Debug)]
+enum Seen {
+    Status(Status),
+    Machine(Machine),
+}
+
+impl Observer for Recorder {
+    fn status_changed(&self, status: Status) {
+        let _ = self.0.send(Seen::Status(status));
+    }
+
+    fn machine_changed(&self, machine: Machine) {
+        let _ = self.0.send(Seen::Machine(machine));
+    }
+}
+
+async fn wait_for(seen: &mut mpsc::UnboundedReceiver<Seen>, wanted: impl Fn(&Seen) -> bool) {
+    loop {
+        let next = timeout(WAIT, seen.recv()).await.unwrap().unwrap();
+        if wanted(&next) {
+            return;
+        }
+    }
+}
+
+#[tokio::test]
+async fn client_connects_once_the_hub_appears() {
+    let home = Home::new("late");
+    let code = pair(&home.0, "phone", true);
+    // Reserve a port, then leave it closed until the client has failed once.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+
+    let (events, mut seen) = mpsc::unbounded_channel();
+    let _client = Client::start(addr.to_string(), code, Arc::new(Recorder(events)));
+    wait_for(&mut seen, |s| {
+        matches!(s, Seen::Status(Status::Retrying(Error::Unreachable(_))))
+    })
+    .await;
+
+    let config = Config {
+        home: home.0.clone(),
+        herdr_socket: home.0.join("herdr.sock"),
+        machine: "testbox".into(),
+    };
+    let listener = TcpListener::bind(addr).await.unwrap();
+    tokio::spawn(async move { mphantd::run(config, listener).await });
+
+    wait_for(&mut seen, |s| matches!(s, Seen::Status(Status::Connected))).await;
+    wait_for(&mut seen, |s| matches!(s, Seen::Machine(m) if m.name == "testbox")).await;
+}
+
+#[tokio::test]
+async fn client_stops_for_good_once_revoked() {
+    let home = Home::new("stopped");
+    let addr = start_hub(&home.0).await;
+    let code = pair(&home.0, "phone", true);
+    let (events, mut seen) = mpsc::unbounded_channel();
+    let client = Client::start(addr, code, Arc::new(Recorder(events)));
+    wait_for(&mut seen, |s| matches!(s, Seen::Machine(_))).await;
+
+    devices::revoke(&home.0, "phone").unwrap();
+
+    wait_for(&mut seen, |s| {
+        matches!(s, Seen::Status(Status::Stopped(Error::Rejected)))
+    })
+    .await;
+    let read = Command::Read {
+        session: "term_a".into(),
+        lines: 1,
+    };
+    assert!(matches!(client.call(read).await, Err(Error::Closed(_))));
 }

@@ -1,0 +1,208 @@
+//! Swift and Kotlin bindings for the Miniphant client core.
+//!
+//! The apps hold one [`Hub`] per machine. It keeps the connection alive on a
+//! background runtime and reports to a [`HubObserver`] implemented in the
+//! app's own language.
+
+use std::fmt;
+use std::sync::{Arc, LazyLock};
+
+use mphant_client::{Client, Observer};
+use mphant_protocol::{Command, PairingLink, ServerMessage};
+use tokio::runtime::Runtime;
+
+uniffi::setup_scaffolding!();
+
+static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("mphant")
+        .enable_all()
+        .build()
+        .expect("the Tokio runtime starts")
+});
+
+#[derive(uniffi::Record)]
+pub struct Session {
+    /// Stable for the lifetime of the terminal; pass it to [`Hub`] methods.
+    pub id: String,
+    /// herdr pane address, e.g. `w1:p2`.
+    pub pane_id: String,
+    pub workspace: String,
+    /// Harness name, e.g. `claude` or `codex`.
+    pub agent: String,
+    /// `working`, `blocked`, `idle`, `done` or `unknown`.
+    pub status: String,
+    pub title: Option<String>,
+    pub cwd: Option<String>,
+}
+
+#[derive(uniffi::Record)]
+pub struct Machine {
+    pub name: String,
+    /// False while the hub cannot reach herdr; `sessions` is then empty.
+    pub online: bool,
+    pub sessions: Vec<Session>,
+}
+
+#[derive(Debug, uniffi::Error)]
+pub enum HubError {
+    /// No hub answered at the address.
+    Unreachable { message: String },
+    /// The hub's certificate is not the one from the pairing link.
+    Untrusted { message: String },
+    /// The hub does not know this device, e.g. after a revoke.
+    Rejected,
+    /// The connection is down.
+    Closed { message: String },
+    /// The peer did not speak the Miniphant protocol.
+    Protocol { message: String },
+    /// The text is not a pairing link.
+    InvalidLink,
+    /// The hub received the command and refused it; `message` says why.
+    Refused { message: String },
+}
+
+impl fmt::Display for HubError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreachable { message } => write!(f, "cannot reach the hub: {message}"),
+            Self::Untrusted { message } => {
+                write!(f, "the hub's certificate does not match: {message}")
+            }
+            Self::Rejected => f.write_str("the hub rejected this device"),
+            Self::Closed { message } => write!(f, "not connected: {message}"),
+            Self::Protocol { message } => write!(f, "unexpected data from the hub: {message}"),
+            Self::InvalidLink => f.write_str("not a Miniphant pairing link"),
+            Self::Refused { message } => f.write_str(message),
+        }
+    }
+}
+
+impl From<mphant_client::Error> for HubError {
+    fn from(error: mphant_client::Error) -> Self {
+        use mphant_client::Error;
+        match error {
+            Error::Unreachable(message) => Self::Unreachable { message },
+            Error::Untrusted(message) => Self::Untrusted { message },
+            Error::Rejected => Self::Rejected,
+            Error::Closed(message) => Self::Closed { message },
+            Error::Protocol(message) => Self::Protocol { message },
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum Status {
+    Connecting,
+    Connected,
+    /// The connection failed and is being retried.
+    Retrying { reason: String },
+    /// The device must be paired again; `reason` says why.
+    Stopped { reason: String },
+}
+
+/// Implemented by the app. Called on a background thread; hop to the UI
+/// thread before touching views.
+#[uniffi::export(with_foreign)]
+pub trait HubObserver: Send + Sync {
+    fn status_changed(&self, status: Status);
+    fn machine_changed(&self, machine: Machine);
+}
+
+struct Bridge(Arc<dyn HubObserver>);
+
+impl Observer for Bridge {
+    fn status_changed(&self, status: mphant_client::Status) {
+        use mphant_client::Status as S;
+        self.0.status_changed(match status {
+            S::Connecting => Status::Connecting,
+            S::Connected => Status::Connected,
+            S::Retrying(e) => Status::Retrying {
+                reason: e.to_string(),
+            },
+            S::Stopped(e) => Status::Stopped {
+                reason: e.to_string(),
+            },
+        });
+    }
+
+    fn machine_changed(&self, machine: mphant_client::Machine) {
+        self.0.machine_changed(Machine {
+            name: machine.name,
+            online: machine.online,
+            sessions: machine
+                .sessions
+                .into_iter()
+                .map(|s| Session {
+                    id: s.id,
+                    pane_id: s.pane_id,
+                    workspace: s.workspace,
+                    agent: s.agent,
+                    status: s.status,
+                    title: s.title,
+                    cwd: s.cwd,
+                })
+                .collect(),
+        });
+    }
+}
+
+/// The hub address inside a pairing link, for showing which machine a
+/// scanned code belongs to before saving it.
+#[uniffi::export]
+pub fn pairing_link_address(link: String) -> Result<String, HubError> {
+    let link: PairingLink = link.parse().map_err(|_| HubError::InvalidLink)?;
+    Ok(link.addr)
+}
+
+/// A live connection to one machine's hub.
+#[derive(uniffi::Object)]
+pub struct Hub {
+    client: Client,
+}
+
+impl Hub {
+    async fn call(&self, command: Command) -> Result<Option<String>, HubError> {
+        match self.client.call(command).await? {
+            ServerMessage::Screen { text, .. } => Ok(Some(text)),
+            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
+            _ => Ok(None),
+        }
+    }
+}
+
+#[uniffi::export]
+impl Hub {
+    /// Starts connecting with a pairing link (`mphant://host:port/code`) and
+    /// keeps reconnecting until the object is released. Store the link in the
+    /// platform's secure storage; it is a credential.
+    #[uniffi::constructor]
+    pub fn connect(link: String, observer: Arc<dyn HubObserver>) -> Result<Arc<Self>, HubError> {
+        let link: PairingLink = link.parse().map_err(|_| HubError::InvalidLink)?;
+        let _runtime = RUNTIME.enter();
+        Ok(Arc::new(Self {
+            client: Client::start(link.addr, link.code, Arc::new(Bridge(observer))),
+        }))
+    }
+
+    /// Submits a prompt to the session's agent.
+    pub async fn prompt(&self, session: String, text: String) -> Result<(), HubError> {
+        self.call(Command::Prompt { session, text }).await?;
+        Ok(())
+    }
+
+    /// Presses keys in the session's terminal, e.g. `enter`, `esc`, `1`.
+    pub async fn keys(&self, session: String, keys: Vec<String>) -> Result<(), HubError> {
+        self.call(Command::Keys { session, keys }).await?;
+        Ok(())
+    }
+
+    /// The last `lines` lines of the session's terminal.
+    pub async fn read(&self, session: String, lines: u32) -> Result<String, HubError> {
+        Ok(self
+            .call(Command::Read { session, lines })
+            .await?
+            .unwrap_or_default())
+    }
+}

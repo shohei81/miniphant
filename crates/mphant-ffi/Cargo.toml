@@ -1,0 +1,17 @@
+[package]
+name = "mphant-ffi"
+description = "Swift and Kotlin bindings for the Miniphant client core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+mphant-client = { path = "../mphant-client" }
+mphant-protocol = { path = "../mphant-protocol" }

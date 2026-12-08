@@ -1,6 +1,10 @@
 //! Miniphant client core: an authenticated, certificate-pinned connection to
 //! a hub. The CLI and the native apps all connect through this crate.
 
+mod client;
+
+pub use client::{Client, Machine, Observer, Status};
+
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,7 +29,7 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Error {
     /// No hub answered at the address.
     Unreachable(String),
@@ -222,15 +226,8 @@ impl Connection {
         let sent = self.send(command).await?;
         loop {
             let message = self.recv().await?;
-            match &message {
-                ServerMessage::Done { id }
-                | ServerMessage::Screen { id, .. }
-                | ServerMessage::Failed { id, .. }
-                    if *id == sent =>
-                {
-                    return Ok(message);
-                }
-                _ => {}
+            if message.reply_id() == Some(sent) {
+                return Ok(message);
             }
         }
     }

@@ -1,10 +1,17 @@
-use anyhow::{Context, Result};
-use mphant_protocol::{DEFAULT_ADDR, PairingCode};
+use std::net::SocketAddr;
+
+use anyhow::{Context, Result, anyhow, bail};
+use mphant_protocol::{DEFAULT_ADDR, PairingCode, PairingLink};
 use mphantd::{Config, devices, herdr, store};
+use qrcode::QrCode;
+use qrcode::render::unicode::Dense1x2;
 use tokio::net::TcpListener;
 
-const USAGE: &str =
-    "usage: mphantd [pair <device> [--read-only] | revoke <device> | devices]";
+const USAGE: &str = "usage: mphantd [command]
+  (none)                                        run the hub
+  pair <device> [--read-only] [--addr host:port]  pair a device
+  revoke <device>                               unpair a device
+  devices                                       list paired devices";
 
 async fn machine_name() -> Result<String> {
     let output = tokio::process::Command::new("hostname")
@@ -18,22 +25,43 @@ async fn machine_name() -> Result<String> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let home = store::default_home()?;
+    let listen = std::env::var("MPHANT_LISTEN").unwrap_or_else(|_| DEFAULT_ADDR.to_owned());
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let pair = |name: &str, control: bool| -> Result<()> {
-        let code = PairingCode {
-            fingerprint: mphantd::fingerprint(&home)?,
-            secret: devices::pair(&home, name, control)?,
+    let pair = |name: &str, options: &[&str]| -> Result<()> {
+        let (mut control, mut addr) = (true, None);
+        let mut options = options.iter();
+        while let Some(option) = options.next() {
+            match *option {
+                "--read-only" => control = false,
+                "--addr" => addr = Some(*options.next().context("--addr needs host:port")?),
+                other => bail!("unknown option `{other}`\n{USAGE}"),
+            }
+        }
+        let addr = addr.unwrap_or(&listen);
+        if addr.parse::<SocketAddr>().is_ok_and(|a| a.ip().is_unspecified()) {
+            bail!("the hub listens on every interface; say which address the device should use with --addr host:port");
+        }
+        let link = PairingLink {
+            addr: addr.to_owned(),
+            code: PairingCode {
+                fingerprint: mphantd::fingerprint(&home)?,
+                secret: devices::pair(&home, name, control)?,
+            },
         };
-        println!("{code}");
-        eprintln!("Paired `{name}`. Run on that device: mphant login <code> [host:port]");
-        eprintln!("The code is a credential and cannot be shown again.");
+        let qr = QrCode::new(link.to_string())
+            .map_err(|e| anyhow!("cannot draw the QR code: {e}"))?
+            .render::<Dense1x2>()
+            .build();
+        eprintln!("{qr}");
+        println!("{link}");
+        eprintln!("Paired `{name}`. Scan the code in the app, or run: mphant login <link>");
+        eprintln!("The link is a credential and cannot be shown again.");
         Ok(())
     };
     match args[..] {
         [] => {}
-        ["pair", name] => return pair(name, true),
-        ["pair", name, "--read-only"] => return pair(name, false),
+        ["pair", name, ref options @ ..] => return pair(name, options),
         ["revoke", name] => return devices::revoke(&home, name),
         ["devices"] => {
             for device in devices::list(&home)? {
@@ -48,7 +76,6 @@ async fn main() -> Result<()> {
         }
     }
 
-    let listen = std::env::var("MPHANT_LISTEN").unwrap_or_else(|_| DEFAULT_ADDR.to_owned());
     let config = Config {
         home,
         herdr_socket: herdr::default_socket()?,
