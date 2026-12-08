@@ -1,21 +1,22 @@
 package dev.miniphant.app.ui
 
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -25,20 +26,23 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.miniphant.app.BotKey
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
 import dev.miniphant.app.SessionKey
-import dev.miniphant.app.SessionStatus
-import dev.miniphant.app.kind
+import dev.miniphant.app.waiting
 
-/** The app's two top-level destinations. */
-enum class HomeTab(@param:StringRes val label: Int) {
-    Sessions(R.string.sessions),
-    Bots(R.string.bots),
+/** The app's top-level destinations. */
+enum class HomeTab(@param:StringRes val label: Int, @param:DrawableRes val icon: Int) {
+    Sessions(R.string.sessions, R.drawable.ic_terminal),
+    Bots(R.string.bots, R.drawable.ic_bot),
+
+    /** What waits for the user: agents with a question, and approvals. */
+    Inbox(R.string.inbox, R.drawable.ic_inbox),
 }
 
-/** Everything on the paired machines, as sessions or as bots. */
+/** Everything on the paired machines: its sessions, its bots, and what waits for the user. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -47,41 +51,42 @@ fun HomeScreen(
     tab: HomeTab,
     onTab: (HomeTab) -> Unit,
     onOpenSession: (SessionKey) -> Unit,
-    onOpenBot: (machineId: String, bot: String) -> Unit,
+    onOpenBot: (BotKey) -> Unit,
     onNewBot: (machineId: String) -> Unit,
+    onEditBot: (BotKey) -> Unit,
     onPair: (replaces: String?) -> Unit,
     onMachines: () -> Unit,
 ) {
     val commands = rememberCommands()
-    val waiting = machines.sumOf { machine -> machine.sessions.count { it.kind == SessionStatus.Blocked } }
+    val waiting = machines.waiting
     Scaffold(
         topBar = {
-            Column {
-                TopAppBar(
-                    title = { Text(stringResource(R.string.app_name)) },
-                    actions = {
-                        IconButton(onClick = onMachines) {
-                            Icon(painterResource(R.drawable.ic_computer), stringResource(R.string.machines))
-                        }
-                    },
-                )
-                PrimaryTabRow(selectedTabIndex = tab.ordinal) {
-                    for (entry in HomeTab.entries) {
-                        Tab(
-                            selected = entry == tab,
-                            onClick = { onTab(entry) },
-                            text = {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(stringResource(entry.label))
-                                    // Seen from the bots tab as well: someone is waiting.
-                                    if (entry == HomeTab.Sessions && waiting > 0) Badge { Text(waiting.toString()) }
-                                }
-                            },
-                        )
+            TopAppBar(
+                title = { Text(stringResource(tab.label)) },
+                actions = {
+                    IconButton(onClick = onMachines) {
+                        Icon(painterResource(R.drawable.ic_computer), stringResource(R.string.machines))
                     }
+                },
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                for (entry in HomeTab.entries) {
+                    NavigationBarItem(
+                        selected = entry == tab,
+                        onClick = { onTab(entry) },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (entry == HomeTab.Inbox && waiting > 0) Badge { Text(waiting.toString()) }
+                                },
+                            ) {
+                                Icon(painterResource(entry.icon), contentDescription = null)
+                            }
+                        },
+                        label = { Text(stringResource(entry.label)) },
+                    )
                 }
             }
         },
@@ -90,7 +95,8 @@ fun HomeScreen(
         when {
             machines.isEmpty() -> NoMachines(onPair = { onPair(null) }, Modifier.padding(padding))
             tab == HomeTab.Sessions -> SessionsTab(machines, onOpenSession, onPair, padding)
-            else -> BotsTab(hubs, machines, commands, onOpenBot, onNewBot, padding)
+            tab == HomeTab.Bots -> BotsTab(hubs, machines, commands, onOpenBot, onNewBot, onEditBot, padding)
+            else -> InboxTab(hubs, machines, commands, onOpenSession, padding)
         }
     }
 }

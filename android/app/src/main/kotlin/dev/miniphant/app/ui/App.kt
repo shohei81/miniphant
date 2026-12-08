@@ -18,6 +18,8 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.miniphant.app.BotKey
+import dev.miniphant.app.Destination
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.Notifier
 import dev.miniphant.app.SessionKey
@@ -29,11 +31,12 @@ private sealed interface Screen {
 
     data class Session(val key: SessionKey) : Screen
 
-    data class Bot(val machineId: String, val name: String) : Screen
+    data class Bot(val key: BotKey) : Screen
 
-    data class NewBot(val machineId: String) : Screen
+    /** [bot] is the bot being edited; null defines a new one. */
+    data class BotForm(val machineId: String, val bot: String?) : Screen
 
-    data class NewRoutine(val machineId: String, val bot: String) : Screen
+    data class NewRoutine(val bot: BotKey) : Screen
 
     /** [replaces] is the machine being paired again, if any. */
     data class Pairing(val replaces: String?) : Screen
@@ -46,9 +49,9 @@ private sealed interface Screen {
             Home -> "home"
             Machines -> "machines"
             is Pairing -> "pairing|${replaces.orEmpty()}"
-            is NewBot -> "new-bot|$machineId"
-            is Bot -> "bot|$machineId|$name"
-            is NewRoutine -> "new-routine|$machineId|$bot"
+            is BotForm -> "bot-form|$machineId|${bot.orEmpty()}"
+            is Bot -> "bot|${key.machineId}|${key.name}"
+            is NewRoutine -> "new-routine|${bot.machineId}|${bot.name}"
             is Session -> "session|${key.machineId}|${key.sessionId}"
         }
 
@@ -59,9 +62,9 @@ private sealed interface Screen {
                 "home" -> Home
                 "machines" -> Machines
                 "pairing" -> Pairing(parts[1].ifEmpty { null })
-                "new-bot" -> NewBot(parts[1])
-                "bot" -> Bot(parts[1], parts[2])
-                "new-routine" -> NewRoutine(parts[1], parts[2])
+                "bot-form" -> BotForm(parts[1], parts[2].ifEmpty { null })
+                "bot" -> Bot(BotKey(parts[1], parts[2]))
+                "new-routine" -> NewRoutine(BotKey(parts[1], parts[2]))
                 else -> Session(SessionKey(parts[1], parts[2]))
             }
         }
@@ -73,12 +76,12 @@ private val backStackSaver = listSaver<SnapshotStateList<Screen>, String>(
     restore = { saved -> saved.map(Screen::decode).toMutableStateList() },
 )
 
-/** The whole UI: a back stack of screens over the two home tabs. */
+/** The whole UI: a back stack of screens over the home destinations. */
 @Composable
 fun App(
     hubs: HubRepository,
     notifier: Notifier,
-    requested: SessionKey?,
+    requested: Destination?,
     onRequestShown: () -> Unit,
 ) {
     val backStack = rememberSaveable(saver = backStackSaver) { mutableStateListOf(Screen.Home) }
@@ -95,7 +98,11 @@ fun App(
     LaunchedEffect(requested) {
         if (requested != null) {
             back(to = 1)
-            backStack += Screen.Session(requested)
+            when (requested) {
+                Destination.Inbox -> tab = HomeTab.Inbox
+                is Destination.Session -> backStack += Screen.Session(requested.key)
+                is Destination.Chat -> backStack += Screen.Bot(requested.bot)
+            }
             onRequestShown()
         }
     }
@@ -103,8 +110,13 @@ fun App(
     LifecycleResumeEffect(screen, tab) {
         notifier.setVisible(
             when (screen) {
-                Screen.Home -> Visible.Inbox.takeIf { tab == HomeTab.Sessions }
+                Screen.Home -> when (tab) {
+                    HomeTab.Sessions -> Visible.Sessions
+                    HomeTab.Inbox -> Visible.Inbox
+                    HomeTab.Bots -> null
+                }
                 is Screen.Session -> Visible.Detail(screen.key)
+                is Screen.Bot -> Visible.Chat(screen.key)
                 else -> null
             },
         )
@@ -129,8 +141,9 @@ fun App(
                 tab = tab,
                 onTab = { tab = it },
                 onOpenSession = { backStack += Screen.Session(it) },
-                onOpenBot = { machineId, bot -> backStack += Screen.Bot(machineId, bot) },
-                onNewBot = { backStack += Screen.NewBot(it) },
+                onOpenBot = { backStack += Screen.Bot(it) },
+                onNewBot = { backStack += Screen.BotForm(it, bot = null) },
+                onEditBot = { backStack += Screen.BotForm(it.machineId, it.name) },
                 onPair = { replaces -> backStack += Screen.Pairing(replaces) },
                 onMachines = { backStack += Screen.Machines },
             )
@@ -144,23 +157,25 @@ fun App(
 
             is Screen.Bot -> BotScreen(
                 hubs = hubs,
-                machine = machines.find { it.id == screen.machineId },
-                name = screen.name,
-                onAddRoutine = { backStack += Screen.NewRoutine(screen.machineId, screen.name) },
+                machine = machines.find { it.id == screen.key.machineId },
+                name = screen.key.name,
+                onAddRoutine = { backStack += Screen.NewRoutine(screen.key) },
+                onEdit = { backStack += Screen.BotForm(screen.key.machineId, screen.key.name) },
                 onBack = ::back,
             )
 
-            is Screen.NewBot -> NewBotScreen(
+            is Screen.BotForm -> BotFormScreen(
                 hubs = hubs,
                 machine = machines.find { it.id == screen.machineId },
+                editing = screen.bot,
                 onDone = ::back,
                 onBack = ::back,
             )
 
             is Screen.NewRoutine -> NewRoutineScreen(
                 hubs = hubs,
-                machine = machines.find { it.id == screen.machineId },
-                bot = screen.bot,
+                machine = machines.find { it.id == screen.bot.machineId },
+                bot = screen.bot.name,
                 onDone = ::back,
                 onBack = ::back,
             )

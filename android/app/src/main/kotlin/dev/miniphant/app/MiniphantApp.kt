@@ -14,6 +14,9 @@ import kotlinx.coroutines.launch
  * background, and whichever entry point starts it finds the hubs connecting.
  */
 class MiniphantApp : Application() {
+    /** For work that outlives every screen, as long as the process does. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     lateinit var hubs: HubRepository
         private set
     lateinit var notifier: Notifier
@@ -21,13 +24,15 @@ class MiniphantApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         notifier = Notifier(this)
         hubs = HubRepository(MachineStore(this), scope)
-        scope.launch { hubs.machines.collect(notifier::sessionsChanged) }
+        scope.launch { hubs.machines.collect(notifier::machinesChanged) }
         scope.launch {
-            hubs.notices.collect { sent ->
-                notifier.notice(hubs.machines.value.find { it.id == sent.machineId }, sent.notice)
+            hubs.events.collect { event ->
+                when (event) {
+                    is HubEvent.Noticed -> notifier.notice(event.machineId, event.notice)
+                    is HubEvent.Answered -> notifier.answered(event.bot, hubs.chats.value[event.bot].orEmpty())
+                }
             }
         }
         // A hub that could not be reached is retried with growing pauses; a

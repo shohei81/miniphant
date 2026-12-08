@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import dev.miniphant.app.BotKey
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
@@ -233,7 +234,7 @@ fun NewRoutineScreen(
                             schedule = "",
                         )
                         commands.send {
-                            hubs.setRoutine(machine.id, bot, routine)
+                            hubs.setRoutine(BotKey(machine.id, bot), routine)
                             onDone()
                         }
                     },

@@ -43,6 +43,10 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".ApprovalReceiver"
+            android:exported="false" />
+
         <service
             android:name=".HubService"
             android:exported="false"

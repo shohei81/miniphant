@@ -10,7 +10,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import uniffi.mphant_ffi.Approval
 import uniffi.mphant_ffi.Bot
+import uniffi.mphant_ffi.ChatMessage
+import uniffi.mphant_ffi.EngineChoice
 import uniffi.mphant_ffi.Hub
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.HubObserver
@@ -23,6 +26,12 @@ import uniffi.mphant_ffi.pairingLinkAddress
 
 /** A session on one of the paired machines. */
 data class SessionKey(val machineId: String, val sessionId: String)
+
+/** A bot on one of the paired machines. */
+data class BotKey(val machineId: String, val name: String)
+
+/** Something waiting for the user's decision on one of the paired machines. */
+data class ApprovalKey(val machineId: String, val id: ULong)
 
 /** A paired machine as the UI sees it. Deliberately without the pairing link. */
 data class MachineState(
@@ -40,6 +49,8 @@ data class MachineState(
     val snapshot: Machine?,
     /** The machine's bots, kept and dropped like [snapshot]. Null until the hub has listed them. */
     val bots: List<Bot>?,
+    /** What waits for a decision on this machine, kept and dropped like [snapshot]. */
+    val approvals: List<Approval>,
 ) {
     val name: String get() = localName ?: hubName ?: address
     val sessions: List<Session> get() = snapshot?.sessions.orEmpty()
@@ -51,8 +62,17 @@ data class MachineState(
     val controllable: Boolean get() = status is Status.Connected && snapshot?.control == true
 }
 
-/** Something a bot on [machineId] wants the user to see. */
-class MachineNotice(val machineId: String, val notice: Notice)
+/** Something a hub reported that is over once it has been shown. */
+sealed interface HubEvent {
+    /** A bot or device on [machineId] wants the user to see [notice]. */
+    class Noticed(val machineId: String, val notice: Notice) : HubEvent
+
+    /** [bot] finished answering; everything it said is in its chat. */
+    class Answered(val bot: BotKey) : HubEvent
+}
+
+/** How many messages of a conversation are loaded and kept. */
+private const val CHAT_LIMIT = 200
 
 /** Keeps one live [Hub] per paired machine and publishes what they report. */
 class HubRepository(
@@ -66,15 +86,23 @@ class HubRepository(
     private val connections = HashMap<String, Connection>()
     private val state = MutableStateFlow(emptyList<MachineState>())
 
-    // The hub sends a notice once, so a few are buffered rather than lost
+    private val conversations = MutableStateFlow(emptyMap<BotKey, List<ChatMessage>>())
+
+    // The hub reports these once, so a few are buffered rather than lost
     // while the collector is busy with an earlier one.
-    private val incoming = MutableSharedFlow<MachineNotice>(extraBufferCapacity = 16)
+    private val incoming = MutableSharedFlow<HubEvent>(extraBufferCapacity = 16)
 
     /** One thread, so saves reach the disk in the order they were made. */
     private val writer = Dispatchers.IO.limitedParallelism(1)
 
     val machines: StateFlow<List<MachineState>> = state.asStateFlow()
-    val notices: SharedFlow<MachineNotice> = incoming.asSharedFlow()
+
+    /**
+     * Each bot's conversation as far as it is known: what [loadChat] fetched
+     * and every message the hub sent since, oldest first.
+     */
+    val chats: StateFlow<Map<BotKey, List<ChatMessage>>> = conversations.asStateFlow()
+    val events: SharedFlow<HubEvent> = incoming.asSharedFlow()
 
     init {
         synchronized(lock) {
@@ -87,6 +115,7 @@ class HubRepository(
                     status = Status.Connecting,
                     snapshot = null,
                     bots = null,
+                    approvals = emptyList(),
                 )
                 connect(saved.id, saved.link)
             }
@@ -112,8 +141,10 @@ class HubRepository(
                 status = Status.Connecting,
                 snapshot = null,
                 bots = null,
+                approvals = emptyList(),
             )
             connections.remove(machine.id)?.close()
+            forgetChats(machine.id)
             state.value =
                 if (existing == null) {
                     state.value + machine
@@ -135,6 +166,7 @@ class HubRepository(
     fun remove(id: String) {
         synchronized(lock) {
             connections.remove(id)?.close()
+            forgetChats(id)
             state.value = state.value.filterNot { it.id == id }
             persist()
         }
@@ -164,28 +196,78 @@ class HubRepository(
         hub(session.machineId).keys(session.sessionId, keys)
 
     @Throws(HubException::class)
+    suspend fun engines(machineId: String): List<EngineChoice> = hub(machineId).engines()
+
+    /** Puts a secret, e.g. a model provider's API key, into the hub's vault. It cannot be read back. */
+    @Throws(HubException::class)
+    suspend fun setSecret(machineId: String, name: String, secret: String) =
+        hub(machineId).setSecret(name, secret)
+
+    @Throws(HubException::class)
     suspend fun createBot(
-        machineId: String,
-        name: String,
+        bot: BotKey,
         title: String,
-        harness: String,
+        engine: String,
+        model: String?,
         cwd: String?,
         instructions: String,
-    ) = hub(machineId).createBot(name, title, harness, cwd, instructions)
+    ) = hub(bot.machineId).createBot(bot.name, title, engine, model, cwd, instructions)
+
+    /** Replaces everything about [bot] but its name, memory, routines and conversation. */
+    @Throws(HubException::class)
+    suspend fun editBot(
+        bot: BotKey,
+        title: String,
+        engine: String,
+        model: String?,
+        cwd: String?,
+        instructions: String,
+    ) = hub(bot.machineId).editBot(bot.name, title, engine, model, cwd, instructions)
 
     @Throws(HubException::class)
-    suspend fun startBot(machineId: String, bot: String) = hub(machineId).startBot(bot)
+    suspend fun instructions(bot: BotKey): String = hub(bot.machineId).instructions(bot.name)
 
     @Throws(HubException::class)
-    suspend fun removeBot(machineId: String, bot: String) = hub(machineId).removeBot(bot)
+    suspend fun removeBot(bot: BotKey) = hub(bot.machineId).removeBot(bot.name)
+
+    /**
+     * Fetches the end of [bot]'s conversation into [chats]. Messages the hub
+     * pushed while the answer was on its way are kept on top of it.
+     */
+    @Throws(HubException::class)
+    suspend fun loadChat(bot: BotKey) {
+        val history = hub(bot.machineId).history(bot.name, CHAT_LIMIT.toUInt())
+        synchronized(lock) {
+            val merged = history.associateByTo(LinkedHashMap()) { it.seq }
+            for (pushed in conversations.value[bot].orEmpty()) {
+                val fetched = merged[pushed.seq]
+                if (fetched == null || pushed.supersedes(fetched)) merged[pushed.seq] = pushed
+            }
+            conversations.value += bot to merged.values.sortedBy { it.seq }.takeLast(CHAT_LIMIT)
+        }
+    }
+
+    /** Returns once the hub has taken the message; it and the reply arrive in [chats]. */
+    @Throws(HubException::class)
+    suspend fun say(bot: BotKey, text: String) = hub(bot.machineId).say(bot.name, text)
+
+    /** Interrupts what [bot] is doing. */
+    @Throws(HubException::class)
+    suspend fun stop(bot: BotKey) = hub(bot.machineId).stop(bot.name)
+
+    /** Starts [bot]'s conversation over. The bot keeps what it remembered. */
+    @Throws(HubException::class)
+    suspend fun newChat(bot: BotKey) = hub(bot.machineId).newChat(bot.name)
 
     @Throws(HubException::class)
-    suspend fun setRoutine(machineId: String, bot: String, routine: Routine) =
-        hub(machineId).setRoutine(bot, routine)
+    suspend fun decide(approval: ApprovalKey, allow: Boolean) =
+        hub(approval.machineId).decide(approval.id, allow)
 
     @Throws(HubException::class)
-    suspend fun removeRoutine(machineId: String, bot: String, routine: String) =
-        hub(machineId).removeRoutine(bot, routine)
+    suspend fun setRoutine(bot: BotKey, routine: Routine) = hub(bot.machineId).setRoutine(bot.name, routine)
+
+    @Throws(HubException::class)
+    suspend fun removeRoutine(bot: BotKey, routine: String) = hub(bot.machineId).removeRoutine(bot.name, routine)
 
     private fun hub(machineId: String): Hub =
         synchronized(lock) { connections[machineId]?.hub }
@@ -200,6 +282,17 @@ class HubRepository(
         observer.active = false
         hub.destroy()
     }
+
+    private fun forgetChats(machineId: String) {
+        conversations.value = conversations.value.filterKeys { it.machineId != machineId }
+    }
+
+    /**
+     * Two versions of one message: the bot's text only grows while it writes,
+     * and an action only ever goes from running to done.
+     */
+    private fun ChatMessage.supersedes(other: ChatMessage): Boolean =
+        if (done != other.done) done else text.length >= other.text.length
 
     private fun update(id: String, change: (MachineState) -> MachineState) {
         state.value = state.value.map { if (it.id == id) change(it) else it }
@@ -231,8 +324,10 @@ class HubRepository(
                         status = status,
                         snapshot = it.snapshot.takeUnless { over },
                         bots = it.bots.takeUnless { over },
+                        approvals = if (over) emptyList() else it.approvals,
                     )
                 }
+                if (over) forgetChats(id)
             }
         }
 
@@ -247,12 +342,44 @@ class HubRepository(
 
         override fun botsChanged(bots: List<Bot>) {
             synchronized(lock) {
-                if (active) update(id) { it.copy(bots = bots) }
+                if (!active) return
+                update(id) { it.copy(bots = bots) }
+                // A removed bot's conversation is gone on the hub as well.
+                conversations.value = conversations.value.filterKeys { chat ->
+                    chat.machineId != id || bots.any { it.name == chat.name }
+                }
+            }
+        }
+
+        override fun approvalsChanged(approvals: List<Approval>) {
+            synchronized(lock) {
+                if (active) update(id) { it.copy(approvals = approvals) }
             }
         }
 
         override fun notice(notice: Notice) {
-            incoming.tryEmit(MachineNotice(id, notice))
+            incoming.tryEmit(HubEvent.Noticed(id, notice))
+        }
+
+        override fun chatMessage(bot: String, message: ChatMessage) {
+            synchronized(lock) {
+                if (!active) return
+                val key = BotKey(id, bot)
+                val updated = conversations.value[key].orEmpty().toMutableList()
+                val at = updated.indexOfLast { it.seq <= message.seq }
+                if (at >= 0 && updated[at].seq == message.seq) updated[at] = message else updated.add(at + 1, message)
+                conversations.value += key to updated.takeLast(CHAT_LIMIT)
+            }
+        }
+
+        override fun chatAnswered(bot: String, seq: ULong) {
+            incoming.tryEmit(HubEvent.Answered(BotKey(id, bot)))
+        }
+
+        override fun chatCleared(bot: String) {
+            synchronized(lock) {
+                if (active) conversations.value += BotKey(id, bot) to emptyList()
+            }
         }
     }
 }

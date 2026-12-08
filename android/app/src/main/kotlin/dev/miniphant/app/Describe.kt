@@ -2,7 +2,6 @@ package dev.miniphant.app
 
 import android.content.res.Resources
 import androidx.annotation.StringRes
-import uniffi.mphant_ffi.Bot
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.Status
 
@@ -26,9 +25,13 @@ val Session.kind: SessionStatus
         else -> SessionStatus.Unknown
     }
 
-/** The bot that started [session], if one did and still exists. */
-fun MachineState.owner(session: Session): Bot? =
-    session.bot?.let { name -> bots?.find { it.name == name } }
+/** The sessions on this machine whose agent waits for the user. */
+val MachineState.blocked: List<Session>
+    get() = sessions.filter { it.kind == SessionStatus.Blocked }
+
+/** How many things wait for the user on these machines: agents with a question, and approvals. */
+val List<MachineState>.waiting: Int
+    get() = sumOf { it.blocked.size + it.approvals.size }
 
 /** True when herdr is not running next to the hub. */
 val MachineState.offline: Boolean

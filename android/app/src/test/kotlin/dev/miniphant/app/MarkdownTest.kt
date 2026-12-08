@@ -1,0 +1,98 @@
+package dev.miniphant.app
+
+import dev.miniphant.app.Markdown.Block
+import dev.miniphant.app.Markdown.Inline
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class MarkdownTest {
+    private fun text(text: String) = Inline.Text(text)
+
+    private fun paragraph(vararg inline: Inline) = Block.Paragraph(inline.toList())
+
+    @Test
+    fun emphasis_code_and_links_inside_a_paragraph() {
+        assertEquals(
+            listOf(
+                paragraph(
+                    text("Run "),
+                    Inline.Code("cargo test"),
+                    text(" and "),
+                    Inline.Strong(listOf(text("do not "), Inline.Emphasis(listOf(text("push"))))),
+                    text(", see "),
+                    Inline.Link(listOf(text("the docs")), "https://example.com/a_(b)"),
+                    text("."),
+                ),
+            ),
+            Markdown.parse("Run `cargo test` and **do not *push***, see [the docs](https://example.com/a_(b))."),
+        )
+    }
+
+    @Test
+    fun an_unfinished_reply_shows_as_far_as_it_goes() {
+        // What a streaming bot has sent so far: the fence and the emphasis are still open.
+        assertEquals(
+            listOf(paragraph(text("Here **it")), Block.Code("fn main() {")),
+            Markdown.parse("Here **it\n```rust\nfn main() {"),
+        )
+    }
+
+    @Test
+    fun identifiers_keep_their_underscores_and_stars() {
+        assertEquals(
+            listOf(paragraph(text("set MPHANT_HOME to a_b_c and compute 2 * 3 * 4"))),
+            Markdown.parse("set MPHANT_HOME to a_b_c and compute 2 * 3 * 4"),
+        )
+    }
+
+    @Test
+    fun lists_nest_and_keep_their_numbers() {
+        assertEquals(
+            listOf(
+                Block.Items(
+                    3,
+                    listOf(
+                        listOf(paragraph(text("first")), Block.Items(null, listOf(listOf(paragraph(text("inner")))))),
+                        listOf(paragraph(text("second goes on"))),
+                    ),
+                ),
+                paragraph(text("after")),
+            ),
+            Markdown.parse("3. first\n   - inner\n4. second\ngoes on\n\nafter"),
+        )
+    }
+
+    @Test
+    fun only_web_and_mail_addresses_become_links() {
+        assertEquals(
+            listOf(
+                paragraph(
+                    text("[tap](javascript:alert(1)) or "),
+                    Inline.Link(listOf(text("https://a.b/c")), "https://a.b/c"),
+                    text("."),
+                ),
+            ),
+            Markdown.parse("[tap](javascript:alert(1)) or https://a.b/c."),
+        )
+    }
+
+    @Test
+    fun quotes_headings_rules_and_breaks() {
+        assertEquals(
+            listOf(
+                Block.Heading(2, listOf(text("Plan"))),
+                Block.Quote(listOf(paragraph(text("one"), Inline.Break, text("two")))),
+                Block.Rule,
+            ),
+            Markdown.parse("## Plan\n> one  \n> two\n\n---"),
+        )
+    }
+
+    @Test
+    fun plain_text_drops_the_markup() {
+        assertEquals(
+            "Done: sent the mail to Bo.\nnext",
+            Markdown.plain("**Done**: sent the [mail](https://x.y) to `Bo`.\n\n- next"),
+        )
+    }
+}

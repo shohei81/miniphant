@@ -1,6 +1,5 @@
 package dev.miniphant.app
 
-import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -19,15 +18,15 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    /** The session a notification asked to open, until the UI has shown it. */
-    private var requested by mutableStateOf<SessionKey?>(null)
+    /** Where a notification asked to go, until the UI has gone there. */
+    private var requested by mutableStateOf<Destination?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // A recreated activity restores its own screen; the intent was
         // handled the first time.
-        if (savedInstanceState == null) requested = intent.sessionKey()
+        if (savedInstanceState == null) requested = Destination.of(intent)
 
         val app = application as MiniphantApp
         lifecycleScope.launch {
@@ -50,24 +49,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        requested = intent.sessionKey()
-    }
-
-    private fun Intent.sessionKey(): SessionKey? {
-        val machine = getStringExtra(EXTRA_MACHINE) ?: return null
-        val session = getStringExtra(EXTRA_SESSION) ?: return null
-        return SessionKey(machine, session)
-    }
-
-    companion object {
-        private const val EXTRA_MACHINE = "machine"
-        private const val EXTRA_SESSION = "session"
-
-        /** Opens the app on one session's screen. */
-        fun sessionIntent(context: Context, session: SessionKey): Intent =
-            Intent(context, MainActivity::class.java)
-                .putExtra(EXTRA_MACHINE, session.machineId)
-                .putExtra(EXTRA_SESSION, session.sessionId)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        requested = Destination.of(intent)
     }
 }

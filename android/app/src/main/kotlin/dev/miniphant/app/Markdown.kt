@@ -1,0 +1,320 @@
+package dev.miniphant.app
+
+/**
+ * The Markdown a bot writes in a chat, as a tree: paragraphs, headings,
+ * lists, quotes, code blocks, and inside them emphasis, code, and links.
+ *
+ * Deliberately not all of CommonMark. A reply is parsed again every time it
+ * grows by a few words, so whatever is unfinished (an open code fence, a
+ * `**` without its partner) must still read well: it is shown as far as it
+ * goes instead of being rejected. Tables and inline HTML stay as written.
+ */
+object Markdown {
+    sealed interface Block {
+        data class Paragraph(val text: List<Inline>) : Block
+
+        data class Heading(val level: Int, val text: List<Inline>) : Block
+
+        data class Code(val text: String) : Block
+
+        /** [first] is the number of the first item of an ordered list, null for bullets. */
+        data class Items(val first: Int?, val items: List<List<Block>>) : Block
+
+        data class Quote(val blocks: List<Block>) : Block
+
+        data object Rule : Block
+    }
+
+    sealed interface Inline {
+        data class Text(val text: String) : Inline
+
+        data class Code(val text: String) : Inline
+
+        data class Strong(val children: List<Inline>) : Inline
+
+        data class Emphasis(val children: List<Inline>) : Inline
+
+        data class Strike(val children: List<Inline>) : Inline
+
+        data class Link(val children: List<Inline>, val url: String) : Inline
+
+        /** A line break the author asked for. */
+        data object Break : Inline
+    }
+
+    fun parse(text: String): List<Block> = blocks(text.replace("\r\n", "\n").split('\n'))
+
+    /** The words alone, for places that cannot show formatting. */
+    fun plain(text: String): String = parse(text).joinToString("\n") { plain(it) }.trim()
+
+    private val fence = Regex("""^ {0,3}(```+|~~~+)(.*)$""")
+    private val heading = Regex("""^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$""")
+    private val rule = Regex("""^ {0,3}([-*_])( *\1){2,} *$""")
+    private val quote = Regex("""^ {0,3}> ?(.*)$""")
+    private val item = Regex("""^( {0,3})([-*+]|\d{1,9}[.)])( +|$)(.*)$""")
+    private val url = Regex("""https?://[^\s<>]*[^\s<>.,;:!?)\]'"]""")
+
+    private fun blocks(lines: List<String>): List<Block> {
+        val blocks = ArrayList<Block>()
+        var at = 0
+        while (at < lines.size) {
+            val line = lines[at]
+            val fenced = fence.find(line)
+            val listed = item.find(line)
+            when {
+                line.isBlank() -> at++
+
+                fenced != null -> {
+                    val marker = fenced.groupValues[1]
+                    // Runs to the end when the bot has not closed it yet.
+                    val end = (at + 1 until lines.size).firstOrNull { closes(lines[it], marker) } ?: lines.size
+                    blocks += Block.Code(lines.subList(at + 1, end).joinToString("\n"))
+                    at = end + 1
+                }
+
+                rule.matches(line) -> {
+                    blocks += Block.Rule
+                    at++
+                }
+
+                heading.matches(line) -> {
+                    val (marks, title) = heading.find(line)!!.destructured
+                    blocks += Block.Heading(marks.length, inline(title))
+                    at++
+                }
+
+                quote.matches(line) -> {
+                    val end = (at until lines.size).firstOrNull { !quote.matches(lines[it]) } ?: lines.size
+                    blocks += Block.Quote(blocks(lines.subList(at, end).map { quote.find(it)!!.groupValues[1] }))
+                    at = end
+                }
+
+                listed != null -> {
+                    val ordered = listed.groupValues[2].first().isDigit()
+                    val items = ArrayList<List<Block>>()
+                    while (at < lines.size) {
+                        val start = item.find(lines[at])
+                        if (start == null || start.groupValues[2].first().isDigit() != ordered) break
+                        // Whatever is indented past the marker belongs to the item.
+                        val indent = start.groupValues[1].length + start.groupValues[2].length + 1
+                        val body = arrayListOf(start.groupValues[4])
+                        at++
+                        while (at < lines.size) {
+                            val next = lines[at]
+                            val continues = when {
+                                // A blank line stays in the item if what follows is still indented.
+                                next.isBlank() -> lines.getOrNull(at + 1).orEmpty().let {
+                                    it.isNotBlank() && it.indentation() >= indent
+                                }
+                                next.indentation() >= indent -> true
+                                // A paragraph may go on without its indentation.
+                                else -> body.last().isNotBlank() && !startsBlock(next)
+                            }
+                            if (!continues) break
+                            body += if (next.indentation() >= indent) next.substring(indent) else next.trimStart()
+                            at++
+                        }
+                        items += blocks(body)
+                        while (at < lines.size && lines[at].isBlank()) at++
+                    }
+                    blocks += Block.Items(if (ordered) listed.groupValues[2].dropLast(1).toInt() else null, items)
+                }
+
+                else -> {
+                    val end = (at + 1 until lines.size).firstOrNull { lines[it].isBlank() || startsBlock(lines[it]) }
+                        ?: lines.size
+                    blocks += Block.Paragraph(inline(lines.subList(at, end).joinToString("\n") { it.trimStart() }))
+                    at = end
+                }
+            }
+        }
+        return blocks
+    }
+
+    /** Whether [line] ends the code block that [marker] opened. */
+    private fun closes(line: String, marker: String): Boolean =
+        line.trim().let { it.startsWith(marker) && it.all { c -> c == marker[0] } }
+
+    private fun String.indentation(): Int = indexOfFirst { it != ' ' }.let { if (it < 0) length else it }
+
+    private fun startsBlock(line: String): Boolean =
+        fence.matches(line) || heading.matches(line) || rule.matches(line) || quote.matches(line) ||
+            item.matches(line)
+
+    /** Parses the inside of a paragraph, heading or link text. */
+    private fun inline(text: String): List<Inline> {
+        val out = ArrayList<Inline>()
+        val plain = StringBuilder()
+        fun flush() {
+            if (plain.isNotEmpty()) out += Inline.Text(plain.toString())
+            plain.clear()
+        }
+
+        var at = 0
+        while (at < text.length) {
+            val c = text[at]
+            val wordBefore = at > 0 && text[at - 1].isLetterOrDigit()
+            when {
+                c == '\\' && at + 1 < text.length && text[at + 1] == '\n' -> {
+                    flush()
+                    out += Inline.Break
+                    at += 2
+                }
+
+                c == '\\' && at + 1 < text.length && !text[at + 1].isLetterOrDigit() -> {
+                    plain.append(text[at + 1])
+                    at += 2
+                }
+
+                c == '\n' -> {
+                    // Two spaces before the end of a line ask for a break;
+                    // otherwise lines of one paragraph flow together.
+                    if (plain.endsWith("  ")) {
+                        while (plain.endsWith(' ')) plain.setLength(plain.length - 1)
+                        flush()
+                        out += Inline.Break
+                    } else {
+                        plain.append(' ')
+                    }
+                    at++
+                }
+
+                c == '`' -> {
+                    val ticks = text.substring(at).takeWhile { it == '`' }
+                    val close = text.indexOf(ticks, at + ticks.length)
+                    if (close < 0) {
+                        plain.append(ticks)
+                        at += ticks.length
+                    } else {
+                        flush()
+                        out += Inline.Code(text.substring(at + ticks.length, close).replace('\n', ' ').trim())
+                        at = close + ticks.length
+                    }
+                }
+
+                c == '[' -> {
+                    val link = link(text, at)
+                    if (link == null) {
+                        plain.append(c)
+                        at++
+                    } else {
+                        flush()
+                        out += link.first
+                        at = link.second
+                    }
+                }
+
+                c == '<' && url.matchesAt(text, at + 1) -> {
+                    val address = url.matchAt(text, at + 1)!!.value
+                    if (text.getOrNull(at + 1 + address.length) == '>') {
+                        flush()
+                        out += Inline.Link(listOf(Inline.Text(address)), address)
+                        at += address.length + 2
+                    } else {
+                        plain.append(c)
+                        at++
+                    }
+                }
+
+                c == 'h' && !wordBefore && url.matchesAt(text, at) -> {
+                    val address = url.matchAt(text, at)!!.value
+                    flush()
+                    out += Inline.Link(listOf(Inline.Text(address)), address)
+                    at += address.length
+                }
+
+                // An underscore inside a word is part of the word: snake_case.
+                (c == '*' || c == '~' || (c == '_' && !wordBefore)) -> {
+                    val span = span(text, at)
+                    if (span == null) {
+                        plain.append(c)
+                        at++
+                    } else {
+                        flush()
+                        out += span.first
+                        at = span.second
+                    }
+                }
+
+                else -> {
+                    plain.append(c)
+                    at++
+                }
+            }
+        }
+        flush()
+        return out
+    }
+
+    /** The emphasis that opens at [at] and the index after it, if it is closed. */
+    private fun span(text: String, at: Int): Pair<Inline, Int>? {
+        val mark = text[at]
+        val double = text.getOrNull(at + 1) == mark
+        if (mark == '~' && !double) return null
+        val marker = if (double) "$mark$mark" else "$mark"
+        val start = at + marker.length
+        if (start >= text.length || text[start].isWhitespace()) return null
+        var close = text.indexOf(marker, start)
+        // A single mark must not stop at the first half of a double one.
+        while (!double && close >= 0 && (text.getOrNull(close + 1) == mark || text[close - 1] == mark)) {
+            close = text.indexOf(marker, close + 2)
+        }
+        // In `**a *b***` the first of the three marks closes the inner emphasis.
+        if (double && close >= 0 && text.getOrNull(close + 2) == mark) close++
+        if (close <= start || text[close - 1].isWhitespace()) return null
+        if (mark == '_' && text.getOrNull(close + marker.length)?.isLetterOrDigit() == true) return null
+        val children = inline(text.substring(start, close))
+        val inline = when {
+            mark == '~' -> Inline.Strike(children)
+            double -> Inline.Strong(children)
+            else -> Inline.Emphasis(children)
+        }
+        return inline to close + marker.length
+    }
+
+    /** The `[text](address)` that opens at [at] and the index after it. */
+    private fun link(text: String, at: Int): Pair<Inline, Int>? {
+        val close = text.indexOf("](", at)
+        if (close < 0 || text.indexOf('\n', at).let { it in 0 until close }) return null
+        var depth = 0
+        var end = -1
+        for (i in close + 2 until text.length) {
+            when (text[i]) {
+                '(' -> depth++
+                ')' -> if (depth == 0) end = i else depth--
+            }
+            if (end >= 0) break
+        }
+        if (end < 0) return null
+        // An address may be followed by a title in quotes; only the address matters.
+        val address = text.substring(close + 2, end).trim().substringBefore(' ').removeSurrounding("<", ">")
+        // Nothing but ordinary web and mail links is made tappable.
+        if (!address.startsWith("https://") && !address.startsWith("http://") && !address.startsWith("mailto:")) {
+            return null
+        }
+        return Inline.Link(inline(text.substring(at + 1, close)), address) to end + 1
+    }
+
+    private fun plain(block: Block): String =
+        when (block) {
+            is Block.Paragraph -> plain(block.text)
+            is Block.Heading -> plain(block.text)
+            is Block.Code -> block.text
+            is Block.Items -> block.items.joinToString("\n") { item -> item.joinToString(" ") { plain(it) } }
+            is Block.Quote -> block.blocks.joinToString("\n") { plain(it) }
+            Block.Rule -> ""
+        }
+
+    private fun plain(inlines: List<Inline>): String =
+        inlines.joinToString("") {
+            when (it) {
+                is Inline.Text -> it.text
+                is Inline.Code -> it.text
+                is Inline.Strong -> plain(it.children)
+                is Inline.Emphasis -> plain(it.children)
+                is Inline.Strike -> plain(it.children)
+                is Inline.Link -> plain(it.children)
+                Inline.Break -> "\n"
+            }
+        }
+}

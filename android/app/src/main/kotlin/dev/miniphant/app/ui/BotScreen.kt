@@ -1,7 +1,6 @@
 package dev.miniphant.app.ui
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,7 +8,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -26,31 +26,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.miniphant.app.BotKey
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
-import dev.miniphant.app.SessionKey
 import uniffi.mphant_ffi.Bot
 import uniffi.mphant_ffi.Routine
 
 private enum class BotTab(@param:StringRes val label: Int) {
-    Session(R.string.bot_session),
+    Chat(R.string.bot_chat),
     Routines(R.string.bot_routines),
 }
 
-/**
- * One bot: the session it runs in, or a way to start it, and the routines
- * it starts by itself.
- */
+/** One bot: the conversation with it, and the routines it starts by itself. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BotScreen(
@@ -58,6 +55,7 @@ fun BotScreen(
     machine: MachineState?,
     name: String,
     onAddRoutine: () -> Unit,
+    onEdit: () -> Unit,
     onBack: () -> Unit,
 ) {
     val bot = machine?.bots?.find { it.name == name }
@@ -67,7 +65,10 @@ fun BotScreen(
         return
     }
     val commands = rememberCommands()
-    var tab by rememberSaveable { mutableStateOf(BotTab.Session) }
+    val key = BotKey(machine.id, name)
+    var tab by rememberSaveable { mutableStateOf(BotTab.Chat) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var startingOver by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         // As on the session screen: keeps the snackbar above the keyboard.
@@ -79,7 +80,7 @@ fun BotScreen(
                         Column {
                             Text(bot?.title ?: name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                listOfNotNull(bot?.harness, machine.name).joinToString(" · "),
+                                listOfNotNull(bot?.engine, bot?.model, machine.name).joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -88,6 +89,32 @@ fun BotScreen(
                         }
                     },
                     navigationIcon = { BackButton(onBack) },
+                    actions = {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(
+                                painterResource(R.drawable.ic_more_vert),
+                                stringResource(R.string.actions_for, bot?.title ?: name),
+                            )
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.new_conversation)) },
+                                onClick = {
+                                    menuOpen = false
+                                    startingOver = true
+                                },
+                                enabled = machine.controllable,
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.edit)) },
+                                onClick = {
+                                    menuOpen = false
+                                    onEdit()
+                                },
+                                enabled = machine.controllable,
+                            )
+                        }
+                    },
                 )
                 SecondaryTabRow(selectedTabIndex = tab.ordinal) {
                     for (entry in BotTab.entries) {
@@ -103,47 +130,25 @@ fun BotScreen(
         snackbarHost = { SnackbarHost(commands.refusals) },
     ) { padding ->
         val modifier = Modifier.fillMaxSize().padding(padding)
-        val session = bot?.session
         when {
             // The hub has not listed its bots yet, e.g. right after the app was restored.
             bot == null -> Column(modifier) { MachineHeader(machine) }
             tab == BotTab.Routines -> Routines(hubs, machine, bot, commands, onAddRoutine, modifier)
-            session != null -> SessionPane(hubs, machine, SessionKey(machine.id, session), commands, modifier)
-            else -> Stopped(
-                machine,
-                bot,
-                starting = commands.busy,
-                onStart = { commands.send { hubs.startBot(machine.id, bot.name) } },
-                modifier,
-            )
+            else -> ChatPane(hubs, machine, bot, commands, modifier)
         }
     }
-}
 
-@Composable
-private fun Stopped(
-    machine: MachineState,
-    bot: Bot,
-    starting: Boolean,
-    onStart: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier.padding(32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(stringResource(R.string.bot_not_running, bot.title), style = MaterialTheme.typography.titleLarge)
-        Text(
-            stringResource(R.string.bot_start_body, machine.name, bot.harness),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
+    if (startingOver) {
+        ConfirmDialog(
+            title = stringResource(R.string.new_conversation),
+            text = stringResource(R.string.new_conversation_body, bot?.title ?: name),
+            confirm = stringResource(R.string.start_over),
+            onConfirm = {
+                commands.send { hubs.newChat(key) }
+                startingOver = false
+            },
+            onDismiss = { startingOver = false },
         )
-        Button(onClick = onStart, enabled = machine.controllable && !starting) {
-            Text(stringResource(R.string.start))
-        }
-        if (machine.readOnly) ReadOnlyLine()
     }
 }
 
@@ -193,7 +198,7 @@ private fun Routines(
             text = stringResource(R.string.remove_routine_body, bot.title),
             confirm = stringResource(R.string.remove),
             onConfirm = {
-                commands.send { hubs.removeRoutine(machine.id, bot.name, routine.name) }
+                commands.send { hubs.removeRoutine(BotKey(machine.id, bot.name), routine.name) }
                 removing = null
             },
             onDismiss = { removing = null },

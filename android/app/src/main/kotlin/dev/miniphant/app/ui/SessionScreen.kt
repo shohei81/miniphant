@@ -52,7 +52,6 @@ import dev.miniphant.app.R
 import dev.miniphant.app.SessionKey
 import dev.miniphant.app.describeStatus
 import dev.miniphant.app.kind
-import dev.miniphant.app.owner
 import kotlinx.coroutines.delay
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.Session
@@ -99,7 +98,6 @@ fun SessionScreen(
     val lastSeen = remember { Ref<Session>() }
     if (current != null) lastSeen.value = current
     val known = lastSeen.value
-    val bot = known?.let(machine::owner)
     val commands = rememberCommands()
 
     Scaffold(
@@ -115,16 +113,11 @@ fun SessionScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             known?.let { StatusDot(it.kind) }
-                            Text(
-                                bot?.title ?: known?.agent ?: machine.name,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Text(known?.agent ?: machine.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Text(
                             listOfNotNull(
                                 known?.let { stringResource(it.kind.label) },
-                                known?.agent.takeIf { bot != null },
                                 known?.title,
                                 known?.workspace,
                                 machine.name.takeIf { known != null },

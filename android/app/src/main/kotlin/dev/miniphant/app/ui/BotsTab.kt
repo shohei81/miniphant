@@ -2,11 +2,12 @@ package dev.miniphant.app.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -21,29 +22,30 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.miniphant.app.BotKey
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
-import dev.miniphant.app.SessionStatus
-import dev.miniphant.app.kind
 import uniffi.mphant_ffi.Bot
 import uniffi.mphant_ffi.Status
 
-/** The bots of every paired machine: start one, remove one, or define a new one. */
+/** The bots of every paired machine: talk to one, change one, remove one, or define a new one. */
 @Composable
 fun BotsTab(
     hubs: HubRepository,
     machines: List<MachineState>,
     commands: Commands,
-    onOpen: (machineId: String, bot: String) -> Unit,
+    onOpen: (BotKey) -> Unit,
     onNew: (machineId: String) -> Unit,
+    onEdit: (BotKey) -> Unit,
     padding: PaddingValues,
 ) {
     // Machine id and bot name, so the dialog survives a rotation and closes
@@ -63,11 +65,12 @@ fun BotsTab(
                 item(key = "${machine.id}/read-only") { ReadOnlyLine() }
             }
             items(machine.bots.orEmpty(), key = { "${machine.id}/${it.name}" }) { bot ->
+                val key = BotKey(machine.id, bot.name)
                 BotRow(
-                    machine,
                     bot,
-                    onOpen = { onOpen(machine.id, bot.name) },
-                    onStart = { commands.send { hubs.startBot(machine.id, bot.name) } },
+                    editable = machine.controllable,
+                    onOpen = { onOpen(key) },
+                    onEdit = { onEdit(key) },
                     onRemove = { removing = machine.id to bot.name },
                     // While the connection is down the rows show what was last known.
                     Modifier.alpha(if (machine.status is Status.Connected) 1f else 0.5f),
@@ -93,7 +96,7 @@ fun BotsTab(
             text = stringResource(R.string.remove_bot_body),
             confirm = stringResource(R.string.remove),
             onConfirm = {
-                commands.send { hubs.removeBot(machineId, name) }
+                commands.send { hubs.removeBot(BotKey(machineId, name)) }
                 removing = null
             },
             onDismiss = { removing = null },
@@ -103,52 +106,50 @@ fun BotsTab(
 
 @Composable
 private fun BotRow(
-    machine: MachineState,
     bot: Bot,
+    editable: Boolean,
     onOpen: () -> Unit,
-    onStart: () -> Unit,
+    onEdit: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val session = machine.sessions.find { it.id == bot.session }
-    val routines = bot.routines.size
+    val routines = pluralStringResource(R.plurals.routines, bot.routines.size, bot.routines.size)
     ListItem(
         onClick = onOpen,
         modifier = modifier,
-        // A stopped bot gets the hollow dot of a session in no known state.
-        leadingContent = { StatusDot(session?.kind ?: SessionStatus.Unknown) },
-        supportingContent = {
-            Text("${bot.harness} · ${pluralStringResource(R.plurals.routines, routines, routines)}")
+        // The space is kept while the bot rests, so titles stay aligned.
+        leadingContent = {
+            Box(Modifier.size(20.dp)) {
+                if (bot.busy) {
+                    val working = stringResource(R.string.bot_working)
+                    CircularProgressIndicator(Modifier.semantics { contentDescription = working }, strokeWidth = 2.dp)
+                }
+            }
         },
+        supportingContent = { Text(listOfNotNull(bot.engine, bot.model, routines).joinToString(" · ")) },
         trailingContent = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(if (bot.session != null) R.string.bot_running else R.string.bot_stopped))
-                Box {
-                    IconButton(onClick = { menuOpen = true }) {
-                        Icon(
-                            painterResource(R.drawable.ic_more_vert),
-                            stringResource(R.string.actions_for, bot.title),
-                        )
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.start)) },
-                            onClick = {
-                                menuOpen = false
-                                onStart()
-                            },
-                            enabled = machine.controllable && bot.session == null,
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.remove)) },
-                            onClick = {
-                                menuOpen = false
-                                onRemove()
-                            },
-                            enabled = machine.controllable,
-                        )
-                    }
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(painterResource(R.drawable.ic_more_vert), stringResource(R.string.actions_for, bot.title))
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.edit)) },
+                        onClick = {
+                            menuOpen = false
+                            onEdit()
+                        },
+                        enabled = editable,
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.remove)) },
+                        onClick = {
+                            menuOpen = false
+                            onRemove()
+                        },
+                        enabled = editable,
+                    )
                 }
             }
         },
