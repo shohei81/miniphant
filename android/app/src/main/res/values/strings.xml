@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Miniphant</string>
+
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+
+    <string name="sessions">Sessions</string>
+    <string name="machines">Machines</string>
+    <string name="inbox">Waiting for you</string>
+    <string name="no_sessions">No sessions</string>
+    <string name="no_machines_title">No machines yet</string>
+    <string name="no_machines_body">Pair this phone with a machine that runs the Miniphant hub to see and answer its agent sessions.</string>
+    <string name="pair_machine">Pair a machine</string>
+    <string name="pair_again">Pair again</string>
+
+    <string name="status_working">Working</string>
+    <string name="status_blocked">Needs you</string>
+    <string name="status_idle">Idle</string>
+    <string name="status_done">Done</string>
+    <string name="status_unknown">Unknown</string>
+
+    <string name="machine_connecting">Connecting…</string>
+    <string name="machine_connected">Connected</string>
+    <string name="machine_offline">herdr is not running on this machine</string>
+    <string name="machine_retrying">Reconnecting: %1$s</string>
+    <string name="machine_stopped">This phone is no longer paired: %1$s</string>
+
+    <string name="error_unreachable">Cannot reach the hub: %1$s</string>
+    <string name="error_untrusted">The hub\'s certificate does not match: %1$s</string>
+    <string name="error_rejected">The hub rejected this phone</string>
+    <string name="error_closed">Not connected: %1$s</string>
+    <string name="error_protocol">Unexpected data from the hub: %1$s</string>
+    <string name="error_invalid_link">Not a Miniphant pairing link</string>
+
+    <string name="session_ended">This session has ended.</string>
+    <string name="prompt_hint">Prompt</string>
+    <string name="send">Send</string>
+    <string name="key_up">Up</string>
+    <string name="key_down">Down</string>
+
+    <string name="pairing_title">Pair a machine</string>
+    <string name="pairing_intro">On the machine, run the command below, then scan the QR code it prints or paste the link.</string>
+    <string name="pairing_command" translatable="false">mphantd pair &lt;device name&gt;</string>
+    <string name="scan_qr">Scan QR code</string>
+    <string name="scan_hint">Point the camera at the QR code in the terminal.</string>
+    <string name="scan_not_pairing_code">That is not a Miniphant pairing code.</string>
+    <string name="camera_denied">Camera access is off. Allow it in the system settings, or paste the link instead.</string>
+    <string name="pairing_link">Pairing link</string>
+    <string name="paste">Paste</string>
+    <string name="continue_">Continue</string>
+    <string name="hub_address">Hub address</string>
+    <string name="pairing_confirm">Pair only with a hub you started yourself. Pairing lets this phone read that machine\'s agent sessions and, unless it was paired read-only, type into them.</string>
+    <string name="pairing_replaces">This replaces the pairing for %1$s.</string>
+    <string name="machine_name">Name</string>
+    <string name="machine_name_hint">Optional. Shown instead of the machine\'s own name.</string>
+    <string name="pair">Pair</string>
+
+    <string name="add_machine">Add a machine</string>
+    <string name="machine_actions">Actions for %1$s</string>
+    <string name="rename">Rename</string>
+    <string name="rename_title">Rename machine</string>
+    <string name="rename_hint">Only on this phone. Leave empty to use the machine\'s own name.</string>
+    <string name="save">Save</string>
+    <string name="remove">Remove</string>
+    <string name="remove_title">Remove %1$s?</string>
+    <string name="remove_body">This phone forgets the pairing. To end its access on the machine as well, run \"mphantd revoke\" there.</string>
+    <string name="notifications_off">Notifications are off, so you will not hear about sessions waiting for you.</string>
+    <string name="local_network_off">Access to the local network is off, so machines on your Wi-Fi cannot be reached. Allow \"Nearby devices\" in the app\'s permissions.</string>
+    <string name="open_settings">Open settings</string>
+
+    <string name="channel_connection">Connection</string>
+    <string name="channel_connection_description">Shown while Miniphant stays connected to your machines.</string>
+    <string name="channel_waiting">Waiting for you</string>
+    <string name="channel_waiting_description">A session needs your answer.</string>
+    <string name="notification_blocked_title">%1$s is waiting for you</string>
+    <plurals name="notification_waiting">
+        <item quantity="one">%1$d session waiting for you</item>
+        <item quantity="other">%1$d sessions waiting for you</item>
+    </plurals>
+    <plurals name="notification_watching">
+        <item quantity="one">Watching %1$d session</item>
+        <item quantity="other">Watching %1$d sessions</item>
+    </plurals>
+    <plurals name="notification_machines">
+        <item quantity="one">Connected to %1$d of %2$d machine</item>
+        <item quantity="other">Connected to %1$d of %2$d machines</item>
+    </plurals>
+</resources>

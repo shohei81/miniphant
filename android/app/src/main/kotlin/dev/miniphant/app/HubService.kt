@@ -1,0 +1,84 @@
+package dev.miniphant.app
+
+import android.app.ForegroundServiceStartNotAllowedException
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/**
+ * Keeps the process, and with it the hub connections in [MiniphantApp], alive
+ * while the app is in the background, so a session that starts waiting for
+ * the user can still raise a notification. Runs for as long as a machine is
+ * paired.
+ */
+class HubService : Service() {
+    private val scope = MainScope()
+
+    override fun onCreate() {
+        super.onCreate()
+        val app = application as MiniphantApp
+        // Foreground services have had types since Android 10.
+        val type =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            } else {
+                0
+            }
+        try {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                app.notifier.connection(app.hubs.machines.value),
+                type,
+            )
+        } catch (e: IllegalStateException) {
+            // The system recreated the service after killing the process and
+            // no longer lets a background app go to the foreground. The next
+            // time the app is opened it starts the service again.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
+                stopSelf()
+                return
+            }
+            throw e
+        }
+        val notifications = NotificationManagerCompat.from(this)
+        scope.launch {
+            app.hubs.machines.collect { machines ->
+                if (machines.isEmpty()) {
+                    stopSelf()
+                } else if (notifications.areNotificationsEnabled()) {
+                    notifications.notify(NOTIFICATION_ID, app.notifier.connection(machines))
+                }
+            }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        // Notifier posts its own notifications under id 1 with a tag; an
+        // untagged id keeps the two apart.
+        private const val NOTIFICATION_ID = 2
+
+        /** Must be called while the app is in the foreground. */
+        fun start(context: Context) {
+            ContextCompat.startForegroundService(context, Intent(context, HubService::class.java))
+        }
+    }
+}
