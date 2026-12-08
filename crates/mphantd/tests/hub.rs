@@ -423,7 +423,14 @@ async fn client_connects_once_the_hub_appears() {
     tokio::spawn(async move { mphantd::run(config, listener).await });
 
     wait_for(&mut seen, |s| matches!(s, Seen::Status(Status::Connected))).await;
-    wait_for(&mut seen, |s| matches!(s, Seen::Machine(m) if m.name == "testbox")).await;
+    // The machine says what this device may do and which herdr it follows.
+    let herdr_socket = home.0.join("herdr.sock");
+    wait_for(&mut seen, |s| {
+        matches!(s, Seen::Machine(m) if m.name == "testbox"
+            && m.control
+            && Path::new(&m.herdr_socket) == herdr_socket)
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -579,7 +586,8 @@ async fn bot_definitions_are_validated() {
 #[tokio::test]
 async fn read_only_device_cannot_manage_bots_or_notify() {
     let home = Home::new("botro");
-    let (client, _seen) = observed(&home.0, "tablet", false).await;
+    let (client, mut seen) = observed(&home.0, "tablet", false).await;
+    wait_for(&mut seen, |s| matches!(s, Seen::Machine(m) if !m.control)).await;
     for command in [
         create_bot("mail", "codex", None),
         Command::StartBot { bot: "mail".into() },

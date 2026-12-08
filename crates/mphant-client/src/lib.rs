@@ -132,6 +132,8 @@ pub struct Connection {
     sink: SplitSink<Socket, Message>,
     source: SplitStream<Socket>,
     next_id: u64,
+    control: bool,
+    herdr_socket: String,
 }
 
 impl Connection {
@@ -181,11 +183,36 @@ impl Connection {
             .await
             .map_err(|_| Error::Unreachable("timed out".into()))??;
         let (sink, source) = socket.split();
-        Ok(Self {
+        let mut hub = Self {
             sink,
             source,
             next_id: 1,
-        })
+            control: false,
+            herdr_socket: String::new(),
+        };
+        let welcome = timeout(CONNECT_TIMEOUT, hub.recv())
+            .await
+            .map_err(|_| Error::Unreachable("timed out".into()))??;
+        let ServerMessage::Welcome {
+            control,
+            herdr_socket,
+        } = welcome
+        else {
+            return Err(Error::Protocol("the hub did not introduce itself".into()));
+        };
+        hub.control = control;
+        hub.herdr_socket = herdr_socket;
+        Ok(hub)
+    }
+
+    /// Whether this device may send prompts and keys and manage bots.
+    pub fn control(&self) -> bool {
+        self.control
+    }
+
+    /// The herdr socket the hub follows, as a path on the hub's machine.
+    pub fn herdr_socket(&self) -> &str {
+        &self.herdr_socket
     }
 
     /// The next message from the hub. The first one is always the session list.

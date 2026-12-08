@@ -563,7 +563,12 @@ impl Hub {
         let mut bots = self.bots_json.subscribe();
         let mut paired = self.paired.subscribe();
         let mut notices = self.notices.subscribe();
-        // A new connection always hears the sessions first, then the bots.
+        let welcome = ServerMessage::Welcome {
+            control: device.control,
+            herdr_socket: self.config.herdr_socket.display().to_string(),
+        };
+        sink.send(Message::text(serde_json::to_string(&welcome)?)).await?;
+        // Then a new connection always hears the sessions, then the bots.
         let sessions = state.borrow_and_update().json.clone();
         sink.send(Message::text(&*sessions)).await?;
         let roster = bots.borrow_and_update().clone();

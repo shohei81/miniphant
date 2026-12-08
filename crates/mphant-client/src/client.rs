@@ -20,6 +20,10 @@ pub struct Machine {
     pub name: String,
     /// False while the hub cannot reach herdr.
     pub online: bool,
+    /// Whether this device may send prompts and keys and manage bots.
+    pub control: bool,
+    /// The herdr socket the hub follows, as a path on the hub's machine.
+    pub herdr_socket: String,
     pub sessions: Vec<Session>,
 }
 
@@ -141,7 +145,13 @@ async fn pump(
             message = hub.recv() => match message {
                 Err(e) => return e,
                 Ok(ServerMessage::Sessions { machine, online, sessions }) => {
-                    observer.machine_changed(Machine { name: machine, online, sessions });
+                    observer.machine_changed(Machine {
+                        name: machine,
+                        online,
+                        control: hub.control(),
+                        herdr_socket: hub.herdr_socket().to_owned(),
+                        sessions,
+                    });
                 }
                 Ok(ServerMessage::Bots { bots }) => observer.bots_changed(bots),
                 Ok(ServerMessage::Notice { bot, title, body }) => {

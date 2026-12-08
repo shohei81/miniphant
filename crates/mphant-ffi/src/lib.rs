@@ -90,6 +90,13 @@ pub struct Machine {
     pub name: String,
     /// False while the hub cannot reach herdr; `sessions` is then empty.
     pub online: bool,
+    /// Whether this device may send prompts and keys and manage bots.
+    /// When false, disable those controls instead of waiting for a refusal.
+    pub control: bool,
+    /// The herdr socket the hub follows, as a path on the hub's machine. To
+    /// attach to an agent on this machine, run `herdr agent attach` with
+    /// `HERDR_SOCKET_PATH` set to it.
+    pub herdr_socket: String,
     pub sessions: Vec<Session>,
 }
 
@@ -182,6 +189,8 @@ impl Observer for Bridge {
         self.0.machine_changed(Machine {
             name: machine.name,
             online: machine.online,
+            control: machine.control,
+            herdr_socket: machine.herdr_socket,
             sessions: machine
                 .sessions
                 .into_iter()

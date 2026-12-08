@@ -237,6 +237,14 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
+    /// The first message on every connection.
+    Welcome {
+        /// Whether this device may do more than watch and read.
+        control: bool,
+        /// The herdr socket the hub follows. A client on the hub's own
+        /// machine attaches to agents through it.
+        herdr_socket: String,
+    },
     /// The full session list of the hub's machine, ordered by workspace.
     /// Sent on connect and again whenever it changes. `online` is false while
     /// the hub cannot reach herdr; `sessions` is then empty.
@@ -276,7 +284,10 @@ impl ServerMessage {
     pub fn reply_id(&self) -> Option<u64> {
         match self {
             Self::Done { id } | Self::Screen { id, .. } | Self::Failed { id, .. } => Some(*id),
-            Self::Sessions { .. } | Self::Bots { .. } | Self::Notice { .. } => None,
+            Self::Welcome { .. }
+            | Self::Sessions { .. }
+            | Self::Bots { .. }
+            | Self::Notice { .. } => None,
         }
     }
 }
