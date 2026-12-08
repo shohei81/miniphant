@@ -114,6 +114,8 @@ struct Hub {
     chats: chat::Chats,
     /// Bots that are answering right now.
     busy: Mutex<HashSet<String>>,
+    /// Why bots were left out of the list, as last reported in the log.
+    skipped: Mutex<Vec<String>>,
     /// Running app servers by app name. Each has its own lock, so a slow
     /// call to one app does not hold up another.
     apps: tokio::sync::Mutex<HashMap<String, Slot>>,
@@ -222,9 +224,18 @@ impl Hub {
         });
     }
 
-    /// Rereads bot definitions after something changed them.
+    /// Rereads bot definitions from disk and reports each broken one once.
     fn reload_bots(&self) -> Result<()> {
-        *self.bots.lock().expect("bots lock") = bots::list(&self.config.home)?;
+        let (bots, skipped) = bots::list(&self.config.home)?;
+        *self.bots.lock().expect("bots lock") = bots;
+        let mut reported = self.skipped.lock().expect("skipped lock");
+        if *reported != skipped {
+            for problem in &skipped {
+                eprintln!("mphantd: {problem}");
+            }
+            *reported = skipped;
+        }
+        drop(reported);
         self.publish_bots();
         Ok(())
     }
@@ -596,6 +607,10 @@ impl Hub {
         let mut waiting: HashSet<(String, String)> = HashSet::new();
         loop {
             sleep(self.config.routine_tick).await;
+            // The user may have edited a bot's files by hand.
+            if let Err(e) = self.reload_bots() {
+                eprintln!("mphantd: {e:#}");
+            }
             let now = Local::now().naive_local();
             let bots = self.bots.lock().expect("bots lock").clone();
             for bot in bots {
@@ -917,6 +932,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         events: broadcast::Sender::new(EVENT_BACKLOG),
         chats: Mutex::new(HashMap::new()),
         busy: Mutex::new(HashSet::new()),
+        skipped: Mutex::new(Vec::new()),
         apps: tokio::sync::Mutex::new(HashMap::new()),
         waiting: Mutex::new(BTreeMap::new()),
         approvals_json: watch::Sender::new("".into()),

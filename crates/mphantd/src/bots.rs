@@ -223,15 +223,15 @@ pub fn load(home: &Path, name: &str) -> Result<Definition> {
     })
 }
 
-/// Every bot, by name. A bot whose files cannot be read is reported and
-/// skipped so one broken definition does not hide the others.
-pub fn list(home: &Path) -> Result<Vec<Definition>> {
+/// Every bot, by name, and why any were skipped. A bot whose files cannot
+/// be read is left out so one broken definition does not hide the others.
+pub fn list(home: &Path) -> Result<(Vec<Definition>, Vec<String>)> {
     let entries = match fs::read_dir(home.join("bots")) {
         Ok(entries) => entries,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Default::default()),
         Err(e) => return Err(e).context("cannot read the bots directory"),
     };
-    let mut bots = Vec::new();
+    let (mut bots, mut skipped) = (Vec::new(), Vec::new());
     for entry in entries {
         let name = entry?.file_name();
         let Some(name) = name.to_str().filter(|n| valid_name(n)) else {
@@ -239,11 +239,12 @@ pub fn list(home: &Path) -> Result<Vec<Definition>> {
         };
         match load(home, name) {
             Ok(bot) => bots.push(bot),
-            Err(e) => eprintln!("mphantd: skipping bot `{name}`: {e:#}"),
+            Err(e) => skipped.push(format!("skipping bot `{name}`: {e:#}")),
         }
     }
     bots.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(bots)
+    skipped.sort();
+    Ok((bots, skipped))
 }
 
 /// `~/x` relative to the hub user's home; everything else must be absolute.
