@@ -12,6 +12,7 @@ pub mod vault;
 
 mod acp;
 mod chat;
+mod family;
 mod provider;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

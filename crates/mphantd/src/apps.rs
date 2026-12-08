@@ -26,10 +26,11 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio::time::timeout;
 
 use crate::bots::valid_name;
+use crate::family::Family;
 use crate::vault::Vault;
 
 /// A server may have to be downloaded on first use.
@@ -177,8 +178,8 @@ impl Tool {
 
 /// A running MCP server and the connection to it.
 pub struct Server {
-    // Held so the process is killed when the server is dropped.
-    _child: Child,
+    // Held so the process and what it started die with the server.
+    _family: Family,
     stdin: ChildStdin,
     stdout: Lines<BufReader<ChildStdout>>,
     next_id: u64,
@@ -196,21 +197,19 @@ impl Server {
             .args(&app.command[1..])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .kill_on_drop(true);
+            .stderr(Stdio::inherit());
         for (key, value) in &app.env {
             match value.strip_prefix("vault:") {
                 Some(secret) => command.env(key, vault.get(secret)?),
                 None => command.env(key, value),
             };
         }
-        let mut child = command
-            .spawn()
+        let mut family = Family::spawn(&mut command)
             .with_context(|| format!("cannot start `{}`", app.command[0]))?;
-        let stdin = child.stdin.take().context("the server has no stdin")?;
-        let stdout = child.stdout.take().context("the server has no stdout")?;
+        let stdin = family.child.stdin.take().context("the server has no stdin")?;
+        let stdout = family.child.stdout.take().context("the server has no stdout")?;
         let mut server = Self {
-            _child: child,
+            _family: family,
             stdin,
             stdout: BufReader::new(stdout).lines(),
             next_id: 1,

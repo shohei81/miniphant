@@ -12,8 +12,10 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio::time::timeout;
+
+use crate::family::Family;
 
 /// A harness may have to be downloaded on first use.
 const START_TIMEOUT: Duration = Duration::from_secs(180);
@@ -36,8 +38,8 @@ pub enum Incoming {
 }
 
 pub struct Agent {
-    /// Killed when the agent is dropped.
-    _child: Child,
+    /// Killed, with what it started, when the agent is dropped.
+    _family: Family,
     stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
     next_id: u64,
@@ -63,20 +65,20 @@ impl Agent {
             .mode(0o600)
             .open(log)
             .with_context(|| format!("cannot write {}", log.display()))?;
-        let mut child = Command::new(program)
+        let mut child = Command::new(program);
+        child
             .args(args)
             .current_dir(cwd)
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(log)
-            .kill_on_drop(true)
-            .spawn()
+            .stderr(log);
+        let mut family = Family::spawn(&mut child)
             .with_context(|| format!("cannot run `{program}`; is it installed?"))?;
-        let stdin = child.stdin.take().expect("stdin is piped");
-        let stdout = child.stdout.take().expect("stdout is piped");
+        let stdin = family.child.stdin.take().expect("stdin is piped");
+        let stdout = family.child.stdout.take().expect("stdout is piped");
         let mut agent = Self {
-            _child: child,
+            _family: family,
             stdin,
             lines: BufReader::new(stdout).lines(),
             next_id: 0,
