@@ -7,8 +7,9 @@ agent terminals alive; Miniphant adds a hub per machine, bots you chat with
 (answered by the harness or model you choose) with memory, routines, apps and
 approvals, and native clients for macOS and Android.
 
-Status: early. The hub and the CLI do everything described here; the apps are
-catching up. See [docs/design.md](docs/design.md).
+Status: early, and not yet used day to day by anyone. The hub, the CLI and
+both apps do what is described here; voice calls are not built. See
+[docs/design.md](docs/design.md).
 
 ## Build and run
 
@@ -24,7 +25,21 @@ cargo run -p mphant -- prompt w1:p2 run the tests
 ```
 
 Requires herdr 0.9.5 or later. `cargo test` runs the hub against a scripted
-herdr.
+herdr, a scripted harness and a scripted model provider.
+
+### Apps
+
+```sh
+cd macos && ./build-app.sh && open build/Miniphant.app   # Apple silicon, Swift 6
+
+cd android && export JAVA_HOME=<a JDK 21>
+./build-rust.sh && ./gradlew assembleDebug               # needs the Android SDK and NDK, cargo-ndk
+```
+
+Pair either with the link or QR code from `mphantd pair <name> --addr host:port`.
+Both show sessions (a live terminal on the Mac for local ones), bot chats,
+routines, and an inbox of waiting sessions and approvals, and notify for
+approvals, replies and notices. Neither is signed or published yet.
 
 ## Bots
 
@@ -163,13 +178,15 @@ device can reach.
 
 ## Layout
 
-| Crate | Role |
+| Path | Role |
 | --- | --- |
-| `mphantd` | The hub daemon. |
-| `mphant` | Command line client. |
-| `mphant-client` | Client core: pinned TLS connection, reconnection. |
-| `mphant-ffi` | Swift and Kotlin bindings for the client core (UniFFI). |
-| `mphant-protocol` | Wire types shared by all of the above. |
+| `crates/mphantd` | The hub daemon. |
+| `crates/mphant` | Command line client. |
+| `crates/mphant-client` | Client core: pinned TLS connection, reconnection. |
+| `crates/mphant-ffi` | Swift and Kotlin bindings for the client core (UniFFI). |
+| `crates/mphant-protocol` | Wire types shared by all of the above. |
+| `macos` | The macOS app (Swift, embedded Ghostty terminal). |
+| `android` | The Android app (Kotlin, Jetpack Compose). |
 
 ## License
 
