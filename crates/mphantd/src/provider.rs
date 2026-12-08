@@ -20,7 +20,6 @@ use tokio::time::timeout;
 
 use crate::bots::{self, Definition, Engine};
 use crate::chat::Reply;
-use crate::vault::Vault;
 use crate::{Hub, MAX_READ_LINES, Verdict, apps, herdr, routines, store};
 
 /// Model calls in one turn before the hub gives up on it.
@@ -196,11 +195,7 @@ impl Model {
         let home = &hub.config.home;
         let key = match key {
             Some(name) => {
-                let vault = Vault {
-                    home: home.clone(),
-                    backend: hub.config.vault,
-                };
-                Some(vault.get(name).with_context(|| {
+                Some(hub.vault().get(name).with_context(|| {
                     format!("the API key is missing; store it with `mphantd vault set {name}`")
                 })?)
             }

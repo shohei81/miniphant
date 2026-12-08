@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use mphant_client::Connection;
 use mphant_protocol::{
-    Bot, ChatMessage, Command, PairingLink, Role, Routine, ServerMessage, Session,
+    Bot, ChatMessage, Command, EngineKind, PairingLink, Role, Routine, ServerMessage, Session,
 };
 
 const USAGE: &str = "usage: mphant <command>
@@ -17,6 +17,7 @@ const USAGE: &str = "usage: mphant <command>
   read <session> [lines]     print the end of a session's terminal
   prompt <session> <text>    send a prompt
   keys <session> <key>...    press keys, e.g. `enter`, `esc`, `1`
+  engines                    list the engines a bot can have
   bots                       list bots
   bot new <name> <engine> [--model M] [--title T] [--cwd DIR] [--instructions FILE]
                              <engine> is a harness (opencode, codex, claude, gemini,
@@ -345,6 +346,24 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             let mut hub = connect().await?;
             run(&mut hub, pane, |session| Command::Keys { session, keys }).await?;
         }
+        ["engines"] => match connect().await?.call(Command::Engines).await? {
+            ServerMessage::Engines { engines, .. } => {
+                for engine in engines {
+                    let kind = match engine.kind {
+                        EngineKind::Harness => "harness",
+                        EngineKind::Provider => "provider",
+                    };
+                    let state = match (engine.ready, engine.kind) {
+                        (true, _) => "ready",
+                        (false, EngineKind::Harness) => "not installed",
+                        (false, EngineKind::Provider) => "no key in the vault",
+                    };
+                    println!("{}\t{kind}\t{state}", engine.name);
+                }
+            }
+            ServerMessage::Failed { message, .. } => bail!(message),
+            _ => {}
+        },
         ["bots"] => {
             let bots = bots(&mut connect().await?).await?;
             if bots.is_empty() {

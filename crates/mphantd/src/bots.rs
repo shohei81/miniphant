@@ -17,8 +17,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use mphant_protocol::Routine;
+use mphant_protocol::{EngineChoice, EngineKind, Routine};
 
+use crate::vault::Vault;
 use crate::{apps, routines, store};
 
 /// Harnesses known by name, with the command that makes each speak the
@@ -197,16 +198,19 @@ fn dir(home: &Path, name: &str) -> Result<PathBuf> {
     Ok(home.join("bots").join(name))
 }
 
-pub fn load(home: &Path, name: &str) -> Result<Definition> {
-    let dir = dir(home, name)?;
-    let path = dir.join("bot.toml");
-    let text = match fs::read_to_string(&path) {
+fn read_manifest(path: &Path, name: &str) -> Result<Manifest> {
+    let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == ErrorKind::NotFound => bail!("no bot named `{name}`"),
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     };
-    let manifest: Manifest =
-        toml::from_str(&text).with_context(|| format!("{} is not valid", path.display()))?;
+    toml::from_str(&text).with_context(|| format!("{} is not valid", path.display()))
+}
+
+pub fn load(home: &Path, name: &str) -> Result<Definition> {
+    let dir = dir(home, name)?;
+    let path = dir.join("bot.toml");
+    let manifest = read_manifest(&path, name)?;
     Ok(Definition {
         name: name.to_owned(),
         routines: routines::list(&dir)?,
@@ -266,30 +270,100 @@ pub fn create(
     instructions: &str,
 ) -> Result<Definition> {
     let dir = dir(home, name)?;
-    if title.trim().is_empty() {
-        bail!("a bot needs a title");
-    }
-    let manifest = Manifest {
-        title: title.trim().to_owned(),
-        engine: engine_name.trim().to_owned(),
-        model: model.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty()),
-        cwd: cwd.map(resolve_cwd).transpose()?,
-        command: None,
-        base_url: None,
-        key: None,
-    };
-    engine(&manifest)?;
+    let manifest = manifest(title, engine_name, model, cwd, None)?;
     if !store::create_private(&dir.join("bot.toml"), toml::to_string(&manifest)?.as_bytes())? {
         bail!("a bot named `{name}` already exists");
     }
-    let instructions = match instructions.trim() {
-        "" => format!("You are {}.", manifest.title),
-        text => text.to_owned(),
-    };
-    store::write_private(&dir.join("BOT.md"), format!("{instructions}\n").as_bytes())?;
+    write_instructions(&dir, &manifest.title, instructions)?;
     store::write_private(&dir.join("MEMORY.md"), b"")?;
     store::create_private(&home.join("USER.md"), b"")?;
     load(home, name)
+}
+
+/// Checks and builds what goes into `bot.toml`. `old` is the manifest being
+/// replaced; its hand-written engine settings stay while the engine does.
+fn manifest(
+    title: &str,
+    engine_name: &str,
+    model: Option<&str>,
+    cwd: Option<&str>,
+    old: Option<Manifest>,
+) -> Result<Manifest> {
+    if title.trim().is_empty() {
+        bail!("a bot needs a title");
+    }
+    let engine_name = engine_name.trim();
+    let old = old.filter(|old| old.engine == engine_name);
+    let (command, base_url, key) = match old {
+        Some(old) => (old.command, old.base_url, old.key),
+        None => (None, None, None),
+    };
+    let manifest = Manifest {
+        title: title.trim().to_owned(),
+        engine: engine_name.to_owned(),
+        model: model.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty()),
+        cwd: cwd.map(resolve_cwd).transpose()?,
+        command,
+        base_url,
+        key,
+    };
+    engine(&manifest)?;
+    Ok(manifest)
+}
+
+fn write_instructions(dir: &Path, title: &str, instructions: &str) -> Result<()> {
+    let instructions = match instructions.trim() {
+        "" => format!("You are {title}."),
+        text => text.to_owned(),
+    };
+    store::write_private(&dir.join("BOT.md"), format!("{instructions}\n").as_bytes())
+}
+
+/// Replaces what `create` set. Memory, routines and the conversation stay.
+pub fn edit(
+    home: &Path,
+    name: &str,
+    title: &str,
+    engine_name: &str,
+    model: Option<&str>,
+    cwd: Option<&str>,
+    instructions: &str,
+) -> Result<()> {
+    let dir = dir(home, name)?;
+    let path = dir.join("bot.toml");
+    let old = read_manifest(&path, name)?;
+    let manifest = manifest(title, engine_name, model, cwd, Some(old))?;
+    store::write_private(&path, toml::to_string(&manifest)?.as_bytes())?;
+    write_instructions(&dir, &manifest.title, instructions)
+}
+
+pub fn read_instructions(home: &Path, name: &str) -> Result<String> {
+    let bot = load(home, name)?;
+    Ok(fs::read_to_string(bot.dir.join("BOT.md")).unwrap_or_default())
+}
+
+/// Whether `program` can be started by name.
+fn installed(program: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
+}
+
+/// The engines known by name, and whether each could answer right now.
+pub fn engines(vault: &Vault) -> Vec<EngineChoice> {
+    let secrets = vault.names().unwrap_or_default();
+    let harnesses = HARNESSES.iter().map(|(name, command)| EngineChoice {
+        name: (*name).to_owned(),
+        kind: EngineKind::Harness,
+        ready: installed(command[0]),
+    });
+    let providers = PROVIDERS.iter().map(|(name, _, needs_key)| EngineChoice {
+        name: (*name).to_owned(),
+        kind: EngineKind::Provider,
+        ready: !needs_key || secrets.contains(*name),
+    });
+    harnesses.chain(providers).collect()
 }
 
 pub fn remove(home: &Path, name: &str) -> Result<()> {

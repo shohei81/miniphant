@@ -147,6 +147,18 @@ impl From<mphant_protocol::ChatMessage> for ChatMessage {
     }
 }
 
+/// An engine a bot can be given.
+#[derive(uniffi::Record)]
+pub struct EngineChoice {
+    pub name: String,
+    /// True for a model provider, which needs a model name and an API key
+    /// in the vault; false for a harness, which brings its own.
+    pub provider: bool,
+    /// Whether it can answer right now: the harness is installed on the
+    /// hub's machine, or the provider's key is stored.
+    pub ready: bool,
+}
+
 #[derive(uniffi::Record)]
 pub struct Machine {
     pub name: String,
@@ -485,6 +497,64 @@ impl Hub {
     /// keeps what it remembered.
     pub async fn new_chat(&self, bot: String) -> Result<(), HubError> {
         self.call(Command::NewChat { bot }).await?;
+        Ok(())
+    }
+
+    /// Replaces a bot's title, engine, model, working directory and
+    /// instructions; pass the current values for what should stay. Its
+    /// memory, routines and conversation are kept. A changed engine answers
+    /// from the next message on.
+    pub async fn edit_bot(
+        &self,
+        bot: String,
+        title: String,
+        engine: String,
+        model: Option<String>,
+        cwd: Option<String>,
+        instructions: String,
+    ) -> Result<(), HubError> {
+        self.call(Command::EditBot {
+            bot,
+            title,
+            engine,
+            model,
+            cwd,
+            instructions,
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// The bot's instructions, for showing and editing.
+    pub async fn instructions(&self, bot: String) -> Result<String, HubError> {
+        Ok(self
+            .call(Command::Instructions { bot })
+            .await?
+            .unwrap_or_default())
+    }
+
+    /// The engines a bot on this hub can have. Ask each time the list is
+    /// shown: `ready` changes when a harness is installed or a key stored.
+    pub async fn engines(&self) -> Result<Vec<EngineChoice>, HubError> {
+        match self.client.call(Command::Engines).await? {
+            ServerMessage::Engines { engines, .. } => Ok(engines
+                .into_iter()
+                .map(|e| EngineChoice {
+                    name: e.name,
+                    provider: e.kind == mphant_protocol::EngineKind::Provider,
+                    ready: e.ready,
+                })
+                .collect()),
+            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// Stores a secret in the hub's vault. A provider's API key is the
+    /// secret named like the provider, e.g. `openai`. It cannot be read
+    /// back; do not keep a copy.
+    pub async fn set_secret(&self, name: String, secret: String) -> Result<(), HubError> {
+        self.call(Command::SetSecret { name, secret }).await?;
         Ok(())
     }
 

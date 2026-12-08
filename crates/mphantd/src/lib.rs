@@ -26,7 +26,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
-    Approval, Bot, ChatMessage, Command, MAX_MESSAGE_BYTES, PairingCode, PairingLink, Request,
+    Approval, Bot, ChatMessage, Command, EngineChoice, MAX_MESSAGE_BYTES, PairingCode, PairingLink, Request,
     Role, ServerMessage, Session,
 };
 use tokio::net::{TcpListener, TcpStream};
@@ -169,6 +169,7 @@ enum Outcome {
     Done,
     Text(String),
     History(Vec<ChatMessage>),
+    Engines(Vec<EngineChoice>),
 }
 
 impl Hub {
@@ -360,6 +361,13 @@ impl Hub {
         Ok((ws, device.context("upgrade accepted without a device")?))
     }
 
+    fn vault(&self) -> Vault {
+        Vault {
+            home: self.config.home.clone(),
+            backend: self.config.vault,
+        }
+    }
+
     fn pane(&self, session: &str) -> Result<String> {
         self.state
             .borrow()
@@ -426,11 +434,7 @@ impl Hub {
             // Stop the old one first: two servers of one app may fight over
             // the same files or ports.
             *running = None;
-            let vault = Vault {
-                home: self.config.home.clone(),
-                backend: self.config.vault,
-            };
-            let server = Server::start(app, &vault)
+            let server = Server::start(app, &self.vault())
                 .await
                 .with_context(|| format!("app `{}`", app.name))?;
             *running = Some(Running {
@@ -637,7 +641,13 @@ impl Hub {
         device: &Device,
         command: Command,
     ) -> Result<Outcome> {
-        let reads = matches!(command, Command::Read { .. } | Command::History { .. });
+        let reads = matches!(
+            command,
+            Command::Read { .. }
+                | Command::History { .. }
+                | Command::Instructions { .. }
+                | Command::Engines
+        );
         if !device.control && !reads {
             bail!("this device is paired read-only");
         }
@@ -682,6 +692,37 @@ impl Hub {
             }
             Command::Stop { bot } => self.stop_bot(&bot)?,
             Command::NewChat { bot } => self.new_chat(&bot)?,
+            Command::EditBot {
+                bot,
+                title,
+                engine,
+                model,
+                cwd,
+                instructions,
+            } => {
+                bots::edit(
+                    home,
+                    &bot,
+                    &title,
+                    &engine,
+                    model.as_deref(),
+                    cwd.as_deref(),
+                    &instructions,
+                )?;
+                self.reload_bots()?;
+            }
+            Command::Instructions { bot } => {
+                return bots::read_instructions(home, &bot).map(Outcome::Text);
+            }
+            Command::Engines => return Ok(Outcome::Engines(bots::engines(&self.vault()))),
+            Command::SetSecret { name, secret } => {
+                // A bot that could change a key could point an app at an
+                // account of its choosing.
+                if device.name.starts_with("bot:") {
+                    bail!("bots cannot change secrets");
+                }
+                self.vault().set(&name, &secret)?;
+            }
             Command::Notify { title, body } => {
                 self.notify(device.name.strip_prefix("bot:"), &title, &body)?;
             }
@@ -724,6 +765,7 @@ impl Hub {
             Ok(Outcome::Done) => ServerMessage::Done { id },
             Ok(Outcome::Text(text)) => ServerMessage::Text { id, text },
             Ok(Outcome::History(messages)) => ServerMessage::History { id, messages },
+            Ok(Outcome::Engines(engines)) => ServerMessage::Engines { id, engines },
             Err(e) => ServerMessage::Failed {
                 id,
                 message: format!("{e:#}"),

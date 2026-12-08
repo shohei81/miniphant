@@ -1360,3 +1360,62 @@ async fn provider_failure_is_reported_and_forgotten() {
     let said = bot_says(&mut seen).await;
     assert!(said[1].contains("mphantd vault set llm"), "{}", said[1]);
 }
+
+#[tokio::test]
+async fn bot_engine_can_be_changed_once_its_key_is_stored() {
+    let home = Home::new("edit");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    client.call(create_bot("mail", "codex", None)).await.unwrap();
+
+    let engines = || async {
+        match client.call(Command::Engines).await.unwrap() {
+            ServerMessage::Engines { engines, .. } => engines,
+            other => panic!("expected the engines, got {other:?}"),
+        }
+    };
+    let ready = |engines: &[mphant_protocol::EngineChoice], name: &str| {
+        engines.iter().find(|e| e.name == name).map(|e| e.ready)
+    };
+    let before = engines().await;
+    assert_eq!(ready(&before, "openai"), Some(false));
+    // A local provider needs no key.
+    assert_eq!(ready(&before, "ollama"), Some(true));
+
+    let secret = Command::SetSecret { name: "openai".into(), secret: "sk-live".into() };
+    assert!(matches!(client.call(secret).await.unwrap(), ServerMessage::Done { .. }));
+    assert_eq!(ready(&engines().await, "openai"), Some(true));
+
+    let edit = |engine: &str, model: Option<&str>| Command::EditBot {
+        bot: "mail".into(),
+        title: "Post".into(),
+        engine: engine.into(),
+        model: model.map(str::to_owned),
+        cwd: None,
+        instructions: "Answer letters.".into(),
+    };
+    assert_eq!(refusal(&client, edit("openai", None)).await, "the engine `openai` needs a model");
+    let edited = client.call(edit("openai", Some("gpt-5"))).await.unwrap();
+    assert!(matches!(edited, ServerMessage::Done { .. }), "{edited:?}");
+    wait_for(&mut seen, |s| {
+        matches!(s, Seen::Bots(bots) if bots.first().is_some_and(|bot| {
+            bot.title == "Post" && bot.engine == "openai" && bot.model.as_deref() == Some("gpt-5")
+        }))
+    })
+    .await;
+    let read = Command::Instructions { bot: "mail".into() };
+    let ServerMessage::Text { text, .. } = client.call(read).await.unwrap() else {
+        panic!("the instructions were not returned");
+    };
+    assert_eq!(text, "Answer letters.\n");
+
+    // A bot cannot replace a key, and nothing reads one back.
+    let addr = std::fs::read_to_string(home.0.join("listen")).unwrap();
+    let mut bot = Connection::connect(&addr, &pair(&home.0, "bot:mail", true)).await.unwrap();
+    let steal = Command::SetSecret { name: "openai".into(), secret: "sk-other".into() };
+    let ServerMessage::Failed { message, .. } = bot.call(steal).await.unwrap() else {
+        panic!("a bot changed a secret");
+    };
+    assert_eq!(message, "bots cannot change secrets");
+    let vault = Vault { home: home.0.clone(), backend: Backend::File };
+    assert_eq!(vault.get("openai").unwrap(), "sk-live");
+}

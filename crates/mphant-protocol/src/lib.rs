@@ -232,6 +232,25 @@ pub struct ChatMessage {
     pub done: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EngineKind {
+    /// A coding harness with its own tools, sign-in and model settings.
+    Harness,
+    /// A model called directly; a bot on it needs a model name.
+    Provider,
+}
+
+/// An engine a bot can be given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EngineChoice {
+    pub name: String,
+    pub kind: EngineKind,
+    /// Whether it can answer right now: the harness is installed on the
+    /// hub's machine, or the provider's key is in the vault.
+    pub ready: bool,
+}
+
 /// Sent by a client. The hub answers every request with exactly one
 /// [`ServerMessage::Done`], [`ServerMessage::Text`] or
 /// [`ServerMessage::Failed`] carrying the same `id`.
@@ -275,6 +294,23 @@ pub enum Command {
     Stop { bot: String },
     /// Starts the bot's conversation over. Its memory file stays.
     NewChat { bot: String },
+    /// Replaces a bot's title, engine, model, working directory and
+    /// instructions. Its memory, routines and conversation stay.
+    EditBot {
+        bot: String,
+        title: String,
+        engine: String,
+        model: Option<String>,
+        cwd: Option<String>,
+        instructions: String,
+    },
+    /// Reads a bot's instructions.
+    Instructions { bot: String },
+    /// Lists the engines a bot on this hub can have.
+    Engines,
+    /// Stores a secret in the hub's vault, e.g. the API key of the provider
+    /// with that name. Secrets cannot be read back. Bots cannot do this.
+    SetSecret { name: String, secret: String },
     /// Shows a notice on every connected device.
     Notify { title: String, body: String },
     /// Adds a routine to a bot, replacing the one with the same name.
@@ -355,6 +391,11 @@ pub enum ServerMessage {
         id: u64,
         messages: Vec<ChatMessage>,
     },
+    /// Answers [`Command::Engines`].
+    Engines {
+        id: u64,
+        engines: Vec<EngineChoice>,
+    },
     Done {
         id: u64,
     },
@@ -375,6 +416,7 @@ impl ServerMessage {
             Self::Done { id }
             | Self::Text { id, .. }
             | Self::History { id, .. }
+            | Self::Engines { id, .. }
             | Self::Failed { id, .. } => Some(*id),
             Self::Welcome { .. }
             | Self::Sessions { .. }
