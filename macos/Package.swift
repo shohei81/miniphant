@@ -1,0 +1,44 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+// `Generated/` and `vendor/` are produced by build-app.sh: the UniFFI bindings
+// and static library of crates/mphant-ffi, and the prebuilt libghostty.
+let generated = "\(Context.packageDirectory)/Generated"
+
+let package = Package(
+    name: "Miniphant",
+    platforms: [.macOS(.v14)],
+    targets: [
+        .executableTarget(
+            name: "Miniphant",
+            dependencies: ["MphantFFI", "GhosttyKit"],
+            path: "Sources/Miniphant",
+            linkerSettings: [
+                // What libghostty needs from the system.
+                .linkedFramework("Metal"),
+                .linkedFramework("MetalKit"),
+                .linkedFramework("QuartzCore"),
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("CoreText"),
+                .linkedFramework("IOKit"),
+                .linkedFramework("IOSurface"),
+                .linkedFramework("Carbon"),
+                .linkedLibrary("z"),
+                .linkedLibrary("c++"),
+            ]
+        ),
+        .target(
+            name: "MphantFFI",
+            dependencies: ["mphant_ffiFFI"],
+            path: "Generated/MphantFFI",
+            linkerSettings: [
+                // An explicit directory holding only the static archive, so the
+                // linker cannot pick the dylib that cargo builds next to it.
+                .unsafeFlags(["-L\(generated)/lib"]),
+                .linkedLibrary("mphant_ffi"),
+            ]
+        ),
+        .systemLibrary(name: "mphant_ffiFFI", path: "Generated/mphant_ffiFFI"),
+        .binaryTarget(name: "GhosttyKit", path: "vendor/GhosttyKit.xcframework"),
+    ]
+)

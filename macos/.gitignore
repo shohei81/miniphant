@@ -1,0 +1,6 @@
+# Everything build-app.sh produces or downloads.
+/.build/
+/build/
+/Generated/
+/vendor/
+.DS_Store
