@@ -14,6 +14,7 @@ mod acp;
 mod chat;
 mod family;
 mod provider;
+mod voice;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::convert::Infallible;
@@ -25,10 +26,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
     Approval, Bot, ChatMessage, Command, EngineChoice, MAX_MESSAGE_BYTES, PairingCode, PairingLink, Request,
-    Role, ServerMessage, Session,
+    Role, ServerMessage, Session, VoiceSettings,
 };
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast::error::RecvError;
@@ -68,6 +71,10 @@ const MAX_NOTICE_BODY: usize = 4000;
 /// Notices and chat updates a connection may fall behind by. One that falls
 /// further is closed, so its client connects again and reads what it missed.
 const EVENT_BACKLOG: usize = 512;
+/// Put before what the user said on a voice call.
+const SPOKEN_HINT: &str = "(Voice call: the user said this aloud and will hear your reply read \
+    out. Answer in one to three short spoken sentences, in the language they spoke, without \
+    Markdown, lists, code or links.)";
 /// How long a request waits for the user's decision before it fails.
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Characters of a request's detail shown to the user.
@@ -117,6 +124,8 @@ struct Hub {
     busy: Mutex<HashSet<String>>,
     /// Why bots were left out of the list, as last reported in the log.
     skipped: Mutex<Vec<String>>,
+    /// For calling voice providers.
+    http: reqwest::Client,
     /// Running app servers by app name. Each has its own lock, so a slow
     /// call to one app does not hold up another.
     apps: tokio::sync::Mutex<HashMap<String, Slot>>,
@@ -173,6 +182,9 @@ enum Outcome {
     Text(String),
     History(Vec<ChatMessage>),
     Engines(Vec<EngineChoice>),
+    Voice(VoiceSettings),
+    /// Base64 audio and its format.
+    Audio(String, String),
 }
 
 impl Hub {
@@ -666,6 +678,7 @@ impl Hub {
                 | Command::History { .. }
                 | Command::Instructions { .. }
                 | Command::Engines
+                | Command::Voice
         );
         if !device.control && !reads {
             bail!("this device is paired read-only");
@@ -705,7 +718,11 @@ impl Hub {
                 self.reload_bots()?;
             }
             Command::RemoveBot { bot } => self.remove_bot(&bot)?,
-            Command::Say { bot, text } => self.say(&bot, Role::User, &text, None)?,
+            Command::Say { bot, text, spoken } => {
+                // Said aloud, the reply has to work without a screen.
+                let prompt = spoken.then(|| format!("{SPOKEN_HINT}\n\n{}", text.trim()));
+                self.say(&bot, Role::User, &text, prompt.as_deref())?;
+            }
             Command::History { bot, limit } => {
                 return self.history(&bot, limit as usize).map(Outcome::History);
             }
@@ -741,6 +758,25 @@ impl Hub {
                     bail!("bots cannot change secrets");
                 }
                 self.vault().set(&name, &secret)?;
+            }
+            Command::Voice => return voice::settings(home).map(Outcome::Voice),
+            Command::SetVoice { voice } => {
+                // Whoever chooses the listener hears everything said.
+                if device.name.starts_with("bot:") {
+                    bail!("bots cannot change the voice settings");
+                }
+                voice::set(home, voice)?;
+            }
+            Command::Transcribe { audio, format } => {
+                let audio = BASE64.decode(audio).ok().context("the audio is not base64")?;
+                return voice::transcribe(&self.http, home, &self.vault(), audio, &format)
+                    .await
+                    .map(Outcome::Text);
+            }
+            Command::Speak { text } => {
+                let (audio, format) =
+                    voice::speak(&self.http, home, &self.vault(), &text).await?;
+                return Ok(Outcome::Audio(BASE64.encode(audio), format));
             }
             Command::Notify { title, body } => {
                 self.notify(device.name.strip_prefix("bot:"), &title, &body)?;
@@ -785,6 +821,8 @@ impl Hub {
             Ok(Outcome::Text(text)) => ServerMessage::Text { id, text },
             Ok(Outcome::History(messages)) => ServerMessage::History { id, messages },
             Ok(Outcome::Engines(engines)) => ServerMessage::Engines { id, engines },
+            Ok(Outcome::Voice(voice)) => ServerMessage::Voice { id, voice },
+            Ok(Outcome::Audio(audio, format)) => ServerMessage::Audio { id, audio, format },
             Err(e) => ServerMessage::Failed {
                 id,
                 message: format!("{e:#}"),
@@ -862,10 +900,17 @@ impl Hub {
                     Some(Ok(Message::Text(text))) => {
                         let Request { id, command } =
                             serde_json::from_str(&text).context("malformed request")?;
-                        if matches!(command, Command::AppCall { .. }) {
-                            // An app call may wait minutes for the user. It
-                            // runs beside the connection so everything else
-                            // keeps flowing, and ends with the connection.
+                        let slow = matches!(
+                            command,
+                            Command::AppCall { .. }
+                                | Command::Transcribe { .. }
+                                | Command::Speak { .. }
+                        );
+                        if slow {
+                            // An app call may wait minutes for the user, and
+                            // speech takes seconds. These run beside the
+                            // connection so everything else keeps flowing,
+                            // and end with the connection.
                             let hub = self.clone();
                             let device = device.clone();
                             let answers = answers.clone();
@@ -937,6 +982,11 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         chats: Mutex::new(HashMap::new()),
         busy: Mutex::new(HashSet::new()),
         skipped: Mutex::new(Vec::new()),
+        http: reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(30))
+            // A key is for the configured address and nobody else.
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?,
         apps: tokio::sync::Mutex::new(HashMap::new()),
         waiting: Mutex::new(BTreeMap::new()),
         approvals_json: watch::Sender::new("".into()),

@@ -27,7 +27,7 @@ Grok Bot.
 | Android client | Kotlin, Jetpack Compose. Chat view instead of a terminal. Keeps its own connection to the hub for notifications. |
 | CLI | `mphant`. |
 | License | Apache-2.0. |
-| Voice | Calls are a first-class feature. The provider sits behind an interface; the model is not chosen yet. |
+| Voice | A call is the bot's chat, spoken: speech to text, the bot's engine, text to speech. Each direction is done by the device's own system voice, or by any provider with OpenAI's audio API that the hub is given; the hub makes those calls so keys stay in its vault. Every engine can be called, and a call leaves the same transcript as typing. |
 
 ## Model
 
@@ -171,7 +171,8 @@ on Android. A bot's main pane is the same chat everywhere.
 
 ## Open
 
-- Voice model and transport.
+- Speech-to-speech models (OpenAI Realtime, Gemini Live). They answer by
+  themselves, so they would replace a bot's engine rather than sit beside it.
 - Wake word on Android.
 - Bot-to-bot messaging and group conversations.
 - Giving a harness the apps as native tools (ACP lets a client hand MCP

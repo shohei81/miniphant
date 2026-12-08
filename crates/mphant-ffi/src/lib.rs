@@ -7,6 +7,8 @@
 use std::fmt;
 use std::sync::{Arc, LazyLock};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use mphant_client::{Client, Observer};
 use mphant_protocol::{Command, PairingLink, ServerMessage};
 use tokio::runtime::Runtime;
@@ -148,6 +150,41 @@ impl From<mphant_protocol::ChatMessage> for ChatMessage {
             failed: message.failed,
         }
     }
+}
+
+/// A speech-to-text model behind a provider's API.
+#[derive(uniffi::Record)]
+pub struct Listener {
+    /// A provider name from `engines()` (those with `provider` set).
+    pub engine: String,
+    pub model: String,
+    /// The language spoken, as an ISO 639-1 code such as `ja`; detected
+    /// when absent.
+    pub language: Option<String>,
+}
+
+/// A text-to-speech model behind a provider's API.
+#[derive(uniffi::Record)]
+pub struct Speaker {
+    pub engine: String,
+    pub model: String,
+    /// The provider's name for the voice, e.g. `alloy`.
+    pub voice: String,
+}
+
+#[derive(uniffi::Record)]
+pub struct VoiceSettings {
+    pub listen: Option<Listener>,
+    pub speak: Option<Speaker>,
+}
+
+/// Speech made by the hub's speaker.
+#[derive(uniffi::Record)]
+pub struct Speech {
+    pub audio: Vec<u8>,
+    /// The file type of `audio`: `mp3` unless the provider chose `wav`,
+    /// `aac`, `ogg` or `flac`.
+    pub format: String,
 }
 
 /// An engine a bot can be given.
@@ -470,9 +507,10 @@ impl Hub {
 
     /// Says something to a bot. Returns once the hub has taken the message;
     /// it and the bot's reply arrive through `chat_message`. A busy bot
-    /// answers it after what it is doing.
-    pub async fn say(&self, bot: String, text: String) -> Result<(), HubError> {
-        self.call(Command::Say { bot, text }).await?;
+    /// answers it after what it is doing. Pass `spoken` on a voice call:
+    /// the bot then answers briefly, in words meant to be heard.
+    pub async fn say(&self, bot: String, text: String, spoken: bool) -> Result<(), HubError> {
+        self.call(Command::Say { bot, text, spoken }).await?;
         Ok(())
     }
 
@@ -559,6 +597,78 @@ impl Hub {
     pub async fn set_secret(&self, name: String, secret: String) -> Result<(), HubError> {
         self.call(Command::SetSecret { name, secret }).await?;
         Ok(())
+    }
+
+    /// Which models this hub uses for voice calls. Where `listen` or
+    /// `speak` is absent, the device does that part with what the platform
+    /// offers.
+    pub async fn voice(&self) -> Result<VoiceSettings, HubError> {
+        match self.client.call(Command::Voice).await? {
+            ServerMessage::Voice { voice, .. } => Ok(VoiceSettings {
+                listen: voice.listen.map(|l| Listener {
+                    engine: l.engine,
+                    model: l.model,
+                    language: l.language,
+                }),
+                speak: voice.speak.map(|s| Speaker {
+                    engine: s.engine,
+                    model: s.model,
+                    voice: s.voice,
+                }),
+            }),
+            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
+            _ => Ok(VoiceSettings { listen: None, speak: None }),
+        }
+    }
+
+    /// Replaces the voice settings. The provider's API key is the secret
+    /// named like its engine; store it with `set_secret` first.
+    pub async fn set_voice(&self, voice: VoiceSettings) -> Result<(), HubError> {
+        let voice = mphant_protocol::VoiceSettings {
+            listen: voice.listen.map(|l| mphant_protocol::Listener {
+                engine: l.engine,
+                model: l.model,
+                language: l.language,
+            }),
+            speak: voice.speak.map(|s| mphant_protocol::Speaker {
+                engine: s.engine,
+                model: s.model,
+                voice: s.voice,
+            }),
+        };
+        self.call(Command::SetVoice { voice }).await?;
+        Ok(())
+    }
+
+    /// Turns one recorded utterance into text with the hub's listener.
+    /// `format` names the file type of `audio`: `m4a`, `mp3`, `wav`, `webm`,
+    /// `ogg` or `flac`. At most 700 000 bytes, so record compressed speech
+    /// (AAC or Opus, mono), not raw samples. Refused when the hub has no
+    /// listener.
+    pub async fn transcribe(&self, audio: Vec<u8>, format: String) -> Result<String, HubError> {
+        let audio = BASE64.encode(audio);
+        Ok(self
+            .call(Command::Transcribe { audio, format })
+            .await?
+            .unwrap_or_default())
+    }
+
+    /// Turns up to 1500 characters into speech with the hub's speaker.
+    /// Speak a long reply sentence by sentence, starting while the bot is
+    /// still writing. Refused when the hub has no speaker.
+    pub async fn speak(&self, text: String) -> Result<Speech, HubError> {
+        match self.client.call(Command::Speak { text }).await? {
+            ServerMessage::Audio { audio, format, .. } => Ok(Speech {
+                audio: BASE64.decode(audio).map_err(|_| HubError::Refused {
+                    message: "the hub sent audio that cannot be read".into(),
+                })?,
+                format,
+            }),
+            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
+            _ => Err(HubError::Refused {
+                message: "the hub sent no audio".into(),
+            }),
+        }
     }
 
     /// Shows a notice on every device connected to this hub.

@@ -8,7 +8,8 @@ agent terminals alive; Miniphant adds a hub per machine, bots you chat with
 approvals, and native clients for macOS and Android.
 
 Status: early, and not yet used day to day by anyone. The hub, the CLI and
-both apps do what is described here; voice calls are not built. See
+both apps do what is described here except voice calls, which the hub and
+CLI support and the apps do not yet. See
 [docs/design.md](docs/design.md).
 
 ## Build and run
@@ -144,6 +145,29 @@ Before the hub makes a call it decides who has to agree:
 
 `mphant approvals` lists what is waiting with the exact arguments, and
 `mphant approve <id>` or `mphant deny <id>` answers. Bots cannot answer.
+
+### Voice
+
+A voice call with a bot is its chat, spoken: what you say is turned into
+text and said in the conversation, and the reply is read out. Any bot can be
+called, whatever its engine, and the call shows up in the chat like the rest.
+
+Out of the box the device listens and speaks with what its system offers, so
+nothing needs setting up. To use a model instead, give the hub any provider
+with OpenAI's audio API, for either direction or both:
+
+```sh
+mphant voice listen openai gpt-4o-mini-transcribe ja   # speech to text
+mphant voice speak openai gpt-4o-mini-tts alloy         # text to speech
+mphant voice speak device                               # back to the device's own voice
+mphant voice
+```
+
+The key is the vault secret named like the provider. A provider of your own,
+for example a local Whisper or Kokoro server, goes into `~/.mphant/voice.toml`
+with `base_url` (and `key`, if it wants one), as for a bot's engine. The hub
+makes the calls: the key stays on it, and the phone only talks to the hub.
+Speech-to-speech models that replace the bot's engine are not supported.
 
 ## Security
 

@@ -138,6 +138,30 @@ fn encrypted_or_local(base_url: &str) -> bool {
     base_url.starts_with("https://") || base_url.strip_prefix("http://").is_some_and(local)
 }
 
+/// Where the provider `name` is reached and which vault secret holds its
+/// key. `base_url` and `key` describe a provider not known by name. `None`
+/// when the name is unknown and no address is given.
+pub fn provider(
+    name: &str,
+    base_url: Option<&str>,
+    key: Option<&str>,
+) -> Result<Option<(String, Option<String>)>> {
+    let (base_url, key) = match (base_url, PROVIDERS.iter().find(|p| p.0 == name)) {
+        (Some(base_url), _) => (
+            base_url.trim_end_matches('/').to_owned(),
+            key.map(str::to_owned),
+        ),
+        (None, Some(&(_, base_url, needs_key))) => {
+            (base_url.to_owned(), needs_key.then(|| name.to_owned()))
+        }
+        (None, None) => return Ok(None),
+    };
+    if !encrypted_or_local(&base_url) {
+        bail!("`{base_url}` is not encrypted; use https, or http only for this machine");
+    }
+    Ok(Some((base_url, key)))
+}
+
 fn engine(manifest: &Manifest) -> Result<Engine> {
     let name = manifest.engine.as_str();
     if let Some(command) = &manifest.command {
@@ -153,23 +177,15 @@ fn engine(manifest: &Manifest) -> Result<Engine> {
             command: command.iter().map(|&part| part.to_owned()).collect(),
         });
     }
-    let (base_url, key) = match (&manifest.base_url, PROVIDERS.iter().find(|p| p.0 == name)) {
-        (Some(base_url), _) => (base_url.trim_end_matches('/').to_owned(), manifest.key.clone()),
-        (None, Some(&(_, base_url, needs_key))) => {
-            (base_url.to_owned(), needs_key.then(|| name.to_owned()))
-        }
-        (None, None) => {
-            let known: Vec<&str> = HARNESSES
-                .iter()
-                .map(|h| h.0)
-                .chain(PROVIDERS.iter().map(|p| p.0))
-                .collect();
-            bail!("unknown engine `{name}`; use one of: {}", known.join(", "));
-        }
+    let Some((base_url, key)) = provider(name, manifest.base_url.as_deref(), manifest.key.as_deref())?
+    else {
+        let known: Vec<&str> = HARNESSES
+            .iter()
+            .map(|h| h.0)
+            .chain(PROVIDERS.iter().map(|p| p.0))
+            .collect();
+        bail!("unknown engine `{name}`; use one of: {}", known.join(", "));
     };
-    if !encrypted_or_local(&base_url) {
-        bail!("`{base_url}` is not encrypted; use https, or http only for this machine");
-    }
     let model = manifest
         .model
         .clone()

@@ -528,9 +528,9 @@ async fn bot_definitions_are_validated() {
     let duplicate = refusal(&client, create_bot("mail", "codex", None)).await;
     assert!(duplicate.contains("already exists"), "{duplicate}");
 
-    let say = Command::Say { bot: "ghost".into(), text: "hi".into() };
+    let say = Command::Say { bot: "ghost".into(), text: "hi".into(), spoken: false };
     assert_eq!(refusal(&client, say).await, "no bot named `ghost`");
-    let empty = Command::Say { bot: "mail".into(), text: "  ".into() };
+    let empty = Command::Say { bot: "mail".into(), text: "  ".into(), spoken: false };
     assert!(refusal(&client, empty).await.starts_with("a message has 1 to"));
 }
 
@@ -542,7 +542,7 @@ async fn read_only_device_can_read_a_chat_but_not_take_part() {
     for command in [
         create_bot("mail", "codex", None),
         Command::RemoveBot { bot: "mail".into() },
-        Command::Say { bot: "mail".into(), text: "hi".into() },
+        Command::Say { bot: "mail".into(), text: "hi".into(), spoken: false },
         Command::Stop { bot: "mail".into() },
         Command::NewChat { bot: "mail".into() },
         Command::Notify { title: "hi".into(), body: String::new() },
@@ -987,6 +987,7 @@ fn say(text: &str) -> Command {
     Command::Say {
         bot: "pal".into(),
         text: text.into(),
+        spoken: false,
     }
 }
 
@@ -1419,4 +1420,194 @@ async fn bot_engine_can_be_changed_once_its_key_is_stored() {
     assert_eq!(message, "bots cannot change secrets");
     let vault = Vault { home: home.0.clone(), backend: Backend::File };
     assert_eq!(vault.get("openai").unwrap(), "sk-live");
+}
+
+/// A provider with OpenAI's audio API. It logs each request, "hears" the
+/// size of the recording, and "speaks" the text back as bytes.
+const FAKE_VOICE: &str = r#"
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        entry = {"path": self.path, "auth": self.headers.get("Authorization"),
+                 "type": self.headers.get("Content-Type", "").split(";")[0]}
+        if self.path.endswith("/audio/speech"):
+            request = json.loads(body)
+            entry["body"] = request
+            if "forbidden" in request["input"]:
+                answer, kind, status = json.dumps({"error": {"message": "no such voice"}}).encode(), "application/json", 400
+            else:
+                answer, kind, status = b"MP3:" + request["input"].encode(), "audio/mpeg", 200
+        else:
+            text = body.decode("latin-1")
+            entry["fields"] = sorted(
+                part.split('name="')[1].split('"')[0] for part in text.split("\r\n--")[0:] if 'name="' in part)
+            entry["model"] = "whisper-test" in text
+            entry["language"] = 'name="language"\r\n\r\nja' in text
+            entry["file"] = 'filename="speech.m4a"' in text and "RECORDED-SPEECH" in text
+            answer, kind, status = json.dumps({"text": " こんにちは "}).encode(), "application/json", 200
+        with open(sys.argv[1], "a") as log:
+            log.write(json.dumps(entry) + "\n")
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(answer)))
+        self.end_headers()
+        self.wfile.write(answer)
+
+server = HTTPServer(("127.0.0.1", 0), Handler)
+print(server.server_address[1], flush=True)
+server.serve_forever()
+"#;
+
+#[tokio::test]
+async fn voice_goes_through_the_provider_the_hub_is_given() {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD as BASE64;
+    use mphant_protocol::{Listener, Speaker, VoiceSettings};
+
+    let home = Home::new("voice");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    wait_for(&mut seen, |s| matches!(s, Seen::Machine(_))).await;
+    let voice = || async {
+        match client.call(Command::Voice).await.unwrap() {
+            ServerMessage::Voice { voice, .. } => voice,
+            other => panic!("expected the voice settings, got {other:?}"),
+        }
+    };
+    let transcribe = || Command::Transcribe {
+        audio: BASE64.encode("RECORDED-SPEECH"),
+        format: "m4a".into(),
+    };
+
+    // Out of the box the device listens and speaks; the hub has nothing to
+    // call and says so.
+    assert_eq!(voice().await, VoiceSettings::default());
+    let unset = refusal(&client, transcribe()).await;
+    assert_eq!(unset, "this hub has no listener; the device has to listen itself");
+    let unset = refusal(&client, Command::Speak { text: "hi".into() }).await;
+    assert_eq!(unset, "this hub has no speaker; the device has to speak itself");
+
+    // Settings are checked when they are saved.
+    let chosen = VoiceSettings {
+        listen: Some(Listener {
+            engine: "openai".into(),
+            model: "whisper-test".into(),
+            language: Some("ja".into()),
+        }),
+        speak: Some(Speaker {
+            engine: "openai".into(),
+            model: "tts-test".into(),
+            voice: "alloy".into(),
+        }),
+    };
+    let mut unknown = chosen.clone();
+    unknown.listen.as_mut().unwrap().engine = "nobody".into();
+    let refused = refusal(&client, Command::SetVoice { voice: unknown }).await;
+    assert_eq!(refused, "unknown voice provider `nobody`");
+    let mut mute = chosen.clone();
+    mute.speak.as_mut().unwrap().voice = " ".into();
+    let refused = refusal(&client, Command::SetVoice { voice: mute }).await;
+    assert!(refused.starts_with("a speaking voice needs a name"), "{refused}");
+    let saved = client.call(Command::SetVoice { voice: chosen.clone() }).await.unwrap();
+    assert!(matches!(saved, ServerMessage::Done { .. }), "{saved:?}");
+    assert_eq!(voice().await, chosen);
+
+    // Without the provider's key nothing is sent anywhere.
+    let keyless = refusal(&client, transcribe()).await;
+    assert!(keyless.contains("mphantd vault set openai"), "{keyless}");
+
+    // Point both at a provider of the user's own, as `voice.toml` allows.
+    std::fs::write(home.0.join("fake_voice.py"), FAKE_VOICE).unwrap();
+    let mut provider = tokio::process::Command::new("python3")
+        .arg(home.0.join("fake_voice.py"))
+        .arg(home.0.join("voice.log"))
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut port = String::new();
+    let mut stdout = BufReader::new(provider.stdout.take().unwrap());
+    timeout(WAIT, stdout.read_line(&mut port)).await.unwrap().unwrap();
+    let base = format!("base_url = \"http://127.0.0.1:{}/v1\"\nkey = \"voice-key\"\n", port.trim());
+    let config = format!(
+        "[listen]\nengine = \"mine\"\nmodel = \"whisper-test\"\nlanguage = \"ja\"\n{base}\n\
+         [speak]\nengine = \"mine\"\nmodel = \"tts-test\"\nvoice = \"alloy\"\n{base}"
+    );
+    std::fs::write(home.0.join("voice.toml"), config).unwrap();
+    let vault = Vault { home: home.0.clone(), backend: Backend::File };
+    vault.set("voice-key", "sk-voice").unwrap();
+
+    let ServerMessage::Text { text, .. } = client.call(transcribe()).await.unwrap() else {
+        panic!("the recording was not transcribed");
+    };
+    assert_eq!(text, "こんにちは");
+    let spoken = client.call(Command::Speak { text: "Good morning.".into() }).await.unwrap();
+    let ServerMessage::Audio { audio, format, .. } = spoken else {
+        panic!("nothing was spoken: {spoken:?}");
+    };
+    assert_eq!(format, "mp3");
+    assert_eq!(BASE64.decode(audio).unwrap(), b"MP3:Good morning.");
+
+    let log: Vec<Value> = std::fs::read_to_string(home.0.join("voice.log"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(log[0]["path"], "/v1/audio/transcriptions");
+    assert_eq!(log[0]["auth"], "Bearer sk-voice");
+    assert_eq!(log[0]["type"], "multipart/form-data");
+    assert_eq!((&log[0]["model"], &log[0]["language"], &log[0]["file"]), (&json!(true), &json!(true), &json!(true)));
+    assert_eq!(log[1]["path"], "/v1/audio/speech");
+    let asked = json!({"model": "tts-test", "voice": "alloy", "input": "Good morning.", "response_format": "mp3"});
+    assert_eq!(log[1]["body"], asked);
+
+    // What the provider refuses and what is out of bounds reach the caller.
+    let refused = refusal(&client, Command::Speak { text: "forbidden word".into() }).await;
+    assert_eq!(refused, "the provider answered 400 Bad Request: no such voice");
+    let long = refusal(&client, Command::Speak { text: "a".repeat(1501) }).await;
+    assert_eq!(long, "speech has 1 to 1500 characters at a time");
+    let odd = Command::Transcribe { audio: BASE64.encode("x"), format: "exe".into() };
+    assert_eq!(refusal(&client, odd).await, "recordings can be m4a, mp3, wav, webm, ogg, flac");
+
+    // A setting saved from a device keeps the hand-written address.
+    let mut retuned = voice().await;
+    retuned.speak.as_mut().unwrap().voice = "nova".into();
+    client.call(Command::SetVoice { voice: retuned }).await.unwrap();
+    let kept = std::fs::read_to_string(home.0.join("voice.toml")).unwrap();
+    assert!(kept.contains("voice = \"nova\"") && kept.matches("base_url").count() == 2, "{kept}");
+
+    // A bot does not choose who listens, and a read-only device costs nothing.
+    let addr = std::fs::read_to_string(home.0.join("listen")).unwrap();
+    let mut bot = Connection::connect(&addr, &pair(&home.0, "bot:pal", true)).await.unwrap();
+    let set = Command::SetVoice { voice: VoiceSettings::default() };
+    let ServerMessage::Failed { message, .. } = bot.call(set).await.unwrap() else {
+        panic!("a bot changed the voice settings");
+    };
+    assert_eq!(message, "bots cannot change the voice settings");
+    let mut watcher = Connection::connect(&addr, &pair(&home.0, "tablet", false)).await.unwrap();
+    assert!(matches!(watcher.call(Command::Voice).await.unwrap(), ServerMessage::Voice { .. }));
+    let ServerMessage::Failed { message, .. } = watcher.call(transcribe()).await.unwrap() else {
+        panic!("a read-only device used the listener");
+    };
+    assert_eq!(message, "this device is paired read-only");
+}
+
+#[tokio::test]
+async fn spoken_message_asks_the_bot_for_a_spoken_answer() {
+    let home = Home::new("spoken");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    create_fake_bot(&client, &home.0).await;
+
+    let spoken = Command::Say { bot: "pal".into(), text: "what time is it".into(), spoken: true };
+    client.call(spoken).await.unwrap();
+    // The chat shows what was said; the engine is also told it was said aloud.
+    let said = bot_says(&mut seen).await;
+    assert_eq!(said[0], "User: what time is it");
+    let prompt = agent_log(&home.0).pop().unwrap().pop().unwrap();
+    assert!(prompt.starts_with("(Voice call:") && prompt.ends_with("\n\nwhat time is it"), "{prompt}");
 }
