@@ -54,7 +54,7 @@ routines enter the same queue.
 An engine is one of:
 
 - **Harness over ACP.** The hub starts the harness's ACP server as a child
-  process (`opencode acp`, `npx @zed-industries/codex-acp`, ...), opens a
+  process (`opencode acp`, `npx @agentclientprotocol/codex-acp`, ...), opens a
   session in the bot's working directory, and sends prompts. Text chunks
   become the bot's message, tool calls become action lines, and
   `session/request_permission` becomes an approval on the user's devices. The
@@ -145,8 +145,11 @@ on Android. A bot's main pane is the same chat everywhere.
   instructions in the first prompt, appended to its memory file, ran
   `mphant notify` (the notice arrived on a connected client), was interrupted
   with `session/cancel`, and continued its session after the hub restarted
-  (`session/load`). `omp acp` and `hermes acp` exist on the same machine and
-  are untested.
+  (`session/load`). A bot on `hermes acp` answered a prompt. The codex
+  adapter (`@agentclientprotocol/codex-acp` 2.13.0) completed the handshake
+  and refused a session because codex was not signed in on the machine; the
+  chat showed that. `omp acp`, claude and gemini are untested, and so is a
+  permission request from a real harness (opencode asked for none).
 
 ## Risks
 

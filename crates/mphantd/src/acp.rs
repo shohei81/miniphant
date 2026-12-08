@@ -223,7 +223,13 @@ impl Agent {
         let params = json!({"cwd": cwd, "mcpServers": []});
         let reply = timeout(OPEN_TIMEOUT, self.request("session/new", params))
             .await
-            .context("the agent did not open a session in time")??;
+            .context("the agent did not open a session in time")?
+            // Signing in is between the user and the harness; the hub
+            // never sees those credentials.
+            .context(
+                "the harness did not open a session; if it needs signing in, \
+                 run it once in a terminal on the hub's machine",
+            )?;
         let id = reply["sessionId"]
             .as_str()
             .context("the agent opened a session without an id")?;

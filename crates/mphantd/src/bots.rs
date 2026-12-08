@@ -26,9 +26,9 @@ use crate::{apps, routines, store};
 /// Agent Client Protocol on its standard streams.
 const HARNESSES: &[(&str, &[&str])] = &[
     ("opencode", &["opencode", "acp"]),
-    ("codex", &["npx", "-y", "@zed-industries/codex-acp"]),
-    ("claude", &["npx", "-y", "@zed-industries/claude-code-acp"]),
-    ("gemini", &["gemini", "--experimental-acp"]),
+    ("codex", &["npx", "-y", "@agentclientprotocol/codex-acp"]),
+    ("claude", &["npx", "-y", "@agentclientprotocol/claude-agent-acp"]),
+    ("gemini", &["gemini", "--acp"]),
     ("omp", &["omp", "acp"]),
     ("hermes", &["hermes", "acp"]),
 ];
