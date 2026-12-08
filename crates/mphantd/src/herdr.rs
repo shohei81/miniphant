@@ -1,8 +1,9 @@
 //! Client for herdr's local socket API: newline-delimited JSON over a Unix socket.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
@@ -28,14 +29,23 @@ const SUBSCRIPTIONS: &[&str] = &[
 #[serde(untagged)]
 enum Reply<T> {
     Ok { result: T },
-    Err { error: Refusal },
+    Err { error: Refused },
 }
 
-#[derive(Deserialize)]
-struct Refusal {
-    code: String,
-    message: String,
+/// herdr understood the request and said no.
+#[derive(Debug, Deserialize)]
+pub struct Refused {
+    pub code: String,
+    pub message: String,
 }
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "herdr: {} ({})", self.message, self.code)
+    }
+}
+
+impl std::error::Error for Refused {}
 
 #[derive(Deserialize)]
 struct SnapshotResult {
@@ -66,6 +76,21 @@ pub struct Agent {
     pub terminal_id: String,
     pub terminal_title_stripped: Option<String>,
     pub cwd: Option<String>,
+    /// True once a started agent accepts prompts.
+    pub interactive_ready: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct WorkspaceCreated {
+    root_pane: Pane,
+}
+
+/// A terminal, with or without an agent in it.
+#[derive(Deserialize)]
+pub struct Pane {
+    pub pane_id: String,
+    pub terminal_id: String,
+    pub workspace_id: String,
 }
 
 #[derive(Deserialize)]
@@ -112,7 +137,7 @@ async fn open<T: for<'de> Deserialize<'de>>(
         .with_context(|| format!("unexpected reply to {method}: {line}"))?
     {
         Reply::Ok { result } => Ok((result, lines)),
-        Reply::Err { error } => bail!("herdr: {} ({})", error.message, error.code),
+        Reply::Err { error } => Err(error.into()),
     }
 }
 
@@ -154,8 +179,52 @@ pub async fn send_keys(socket: &Path, pane: &str, keys: &[String]) -> Result<()>
 }
 
 /// The last `lines` lines of the agent's terminal, without escape sequences.
+///
+/// herdr cannot scroll back in a full-screen program while its agent is
+/// busy; then the answer is what is on screen right now, which is also what
+/// someone deciding on a pending question needs to see.
 pub async fn read(socket: &Path, pane: &str, lines: u32) -> Result<String> {
-    let params = json!({ "target": pane, "source": "recent", "lines": lines });
-    let result: ReadResult = request(socket, "agent.read", params).await?;
+    let read = |source: &'static str| {
+        let params = json!({ "target": pane, "source": source, "lines": lines });
+        request::<ReadResult>(socket, "agent.read", params)
+    };
+    let result = match read("recent").await {
+        Err(e) if e.downcast_ref::<Refused>().is_some_and(|r| r.code == "agent_not_idle") => {
+            read("visible").await?
+        }
+        other => other?,
+    };
     Ok(result.read.text)
+}
+
+/// Opens a workspace in the background with one shell pane and returns it.
+/// `env` applies to that pane's processes.
+pub async fn create_workspace(
+    socket: &Path,
+    cwd: &Path,
+    label: &str,
+    env: &[(&str, &str)],
+) -> Result<Pane> {
+    let env: serde_json::Map<String, Value> = env
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), json!(value)))
+        .collect();
+    let params = json!({ "cwd": cwd, "label": label, "env": env, "focus": false });
+    let created: WorkspaceCreated = request(socket, "workspace.create", params).await?;
+    Ok(created.root_pane)
+}
+
+pub async fn close_workspace(socket: &Path, workspace: &str) -> Result<()> {
+    let params = json!({ "workspace_id": workspace });
+    request::<Value>(socket, "workspace.close", params).await?;
+    Ok(())
+}
+
+/// Launches the harness `kind` in a pane that sits at its shell prompt.
+/// Returns once the launch is under way; the agent accepts prompts only
+/// after [`Agent::interactive_ready`] turns true.
+pub async fn start_agent(socket: &Path, pane: &str, name: &str, kind: &str) -> Result<()> {
+    let params = json!({ "name": name, "kind": kind, "pane_id": pane, "args": [] });
+    request::<Value>(socket, "agent.start", params).await?;
+    Ok(())
 }

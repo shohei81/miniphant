@@ -35,6 +35,31 @@ pub struct Session {
     pub status: String,
     pub title: Option<String>,
     pub cwd: Option<String>,
+    /// Name of the bot this session belongs to, if a bot started it.
+    pub bot: Option<String>,
+}
+
+/// A named agent definition that keeps its instructions and memory across
+/// sessions and harnesses.
+#[derive(uniffi::Record)]
+pub struct Bot {
+    /// Identifier: 1 to 32 of `a-z`, `0-9` and `-`.
+    pub name: String,
+    pub title: String,
+    pub harness: String,
+    /// Where the bot works; its own directory when absent.
+    pub cwd: Option<String>,
+    /// [`Session::id`] of the bot's running session, if any.
+    pub session: Option<String>,
+}
+
+/// Something a bot or another device wants the user to see now.
+#[derive(uniffi::Record)]
+pub struct Notice {
+    /// The bot that sent it, when a bot did.
+    pub bot: Option<String>,
+    pub title: String,
+    pub body: String,
 }
 
 #[derive(uniffi::Record)]
@@ -108,6 +133,9 @@ pub enum Status {
 pub trait HubObserver: Send + Sync {
     fn status_changed(&self, status: Status);
     fn machine_changed(&self, machine: Machine);
+    fn bots_changed(&self, bots: Vec<Bot>);
+    /// Show it as a notification; notices are not sent again.
+    fn notice(&self, notice: Notice);
 }
 
 struct Bridge(Arc<dyn HubObserver>);
@@ -142,8 +170,31 @@ impl Observer for Bridge {
                     status: s.status,
                     title: s.title,
                     cwd: s.cwd,
+                    bot: s.bot,
                 })
                 .collect(),
+        });
+    }
+
+    fn bots_changed(&self, bots: Vec<mphant_protocol::Bot>) {
+        self.0.bots_changed(
+            bots.into_iter()
+                .map(|b| Bot {
+                    name: b.name,
+                    title: b.title,
+                    harness: b.harness,
+                    cwd: b.cwd,
+                    session: b.session,
+                })
+                .collect(),
+        );
+    }
+
+    fn notice(&self, notice: mphant_client::Notice) {
+        self.0.notice(Notice {
+            bot: notice.bot,
+            title: notice.title,
+            body: notice.body,
         });
     }
 }
@@ -204,5 +255,47 @@ impl Hub {
             .call(Command::Read { session, lines })
             .await?
             .unwrap_or_default())
+    }
+
+    /// Defines a bot on the hub's machine. `harness` is a herdr agent kind
+    /// such as `claude` or `codex`; `cwd`, if given, is an existing absolute
+    /// directory there. Empty `instructions` get a one-line default.
+    pub async fn create_bot(
+        &self,
+        name: String,
+        title: String,
+        harness: String,
+        cwd: Option<String>,
+        instructions: String,
+    ) -> Result<(), HubError> {
+        self.call(Command::CreateBot {
+            name,
+            title,
+            harness,
+            cwd,
+            instructions,
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// Deletes a bot's definition and memory. Its session, if running,
+    /// continues as an ordinary session.
+    pub async fn remove_bot(&self, bot: String) -> Result<(), HubError> {
+        self.call(Command::RemoveBot { bot }).await?;
+        Ok(())
+    }
+
+    /// Makes sure the bot's session is running. The session appears in the
+    /// next `machine_changed`, and `bots_changed` reports its id.
+    pub async fn start_bot(&self, bot: String) -> Result<(), HubError> {
+        self.call(Command::StartBot { bot }).await?;
+        Ok(())
+    }
+
+    /// Shows a notice on every device connected to this hub.
+    pub async fn notify(&self, title: String, body: String) -> Result<(), HubError> {
+        self.call(Command::Notify { title, body }).await?;
+        Ok(())
     }
 }

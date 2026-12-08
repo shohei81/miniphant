@@ -29,6 +29,9 @@ async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let pair = |name: &str, options: &[&str]| -> Result<()> {
+        if name.starts_with("bot:") {
+            bail!("device names starting with `bot:` are reserved for bots");
+        }
         let (mut control, mut addr) = (true, None);
         let mut options = options.iter();
         while let Some(option) = options.next() {
@@ -38,7 +41,10 @@ async fn main() -> Result<()> {
                 other => bail!("unknown option `{other}`\n{USAGE}"),
             }
         }
-        let addr = addr.unwrap_or(&listen);
+        // Prefer where the running hub actually listens over what this
+        // process was configured with.
+        let running = std::fs::read_to_string(home.join("listen")).ok();
+        let addr = addr.or(running.as_deref()).unwrap_or(&listen);
         if addr.parse::<SocketAddr>().is_ok_and(|a| a.ip().is_unspecified()) {
             bail!("the hub listens on every interface; say which address the device should use with --addr host:port");
         }
@@ -80,6 +86,9 @@ async fn main() -> Result<()> {
         home,
         herdr_socket: herdr::default_socket()?,
         machine: machine_name().await?,
+        cli: std::env::current_exe()?
+            .canonicalize()?
+            .with_file_name("mphant"),
     };
     let listener = TcpListener::bind(&listen)
         .await

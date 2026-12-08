@@ -26,6 +26,35 @@ cargo run -p mphant -- prompt w1:p2 run the tests
 Requires herdr 0.9.5 or later. `cargo test` runs the hub against a scripted
 herdr.
 
+## Bots
+
+A bot is a named agent that keeps its instructions and memory whichever
+harness runs it. Its definition is a directory of plain files on the hub's
+machine, `~/.mphant/bots/<name>/`:
+
+| File | Written by | Purpose |
+| --- | --- | --- |
+| `bot.toml` | you | Title, harness, working directory. |
+| `BOT.md` | you | Role and instructions. |
+| `MEMORY.md` | the bot | Lasting facts it learned. |
+| `AGENTS.md` | Miniphant | Generated on every start from the files above and `~/.mphant/USER.md`. |
+
+```sh
+mphant bot new mail codex --title "Mail bot" --instructions mail.md
+mphant bot start mail      # opens a herdr workspace and starts the harness
+mphant bots
+mphant notices             # follow what bots tell you
+```
+
+Starting a bot opens a herdr workspace in its working directory, launches the
+harness, and tells it to read `AGENTS.md`. That works with every harness herdr
+can start, without per-harness configuration. A bot has one session; starting
+a running bot does nothing.
+
+Inside its session a bot can run `mphant` as itself: `mphant notify` reaches
+your devices, and `mphant sessions`, `read` and `prompt` let it work with the
+other agents on the machine.
+
 ## Security
 
 - **Encryption**: every connection is TLS 1.3. The hub creates a self-signed

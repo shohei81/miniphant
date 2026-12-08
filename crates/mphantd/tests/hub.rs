@@ -3,15 +3,16 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use mphant_client::{Client, Connection, Error, Machine, Observer, Status};
-use mphant_protocol::{Command, PairingCode, ServerMessage, Session};
+use mphant_client::{Client, Connection, Error, Machine, Notice, Observer, Status};
+use mphant_protocol::{Bot, Command, PairingCode, PairingLink, ServerMessage, Session};
 use mphantd::{Config, devices};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, UnixListener};
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 use tokio::time::timeout;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -34,15 +35,20 @@ impl Drop for Home {
     }
 }
 
+fn config(home: &Path) -> Config {
+    Config {
+        home: home.to_owned(),
+        herdr_socket: home.join("herdr.sock"),
+        machine: "testbox".into(),
+        cli: "/opt/mphant/bin/mphant".into(),
+    }
+}
+
 /// Starts a hub and returns its address.
 async fn start_hub(home: &Path) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
-    let config = Config {
-        home: home.to_owned(),
-        herdr_socket: home.join("herdr.sock"),
-        machine: "testbox".into(),
-    };
+    let config = config(home);
     tokio::spawn(async move { mphantd::run(config, listener).await });
     addr
 }
@@ -54,53 +60,104 @@ fn pair(home: &Path, name: &str, control: bool) -> PairingCode {
     }
 }
 
-/// Answers like herdr with one agent in one workspace, and forwards every
-/// control request it receives.
+/// Answers like herdr with two agents in one workspace, and forwards every
+/// control request it receives. Starting an agent adds a third one in a new
+/// workspace, announced to event subscribers; the kind `nonsense` is refused.
 fn start_herdr(home: &Path) -> mpsc::UnboundedReceiver<Value> {
     let listener = UnixListener::bind(home.join("herdr.sock")).unwrap();
     let (seen, requests) = mpsc::unbounded_channel();
+    let started = Arc::new(AtomicBool::new(false));
+    let (changes, _) = broadcast::channel::<()>(8);
     tokio::spawn(async move {
         loop {
             let (stream, _) = listener.accept().await.unwrap();
             let seen = seen.clone();
+            let started = started.clone();
+            let changes = changes.clone();
             tokio::spawn(async move {
                 let mut stream = BufReader::new(stream);
                 let mut line = String::new();
                 stream.read_line(&mut line).await.unwrap();
                 let request: Value = serde_json::from_str(&line).unwrap();
-                let result = match request["method"].as_str().unwrap() {
-                    "events.subscribe" => json!({ "type": "subscription_started" }),
-                    "session.snapshot" => json!({ "snapshot": {
-                        "workspaces": [{ "workspace_id": "w1", "label": "api" }],
-                        "agents": [{
-                            "agent": "codex", "agent_status": "blocked",
-                            "workspace_id": "w1", "pane_id": "w1:p2",
-                            "terminal_id": "term_a",
-                            "terminal_title_stripped": "fix tests", "cwd": "/src",
-                        }, {
+                let method = request["method"].as_str().unwrap();
+                let mut events = (method == "events.subscribe").then(|| changes.subscribe());
+                let outcome = match method {
+                    "events.subscribe" => Ok(json!({ "type": "subscription_started" })),
+                    "session.snapshot" => {
+                        let mut workspaces = vec![json!({ "workspace_id": "w1", "label": "api" })];
+                        let mut agents = vec![
+                            json!({
+                                "agent": "codex", "agent_status": "blocked",
+                                "workspace_id": "w1", "pane_id": "w1:p2",
+                                "terminal_id": "term_a",
+                                "terminal_title_stripped": "fix tests", "cwd": "/src",
+                            }),
                             // Still launching: herdr has not detected a harness yet.
-                            "name": "helper", "agent_status": "unknown",
-                            "workspace_id": "w1", "pane_id": "w1:p3",
-                            "terminal_id": "term_b", "launch_pending": true,
-                        }],
-                    }}),
+                            json!({
+                                "name": "helper", "agent_status": "unknown",
+                                "workspace_id": "w1", "pane_id": "w1:p3",
+                                "terminal_id": "term_b", "launch_pending": true,
+                            }),
+                        ];
+                        if started.load(Ordering::SeqCst) {
+                            workspaces.push(json!({ "workspace_id": "w2", "label": "Mail bot" }));
+                            agents.push(json!({
+                                "agent": "opencode", "name": "mail", "agent_status": "idle",
+                                "workspace_id": "w2", "pane_id": "w2:p1",
+                                "terminal_id": "term_bot", "interactive_ready": true,
+                            }));
+                        }
+                        Ok(json!({ "snapshot": { "workspaces": workspaces, "agents": agents } }))
+                    }
+                    // A busy full-screen agent has no scrollback to read.
+                    "agent.read"
+                        if request["params"]["target"] == "w1:p3"
+                            && request["params"]["source"] == "recent" =>
+                    {
+                        Err(json!({ "code": "agent_not_idle", "message": "cannot read while busy" }))
+                    }
+                    "agent.read" if request["params"]["target"] == "w1:p3" => {
+                        Ok(json!({ "read": { "text": "what is on screen\n" } }))
+                    }
                     "agent.read" => {
                         seen.send(request.clone()).unwrap();
-                        json!({ "read": { "text": "Allow? 1. Yes 2. No\n" } })
+                        Ok(json!({ "read": { "text": "Allow? 1. Yes 2. No\n" } }))
+                    }
+                    "workspace.create" => {
+                        seen.send(request.clone()).unwrap();
+                        Ok(json!({ "root_pane": {
+                            "pane_id": "w2:p1", "terminal_id": "term_bot", "workspace_id": "w2",
+                        }}))
+                    }
+                    "agent.start" if request["params"]["kind"] == "nonsense" => {
+                        Err(json!({ "code": "unknown_kind", "message": "no such agent kind" }))
+                    }
+                    "agent.start" => {
+                        seen.send(request.clone()).unwrap();
+                        started.store(true, Ordering::SeqCst);
+                        let _ = changes.send(());
+                        Ok(json!({ "type": "agent_started" }))
                     }
                     _ => {
                         seen.send(request.clone()).unwrap();
-                        json!({ "type": "ok" })
+                        Ok(json!({ "type": "ok" }))
                     }
                 };
-                let reply = json!({ "id": request["id"], "result": result });
+                let reply = match outcome {
+                    Ok(result) => json!({ "id": request["id"], "result": result }),
+                    Err(error) => json!({ "id": request["id"], "error": error }),
+                };
+                let stream = stream.get_mut();
                 stream
-                    .get_mut()
                     .write_all(format!("{reply}\n").as_bytes())
                     .await
                     .unwrap();
-                // Keep event subscriptions open, as herdr does.
-                let _ = stream.read_line(&mut line).await;
+                // Event subscriptions stay open and hear about every change.
+                while let Some(events) = &mut events
+                    && events.recv().await.is_ok()
+                {
+                    let _ = stream.write_all(b"{\"event\":\"pane_updated\"}\n").await;
+                }
             });
         }
     });
@@ -135,6 +192,16 @@ async fn launching_agent_without_a_harness_is_listed_by_name() {
     let sessions = online_sessions(&mut hub).await;
     let agents: Vec<_> = sessions.iter().map(|s| s.agent.as_str()).collect();
     assert_eq!(agents, ["codex", "helper"]);
+
+    // The launching agent is busy, so its screen is read instead of its history.
+    let read = Command::Read {
+        session: sessions[1].id.clone(),
+        lines: 20,
+    };
+    let ServerMessage::Screen { text, .. } = hub.call(read).await.unwrap() else {
+        panic!("read of a busy agent did not return its screen");
+    };
+    assert_eq!(text, "what is on screen\n");
 }
 
 #[tokio::test]
@@ -193,8 +260,13 @@ async fn revoking_a_device_closes_its_connection() {
 
     devices::revoke(&home.0, "phone").unwrap();
 
-    let after = timeout(WAIT, hub.recv()).await.unwrap();
-    assert!(matches!(after, Err(Error::Closed(_))), "{after:?}");
+    // Whatever the hub had already sent still arrives; then it hangs up.
+    let closed = loop {
+        if let Err(e) = timeout(WAIT, hub.recv()).await.unwrap() {
+            break e;
+        }
+    };
+    assert!(matches!(closed, Error::Closed(_)), "{closed:?}");
     let again = Connection::connect(&addr, &code).await;
     assert!(matches!(again, Err(Error::Rejected)), "{:?}", again.err());
 }
@@ -292,6 +364,8 @@ struct Recorder(mpsc::UnboundedSender<Seen>);
 enum Seen {
     Status(Status),
     Machine(Machine),
+    Bots(Vec<Bot>),
+    Notice(Notice),
 }
 
 impl Observer for Recorder {
@@ -301,6 +375,14 @@ impl Observer for Recorder {
 
     fn machine_changed(&self, machine: Machine) {
         let _ = self.0.send(Seen::Machine(machine));
+    }
+
+    fn bots_changed(&self, bots: Vec<Bot>) {
+        let _ = self.0.send(Seen::Bots(bots));
+    }
+
+    fn notice(&self, notice: Notice) {
+        let _ = self.0.send(Seen::Notice(notice));
     }
 }
 
@@ -329,11 +411,7 @@ async fn client_connects_once_the_hub_appears() {
     })
     .await;
 
-    let config = Config {
-        home: home.0.clone(),
-        herdr_socket: home.0.join("herdr.sock"),
-        machine: "testbox".into(),
-    };
+    let config = config(&home.0);
     let listener = TcpListener::bind(addr).await.unwrap();
     tokio::spawn(async move { mphantd::run(config, listener).await });
 
@@ -361,4 +439,163 @@ async fn client_stops_for_good_once_revoked() {
         lines: 1,
     };
     assert!(matches!(client.call(read).await, Err(Error::Closed(_))));
+}
+
+async fn observed(home: &Path, device: &str, control: bool) -> (Client, mpsc::UnboundedReceiver<Seen>) {
+    let addr = start_hub(home).await;
+    let code = pair(home, device, control);
+    let (events, seen) = mpsc::unbounded_channel();
+    (Client::start(addr, code, Arc::new(Recorder(events))), seen)
+}
+
+async fn refusal(client: &Client, command: Command) -> String {
+    match client.call(command).await.unwrap() {
+        ServerMessage::Failed { message, .. } => message,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+fn create_bot(name: &str, harness: &str, cwd: Option<&str>) -> Command {
+    Command::CreateBot {
+        name: name.into(),
+        title: "Mail bot".into(),
+        harness: harness.into(),
+        cwd: cwd.map(str::to_owned),
+        instructions: "Sort my inbox.".into(),
+    }
+}
+
+#[tokio::test]
+async fn bot_starts_once_gets_its_instructions_and_can_notify() {
+    let home = Home::new("bot");
+    let mut herdr = start_herdr(&home.0);
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    let dir = home.0.join("bots/mail");
+
+    let created = client.call(create_bot("mail", "opencode", None)).await.unwrap();
+    assert!(matches!(created, ServerMessage::Done { .. }), "{created:?}");
+    wait_for(&mut seen, |s| {
+        matches!(s, Seen::Bots(bots) if bots.len() == 1 && bots[0].name == "mail" && bots[0].session.is_none())
+    })
+    .await;
+
+    let start = || Command::StartBot { bot: "mail".into() };
+    assert!(matches!(client.call(start()).await.unwrap(), ServerMessage::Done { .. }));
+    let workspace = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
+    assert_eq!(workspace["method"], "workspace.create");
+    assert_eq!(workspace["params"]["cwd"], dir.to_str().unwrap());
+    assert_eq!(workspace["params"]["label"], "Mail bot");
+    assert_eq!(
+        workspace["params"]["env"]["MPHANT_HOME"],
+        dir.join(".mphant").to_str().unwrap()
+    );
+    let agent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
+    assert_eq!(agent["method"], "agent.start");
+    assert_eq!(
+        agent["params"],
+        json!({ "name": "mail", "kind": "opencode", "pane_id": "w2:p1", "args": [] })
+    );
+
+    // Once the harness is ready it is told to read the generated instructions.
+    let briefing = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
+    assert_eq!(briefing["method"], "agent.prompt");
+    assert_eq!(briefing["params"]["target"], "w2:p1");
+    let instructions = dir.join("AGENTS.md");
+    assert!(briefing["params"]["text"].as_str().unwrap().contains(instructions.to_str().unwrap()));
+    let rendered = std::fs::read_to_string(&instructions).unwrap();
+    assert!(rendered.contains("Sort my inbox."), "{rendered}");
+    assert!(rendered.contains("/opt/mphant/bin/mphant notify"), "{rendered}");
+
+    // The bot list and the session list each learn about the session, in
+    // either order.
+    let (mut bot_running, mut session_owned) = (false, false);
+    while !(bot_running && session_owned) {
+        match timeout(WAIT, seen.recv()).await.unwrap().unwrap() {
+            Seen::Bots(bots) => bot_running = bots[0].session.as_deref() == Some("term_bot"),
+            Seen::Machine(m) => {
+                session_owned = m.sessions.iter().any(|s| s.bot.as_deref() == Some("mail"));
+            }
+            _ => {}
+        }
+    }
+
+    // Starting a running bot does nothing.
+    assert!(matches!(client.call(start()).await.unwrap(), ServerMessage::Done { .. }));
+    assert!(herdr.try_recv().is_err());
+
+    // The bot's own link lets it reach the user's devices under its name.
+    let link: PairingLink = std::fs::read_to_string(dir.join(".mphant/login"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut bot = Connection::connect(&link.addr, &link.code).await.unwrap();
+    let notify = Command::Notify {
+        title: "Done".into(),
+        body: "Inbox sorted".into(),
+    };
+    assert!(matches!(bot.call(notify).await.unwrap(), ServerMessage::Done { .. }));
+    wait_for(&mut seen, |s| {
+        matches!(s, Seen::Notice(n) if n.bot.as_deref() == Some("mail") && n.title == "Done" && n.body == "Inbox sorted")
+    })
+    .await;
+
+    // Removing the bot deletes its files and its access.
+    let remove = Command::RemoveBot { bot: "mail".into() };
+    assert!(matches!(client.call(remove).await.unwrap(), ServerMessage::Done { .. }));
+    wait_for(&mut seen, |s| matches!(s, Seen::Bots(bots) if bots.is_empty())).await;
+    assert!(!dir.exists());
+    let again = Connection::connect(&link.addr, &link.code).await;
+    assert!(matches!(again, Err(Error::Rejected)), "{:?}", again.err());
+}
+
+#[tokio::test]
+async fn bot_definitions_are_validated() {
+    let home = Home::new("botcheck");
+    let (client, _seen) = observed(&home.0, "laptop", true).await;
+
+    let escaped = refusal(&client, create_bot("../evil", "codex", None)).await;
+    assert!(escaped.contains("bot names"), "{escaped}");
+    assert!(!home.0.join("evil").exists());
+
+    let relative = refusal(&client, create_bot("mail", "codex", Some("src/project"))).await;
+    assert!(relative.contains("absolute directory"), "{relative}");
+
+    let first = client.call(create_bot("mail", "codex", None)).await.unwrap();
+    assert!(matches!(first, ServerMessage::Done { .. }), "{first:?}");
+    let duplicate = refusal(&client, create_bot("mail", "codex", None)).await;
+    assert!(duplicate.contains("already exists"), "{duplicate}");
+
+    let missing = refusal(&client, Command::StartBot { bot: "ghost".into() }).await;
+    assert_eq!(missing, "no bot named `ghost`");
+}
+
+#[tokio::test]
+async fn read_only_device_cannot_manage_bots_or_notify() {
+    let home = Home::new("botro");
+    let (client, _seen) = observed(&home.0, "tablet", false).await;
+    for command in [
+        create_bot("mail", "codex", None),
+        Command::StartBot { bot: "mail".into() },
+        Command::RemoveBot { bot: "mail".into() },
+        Command::Notify { title: "hi".into(), body: String::new() },
+    ] {
+        assert_eq!(refusal(&client, command).await, "this device is paired read-only");
+    }
+    assert!(!home.0.join("bots").exists());
+}
+
+#[tokio::test]
+async fn failed_start_reports_herdr_and_closes_the_workspace() {
+    let home = Home::new("botfail");
+    let mut herdr = start_herdr(&home.0);
+    let (client, _seen) = observed(&home.0, "laptop", true).await;
+    client.call(create_bot("mail", "nonsense", None)).await.unwrap();
+
+    let message = refusal(&client, Command::StartBot { bot: "mail".into() }).await;
+    assert_eq!(message, "herdr: no such agent kind (unknown_kind)");
+    let created = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
+    assert_eq!(created["method"], "workspace.create");
+    let closed = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
+    assert_eq!(closed["method"], "workspace.close");
+    assert_eq!(closed["params"]["workspace_id"], "w2");
 }

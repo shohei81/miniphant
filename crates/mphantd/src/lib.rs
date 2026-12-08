@@ -1,6 +1,7 @@
 //! The Miniphant hub: follows one machine's herdr server and serves its
-//! sessions to paired devices over TLS.
+//! sessions and bots to paired devices over TLS.
 
+pub mod bots;
 pub mod devices;
 pub mod herdr;
 pub mod identity;
@@ -8,16 +9,20 @@ pub mod store;
 
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
+use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
-use mphant_protocol::{Command, MAX_MESSAGE_BYTES, Request, ServerMessage, Session};
+use mphant_protocol::{
+    Bot, Command, MAX_MESSAGE_BYTES, PairingCode, PairingLink, Request, ServerMessage, Session,
+};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{Notify, Semaphore, broadcast, watch};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
@@ -28,6 +33,7 @@ use tokio_tungstenite::tungstenite::http::{StatusCode, header::AUTHORIZATION};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 
+use bots::Definition;
 use devices::Device;
 use identity::Identity;
 
@@ -41,13 +47,22 @@ const REVOCATION_POLL: Duration = Duration::from_secs(1);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS: usize = 64;
 const MAX_READ_LINES: u32 = 2000;
+/// How long a freshly started harness may take before it accepts a prompt.
+const READY_TIMEOUT: Duration = Duration::from_secs(120);
+const READY_POLL: Duration = Duration::from_millis(500);
+const MAX_NOTICE_TITLE: usize = 120;
+const MAX_NOTICE_BODY: usize = 4000;
+/// Notices a slow connection may fall behind by before it skips some.
+const NOTICE_BACKLOG: usize = 32;
 
 pub struct Config {
-    /// Private directory holding the TLS identity and the device registry.
+    /// Private directory holding the TLS identity, devices and bots.
     pub home: PathBuf,
     pub herdr_socket: PathBuf,
     /// Name shown to clients for this machine.
     pub machine: String,
+    /// The `mphant` binary that bots are told to run.
+    pub cli: PathBuf,
 }
 
 /// What clients currently see.
@@ -61,10 +76,23 @@ struct Published {
 
 struct Hub {
     config: Config,
+    /// Where bots on this machine reach the hub.
+    addr: SocketAddr,
+    fingerprint: [u8; 32],
     acceptor: TlsAcceptor,
     state: watch::Sender<Arc<Published>>,
     /// Token digests of the currently paired devices.
     paired: watch::Sender<Arc<HashSet<String>>>,
+    /// Bot definitions as last read from disk.
+    bots: Mutex<Vec<Definition>>,
+    /// A serialized [`ServerMessage::Bots`].
+    bots_json: watch::Sender<Arc<str>>,
+    /// Serialized [`ServerMessage::Notice`]s, fanned out to every connection.
+    notices: broadcast::Sender<Arc<str>>,
+    /// Bots start one at a time so two requests cannot start the same bot twice.
+    starting: tokio::sync::Mutex<()>,
+    /// Asks the herdr follower for a fresh snapshot outside of herdr events.
+    refresh: Notify,
 }
 
 impl Hub {
@@ -86,10 +114,58 @@ impl Hub {
             }
             changed
         });
+        self.publish_bots();
+    }
+
+    /// Sends the bot list if it differs from what clients last saw. A bot's
+    /// session counts as running only while its terminal exists.
+    fn publish_bots(&self) {
+        let state = self.state.borrow().clone();
+        let bots = self
+            .bots
+            .lock()
+            .expect("bots lock")
+            .iter()
+            .map(|bot| Bot {
+                name: bot.name.clone(),
+                title: bot.title.clone(),
+                harness: bot.harness.clone(),
+                cwd: bot.cwd.as_ref().map(|p| p.display().to_string()),
+                session: bot
+                    .session
+                    .clone()
+                    .filter(|id| state.panes.contains_key(id)),
+            })
+            .collect();
+        let json =
+            serde_json::to_string(&ServerMessage::Bots { bots }).expect("bot lists serialize");
+        self.bots_json.send_if_modified(|current| {
+            let changed = **current != *json;
+            if changed {
+                *current = json.into();
+            }
+            changed
+        });
+    }
+
+    /// Rereads bot definitions after something changed them. Sessions name
+    /// their bot, so the session list is rebuilt too.
+    fn reload_bots(&self) -> Result<()> {
+        *self.bots.lock().expect("bots lock") = bots::list(&self.config.home)?;
+        self.publish_bots();
+        self.refresh.notify_one();
+        Ok(())
     }
 
     async fn publish_snapshot(&self) -> Result<()> {
         let snapshot = herdr::snapshot(&self.config.herdr_socket).await?;
+        let owners: HashMap<String, String> = self
+            .bots
+            .lock()
+            .expect("bots lock")
+            .iter()
+            .filter_map(|bot| Some((bot.session.clone()?, bot.name.clone())))
+            .collect();
         let mut sessions = Vec::with_capacity(snapshot.agents.len());
         let mut panes = HashMap::with_capacity(snapshot.agents.len());
         for ws in &snapshot.workspaces {
@@ -111,6 +187,7 @@ impl Hub {
                     status: a.agent_status.clone(),
                     title: a.terminal_title_stripped.clone(),
                     cwd: a.cwd.clone(),
+                    bot: owners.get(&a.terminal_id).cloned(),
                 });
             }
         }
@@ -125,10 +202,15 @@ impl Hub {
         loop {
             self.publish_snapshot().await?;
             let closed = || "herdr closed the event stream";
-            events.next_line().await?.with_context(closed)?;
-            let deadline = Instant::now() + DEBOUNCE;
-            while let Ok(line) = timeout_at(deadline, events.next_line()).await {
-                line?.with_context(closed)?;
+            tokio::select! {
+                event = events.next_line() => {
+                    event?.with_context(closed)?;
+                    let deadline = Instant::now() + DEBOUNCE;
+                    while let Ok(line) = timeout_at(deadline, events.next_line()).await {
+                        line?.with_context(closed)?;
+                    }
+                }
+                () = self.refresh.notified() => {}
             }
         }
     }
@@ -208,40 +290,202 @@ impl Hub {
         Ok((ws, device.context("upgrade accepted without a device")?))
     }
 
-    async fn execute(&self, device: &Device, command: Command) -> Result<Option<String>> {
-        let (session, needs_control) = match &command {
-            Command::Prompt { session, .. } | Command::Keys { session, .. } => (session, true),
-            Command::Read { session, .. } => (session, false),
-        };
-        if needs_control && !device.control {
-            bail!("this device is paired read-only");
-        }
-        let pane = self
-            .state
+    fn pane(&self, session: &str) -> Result<String> {
+        self.state
             .borrow()
             .panes
             .get(session)
             .cloned()
-            .context("no such session")?;
-        let socket = &self.config.herdr_socket;
-        match command {
-            Command::Prompt { text, .. } => herdr::prompt(socket, &pane, &text).await.map(|()| None),
-            Command::Keys { keys, .. } => herdr::send_keys(socket, &pane, &keys).await.map(|()| None),
-            Command::Read { lines, .. } => herdr::read(socket, &pane, lines.min(MAX_READ_LINES))
-                .await
-                .map(Some),
-        }
+            .context("no such session")
     }
 
-    async fn serve(&self, stream: TcpStream, peer: SocketAddr) -> Result<()> {
+    fn notify(&self, bot: Option<&str>, title: &str, body: &str) -> Result<()> {
+        let title = title.trim();
+        if title.is_empty() || title.chars().count() > MAX_NOTICE_TITLE {
+            bail!("a notice title has 1 to {MAX_NOTICE_TITLE} characters");
+        }
+        if body.chars().count() > MAX_NOTICE_BODY {
+            bail!("a notice body has at most {MAX_NOTICE_BODY} characters");
+        }
+        let json = serde_json::to_string(&ServerMessage::Notice {
+            bot: bot.map(str::to_owned),
+            title: title.to_owned(),
+            body: body.to_owned(),
+        })?;
+        // No receivers only means no device is connected right now.
+        let _ = self.notices.send(json.into());
+        Ok(())
+    }
+
+    /// Makes sure the bot's pairing link exists and is still accepted, so
+    /// `mphant` run by the bot connects as the device `bot:<name>`.
+    fn ensure_login(&self, bot: &Definition) -> Result<()> {
+        let home = &self.config.home;
+        let addr = self.addr.to_string();
+        let path = bot.login_path();
+        let saved = fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| text.parse::<PairingLink>().ok())
+            .filter(|link| link.addr == addr);
+        if let Some(link) = saved
+            && devices::authenticate(home, &link.code.secret)?.is_some()
+        {
+            return Ok(());
+        }
+        let device = bot.device();
+        if devices::list(home)?.iter().any(|d| d.name == device) {
+            devices::revoke(home, &device)?;
+        }
+        let link = PairingLink {
+            addr,
+            code: PairingCode {
+                fingerprint: self.fingerprint,
+                secret: devices::pair(home, &device, true)?,
+            },
+        };
+        store::write_private(&path, link.to_string().as_bytes())
+    }
+
+    /// Waits until the bot's harness accepts input, then tells it to read
+    /// its instructions. Every harness can follow that, whatever file it
+    /// loads by itself.
+    async fn brief(&self, pane: &herdr::Pane, instructions: &Path) -> Result<()> {
+        let socket = &self.config.herdr_socket;
+        let deadline = Instant::now() + READY_TIMEOUT;
+        loop {
+            let snapshot = herdr::snapshot(socket).await?;
+            match snapshot
+                .agents
+                .iter()
+                .find(|a| a.terminal_id == pane.terminal_id)
+            {
+                None => bail!("its terminal closed before the agent was ready"),
+                Some(agent) if agent.interactive_ready == Some(true) => break,
+                Some(_) if Instant::now() >= deadline => {
+                    bail!("the agent did not become ready in time")
+                }
+                Some(_) => sleep(READY_POLL).await,
+            }
+        }
+        let text = format!(
+            "Read {} now and follow it for this whole session. Then reply with one short line.",
+            instructions.display()
+        );
+        herdr::prompt(socket, &pane.pane_id, &text).await
+    }
+
+    async fn start_bot(self: &Arc<Self>, name: &str) -> Result<()> {
+        let _one_at_a_time = self.starting.lock().await;
+        let home = &self.config.home;
+        let bot = bots::load(home, name)?;
+        if let Some(id) = &bot.session
+            && self.state.borrow().panes.contains_key(id)
+        {
+            return Ok(());
+        }
+        let instructions = bots::render(home, &bot, &self.config.cli)?;
+        self.ensure_login(&bot)?;
+        let bot_home = bot.dir.join(".mphant");
+        let env = [
+            (
+                "MPHANT_HOME",
+                bot_home.to_str().context("the bot's path is not UTF-8")?,
+            ),
+            ("MPHANT_BOT", name),
+        ];
+        let socket = &self.config.herdr_socket;
+        let pane = herdr::create_workspace(socket, bot.workdir(), &bot.title, &env).await?;
+        if let Err(e) = herdr::start_agent(socket, &pane.pane_id, name, &bot.harness).await {
+            // Do not leave an empty workspace behind for every failed start.
+            if let Err(e) = herdr::close_workspace(socket, &pane.workspace_id).await {
+                eprintln!("mphantd: {e:#}");
+            }
+            return Err(e);
+        }
+        bots::bind(&bot, &pane.terminal_id)?;
+        self.reload_bots()?;
+
+        let hub = self.clone();
+        let name = name.to_owned();
+        tokio::spawn(async move {
+            if let Err(e) = hub.brief(&pane, &instructions).await {
+                eprintln!("mphantd: bot `{name}`: {e:#}");
+                let body = format!("{e:#}");
+                if let Err(e) = hub.notify(Some(&name), "Bot did not get its instructions", &body) {
+                    eprintln!("mphantd: {e:#}");
+                }
+            }
+        });
+        Ok(())
+    }
+
+    fn remove_bot(&self, name: &str) -> Result<()> {
+        let home = &self.config.home;
+        let device = bots::load(home, name)?.device();
+        bots::remove(home, name)?;
+        if devices::list(home)?.iter().any(|d| d.name == device) {
+            devices::revoke(home, &device)?;
+        }
+        self.reload_bots()
+    }
+
+    async fn execute(
+        self: &Arc<Self>,
+        device: &Device,
+        command: Command,
+    ) -> Result<Option<String>> {
+        if !device.control && !matches!(command, Command::Read { .. }) {
+            bail!("this device is paired read-only");
+        }
+        let home = &self.config.home;
+        let socket = &self.config.herdr_socket;
+        match command {
+            Command::Read { session, lines } => {
+                let lines = lines.min(MAX_READ_LINES);
+                return herdr::read(socket, &self.pane(&session)?, lines)
+                    .await
+                    .map(Some);
+            }
+            Command::Prompt { session, text } => {
+                herdr::prompt(socket, &self.pane(&session)?, &text).await?;
+            }
+            Command::Keys { session, keys } => {
+                herdr::send_keys(socket, &self.pane(&session)?, &keys).await?;
+            }
+            Command::CreateBot {
+                name,
+                title,
+                harness,
+                cwd,
+                instructions,
+            } => {
+                bots::create(home, &name, &title, &harness, cwd.as_deref(), &instructions)?;
+                self.reload_bots()?;
+            }
+            Command::RemoveBot { bot } => self.remove_bot(&bot)?,
+            Command::StartBot { bot } => self.start_bot(&bot).await?,
+            Command::Notify { title, body } => {
+                self.notify(device.name.strip_prefix("bot:"), &title, &body)?;
+            }
+        }
+        Ok(None)
+    }
+
+    async fn serve(self: &Arc<Self>, stream: TcpStream, peer: SocketAddr) -> Result<()> {
         let (ws, device) = timeout(HANDSHAKE_TIMEOUT, self.handshake(stream))
             .await
             .context("handshake timed out")??;
         eprintln!("mphantd: {} connected from {peer}", device.name);
         let (mut sink, mut source) = ws.split();
         let mut state = self.state.subscribe();
+        let mut bots = self.bots_json.subscribe();
         let mut paired = self.paired.subscribe();
-        state.mark_changed();
+        let mut notices = self.notices.subscribe();
+        // A new connection always hears the sessions first, then the bots.
+        let sessions = state.borrow_and_update().json.clone();
+        sink.send(Message::text(&*sessions)).await?;
+        let roster = bots.borrow_and_update().clone();
+        sink.send(Message::text(&*roster)).await?;
         loop {
             tokio::select! {
                 changed = state.changed() => {
@@ -249,6 +493,17 @@ impl Hub {
                     let json = state.borrow_and_update().json.clone();
                     sink.send(Message::text(&*json)).await?;
                 }
+                changed = bots.changed() => {
+                    changed?;
+                    let json = bots.borrow_and_update().clone();
+                    sink.send(Message::text(&*json)).await?;
+                }
+                notice = notices.recv() => match notice {
+                    Ok(json) => sink.send(Message::text(&*json)).await?,
+                    // This connection was too slow and skipped some notices.
+                    Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => return Ok(()),
+                },
                 changed = paired.changed() => {
                     changed?;
                     if !paired.borrow_and_update().contains(&device.token_sha256) {
@@ -286,7 +541,20 @@ pub fn fingerprint(home: &Path) -> Result<[u8; 32]> {
 
 /// Serves on `listener` until it fails.
 pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
-    let acceptor = TlsAcceptor::from(Identity::load_or_create(&config.home)?.server_config()?);
+    let identity = Identity::load_or_create(&config.home)?;
+    let fingerprint = identity.fingerprint();
+    let acceptor = TlsAcceptor::from(identity.server_config()?);
+    // Bots run on this machine; a hub bound to every interface is reached
+    // over loopback.
+    let mut addr = listener.local_addr()?;
+    // `mphantd pair` runs as a separate process and puts this in its links.
+    store::write_private(&config.home.join("listen"), addr.to_string().as_bytes())?;
+    if addr.ip().is_unspecified() {
+        addr.set_ip(match addr {
+            SocketAddr::V4(_) => std::net::Ipv4Addr::LOCALHOST.into(),
+            SocketAddr::V6(_) => std::net::Ipv6Addr::LOCALHOST.into(),
+        });
+    }
     let paired = devices::digests(&config.home)?;
     let offline = serde_json::to_string(&ServerMessage::Sessions {
         machine: config.machine.clone(),
@@ -295,6 +563,8 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     })?;
     let hub = Arc::new(Hub {
         config,
+        addr,
+        fingerprint,
         acceptor,
         state: watch::Sender::new(Arc::new(Published {
             json: offline.into(),
@@ -302,7 +572,13 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
             panes: HashMap::new(),
         })),
         paired: watch::Sender::new(Arc::new(paired)),
+        bots: Mutex::new(Vec::new()),
+        bots_json: watch::Sender::new("".into()),
+        notices: broadcast::Sender::new(NOTICE_BACKLOG),
+        starting: tokio::sync::Mutex::new(()),
+        refresh: Notify::new(),
     });
+    hub.reload_bots()?;
 
     tokio::spawn({
         let hub = hub.clone();

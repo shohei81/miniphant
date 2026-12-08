@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use mphant_protocol::{Command, PairingCode, ServerMessage, Session};
+use mphant_protocol::{Bot, Command, PairingCode, ServerMessage, Session};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
@@ -34,10 +34,21 @@ pub enum Status {
     Stopped(Error),
 }
 
+/// Something a bot or another device wants the user to see now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    /// The bot that sent it, when a bot did.
+    pub bot: Option<String>,
+    pub title: String,
+    pub body: String,
+}
+
 /// Called from the client's background task; implementations must not block.
 pub trait Observer: Send + Sync + 'static {
     fn status_changed(&self, status: Status);
     fn machine_changed(&self, machine: Machine);
+    fn bots_changed(&self, bots: Vec<Bot>);
+    fn notice(&self, notice: Notice);
 }
 
 type Reply = oneshot::Sender<Result<ServerMessage>>;
@@ -131,6 +142,10 @@ async fn pump(
                 Err(e) => return e,
                 Ok(ServerMessage::Sessions { machine, online, sessions }) => {
                     observer.machine_changed(Machine { name: machine, online, sessions });
+                }
+                Ok(ServerMessage::Bots { bots }) => observer.bots_changed(bots),
+                Ok(ServerMessage::Notice { bot, title, body }) => {
+                    observer.notice(Notice { bot, title, body });
                 }
                 Ok(reply) => {
                     if let Some(caller) = reply.reply_id().and_then(|id| waiting.remove(&id)) {

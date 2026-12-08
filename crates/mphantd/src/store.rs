@@ -7,13 +7,20 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-/// `$MPHANT_HOME`, or `~/.mphant`.
+/// `$MPHANT_HOME`, or `~/.mphant`, created if missing. The path is resolved
+/// through symlinks because bots are told to read files under it, and a
+/// harness treats a path that differs from its working directory as foreign.
 pub fn default_home() -> Result<PathBuf> {
-    if let Some(dir) = std::env::var_os("MPHANT_HOME") {
-        return Ok(dir.into());
-    }
-    let home = std::env::var_os("HOME").context("HOME is not set")?;
-    Ok(PathBuf::from(home).join(".mphant"))
+    let dir = match std::env::var_os("MPHANT_HOME") {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(".mphant"),
+    };
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .with_context(|| format!("cannot create {}", dir.display()))?;
+    Ok(dir.canonicalize()?)
 }
 
 fn write_temp(path: &Path, bytes: &[u8]) -> Result<PathBuf> {

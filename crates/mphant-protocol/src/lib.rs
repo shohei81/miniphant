@@ -136,6 +136,23 @@ pub struct Session {
     pub status: String,
     pub title: Option<String>,
     pub cwd: Option<String>,
+    /// The bot this session belongs to, if a bot started it.
+    pub bot: Option<String>,
+}
+
+/// A named agent definition on a machine. A bot keeps its instructions and
+/// memory across sessions and harnesses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bot {
+    /// Identifier: 1 to 32 of `a-z`, `0-9` and `-`.
+    pub name: String,
+    pub title: String,
+    /// Harness the bot runs on, e.g. `claude` or `codex`.
+    pub harness: String,
+    /// Where the bot works. Its own directory when absent.
+    pub cwd: Option<String>,
+    /// [`Session::id`] of the bot's running session, if any.
+    pub session: Option<String>,
 }
 
 /// Sent by a client. The hub answers every request with exactly one
@@ -148,17 +165,32 @@ pub struct Request {
     pub command: Command,
 }
 
-/// `session` is a [`Session::id`].
+/// `session` is a [`Session::id`], `bot` a [`Bot::name`]. Everything except
+/// [`Command::Read`] needs a device with control access.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
-    /// Submits a prompt to the agent. Needs a device with control access.
+    /// Submits a prompt to the agent.
     Prompt { session: String, text: String },
     /// Presses keys in the agent's terminal, e.g. `enter`, `esc`, `1`.
-    /// Needs a device with control access.
     Keys { session: String, keys: Vec<String> },
     /// Reads the last `lines` lines of the agent's terminal.
     Read { session: String, lines: u32 },
+    /// Defines a bot. `cwd` must be an existing absolute directory.
+    CreateBot {
+        name: String,
+        title: String,
+        harness: String,
+        cwd: Option<String>,
+        instructions: String,
+    },
+    /// Deletes a bot's definition and memory. A running session keeps
+    /// running as an ordinary session.
+    RemoveBot { bot: String },
+    /// Makes sure the bot's session is running, starting it if needed.
+    StartBot { bot: String },
+    /// Shows a notice on every connected device.
+    Notify { title: String, body: String },
 }
 
 /// Sent by the hub.
@@ -172,6 +204,19 @@ pub enum ServerMessage {
         machine: String,
         online: bool,
         sessions: Vec<Session>,
+    },
+    /// Every bot on the hub's machine. Sent on connect and again whenever
+    /// it changes.
+    Bots {
+        bots: Vec<Bot>,
+    },
+    /// Something a bot or device wants the user to see now. Not replayed to
+    /// devices that connect later.
+    Notice {
+        /// The bot that sent it, when a bot did.
+        bot: Option<String>,
+        title: String,
+        body: String,
     },
     Done {
         id: u64,
@@ -191,7 +236,7 @@ impl ServerMessage {
     pub fn reply_id(&self) -> Option<u64> {
         match self {
             Self::Done { id } | Self::Screen { id, .. } | Self::Failed { id, .. } => Some(*id),
-            Self::Sessions { .. } => None,
+            Self::Sessions { .. } | Self::Bots { .. } | Self::Notice { .. } => None,
         }
     }
 }

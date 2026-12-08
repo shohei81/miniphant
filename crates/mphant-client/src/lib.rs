@@ -3,7 +3,7 @@
 
 mod client;
 
-pub use client::{Client, Machine, Observer, Status};
+pub use client::{Client, Machine, Notice, Observer, Status};
 
 use std::fmt;
 use std::sync::Arc;

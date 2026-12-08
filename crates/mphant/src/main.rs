@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use mphant_client::Connection;
-use mphant_protocol::{Command, PairingLink, ServerMessage, Session};
+use mphant_protocol::{Bot, Command, PairingLink, ServerMessage, Session};
 
 const USAGE: &str = "usage: mphant <command>
   login <link>               save the link printed by `mphantd pair`
@@ -15,6 +15,12 @@ const USAGE: &str = "usage: mphant <command>
   read <session> [lines]     print the end of a session's terminal
   prompt <session> <text>    send a prompt
   keys <session> <key>...    press keys, e.g. `enter`, `esc`, `1`
+  bots                       list bots
+  bot new <name> <harness> [--title T] [--cwd DIR] [--instructions FILE]
+  bot start <name>           make sure the bot's session is running
+  bot remove <name>          delete the bot's definition and memory
+  notify <title> <body>      show a notice on every connected device
+  notices                    print notices as they arrive
 <session> is the pane shown in `sessions`, e.g. w1:p1";
 
 /// Lines of terminal shown per waiting session in `inbox`.
@@ -94,10 +100,13 @@ fn print(machine: &Machine) {
             println!("  {}", s.workspace);
             workspace = Some(&s.workspace);
         }
+        let agent = match &s.bot {
+            Some(bot) => format!("{} · {bot}", s.agent),
+            None => s.agent.clone(),
+        };
         println!(
-            "    [{}] {} ({}) {}",
+            "    [{}] {agent} ({}) {}",
             s.status,
-            s.agent,
             s.pane_id,
             s.title.as_deref().unwrap_or("")
         );
@@ -116,19 +125,82 @@ async fn sessions(watch: bool) -> Result<()> {
     }
 }
 
-/// Runs one command against the session whose pane is `pane` and returns the
-/// terminal text, if the command produces any.
-async fn run(hub: &mut Connection, pane: &str, command: impl FnOnce(String) -> Command) -> Result<Option<String>> {
+/// Sends one command and turns a refusal into an error. Returns the terminal
+/// text, if the command produces any.
+async fn call(hub: &mut Connection, command: Command) -> Result<Option<String>> {
+    match hub.call(command).await? {
+        ServerMessage::Screen { text, .. } => Ok(Some(text)),
+        ServerMessage::Failed { message, .. } => bail!(message),
+        _ => Ok(None),
+    }
+}
+
+/// Runs one command against the session whose pane is `pane`.
+async fn run(
+    hub: &mut Connection,
+    pane: &str,
+    command: impl FnOnce(String) -> Command,
+) -> Result<Option<String>> {
     let machine = machine(hub).await?;
     let session = machine
         .sessions
         .into_iter()
         .find(|s| s.pane_id == pane)
         .with_context(|| format!("no session at `{pane}`; see `mphant sessions`"))?;
-    match hub.call(command(session.id)).await? {
-        ServerMessage::Screen { text, .. } => Ok(Some(text)),
-        ServerMessage::Failed { message, .. } => bail!(message),
-        _ => Ok(None),
+    call(hub, command(session.id)).await
+}
+
+async fn bots() -> Result<()> {
+    let mut hub = connect().await?;
+    let bots: Vec<Bot> = loop {
+        if let ServerMessage::Bots { bots } = hub.recv().await? {
+            break bots;
+        }
+    };
+    if bots.is_empty() {
+        println!("No bots. Create one with `mphant bot new <name> <harness>`.");
+    }
+    for bot in bots {
+        let state = if bot.session.is_some() { "running" } else { "stopped" };
+        println!("{}\t{state}\t{}\t{}", bot.name, bot.harness, bot.title);
+    }
+    Ok(())
+}
+
+async fn new_bot(name: &str, harness: &str, options: &[&str]) -> Result<()> {
+    let (mut title, mut cwd, mut instructions) = (name.to_owned(), None, String::new());
+    let mut options = options.iter();
+    while let Some(option) = options.next() {
+        let value = *options
+            .next()
+            .with_context(|| format!("{option} needs a value"))?;
+        match *option {
+            "--title" => title = value.to_owned(),
+            "--cwd" => cwd = Some(value.to_owned()),
+            "--instructions" => {
+                instructions = fs::read_to_string(value)
+                    .with_context(|| format!("cannot read {value}"))?;
+            }
+            other => bail!("unknown option `{other}`"),
+        }
+    }
+    let create = Command::CreateBot {
+        name: name.to_owned(),
+        title,
+        harness: harness.to_owned(),
+        cwd,
+        instructions,
+    };
+    call(&mut connect().await?, create).await?;
+    Ok(())
+}
+
+async fn notices() -> Result<()> {
+    let mut hub = connect().await?;
+    loop {
+        if let ServerMessage::Notice { bot, title, body } = hub.recv().await? {
+            println!("[{}] {title}: {body}", bot.as_deref().unwrap_or("device"));
+        }
     }
 }
 
@@ -185,6 +257,24 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             let mut hub = connect().await?;
             run(&mut hub, pane, |session| Command::Keys { session, keys }).await?;
         }
+        ["bots"] => bots().await?,
+        ["bot", "new", name, harness, ref options @ ..] => new_bot(name, harness, options).await?,
+        ["bot", "start", name] => {
+            let bot = (*name).to_owned();
+            call(&mut connect().await?, Command::StartBot { bot }).await?;
+        }
+        ["bot", "remove", name] => {
+            let bot = (*name).to_owned();
+            call(&mut connect().await?, Command::RemoveBot { bot }).await?;
+        }
+        ["notify", title, ref words @ ..] => {
+            let notify = Command::Notify {
+                title: (*title).to_owned(),
+                body: words.join(" "),
+            };
+            call(&mut connect().await?, notify).await?;
+        }
+        ["notices"] => notices().await?,
         _ => return Ok(None),
     }
     Ok(Some(()))
