@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use mphant_client::Connection;
-use mphant_protocol::{Bot, Command, PairingLink, ServerMessage, Session};
+use mphant_protocol::{Bot, Command, PairingLink, Routine, ServerMessage, Session};
 
 const USAGE: &str = "usage: mphant <command>
   login <link>               save the link printed by `mphantd pair`
@@ -21,6 +21,10 @@ const USAGE: &str = "usage: mphant <command>
   bot remove <name>          delete the bot's definition and memory
   notify <title> <body>      show a notice on every connected device
   notices                    print notices as they arrive
+  routines                   list every bot's routines
+  routine add <bot> <name> (--at HH:MM [--days mon,fri] | --every 30m)
+              [--report] [--until YYYY-MM-DD] <what>
+  routine remove <bot> <name>
 <session> is the pane shown in `sessions`, e.g. w1:p1";
 
 /// Lines of terminal shown per waiting session in `inbox`.
@@ -150,21 +154,47 @@ async fn run(
     call(hub, command(session.id)).await
 }
 
-async fn bots() -> Result<()> {
-    let mut hub = connect().await?;
-    let bots: Vec<Bot> = loop {
+async fn bots(hub: &mut Connection) -> Result<Vec<Bot>> {
+    loop {
         if let ServerMessage::Bots { bots } = hub.recv().await? {
-            break bots;
+            return Ok(bots);
         }
+    }
+}
+
+/// `--at`/`--every` and friends, followed by the words of the instruction.
+fn parse_routine(name: &str, options: &[&str]) -> Result<Routine> {
+    let mut routine = Routine {
+        name: name.to_owned(),
+        what: String::new(),
+        at: None,
+        days: Vec::new(),
+        every: None,
+        report: false,
+        until: None,
     };
-    if bots.is_empty() {
-        println!("No bots. Create one with `mphant bot new <name> <harness>`.");
+    let mut rest = options.iter();
+    while let Some(option) = rest.next() {
+        let mut value = || {
+            rest.next()
+                .map(|v| (*v).to_owned())
+                .with_context(|| format!("{option} needs a value"))
+        };
+        match *option {
+            "--at" => routine.at = Some(value()?),
+            "--every" => routine.every = Some(value()?),
+            "--until" => routine.until = Some(value()?),
+            "--days" => routine.days = value()?.split(',').map(str::to_owned).collect(),
+            "--report" => routine.report = true,
+            word => {
+                if !routine.what.is_empty() {
+                    routine.what.push(' ');
+                }
+                routine.what.push_str(word);
+            }
+        }
     }
-    for bot in bots {
-        let state = if bot.session.is_some() { "running" } else { "stopped" };
-        println!("{}\t{state}\t{}\t{}", bot.name, bot.harness, bot.title);
-    }
-    Ok(())
+    Ok(routine)
 }
 
 async fn new_bot(name: &str, harness: &str, options: &[&str]) -> Result<()> {
@@ -257,7 +287,16 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             let mut hub = connect().await?;
             run(&mut hub, pane, |session| Command::Keys { session, keys }).await?;
         }
-        ["bots"] => bots().await?,
+        ["bots"] => {
+            let bots = bots(&mut connect().await?).await?;
+            if bots.is_empty() {
+                println!("No bots. Create one with `mphant bot new <name> <harness>`.");
+            }
+            for bot in bots {
+                let state = if bot.session.is_some() { "running" } else { "stopped" };
+                println!("{}\t{state}\t{}\t{}", bot.name, bot.harness, bot.title);
+            }
+        }
         ["bot", "new", name, harness, ref options @ ..] => new_bot(name, harness, options).await?,
         ["bot", "start", name] => {
             let bot = (*name).to_owned();
@@ -275,6 +314,26 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             call(&mut connect().await?, notify).await?;
         }
         ["notices"] => notices().await?,
+        ["routines"] => {
+            for bot in bots(&mut connect().await?).await? {
+                for r in &bot.routines {
+                    let mode = if r.report { "report" } else { "act" };
+                    println!("{}\t{}\t{}\t{mode}\t{}", bot.name, r.name, r.schedule(), r.what);
+                }
+            }
+        }
+        ["routine", "add", bot, name, ref options @ ..] => {
+            let routine = parse_routine(name, options)?;
+            let bot = (*bot).to_owned();
+            call(&mut connect().await?, Command::SetRoutine { bot, routine }).await?;
+        }
+        ["routine", "remove", bot, name] => {
+            let remove = Command::RemoveRoutine {
+                bot: (*bot).to_owned(),
+                routine: (*name).to_owned(),
+            };
+            call(&mut connect().await?, remove).await?;
+        }
         _ => return Ok(None),
     }
     Ok(Some(()))

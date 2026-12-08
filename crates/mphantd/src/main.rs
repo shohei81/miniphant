@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use mphant_protocol::{DEFAULT_ADDR, PairingCode, PairingLink};
@@ -89,6 +90,7 @@ async fn main() -> Result<()> {
         cli: std::env::current_exe()?
             .canonicalize()?
             .with_file_name("mphant"),
+        routine_tick: Duration::from_secs(15),
     };
     let listener = TcpListener::bind(&listen)
         .await

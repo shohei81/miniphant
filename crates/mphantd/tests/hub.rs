@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use mphant_client::{Client, Connection, Error, Machine, Notice, Observer, Status};
-use mphant_protocol::{Bot, Command, PairingCode, PairingLink, ServerMessage, Session};
+use mphant_protocol::{Bot, Command, PairingCode, PairingLink, Routine, ServerMessage, Session};
 use mphantd::{Config, devices};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -41,6 +41,7 @@ fn config(home: &Path) -> Config {
         herdr_socket: home.join("herdr.sock"),
         machine: "testbox".into(),
         cli: "/opt/mphant/bin/mphant".into(),
+        routine_tick: Duration::from_millis(100),
     }
 }
 
@@ -598,4 +599,106 @@ async fn failed_start_reports_herdr_and_closes_the_workspace() {
     let closed = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
     assert_eq!(closed["method"], "workspace.close");
     assert_eq!(closed["params"]["workspace_id"], "w2");
+}
+
+/// Schedules of every routine of every bot, as people read them.
+fn schedules(bots: &[Bot]) -> Vec<String> {
+    bots.iter()
+        .flat_map(|bot| &bot.routines)
+        .map(Routine::schedule)
+        .collect()
+}
+
+fn every_minute(name: &str) -> Routine {
+    Routine {
+        name: name.into(),
+        what: "Summarize my inbox.".into(),
+        at: None,
+        days: vec![],
+        every: Some("1m".into()),
+        report: false,
+        until: None,
+    }
+}
+
+#[tokio::test]
+async fn due_routine_starts_its_bot_and_prompts_it_once() {
+    let home = Home::new("routine");
+    let mut herdr = start_herdr(&home.0);
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    client.call(create_bot("mail", "opencode", None)).await.unwrap();
+
+    let set = Command::SetRoutine {
+        bot: "mail".into(),
+        routine: every_minute("brief"),
+    };
+    assert!(matches!(client.call(set).await.unwrap(), ServerMessage::Done { .. }));
+    wait_for(&mut seen, |s| {
+        matches!(s, Seen::Bots(bots) if schedules(bots) == ["every 1m"])
+    })
+    .await;
+    // Nothing is due yet, so the bot stays stopped.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(herdr.try_recv().is_err());
+
+    // As if the routine had last run long ago.
+    std::fs::write(
+        home.0.join("bots/mail/routines.state.json"),
+        r#"{"brief":"2020-01-01T00:00:00"}"#,
+    )
+    .unwrap();
+
+    let mut methods = Vec::new();
+    let routine_prompt = loop {
+        let request = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
+        methods.push(request["method"].as_str().unwrap().to_owned());
+        let text = request["params"]["text"].as_str().unwrap_or_default().to_owned();
+        if text.starts_with("Routine") {
+            break text;
+        }
+    };
+    assert_eq!(routine_prompt, "Routine `brief`: Summarize my inbox.");
+    assert_eq!(methods[..2], ["workspace.create", "agent.start"]);
+
+    // It ran; it is not sent again on the following ticks.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    while let Ok(request) = herdr.try_recv() {
+        let text = request["params"]["text"].as_str().unwrap_or_default();
+        assert!(!text.starts_with("Routine"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn routines_are_validated_and_removable() {
+    let home = Home::new("routinecheck");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    client.call(create_bot("mail", "codex", None)).await.unwrap();
+
+    let mut both = every_minute("brief");
+    both.at = Some("08:00".into());
+    let set = |routine| Command::SetRoutine { bot: "mail".into(), routine };
+    let refused = refusal(&client, set(both)).await;
+    assert_eq!(refused, "a routine has either a time of day or an interval");
+    let orphan = Command::SetRoutine { bot: "ghost".into(), routine: every_minute("brief") };
+    assert_eq!(refusal(&client, orphan).await, "no bot named `ghost`");
+
+    client.call(set(every_minute("brief"))).await.unwrap();
+    let mut daily = every_minute("brief");
+    daily.every = None;
+    daily.at = Some("08:00".into());
+    daily.days = vec!["mon".into(), "fri".into()];
+    client.call(set(daily)).await.unwrap();
+    // Setting a routine with an existing name replaces it.
+    wait_for(&mut seen, |s| {
+        matches!(s, Seen::Bots(bots) if schedules(bots) == ["08:00 mon,fri"])
+    })
+    .await;
+
+    let remove = || Command::RemoveRoutine { bot: "mail".into(), routine: "brief".into() };
+    assert!(matches!(client.call(remove()).await.unwrap(), ServerMessage::Done { .. }));
+    wait_for(&mut seen, |s| {
+        matches!(s, Seen::Bots(bots) if bots.len() == 1 && schedules(bots).is_empty())
+    })
+    .await;
+    assert_eq!(refusal(&client, remove()).await, "no routine named `brief`");
 }

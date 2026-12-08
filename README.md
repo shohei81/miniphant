@@ -55,6 +55,26 @@ Inside its session a bot can run `mphant` as itself: `mphant notify` reaches
 your devices, and `mphant sessions`, `read` and `prompt` let it work with the
 other agents on the machine.
 
+### Routines
+
+A routine is work a bot starts by itself. It says what to do and when: at a
+time of day (optionally only on some weekdays) or on an interval.
+
+```sh
+mphant routine add mail brief --at 08:00 --days mon,tue,wed,thu,fri Summarize my inbox
+mphant routine add mail watch --every 30m --report Check for mail from the landlord
+mphant routines
+mphant routine remove mail watch
+```
+
+When a routine is due the hub starts the bot if needed and gives it the
+instruction. `--report` tells the bot to change nothing and only notify you.
+`--until YYYY-MM-DD` ends a routine. A time of day that passed while the hub
+was off is caught up the same day. Bots can add routines for themselves, so
+"do this every Monday" in a conversation is enough.
+
+Routines are stored in `routines.toml` in the bot's directory.
+
 ## Security
 
 - **Encryption**: every connection is TLS 1.3. The hub creates a self-signed

@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::store;
+use mphant_protocol::Routine;
+
+use crate::{routines, store};
 
 #[derive(Serialize, Deserialize)]
 struct Manifest {
@@ -36,6 +38,7 @@ pub struct Definition {
     pub cwd: Option<PathBuf>,
     /// Terminal the bot was last started in. It may no longer exist.
     pub session: Option<String>,
+    pub routines: Vec<Routine>,
 }
 
 impl Definition {
@@ -84,6 +87,7 @@ pub fn load(home: &Path, name: &str) -> Result<Definition> {
         .map(|id| id.trim().to_owned());
     Ok(Definition {
         name: name.to_owned(),
+        routines: routines::list(&dir)?,
         dir,
         title: manifest.title,
         harness: manifest.harness,
@@ -203,7 +207,13 @@ pub fn render(home: &Path, bot: &Definition, cli: &Path) -> Result<PathBuf> {
          need a decision from them.\n\
          - `{cli} sessions` lists the other agents on this machine.\n\
          - `{cli} read <pane> [lines]` shows another agent's terminal and \
-         `{cli} prompt <pane> <text>` gives it an instruction.\n",
+         `{cli} prompt <pane> <text>` gives it an instruction.\n\
+         - `{cli} routine add {name} <routine-name> --at HH:MM [--days mon,fri] \
+         <what>` makes you start that work by yourself every day at that \
+         time; `--every 30m` repeats on an interval instead, `--report` means \
+         you only look and tell, and `--until YYYY-MM-DD` ends it. Use it when \
+         the user asks for something recurring. `{cli} routines` lists them and \
+         `{cli} routine remove {name} <routine-name>` stops one.\n",
         memory = memory.display(),
         name = bot.name,
     ));

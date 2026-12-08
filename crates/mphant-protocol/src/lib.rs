@@ -153,6 +153,43 @@ pub struct Bot {
     pub cwd: Option<String>,
     /// [`Session::id`] of the bot's running session, if any.
     pub session: Option<String>,
+    pub routines: Vec<Routine>,
+}
+
+/// Work a bot starts by itself. Exactly one of `at` and `every` is set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Routine {
+    /// Identifier within the bot, same rules as bot names.
+    pub name: String,
+    /// The instruction, in the user's words.
+    pub what: String,
+    /// Time of day on the hub's machine, `HH:MM`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// Weekdays `at` applies to, `mon` to `sun`. Every day when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub days: Vec<String>,
+    /// Interval such as `30m` or `2h`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every: Option<String>,
+    /// The bot changes nothing and only tells the user what it found.
+    #[serde(default)]
+    pub report: bool,
+    /// Last day it runs, `YYYY-MM-DD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+}
+
+impl Routine {
+    /// The schedule as people read it, e.g. `08:00 mon,fri` or `every 30m`.
+    pub fn schedule(&self) -> String {
+        match (&self.at, &self.every) {
+            (Some(at), _) if self.days.is_empty() => format!("{at} daily"),
+            (Some(at), _) => format!("{at} {}", self.days.join(",")),
+            (None, Some(every)) => format!("every {every}"),
+            (None, None) => "unscheduled".to_owned(),
+        }
+    }
 }
 
 /// Sent by a client. The hub answers every request with exactly one
@@ -191,6 +228,9 @@ pub enum Command {
     StartBot { bot: String },
     /// Shows a notice on every connected device.
     Notify { title: String, body: String },
+    /// Adds a routine to a bot, replacing the one with the same name.
+    SetRoutine { bot: String, routine: Routine },
+    RemoveRoutine { bot: String, routine: String },
 }
 
 /// Sent by the hub.

@@ -51,6 +51,29 @@ pub struct Bot {
     pub cwd: Option<String>,
     /// [`Session::id`] of the bot's running session, if any.
     pub session: Option<String>,
+    pub routines: Vec<Routine>,
+}
+
+/// Work a bot starts by itself. Set exactly one of `at` and `every`.
+#[derive(uniffi::Record)]
+pub struct Routine {
+    /// Identifier within the bot: 1 to 32 of `a-z`, `0-9` and `-`.
+    pub name: String,
+    /// The instruction, in the user's words.
+    pub what: String,
+    /// Time of day on the hub's machine, `HH:MM`.
+    pub at: Option<String>,
+    /// Weekdays `at` applies to, `mon` to `sun`. Every day when empty.
+    pub days: Vec<String>,
+    /// Interval such as `30m` or `2h`.
+    pub every: Option<String>,
+    /// The bot changes nothing and only tells the user what it found.
+    pub report: bool,
+    /// Last day it runs, `YYYY-MM-DD`.
+    pub until: Option<String>,
+    /// The schedule as people read it, e.g. `08:00 mon,fri`. Ignored when
+    /// sending a routine to the hub.
+    pub schedule: String,
 }
 
 /// Something a bot or another device wants the user to see now.
@@ -185,6 +208,20 @@ impl Observer for Bridge {
                     harness: b.harness,
                     cwd: b.cwd,
                     session: b.session,
+                    routines: b
+                        .routines
+                        .into_iter()
+                        .map(|r| Routine {
+                            schedule: r.schedule(),
+                            name: r.name,
+                            what: r.what,
+                            at: r.at,
+                            days: r.days,
+                            every: r.every,
+                            report: r.report,
+                            until: r.until,
+                        })
+                        .collect(),
                 })
                 .collect(),
         );
@@ -296,6 +333,27 @@ impl Hub {
     /// Shows a notice on every device connected to this hub.
     pub async fn notify(&self, title: String, body: String) -> Result<(), HubError> {
         self.call(Command::Notify { title, body }).await?;
+        Ok(())
+    }
+
+    /// Adds a routine to a bot, replacing the one with the same name. A time
+    /// of day that already passed today first runs tomorrow.
+    pub async fn set_routine(&self, bot: String, routine: Routine) -> Result<(), HubError> {
+        let routine = mphant_protocol::Routine {
+            name: routine.name,
+            what: routine.what,
+            at: routine.at,
+            days: routine.days,
+            every: routine.every,
+            report: routine.report,
+            until: routine.until,
+        };
+        self.call(Command::SetRoutine { bot, routine }).await?;
+        Ok(())
+    }
+
+    pub async fn remove_routine(&self, bot: String, routine: String) -> Result<(), HubError> {
+        self.call(Command::RemoveRoutine { bot, routine }).await?;
         Ok(())
     }
 }

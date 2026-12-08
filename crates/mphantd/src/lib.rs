@@ -5,6 +5,7 @@ pub mod bots;
 pub mod devices;
 pub mod herdr;
 pub mod identity;
+pub mod routines;
 pub mod store;
 
 use std::collections::{HashMap, HashSet};
@@ -18,7 +19,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
-    Bot, Command, MAX_MESSAGE_BYTES, PairingCode, PairingLink, Request, ServerMessage, Session,
+    Bot, Command, MAX_MESSAGE_BYTES, PairingCode, PairingLink, Request, Routine, ServerMessage,
+    Session,
 };
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast::error::RecvError;
@@ -34,6 +36,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 
 use bots::Definition;
+use chrono::Local;
 use devices::Device;
 use identity::Identity;
 
@@ -63,6 +66,8 @@ pub struct Config {
     pub machine: String,
     /// The `mphant` binary that bots are told to run.
     pub cli: PathBuf,
+    /// How often due routines are looked for; also how late one may start.
+    pub routine_tick: Duration,
 }
 
 /// What clients currently see.
@@ -135,6 +140,7 @@ impl Hub {
                     .session
                     .clone()
                     .filter(|id| state.panes.contains_key(id)),
+                routines: bot.routines.clone(),
             })
             .collect();
         let json =
@@ -429,6 +435,60 @@ impl Hub {
         self.reload_bots()
     }
 
+    /// Tells the bot to do the routine's work, starting the bot if needed.
+    /// Fails while the bot cannot take a prompt; the caller tries again.
+    async fn run_routine(self: &Arc<Self>, bot: &str, routine: &Routine) -> Result<()> {
+        self.start_bot(bot).await?;
+        let session = bots::load(&self.config.home, bot)?
+            .session
+            .context("the bot has no session")?;
+        let pane = self.pane(&session)?;
+        herdr::prompt(&self.config.herdr_socket, &pane, &routines::prompt(routine)).await
+    }
+
+    /// Fires routines when they are due. A routine that cannot run yet, e.g.
+    /// because its bot is still starting or waits for the user, stays due
+    /// and is tried on every tick; the reason is logged once.
+    async fn run_routines(self: &Arc<Self>) {
+        let mut waiting: HashSet<(String, String)> = HashSet::new();
+        loop {
+            sleep(self.config.routine_tick).await;
+            let now = Local::now().naive_local();
+            let bots = self.bots.lock().expect("bots lock").clone();
+            for bot in bots {
+                let due = match routines::due(&bot.dir, &bot.routines, now) {
+                    Ok(due) => due,
+                    Err(e) => {
+                        if waiting.insert((bot.name.clone(), String::new())) {
+                            eprintln!("mphantd: routines of `{}`: {e:#}", bot.name);
+                        }
+                        continue;
+                    }
+                };
+                for routine in due {
+                    let key = (bot.name.clone(), routine.name.clone());
+                    let ran = match self.run_routine(&bot.name, &routine).await {
+                        Ok(()) => routines::mark(&bot.dir, &routine.name, now),
+                        Err(e) => Err(e),
+                    };
+                    match ran {
+                        Ok(()) => {
+                            waiting.remove(&key);
+                        }
+                        Err(e) => {
+                            if waiting.insert(key) {
+                                eprintln!(
+                                    "mphantd: routine `{}` of `{}` is waiting: {e:#}",
+                                    routine.name, bot.name
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     async fn execute(
         self: &Arc<Self>,
         device: &Device,
@@ -466,6 +526,15 @@ impl Hub {
             Command::StartBot { bot } => self.start_bot(&bot).await?,
             Command::Notify { title, body } => {
                 self.notify(device.name.strip_prefix("bot:"), &title, &body)?;
+            }
+            Command::SetRoutine { bot, routine } => {
+                let bot = bots::load(home, &bot)?;
+                routines::set(&bot.dir, routine, Local::now().naive_local())?;
+                self.reload_bots()?;
+            }
+            Command::RemoveRoutine { bot, routine } => {
+                routines::remove(&bots::load(home, &bot)?.dir, &routine)?;
+                self.reload_bots()?;
             }
         }
         Ok(None)
@@ -587,6 +656,10 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     tokio::spawn({
         let hub = hub.clone();
         async move { hub.watch_devices().await }
+    });
+    tokio::spawn({
+        let hub = hub.clone();
+        async move { hub.run_routines().await }
     });
 
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
