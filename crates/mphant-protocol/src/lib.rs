@@ -192,8 +192,20 @@ impl Routine {
     }
 }
 
+/// A request to use an app that waits for the user's decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Approval {
+    pub id: u64,
+    /// The bot that asked, when a bot did.
+    pub bot: Option<String>,
+    pub app: String,
+    pub tool: String,
+    /// The tool's arguments as JSON, shortened if very long.
+    pub arguments: String,
+}
+
 /// Sent by a client. The hub answers every request with exactly one
-/// [`ServerMessage::Done`], [`ServerMessage::Screen`] or
+/// [`ServerMessage::Done`], [`ServerMessage::Text`] or
 /// [`ServerMessage::Failed`] carrying the same `id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
@@ -231,6 +243,20 @@ pub enum Command {
     /// Adds a routine to a bot, replacing the one with the same name.
     SetRoutine { bot: String, routine: Routine },
     RemoveRoutine { bot: String, routine: String },
+    /// Lists the apps configured on the hub, one name per line.
+    Apps,
+    /// Describes an app's tools as JSON: name, description, input schema.
+    AppTools { app: String },
+    /// Calls a tool of an app. `arguments` is a JSON object. Depending on
+    /// the app's rules the call runs at once, waits for the user to decide
+    /// (see [`ServerMessage::Approvals`]), or is refused.
+    AppCall {
+        app: String,
+        tool: String,
+        arguments: String,
+    },
+    /// Answers a pending approval. Bots cannot decide.
+    Decide { approval: u64, allow: bool },
 }
 
 /// Sent by the hub.
@@ -266,10 +292,15 @@ pub enum ServerMessage {
         title: String,
         body: String,
     },
+    /// Every app call that waits for the user's decision. Sent on connect
+    /// and again whenever it changes.
+    Approvals {
+        approvals: Vec<Approval>,
+    },
     Done {
         id: u64,
     },
-    Screen {
+    Text {
         id: u64,
         text: String,
     },
@@ -283,10 +314,11 @@ impl ServerMessage {
     /// The request this message answers, if it is a reply.
     pub fn reply_id(&self) -> Option<u64> {
         match self {
-            Self::Done { id } | Self::Screen { id, .. } | Self::Failed { id, .. } => Some(*id),
+            Self::Done { id } | Self::Text { id, .. } | Self::Failed { id, .. } => Some(*id),
             Self::Welcome { .. }
             | Self::Sessions { .. }
             | Self::Bots { .. }
+            | Self::Approvals { .. }
             | Self::Notice { .. } => None,
         }
     }

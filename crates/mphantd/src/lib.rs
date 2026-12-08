@@ -1,30 +1,35 @@
 //! The Miniphant hub: follows one machine's herdr server and serves its
 //! sessions and bots to paired devices over TLS.
 
+pub mod apps;
 pub mod bots;
 pub mod devices;
 pub mod herdr;
 pub mod identity;
 pub mod routines;
 pub mod store;
+pub mod vault;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::convert::Infallible;
 use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
+    Approval,
     Bot, Command, MAX_MESSAGE_BYTES, PairingCode, PairingLink, Request, Routine, ServerMessage,
     Session,
 };
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::{Notify, Semaphore, broadcast, watch};
+use tokio::sync::{Notify, Semaphore, broadcast, mpsc, oneshot, watch};
+use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
@@ -36,10 +41,13 @@ use tokio_tungstenite::tungstenite::http::{StatusCode, header::AUTHORIZATION};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 
+use apps::{App, Rule, Server};
 use bots::Definition;
 use chrono::Local;
 use devices::Device;
 use identity::Identity;
+use serde_json::Value;
+use vault::Vault;
 
 /// herdr emits bursts of events (a spinner in a terminal title fires several
 /// per second); one snapshot per window covers them all.
@@ -58,6 +66,10 @@ const MAX_NOTICE_TITLE: usize = 120;
 const MAX_NOTICE_BODY: usize = 4000;
 /// Notices a slow connection may fall behind by before it skips some.
 const NOTICE_BACKLOG: usize = 32;
+/// How long an app call waits for the user before it fails.
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// Characters of a call's arguments shown to the user.
+const MAX_APPROVAL_ARGUMENTS: usize = 2000;
 
 pub struct Config {
     /// Private directory holding the TLS identity, devices and bots.
@@ -69,6 +81,8 @@ pub struct Config {
     pub cli: PathBuf,
     /// How often due routines are looked for; also how late one may start.
     pub routine_tick: Duration,
+    /// Where app secrets are kept.
+    pub vault: vault::Backend,
 }
 
 /// What clients currently see.
@@ -99,6 +113,46 @@ struct Hub {
     starting: tokio::sync::Mutex<()>,
     /// Asks the herdr follower for a fresh snapshot outside of herdr events.
     refresh: Notify,
+    /// Running app servers by app name. Each has its own lock, so a slow
+    /// call to one app does not hold up another.
+    apps: tokio::sync::Mutex<HashMap<String, Slot>>,
+    /// App calls waiting for the user's decision.
+    waiting: Mutex<BTreeMap<u64, Waiting>>,
+    /// A serialized [`ServerMessage::Approvals`].
+    approvals_json: watch::Sender<Arc<str>>,
+    next_approval: AtomicU64,
+}
+
+struct Running {
+    app: App,
+    server: Server,
+}
+
+type Slot = Arc<tokio::sync::Mutex<Option<Running>>>;
+
+struct Waiting {
+    approval: Approval,
+    decide: oneshot::Sender<bool>,
+}
+
+/// Takes an approval off the list when the wait for it ends.
+struct Withdraw {
+    hub: Arc<Hub>,
+    id: u64,
+}
+
+impl Drop for Withdraw {
+    fn drop(&mut self) {
+        let removed = self
+            .hub
+            .waiting
+            .lock()
+            .expect("approvals lock")
+            .remove(&self.id);
+        if removed.is_some() {
+            self.hub.publish_approvals();
+        }
+    }
 }
 
 impl Hub {
@@ -336,6 +390,158 @@ impl Hub {
         Ok(())
     }
 
+    fn publish_approvals(&self) {
+        let approvals = self
+            .waiting
+            .lock()
+            .expect("approvals lock")
+            .values()
+            .map(|w| w.approval.clone())
+            .collect();
+        let json = serde_json::to_string(&ServerMessage::Approvals { approvals })
+            .expect("approvals serialize");
+        self.approvals_json.send_replace(json.into());
+    }
+
+    /// The app's configuration and the slot its server runs in.
+    async fn app(&self, name: &str) -> Result<(App, Slot)> {
+        let app = apps::load(&self.config.home)?
+            .into_iter()
+            .find(|a| a.name == name)
+            .with_context(|| format!("no app named `{name}`; see `mphant apps`"))?;
+        let slot = self
+            .apps
+            .lock()
+            .await
+            .entry(name.to_owned())
+            .or_default()
+            .clone();
+        Ok((app, slot))
+    }
+
+    /// The app's server, started now if it is not running, has exited, or
+    /// was started from a configuration that has since changed.
+    async fn server<'a>(&self, app: &App, running: &'a mut Option<Running>) -> Result<&'a mut Server> {
+        if running
+            .as_ref()
+            .is_none_or(|r| r.app != *app || r.server.exited)
+        {
+            // Stop the old one first: two servers of one app may fight over
+            // the same files or ports.
+            *running = None;
+            let vault = Vault {
+                home: self.config.home.clone(),
+                backend: self.config.vault,
+            };
+            let server = Server::start(app, &vault)
+                .await
+                .with_context(|| format!("app `{}`", app.name))?;
+            *running = Some(Running {
+                app: app.clone(),
+                server,
+            });
+        }
+        Ok(&mut running.as_mut().expect("the server was just started").server)
+    }
+
+    async fn app_tools(&self, name: &str) -> Result<String> {
+        let (app, slot) = self.app(name).await?;
+        let mut running = slot.lock().await;
+        let server = self.server(&app, &mut running).await?;
+        Ok(serde_json::to_string_pretty(&server.tools)?)
+    }
+
+    /// Puts the call in front of the user and waits for the answer.
+    async fn ask(self: &Arc<Self>, device: &Device, app: &str, tool: &str, arguments: &Value) -> Result<()> {
+        let id = self.next_approval.fetch_add(1, Ordering::Relaxed);
+        let mut shown = serde_json::to_string_pretty(arguments)?;
+        if let Some((cut, _)) = shown.char_indices().nth(MAX_APPROVAL_ARGUMENTS) {
+            shown.truncate(cut);
+            shown.push('…');
+        }
+        let (decide, decision) = oneshot::channel();
+        let approval = Approval {
+            id,
+            bot: device.name.strip_prefix("bot:").map(str::to_owned),
+            app: app.to_owned(),
+            tool: tool.to_owned(),
+            arguments: shown,
+        };
+        self.waiting
+            .lock()
+            .expect("approvals lock")
+            .insert(id, Waiting { approval, decide });
+        self.publish_approvals();
+        // Whatever ends the wait, the request leaves the list.
+        let _withdraw = Withdraw {
+            hub: self.clone(),
+            id,
+        };
+        match timeout(APPROVAL_TIMEOUT, decision).await {
+            Ok(Ok(true)) => Ok(()),
+            Ok(Ok(false)) => bail!("the user denied this call"),
+            Ok(Err(_)) => bail!("the request was withdrawn"),
+            Err(_) => bail!(
+                "the user did not answer within {} minutes",
+                APPROVAL_TIMEOUT.as_secs() / 60
+            ),
+        }
+    }
+
+    async fn app_call(
+        self: &Arc<Self>,
+        device: &Device,
+        name: &str,
+        tool: &str,
+        arguments: &str,
+    ) -> Result<String> {
+        let arguments: Value = serde_json::from_str(arguments)
+            .ok()
+            .filter(Value::is_object)
+            .context("the arguments must be a JSON object")?;
+        let (app, slot) = self.app(name).await?;
+        let rule = {
+            let mut running = slot.lock().await;
+            let server = self.server(&app, &mut running).await?;
+            let known = server
+                .tools
+                .iter()
+                .find(|t| t.name == tool)
+                .with_context(|| format!("`{name}` has no tool `{tool}`; see `mphant app tools {name}`"))?;
+            app.rule(tool, known.destructive())
+        };
+        match rule {
+            Rule::Allow => {}
+            // The server is not held while the user thinks, so other calls
+            // to the app go on.
+            Rule::Ask => self.ask(device, name, tool, &arguments).await?,
+            Rule::Refuse => {
+                bail!("`{tool}` is never done for a bot; ask the user to do it themselves")
+            }
+        }
+        let mut running = slot.lock().await;
+        self.server(&app, &mut running)
+            .await?
+            .call(tool, arguments)
+            .await
+    }
+
+    fn decide(&self, device: &Device, id: u64, allow: bool) -> Result<()> {
+        if device.name.starts_with("bot:") {
+            bail!("bots cannot answer approvals");
+        }
+        let waiting = self
+            .waiting
+            .lock()
+            .expect("approvals lock")
+            .remove(&id)
+            .context("no such approval; it may have been answered already")?;
+        self.publish_approvals();
+        // The requester may have gone away in the meantime.
+        let _ = waiting.decide.send(allow);
+        Ok(())
+    }
+
     /// Makes sure the bot's pairing link exists and is still accepted, so
     /// `mphant` run by the bot connects as the device `bot:<name>`.
     fn ensure_login(&self, bot: &Definition) -> Result<()> {
@@ -549,8 +755,37 @@ impl Hub {
                 routines::remove(&bots::load(home, &bot)?.dir, &routine)?;
                 self.reload_bots()?;
             }
+            Command::Apps => {
+                let names: Vec<String> = apps::load(home)?.into_iter().map(|a| a.name).collect();
+                return Ok(Some(names.join("\n")));
+            }
+            Command::AppTools { app } => return self.app_tools(&app).await.map(Some),
+            Command::AppCall {
+                app,
+                tool,
+                arguments,
+            } => {
+                return self
+                    .app_call(device, &app, &tool, &arguments)
+                    .await
+                    .map(Some);
+            }
+            Command::Decide { approval, allow } => self.decide(device, approval, allow)?,
         }
         Ok(None)
+    }
+
+    /// Runs a command and serializes the one reply it gets.
+    async fn reply(self: &Arc<Self>, id: u64, device: &Device, command: Command) -> String {
+        let reply = match self.execute(device, command).await {
+            Ok(None) => ServerMessage::Done { id },
+            Ok(Some(text)) => ServerMessage::Text { id, text },
+            Err(e) => ServerMessage::Failed {
+                id,
+                message: format!("{e:#}"),
+            },
+        };
+        serde_json::to_string(&reply).expect("replies serialize")
     }
 
     async fn serve(self: &Arc<Self>, stream: TcpStream, peer: SocketAddr) -> Result<()> {
@@ -563,16 +798,22 @@ impl Hub {
         let mut bots = self.bots_json.subscribe();
         let mut paired = self.paired.subscribe();
         let mut notices = self.notices.subscribe();
+        let mut approvals = self.approvals_json.subscribe();
         let welcome = ServerMessage::Welcome {
             control: device.control,
             herdr_socket: self.config.herdr_socket.display().to_string(),
         };
         sink.send(Message::text(serde_json::to_string(&welcome)?)).await?;
-        // Then a new connection always hears the sessions, then the bots.
+        // Then a new connection always hears the sessions, the bots, and
+        // what waits for approval, in that order.
         let sessions = state.borrow_and_update().json.clone();
         sink.send(Message::text(&*sessions)).await?;
         let roster = bots.borrow_and_update().clone();
         sink.send(Message::text(&*roster)).await?;
+        let pending = approvals.borrow_and_update().clone();
+        sink.send(Message::text(&*pending)).await?;
+        let (answers, mut outbox) = mpsc::channel::<String>(8);
+        let mut calls = JoinSet::new();
         loop {
             tokio::select! {
                 changed = state.changed() => {
@@ -585,12 +826,18 @@ impl Hub {
                     let json = bots.borrow_and_update().clone();
                     sink.send(Message::text(&*json)).await?;
                 }
+                changed = approvals.changed() => {
+                    changed?;
+                    let json = approvals.borrow_and_update().clone();
+                    sink.send(Message::text(&*json)).await?;
+                }
                 notice = notices.recv() => match notice {
                     Ok(json) => sink.send(Message::text(&*json)).await?,
                     // This connection was too slow and skipped some notices.
                     Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return Ok(()),
                 },
+                Some(reply) = outbox.recv() => sink.send(Message::text(reply)).await?,
                 changed = paired.changed() => {
                     changed?;
                     if !paired.borrow_and_update().contains(&device.token_sha256) {
@@ -605,12 +852,21 @@ impl Hub {
                     Some(Ok(Message::Text(text))) => {
                         let Request { id, command } =
                             serde_json::from_str(&text).context("malformed request")?;
-                        let reply = match self.execute(&device, command).await {
-                            Ok(None) => ServerMessage::Done { id },
-                            Ok(Some(text)) => ServerMessage::Screen { id, text },
-                            Err(e) => ServerMessage::Failed { id, message: format!("{e:#}") },
-                        };
-                        sink.send(Message::text(serde_json::to_string(&reply)?)).await?;
+                        if matches!(command, Command::AppCall { .. }) {
+                            // An app call may wait minutes for the user. It
+                            // runs beside the connection so everything else
+                            // keeps flowing, and ends with the connection.
+                            let hub = self.clone();
+                            let device = device.clone();
+                            let answers = answers.clone();
+                            calls.spawn(async move {
+                                let reply = hub.reply(id, &device, command).await;
+                                let _ = answers.send(reply).await;
+                            });
+                        } else {
+                            let reply = self.reply(id, &device, command).await;
+                            sink.send(Message::text(reply)).await?;
+                        }
                     }
                     // A client that just went away (app killed, network gone)
                     // is an ordinary disconnect, not a failure to report.
@@ -670,8 +926,13 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         notices: broadcast::Sender::new(NOTICE_BACKLOG),
         starting: tokio::sync::Mutex::new(()),
         refresh: Notify::new(),
+        apps: tokio::sync::Mutex::new(HashMap::new()),
+        waiting: Mutex::new(BTreeMap::new()),
+        approvals_json: watch::Sender::new("".into()),
+        next_approval: AtomicU64::new(1),
     });
     hub.reload_bots()?;
+    hub.publish_approvals();
 
     tokio::spawn({
         let hub = hub.clone();

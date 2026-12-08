@@ -75,6 +75,45 @@ was off is caught up the same day. Bots can add routines for themselves, so
 
 Routines are stored in `routines.toml` in the bot's directory.
 
+### Apps
+
+An app is a service a bot may use for you: mail, a calendar, a notes folder.
+The hub runs the app's [MCP](https://modelcontextprotocol.io) server and holds
+its credentials, so a bot never sees a token. Apps are listed in
+`~/.mphant/apps.toml`:
+
+```toml
+[[app]]
+name = "mail"
+command = ["npx", "-y", "some-mail-mcp-server"]
+ask = ["archive_*"]            # also ask before these tools
+allow = ["send_read_receipt"]  # never ask for these
+refuse = ["empty_trash"]       # never do these
+[app.env]
+MAIL_TOKEN = "vault:mail"      # filled from the vault
+```
+
+```sh
+mphantd vault set mail         # reads the secret from the terminal or stdin
+mphant apps
+mphant app tools mail
+mphant app call mail search '{"query": "from:landlord"}'
+```
+
+Secrets live in the macOS Keychain, or with `MPHANT_VAULT=file` in an
+owner-only file in the hub's directory (the default on other systems).
+
+Before the hub makes a call it decides who has to agree:
+
+| Call | What happens |
+| --- | --- |
+| Pays, buys or transfers | Refused. The bot is told to hand it to you. No setting changes this. |
+| Sends, shares, posts, publishes, deletes, or the tool declares itself destructive | Waits until you allow or deny it on one of your devices (15 minutes at most). |
+| Anything else | Runs at once. |
+
+`mphant approvals` lists what is waiting with the exact arguments, and
+`mphant approve <id>` or `mphant deny <id>` answers. Bots cannot answer.
+
 ## Security
 
 - **Encryption**: every connection is TLS 1.3. The hub creates a self-signed
@@ -90,6 +129,13 @@ Routines are stored in `routines.toml` in the bot's directory.
   can watch and read but not send prompts or keys.
 - **Files**: the hub's directory (`~/.mphant`, or `$MPHANT_HOME`) and the
   client's saved link are readable by their owner only.
+- **Apps**: credentials stay in the hub's vault and are given only to the
+  app's own server process. Calls that reach other people or destroy data
+  need your approval each time, and bots cannot approve.
+
+Approvals guard the app path against a bot's mistakes and against text that
+tricks it. They do not confine the bot: a harness runs with your user's rights
+on the hub's machine, so its own permission settings still matter.
 
 A device with control access can type into your agents, which is equivalent to
 shell access on the hub's machine. Treat pairing links like SSH keys.

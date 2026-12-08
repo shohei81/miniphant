@@ -72,16 +72,24 @@ sessions, and manage its own routines.
 - **Routines**: the hub scheduler fires them. Each has four parts: what, when
   (time of day with optional weekdays, or an interval), does (act or report
   only), until.
+- **Apps**: third-party services reached through MCP servers that the hub
+  runs. The bot calls `mphant app call`; the hub looks up the tool, applies
+  the approval rule, and makes the call. Going through the CLI keeps this the
+  same for every harness and lets the hub name the bot that asked.
+- **Vault**: app secrets, in the macOS Keychain or an owner-only file. They
+  enter only the environment of the app's server process.
+- **Approvals**: paying is always refused; sending, sharing, posting,
+  publishing and deleting (by tool name or the tool's `destructiveHint`) wait
+  for the user; per-app `allow`, `ask` and `refuse` lists adjust the rest.
+  Pending approvals are pushed to every device with the exact arguments. A
+  bot cannot answer one, and a request disappears when its caller does.
+  Harness permission prompts reach the inbox separately, as the blocked state.
 
 ### Not built yet
 
-- **Apps and vault**: third-party services (mail, calendar) reached through MCP
-  servers that the hub runs with secrets the bot never sees.
-- **Approvals for app actions**: sending, sharing, posting, and deleting always
-  ask; payment is always handed to the user. Needs the hub to sit between bots
-  and those MCP servers. Harness permission prompts already reach the inbox as
-  the blocked state.
 - **Skills**: named procedures in `SKILL.md` format, shared across bots.
+- **OAuth for apps**: an app that needs a browser sign-in has to be signed in
+  by its own server; the hub only passes stored secrets.
 
 ## Client layout
 
@@ -135,5 +143,5 @@ The main pane shows the real terminal on macOS and a chat rendering on Android.
 2. Hub API and client core. Done.
 3. Android client: sessions, inbox, approvals, chat.
 4. macOS client with embedded terminal.
-5. Bots, routines, memory. Done. Apps, vault, skills: open.
+5. Bots, routines, memory, apps, vault, approvals. Done. Skills: open.
 6. Voice calls.

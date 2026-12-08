@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use mphant_protocol::{DEFAULT_ADDR, PairingCode, PairingLink};
+use mphantd::vault::{Backend, Vault};
 use mphantd::{Config, devices, herdr, store};
 use qrcode::QrCode;
 use qrcode::render::unicode::Dense1x2;
@@ -13,7 +14,10 @@ const USAGE: &str = "usage: mphantd [command]
   (none)                                        run the hub
   pair <device> [--read-only] [--addr host:port]  pair a device
   revoke <device>                               unpair a device
-  devices                                       list paired devices";
+  devices                                       list paired devices
+  vault set <name>                              store a secret for apps (read from stdin)
+  vault remove <name>                           delete a secret
+  vault list                                    list secret names";
 
 async fn machine_name() -> Result<String> {
     let output = tokio::process::Command::new("hostname")
@@ -77,6 +81,10 @@ async fn main() -> Result<()> {
         eprintln!("The link is a credential and cannot be shown again.");
         Ok(())
     };
+    let vault = Vault {
+        home: home.clone(),
+        backend: Backend::from_env(),
+    };
     match args[..] {
         [] => {}
         ["pair", name, ref options @ ..] => return pair(name, options),
@@ -88,6 +96,23 @@ async fn main() -> Result<()> {
             }
             return Ok(());
         }
+        ["vault", "list"] => {
+            for name in vault.names()? {
+                println!("{name}");
+            }
+            return Ok(());
+        }
+        ["vault", "set", name] => {
+            // Never taken from the command line, where other programs and
+            // the shell history would see it.
+            let secret = if std::io::stdin().is_terminal() {
+                rpassword::prompt_password(format!("Secret `{name}`: "))?
+            } else {
+                std::io::read_to_string(std::io::stdin())?
+            };
+            return vault.set(name, secret.trim_end_matches(['\r', '\n']));
+        }
+        ["vault", "remove", name] => return vault.remove(name),
         _ => {
             eprintln!("{USAGE}");
             std::process::exit(2);
@@ -102,6 +127,7 @@ async fn main() -> Result<()> {
             .canonicalize()?
             .with_file_name("mphant"),
         routine_tick: Duration::from_secs(15),
+        vault: vault.backend,
     };
     let listener = TcpListener::bind(&listen)
         .await

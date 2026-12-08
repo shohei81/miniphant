@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use mphant_protocol::{Bot, Command, PairingCode, ServerMessage, Session};
+use mphant_protocol::{Approval, Bot, Command, PairingCode, ServerMessage, Session};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
@@ -52,6 +52,8 @@ pub trait Observer: Send + Sync + 'static {
     fn status_changed(&self, status: Status);
     fn machine_changed(&self, machine: Machine);
     fn bots_changed(&self, bots: Vec<Bot>);
+    /// Every app call that waits for the user's decision right now.
+    fn approvals_changed(&self, approvals: Vec<Approval>);
     fn notice(&self, notice: Notice);
 }
 
@@ -172,6 +174,9 @@ async fn pump(
                     });
                 }
                 Ok(ServerMessage::Bots { bots }) => observer.bots_changed(bots),
+                Ok(ServerMessage::Approvals { approvals }) => {
+                    observer.approvals_changed(approvals);
+                }
                 Ok(ServerMessage::Notice { bot, title, body }) => {
                     observer.notice(Notice { bot, title, body });
                 }

@@ -25,6 +25,11 @@ const USAGE: &str = "usage: mphant <command>
   routine add <bot> <name> (--at HH:MM [--days mon,fri] | --every 30m)
               [--report] [--until YYYY-MM-DD] <what>
   routine remove <bot> <name>
+  apps                       list the apps configured on the hub
+  app tools <app>            describe an app's tools as JSON
+  app call <app> <tool> [json]  call a tool; may wait for approval
+  approvals                  list app calls waiting for approval
+  approve <id> | deny <id>   answer one
 <session> is the pane shown in `sessions`, e.g. w1:p1";
 
 /// Lines of terminal shown per waiting session in `inbox`.
@@ -133,7 +138,7 @@ async fn sessions(watch: bool) -> Result<()> {
 /// text, if the command produces any.
 async fn call(hub: &mut Connection, command: Command) -> Result<Option<String>> {
     match hub.call(command).await? {
-        ServerMessage::Screen { text, .. } => Ok(Some(text)),
+        ServerMessage::Text { text, .. } => Ok(Some(text)),
         ServerMessage::Failed { message, .. } => bail!(message),
         _ => Ok(None),
     }
@@ -252,7 +257,7 @@ async fn inbox() -> Result<()> {
             lines: INBOX_LINES,
         };
         match hub.call(read).await? {
-            ServerMessage::Screen { text, .. } => println!("{}", text.trim_end()),
+            ServerMessage::Text { text, .. } => println!("{}", text.trim_end()),
             ServerMessage::Failed { message, .. } => println!("(cannot read: {message})"),
             _ => {}
         }
@@ -333,6 +338,51 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
                 routine: (*name).to_owned(),
             };
             call(&mut connect().await?, remove).await?;
+        }
+        ["apps"] => {
+            if let Some(names) = call(&mut connect().await?, Command::Apps).await? {
+                println!("{names}");
+            }
+        }
+        ["app", "tools", app] => {
+            let tools = Command::AppTools {
+                app: (*app).to_owned(),
+            };
+            if let Some(tools) = call(&mut connect().await?, tools).await? {
+                println!("{tools}");
+            }
+        }
+        ["app", "call", app, tool] | ["app", "call", app, tool, _] => {
+            let run = Command::AppCall {
+                app: (*app).to_owned(),
+                tool: (*tool).to_owned(),
+                arguments: args.get(4).copied().unwrap_or("{}").to_owned(),
+            };
+            if let Some(result) = call(&mut connect().await?, run).await? {
+                println!("{result}");
+            }
+        }
+        ["approvals"] => {
+            let mut hub = connect().await?;
+            let waiting = loop {
+                if let ServerMessage::Approvals { approvals } = hub.recv().await? {
+                    break approvals;
+                }
+            };
+            if waiting.is_empty() {
+                println!("Nothing waits for approval.");
+            }
+            for a in waiting {
+                let who = a.bot.as_deref().unwrap_or("a device");
+                println!("#{}  {who} wants {}.{}\n{}", a.id, a.app, a.tool, a.arguments);
+            }
+        }
+        [verdict @ ("approve" | "deny"), id] => {
+            let decide = Command::Decide {
+                approval: id.trim_start_matches('#').parse().context("not an approval number")?,
+                allow: verdict == "approve",
+            };
+            call(&mut connect().await?, decide).await?;
         }
         _ => return Ok(None),
     }

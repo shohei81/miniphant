@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use mphant_protocol::Routine;
 
-use crate::{routines, store};
+use crate::{apps, routines, store};
 
 #[derive(Serialize, Deserialize)]
 struct Manifest {
@@ -217,6 +217,22 @@ pub fn render(home: &Path, bot: &Definition, cli: &Path) -> Result<PathBuf> {
         memory = memory.display(),
         name = bot.name,
     ));
+    let apps: Vec<String> = apps::load(home)?.into_iter().map(|a| a.name).collect();
+    if !apps.is_empty() {
+        text.push_str(&format!(
+            "\n## Apps\n\n\
+             The user connected these services: {}. Their credentials stay with \
+             Miniphant; you use them through it.\n\n\
+             - `{cli} app tools <app>` describes an app's tools as JSON.\n\
+             - `{cli} app call <app> <tool> '<json arguments>'` calls one and \
+             prints the result.\n\n\
+             Calls that send, share, post or delete wait until the user \
+             approves them on one of their devices. That can take minutes; wait \
+             for the command to finish. A call that is denied or refused is \
+             final: do not try to reach the same end another way.\n",
+            apps.join(", ")
+        ));
+    }
 
     let path = bot.dir.join("AGENTS.md");
     store::write_private(&path, text.as_bytes())?;

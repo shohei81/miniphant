@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use mphant_client::{Client, Connection, Error, Machine, Notice, Observer, Status};
-use mphant_protocol::{Bot, Command, PairingCode, PairingLink, Routine, ServerMessage, Session};
+use mphant_protocol::{
+    Approval, Bot, Command, PairingCode, PairingLink, Routine, ServerMessage, Session,
+};
+use mphantd::vault::{Backend, Vault};
 use mphantd::{Config, devices};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -42,6 +45,7 @@ fn config(home: &Path) -> Config {
         machine: "testbox".into(),
         cli: "/opt/mphant/bin/mphant".into(),
         routine_tick: Duration::from_millis(100),
+        vault: Backend::File,
     }
 }
 
@@ -205,7 +209,7 @@ async fn launching_agent_without_a_harness_is_listed_by_name() {
         session: sessions[1].id.clone(),
         lines: 20,
     };
-    let ServerMessage::Screen { text, .. } = hub.call(read).await.unwrap() else {
+    let ServerMessage::Text { text, .. } = hub.call(read).await.unwrap() else {
         panic!("read of a busy agent did not return its screen");
     };
     assert_eq!(text, "what is on screen\n");
@@ -313,7 +317,7 @@ async fn control_device_drives_the_session_by_pane() {
     assert_eq!(sent["params"]["text"], "run the tests");
 
     let read = Command::Read { session, lines: 5 };
-    let ServerMessage::Screen { text, .. } = hub.call(read).await.unwrap() else {
+    let ServerMessage::Text { text, .. } = hub.call(read).await.unwrap() else {
         panic!("read did not return a screen");
     };
     assert_eq!(text, "Allow? 1. Yes 2. No\n");
@@ -356,7 +360,7 @@ async fn read_only_device_can_read_but_not_control() {
     let read = Command::Read { session, lines: 5 };
     assert!(matches!(
         hub.call(read).await.unwrap(),
-        ServerMessage::Screen { .. }
+        ServerMessage::Text { .. }
     ));
     // Only the read reached herdr.
     let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
@@ -372,6 +376,7 @@ enum Seen {
     Status(Status),
     Machine(Machine),
     Bots(Vec<Bot>),
+    Approvals(Vec<Approval>),
     Notice(Notice),
 }
 
@@ -386,6 +391,10 @@ impl Observer for Recorder {
 
     fn bots_changed(&self, bots: Vec<Bot>) {
         let _ = self.0.send(Seen::Bots(bots));
+    }
+
+    fn approvals_changed(&self, approvals: Vec<Approval>) {
+        let _ = self.0.send(Seen::Approvals(approvals));
     }
 
     fn notice(&self, notice: Notice) {
@@ -745,5 +754,200 @@ async fn status_changes_are_watched_for_every_agent_pane() {
     while watched() != ["w1:p2", "w1:p3"] {
         assert!(tokio::time::Instant::now() < deadline, "watched {:?}", watched());
         tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// An MCP server with four tools that logs every call it receives and
+/// answers with the secret it was started with.
+const FAKE_APP: &str = r#"
+import json, os, sys
+TOOLS = [
+    {"name": "read_note", "description": "Read a note", "inputSchema": {"type": "object"}},
+    {"name": "send_mail", "description": "Send a mail", "inputSchema": {"type": "object"}},
+    {"name": "pay_invoice", "description": "Pay", "inputSchema": {"type": "object"}},
+    {"name": "wipe", "description": "Erase the mailbox", "inputSchema": {"type": "object"},
+     "annotations": {"destructiveHint": True}},
+]
+for line in sys.stdin:
+    message = json.loads(line)
+    if "id" not in message:
+        continue
+    method = message.get("method")
+    if method == "initialize":
+        result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "fake", "version": "1"}}
+    elif method == "tools/list":
+        result = {"tools": TOOLS}
+    elif method == "tools/call":
+        params = message["params"]
+        with open(sys.argv[1], "a") as log:
+            log.write(params["name"] + " " + json.dumps(params["arguments"], sort_keys=True) + "\n")
+        text = params["name"] + " ok token=" + os.environ.get("MAIL_TOKEN", "")
+        result = {"content": [{"type": "text", "text": text}]}
+    else:
+        result = {}
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}) + "\n")
+    sys.stdout.flush()
+"#;
+
+/// Configures the app `mail` on the hub in `home`, with its token in the vault.
+fn install_app(home: &Path) {
+    std::fs::write(home.join("fake_app.py"), FAKE_APP).unwrap();
+    let config = format!(
+        "[[app]]\nname = \"mail\"\ncommand = [\"python3\", {:?}, {:?}]\n[app.env]\nMAIL_TOKEN = \"vault:mail\"\n",
+        home.join("fake_app.py"),
+        home.join("calls.log"),
+    );
+    std::fs::write(home.join("apps.toml"), config).unwrap();
+    let vault = Vault {
+        home: home.to_owned(),
+        backend: Backend::File,
+    };
+    vault.set("mail", "s3cret").unwrap();
+}
+
+/// Every call the fake app received, one per line.
+fn app_calls(home: &Path) -> String {
+    std::fs::read_to_string(home.join("calls.log")).unwrap_or_default()
+}
+
+fn app_call(tool: &str, arguments: &str) -> Command {
+    Command::AppCall {
+        app: "mail".into(),
+        tool: tool.into(),
+        arguments: arguments.into(),
+    }
+}
+
+async fn waiting_approval(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Approval {
+    loop {
+        if let Seen::Approvals(mut approvals) = timeout(WAIT, seen.recv()).await.unwrap().unwrap()
+            && let Some(approval) = approvals.pop()
+        {
+            return approval;
+        }
+    }
+}
+
+#[tokio::test]
+async fn harmless_app_call_runs_at_once_with_the_vault_secret() {
+    let home = Home::new("app");
+    install_app(&home.0);
+    let (client, _seen) = observed(&home.0, "laptop", true).await;
+
+    let ServerMessage::Text { text, .. } = client.call(Command::Apps).await.unwrap() else {
+        panic!("apps were not listed");
+    };
+    assert_eq!(text, "mail");
+
+    let read = client.call(app_call("read_note", r#"{"id": 7}"#)).await.unwrap();
+    let ServerMessage::Text { text, .. } = read else {
+        panic!("the call did not run: {read:?}");
+    };
+    assert_eq!(text, "read_note ok token=s3cret");
+    assert_eq!(app_calls(&home.0), "read_note {\"id\": 7}\n");
+
+    let tools = Command::AppTools { app: "mail".into() };
+    let ServerMessage::Text { text, .. } = client.call(tools).await.unwrap() else {
+        panic!("tools were not described");
+    };
+    assert!(text.contains("\"send_mail\"") && text.contains("inputSchema"), "{text}");
+
+    let unknown = refusal(&client, app_call("fax", "{}")).await;
+    assert!(unknown.contains("has no tool `fax`"), "{unknown}");
+    let malformed = refusal(&client, app_call("read_note", "[1]")).await;
+    assert_eq!(malformed, "the arguments must be a JSON object");
+    let missing = Command::AppTools { app: "calendar".into() };
+    assert!(refusal(&client, missing).await.contains("no app named `calendar`"));
+}
+
+#[tokio::test]
+async fn outward_app_call_waits_until_the_user_allows_it() {
+    let home = Home::new("appask");
+    install_app(&home.0);
+    let (user, mut seen) = observed(&home.0, "laptop", true).await;
+    wait_for(&mut seen, |s| matches!(s, Seen::Machine(_))).await;
+    let addr = std::fs::read_to_string(home.0.join("listen")).unwrap();
+    let bot_code = pair(&home.0, "bot:mail", true);
+
+    let mut bot = Connection::connect(&addr, &bot_code).await.unwrap();
+    let send = app_call("send_mail", r#"{"to": "boss@example.com"}"#);
+    let sending = tokio::spawn(async move { bot.call(send).await });
+
+    let approval = waiting_approval(&mut seen).await;
+    assert_eq!(approval.bot.as_deref(), Some("mail"));
+    assert_eq!((approval.app.as_str(), approval.tool.as_str()), ("mail", "send_mail"));
+    assert!(approval.arguments.contains("boss@example.com"), "{}", approval.arguments);
+    // Nothing has been sent while the user has not answered.
+    assert_eq!(app_calls(&home.0), "");
+
+    // The bot cannot approve its own request.
+    let mut same_bot = Connection::connect(&addr, &bot_code).await.unwrap();
+    let own = Command::Decide { approval: approval.id, allow: true };
+    let ServerMessage::Failed { message, .. } = same_bot.call(own).await.unwrap() else {
+        panic!("a bot answered an approval");
+    };
+    assert_eq!(message, "bots cannot answer approvals");
+    assert_eq!(app_calls(&home.0), "");
+
+    let allow = Command::Decide { approval: approval.id, allow: true };
+    assert!(matches!(user.call(allow).await.unwrap(), ServerMessage::Done { .. }));
+    let sent = timeout(WAIT, sending).await.unwrap().unwrap().unwrap();
+    let ServerMessage::Text { text, .. } = sent else {
+        panic!("the allowed call did not run: {sent:?}");
+    };
+    assert_eq!(text, "send_mail ok token=s3cret");
+    assert_eq!(app_calls(&home.0), "send_mail {\"to\": \"boss@example.com\"}\n");
+    wait_for(&mut seen, |s| matches!(s, Seen::Approvals(a) if a.is_empty())).await;
+
+    // Answering twice is refused.
+    let again = Command::Decide { approval: approval.id, allow: true };
+    assert!(refusal(&user, again).await.contains("no such approval"));
+}
+
+#[tokio::test]
+async fn denied_and_abandoned_app_calls_never_run() {
+    let home = Home::new("appdeny");
+    install_app(&home.0);
+    let (user, mut seen) = observed(&home.0, "laptop", true).await;
+    wait_for(&mut seen, |s| matches!(s, Seen::Machine(_))).await;
+    let addr = std::fs::read_to_string(home.0.join("listen")).unwrap();
+    let bot_code = pair(&home.0, "bot:mail", true);
+
+    // Denied: the tool declares itself destructive, so it asks too.
+    let mut bot = Connection::connect(&addr, &bot_code).await.unwrap();
+    let wiping = tokio::spawn(async move { bot.call(app_call("wipe", "{}")).await });
+    let approval = waiting_approval(&mut seen).await;
+    assert_eq!(approval.tool, "wipe");
+    let deny = Command::Decide { approval: approval.id, allow: false };
+    user.call(deny).await.unwrap();
+    let denied = timeout(WAIT, wiping).await.unwrap().unwrap().unwrap();
+    let ServerMessage::Failed { message, .. } = denied else {
+        panic!("a denied call ran: {denied:?}");
+    };
+    assert_eq!(message, "the user denied this call");
+
+    // Abandoned: the bot goes away while its request is pending.
+    let mut bot = Connection::connect(&addr, &bot_code).await.unwrap();
+    bot.send(app_call("send_mail", "{}")).await.unwrap();
+    waiting_approval(&mut seen).await;
+    drop(bot);
+    wait_for(&mut seen, |s| matches!(s, Seen::Approvals(a) if a.is_empty())).await;
+
+    assert_eq!(app_calls(&home.0), "");
+}
+
+#[tokio::test]
+async fn paying_is_refused_without_asking() {
+    let home = Home::new("apppay");
+    install_app(&home.0);
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+
+    let message = refusal(&client, app_call("pay_invoice", r#"{"amount": 100}"#)).await;
+    assert_eq!(message, "`pay_invoice` is never done for a bot; ask the user to do it themselves");
+    assert_eq!(app_calls(&home.0), "");
+    // The user was not bothered either.
+    while let Ok(event) = seen.try_recv() {
+        assert!(!matches!(&event, Seen::Approvals(a) if !a.is_empty()), "{event:?}");
     }
 }

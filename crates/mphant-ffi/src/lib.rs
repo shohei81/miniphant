@@ -85,6 +85,20 @@ pub struct Notice {
     pub body: String,
 }
 
+/// A bot's request to use an app that waits for the user's decision.
+#[derive(uniffi::Record)]
+pub struct Approval {
+    /// Pass it to [`Hub::decide`].
+    pub id: u64,
+    /// The bot that asked, when a bot did.
+    pub bot: Option<String>,
+    pub app: String,
+    pub tool: String,
+    /// The tool's arguments as indented JSON, shortened if very long. Show
+    /// them: they are what the user approves.
+    pub arguments: String,
+}
+
 #[derive(uniffi::Record)]
 pub struct Machine {
     pub name: String,
@@ -173,6 +187,10 @@ pub trait HubObserver: Send + Sync {
     fn status_changed(&self, status: Status);
     fn machine_changed(&self, machine: Machine);
     fn bots_changed(&self, bots: Vec<Bot>);
+    /// The complete list of app calls waiting for the user's decision, on
+    /// connect and whenever it changes. Notify the user about ids not seen
+    /// before; an id that is gone was answered, withdrawn or timed out.
+    fn approvals_changed(&self, approvals: Vec<Approval>);
     /// Show it as a notification; notices are not sent again.
     fn notice(&self, notice: Notice);
 }
@@ -246,6 +264,21 @@ impl Observer for Bridge {
         );
     }
 
+    fn approvals_changed(&self, approvals: Vec<mphant_protocol::Approval>) {
+        self.0.approvals_changed(
+            approvals
+                .into_iter()
+                .map(|a| Approval {
+                    id: a.id,
+                    bot: a.bot,
+                    app: a.app,
+                    tool: a.tool,
+                    arguments: a.arguments,
+                })
+                .collect(),
+        );
+    }
+
     fn notice(&self, notice: mphant_client::Notice) {
         self.0.notice(Notice {
             bot: notice.bot,
@@ -272,7 +305,7 @@ pub struct Hub {
 impl Hub {
     async fn call(&self, command: Command) -> Result<Option<String>, HubError> {
         match self.client.call(command).await? {
-            ServerMessage::Screen { text, .. } => Ok(Some(text)),
+            ServerMessage::Text { text, .. } => Ok(Some(text)),
             ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
             _ => Ok(None),
         }
@@ -379,6 +412,13 @@ impl Hub {
 
     pub async fn remove_routine(&self, bot: String, routine: String) -> Result<(), HubError> {
         self.call(Command::RemoveRoutine { bot, routine }).await?;
+        Ok(())
+    }
+
+    /// Answers a pending approval: `allow` lets the app call run, otherwise
+    /// the bot is told the user denied it.
+    pub async fn decide(&self, approval: u64, allow: bool) -> Result<(), HubError> {
+        self.call(Command::Decide { approval, allow }).await?;
         Ok(())
     }
 }
