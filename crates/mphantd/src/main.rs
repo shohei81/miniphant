@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -60,7 +61,17 @@ async fn main() -> Result<()> {
             .map_err(|e| anyhow!("cannot draw the QR code: {e}"))?
             .render::<Dense1x2>()
             .build();
-        eprintln!("{qr}");
+        // Black on white whatever the terminal's theme: a code drawn in the
+        // theme's own colors is inverted on dark terminals, and not every
+        // scanner reads that.
+        let colored = std::io::stderr().is_terminal();
+        for line in qr.lines() {
+            if colored {
+                eprintln!("\x1b[30;107m{line}\x1b[0m");
+            } else {
+                eprintln!("{line}");
+            }
+        }
         println!("{link}");
         eprintln!("Paired `{name}`. Scan the code in the app, or run: mphant login <link>");
         eprintln!("The link is a credential and cannot be shown again.");

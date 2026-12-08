@@ -100,7 +100,10 @@ pub struct Machine {
     pub sessions: Vec<Session>,
 }
 
+/// Crosses the boundary as its variant plus one message, the `Display` text
+/// below. Show the message; branch on the variant.
 #[derive(Debug, uniffi::Error)]
+#[uniffi(flat_error)]
 pub enum HubError {
     /// No hub answered at the address.
     Unreachable { message: String },
@@ -151,10 +154,16 @@ impl From<mphant_client::Error> for HubError {
 pub enum Status {
     Connecting,
     Connected,
-    /// The connection failed and is being retried.
+    /// The connection failed and is being retried; `reason` says why.
+    /// [`Hub::reconnect`] retries at once.
     Retrying { reason: String },
-    /// The device must be paired again; `reason` says why.
-    Stopped { reason: String },
+    /// The hub no longer knows this device, e.g. after a revoke. It must be
+    /// paired again.
+    Rejected,
+    /// The hub's certificate is not the one from the pairing link: its
+    /// identity was reset, or something sits in between. Pair again only
+    /// after checking the hub.
+    Untrusted { reason: String },
 }
 
 /// Implemented by the app. Called on a background thread; hop to the UI
@@ -179,7 +188,8 @@ impl Observer for Bridge {
             S::Retrying(e) => Status::Retrying {
                 reason: e.to_string(),
             },
-            S::Stopped(e) => Status::Stopped {
+            S::Stopped(mphant_client::Error::Rejected) => Status::Rejected,
+            S::Stopped(e) => Status::Untrusted {
                 reason: e.to_string(),
             },
         });
@@ -281,6 +291,12 @@ impl Hub {
         Ok(Arc::new(Self {
             client: Client::start(link.addr, link.code, Arc::new(Bridge(observer))),
         }))
+    }
+
+    /// Retries a failed connection now instead of after the backoff, e.g.
+    /// when the device's network came back. Does nothing while connected.
+    pub fn reconnect(&self) {
+        self.client.reconnect();
     }
 
     /// Submits a prompt to the session's agent.

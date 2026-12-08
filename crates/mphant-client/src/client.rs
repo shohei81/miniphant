@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mphant_protocol::{Bot, Command, PairingCode, ServerMessage, Session};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
@@ -59,6 +59,7 @@ type Reply = oneshot::Sender<Result<ServerMessage>>;
 
 pub struct Client {
     commands: mpsc::Sender<(Command, Reply)>,
+    retry_now: Arc<Notify>,
     task: JoinHandle<()>,
 }
 
@@ -67,8 +68,19 @@ impl Client {
     /// runtime. Dropping the client closes the connection.
     pub fn start(addr: String, code: PairingCode, observer: Arc<dyn Observer>) -> Self {
         let (commands, queue) = mpsc::channel(16);
-        let task = tokio::spawn(run(addr, code, observer, queue));
-        Self { commands, task }
+        let retry_now = Arc::new(Notify::new());
+        let task = tokio::spawn(run(addr, code, observer, queue, retry_now.clone()));
+        Self {
+            commands,
+            retry_now,
+            task,
+        }
+    }
+
+    /// Ends the wait before the next connection attempt, e.g. when the
+    /// device's network came back. Does nothing while connected.
+    pub fn reconnect(&self) {
+        self.retry_now.notify_waiters();
     }
 
     /// Sends a command and waits for its reply. Fails at once while
@@ -100,6 +112,7 @@ async fn run(
     code: PairingCode,
     observer: Arc<dyn Observer>,
     mut queue: mpsc::Receiver<(Command, Reply)>,
+    retry_now: Arc<Notify>,
 ) {
     let mut retry = FIRST_RETRY;
     loop {
@@ -120,16 +133,21 @@ async fn run(
         }
         let wait = sleep(retry);
         tokio::pin!(wait);
-        loop {
+        let hurried = loop {
             tokio::select! {
-                () = &mut wait, if !fatal => break,
+                () = &mut wait, if !fatal => break false,
+                () = retry_now.notified(), if !fatal => break true,
                 queued = queue.recv() => match queued {
                     Some((_, reply)) => refuse(reply),
                     None => return,
                 },
             }
-        }
-        retry = (retry * 2).min(SLOWEST_RETRY);
+        };
+        retry = if hurried {
+            FIRST_RETRY
+        } else {
+            (retry * 2).min(SLOWEST_RETRY)
+        };
     }
 }
 
