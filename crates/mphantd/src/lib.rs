@@ -8,7 +8,7 @@ pub mod identity;
 pub mod routines;
 pub mod store;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::convert::Infallible;
 use std::fs;
 use std::net::SocketAddr;
@@ -164,7 +164,8 @@ impl Hub {
         Ok(())
     }
 
-    async fn publish_snapshot(&self) -> Result<()> {
+    /// Publishes herdr's current state and returns the panes that hold agents.
+    async fn publish_snapshot(&self) -> Result<BTreeSet<String>> {
         let snapshot = herdr::snapshot(&self.config.herdr_socket).await?;
         let owners: HashMap<String, String> = self
             .bots
@@ -198,16 +199,27 @@ impl Hub {
                 });
             }
         }
+        let agent_panes = panes.values().cloned().collect();
         self.publish(true, sessions, panes);
-        Ok(())
+        Ok(agent_panes)
     }
 
     /// Runs until the herdr connection fails.
     async fn follow(&self) -> Result<Infallible> {
+        let socket = &self.config.herdr_socket;
         // Subscribe before the first snapshot so no change falls in between.
-        let mut events = herdr::subscribe(&self.config.herdr_socket).await?;
+        let mut watched = BTreeSet::new();
+        let mut events = herdr::subscribe(socket, &watched).await?;
         loop {
-            self.publish_snapshot().await?;
+            let agent_panes = self.publish_snapshot().await?;
+            if agent_panes != watched {
+                // Status changes are only reported for panes named in the
+                // subscription. Open the new one, then look again for what
+                // changed while neither was listening.
+                events = herdr::subscribe(socket, &agent_panes).await?;
+                watched = agent_panes;
+                continue;
+            }
             let closed = || "herdr closed the event stream";
             tokio::select! {
                 event = events.next_line() => {

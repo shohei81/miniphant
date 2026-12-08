@@ -64,8 +64,10 @@ fn pair(home: &Path, name: &str, control: bool) -> PairingCode {
 /// Answers like herdr with two agents in one workspace, and forwards every
 /// control request it receives. Starting an agent adds a third one in a new
 /// workspace, announced to event subscribers; the kind `nonsense` is refused.
+/// The latest event subscription is kept in `subscription.json`.
 fn start_herdr(home: &Path) -> mpsc::UnboundedReceiver<Value> {
     let listener = UnixListener::bind(home.join("herdr.sock")).unwrap();
+    let subscription = home.join("subscription.json");
     let (seen, requests) = mpsc::unbounded_channel();
     let started = Arc::new(AtomicBool::new(false));
     let (changes, _) = broadcast::channel::<()>(8);
@@ -75,6 +77,7 @@ fn start_herdr(home: &Path) -> mpsc::UnboundedReceiver<Value> {
             let seen = seen.clone();
             let started = started.clone();
             let changes = changes.clone();
+            let subscription = subscription.clone();
             tokio::spawn(async move {
                 let mut stream = BufReader::new(stream);
                 let mut line = String::new();
@@ -83,7 +86,10 @@ fn start_herdr(home: &Path) -> mpsc::UnboundedReceiver<Value> {
                 let method = request["method"].as_str().unwrap();
                 let mut events = (method == "events.subscribe").then(|| changes.subscribe());
                 let outcome = match method {
-                    "events.subscribe" => Ok(json!({ "type": "subscription_started" })),
+                    "events.subscribe" => {
+                        std::fs::write(&subscription, request["params"].to_string()).unwrap();
+                        Ok(json!({ "type": "subscription_started" }))
+                    }
                     "session.snapshot" => {
                         let mut workspaces = vec![json!({ "workspace_id": "w1", "label": "api" })];
                         let mut agents = vec![
@@ -701,4 +707,35 @@ async fn routines_are_validated_and_removable() {
     })
     .await;
     assert_eq!(refusal(&client, remove()).await, "no routine named `brief`");
+}
+
+#[tokio::test]
+async fn status_changes_are_watched_for_every_agent_pane() {
+    let home = Home::new("status");
+    let _herdr = start_herdr(&home.0);
+    let addr = start_hub(&home.0).await;
+    let code = pair(&home.0, "phone", false);
+    let mut hub = Connection::connect(&addr, &code).await.unwrap();
+    online_sessions(&mut hub).await;
+
+    // herdr only reports a status change to subscribers that name the pane,
+    // so once the hub knows the agents it subscribes again with their panes.
+    let watched = || {
+        let saved = std::fs::read_to_string(home.0.join("subscription.json")).unwrap_or_default();
+        let params: Value = serde_json::from_str(&saved).unwrap_or_default();
+        let mut panes: Vec<String> = params["subscriptions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|s| s["type"] == "pane.agent_status_changed")
+            .map(|s| s["pane_id"].as_str().unwrap().to_owned())
+            .collect();
+        panes.sort();
+        panes
+    };
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while watched() != ["w1:p2", "w1:p3"] {
+        assert!(tokio::time::Instant::now() < deadline, "watched {:?}", watched());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }

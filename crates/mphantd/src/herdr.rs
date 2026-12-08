@@ -1,5 +1,6 @@
 //! Client for herdr's local socket API: newline-delimited JSON over a Unix socket.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -11,7 +12,9 @@ use tokio::net::UnixStream;
 
 pub type EventLines = Lines<BufReader<UnixStream>>;
 
-/// Events after which the session list may differ.
+/// Events after which the session list may differ. herdr reports a change
+/// of an agent's status only to subscribers that name the pane, so those
+/// subscriptions are added per pane in [`subscribe`].
 const SUBSCRIPTIONS: &[&str] = &[
     "workspace.created",
     "workspace.renamed",
@@ -155,10 +158,20 @@ pub async fn snapshot(socket: &Path) -> Result<Snapshot> {
     Ok(result.snapshot)
 }
 
-/// Opens an event stream. Each line is one event; events only signal that
-/// state changed and must be followed by a fresh [`snapshot`].
-pub async fn subscribe(socket: &Path) -> Result<EventLines> {
-    let subscriptions: Vec<Value> = SUBSCRIPTIONS.iter().map(|t| json!({ "type": t })).collect();
+/// Opens an event stream that also reports status changes of the agents in
+/// `panes`. Each line is one event; events only signal that state changed
+/// and must be followed by a fresh [`snapshot`]. When the set of agent panes
+/// changes, subscribe again.
+pub async fn subscribe(socket: &Path, panes: &BTreeSet<String>) -> Result<EventLines> {
+    let subscriptions: Vec<Value> = SUBSCRIPTIONS
+        .iter()
+        .map(|kind| json!({ "type": kind }))
+        .chain(
+            panes
+                .iter()
+                .map(|pane| json!({ "type": "pane.agent_status_changed", "pane_id": pane })),
+        )
+        .collect();
     let params = json!({ "subscriptions": subscriptions });
     let (_, lines) = open::<Value>(socket, "events.subscribe", params).await?;
     Ok(lines)
