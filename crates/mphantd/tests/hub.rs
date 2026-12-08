@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mphant_client::{Client, Connection, Error, Machine, Observer, Status};
-use mphant_protocol::{Command, PairingCode, ServerMessage};
+use mphant_protocol::{Command, PairingCode, ServerMessage, Session};
 use mphantd::{Config, devices};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -77,6 +77,11 @@ fn start_herdr(home: &Path) -> mpsc::UnboundedReceiver<Value> {
                             "workspace_id": "w1", "pane_id": "w1:p2",
                             "terminal_id": "term_a",
                             "terminal_title_stripped": "fix tests", "cwd": "/src",
+                        }, {
+                            // Still launching: herdr has not detected a harness yet.
+                            "name": "helper", "agent_status": "unknown",
+                            "workspace_id": "w1", "pane_id": "w1:p3",
+                            "terminal_id": "term_b", "launch_pending": true,
                         }],
                     }}),
                     "agent.read" => {
@@ -102,17 +107,34 @@ fn start_herdr(home: &Path) -> mpsc::UnboundedReceiver<Value> {
     requests
 }
 
-async fn online_session_id(hub: &mut Connection) -> String {
+async fn online_sessions(hub: &mut Connection) -> Vec<Session> {
     loop {
         match timeout(WAIT, hub.recv()).await.unwrap().unwrap() {
             ServerMessage::Sessions {
                 online: true,
                 sessions,
                 ..
-            } => return sessions[0].id.clone(),
+            } => return sessions,
             _ => continue,
         }
     }
+}
+
+async fn online_session_id(hub: &mut Connection) -> String {
+    online_sessions(hub).await.remove(0).id
+}
+
+#[tokio::test]
+async fn launching_agent_without_a_harness_is_listed_by_name() {
+    let home = Home::new("launching");
+    let _herdr = start_herdr(&home.0);
+    let addr = start_hub(&home.0).await;
+    let code = pair(&home.0, "phone", false);
+    let mut hub = Connection::connect(&addr, &code).await.unwrap();
+
+    let sessions = online_sessions(&mut hub).await;
+    let agents: Vec<_> = sessions.iter().map(|s| s.agent.as_str()).collect();
+    assert_eq!(agents, ["codex", "helper"]);
 }
 
 #[tokio::test]

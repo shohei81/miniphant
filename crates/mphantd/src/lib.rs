@@ -103,7 +103,11 @@ impl Hub {
                     id: a.terminal_id.clone(),
                     pane_id: a.pane_id.clone(),
                     workspace: ws.label.clone(),
-                    agent: a.agent.clone(),
+                    agent: a
+                        .agent
+                        .clone()
+                        .or_else(|| a.name.clone())
+                        .unwrap_or_else(|| "agent".to_owned()),
                     status: a.agent_status.clone(),
                     title: a.terminal_title_stripped.clone(),
                     cwd: a.cwd.clone(),

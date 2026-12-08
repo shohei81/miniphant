@@ -56,7 +56,10 @@ pub struct Workspace {
 
 #[derive(Deserialize)]
 pub struct Agent {
-    pub agent: String,
+    /// Detected harness. Absent while an agent is still launching.
+    pub agent: Option<String>,
+    /// Name given when the agent was started through herdr.
+    pub name: Option<String>,
     pub agent_status: String,
     pub workspace_id: String,
     pub pane_id: String,
