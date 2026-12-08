@@ -1,19 +1,23 @@
 import AppKit
 import UserNotifications
 
-/// Posts user notifications for sessions that start waiting and for notices
-/// from bots, and reports back when one is clicked.
+/// Posts user notifications (sessions that start waiting, approvals, bot
+/// replies, notices) and reports back when one is clicked or answered.
 @MainActor
 final class UserNotifier: NSObject {
     /// What a click on a notification should bring up.
     enum Target: Hashable {
         case session(SessionRef)
         case bot(BotRef)
+        case approval(ApprovalRef)
     }
 
     /// Runs when the user clicks a notification; `nil` when it names nothing
     /// to select.
     var onOpen: ((Target?) -> Void)?
+    /// Runs when the user answers an approval from its notification, without
+    /// the app coming forward.
+    var onDecide: ((ApprovalRef, Bool) -> Void)?
     /// Whether the target is already in front of the user, which makes a
     /// banner redundant.
     var isInFront: ((Target) -> Bool)?
@@ -26,6 +30,17 @@ final class UserNotifier: NSObject {
         center = Bundle.main.bundleIdentifier == nil ? nil : .current()
         super.init()
         center?.delegate = self
+        // Neither action opens the app: the decision is sent from the background.
+        center?.setNotificationCategories([
+            UNNotificationCategory(
+                identifier: Category.approval,
+                actions: [
+                    UNNotificationAction(identifier: Action.allow, title: "Allow"),
+                    UNNotificationAction(
+                        identifier: Action.deny, title: "Deny", options: .destructive),
+                ],
+                intentIdentifiers: [])
+        ])
     }
 
     func requestAuthorization() {
@@ -33,7 +48,11 @@ final class UserNotifier: NSObject {
     }
 
     /// A later notification with the same `id` replaces the earlier one.
-    func post(id: String, title: String, subtitle: String, body: String, target: Target?) {
+    /// `decidable` adds Allow and Deny to a notification about an approval.
+    func post(
+        id: String, title: String, subtitle: String, body: String, target: Target?,
+        decidable: Bool = false
+    ) {
         guard let center else { return }
         let content = UNMutableNotificationContent()
         content.title = title
@@ -41,6 +60,7 @@ final class UserNotifier: NSObject {
         content.body = body
         content.sound = .default
         content.userInfo = Self.userInfo(for: target)
+        if decidable { content.categoryIdentifier = Category.approval }
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 
@@ -49,16 +69,27 @@ final class UserNotifier: NSObject {
         center.removeDeliveredNotifications(withIdentifiers: ids)
     }
 
+    private enum Category {
+        static let approval = "approval"
+    }
+
+    private enum Action {
+        static let allow = "allow"
+        static let deny = "deny"
+    }
+
     private enum Key {
         static let machine = "machine"
         static let session = "session"
         static let bot = "bot"
+        static let approval = "approval"
     }
 
     private static func userInfo(for target: Target?) -> [String: String] {
         switch target {
         case .session(let ref): [Key.machine: ref.machine.uuidString, Key.session: ref.session]
         case .bot(let ref): [Key.machine: ref.machine.uuidString, Key.bot: ref.bot]
+        case .approval(let ref): [Key.machine: ref.machine.uuidString, Key.approval: String(ref.id)]
         case nil: [:]
         }
     }
@@ -73,6 +104,9 @@ final class UserNotifier: NSObject {
         }
         if let bot = info[Key.bot] as? String {
             return .bot(BotRef(machine: machine, bot: bot))
+        }
+        if let id = (info[Key.approval] as? String).flatMap(UInt64.init) {
+            return .approval(ApprovalRef(machine: machine, id: id))
         }
         return nil
     }
@@ -95,6 +129,13 @@ extension UserNotifier: UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse
     ) async {
         let target = Self.target(of: response.notification)
-        await MainActor.run { onOpen?(target) }
+        let action = response.actionIdentifier
+        await MainActor.run {
+            if case .approval(let ref) = target, action == Action.allow || action == Action.deny {
+                onDecide?(ref, action == Action.allow)
+            } else {
+                onOpen?(target)
+            }
+        }
     }
 }

@@ -52,6 +52,12 @@ struct BotRef: Hashable, Codable {
     let bot: String
 }
 
+/// Something waiting for the user's decision on one of the paired machines.
+struct ApprovalRef: Hashable {
+    let machine: UUID
+    let id: UInt64
+}
+
 enum SidebarSelection: Hashable, Codable {
     case inbox
     case session(SessionRef)

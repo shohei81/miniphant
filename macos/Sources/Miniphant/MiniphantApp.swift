@@ -70,8 +70,8 @@ private struct RootView: View {
         .sheet(item: $model.pairing) { request in
             PairingSheet(model: model, request: request)
         }
-        .sheet(isPresented: $model.creatingBot) {
-            NewBotSheet(model: model)
+        .sheet(item: $model.botSheet) { request in
+            BotSheet(model: model, request: request)
         }
         .alert("The Hub Did Not Do That", isPresented: presenting($model.failure), presenting: model.failure) {
             _ in
@@ -81,14 +81,20 @@ private struct RootView: View {
             Text(message)
         }
         .confirmationDialog(
-            "Remove “\(removingBotTitle)”?", isPresented: presenting($model.removingBot),
-            presenting: model.removingBot
+            "Remove “\(title(of: model.removingBot))”?",
+            isPresented: presenting($model.removingBot), presenting: model.removingBot
         ) { ref in
             Button("Remove", role: .destructive) { model.removeBot(ref) }
         } message: { _ in
-            Text(
-                "The bot's instructions and memory are deleted from its machine. A session it is running continues as an ordinary session."
-            )
+            Text("The bot's instructions, memory, routines and conversation are deleted from its machine.")
+        }
+        .confirmationDialog(
+            "Start a new conversation with “\(title(of: model.resettingBot))”?",
+            isPresented: presenting($model.resettingBot), presenting: model.resettingBot
+        ) { ref in
+            Button("New Conversation") { model.startNewChat(ref) }
+        } message: { _ in
+            Text("The conversation so far is cleared on every device. The bot keeps its memory.")
         }
         .frame(minWidth: 720, minHeight: 420)
         // A closed window keeps its views alive. The model is told, so the
@@ -105,8 +111,8 @@ private struct RootView: View {
         }
     }
 
-    private var removingBotTitle: String {
-        guard let ref = model.removingBot else { return "" }
+    private func title(of ref: BotRef?) -> String {
+        guard let ref else { return "" }
         return model.machine(id: ref.machine)?.bot(named: ref.bot)?.title ?? ref.bot
     }
 
@@ -124,7 +130,7 @@ private struct NewBotMenuItem: View {
     let model: AppModel
 
     var body: some View {
-        Button("New Bot…") { model.creatingBot = true }
+        Button("New Bot…") { model.botSheet = .create }
             .keyboardShortcut("n", modifiers: [.command, .shift])
             .disabled(model.machinesForNewBot.isEmpty)
     }

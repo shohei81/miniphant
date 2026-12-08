@@ -72,7 +72,7 @@ struct SidebarView: View {
                 model.pairing = .add
             }
             RailButton(
-                title: "Inbox", systemImage: "tray", count: model.waiting.count,
+                title: "Inbox", systemImage: "tray", count: model.inboxCount,
                 selected: model.selection == .inbox
             ) {
                 model.selection = .inbox
@@ -136,7 +136,7 @@ struct SidebarView: View {
 
     private var botsRail: some View {
         RailButton(title: "New bot", systemImage: "plus") {
-            model.creatingBot = true
+            model.botSheet = .create
         }
         .disabled(model.machinesForNewBot.isEmpty)
         .help(
@@ -268,7 +268,7 @@ private struct SessionRows: View {
                 .foregroundStyle(.secondary)
                 .selectionDisabled()
             ForEach(workspace.sessions, id: \.id) { session in
-                SessionRow(session: session, botTitle: machine.botTitle(for: session))
+                SessionRow(session: session)
                     .padding(.leading, 12)
                     .tag(
                         SidebarSelection.session(
@@ -290,13 +290,12 @@ private struct BotRows: View {
         }
         ForEach(machine.bots, id: \.name) { bot in
             let ref = BotRef(machine: machine.id, bot: bot.name)
-            let session = machine.session(of: bot)
-            BotRow(bot: bot, session: session)
+            BotRow(bot: bot)
                 .tag(SidebarSelection.bot(ref))
                 .contextMenu {
                     Group {
-                        Button("Start") { model.startBot(ref) }
-                            .disabled(session != nil || model.startingBots.contains(ref))
+                        Button("Edit…") { model.botSheet = .edit(ref) }
+                        Button("New Conversation…") { model.resettingBot = ref }
                         Divider()
                         Button("Remove…", role: .destructive) { model.removingBot = ref }
                     }
@@ -314,26 +313,21 @@ private func note(_ text: String) -> some View {
         .selectionDisabled()
 }
 
-/// Status dot, name and terminal title. A session owned by a bot goes by the
-/// bot's title, with the harness next to the terminal title.
+/// Status dot, agent name and terminal title.
 struct SessionRow: View {
     let session: Session
-    let botTitle: String?
 
     var body: some View {
         HStack(spacing: 8) {
             StatusDot(status: session.state)
             VStack(alignment: .leading, spacing: 1) {
-                Text(botTitle ?? session.agent)
+                Text(session.agent)
                     .lineLimit(1)
-                Text(
-                    botTitle == nil
-                        ? session.displayTitle : "\(session.agent) · \(session.displayTitle)"
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
+                Text(session.displayTitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
         }
         .padding(.vertical, 1)
@@ -342,26 +336,30 @@ struct SessionRow: View {
     }
 }
 
-/// Title, harness, whether it runs, and how many routines it has.
+/// Title, engine and model, how many routines, and a spinner while it works.
 private struct BotRow: View {
     let bot: Bot
-    /// The bot's running session, if any.
-    let session: Session?
 
     var body: some View {
         HStack(spacing: 8) {
-            StatusDot(status: session?.state)
             VStack(alignment: .leading, spacing: 1) {
                 Text(bot.title)
                     .lineLimit(1)
-                Text("\(bot.harness) · \(session == nil ? "stopped" : "running") · \(routines)")
+                Text("\(bot.engineLabel) · \(routines)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
+            Spacer(minLength: 4)
+            if bot.busy {
+                ProgressView()
+                    .controlSize(.small)
+                    .help("Working")
+            }
         }
         .padding(.vertical, 1)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(bot.busy ? "Working" : "")
     }
 
     private var routines: String {
@@ -373,26 +371,21 @@ private struct BotRow: View {
     }
 }
 
-/// A session's status, or a hollow ring for a bot that is not running.
 struct StatusDot: View {
-    let status: SessionStatus?
+    let status: SessionStatus
 
     var body: some View {
         Group {
-            // "Unknown" is drawn hollow too so it does not read as idle.
-            if let status, status != .unknown {
-                Circle().fill(status.color)
+            // "Unknown" is drawn hollow so it does not read as idle.
+            if status == .unknown {
+                Circle().strokeBorder(status.color, lineWidth: 1.5)
             } else {
-                Circle().strokeBorder(.secondary, lineWidth: 1.5)
+                Circle().fill(status.color)
             }
         }
         .frame(width: 9, height: 9)
-        .help(label)
-        .accessibilityLabel(label)
-    }
-
-    private var label: String {
-        status?.label ?? "Stopped"
+        .help(status.label)
+        .accessibilityLabel(status.label)
     }
 }
 

@@ -49,7 +49,7 @@ struct DetailView: View {
             SessionContentView(model: model, machine: machine, session: session)
                 // A fresh view per session, so each gets its own terminal.
                 .id(ref)
-                .navigationTitle(machine.botTitle(for: session) ?? session.agent)
+                .navigationTitle(session.agent)
                 .navigationSubtitle(
                     "\(machine.name) · \(session.workspace) · \(session.displayTitle)")
         } else if !machine.herdrOnline {
@@ -95,7 +95,7 @@ struct SessionContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             if session.state == .blocked {
-                WaitingBar(name: machine.botTitle(for: session) ?? session.agent)
+                WaitingBar(name: session.agent)
             }
             if machine.isLocal, machine.control {
                 LocalSessionView(model: model, machine: machine, session: session)
@@ -176,39 +176,54 @@ private struct WaitingBar: View {
     }
 }
 
-/// Every session that waits for the user, across machines.
+/// Everything that waits for the user, across machines: approvals to give
+/// or deny, and sessions that need an answer.
 private struct InboxView: View {
     let model: AppModel
 
     var body: some View {
+        let approvals = model.approvals
         let waiting = model.waiting
         Group {
-            if waiting.isEmpty {
+            if approvals.isEmpty, waiting.isEmpty {
                 ContentUnavailableView(
                     "Nothing Is Waiting for You", systemImage: "tray",
-                    description: Text("Sessions that need an answer appear here."))
+                    description: Text(
+                        "Approvals a bot asks for and sessions that need an answer appear here."))
             } else {
-                List(waiting) { item in
-                    Button {
-                        model.selection = .session(item.ref)
-                    } label: {
-                        HStack {
-                            SessionRow(
-                                session: item.session,
-                                botTitle: item.machine.botTitle(for: item.session))
-                            Spacer()
-                            Text("\(item.machine.name) · \(item.session.workspace)")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                List {
+                    if !approvals.isEmpty {
+                        Section("Approvals") {
+                            ForEach(approvals) { pending in
+                                ApprovalCard(model: model, pending: pending)
+                                    .listRowSeparator(.hidden)
+                            }
                         }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    if !waiting.isEmpty {
+                        Section("Sessions") {
+                            ForEach(waiting) { item in
+                                Button {
+                                    model.selection = .session(item.ref)
+                                } label: {
+                                    HStack {
+                                        SessionRow(session: item.session)
+                                        Spacer()
+                                        Text("\(item.machine.name) · \(item.session.workspace)")
+                                            .font(.callout)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
                 }
             }
         }
         .navigationTitle("Inbox")
-        .navigationSubtitle(waiting.isEmpty ? "" : "\(waiting.count) waiting for you")
+        .navigationSubtitle(model.inboxCount == 0 ? "" : "\(model.inboxCount) waiting for you")
     }
 }

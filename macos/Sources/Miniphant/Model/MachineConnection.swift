@@ -39,10 +39,19 @@ final class MachineConnection: Identifiable {
     private(set) var herdrSocket = ""
     private(set) var sessions: [Session] = []
     private(set) var bots: [Bot] = []
+    /// What waits for the user's decision on this machine.
+    private(set) var approvals: [Approval] = []
 
     /// Runs after every change to `state` or `sessions`.
     @ObservationIgnored var onChange: ((BlockedChange) -> Void)?
     @ObservationIgnored var onNotice: ((Notice) -> Void)?
+    /// Runs when the list of approvals changes, with the ones that are new
+    /// and the ids that are gone.
+    @ObservationIgnored var onApprovals: (([Approval], [UInt64]) -> Void)?
+    /// Runs when a bot, by name, finished answering.
+    @ObservationIgnored var onAnswered: ((String) -> Void)?
+    /// Conversations by bot name, kept from the first message or first look.
+    @ObservationIgnored private var chats: [String: ChatLog] = [:]
     @ObservationIgnored private var hub: Hub?
     /// Identifies the current hub so late events of a replaced one are dropped.
     @ObservationIgnored private var generation = 0
@@ -87,14 +96,26 @@ final class MachineConnection: Identifiable {
         bots.first { $0.name == name }
     }
 
-    /// The bot's running session, if it has one.
-    func session(of bot: Bot) -> Session? {
-        bot.session.flatMap(session(id:))
+    /// The bot's conversation as far as this device has seen it.
+    func chat(for bot: String) -> ChatLog {
+        if let chat = chats[bot] { return chat }
+        let chat = ChatLog()
+        chats[bot] = chat
+        return chat
     }
 
-    /// The title of the bot that owns the session, if a bot does.
-    func botTitle(for session: Session) -> String? {
-        session.bot.flatMap(bot(named:))?.title
+    /// Fetches the end of a bot's conversation, now and after every
+    /// reconnect from here on; live messages are applied on top.
+    func loadHistory(for bot: String) async {
+        let chat = chat(for: bot)
+        chat.followed = true
+        guard state == .connected, let hub else { return }
+        chat.beginLoading()
+        do {
+            chat.finishLoading(try await hub.history(bot: bot, limit: 200))
+        } catch {
+            chat.failLoading(error.userMessage)
+        }
     }
 
     /// Replaces the hub connection with one for `link`.
@@ -111,6 +132,8 @@ final class MachineConnection: Identifiable {
         state = .connecting
         sessions = []
         bots = []
+        approvals = []
+        chats = [:]
         herdrOnline = true
         knownStatuses = nil
     }
@@ -140,19 +163,54 @@ final class MachineConnection: Identifiable {
         try await liveHub().read(session: session, lines: lines)
     }
 
-    func createBot(
-        name: String, title: String, harness: String, cwd: String?, instructions: String
-    ) async throws {
-        try await liveHub().createBot(
-            name: name, title: title, harness: harness, cwd: cwd, instructions: instructions)
+    func engines() async throws -> [EngineChoice] {
+        try await liveHub().engines()
     }
 
-    func startBot(_ name: String) async throws {
-        try await liveHub().startBot(bot: name)
+    func setSecret(_ secret: String, named name: String) async throws {
+        try await liveHub().setSecret(name: name, secret: secret)
+    }
+
+    func createBot(
+        name: String, title: String, engine: String, model: String?, cwd: String?,
+        instructions: String
+    ) async throws {
+        try await liveHub().createBot(
+            name: name, title: title, engine: engine, model: model, cwd: cwd,
+            instructions: instructions)
+    }
+
+    func editBot(
+        _ name: String, title: String, engine: String, model: String?, cwd: String?,
+        instructions: String
+    ) async throws {
+        try await liveHub().editBot(
+            bot: name, title: title, engine: engine, model: model, cwd: cwd,
+            instructions: instructions)
+    }
+
+    func instructions(of bot: String) async throws -> String {
+        try await liveHub().instructions(bot: bot)
     }
 
     func removeBot(_ name: String) async throws {
         try await liveHub().removeBot(bot: name)
+    }
+
+    func say(_ text: String, to bot: String) async throws {
+        try await liveHub().say(bot: bot, text: text)
+    }
+
+    func stop(_ bot: String) async throws {
+        try await liveHub().stop(bot: bot)
+    }
+
+    func newChat(with bot: String) async throws {
+        try await liveHub().newChat(bot: bot)
+    }
+
+    func decide(_ approval: UInt64, allow: Bool) async throws {
+        try await liveHub().decide(approval: approval, allow: allow)
     }
 
     func setRoutine(_ routine: Routine, bot: String) async throws {
@@ -179,6 +237,7 @@ final class MachineConnection: Identifiable {
             state = .connecting
         case .status(.connected):
             state = .connected
+            reloadFollowedChats()
         case .status(.retrying(let reason)):
             state = .retrying(reason: reason)
         case .status(.rejected):
@@ -189,8 +248,18 @@ final class MachineConnection: Identifiable {
             change = apply(machine)
         case .bots(let bots):
             if self.bots != bots { self.bots = bots }
+            // A removed bot's conversation is gone with it.
+            chats = chats.filter { name, _ in bots.contains { $0.name == name } }
+        case .approvals(let approvals):
+            apply(approvals)
         case .notice(let notice):
             onNotice?(notice)
+        case .chatMessage(let bot, let message):
+            chat(for: bot).apply(message)
+        case .chatAnswered(let bot):
+            onAnswered?(bot)
+        case .chatCleared(let bot):
+            chat(for: bot).clear()
         }
         onChange?(change)
     }
@@ -202,7 +271,23 @@ final class MachineConnection: Identifiable {
         let ended = sessions.filter { $0.state == .blocked }.map(\.id)
         sessions = []
         bots = []
+        chats = [:]
+        apply([])
         return BlockedChange(ended: ended)
+    }
+
+    private func apply(_ approvals: [Approval]) {
+        let added = approvals.filter { new in !self.approvals.contains { $0.id == new.id } }
+        let removed = self.approvals.map(\.id).filter { id in !approvals.contains { $0.id == id } }
+        if self.approvals != approvals { self.approvals = approvals }
+        if !added.isEmpty || !removed.isEmpty { onApprovals?(added, removed) }
+    }
+
+    /// What was said while the connection was down is only in the history.
+    private func reloadFollowedChats() {
+        for (bot, chat) in chats where chat.followed {
+            Task { await loadHistory(for: bot) }
+        }
     }
 
     private func apply(_ machine: Machine) -> BlockedChange {
@@ -241,7 +326,11 @@ private final class HubEvents: HubObserver {
         case status(Status)
         case machine(Machine)
         case bots([Bot])
+        case approvals([Approval])
         case notice(Notice)
+        case chatMessage(String, ChatMessage)
+        case chatAnswered(String)
+        case chatCleared(String)
     }
 
     private let deliver: @MainActor @Sendable (Event) -> Void
@@ -262,8 +351,24 @@ private final class HubEvents: HubObserver {
         post(.bots(bots))
     }
 
+    func approvalsChanged(approvals: [Approval]) {
+        post(.approvals(approvals))
+    }
+
     func notice(notice: Notice) {
         post(.notice(notice))
+    }
+
+    func chatMessage(bot: String, message: ChatMessage) {
+        post(.chatMessage(bot, message))
+    }
+
+    func chatAnswered(bot: String, seq: UInt64) {
+        post(.chatAnswered(bot))
+    }
+
+    func chatCleared(bot: String) {
+        post(.chatCleared(bot))
     }
 
     private func post(_ event: Event) {

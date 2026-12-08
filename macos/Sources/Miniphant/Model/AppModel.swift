@@ -30,6 +30,28 @@ final class AppModel {
         var id: SessionRef { ref }
     }
 
+    struct PendingApproval: Identifiable {
+        let machine: MachineConnection
+        let approval: Approval
+        var ref: ApprovalRef { ApprovalRef(machine: machine.id, id: approval.id) }
+        var id: ApprovalRef { ref }
+        /// Who asks: the bot's title, or a device paired with the hub.
+        @MainActor var asker: String {
+            approval.bot.map { machine.bot(named: $0)?.title ?? $0 } ?? "A device"
+        }
+    }
+
+    /// The bot sheet: a new bot, or changes to an existing one.
+    enum BotSheetRequest: Identifiable {
+        case create
+        case edit(BotRef)
+
+        var id: BotRef? {
+            if case .edit(let ref) = self { return ref }
+            return nil
+        }
+    }
+
     private(set) var machines: [MachineConnection] = []
     var tab: SidebarTab {
         didSet { defaults.set(tab.rawValue, forKey: DefaultsKey.tab) }
@@ -42,13 +64,14 @@ final class AppModel {
     /// The machine whose rename alert or removal confirmation is showing.
     var renaming: MachineConnection?
     var removing: MachineConnection?
-    var creatingBot = false
-    /// The bot whose removal is waiting for confirmation.
+    var botSheet: BotSheetRequest?
+    /// The bot whose removal, or whose new conversation, waits for confirmation.
     var removingBot: BotRef?
+    var resettingBot: BotRef?
     /// What a hub answered to an action that has no form to show it in.
     var failure: String?
-    /// Bots the hub is starting right now; a start takes several seconds.
-    private(set) var startingBots: Set<BotRef> = []
+    /// Approvals whose decision is on its way to the hub.
+    private(set) var deciding: Set<ApprovalRef> = []
     /// False while the main window is closed.
     var windowOpen = true
     /// Bumped by menu commands; the views that own the fields move focus.
@@ -68,10 +91,8 @@ final class AppModel {
         machines.forEach(observe)
         selection = loadSelection()
         notifier.onOpen = { [weak self] target in self?.open(target) }
-        notifier.isInFront = { [weak self] target in
-            guard case .session(let ref) = target else { return false }
-            return self?.selection == .session(ref) && NSApp.keyWindow != nil
-        }
+        notifier.onDecide = { [weak self] ref, allow in self?.decide(ref, allow: allow) }
+        notifier.isInFront = { [weak self] target in self?.isInFront(target) ?? false }
         if !machines.isEmpty { notifier.requestAuthorization() }
         reconnectTriggers = ReconnectTriggers { [weak self] in
             self?.machines.forEach { $0.reconnect() }
@@ -122,7 +143,10 @@ final class AppModel {
     }
 
     func remove(_ machine: MachineConnection) {
-        notifier.withdraw(ids: machine.sessions.map { blockedID(machine, session: $0.id) })
+        notifier.withdraw(
+            ids: machine.sessions.map { blockedID(machine, session: $0.id) }
+                + machine.approvals.map { approvalID(machine, approval: $0.id) }
+                + machine.bots.map { replyID(machine, bot: $0.name) })
         machine.disconnect()
         PairingStore.remove(for: machine.id)
         machines.removeAll { $0.id == machine.id }
@@ -142,6 +166,15 @@ final class AppModel {
         machine.onNotice = { [weak self, weak machine] notice in
             guard let self, let machine else { return }
             self.announce(notice, from: machine)
+        }
+        machine.onApprovals = { [weak self, weak machine] added, removed in
+            guard let self, let machine else { return }
+            self.announce(added, removed: removed, on: machine)
+            self.updateBadge()
+        }
+        machine.onAnswered = { [weak self, weak machine] bot in
+            guard let self, let machine else { return }
+            self.announceReply(of: bot, on: machine)
         }
     }
 
@@ -213,7 +246,7 @@ final class AppModel {
         guard !query.isEmpty else { return true }
         return [
             session.agent, session.displayTitle, session.workspace, session.cwd ?? "",
-            machine.botTitle(for: session) ?? "", machine.name,
+            machine.name,
         ]
         .contains { $0.localizedCaseInsensitiveContains(query) }
     }
@@ -225,12 +258,17 @@ final class AppModel {
         machines.filter { $0.state == .connected && $0.control }
     }
 
-    func startBot(_ ref: BotRef) {
-        guard let machine = machine(id: ref.machine), !startingBots.contains(ref) else { return }
-        startingBots.insert(ref)
+    func stopBot(_ ref: BotRef) {
+        guard let machine = machine(id: ref.machine) else { return }
         Task {
-            await report { try await machine.startBot(ref.bot) }
-            startingBots.remove(ref)
+            await report { try await machine.stop(ref.bot) }
+        }
+    }
+
+    func startNewChat(_ ref: BotRef) {
+        guard let machine = machine(id: ref.machine) else { return }
+        Task {
+            await report { try await machine.newChat(with: ref.bot) }
         }
     }
 
@@ -262,6 +300,29 @@ final class AppModel {
         }
     }
 
+    // MARK: - Approvals
+
+    /// Everything that waits for the user's decision, across all machines.
+    var approvals: [PendingApproval] {
+        machines.flatMap { machine in
+            machine.approvals.map { PendingApproval(machine: machine, approval: $0) }
+        }
+    }
+
+    /// What the inbox counts: sessions and approvals that wait for the user.
+    var inboxCount: Int {
+        waiting.count + machines.reduce(0) { $0 + $1.approvals.count }
+    }
+
+    func decide(_ ref: ApprovalRef, allow: Bool) {
+        guard let machine = machine(id: ref.machine), !deciding.contains(ref) else { return }
+        deciding.insert(ref)
+        Task {
+            await report { try await machine.decide(ref.id, allow: allow) }
+            deciding.remove(ref)
+        }
+    }
+
     // MARK: - Notifications
 
     private func announce(_ change: MachineConnection.BlockedChange, on machine: MachineConnection)
@@ -270,11 +331,40 @@ final class AppModel {
         for session in change.began {
             notifier.post(
                 id: blockedID(machine, session: session.id),
-                title: "\(machine.botTitle(for: session) ?? session.agent) is waiting for you",
+                title: "\(session.agent) is waiting for you",
                 subtitle: "\(machine.name) · \(session.workspace)",
                 body: session.displayTitle,
                 target: .session(SessionRef(machine: machine.id, session: session.id)))
         }
+    }
+
+    /// One notification per approval not seen before; it goes away with the
+    /// approval, whoever answered it.
+    private func announce(_ added: [Approval], removed: [UInt64], on machine: MachineConnection) {
+        notifier.withdraw(ids: removed.map { approvalID(machine, approval: $0) })
+        for approval in added {
+            let pending = PendingApproval(machine: machine, approval: approval)
+            notifier.post(
+                id: approvalID(machine, approval: approval.id),
+                title: "\(pending.asker) asks: \(approval.title)",
+                subtitle: machine.name,
+                body: approval.detail,
+                target: .approval(pending.ref),
+                // A read-only device can look but not answer.
+                decidable: machine.control)
+        }
+    }
+
+    /// Tells the user a bot answered, unless they are looking at its chat.
+    private func announceReply(of bot: String, on machine: MachineConnection) {
+        let ref = BotRef(machine: machine.id, bot: bot)
+        guard !isInFront(.bot(ref)), let reply = machine.chat(for: bot).lastReply else { return }
+        notifier.post(
+            id: replyID(machine, bot: bot),
+            title: machine.bot(named: bot)?.title ?? bot,
+            subtitle: machine.name,
+            body: Markdown.plainText(reply.text, limit: 240),
+            target: .bot(ref))
     }
 
     /// Something a bot or another device wants the user to see now.
@@ -293,22 +383,37 @@ final class AppModel {
         "blocked/\(machine.id.uuidString)/\(session)"
     }
 
+    private func approvalID(_ machine: MachineConnection, approval: UInt64) -> String {
+        "approval/\(machine.id.uuidString)/\(approval)"
+    }
+
+    /// One notification per bot: a newer reply replaces the earlier one.
+    private func replyID(_ machine: MachineConnection, bot: String) -> String {
+        "reply/\(machine.id.uuidString)/\(bot)"
+    }
+
+    /// Whether the user is looking at what a notification is about.
+    private func isInFront(_ target: UserNotifier.Target) -> Bool {
+        guard windowOpen, NSApp.isActive, NSApp.keyWindow != nil else { return false }
+        return switch target {
+        case .session(let ref): selection == .session(ref)
+        case .bot(let ref): selection == .bot(ref)
+        case .approval: selection == .inbox
+        }
+    }
+
     private func open(_ target: UserNotifier.Target?) {
         switch target {
         case .session(let ref):
             tab = .sessions
             selection = .session(ref)
         case .bot(let ref):
-            // A bot's notice leads to its session when it has one.
-            if let machine = machine(id: ref.machine), let bot = machine.bot(named: ref.bot),
-                let session = machine.session(of: bot)
-            {
-                tab = .sessions
-                selection = .session(SessionRef(machine: machine.id, session: session.id))
-            } else {
-                tab = .bots
-                selection = .bot(ref)
-            }
+            tab = .bots
+            selection = .bot(ref)
+            notifier.withdraw(ids: machine(id: ref.machine).map { [replyID($0, bot: ref.bot)] } ?? [])
+        case .approval:
+            // Approvals from every machine are answered in the inbox.
+            showInbox()
         case nil:
             break
         }
@@ -317,7 +422,7 @@ final class AppModel {
     }
 
     private func updateBadge() {
-        let count = waiting.count
+        let count = inboxCount
         NSApplication.shared.dockTile.badgeLabel = count > 0 ? String(count) : nil
     }
 

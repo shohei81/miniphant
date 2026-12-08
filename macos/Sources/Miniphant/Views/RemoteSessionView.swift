@@ -64,7 +64,7 @@ struct RemoteSessionView: View {
             }
             Group {
                 HStack(alignment: .bottom, spacing: 8) {
-                    TextField("Message \(machine.botTitle(for: session) ?? session.agent)", text: $draft, axis: .vertical)
+                    TextField("Message \(session.agent)", text: $draft, axis: .vertical)
                         .lineLimit(1...6)
                         .textFieldStyle(.roundedBorder)
                         .focused($promptFocused)

@@ -1,8 +1,7 @@
 import MphantFFI
 import SwiftUI
 
-/// One bot: its session when it runs, exactly as the Sessions tab shows it,
-/// or a way to start it; its routines sit beside either in an inspector.
+/// One bot: its conversation, with its routines beside it in an inspector.
 struct BotDetailView: View {
     let model: AppModel
     let machine: MachineConnection
@@ -11,24 +10,37 @@ struct BotDetailView: View {
 
     var body: some View {
         if let bot = machine.bot(named: ref.bot) {
-            let session = machine.session(of: bot)
-            content(bot, session)
+            BotChatView(model: model, machine: machine, bot: bot)
+                // A fresh view per bot, so each gets its own draft and scroll position.
+                .id(ref)
                 .navigationTitle(bot.title)
-                .navigationSubtitle(
-                    "\(machine.name) · \(bot.harness) · \(session == nil ? "stopped" : "running")"
-                )
+                .navigationSubtitle("\(machine.name) · \(bot.engineLabel)")
                 .inspector(isPresented: $showRoutines) {
                     RoutinesView(model: model, machine: machine, ref: ref, bot: bot)
                         .inspectorColumnWidth(min: 220, ideal: 280, max: 420)
                 }
                 .toolbar {
                     ToolbarItemGroup {
-                        Button {
-                            model.removingBot = ref
-                        } label: {
-                            Label("Remove Bot", systemImage: "trash")
+                        Group {
+                            Button {
+                                model.resettingBot = ref
+                            } label: {
+                                Label("New Conversation", systemImage: "square.and.pencil")
+                            }
+                            .help("Start the conversation over")
+                            Button {
+                                model.botSheet = .edit(ref)
+                            } label: {
+                                Label("Edit Bot", systemImage: "slider.horizontal.3")
+                            }
+                            .help("Change the bot's title, engine or instructions")
+                            Button {
+                                model.removingBot = ref
+                            } label: {
+                                Label("Remove Bot", systemImage: "trash")
+                            }
+                            .help("Remove this bot")
                         }
-                        .help("Remove this bot")
                         .disabled(!machine.control)
                         Button {
                             showRoutines.toggle()
@@ -46,33 +58,12 @@ struct BotDetailView: View {
             ConnectingView(machine: machine)
         }
     }
+}
 
-    @ViewBuilder
-    private func content(_ bot: Bot, _ session: Session?) -> some View {
-        if let session {
-            SessionContentView(model: model, machine: machine, session: session)
-                // A fresh view per session, so each gets its own terminal.
-                .id(SessionRef(machine: machine.id, session: session.id))
-        } else {
-            ContentUnavailableView {
-                Label("\(bot.title) Is Not Running", systemImage: "moon.zzz")
-            } description: {
-                Text(
-                    "Starting opens a herdr workspace on “\(machine.name)” and launches \(bot.harness) with the bot's instructions and memory."
-                )
-            } actions: {
-                if model.startingBots.contains(ref) {
-                    ProgressView("Starting…")
-                        .controlSize(.small)
-                } else {
-                    Button("Start") { model.startBot(ref) }
-                        .disabled(!machine.control)
-                }
-                if !machine.control {
-                    ReadOnlyLine()
-                }
-            }
-        }
+extension Bot {
+    /// What answers for the bot: the engine, with the model when one is set.
+    var engineLabel: String {
+        model.map { "\(engine) · \($0)" } ?? engine
     }
 }
 
