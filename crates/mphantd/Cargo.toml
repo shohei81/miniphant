@@ -15,3 +15,9 @@ tokio-tungstenite = "0.30.0"
 futures-util = "0.3.34"
 sha2 = "0.11.3"
 getrandom = "0.4.4"
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
+
+[dev-dependencies]
+mphant-client = { path = "../mphant-client" }

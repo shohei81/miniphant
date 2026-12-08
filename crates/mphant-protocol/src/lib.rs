@@ -1,18 +1,98 @@
 //! Wire types shared by the Miniphant hub (`mphantd`) and its clients.
 //!
-//! Messages are JSON text frames over WebSocket.
+//! Messages are JSON text frames over a TLS WebSocket.
+
+use std::fmt;
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
 /// Default address the hub listens on and clients connect to.
 pub const DEFAULT_ADDR: &str = "127.0.0.1:4747";
 
+/// Upper bound for a single message in either direction.
+pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
+
+pub mod hex {
+    pub fn encode(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// Lowercase hex only, so every byte string has exactly one encoding.
+    pub fn decode(text: &str) -> Option<Vec<u8>> {
+        let digit = |c: u8| match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            _ => None,
+        };
+        let text = text.as_bytes();
+        if text.len() % 2 != 0 {
+            return None;
+        }
+        text.chunks_exact(2)
+            .map(|pair| Some(digit(pair[0])? << 4 | digit(pair[1])?))
+            .collect()
+    }
+}
+
+/// What a hub hands to a new device: `mph1.<fingerprint>.<secret>`.
+///
+/// The fingerprint is the SHA-256 of the hub's TLS certificate; the client
+/// trusts that certificate and no other. The secret is the device's bearer
+/// token. Anyone holding the code can act as the device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairingCode {
+    pub fingerprint: [u8; 32],
+    /// 64 lowercase hex characters.
+    pub secret: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidPairingCode;
+
+impl fmt::Display for InvalidPairingCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not a Miniphant pairing code")
+    }
+}
+
+impl std::error::Error for InvalidPairingCode {}
+
+impl fmt::Display for PairingCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "mph1.{}.{}", hex::encode(&self.fingerprint), self.secret)
+    }
+}
+
+impl FromStr for PairingCode {
+    type Err = InvalidPairingCode;
+
+    fn from_str(code: &str) -> Result<Self, Self::Err> {
+        let mut parts = code.split('.');
+        let (Some("mph1"), Some(fingerprint), Some(secret), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return Err(InvalidPairingCode);
+        };
+        let fingerprint = hex::decode(fingerprint)
+            .and_then(|bytes| bytes.try_into().ok())
+            .ok_or(InvalidPairingCode)?;
+        if hex::decode(secret).is_none_or(|bytes| bytes.len() != 32) {
+            return Err(InvalidPairingCode);
+        }
+        Ok(Self {
+            fingerprint,
+            secret: secret.to_owned(),
+        })
+    }
+}
+
 /// One agent terminal on a machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     /// Stable for the lifetime of the terminal, unlike `pane_id`.
     pub id: String,
-    /// herdr pane address, used to attach or send input.
+    /// herdr pane address, the handle people see in herdr itself.
     pub pane_id: String,
     pub workspace: String,
     /// Harness name as detected by herdr, e.g. `claude` or `codex`.
@@ -23,14 +103,100 @@ pub struct Session {
     pub cwd: Option<String>,
 }
 
+/// Sent by a client. The hub answers every request with exactly one
+/// [`ServerMessage::Done`], [`ServerMessage::Screen`] or
+/// [`ServerMessage::Failed`] carrying the same `id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Request {
+    pub id: u64,
+    #[serde(flatten)]
+    pub command: Command,
+}
+
+/// `session` is a [`Session::id`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Command {
+    /// Submits a prompt to the agent. Needs a device with control access.
+    Prompt { session: String, text: String },
+    /// Presses keys in the agent's terminal, e.g. `enter`, `esc`, `1`.
+    /// Needs a device with control access.
+    Keys { session: String, keys: Vec<String> },
+    /// Reads the last `lines` lines of the agent's terminal.
+    Read { session: String, lines: u32 },
+}
+
 /// Sent by the hub.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
     /// The full session list of the hub's machine, ordered by workspace.
-    /// Sent on connect and again whenever it changes.
+    /// Sent on connect and again whenever it changes. `online` is false while
+    /// the hub cannot reach herdr; `sessions` is then empty.
     Sessions {
         machine: String,
+        online: bool,
         sessions: Vec<Session>,
     },
+    Done {
+        id: u64,
+    },
+    Screen {
+        id: u64,
+        text: String,
+    },
+    Failed {
+        id: u64,
+        message: String,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FP: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+    const SECRET: &str = "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100";
+
+    #[test]
+    fn pairing_code_round_trips() {
+        let text = format!("mph1.{FP}.{SECRET}");
+        let code: PairingCode = text.parse().unwrap();
+        assert_eq!(code.fingerprint[..3], [0x00, 0x11, 0x22]);
+        assert_eq!(code.secret, SECRET);
+        assert_eq!(code.to_string(), text);
+    }
+
+    #[test]
+    fn pairing_code_rejects_malformed_input() {
+        for bad in [
+            String::new(),
+            format!("mph2.{FP}.{SECRET}"),
+            format!("mph1.{FP}"),
+            format!("mph1.{FP}.{SECRET}.extra"),
+            format!("mph1.{}.{SECRET}", &FP[2..]),
+            format!("mph1.{FP}.{}", &SECRET[2..]),
+            format!("mph1.{FP}.{}", SECRET.to_uppercase()),
+            format!("mph1.{}.{SECRET}", FP.replace('0', "g")),
+        ] {
+            assert_eq!(bad.parse::<PairingCode>(), Err(InvalidPairingCode), "{bad}");
+        }
+    }
+
+    #[test]
+    fn request_is_one_flat_object() {
+        let request = Request {
+            id: 7,
+            command: Command::Keys {
+                session: "term_1".into(),
+                keys: vec!["enter".into()],
+            },
+        };
+        let json = serde_json::to_string(&request).unwrap();
+        assert_eq!(
+            json,
+            r#"{"id":7,"type":"keys","session":"term_1","keys":["enter"]}"#
+        );
+        assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), request);
+    }
 }

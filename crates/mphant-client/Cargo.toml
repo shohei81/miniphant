@@ -1,0 +1,16 @@
+[package]
+name = "mphant-client"
+description = "Miniphant client core: pinned TLS connection to a hub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+mphant-protocol = { path = "../mphant-protocol" }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
+tokio = { version = "1.54.1", features = ["net", "time", "sync", "rt", "macros"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
+tokio-tungstenite = "0.30.0"
+futures-util = "0.3.34"
+sha2 = "0.11.3"

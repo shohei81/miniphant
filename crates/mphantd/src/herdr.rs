@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
@@ -25,8 +25,16 @@ const SUBSCRIPTIONS: &[&str] = &[
 ];
 
 #[derive(Deserialize)]
-struct Reply<T> {
-    result: T,
+#[serde(untagged)]
+enum Reply<T> {
+    Ok { result: T },
+    Err { error: Refusal },
+}
+
+#[derive(Deserialize)]
+struct Refusal {
+    code: String,
+    message: String,
 }
 
 #[derive(Deserialize)]
@@ -57,8 +65,18 @@ pub struct Agent {
     pub cwd: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct ReadResult {
+    read: Read,
+}
+
+#[derive(Deserialize)]
+struct Read {
+    text: String,
+}
+
 /// Same resolution herdr uses, minus named sessions.
-pub fn socket_path() -> Result<PathBuf> {
+pub fn default_socket() -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("HERDR_SOCKET_PATH") {
         return Ok(path.into());
     }
@@ -66,8 +84,8 @@ pub fn socket_path() -> Result<PathBuf> {
     Ok(PathBuf::from(home).join(".config/herdr/herdr.sock"))
 }
 
-/// Sends one request and returns its reply line plus the still-open stream.
-async fn call<T: for<'de> Deserialize<'de>>(
+/// Sends one request and returns its result plus the still-open stream.
+async fn open<T: for<'de> Deserialize<'de>>(
     socket: &Path,
     method: &str,
     params: Value,
@@ -87,13 +105,25 @@ async fn call<T: for<'de> Deserialize<'de>>(
         .next_line()
         .await?
         .context("herdr closed the connection")?;
-    let reply: Reply<T> = serde_json::from_str(&line)
-        .with_context(|| format!("unexpected reply to {method}: {line}"))?;
-    Ok((reply.result, lines))
+    match serde_json::from_str(&line)
+        .with_context(|| format!("unexpected reply to {method}: {line}"))?
+    {
+        Reply::Ok { result } => Ok((result, lines)),
+        Reply::Err { error } => bail!("herdr: {} ({})", error.message, error.code),
+    }
+}
+
+/// Sends one request on its own connection.
+async fn request<T: for<'de> Deserialize<'de>>(
+    socket: &Path,
+    method: &str,
+    params: Value,
+) -> Result<T> {
+    Ok(open(socket, method, params).await?.0)
 }
 
 pub async fn snapshot(socket: &Path) -> Result<Snapshot> {
-    let (result, _) = call::<SnapshotResult>(socket, "session.snapshot", json!({})).await?;
+    let result: SnapshotResult = request(socket, "session.snapshot", json!({})).await?;
     Ok(result.snapshot)
 }
 
@@ -101,11 +131,28 @@ pub async fn snapshot(socket: &Path) -> Result<Snapshot> {
 /// state changed and must be followed by a fresh [`snapshot`].
 pub async fn subscribe(socket: &Path) -> Result<EventLines> {
     let subscriptions: Vec<Value> = SUBSCRIPTIONS.iter().map(|t| json!({ "type": t })).collect();
-    let (_, lines) = call::<Value>(
-        socket,
-        "events.subscribe",
-        json!({ "subscriptions": subscriptions }),
-    )
-    .await?;
+    let params = json!({ "subscriptions": subscriptions });
+    let (_, lines) = open::<Value>(socket, "events.subscribe", params).await?;
     Ok(lines)
+}
+
+/// Submits a prompt. herdr refuses while the agent is blocked on a question;
+/// answer that with [`send_keys`] first.
+pub async fn prompt(socket: &Path, pane: &str, text: &str) -> Result<()> {
+    let params = json!({ "target": pane, "text": text });
+    request::<Value>(socket, "agent.prompt", params).await?;
+    Ok(())
+}
+
+pub async fn send_keys(socket: &Path, pane: &str, keys: &[String]) -> Result<()> {
+    let params = json!({ "target": pane, "keys": keys });
+    request::<Value>(socket, "agent.send_keys", params).await?;
+    Ok(())
+}
+
+/// The last `lines` lines of the agent's terminal, without escape sequences.
+pub async fn read(socket: &Path, pane: &str, lines: u32) -> Result<String> {
+    let params = json!({ "target": pane, "source": "recent", "lines": lines });
+    let result: ReadResult = request(socket, "agent.read", params).await?;
+    Ok(result.read.text)
 }

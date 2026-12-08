@@ -1,0 +1,237 @@
+//! Miniphant client core: an authenticated, certificate-pinned connection to
+//! a hub. The CLI and the native apps all connect through this crate.
+
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::stream::{SplitSink, SplitStream};
+use futures_util::{SinkExt, StreamExt};
+use mphant_protocol::{Command, MAX_MESSAGE_BYTES, PairingCode, Request, ServerMessage};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, SignatureScheme};
+use sha2::{Digest, Sha256};
+use tokio::net::TcpStream;
+use tokio::time::timeout;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::{StatusCode, header::AUTHORIZATION};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug)]
+pub enum Error {
+    /// No hub answered at the address.
+    Unreachable(String),
+    /// Something answered, but not with the certificate from the pairing
+    /// code. Either the hub's identity was reset or someone is in between.
+    Untrusted(String),
+    /// The hub does not know this device's secret, e.g. after a revoke.
+    Rejected,
+    /// The hub closed the connection.
+    Closed(String),
+    /// The peer did not speak the Miniphant protocol.
+    Protocol(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreachable(e) => write!(f, "cannot reach the hub: {e}"),
+            Self::Untrusted(e) => write!(
+                f,
+                "the hub's certificate does not match the pairing code: {e}"
+            ),
+            Self::Rejected => f.write_str("the hub rejected this device; pair again"),
+            Self::Closed(reason) => write!(f, "the hub closed the connection: {reason}"),
+            Self::Protocol(e) => write!(f, "unexpected data from the hub: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Accepts exactly one certificate, identified by its SHA-256. Names,
+/// validity dates and issuers are irrelevant: the pairing code is the trust
+/// anchor. Handshake signatures are still verified, which proves the peer
+/// holds the certificate's private key.
+#[derive(Debug)]
+struct Pinned {
+    fingerprint: [u8; 32],
+    provider: Arc<CryptoProvider>,
+}
+
+impl ServerCertVerifier for Pinned {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        if Sha256::digest(end_entity)[..] == self.fingerprint {
+            Ok(ServerCertVerified::assertion())
+        } else {
+            Err(rustls::Error::InvalidCertificate(
+                CertificateError::ApplicationVerificationFailure,
+            ))
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+type Socket = WebSocketStream<TlsStream<TcpStream>>;
+
+pub struct Connection {
+    sink: SplitSink<Socket, Message>,
+    source: SplitStream<Socket>,
+    next_id: u64,
+}
+
+impl Connection {
+    /// Connects to the hub at `addr` (`host:port`) as the device `code` was
+    /// issued to.
+    pub async fn connect(addr: &str, code: &PairingCode) -> Result<Self> {
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let tls = ClientConfig::builder_with_provider(provider.clone())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .map_err(|e| Error::Protocol(e.to_string()))?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(Pinned {
+                fingerprint: code.fingerprint,
+                provider,
+            }))
+            .with_no_client_auth();
+
+        let mut upgrade = format!("wss://{addr}/")
+            .into_client_request()
+            .map_err(|e| Error::Unreachable(e.to_string()))?;
+        let bearer = format!("Bearer {}", code.secret)
+            .parse()
+            .map_err(|_| Error::Protocol("pairing secret is not a header value".into()))?;
+        upgrade.headers_mut().insert(AUTHORIZATION, bearer);
+        let limits = WebSocketConfig::default()
+            .max_message_size(Some(MAX_MESSAGE_BYTES))
+            .max_frame_size(Some(MAX_MESSAGE_BYTES));
+
+        let handshake = async {
+            let tcp = TcpStream::connect(addr)
+                .await
+                .map_err(|e| Error::Unreachable(e.to_string()))?;
+            // The name is not checked; the verifier pins the certificate.
+            let name = ServerName::try_from("mphantd").expect("static name is valid");
+            let tls = TlsConnector::from(Arc::new(tls))
+                .connect(name, tcp)
+                .await
+                .map_err(|e| Error::Untrusted(e.to_string()))?;
+            tokio_tungstenite::client_async_with_config(upgrade, tls, Some(limits))
+                .await
+                .map_err(|e| match e {
+                    WsError::Http(r) if r.status() == StatusCode::UNAUTHORIZED => Error::Rejected,
+                    e => Error::Protocol(e.to_string()),
+                })
+        };
+        let (socket, _) = timeout(CONNECT_TIMEOUT, handshake)
+            .await
+            .map_err(|_| Error::Unreachable("timed out".into()))??;
+        let (sink, source) = socket.split();
+        Ok(Self {
+            sink,
+            source,
+            next_id: 1,
+        })
+    }
+
+    /// The next message from the hub. The first one is always the session list.
+    pub async fn recv(&mut self) -> Result<ServerMessage> {
+        loop {
+            match self.source.next().await {
+                None => return Err(Error::Closed("connection lost".into())),
+                Some(Err(e)) => return Err(Error::Closed(e.to_string())),
+                Some(Ok(Message::Close(frame))) => {
+                    let reason = frame.map_or_else(String::new, |f| f.reason.to_string());
+                    return Err(Error::Closed(reason));
+                }
+                Some(Ok(Message::Text(text))) => {
+                    return serde_json::from_str(&text).map_err(|e| Error::Protocol(e.to_string()));
+                }
+                Some(Ok(_)) => {}
+            }
+        }
+    }
+
+    /// Sends a command and returns the id its reply will carry.
+    pub async fn send(&mut self, command: Command) -> Result<u64> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let json = serde_json::to_string(&Request { id, command })
+            .map_err(|e| Error::Protocol(e.to_string()))?;
+        self.sink
+            .send(Message::text(json))
+            .await
+            .map_err(|e| Error::Closed(e.to_string()))?;
+        Ok(id)
+    }
+
+    /// Sends a command and waits for its reply, discarding session updates
+    /// that arrive in between. Clients that display sessions should use
+    /// [`send`](Self::send) and [`recv`](Self::recv) instead.
+    pub async fn call(&mut self, command: Command) -> Result<ServerMessage> {
+        let sent = self.send(command).await?;
+        loop {
+            let message = self.recv().await?;
+            match &message {
+                ServerMessage::Done { id }
+                | ServerMessage::Screen { id, .. }
+                | ServerMessage::Failed { id, .. }
+                    if *id == sent =>
+                {
+                    return Ok(message);
+                }
+                _ => {}
+            }
+        }
+    }
+}

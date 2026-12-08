@@ -1,103 +1,92 @@
-//! Paired devices. Each device holds a bearer token; the hub stores only its
+//! Paired devices. Each device holds a bearer secret; the hub stores only its
 //! SHA-256, so reading the file does not let anyone connect.
 
+use std::collections::HashSet;
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
+use mphant_protocol::hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-#[derive(Serialize, Deserialize)]
-struct Device {
-    name: String,
-    token_sha256: String,
+use crate::store;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Device {
+    pub name: String,
+    pub token_sha256: String,
+    /// May send prompts and keys. Without it the device can only watch.
+    pub control: bool,
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+fn path(home: &Path) -> PathBuf {
+    home.join("devices.json")
 }
 
-fn digest(token: &str) -> String {
-    hex(&Sha256::digest(token.as_bytes()))
+fn digest(secret: &str) -> String {
+    hex::encode(&Sha256::digest(secret.as_bytes()))
 }
 
-fn home() -> Result<PathBuf> {
-    if let Some(dir) = std::env::var_os("MPHANT_HOME") {
-        return Ok(dir.into());
-    }
-    let home = std::env::var_os("HOME").context("HOME is not set")?;
-    Ok(PathBuf::from(home).join(".mphant"))
-}
-
-fn load() -> Result<Vec<Device>> {
-    let path = home()?.join("devices.json");
+pub fn list(home: &Path) -> Result<Vec<Device>> {
+    let path = path(home);
     match fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .with_context(|| format!("{} is not valid", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
     }
 }
 
-/// Replaces the file atomically; it is readable by the owner only.
-fn save(devices: &[Device]) -> Result<()> {
-    let dir = home()?;
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)?;
-    let tmp = dir.join("devices.json.tmp");
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)?;
-    file.write_all(&serde_json::to_vec_pretty(devices)?)?;
-    file.sync_all()?;
-    fs::rename(&tmp, dir.join("devices.json"))?;
-    Ok(())
+fn save(home: &Path, devices: &[Device]) -> Result<()> {
+    store::write_private(&path(home), &serde_json::to_vec_pretty(devices)?)
 }
 
-/// Registers a device and returns its token. The token cannot be shown again.
-pub fn pair(name: &str) -> Result<String> {
-    let mut devices = load()?;
+/// Registers a device and returns its secret, which cannot be shown again.
+pub fn pair(home: &Path, name: &str, control: bool) -> Result<String> {
+    let mut devices = list(home)?;
     if devices.iter().any(|d| d.name == name) {
         bail!("a device named `{name}` is already paired; revoke it first");
     }
     let mut secret = [0u8; 32];
     getrandom::fill(&mut secret).context("no system randomness")?;
-    let token = format!("mph_{}", hex(&secret));
+    let secret = hex::encode(&secret);
     devices.push(Device {
         name: name.to_owned(),
-        token_sha256: digest(&token),
+        token_sha256: digest(&secret),
+        control,
     });
-    save(&devices)?;
-    Ok(token)
+    save(home, &devices)?;
+    Ok(secret)
 }
 
-pub fn revoke(name: &str) -> Result<()> {
-    let mut devices = load()?;
+pub fn revoke(home: &Path, name: &str) -> Result<()> {
+    let mut devices = list(home)?;
     let before = devices.len();
     devices.retain(|d| d.name != name);
     if devices.len() == before {
         bail!("no device named `{name}`");
     }
-    save(&devices)
+    save(home, &devices)
 }
 
-pub fn names() -> Result<Vec<String>> {
-    Ok(load()?.into_iter().map(|d| d.name).collect())
+/// The device this secret belongs to, if any.
+///
+/// Digests are compared with `==`: the secret is 256 random bits, so timing
+/// can at most reveal a digest, from which the secret cannot be recovered.
+pub fn authenticate(home: &Path, secret: &str) -> Result<Option<Device>> {
+    let wanted = digest(secret);
+    Ok(list(home)?.into_iter().find(|d| d.token_sha256 == wanted))
 }
 
-/// Name of the device this token belongs to, if any.
-pub fn authenticate(token: &str) -> Result<Option<String>> {
-    let wanted = digest(token);
-    Ok(load()?
-        .into_iter()
-        .find(|d| d.token_sha256 == wanted)
-        .map(|d| d.name))
+/// Digests of every paired device, for dropping connections of revoked ones.
+pub fn digests(home: &Path) -> Result<HashSet<String>> {
+    Ok(list(home)?.into_iter().map(|d| d.token_sha256).collect())
+}
+
+/// Changes whenever the registry is rewritten.
+pub fn modified(home: &Path) -> Option<SystemTime> {
+    fs::metadata(path(home)).and_then(|m| m.modified()).ok()
 }
