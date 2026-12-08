@@ -1,3 +1,4 @@
+mod devices;
 mod herdr;
 
 use std::path::Path;
@@ -10,7 +11,10 @@ use mphant_protocol::{DEFAULT_ADDR, ServerMessage, Session};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout_at};
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::http::{StatusCode, header::AUTHORIZATION};
 
 /// herdr emits bursts of events (a spinner in a terminal title fires several
 /// per second); one snapshot per window covers them all.
@@ -69,8 +73,39 @@ async fn follow(socket: &Path, machine: &str, state: &State) -> Result<()> {
     }
 }
 
+/// Completes the WebSocket handshake only for a paired device's bearer token.
+async fn accept(stream: TcpStream) -> Result<(WebSocketStream<TcpStream>, String)> {
+    let mut device = None;
+    let ws = tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
+        let token = request
+            .headers()
+            .get(AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "));
+        let (status, reason) = match token.map(devices::authenticate) {
+            Some(Ok(Some(name))) => {
+                device = Some(name);
+                return Ok(response);
+            }
+            Some(Err(e)) => {
+                eprintln!("mphantd: {e:#}");
+                (StatusCode::INTERNAL_SERVER_ERROR, "device registry unreadable")
+            }
+            _ => (StatusCode::UNAUTHORIZED, "unknown or missing token"),
+        };
+        let mut refusal = ErrorResponse::new(Some(reason.to_owned()));
+        *refusal.status_mut() = status;
+        Err(refusal)
+    })
+    .await?;
+    Ok((ws, device.context("handshake accepted without a device")?))
+}
+
 async fn serve(stream: TcpStream, mut state: watch::Receiver<Arc<str>>) -> Result<()> {
-    let (mut sink, mut source) = tokio_tungstenite::accept_async(stream).await?.split();
+    let peer = stream.peer_addr()?;
+    let (ws, device) = accept(stream).await?;
+    eprintln!("mphantd: {device} connected from {peer}");
+    let (mut sink, mut source) = ws.split();
     loop {
         let message = state.borrow_and_update().clone();
         if !message.is_empty() {
@@ -93,8 +128,34 @@ async fn serve(stream: TcpStream, mut state: watch::Receiver<Arc<str>>) -> Resul
     }
 }
 
+const USAGE: &str = "usage: mphantd [pair <device> | revoke <device> | devices]";
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args[..] {
+        [] => {}
+        ["pair", name] => {
+            let token = devices::pair(name)?;
+            println!("{token}");
+            eprintln!("Paired `{name}`. Run on that device: mphant login {token}");
+            eprintln!("The token is not stored and cannot be shown again.");
+            return Ok(());
+        }
+        ["revoke", name] => return devices::revoke(name),
+        ["devices"] => {
+            for name in devices::names()? {
+                println!("{name}");
+            }
+            return Ok(());
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        }
+    }
+
     let listen = std::env::var("MPHANT_LISTEN").unwrap_or_else(|_| DEFAULT_ADDR.to_owned());
     let socket = herdr::socket_path()?;
     let machine = tokio::process::Command::new("hostname")

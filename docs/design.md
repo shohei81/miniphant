@@ -16,6 +16,7 @@ Grok Bot.
 
 | Area | Decision |
 | --- | --- |
+| Auth | Each device pairs once and gets a bearer token, sent in the WebSocket handshake. The hub stores only the token's SHA-256. No TLS in the hub; remote access goes through an encrypted network. |
 | Runtime | herdr owns agent terminals. Miniphant depends on it through the socket API and never forks it. |
 | Hub | `mphantd`, one per machine, written in Rust, single binary, SQLite and plain files. Runs next to herdr because the herdr socket is local. |
 | Machines | Local, remote (HTTPS and WebSocket, Tailscale as the documented path), SSH, cloud. A cloud host is just another machine. |
