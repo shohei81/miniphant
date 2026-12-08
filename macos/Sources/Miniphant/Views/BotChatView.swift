@@ -242,10 +242,7 @@ private struct MessageView: View {
 private struct ActionLine: View {
     let message: ChatMessage
 
-    /// The hub marks a failed action in its text.
-    private var failed: Bool {
-        message.done && message.text.hasSuffix("(failed)")
-    }
+    private var failed: Bool { message.failed }
 
     var body: some View {
         HStack(spacing: 6) {

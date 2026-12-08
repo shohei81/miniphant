@@ -601,11 +601,11 @@ async fn due_routine_is_said_in_the_bots_conversation_once() {
     )
     .unwrap();
 
-    let instruction = "Routine `brief`: Summarize my inbox.";
+    // The chat shows the user's words; the bot is told a routine asks.
     let said = next_chat(&mut seen).await;
-    assert_eq!((said.role, said.text.as_str()), (Role::Routine, instruction));
+    assert_eq!((said.role, said.text.as_str()), (Role::Routine, "Summarize my inbox."));
     let answer = bot_says(&mut seen).await;
-    assert_eq!(answer.last().unwrap(), &format!("You said: {instruction}"));
+    assert_eq!(answer.last().unwrap(), "You said: Routine `brief`: Summarize my inbox.");
 
     // It ran; it is not said again on the following ticks.
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1010,6 +1010,7 @@ async fn bot_says(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Vec<String> {
         match timeout(WAIT, seen.recv()).await.unwrap().unwrap() {
             Seen::Chat(bot, message) if bot == "pal" && message.done => said.push(match message.role {
                 Role::Bot => message.text,
+                role if message.failed => format!("{role:?}: {} (failed)", message.text),
                 role => format!("{role:?}: {}", message.text),
             }),
             Seen::Answered(bot) if bot == "pal" => return said,

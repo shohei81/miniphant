@@ -630,7 +630,10 @@ impl Hub {
                     let ran = if self.is_busy(&bot.name) {
                         Err(anyhow::anyhow!("the bot is busy"))
                     } else {
-                        self.say(&bot.name, Role::Routine, &routines::prompt(&routine))
+                        // The chat shows the user's words; the bot is also
+                        // told that a routine is asking.
+                        let prompt = routines::prompt(&routine);
+                        self.say(&bot.name, Role::Routine, &routine.what, Some(&prompt))
                             .and_then(|()| routines::mark(&bot.dir, &routine.name, now))
                     };
                     match ran {
@@ -701,7 +704,7 @@ impl Hub {
                 self.reload_bots()?;
             }
             Command::RemoveBot { bot } => self.remove_bot(&bot)?,
-            Command::Say { bot, text } => self.say(&bot, Role::User, &text)?,
+            Command::Say { bot, text } => self.say(&bot, Role::User, &text, None)?,
             Command::History { bot, limit } => {
                 return self.history(&bot, limit as usize).map(Outcome::History);
             }

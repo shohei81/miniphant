@@ -230,6 +230,10 @@ pub struct ChatMessage {
     pub text: String,
     /// False while the bot is still writing or the action still runs.
     pub done: bool,
+    /// The action did not succeed. Only actions fail; a bot that cannot
+    /// answer says so in a [`Role::Problem`] message.
+    #[serde(default)]
+    pub failed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

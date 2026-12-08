@@ -126,6 +126,8 @@ pub struct ChatMessage {
     pub text: String,
     /// False while the bot is still writing or the action still runs.
     pub done: bool,
+    /// The action did not succeed; only set on `Action` messages.
+    pub failed: bool,
 }
 
 impl From<mphant_protocol::ChatMessage> for ChatMessage {
@@ -143,6 +145,7 @@ impl From<mphant_protocol::ChatMessage> for ChatMessage {
             },
             text: message.text,
             done: message.done,
+            failed: message.failed,
         }
     }
 }

@@ -249,6 +249,7 @@ fn show(message: &ChatMessage, with_user: bool) {
         Role::User => {}
         Role::Routine => println!("> [routine] {text}"),
         Role::Bot => println!("{text}"),
+        Role::Action if message.failed => println!("  · {text} (failed)"),
         Role::Action => println!("  · {text}"),
         Role::Problem => println!("  ! {text}"),
     }

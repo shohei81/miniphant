@@ -200,10 +200,14 @@ private fun Message(message: ChatMessage) {
                 if (!message.done) CircularProgressIndicator(strokeWidth = 2.dp)
             }
             Text(
-                message.text,
+                if (message.failed) stringResource(R.string.chat_action_failed, message.text) else message.text,
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (message.failed) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

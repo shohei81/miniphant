@@ -140,6 +140,7 @@ impl<'a> Reply<'a> {
             role,
             text: text.to_owned(),
             done,
+            failed: false,
         }
     }
 
@@ -208,9 +209,7 @@ impl<'a> Reply<'a> {
         if let Some(title) = title.map(str::trim).filter(|t| !t.is_empty()) {
             message.text = title.to_owned();
         }
-        if status == Some("failed") {
-            message.text.push_str(" (failed)");
-        }
+        message.failed = status == Some("failed");
         message.done = matches!(status, Some("completed" | "failed"));
         if message.done {
             let (_, message) = self.actions.remove(at);
@@ -327,7 +326,15 @@ impl Hub {
     }
 
     /// Adds a message to the bot's conversation and has the bot answer it.
-    pub(crate) fn say(self: &Arc<Self>, bot: &str, role: Role, text: &str) -> Result<()> {
+    /// `prompt` is what the engine is given when that is more than the
+    /// message shown.
+    pub(crate) fn say(
+        self: &Arc<Self>,
+        bot: &str,
+        role: Role,
+        text: &str,
+        prompt: Option<&str>,
+    ) -> Result<()> {
         let text = text.trim();
         if text.is_empty() || text.chars().count() > MAX_SAY_CHARS {
             bail!("a message has 1 to {MAX_SAY_CHARS} characters");
@@ -339,7 +346,7 @@ impl Hub {
         chat.jobs
             .send(Job::Turn {
                 seq: message.seq,
-                text: text.to_owned(),
+                text: prompt.unwrap_or(text).to_owned(),
             })
             .ok()
             .context("the bot was removed")
