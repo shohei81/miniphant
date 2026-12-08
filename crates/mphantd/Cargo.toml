@@ -1,0 +1,15 @@
+[package]
+name = "mphantd"
+description = "Miniphant hub daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+mphant-protocol = { path = "../mphant-protocol" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "process"] }
+tokio-tungstenite = "0.30.0"
+futures-util = "0.3.34"

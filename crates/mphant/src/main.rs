@@ -1,87 +1,54 @@
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
-use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use anyhow::{Context, Result};
+use mphant_protocol::{DEFAULT_ADDR, ServerMessage};
+use tungstenite::Message;
 
-#[derive(Deserialize)]
-struct Response {
-    result: ResultBody,
-}
-
-#[derive(Deserialize)]
-struct ResultBody {
-    snapshot: Snapshot,
-}
-
-#[derive(Deserialize)]
-struct Snapshot {
-    workspaces: Vec<Workspace>,
-    agents: Vec<Agent>,
-}
-
-#[derive(Deserialize)]
-struct Workspace {
-    workspace_id: String,
-    label: String,
-}
-
-#[derive(Deserialize)]
-struct Agent {
-    agent: String,
-    agent_status: String,
-    workspace_id: String,
-    pane_id: String,
-    terminal_title_stripped: Option<String>,
-}
-
-fn run(program: &str, args: &[&str]) -> Result<Vec<u8>> {
-    let out = Command::new(program)
-        .args(args)
-        .output()
-        .with_context(|| format!("failed to run `{program}`"))?;
-    if !out.status.success() {
-        bail!(
-            "`{program} {}` failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
+fn print(machine: &str, sessions: &[mphant_protocol::Session]) {
+    println!("{machine}");
+    let mut workspace = None;
+    for s in sessions {
+        if workspace != Some(&s.workspace) {
+            println!("  {}", s.workspace);
+            workspace = Some(&s.workspace);
+        }
+        println!(
+            "    [{}] {} ({}) {}",
+            s.status,
+            s.agent,
+            s.pane_id,
+            s.title.as_deref().unwrap_or("")
         );
     }
-    Ok(out.stdout)
 }
 
-/// Lists this machine's herdr agents as machine → workspace → session.
-fn sessions() -> Result<()> {
-    let machine = String::from_utf8(run("hostname", &["-s"])?)?;
-    let raw = run("herdr", &["api", "snapshot"])?;
-    let snapshot = serde_json::from_slice::<Response>(&raw)
-        .context("unexpected `herdr api snapshot` output")?
-        .result
-        .snapshot;
-
-    println!("{}", machine.trim());
-    for ws in &snapshot.workspaces {
-        println!("  {}", ws.label);
-        for a in snapshot
-            .agents
-            .iter()
-            .filter(|a| a.workspace_id == ws.workspace_id)
-        {
-            let title = a.terminal_title_stripped.as_deref().unwrap_or("");
-            println!(
-                "    [{}] {} ({}) {}",
-                a.agent_status, a.agent, a.pane_id, title
-            );
+/// Prints the hub's session list as machine → workspace → session.
+/// With `watch`, keeps printing each update until the hub goes away.
+fn sessions(watch: bool) -> Result<()> {
+    let url = std::env::var("MPHANT_HUB").unwrap_or_else(|_| format!("ws://{DEFAULT_ADDR}"));
+    let (mut hub, _) =
+        tungstenite::connect(&url).with_context(|| format!("cannot reach mphantd at {url}"))?;
+    loop {
+        let Message::Text(text) = hub.read().context("lost connection to mphantd")? else {
+            continue;
+        };
+        let ServerMessage::Sessions { machine, sessions } =
+            serde_json::from_str(&text).context("unexpected message from mphantd")?;
+        print(&machine, &sessions);
+        if !watch {
+            return Ok(());
         }
     }
-    Ok(())
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let result = match args.first().map(String::as_str) {
-        Some("sessions") => sessions(),
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match args[..] {
+        ["sessions"] => sessions(false),
+        ["sessions", "--watch"] => sessions(true),
         _ => {
-            eprintln!("usage: mphant sessions");
+            eprintln!("usage: mphant sessions [--watch]");
             return ExitCode::from(2);
         }
     };

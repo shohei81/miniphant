@@ -7,5 +7,6 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-serde.workspace = true
+mphant-protocol = { version = "0.0.1", path = "../mphant-protocol" }
 serde_json.workspace = true
+tungstenite = "0.30.0"
