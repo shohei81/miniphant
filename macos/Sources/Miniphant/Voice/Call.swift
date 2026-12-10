@@ -1,0 +1,146 @@
+import Foundation
+import MphantFFI
+import Observation
+
+/// A voice call with a bot. The hub connects this Mac's microphone and
+/// speaker to a speech-to-speech model; the app carries sound both ways
+/// and shows what the hub writes into the bot's chat. Who is speaking, and
+/// when the bot is talked over, is the model's business.
+@MainActor
+@Observable
+final class Call {
+    enum Phase: Equatable {
+        case connecting
+        case live
+        /// Over, with the reason to show until the panel is closed.
+        case ended(CallObstacle)
+    }
+
+    /// What the call is doing, as the panel names it.
+    enum Activity {
+        case connecting, listening, speaking, working, muted, ended
+    }
+
+    let machine: MachineConnection
+    let ref: BotRef
+    private(set) var phase = Phase.connecting
+    /// While true the microphone's sound is not sent.
+    private(set) var muted = false
+    /// True while the bot's voice is coming out of the speaker.
+    private(set) var speaking = false
+    /// The conversation's last message when the call began; what the call
+    /// shows was said after it.
+    private var since: UInt64 = 0
+
+    @ObservationIgnored private var audio: CallAudio?
+    /// True while the hub has a call open for this device.
+    @ObservationIgnored private var placed = false
+    /// True once the call is over on this side, whatever is still under way.
+    @ObservationIgnored private var closed = false
+
+    init(machine: MachineConnection, ref: BotRef) {
+        self.machine = machine
+        self.ref = ref
+    }
+
+    var activity: Activity {
+        switch phase {
+        case .connecting: .connecting
+        case .ended: .ended
+        case .live where speaking: .speaking
+        case .live where isWorking: .working
+        case .live: muted ? .muted : .listening
+        }
+    }
+
+    /// The last thing the user said on this call, "…" while they say it.
+    var heard: String? {
+        spoken.last { $0.role == .user }?.text
+    }
+
+    /// What the bot said, or is saying, since the user last spoke.
+    var reply: String? {
+        guard let last = spoken.last(where: { $0.role == .user || $0.role == .bot }),
+            last.role == .bot
+        else { return nil }
+        return last.text
+    }
+
+    /// The call's part of the bot's conversation.
+    private var spoken: ArraySlice<ChatMessage> {
+        let messages = machine.chat(for: ref.bot).messages
+        return messages[(messages.firstIndex { $0.seq > since } ?? messages.endIndex)...]
+    }
+
+    /// A tool is running, or the bot's engine has work from the call.
+    private var isWorking: Bool {
+        machine.bot(named: ref.bot)?.busy == true
+            || spoken.contains { $0.role == .action && !$0.done }
+    }
+
+    /// Asks for the microphone if needed, has the hub place the call, and
+    /// opens the sound in both directions.
+    func start() async {
+        do {
+            if let obstacle = await CallPermission.microphone() { throw obstacle }
+            guard !closed else { return }
+            since = machine.chat(for: ref.bot).messages.last?.seq ?? 0
+            let audio = CallAudio { [weak self] playing in
+                Task { @MainActor in self?.speaking = playing }
+            }
+            // The bot may speak first, so its voice has somewhere to go
+            // before the hub is asked.
+            self.audio = audio
+            let send = try await machine.startCall(with: ref.bot, audio: audio)
+            placed = true
+            guard !closed else {
+                hangUp()
+                return
+            }
+            try audio.start(send: send)
+            audio.isMuted = muted
+            phase = .live
+        } catch {
+            guard !closed else { return }
+            closed = true
+            hangUp()
+            phase = .ended(error as? CallObstacle ?? CallObstacle(message: error.userMessage))
+        }
+    }
+
+    /// Hangs up.
+    func end() {
+        closed = true
+        hangUp()
+    }
+
+    /// The call is over without this side having ended it; the panel keeps
+    /// showing why until it is closed.
+    func finish(_ reason: String) {
+        guard !closed else { return }
+        closed = true
+        // The hub has let go of the call already.
+        placed = false
+        hangUp()
+        phase = .ended(CallObstacle(message: reason))
+    }
+
+    func toggleMute() {
+        muted.toggle()
+        audio?.isMuted = muted
+    }
+
+    private func hangUp() {
+        audio?.stop()
+        audio = nil
+        speaking = false
+        machine.releaseCallAudio()
+        guard placed else { return }
+        placed = false
+        Task {
+            // Nothing to tell the user if this fails: the hub ends a call
+            // with its connection anyway.
+            try? await machine.endCall()
+        }
+    }
+}

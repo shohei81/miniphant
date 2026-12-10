@@ -168,6 +168,8 @@ struct SidebarView: View {
     private func machineMenu(_ machine: MachineConnection) -> some View {
         Button("Rename…") { model.renaming = machine }
         Button("Pair Again…") { model.pairing = .repair(machine) }
+        Button("Voice…") { model.voiceSettings = .init(machine: machine) }
+            .disabled(!machine.canChangeVoice)
         Divider()
         Button("Remove…", role: .destructive) { model.removing = machine }
     }

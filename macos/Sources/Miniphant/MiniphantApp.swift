@@ -73,6 +73,9 @@ private struct RootView: View {
         .sheet(item: $model.botSheet) { request in
             BotSheet(model: model, request: request)
         }
+        .sheet(item: $model.voiceSettings) { request in
+            VoiceSheet(request: request)
+        }
         .alert("The Hub Did Not Do That", isPresented: presenting($model.failure), presenting: model.failure) {
             _ in
             Button("OK", role: .cancel) {}
@@ -148,6 +151,10 @@ private struct MachineMenuItems: View {
             Button("Pair Again…") {
                 model.pairing = model.selectedMachine.map(AppModel.PairingRequest.repair)
             }
+            Button("Voice…") {
+                model.voiceSettings = model.selectedMachine.map { .init(machine: $0) }
+            }
+                .disabled(model.selectedMachine?.canChangeVoice != true)
             Divider()
             Button("Remove…") { model.removing = model.selectedMachine }
         }

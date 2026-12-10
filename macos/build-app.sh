@@ -79,7 +79,10 @@ assemble_app() {
     # libghostty derives TERMINFO from the parent of its resources directory.
     cp -R "$vendor/Resources/ghostty/terminfo" "$app/Contents/Resources/"
     cp -R "$vendor/Resources/ghostty/themes" "$app/Contents/Resources/ghostty/"
-    codesign --force --sign - --identifier dev.miniphant.app "$app"
+    # The entitlement only matters under the hardened runtime, which a
+    # Developer ID signature needs; it is here so such a build can hear.
+    codesign --force --sign - --identifier dev.miniphant.app \
+        --entitlements "$here/Resources/Miniphant.entitlements" "$app"
 }
 
 fetch_ghostty

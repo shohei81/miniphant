@@ -50,6 +50,11 @@ final class MachineConnection: Identifiable {
     @ObservationIgnored var onApprovals: (([Approval], [UInt64]) -> Void)?
     /// Runs when a bot, by name, finished answering.
     @ObservationIgnored var onAnswered: ((String) -> Void)?
+    /// Runs when the hub ended the voice call, with its reason if it gave one.
+    @ObservationIgnored var onCallEnded: ((String?) -> Void)?
+    /// Where the bot's voice goes for the length of a call. The hub delivers
+    /// it on a thread of its own, which is why it is not kept on the main actor.
+    @ObservationIgnored private let callAudio = Guarded<CallAudio?>(nil)
     /// Conversations by bot name, kept from the first message or first look.
     @ObservationIgnored private var chats: [String: ChatLog] = [:]
     @ObservationIgnored private var hub: Hub?
@@ -88,6 +93,11 @@ final class MachineConnection: Identifiable {
         }
     }
 
+    /// Voice settings live on the hub and need control access to change.
+    var canChangeVoice: Bool {
+        state == .connected && control
+    }
+
     func session(id: String) -> Session? {
         sessions.first { $0.id == id }
     }
@@ -123,7 +133,7 @@ final class MachineConnection: Identifiable {
         let address = try pairingLinkAddress(link: link)
         generation += 1
         let generation = generation
-        let observer = HubEvents { [weak self] event in
+        let observer = HubEvents(callAudio: callAudio) { [weak self] event in
             guard let self, self.generation == generation else { return }
             self.handle(event)
         }
@@ -213,6 +223,38 @@ final class MachineConnection: Identifiable {
         try await liveHub().decide(approval: approval, allow: allow)
     }
 
+    /// The speech-to-speech model the hub uses for calls, if one is chosen.
+    func voice() async throws -> VoiceSettings? {
+        try await liveHub().voice()
+    }
+
+    func setVoice(_ voice: VoiceSettings?) async throws {
+        try await liveHub().setVoice(voice: voice)
+    }
+
+    /// Has the hub place a voice call with a bot. The bot's voice goes to
+    /// `audio` from now on; what is returned takes the microphone's sound,
+    /// on any thread.
+    func startCall(with bot: String, audio: CallAudio) async throws -> @Sendable (Data) -> Void {
+        let hub = try liveHub()
+        callAudio.withLock { $0 = audio }
+        do {
+            try await hub.startCall(bot: bot)
+        } catch {
+            releaseCallAudio()
+            throw error
+        }
+        return { hub.sendCallAudio(audio: $0) }
+    }
+
+    func endCall() async throws {
+        try await liveHub().endCall()
+    }
+
+    func releaseCallAudio() {
+        callAudio.withLock { $0 = nil }
+    }
+
     func setRoutine(_ routine: Routine, bot: String) async throws {
         try await liveHub().setRoutine(bot: bot, routine: routine)
     }
@@ -258,6 +300,8 @@ final class MachineConnection: Identifiable {
             chat(for: bot).apply(message)
         case .chatAnswered(let bot):
             onAnswered?(bot)
+        case .callEnded(let reason):
+            onCallEnded?(reason)
         case .chatCleared(let bot):
             chat(for: bot).clear()
         }
@@ -330,12 +374,15 @@ private final class HubEvents: HubObserver {
         case notice(Notice)
         case chatMessage(String, ChatMessage)
         case chatAnswered(String)
+        case callEnded(String?)
         case chatCleared(String)
     }
 
+    private let callAudio: Guarded<CallAudio?>
     private let deliver: @MainActor @Sendable (Event) -> Void
 
-    init(deliver: @escaping @MainActor @Sendable (Event) -> Void) {
+    init(callAudio: Guarded<CallAudio?>, deliver: @escaping @MainActor @Sendable (Event) -> Void) {
+        self.callAudio = callAudio
         self.deliver = deliver
     }
 
@@ -369,6 +416,19 @@ private final class HubEvents: HubObserver {
 
     func chatCleared(bot: String) {
         post(.chatCleared(bot))
+    }
+
+    // Sound does not wait for the main queue.
+    func callAudio(audio: Data) {
+        callAudio.withLock { $0 }?.play(audio)
+    }
+
+    func callInterrupted() {
+        callAudio.withLock { $0 }?.flush()
+    }
+
+    func callEnded(reason: String?) {
+        post(.callEnded(reason))
     }
 
     private func post(_ event: Event) {

@@ -13,6 +13,8 @@ struct BotChatView: View {
     /// Whether the end of the conversation is in view; only then does new
     /// text scroll it.
     @ViewState private var atBottom = true
+    /// The height of the message list, to tell its resizing from scrolling.
+    @ViewState private var viewport: CGFloat = 0
 
     private static let bottom = "bottom"
 
@@ -23,23 +25,30 @@ struct BotChatView: View {
         let approvals = machine.approvals.filter { $0.bot == bot.name }
         VStack(spacing: 0) {
             messageList(chat)
-            if !approvals.isEmpty {
+            if let call = model.call, call.ref == ref {
+                // On a call the panel takes the place of everything typed.
                 Divider()
-                VStack(spacing: 8) {
-                    ForEach(approvals, id: \.id) { approval in
-                        ApprovalCard(
-                            model: model,
-                            pending: AppModel.PendingApproval(machine: machine, approval: approval))
+                CallPanel(model: model, call: call, bot: bot)
+            } else {
+                if !approvals.isEmpty {
+                    Divider()
+                    VStack(spacing: 8) {
+                        ForEach(approvals, id: \.id) { approval in
+                            ApprovalCard(
+                                model: model,
+                                pending: AppModel.PendingApproval(
+                                    machine: machine, approval: approval))
+                        }
                     }
+                    .padding(12)
                 }
-                .padding(12)
-            }
-            if bot.busy {
+                if bot.busy {
+                    Divider()
+                    workingBar
+                }
                 Divider()
-                workingBar
+                composer
             }
-            Divider()
-            composer
         }
         // Again whenever the bot behind this view changes; reconnects reload
         // through the machine.
@@ -70,12 +79,22 @@ struct BotChatView: View {
                     Color.clear
                         .frame(height: 1)
                         .id(Self.bottom)
-                        .onGeometryChange(for: Bool.self) { marker in
+                        .onGeometryChange(for: Position.self) { marker in
                             // Within a line or two of the end counts as at the end.
                             let viewport = marker.bounds(of: .scrollView)?.height ?? 0
-                            return marker.frame(in: .scrollView).maxY <= viewport + 40
-                        } action: {
-                            atBottom = $0
+                            return Position(
+                                atBottom: marker.frame(in: .scrollView).maxY <= viewport + 40,
+                                viewport: viewport)
+                        } action: { position in
+                            let resized = position.viewport != viewport
+                            viewport = position.viewport
+                            if atBottom, !position.atBottom, resized {
+                                // What sits below the list grew over its end;
+                                // nobody scrolled away.
+                                proxy.scrollTo(Self.bottom, anchor: .bottom)
+                            } else {
+                                atBottom = position.atBottom
+                            }
                         }
                 }
                 .frame(maxWidth: .infinity)
@@ -91,6 +110,12 @@ struct BotChatView: View {
                 proxy.scrollTo(Self.bottom, anchor: .bottom)
             }
         }
+    }
+
+    /// Where the end of the conversation is, in a list of this height.
+    private struct Position: Equatable {
+        let atBottom: Bool
+        let viewport: CGFloat
     }
 
     /// What grows as a conversation moves on; a change means "follow it".
@@ -152,6 +177,16 @@ struct BotChatView: View {
                     Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6)
                 )
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(.separator))
+                Button {
+                    model.startCall(ref)
+                } label: {
+                    Label("Call", systemImage: "phone")
+                }
+                .labelStyle(.iconOnly)
+                .disabled(!machine.control)
+                .help(
+                    machine.control
+                        ? "Talk with \(bot.title)" : "This device is paired read-only and cannot call")
                 Button("Send", action: send)
                     .disabled(
                         !machine.control

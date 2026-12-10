@@ -57,7 +57,11 @@ final class AppModel {
         didSet { defaults.set(tab.rawValue, forKey: DefaultsKey.tab) }
     }
     var selection: SidebarSelection? {
-        didSet { saveSelection() }
+        didSet {
+            saveSelection()
+            // A call belongs to the chat it was started from.
+            if let call, selection != .bot(call.ref) { endCall() }
+        }
     }
     var searchText = ""
     var pairing: PairingRequest?
@@ -65,6 +69,17 @@ final class AppModel {
     var renaming: MachineConnection?
     var removing: MachineConnection?
     var botSheet: BotSheetRequest?
+    /// The voice settings sheet, and whether a call the hub has no voice
+    /// model for led to it.
+    struct VoiceSheetRequest: Identifiable {
+        let machine: MachineConnection
+        var forCall = false
+        var id: UUID { machine.id }
+    }
+
+    var voiceSettings: VoiceSheetRequest?
+    /// The voice call under way; there is one microphone, so one call.
+    private(set) var call: Call?
     /// The bot whose removal, or whose new conversation, waits for confirmation.
     var removingBot: BotRef?
     var resettingBot: BotRef?
@@ -73,7 +88,11 @@ final class AppModel {
     /// Approvals whose decision is on its way to the hub.
     private(set) var deciding: Set<ApprovalRef> = []
     /// False while the main window is closed.
-    var windowOpen = true
+    var windowOpen = true {
+        didSet {
+            if !windowOpen { endCall() }
+        }
+    }
     /// Bumped by menu commands; the views that own the fields move focus.
     private(set) var promptFocusRequests = 0
     private(set) var searchFocusRequests = 0
@@ -148,6 +167,7 @@ final class AppModel {
                 + machine.approvals.map { approvalID(machine, approval: $0.id) }
                 + machine.bots.map { replyID(machine, bot: $0.name) })
         machine.disconnect()
+        if call?.machine === machine { endCall() }
         PairingStore.remove(for: machine.id)
         machines.removeAll { $0.id == machine.id }
         saveRecords()
@@ -162,6 +182,11 @@ final class AppModel {
             guard let self, let machine else { return }
             self.announce(change, on: machine)
             self.updateBadge()
+            self.endCallIfLost(on: machine)
+        }
+        machine.onCallEnded = { [weak self, weak machine] reason in
+            guard let call = self?.call, call.machine === machine else { return }
+            call.finish(reason.map { "The call ended: \($0)." } ?? "The call ended.")
         }
         machine.onNotice = { [weak self, weak machine] notice in
             guard let self, let machine else { return }
@@ -174,6 +199,8 @@ final class AppModel {
         }
         machine.onAnswered = { [weak self, weak machine] bot in
             guard let self, let machine else { return }
+            // On a call with the bot the user hears what comes of it.
+            if let call = self.call, call.machine === machine, call.ref.bot == bot { return }
             self.announceReply(of: bot, on: machine)
         }
     }
@@ -256,6 +283,46 @@ final class AppModel {
     /// Machines a bot can be created on: connected, with control access.
     var machinesForNewBot: [MachineConnection] {
         machines.filter { $0.state == .connected && $0.control }
+    }
+
+    /// Starts a voice call with a bot, ending the one under way. A machine
+    /// without a voice model gets its voice settings instead.
+    func startCall(_ ref: BotRef) {
+        guard let machine = machine(id: ref.machine), machine.state == .connected, machine.control
+        else { return }
+        endCall()
+        let call = Call(machine: machine, ref: ref)
+        self.call = call
+        Task {
+            do {
+                guard try await machine.voice() != nil else {
+                    // Unless the user has moved on while the hub answered.
+                    if self.call === call {
+                        endCall()
+                        voiceSettings = VoiceSheetRequest(machine: machine, forCall: true)
+                    }
+                    return
+                }
+            } catch {
+                call.finish(error.userMessage)
+                return
+            }
+            await call.start()
+        }
+    }
+
+    func endCall() {
+        call?.end()
+        call = nil
+    }
+
+    /// A call cannot go on without its bot. A lost connection ends it
+    /// through the hub's own report.
+    private func endCallIfLost(on machine: MachineConnection) {
+        guard let call, call.machine === machine, machine.bot(named: call.ref.bot) == nil else {
+            return
+        }
+        endCall()
     }
 
     func stopBot(_ ref: BotRef) {

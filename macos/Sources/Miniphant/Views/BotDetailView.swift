@@ -23,6 +23,23 @@ struct BotDetailView: View {
                     ToolbarItemGroup {
                         Group {
                             Button {
+                                if model.call?.ref == ref {
+                                    model.endCall()
+                                } else {
+                                    model.startCall(ref)
+                                }
+                            } label: {
+                                if model.call?.ref == ref {
+                                    Label("End Call", systemImage: "phone.down.fill")
+                                } else {
+                                    Label("Call", systemImage: "phone")
+                                }
+                            }
+                            .help(
+                                !machine.control
+                                    ? "This device is paired read-only and cannot call"
+                                    : model.call?.ref == ref ? "End the call" : "Talk with the bot")
+                            Button {
                                 model.resettingBot = ref
                             } label: {
                                 Label("New Conversation", systemImage: "square.and.pencil")
