@@ -25,9 +25,12 @@ class MiniphantApp : Application() {
         private set
     lateinit var calls: Calls
         private set
+    lateinit var appearance: Appearance
+        private set
 
     override fun onCreate() {
         super.onCreate()
+        appearance = Appearance(this)
         notifier = Notifier(this)
         hubs = HubRepository(MachineStore(this), scope)
         calls = Calls(this, hubs)

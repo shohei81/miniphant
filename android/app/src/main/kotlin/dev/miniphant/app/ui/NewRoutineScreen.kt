@@ -2,37 +2,21 @@ package dev.miniphant.app.ui
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
-import androidx.compose.material3.TimePickerDialog
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TimePickerDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
@@ -49,7 +33,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import dev.miniphant.app.BotKey
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
@@ -105,176 +88,189 @@ fun NewRoutineScreen(
     var pickingTime by rememberSaveable { mutableStateOf(false) }
     var pickingDay by rememberSaveable { mutableStateOf(false) }
 
-    Scaffold(
-        modifier = Modifier.imePadding(),
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.new_routine_for, title ?: bot)) },
-                navigationIcon = { BackButton(onBack) },
-            )
-        },
-        snackbarHost = { SnackbarHost(commands.refusals) },
+    Page(
+        top = { DetailBar(stringResource(R.string.new_routine_for, title ?: bot), onBack) },
+        commands = commands,
+        keyboard = true,
     ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            OutlinedTextField(
+        Form(padding) {
+            Field(
                 value = what,
                 onValueChange = { what = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.routine_what)) },
-                supportingText = { Text(stringResource(R.string.routine_what_hint)) },
+                label = stringResource(R.string.routine_what),
+                hint = stringResource(R.string.routine_what_hint),
+                singleLine = false,
                 minLines = 3,
             )
-            OutlinedTextField(
+            Field(
                 value = name,
                 onValueChange = { name = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.routine_name)) },
-                supportingText = { Text(stringResource(R.string.identifier_hint)) },
+                label = stringResource(R.string.routine_name),
+                hint = stringResource(R.string.identifier_hint),
                 // An identifier, typed as it is.
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
                     autoCorrectEnabled = false,
                 ),
-                singleLine = true,
             )
 
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                for (entry in Schedule.entries) {
-                    SegmentedButton(
-                        selected = entry == schedule,
-                        onClick = { schedule = entry },
-                        shape = SegmentedButtonDefaults.itemShape(entry.ordinal, Schedule.entries.size),
-                    ) {
-                        Text(stringResource(entry.label))
-                    }
-                }
-            }
+            Tabs(Schedule.entries, selected = schedule, onSelect = { schedule = it }) { stringResource(it.label) }
             when (schedule) {
-                Schedule.TimeOfDay -> {
-                    Setting(stringResource(R.string.routine_time), stringResource(R.string.routine_time_hint)) {
-                        OutlinedButton(onClick = { pickingTime = true }) { Text(clock(hour, minute)) }
-                    }
-                    Column {
-                        val locale = LocalLocale.current.platformLocale
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for ((index, day) in weekdays.withIndex()) {
-                                FilterChip(
-                                    selected = day in days,
-                                    onClick = { days = if (day in days) days - day else days + day },
-                                    label = {
-                                        Text(DayOfWeek.of(index + 1).getDisplayName(TextStyle.SHORT, locale))
-                                    },
-                                )
-                            }
+                Schedule.TimeOfDay -> SettingsGroup(label = null) {
+                    row {
+                        SettingsRow(
+                            stringResource(R.string.routine_time),
+                            second = stringResource(R.string.routine_time_hint),
+                        ) {
+                            PillButton(clock(hour, minute), onClick = { pickingTime = true }, small = true)
                         }
-                        Hint(stringResource(R.string.routine_days_hint))
+                    }
+                    row {
+                        Column(
+                            Modifier.padding(horizontal = Theme.space.x14, vertical = Theme.space.x12),
+                            verticalArrangement = Arrangement.spacedBy(Theme.space.x8),
+                        ) {
+                            val locale = LocalLocale.current.platformLocale
+                            FlowRow(
+                                // The first label, not the fill behind it, stands on the rail of the hint below.
+                                Modifier.offset(x = -Theme.space.x14),
+                                horizontalArrangement = Arrangement.spacedBy(Theme.space.x2),
+                                verticalArrangement = Arrangement.spacedBy(Theme.space.x8),
+                            ) {
+                                for ((index, day) in weekdays.withIndex()) {
+                                    Chip(
+                                        DayOfWeek.of(index + 1).getDisplayName(TextStyle.SHORT, locale),
+                                        selected = day in days,
+                                        onClick = { days = if (day in days) days - day else days + day },
+                                        role = Role.Checkbox,
+                                    )
+                                }
+                            }
+                            Text(
+                                stringResource(R.string.routine_days_hint),
+                                style = Theme.type.label,
+                                color = Theme.colors.secondary,
+                            )
+                        }
                     }
                 }
 
                 Schedule.Interval -> Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Theme.space.x12),
+                    verticalAlignment = Alignment.Bottom,
                 ) {
-                    OutlinedTextField(
+                    Field(
                         value = amount,
                         onValueChange = { amount = it },
-                        modifier = Modifier.width(96.dp),
-                        label = { Text(stringResource(R.string.routine_every)) },
+                        label = stringResource(R.string.routine_every),
+                        modifier = Modifier.width(Theme.size.amountField),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
                     )
-                    SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
-                        for (entry in IntervalUnit.entries) {
-                            SegmentedButton(
-                                selected = entry == unit,
-                                onClick = { unit = entry },
-                                shape = SegmentedButtonDefaults.itemShape(entry.ordinal, IntervalUnit.entries.size),
-                            ) {
-                                Text(stringResource(entry.label))
+                    Tabs(
+                        IntervalUnit.entries,
+                        selected = unit,
+                        onSelect = { unit = it },
+                        Modifier.padding(bottom = Theme.space.x8),
+                    ) { stringResource(it.label) }
+                }
+            }
+
+            SettingsGroup(label = null) {
+                row {
+                    SettingsRow(
+                        stringResource(R.string.routine_report),
+                        // The whole line flips the switch, not just the switch itself.
+                        Modifier.toggleable(report, role = Role.Switch, onValueChange = { report = it }),
+                        second = stringResource(R.string.routine_report_hint),
+                    ) {
+                        Toggle(report)
+                    }
+                }
+                row {
+                    SettingsRow(
+                        stringResource(R.string.routine_last_day),
+                        second = stringResource(R.string.routine_last_day_hint),
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
+                            if (until != null) {
+                                PillButton(stringResource(R.string.clear), onClick = { until = null }, small = true)
                             }
+                            PillButton(
+                                until ?: stringResource(R.string.routine_no_last_day),
+                                onClick = { pickingDay = true },
+                                small = true,
+                            )
                         }
                     }
                 }
             }
 
-            Setting(
-                stringResource(R.string.routine_report),
-                stringResource(R.string.routine_report_hint),
-                // The whole line flips the switch, not just the switch itself.
-                Modifier.toggleable(report, role = Role.Switch, onValueChange = { report = it }),
-            ) {
-                Switch(checked = report, onCheckedChange = null)
-            }
-            Setting(stringResource(R.string.routine_last_day), stringResource(R.string.routine_last_day_hint)) {
-                if (until != null) {
-                    TextButton(onClick = { until = null }) { Text(stringResource(R.string.clear)) }
-                }
-                OutlinedButton(onClick = { pickingDay = true }) {
-                    Text(until ?: stringResource(R.string.routine_no_last_day))
-                }
-            }
-
-            if (machine.readOnly) ReadOnlyLine()
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Button(
-                    onClick = {
-                        val timed = schedule == Schedule.TimeOfDay
-                        val routine = Routine(
-                            name = name.trim(),
-                            what = what.trim(),
-                            at = if (timed) clock(hour, minute) else null,
-                            days = if (timed) weekdays.filter { it in days } else emptyList(),
-                            every = if (timed) null else amount.trim() + unit.suffix,
-                            report = report,
-                            until = until,
-                            // Derived by the hub; it ignores what a client sends here.
-                            schedule = "",
-                        )
-                        commands.send {
-                            hubs.setRoutine(BotKey(machine.id, bot), routine)
-                            onDone()
-                        }
-                    },
-                    enabled = machine.controllable && !commands.busy && name.isNotBlank() && what.isNotBlank(),
-                ) {
-                    Text(stringResource(R.string.add_routine))
-                }
-            }
+            if (machine.readOnly) FormText(stringResource(R.string.read_only))
+            PillButton(
+                stringResource(R.string.add_routine),
+                onClick = {
+                    val timed = schedule == Schedule.TimeOfDay
+                    val routine = Routine(
+                        name = name.trim(),
+                        what = what.trim(),
+                        at = if (timed) clock(hour, minute) else null,
+                        days = if (timed) weekdays.filter { it in days } else emptyList(),
+                        every = if (timed) null else amount.trim() + unit.suffix,
+                        report = report,
+                        until = until,
+                        // Derived by the hub; it ignores what a client sends here.
+                        schedule = "",
+                    )
+                    commands.send {
+                        hubs.setRoutine(BotKey(machine.id, bot), routine)
+                        onDone()
+                    }
+                },
+                Modifier.fillMaxWidth(),
+                kind = ButtonKind.Primary,
+                enabled = machine.controllable && !commands.busy && name.isNotBlank() && what.isNotBlank(),
+            )
         }
     }
 
     if (pickingTime) {
         val picked = rememberTimePickerState(initialHour = hour, initialMinute = minute, is24Hour = true)
-        TimePickerDialog(
-            onDismissRequest = { pickingTime = false },
-            confirmButton = {
-                TextButton(
+        Sheet(
+            title = stringResource(R.string.routine_time),
+            onDismiss = { pickingTime = false },
+            text = stringResource(R.string.routine_time_hint),
+            flush = true,
+            buttons = {
+                PillButton(stringResource(R.string.cancel), onClick = { pickingTime = false }, Modifier.weight(1f))
+                PillButton(
+                    stringResource(android.R.string.ok),
                     onClick = {
                         hour = picked.hour
                         minute = picked.minute
                         pickingTime = false
                     },
-                ) {
-                    Text(stringResource(android.R.string.ok))
-                }
-            },
-            title = { Text(stringResource(R.string.routine_time_hint)) },
-            dismissButton = {
-                TextButton(onClick = { pickingTime = false }) { Text(stringResource(R.string.cancel)) }
+                    Modifier.weight(1f),
+                    kind = ButtonKind.Primary,
+                )
             },
         ) {
-            TimePicker(picked)
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                // The dial is the one surface Material would leave unseen on the background.
+                TimePicker(picked, colors = TimePickerDefaults.colors(clockDialColor = Theme.colors.fill))
+            }
         }
     }
     if (pickingDay) {
         val picked = rememberDatePickerState()
-        DatePickerDialog(
-            onDismissRequest = { pickingDay = false },
-            confirmButton = {
-                TextButton(
+        Sheet(
+            title = stringResource(R.string.routine_last_day),
+            onDismiss = { pickingDay = false },
+            text = stringResource(R.string.routine_last_day_hint),
+            flush = true,
+            buttons = {
+                PillButton(stringResource(R.string.cancel), onClick = { pickingDay = false }, Modifier.weight(1f))
+                PillButton(
+                    stringResource(android.R.string.ok),
                     onClick = {
                         // The picker reports the chosen day as midnight UTC.
                         until = picked.selectedDateMillis?.let {
@@ -282,45 +278,16 @@ fun NewRoutineScreen(
                         }
                         pickingDay = false
                     },
+                    Modifier.weight(1f),
+                    kind = ButtonKind.Primary,
                     enabled = picked.selectedDateMillis != null,
-                ) {
-                    Text(stringResource(android.R.string.ok))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pickingDay = false }) { Text(stringResource(R.string.cancel)) }
+                )
             },
         ) {
-            DatePicker(picked)
+            DatePicker(picked, title = null, headline = null, showModeToggle = false)
         }
     }
 }
 
 /** A time of day the way the hub reads and prints it. */
 private fun clock(hour: Int, minute: Int): String = "%02d:%02d".format(Locale.ROOT, hour, minute)
-
-/** A labelled control on one line, with its explanation underneath the label. */
-@Composable
-private fun Setting(
-    label: String,
-    hint: String,
-    modifier: Modifier = Modifier,
-    control: @Composable () -> Unit,
-) {
-    Row(
-        modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge)
-            Hint(hint)
-        }
-        control()
-    }
-}
-
-@Composable
-private fun Hint(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}

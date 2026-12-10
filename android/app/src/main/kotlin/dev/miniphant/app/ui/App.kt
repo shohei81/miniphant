@@ -18,6 +18,7 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.miniphant.app.Appearance
 import dev.miniphant.app.BotKey
 import dev.miniphant.app.Destination
 import dev.miniphant.app.HubRepository
@@ -45,7 +46,7 @@ private sealed interface Screen {
     /** [replaces] is the machine being paired again, if any. */
     data class Pairing(val replaces: String?) : Screen
 
-    data object Machines : Screen
+    data object Settings : Screen
 
     data class Voice(val machineId: String) : Screen
 
@@ -53,7 +54,7 @@ private sealed interface Screen {
     fun encode(): String =
         when (this) {
             Home -> "home"
-            Machines -> "machines"
+            Settings -> "settings"
             is Pairing -> "pairing|${replaces.orEmpty()}"
             is BotForm -> "bot-form|$machineId|${bot.orEmpty()}"
             is Bot -> "bot|${key.machineId}|${key.name}"
@@ -68,7 +69,7 @@ private sealed interface Screen {
             val parts = text.split('|', limit = 3)
             return when (parts[0]) {
                 "home" -> Home
-                "machines" -> Machines
+                "settings" -> Settings
                 "pairing" -> Pairing(parts[1].ifEmpty { null })
                 "bot-form" -> BotForm(parts[1], parts[2].ifEmpty { null })
                 "bot" -> Bot(BotKey(parts[1], parts[2]))
@@ -92,6 +93,7 @@ fun App(
     hubs: HubRepository,
     calls: Calls,
     notifier: Notifier,
+    appearance: Appearance,
     requested: Destination?,
     onRequestShown: () -> Unit,
 ) {
@@ -164,15 +166,15 @@ fun App(
         when (screen) {
             Screen.Home -> HomeScreen(
                 hubs = hubs,
+                calls = calls,
                 machines = machines,
                 tab = tab,
                 onTab = { tab = it },
                 onOpenSession = { backStack += Screen.Session(it) },
                 onOpenBot = { backStack += Screen.Bot(it) },
                 onNewBot = { backStack += Screen.BotForm(it, bot = null) },
-                onEditBot = { backStack += Screen.BotForm(it.machineId, it.name) },
                 onPair = { replaces -> backStack += Screen.Pairing(replaces) },
-                onMachines = { backStack += Screen.Machines },
+                onSettings = { backStack += Screen.Settings },
             )
 
             is Screen.Session -> SessionScreen(
@@ -238,8 +240,9 @@ fun App(
                 onBack = ::back,
             )
 
-            Screen.Machines -> MachinesScreen(
+            Screen.Settings -> SettingsScreen(
                 machines = machines,
+                appearance = appearance,
                 onRename = hubs::rename,
                 onRemove = hubs::remove,
                 onPair = { replaces -> backStack += Screen.Pairing(replaces) },

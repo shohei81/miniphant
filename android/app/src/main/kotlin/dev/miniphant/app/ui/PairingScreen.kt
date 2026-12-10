@@ -5,29 +5,18 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedSecureTextField
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,11 +26,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
@@ -68,7 +56,6 @@ private fun candidate(text: String): Candidate? {
  * The link is a credential, so none of this state is saved with the
  * activity: after a rotation it has to be entered again.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PairingScreen(
     machines: List<MachineState>,
@@ -88,15 +75,7 @@ fun PairingScreen(
     }
     BackHandler(onBack = stepBack)
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.pairing_title)) },
-                navigationIcon = { BackButton(stepBack) },
-            )
-        },
-    ) { padding ->
-        val modifier = Modifier.fillMaxSize().padding(padding)
+    Page(top = { DetailBar(stringResource(R.string.pairing_title), stepBack) }, keyboard = true) { padding ->
         val found = candidate
         when {
             found != null -> Confirm(
@@ -104,7 +83,7 @@ fun PairingScreen(
                 replaces = replaces ?: machines.find { it.address == found.address },
                 onPair = { name -> onPair(found.link, name) },
                 onCancel = stepBack,
-                modifier,
+                padding,
             )
 
             scanning -> Scan(
@@ -112,16 +91,16 @@ fun PairingScreen(
                     scanning = false
                     candidate = it
                 },
-                modifier,
+                Modifier.fillMaxSize().padding(padding),
             )
 
-            else -> Enter(onFound = { candidate = it }, onScan = { scanning = true }, modifier)
+            else -> Enter(onFound = { candidate = it }, onScan = { scanning = true }, padding)
         }
     }
 }
 
 @Composable
-private fun Enter(onFound: (Candidate) -> Unit, onScan: () -> Unit, modifier: Modifier = Modifier) {
+private fun Enter(onFound: (Candidate) -> Unit, onScan: () -> Unit, padding: PaddingValues) {
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -133,28 +112,20 @@ private fun Enter(onFound: (Candidate) -> Unit, onScan: () -> Unit, modifier: Mo
     val askForCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) onScan() else cameraDenied = true
     }
+    val camera = context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
 
     fun submit(text: String) {
         val found = candidate(text)
         if (found != null) onFound(found) else rejected = text
     }
 
-    Column(
-        modifier.verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(stringResource(R.string.pairing_intro), style = MaterialTheme.typography.bodyLarge)
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small) {
-            SelectionContainer {
-                Text(
-                    stringResource(R.string.pairing_command),
-                    Modifier.fillMaxWidth().padding(12.dp),
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
-        }
-        if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
-            Button(
+    Form(padding) {
+        FormText(stringResource(R.string.pairing_intro))
+        Well(stringResource(R.string.pairing_command))
+        if (camera) {
+            // Scanning is what most come here to do; without a camera, continuing with a typed link is.
+            PillButton(
+                stringResource(R.string.scan_qr),
                 onClick = {
                     val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA)
                     if (granted == PackageManager.PERMISSION_GRANTED) {
@@ -164,44 +135,35 @@ private fun Enter(onFound: (Candidate) -> Unit, onScan: () -> Unit, modifier: Mo
                     }
                 },
                 Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.scan_qr))
-            }
-            if (cameraDenied) {
-                Text(
-                    stringResource(R.string.camera_denied),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
+                kind = ButtonKind.Primary,
+            )
+            if (cameraDenied) FormText(stringResource(R.string.camera_denied), problem = true)
         }
         // A secure field shows dots and is typed as a password, so the link
         // neither lingers on screen nor ends up in the keyboard's suggestions.
-        OutlinedSecureTextField(
+        SecretField(
             state = link,
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.pairing_link)) },
-            supportingText = if (invalid) {
-                { Text(stringResource(R.string.pairing_link_invalid)) }
-            } else {
-                null
-            },
-            isError = invalid,
+            label = stringResource(R.string.pairing_link),
+            problem = if (invalid) stringResource(R.string.pairing_link_invalid) else null,
         )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-            TextButton(
+        Row(horizontalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
+            PillButton(
+                stringResource(R.string.paste),
                 onClick = {
                     scope.launch {
                         val pasted = clipboard.getClipEntry()?.clipData?.getItemAt(0)?.text
                         if (pasted != null) submit(pasted.toString())
                     }
                 },
-            ) {
-                Text(stringResource(R.string.paste))
-            }
-            Button(onClick = { submit(link.text.toString()) }, enabled = link.text.isNotBlank()) {
-                Text(stringResource(R.string.continue_))
-            }
+                Modifier.weight(1f),
+            )
+            PillButton(
+                stringResource(R.string.continue_),
+                onClick = { submit(link.text.toString()) },
+                Modifier.weight(1f),
+                kind = if (camera) ButtonKind.Default else ButtonKind.Primary,
+                enabled = link.text.isNotBlank(),
+            )
         }
     }
 }
@@ -218,17 +180,20 @@ private fun Scan(onFound: (Candidate) -> Unit, modifier: Modifier = Modifier) {
             },
             Modifier.fillMaxSize(),
         )
-        Surface(
-            Modifier.align(Alignment.BottomCenter).padding(24.dp),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            Text(
-                stringResource(if (foreign) R.string.scan_not_pairing_code else R.string.scan_hint),
-                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
+        // On the background rather than on the picture, so that it reads whatever the camera sees.
+        val shape = RoundedCornerShape(Theme.radius.field)
+        Text(
+            stringResource(if (foreign) R.string.scan_not_pairing_code else R.string.scan_hint),
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(Theme.space.x24)
+                .clip(shape)
+                .background(Theme.colors.background)
+                .border(Theme.size.line, Theme.colors.line, shape)
+                .padding(horizontal = Theme.space.x16, vertical = Theme.space.x12),
+            style = Theme.type.second,
+            color = if (foreign) Theme.colors.danger else Theme.colors.ink,
+        )
     }
 }
 
@@ -238,37 +203,32 @@ private fun Confirm(
     replaces: MachineState?,
     onPair: (name: String?) -> Unit,
     onCancel: () -> Unit,
-    modifier: Modifier = Modifier,
+    padding: PaddingValues,
 ) {
     var name by rememberSaveable { mutableStateOf("") }
-    Column(
-        modifier.verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Column {
-            Text(
-                stringResource(R.string.hub_address),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(address, style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Monospace)
+    Form(padding) {
+        Labelled(stringResource(R.string.hub_address)) {
+            Well(address)
         }
-        Text(stringResource(R.string.pairing_confirm), style = MaterialTheme.typography.bodyMedium)
+        FormText(stringResource(R.string.pairing_confirm))
         if (replaces != null) {
-            Text(stringResource(R.string.pairing_replaces, replaces.name), style = MaterialTheme.typography.bodyMedium)
+            FormText(stringResource(R.string.pairing_replaces, replaces.name))
         } else {
-            OutlinedTextField(
+            Field(
                 value = name,
                 onValueChange = { name = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.machine_name)) },
-                supportingText = { Text(stringResource(R.string.machine_name_hint)) },
-                singleLine = true,
+                label = stringResource(R.string.machine_name),
+                hint = stringResource(R.string.machine_name_hint),
             )
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-            OutlinedButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
-            Button(onClick = { onPair(name.trim().ifEmpty { null }) }) { Text(stringResource(R.string.pair)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
+            PillButton(stringResource(R.string.cancel), onCancel, Modifier.weight(1f))
+            PillButton(
+                stringResource(R.string.pair),
+                onClick = { onPair(name.trim().ifEmpty { null }) },
+                Modifier.weight(1f),
+                kind = ButtonKind.Primary,
+            )
         }
     }
 }

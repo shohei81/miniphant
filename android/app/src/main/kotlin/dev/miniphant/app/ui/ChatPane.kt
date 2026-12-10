@@ -1,5 +1,6 @@
 package dev.miniphant.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,20 +8,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,14 +27,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.BotKey
 import dev.miniphant.app.HubRepository
@@ -96,142 +87,104 @@ fun ChatPane(
 
     Column(modifier) {
         if (messages.isEmpty() && approvals.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    stringResource(R.string.chat_empty, bot.title),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
+            EmptyState(stringResource(R.string.chat_empty, bot.title), Modifier.weight(1f))
         } else {
             // Laid out from the bottom, so a reply that is still being
             // written grows upwards and its last line stays in view.
+            val newestFirst = messages.asReversed()
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth(),
                 state = list,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = Theme.space.x16, vertical = Theme.space.x12),
                 reverseLayout = true,
-                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Top),
+                verticalArrangement = Arrangement.Bottom,
             ) {
                 items(approvals.asReversed(), key = { "approval/${it.id}" }) { approval ->
-                    ApprovalCard(hubs, machine, approval, commands)
+                    ApprovalCard(hubs, machine, approval, commands, Modifier.padding(top = Theme.space.x14))
                 }
-                items(messages.asReversed(), key = { it.seq.toLong() }) { message -> Message(message) }
+                itemsIndexed(newestFirst, key = { _, message -> message.seq.toLong() }) { index, message ->
+                    // The steps of one run stand together as lines of one paragraph.
+                    val earlier = newestFirst.getOrNull(index + 1)
+                    val joined = message.role == ChatRole.ACTION && earlier?.role == ChatRole.ACTION
+                    val gap = if (joined || earlier == null) Theme.size.none else Theme.space.x14
+                    Message(message, Modifier.padding(top = gap))
+                }
             }
         }
 
         if (!connected) {
-            Text(
-                machine.describeStatus(LocalResources.current),
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
+            Problem(machine.describeStatus(LocalResources.current), rail = Theme.space.x16)
         } else if (machine.readOnly) {
-            ReadOnlyLine()
+            ReadOnlyLine(rail = Theme.space.x16)
         }
-        if (bot.busy) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                Text(
-                    stringResource(R.string.chat_working, bot.title),
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                TextButton(onClick = { commands.send { hubs.stop(key) } }, enabled = machine.controllable) {
-                    Icon(painterResource(R.drawable.ic_stop), contentDescription = null, Modifier.size(18.dp))
-                    Text(stringResource(R.string.stop), Modifier.padding(start = 4.dp))
-                }
-            }
-        }
-        OutlinedTextField(
+        val stop = { commands.send { hubs.stop(key) } }
+        Composer(
             value = draft,
             onValueChange = { draft = it },
-            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-            enabled = machine.controllable,
-            placeholder = { Text(stringResource(R.string.chat_hint, bot.title)) },
-            trailingIcon = {
-                IconButton(
-                    onClick = {
-                        val text = draft.trim()
-                        commands.send {
-                            hubs.say(key, text)
-                            // Only a message the hub took leaves the field. A busy bot answers it afterwards.
-                            if (draft.trim() == text) draft = ""
-                            scope.launch { list.scrollToItem(0) }
-                        }
-                    },
-                    enabled = machine.controllable && draft.isNotBlank(),
-                ) {
-                    Icon(painterResource(R.drawable.ic_send), stringResource(R.string.send))
+            placeholder = stringResource(R.string.chat_hint, bot.title),
+            onSend = {
+                val text = draft.trim()
+                commands.send {
+                    hubs.say(key, text)
+                    // Only a message the hub took leaves the field. A busy bot answers it afterwards.
+                    if (draft.trim() == text) draft = ""
+                    scope.launch { list.scrollToItem(0) }
                 }
             },
-            maxLines = 5,
+            enabled = machine.controllable,
+            onStop = stop.takeIf { bot.busy },
         )
     }
 }
 
 @Composable
-private fun Message(message: ChatMessage) {
+private fun Message(message: ChatMessage, modifier: Modifier = Modifier) {
     when (message.role) {
-        ChatRole.USER -> Said(message.text, label = null, MaterialTheme.colorScheme.primaryContainer)
+        ChatRole.USER -> Said(message.text, label = null, modifier)
 
-        ChatRole.ROUTINE -> Said(
-            message.text,
-            label = stringResource(R.string.chat_from_routine),
-            MaterialTheme.colorScheme.secondaryContainer,
-        )
+        ChatRole.ROUTINE -> Said(message.text, label = stringResource(R.string.chat_from_routine), modifier)
 
         // Selectable: an answer is often something to copy.
-        ChatRole.BOT -> SelectionContainer { MarkdownText(message.text, Modifier.fillMaxWidth()) }
+        ChatRole.BOT -> SelectionContainer(modifier) { MarkdownText(message.text, Modifier.fillMaxWidth()) }
 
         ChatRole.ACTION -> Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier,
+            horizontalArrangement = Arrangement.spacedBy(Theme.space.x8),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // The width is kept when the action is over, so the lines of a run stay aligned.
-            Box(Modifier.size(12.dp)) {
-                if (!message.done) CircularProgressIndicator(strokeWidth = 2.dp)
-            }
+            if (!message.done) Spinner()
             Text(
                 if (message.failed) stringResource(R.string.chat_action_failed, message.text) else message.text,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-                color = if (message.failed) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+                style = Theme.type.second,
+                color = if (message.failed) Theme.colors.danger else Theme.colors.secondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
 
-        ChatRole.PROBLEM -> Surface(
-            Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.errorContainer,
-        ) {
-            Text(message.text, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
-        }
+        ChatRole.PROBLEM -> Text(
+            message.text,
+            modifier.fillMaxWidth(),
+            style = Theme.type.body,
+            color = Theme.colors.danger,
+        )
     }
 }
 
 /** Something said to the bot, by the user or, with a [label], on their behalf. */
 @Composable
-private fun Said(text: String, label: String?, color: Color) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        Surface(Modifier.widthIn(max = 320.dp), shape = MaterialTheme.shapes.large, color = color) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                if (label != null) Text(label, style = MaterialTheme.typography.labelSmall)
-                Text(text, style = MaterialTheme.typography.bodyLarge)
-            }
+private fun Said(text: String, label: String?, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Column(
+            Modifier
+                .fillMaxWidth(Theme.BUBBLE_SHARE)
+                .wrapContentWidth(Alignment.End)
+                .clip(RoundedCornerShape(Theme.radius.bubble))
+                .background(Theme.colors.fill)
+                .padding(horizontal = Theme.space.x14, vertical = Theme.space.x8),
+        ) {
+            if (label != null) Text(label, style = Theme.type.label, color = Theme.colors.secondary)
+            Text(text, style = Theme.type.body)
         }
     }
 }

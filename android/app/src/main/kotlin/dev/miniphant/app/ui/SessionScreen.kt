@@ -1,28 +1,19 @@
 package dev.miniphant.app.ui
 
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,18 +22,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.node.Ref
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -50,8 +33,10 @@ import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
 import dev.miniphant.app.SessionKey
+import dev.miniphant.app.SessionStatus
 import dev.miniphant.app.describeStatus
 import dev.miniphant.app.kind
+import dev.miniphant.app.name
 import kotlinx.coroutines.delay
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.Session
@@ -62,25 +47,33 @@ private const val REFRESH_MILLIS = 1000L
 
 /**
  * A key herdr understands and the cap its button shows. Key caps are not
- * translated; [spoken] names the ones a screen reader cannot read out.
+ * translated; [spoken] names the ones a screen reader cannot read out, and
+ * [icon] draws the one whose name would not fit a narrow button.
  */
-private class QuickKey(val key: String, val cap: String, @param:StringRes val spoken: Int? = null)
+private class QuickKey(
+    val key: String,
+    val cap: String,
+    @param:StringRes val spoken: Int? = null,
+    @param:DrawableRes val icon: Int? = null,
+)
 
-private val quickKeys = listOf(
-    QuickKey("enter", "Enter"),
-    QuickKey("esc", "Esc"),
+private val enter = QuickKey("enter", "Enter", icon = R.drawable.ic_enter)
+private val escape = QuickKey("esc", "Esc")
+private val digits = listOf(QuickKey("1", "1"), QuickKey("2", "2"), QuickKey("3", "3"))
+
+/** What answers most of an agent's questions; offered wherever a session waits. */
+private val answers = listOf(enter) + digits + escape
+
+/** Every key the app can press in a session. */
+private val keys = listOf(
+    enter,
+    escape,
     QuickKey("tab", "Tab"),
     QuickKey("up", "↑", R.string.key_up),
     QuickKey("down", "↓", R.string.key_down),
-    QuickKey("1", "1"),
-    QuickKey("2", "2"),
-    QuickKey("3", "3"),
-    QuickKey("y", "y"),
-    QuickKey("n", "n"),
-)
+) + digits + listOf(QuickKey("y", "y"), QuickKey("n", "n"))
 
 /** One session on a screen of its own. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SessionScreen(
     hubs: HubRepository,
@@ -99,142 +92,152 @@ fun SessionScreen(
     if (current != null) lastSeen.value = current
     val known = lastSeen.value
     val commands = rememberCommands()
+    var menuOpen by remember { mutableStateOf(false) }
 
-    Scaffold(
-        // On the scaffold rather than its content, so that the snackbar
-        // carrying a refusal also stays above the keyboard.
-        modifier = Modifier.imePadding(),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            known?.let { StatusDot(it.kind) }
-                            Text(known?.agent ?: machine.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Page(
+        top = {
+            DetailBar(
+                title = known?.name ?: machine.name,
+                onBack = onBack,
+                second = known?.let { "${it.agent} · ${machine.name}" },
+            ) {
+                Box {
+                    IconAction(
+                        R.drawable.ic_more,
+                        stringResource(R.string.actions_for, known?.name ?: machine.name),
+                        onClick = { menuOpen = true },
+                    )
+                    Menu(menuOpen, onDismiss = { menuOpen = false }) {
+                        MenuLabel(stringResource(R.string.keys))
+                        for (quick in keys) {
+                            MenuItem(
+                                quick.spoken?.let { stringResource(it) } ?: quick.cap,
+                                onClick = {
+                                    menuOpen = false
+                                    commands.send { hubs.keys(key, listOf(quick.key)) }
+                                },
+                                enabled = current != null && machine.controllable,
+                            )
                         }
-                        Text(
-                            listOfNotNull(
-                                known?.let { stringResource(it.kind.label) },
-                                known?.title,
-                                known?.workspace,
-                                machine.name.takeIf { known != null },
-                            ).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
-                },
-                navigationIcon = { BackButton(onBack) },
-            )
+                }
+            }
         },
-        snackbarHost = { SnackbarHost(commands.refusals) },
+        commands = commands,
+        // The whole page rather than its content, so that a refusal also stays above the keyboard.
+        keyboard = true,
     ) { padding ->
         SessionPane(hubs, machine, key, commands, Modifier.fillMaxSize().padding(padding))
     }
 }
 
-/**
- * A session's terminal, kept current while it is on screen, with a prompt
- * field and the keys that answer an agent's questions.
- */
-@Composable
-fun SessionPane(
-    hubs: HubRepository,
-    machine: MachineState,
-    key: SessionKey,
-    commands: Commands,
-    modifier: Modifier = Modifier,
-) {
-    val resources = LocalResources.current
-    val live = machine.sessions.any { it.id == key.sessionId }
+/** What a session's terminal shows, kept current while it is on screen. */
+class TerminalView(val text: String, val problem: String?)
 
-    var screen by remember(key) { mutableStateOf("") }
-    var readError by remember(key) { mutableStateOf<String?>(null) }
+@Composable
+fun rememberTerminal(hubs: HubRepository, key: SessionKey, live: Boolean, lines: UInt): TerminalView {
+    var text by remember(key) { mutableStateOf("") }
+    var problem by remember(key) { mutableStateOf<String?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(key, live) {
         if (!live) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 try {
-                    screen = hubs.read(key, SCREEN_LINES).trimEnd()
-                    readError = null
+                    text = hubs.read(key, lines).trimEnd()
+                    problem = null
                 } catch (e: HubException) {
-                    readError = e.message
+                    problem = e.message
                 }
                 delay(REFRESH_MILLIS)
             }
         }
     }
+    return TerminalView(text, problem)
+}
+
+/** The keys that answer an agent's question, as equal buttons in one row. */
+@Composable
+fun AnswerKeys(
+    hubs: HubRepository,
+    key: SessionKey,
+    commands: Commands,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
+        for (quick in answers) {
+            PillButton(
+                quick.cap,
+                onClick = { commands.send { hubs.keys(key, listOf(quick.key)) } },
+                Modifier.weight(1f),
+                enabled = enabled,
+                icon = quick.icon,
+            )
+        }
+    }
+}
+
+/**
+ * A session's terminal with a field to type to its agent and, while the
+ * agent waits, the keys that answer it.
+ */
+@Composable
+private fun SessionPane(
+    hubs: HubRepository,
+    machine: MachineState,
+    key: SessionKey,
+    commands: Commands,
+    modifier: Modifier = Modifier,
+) {
+    val session = machine.sessions.find { it.id == key.sessionId }
+    val live = session != null
+    val terminal = rememberTerminal(hubs, key, live, SCREEN_LINES)
 
     val trouble = when {
-        machine.status !is Status.Connected -> machine.describeStatus(resources)
+        machine.status !is Status.Connected -> machine.describeStatus(LocalResources.current)
         !live && machine.snapshot != null -> stringResource(R.string.session_ended)
-        else -> readError
+        else -> terminal.problem
     }
     val usable = live && machine.controllable
     var prompt by rememberSaveable(key) { mutableStateOf("") }
 
     Column(modifier) {
-        Terminal(screen, Modifier.weight(1f))
+        Line()
+        Terminal(terminal.text, Modifier.weight(1f))
         if (trouble != null) {
-            Text(
-                trouble,
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
+            Problem(trouble, rail = Theme.space.x16)
         } else if (machine.readOnly) {
-            ReadOnlyLine()
+            ReadOnlyLine(rail = Theme.space.x16)
         }
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for (quick in quickKeys) {
-                val spoken = quick.spoken?.let { stringResource(it) }
-                AssistChip(
-                    onClick = { commands.send { hubs.keys(key, listOf(quick.key)) } },
-                    label = {
-                        Text(
-                            quick.cap,
-                            if (spoken != null) Modifier.semantics { contentDescription = spoken } else Modifier,
-                        )
-                    },
-                    enabled = usable,
-                )
-            }
+        if (session?.kind == SessionStatus.Blocked) {
+            AnswerKeys(
+                hubs,
+                key,
+                commands,
+                enabled = usable,
+                Modifier.padding(horizontal = Theme.space.x12, vertical = Theme.space.x8),
+            )
         }
-        OutlinedTextField(
+        Composer(
             value = prompt,
             onValueChange = { prompt = it },
-            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-            enabled = usable,
-            placeholder = { Text(stringResource(R.string.prompt_hint)) },
-            trailingIcon = {
-                IconButton(
-                    onClick = {
-                        val text = prompt
-                        commands.send {
-                            hubs.prompt(key, text)
-                            // Only a delivered prompt leaves the field; a refused one stays to be sent again.
-                            if (prompt == text) prompt = ""
-                        }
-                    },
-                    enabled = usable && prompt.isNotBlank(),
-                ) {
-                    Icon(painterResource(R.drawable.ic_send), stringResource(R.string.send))
+            placeholder = stringResource(R.string.prompt_hint, session?.agent ?: machine.name),
+            onSend = {
+                val text = prompt
+                commands.send {
+                    hubs.prompt(key, text)
+                    // Only a delivered prompt leaves the field; a refused one stays to be sent again.
+                    if (prompt == text) prompt = ""
                 }
             },
+            enabled = usable,
             maxLines = 4,
         )
     }
 }
 
+/** Terminal text as text: in ink on the background, whatever colours the terminal itself has. */
 @Composable
 private fun Terminal(text: String, modifier: Modifier = Modifier) {
     val vertical = rememberScrollState()
@@ -245,17 +248,15 @@ private fun Terminal(text: String, modifier: Modifier = Modifier) {
         if (vertical.value >= followed) vertical.scrollTo(vertical.maxValue)
         followed = vertical.maxValue
     }
-    SelectionContainer(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLowest)) {
+    SelectionContainer(modifier.fillMaxWidth()) {
         Text(
             text,
             Modifier
                 .fillMaxSize()
                 .verticalScroll(vertical)
                 .horizontalScroll(rememberScrollState())
-                .padding(12.dp),
-            fontFamily = FontFamily.Monospace,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
+                .padding(horizontal = Theme.space.x16, vertical = Theme.space.x12),
+            style = Theme.type.terminal,
             softWrap = false,
         )
     }

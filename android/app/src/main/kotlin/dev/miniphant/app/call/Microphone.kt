@@ -35,6 +35,8 @@ class Microphone(
     private val send: (ByteArray) -> Unit,
     /** The phone stopped giving sound in the middle of the call. Called on the recording thread. */
     private val onLost: () -> Unit,
+    /** How loud what was just heard is, from 0 to 1; 0 while it goes nowhere. Called on the recording thread. */
+    private val onLevel: (Float) -> Unit,
 ) {
     /** While false, what is heard goes nowhere; recording goes on so that it can open again at once. */
     @Volatile
@@ -96,7 +98,11 @@ class Microphone(
                         if (read <= 0) return@thread onLost()
                         filled += read
                     }
-                    if (!running || !open) continue
+                    if (!running || !open) {
+                        onLevel(0f)
+                        continue
+                    }
+                    onLevel(loudness(piece.sumOf { it.toDouble() * it }, piece.size))
                     val samples = resampler?.convert(piece) ?: piece
                     val bytes = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
                     bytes.asShortBuffer().put(samples)

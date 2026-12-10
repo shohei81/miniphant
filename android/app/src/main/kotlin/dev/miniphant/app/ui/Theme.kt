@@ -1,62 +1,366 @@
 package dev.miniphant.app.ui
 
-import android.os.Build
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalRippleConfiguration
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RippleConfiguration
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
-import dev.miniphant.app.SessionStatus
-
-/** The system's own look: its dynamic colors where it has them, Material's defaults elsewhere. */
-@Composable
-fun MiniphantTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val colors = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
-    }
-    MaterialTheme(colorScheme = colors, content = content)
-}
+import androidx.compose.ui.unit.sp
+import dev.miniphant.app.ThemeChoice
 
 /**
- * Status colors keep their meaning under any wallpaper-derived palette, so
- * they are fixed instead of taken from the color scheme.
+ * The colours of one theme. Two values make it: the background and the ink.
+ * Every fill, line and lesser text is the ink at an opacity. Two more are
+ * signals and nothing else: [attention] says something waits for the user,
+ * [danger] that something failed or that a button ends something.
  */
+@Immutable
+class Palette(
+    val background: Color,
+    val ink: Color,
+    secondary: Float,
+    tertiary: Float,
+    fill: Float,
+    pressed: Float,
+    line: Float,
+    val attention: Color,
+    val danger: Color,
+) {
+    /** Second lines, labels, tool steps, unselected tabs. */
+    val secondary = ink.copy(alpha = secondary)
+
+    /** Placeholders and what is switched off. */
+    val tertiary = ink.copy(alpha = tertiary)
+
+    /** A selected tab, the user's message, default buttons, wells. */
+    val fill = ink.copy(alpha = fill)
+
+    /** The above while pressed, and the track of a switch that is off. */
+    val fillPressed = ink.copy(alpha = pressed)
+
+    /** Outlines of cards and fields, dividers. */
+    val line = ink.copy(alpha = line)
+
+    /** The label on [danger], and the knob of a switch that is off. */
+    val onDanger = White
+}
+
+private val White = Color(0xFFFFFFFF)
+
+private val LightPalette = Palette(
+    background = White,
+    ink = Color(0xFF0D0D0D),
+    secondary = 0.56f,
+    tertiary = 0.36f,
+    fill = 0.05f,
+    pressed = 0.09f,
+    line = 0.10f,
+    attention = Color(0xFFFF9500),
+    danger = Color(0xFFFF3B30),
+)
+
+private val DarkPalette = Palette(
+    background = Color(0xFF000000),
+    ink = Color(0xFFF5F5F5),
+    secondary = 0.60f,
+    tertiary = 0.40f,
+    fill = 0.09f,
+    pressed = 0.15f,
+    line = 0.15f,
+    attention = Color(0xFFFF9F0A),
+    danger = Color(0xFFFF453A),
+)
+
+/**
+ * A style of [size] on lines of [line], both in sp. The line keeps its full
+ * height around a single line too, so that a row is as tall as its lines say.
+ */
+private fun text(
+    size: Double,
+    line: Double,
+    weight: FontWeight = FontWeight.Normal,
+    family: FontFamily? = null,
+) = TextStyle(
+    fontSize = size.sp,
+    lineHeight = line.sp,
+    fontWeight = weight,
+    fontFamily = family,
+    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
+)
+
+/**
+ * The text styles. The system's font throughout; monospace only for code,
+ * JSON, commands and terminal text. Weight tells levels apart, not size.
+ */
+@Immutable
+class Type {
+    /** Content and the first line of a row. */
+    val body = text(16.0, 23.0, FontWeight.Normal)
+
+    /** A card's title, a heading inside an answer. */
+    val strong = body.copy(fontWeight = FontWeight.SemiBold)
+
+    /** The second line of a row, tool steps, tabs, hints. */
+    val second = text(14.0, 20.0, FontWeight.Normal)
+
+    /** Section headers, the label above a field, the line under a card's title. */
+    val label = text(13.0, 19.0, FontWeight.Normal)
+
+    /** The name of a home destination in the top bar. */
+    val screenTitle = text(22.0, 28.0, FontWeight.SemiBold)
+
+    /** The name in the top bar of a detail screen, and a dialog's title. */
+    val barTitle = text(17.0, 22.0, FontWeight.SemiBold)
+    val barSecond = text(13.0, 17.0, FontWeight.Normal)
+
+    val button = text(15.0, 20.0, FontWeight.Medium)
+    val buttonSmall = text(14.0, 20.0, FontWeight.Medium)
+
+    /** Under a destination in the bottom bar. */
+    val destination = text(11.5, 14.0, FontWeight.Normal)
+
+    /** Under a round button of a call. */
+    val caption = text(12.0, 16.0, FontWeight.Normal)
+
+    /** Code, JSON and commands, in a well. */
+    val code = text(12.5, 20.0, family = FontFamily.Monospace)
+
+    /** What a session's terminal shows. */
+    val terminal = text(12.0, 19.0, family = FontFamily.Monospace)
+
+    /** Who a call is with. */
+    val callName = text(28.0, 36.0, FontWeight.SemiBold)
+
+    /** How a call stands, and what the user last said on it. */
+    val callSecond = text(15.0, 21.0, FontWeight.Normal)
+
+    /** What the bot is saying on a call. */
+    val callReply = text(18.0, 26.0, FontWeight.Normal)
+}
+
+/** The only distances between and inside things. */
+@Suppress("unused")
+object Spaces {
+    val x2 = 2.dp
+    val x4 = 4.dp
+    val x6 = 6.dp
+    val x8 = 8.dp
+    val x10 = 10.dp
+    val x12 = 12.dp
+    val x14 = 14.dp
+    val x16 = 16.dp
+    val x20 = 20.dp
+    val x24 = 24.dp
+    val x32 = 32.dp
+    val x48 = 48.dp
+}
+
+object Radii {
+    val select = 8.dp
+    val well = 10.dp
+    val field = 12.dp
+    val group = 14.dp
+    val card = 16.dp
+    val bubble = 20.dp
+    val composer = 25.dp
+
+    /** Buttons, tabs and the composer: as round as their height allows. */
+    const val PILL = 50
+}
+
+object Sizes {
+    val none = 0.dp
+
+    /** Outlines and dividers. */
+    val line = 1.dp
+
+    val row = 68.dp
+    val topBar = 56.dp
+    val bottomBar = 64.dp
+    val iconButton = 44.dp
+    val icon = 22.dp
+    val destinationIcon = 23.dp
+    val smallIcon = 16.dp
+    val button = 46.dp
+    val buttonSmall = 36.dp
+    val tab = 32.dp
+    val field = 48.dp
+    val select = 36.dp
+    val settingsRow = 52.dp
+    val composer = 50.dp
+    val send = 36.dp
+
+    /** The dot of a mark in a row. */
+    val mark = 9.dp
+
+    /** The dot on the Inbox destination, and the ring that sets it off from the icon. */
+    val dot = 8.dp
+    val dotRing = 2.dp
+    val spinner = 15.dp
+    val spinnerStroke = 1.5.dp
+
+    /** What a row keeps free for its mark, whether or not it has one. */
+    val markSlot = 16.dp
+    val switchWidth = 36.dp
+    val switchHeight = 22.dp
+    val knob = 18.dp
+    val knobShadow = 1.dp
+    val menuShadow = 3.dp
+
+    /** The round buttons of a call. */
+    val round = 64.dp
+    val roundIcon = 24.dp
+    val bars = 72.dp
+    val bar = 5.dp
+
+    /** How tall the exact input in a card may get before it scrolls. */
+    val wellMax = 160.dp
+
+    /** How wide a dialog may get. */
+    val sheet = 360.dp
+    val quoteBar = 2.dp
+    val amountField = 96.dp
+}
+
+/** Everything a screen may use to draw itself. Screens hold no colour, type size, radius or distance of their own. */
+object Theme {
+    val colors: Palette
+        @Composable @ReadOnlyComposable
+        get() = LocalPalette.current
+    val type = Type()
+    val space = Spaces
+    val radius = Radii
+    val size = Sizes
+
+    /** What is switched off, or stale, keeps its colour and loses half its presence. */
+    const val DIMMED = 0.5f
+
+    /** How much of the width the user's own message may take. */
+    const val BUBBLE_SHARE = 0.84f
+}
+
+private val LocalPalette = staticCompositionLocalOf { LightPalette }
+
+/** Whether this choice means the dark theme right now. */
 @Composable
-private fun SessionStatus.color(): Color {
-    val dark = isSystemInDarkTheme()
-    return when (this) {
-        SessionStatus.Working -> if (dark) Color(0xFF64B5F6) else Color(0xFF1976D2)
-        SessionStatus.Blocked -> if (dark) Color(0xFFFFB74D) else Color(0xFFE65100)
-        SessionStatus.Done -> if (dark) Color(0xFF81C784) else Color(0xFF2E7D32)
-        SessionStatus.Idle, SessionStatus.Unknown -> MaterialTheme.colorScheme.outline
+@ReadOnlyComposable
+fun ThemeChoice.isDark(): Boolean =
+    when (this) {
+        ThemeChoice.System -> isSystemInDarkTheme()
+        ThemeChoice.Light -> false
+        ThemeChoice.Dark -> true
+    }
+
+/**
+ * Black on white, or white on black. Material stays underneath for how
+ * things behave; what it would draw is mapped to the palette, so that no
+ * surface is tinted or raised, and a press shows as the ink at a low
+ * opacity.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MiniphantTheme(dark: Boolean, content: @Composable () -> Unit) {
+    val palette = if (dark) DarkPalette else LightPalette
+    val type = Theme.type
+    MaterialTheme(
+        colorScheme = palette.scheme(dark),
+        shapes = Shapes(
+            extraSmall = RoundedCornerShape(Radii.select),
+            small = RoundedCornerShape(Radii.well),
+            medium = RoundedCornerShape(Radii.field),
+            large = RoundedCornerShape(Radii.card),
+            extraLarge = RoundedCornerShape(Radii.bubble),
+        ),
+        typography = Typography(
+            displayLarge = type.callName,
+            displayMedium = type.callName,
+            displaySmall = type.callName,
+            headlineLarge = type.screenTitle,
+            headlineMedium = type.screenTitle,
+            headlineSmall = type.screenTitle,
+            titleLarge = type.barTitle,
+            titleMedium = type.strong,
+            titleSmall = type.buttonSmall,
+            bodyLarge = type.body,
+            bodyMedium = type.second,
+            bodySmall = type.label,
+            labelLarge = type.buttonSmall,
+            labelMedium = type.label,
+            labelSmall = type.caption,
+        ),
+    ) {
+        CompositionLocalProvider(
+            LocalPalette provides palette,
+            LocalContentColor provides palette.ink,
+            LocalTextStyle provides type.body,
+            // In ink, at the low opacity Material gives a press.
+            LocalRippleConfiguration provides RippleConfiguration(color = palette.ink),
+            LocalTextSelectionColors provides TextSelectionColors(
+                handleColor = palette.ink,
+                backgroundColor = palette.fillPressed,
+            ),
+            content = content,
+        )
     }
 }
 
-/** Decorative: every place that shows the dot also names the status in text. */
-@Composable
-fun StatusDot(status: SessionStatus, modifier: Modifier = Modifier) {
-    val color = status.color()
-    Canvas(modifier.size(12.dp)) {
-        if (status == SessionStatus.Unknown) {
-            val stroke = 2.dp.toPx()
-            drawCircle(color, radius = (size.minDimension - stroke) / 2, style = Stroke(stroke))
-        } else {
-            drawCircle(color)
-        }
-    }
-}
+/** Material's roles in the palette's terms: one surface, one ink, and the two signals. */
+private fun Palette.scheme(dark: Boolean): ColorScheme =
+    (if (dark) darkColorScheme() else lightColorScheme()).copy(
+        primary = ink,
+        onPrimary = background,
+        primaryContainer = fill,
+        onPrimaryContainer = ink,
+        inversePrimary = background,
+        secondary = ink,
+        onSecondary = background,
+        secondaryContainer = fill,
+        onSecondaryContainer = ink,
+        tertiary = ink,
+        onTertiary = background,
+        tertiaryContainer = fill,
+        onTertiaryContainer = ink,
+        background = background,
+        onBackground = ink,
+        surface = background,
+        onSurface = ink,
+        surfaceVariant = fill,
+        onSurfaceVariant = secondary,
+        surfaceTint = Color.Transparent,
+        inverseSurface = ink,
+        inverseOnSurface = background,
+        error = danger,
+        onError = onDanger,
+        errorContainer = background,
+        onErrorContainer = danger,
+        outline = line,
+        outlineVariant = line,
+        surfaceBright = background,
+        surfaceDim = background,
+        surfaceContainer = background,
+        surfaceContainerHigh = background,
+        surfaceContainerHighest = background,
+        surfaceContainerLow = background,
+        surfaceContainerLowest = background,
+    )

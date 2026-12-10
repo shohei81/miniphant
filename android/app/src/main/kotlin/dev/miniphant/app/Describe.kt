@@ -3,19 +3,34 @@ package dev.miniphant.app
 import android.content.res.Resources
 import androidx.annotation.StringRes
 import dev.miniphant.app.call.CallPhase
+import java.io.File
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.Status
 
 /** The states herdr reports for an agent. */
-enum class SessionStatus(@param:StringRes val label: Int) {
-    Working(R.string.status_working),
+enum class SessionStatus {
+    Working,
 
     /** The agent is waiting for the user. */
-    Blocked(R.string.status_blocked),
-    Idle(R.string.status_idle),
-    Done(R.string.status_done),
-    Unknown(R.string.status_unknown),
+    Blocked,
+    Idle,
+
+    /** Finished, and not looked at since. */
+    Done,
+    Unknown,
 }
+
+/** What a session is called: its terminal's title, else the directory it works in, else where herdr has it. */
+val Session.name: String
+    get() = title?.takeIf { it.isNotEmpty() }
+        ?: cwd?.takeIf { it.isNotEmpty() }?.let { File(it).name.ifEmpty { it } }
+        ?: paneId
+
+private val home = Regex("^(/Users|/home)/[^/]+")
+
+/** The harness and where it works, with the home directory written the short way. */
+val Session.place: String
+    get() = listOfNotNull(agent, cwd?.takeIf { it.isNotEmpty() }?.replace(home, "~")).joinToString(" · ")
 
 val CallPhase.label: Int
     @StringRes get() = when (this) {

@@ -1,6 +1,7 @@
 package dev.miniphant.app.call
 
 import android.content.Context
+import android.os.SystemClock
 import dev.miniphant.app.BotKey
 import dev.miniphant.app.CallLine
 import dev.miniphant.app.HubRepository
@@ -60,6 +61,8 @@ data class CallState(
     val reply: String,
     /** What went wrong last, or why the call is over. */
     val problem: String?,
+    /** When the call was connected, on the clock that counts since the phone started; null until it is. */
+    val since: Long?,
 )
 
 /** Whether this is a call with [bot] that is still going on. */
@@ -84,6 +87,15 @@ class Calls(private val context: Context, private val hubs: HubRepository) : Cal
     private var live: Call? = null
 
     val current: StateFlow<CallState?> = state.asStateFlow()
+
+    private val loudness = MutableStateFlow(0f)
+
+    /**
+     * How loud the call is right now, from 0 to 1: the bot while it speaks,
+     * otherwise what the microphone passes on. Apart from [current] because
+     * it changes many times a second.
+     */
+    val level: StateFlow<Float> = loudness.asStateFlow()
 
     init {
         hubs.callLine = this
@@ -148,6 +160,7 @@ class Calls(private val context: Context, private val hubs: HubRepository) : Cal
         val heard: String = "",
         val reply: String = "",
         val problem: String? = null,
+        val since: Long? = null,
     ) {
         val phase: CallPhase
             get() = when {
@@ -172,6 +185,7 @@ class Calls(private val context: Context, private val hubs: HubRepository) : Cal
             rate,
             send = { hubs.sendCallAudio(bot.machineId, it) },
             onLost = { over(context.getString(R.string.call_microphone_busy)) },
+            onLevel = { if (!signals.value.speaking) loudness.value = it },
         )
 
         /** There from the moment the machine may send sound until the call is taken down. */
@@ -186,7 +200,9 @@ class Calls(private val context: Context, private val hubs: HubRepository) : Cal
 
         fun shown(): CallState {
             val now = signals.value
-            return CallState(bot, now.phase, now.muted, now.speaker, now.quietChoice, now.heard, now.reply, now.problem)
+            return CallState(
+                bot, now.phase, now.muted, now.speaker, now.quietChoice, now.heard, now.reply, now.problem, now.since,
+            )
         }
 
         fun setMuted(muted: Boolean) = change { it.copy(muted = muted) }
@@ -223,11 +239,11 @@ class Calls(private val context: Context, private val hubs: HubRepository) : Cal
                     from = hubs.chats.value[bot]?.lastOrNull()?.seq?.toLong() ?: -1L
                     // The bot may speak first, so there has to be somewhere
                     // for its voice to go before the machine is asked.
-                    val speaker = Speaker(rate, audio.attributes)
+                    val speaker = Speaker(rate, audio.attributes, onLevel = { loudness.value = it })
                     this@Call.speaker = speaker
                     hubs.startCall(bot)
                     microphone.start()
-                    change { it.copy(connected = true) }
+                    change { it.copy(connected = true, since = SystemClock.elapsedRealtime()) }
                     launch { speaker.audible.collect { audible -> change { it.copy(speaking = audible) } } }
                     launch { hubs.chats.collect { follow(it[bot].orEmpty()) } }
                     launch { hubs.machines.collect(::watch) }
@@ -242,6 +258,7 @@ class Calls(private val context: Context, private val hubs: HubRepository) : Cal
             } finally {
                 microphone.stop()
                 speaker?.stop()
+                loudness.value = 0f
                 audio.release()
                 // Whoever ended it, the machine is told, so that the model
                 // stops listening. If the machine cannot be reached, the

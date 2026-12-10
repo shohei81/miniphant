@@ -17,7 +17,12 @@ import kotlinx.coroutines.flow.asStateFlow
  * arrive in bursts, faster than they are heard, so they wait in a queue,
  * and [hush] empties it the moment the user talks over the bot.
  */
-class Speaker(private val rate: Int, attributes: AudioAttributes) {
+class Speaker(
+    private val rate: Int,
+    attributes: AudioAttributes,
+    /** How loud what is being played is, from 0 to 1. Called on the playing thread. */
+    private val onLevel: (Float) -> Unit,
+) {
     private val track: AudioTrack
     private val queue = LinkedBlockingQueue<ByteArray>()
 
@@ -106,8 +111,11 @@ class Speaker(private val rate: Int, attributes: AudioAttributes) {
         sounding.value = true
         var at = 0
         while (at < piece.size && running) {
-            val count = track.write(piece, at, piece.size - at)
+            // A stretch at a time, so that how loud it is can be told as it is heard.
+            val stretch = minOf(piece.size - at, rate * 2 * LEVEL_MILLIS / 1000)
+            val count = track.write(piece, at, stretch)
             if (count < 0) return
+            onLevel(loudness(piece, at, count))
             synchronized(lock) {
                 // Hushed while it waited: the rest of the piece belongs to what was cut off.
                 if (hushes != hushed) return
@@ -140,5 +148,16 @@ class Speaker(private val rate: Int, attributes: AudioAttributes) {
     private companion object {
         const val BUFFERED_MILLIS = 100
         const val SETTLE_MILLIS = 20L
+        const val LEVEL_MILLIS = 20
+
+        /** The loudness of [count] bytes of little-endian 16-bit samples in [piece], from [from] on. */
+        fun loudness(piece: ByteArray, from: Int, count: Int): Float {
+            var squares = 0.0
+            for (at in from until from + count - 1 step 2) {
+                val sample = piece[at].toUByte().toInt() or (piece[at + 1].toInt() shl 8)
+                squares += sample.toDouble() * sample
+            }
+            return loudness(squares, count / 2)
+        }
     }
 }

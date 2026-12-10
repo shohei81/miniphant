@@ -1,16 +1,10 @@
 package dev.miniphant.app.ui
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -30,109 +24,94 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.dp
 import dev.miniphant.app.Markdown
 import dev.miniphant.app.Markdown.Block
 import dev.miniphant.app.Markdown.Inline
 
-/** The colors inline Markdown needs from the theme. */
-private class InlineColors(val link: Color, val codeBackground: Color)
-
-/** Shows Markdown with the theme's own text styles. Links open in the browser. */
+/**
+ * Shows Markdown as plain text on the background, in [style]. Nothing in it
+ * is coloured: headings are heavier, code is monospace on a fill, a link is
+ * underlined. Links open in the browser.
+ */
 @Composable
-fun MarkdownText(text: String, modifier: Modifier = Modifier) {
+fun MarkdownText(text: String, modifier: Modifier = Modifier, style: TextStyle = Theme.type.body) {
     val blocks = remember(text) { Markdown.parse(text) }
-    Blocks(blocks, modifier)
+    Blocks(blocks, style, modifier)
 }
 
 @Composable
-private fun Blocks(blocks: List<Block>, modifier: Modifier = Modifier) {
-    val colors = InlineColors(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surfaceContainerHigh)
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun Blocks(blocks: List<Block>, style: TextStyle, modifier: Modifier = Modifier) {
+    val code = Theme.colors.fill
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
         for (block in blocks) {
             when (block) {
-                is Block.Paragraph -> Text(styled(block.text, colors), style = MaterialTheme.typography.bodyLarge)
+                is Block.Paragraph -> Text(styled(block.text, code), style = style)
 
-                is Block.Heading -> Text(styled(block.text, colors), style = headingStyle(block.level))
+                is Block.Heading -> Text(
+                    styled(block.text, code),
+                    style = if (block.level == 1) Theme.type.barTitle else style.copy(fontWeight = FontWeight.SemiBold),
+                )
 
-                is Block.Code -> Surface(
-                    Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.small,
-                    color = colors.codeBackground,
-                ) {
-                    Text(
-                        block.text,
-                        Modifier.horizontalScroll(rememberScrollState()).padding(12.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontFamily = FontFamily.Monospace,
-                        softWrap = false,
-                    )
-                }
+                // Inside the answer's own selection already.
+                is Block.Code -> Well(block.text, selectable = false)
 
-                is Block.Items -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                is Block.Items -> Column(verticalArrangement = Arrangement.spacedBy(Theme.space.x4)) {
                     for ((index, item) in block.items.withIndex()) {
                         Row {
                             Text(
                                 block.first?.let { "${it + index}." } ?: "•",
-                                Modifier.widthIn(min = 24.dp).padding(end = 8.dp),
-                                style = MaterialTheme.typography.bodyLarge,
+                                Modifier.widthIn(min = Theme.space.x20).padding(end = Theme.space.x4),
+                                style = style,
                             )
-                            Blocks(item)
+                            Blocks(item, style)
                         }
                     }
                 }
 
                 is Block.Quote -> {
-                    val bar = MaterialTheme.colorScheme.outlineVariant
+                    val bar = Theme.colors.line
+                    val width = Theme.size.quoteBar
                     Blocks(
                         block.blocks,
+                        style,
                         Modifier
                             .drawBehind {
-                                val width = 3.dp.toPx()
-                                drawLine(bar, Offset(width / 2, 0f), Offset(width / 2, size.height), width)
+                                val stroke = width.toPx()
+                                drawLine(bar, Offset(stroke / 2, 0f), Offset(stroke / 2, size.height), stroke)
                             }
-                            .padding(start = 12.dp),
+                            .padding(start = Theme.space.x12),
                     )
                 }
 
-                Block.Rule -> HorizontalDivider()
+                Block.Rule -> Line()
             }
         }
     }
 }
 
-@Composable
-private fun headingStyle(level: Int): TextStyle =
-    when (level) {
-        1 -> MaterialTheme.typography.headlineSmall
-        2 -> MaterialTheme.typography.titleLarge
-        else -> MaterialTheme.typography.titleMedium
-    }
+private fun styled(inlines: List<Inline>, code: Color): AnnotatedString =
+    buildAnnotatedString { append(inlines, code) }
 
-private fun styled(inlines: List<Inline>, colors: InlineColors): AnnotatedString =
-    buildAnnotatedString { append(inlines, colors) }
-
-private fun AnnotatedString.Builder.append(inlines: List<Inline>, colors: InlineColors) {
+private fun AnnotatedString.Builder.append(inlines: List<Inline>, code: Color) {
     for (inline in inlines) {
         when (inline) {
             is Inline.Text -> append(inline.text)
 
-            is Inline.Code -> {
-                val style = SpanStyle(fontFamily = FontFamily.Monospace, background = colors.codeBackground)
-                withStyle(style) { append(inline.text) }
+            is Inline.Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = code)) {
+                append(inline.text)
             }
 
-            is Inline.Strong -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(inline.children, colors) }
+            is Inline.Strong -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(inline.children, code) }
 
-            is Inline.Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(inline.children, colors) }
+            is Inline.Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(inline.children, code) }
 
             is Inline.Strike -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
-                append(inline.children, colors)
+                append(inline.children, code)
             }
 
             is Inline.Link -> {
-                val style = SpanStyle(color = colors.link, textDecoration = TextDecoration.Underline)
-                withLink(LinkAnnotation.Url(inline.url, TextLinkStyles(style))) { append(inline.children, colors) }
+                val link = TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))
+                withLink(LinkAnnotation.Url(inline.url, link)) { append(inline.children, code) }
             }
 
             Inline.Break -> append('\n')

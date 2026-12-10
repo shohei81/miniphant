@@ -1,18 +1,27 @@
 package dev.miniphant.app
 
 import android.content.Intent
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.drawable.toDrawable
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import dev.miniphant.app.ui.App
 import dev.miniphant.app.ui.MiniphantTheme
+import dev.miniphant.app.ui.Theme
+import dev.miniphant.app.ui.isDark
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -41,8 +50,19 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            MiniphantTheme {
-                App(app.hubs, app.calls, app.notifier, requested, onRequestShown = { requested = null })
+            val theme by app.appearance.theme.collectAsStateWithLifecycle()
+            val dark = theme.isDark()
+            MiniphantTheme(dark) {
+                val background = Theme.colors.background
+                LaunchedEffect(dark, background) { dress(dark, background.toArgb()) }
+                App(
+                    app.hubs,
+                    app.calls,
+                    app.notifier,
+                    app.appearance,
+                    requested,
+                    onRequestShown = { requested = null },
+                )
             }
         }
     }
@@ -50,5 +70,23 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         requested = Destination.of(intent)
+    }
+
+    /**
+     * Makes the window and the system's bars part of the theme: the bars
+     * show the background through, without a scrim, and their icons are
+     * dark on a light theme and light on a dark one.
+     */
+    private fun dress(dark: Boolean, background: Int) {
+        val bars =
+            if (dark) {
+                SystemBarStyle.dark(Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            }
+        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
+        // What shows while a screen is laid out, and behind the keyboard as it slides.
+        window.setBackgroundDrawable(background.toDrawable())
     }
 }

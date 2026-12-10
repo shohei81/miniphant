@@ -9,23 +9,23 @@
     <string name="bots">Bots</string>
     <string name="machines">Machines</string>
     <string name="inbox">Inbox</string>
-    <string name="inbox_empty">Nothing is waiting for you.</string>
+    <string name="inbox_empty">Nothing waits for you</string>
     <string name="allow">Allow</string>
     <string name="deny">Deny</string>
     <string name="approval_from_device">A device</string>
+    <string name="approval_asks">%1$s asks before it does this</string>
+    <string name="session_waits">%1$s on %2$s waits for an answer</string>
     <string name="approval_unsent">The answer did not reach the machine. Try again.</string>
     <string name="no_sessions">No sessions</string>
     <string name="no_machines_title">No machines yet</string>
-    <string name="no_machines_body">Pair this phone with a machine that runs the Miniphant hub to see and answer its agent sessions.</string>
     <string name="pair_machine">Pair a machine</string>
     <string name="pair_again">Pair again</string>
 
-    <string name="status_working">Working</string>
-    <string name="status_blocked">Needs you</string>
-    <string name="status_idle">Idle</string>
-    <string name="status_done">Done</string>
-    <string name="status_unknown">Unknown</string>
+    <string name="mark_working">working</string>
+    <string name="mark_waiting">waits for you</string>
+    <string name="mark_finished">finished</string>
 
+    <string name="machine_named_offline">%1$s · offline</string>
     <string name="machine_connecting">Connecting…</string>
     <string name="machine_connected">Connected</string>
     <string name="machine_offline">herdr is not running on this machine</string>
@@ -37,8 +37,9 @@
     <string name="pairing_link_invalid">Not a Miniphant pairing link</string>
 
     <string name="session_ended">This session has ended.</string>
-    <string name="prompt_hint">Prompt</string>
+    <string name="prompt_hint">Send to %1$s</string>
     <string name="send">Send</string>
+    <string name="keys">Keys</string>
     <string name="key_up">Up</string>
     <string name="key_down">Down</string>
 
@@ -59,6 +60,16 @@
     <string name="machine_name_hint">Optional. Shown instead of the machine\'s own name.</string>
     <string name="pair">Pair</string>
 
+    <string name="settings">Settings</string>
+    <string name="appearance">Appearance</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">Follow system</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="permissions">Permissions</string>
+    <string name="permission_notifications">Notifications</string>
+    <string name="permission_local_network">Local network</string>
+    <string name="close">Close</string>
     <string name="add_machine">Add a machine</string>
     <string name="actions_for">Actions for %1$s</string>
     <string name="rename">Rename</string>
@@ -68,14 +79,14 @@
     <string name="remove">Remove</string>
     <string name="remove_title">Remove %1$s?</string>
     <string name="remove_machine_body">This phone forgets the pairing. To end its access on the machine as well, run \"mphd revoke\" there.</string>
-    <string name="notifications_off">Notifications are off, so you will not hear about sessions waiting for you.</string>
-    <string name="local_network_off">Access to the local network is off, so machines on your Wi-Fi cannot be reached. Allow \"Nearby devices\" in the app\'s permissions.</string>
+    <string name="notifications_off">Off, so you will not hear about what waits for you.</string>
+    <string name="local_network_off">Off, so machines on your Wi-Fi cannot be reached. Allow \"Nearby devices\" in the app\'s permissions.</string>
     <string name="open_settings">Open settings</string>
 
-    <string name="no_bots">No bots</string>
+    <string name="no_bots">No bots yet</string>
     <string name="new_bot">New bot</string>
     <string name="new_bot_on">New bot on %1$s</string>
-    <string name="bot_working">Working</string>
+    <string name="bot_on_call">On a call</string>
     <string name="edit">Edit</string>
     <string name="edit_bot">Edit %1$s</string>
     <string name="remove_bot_body">Its instructions, its memory and its conversation are deleted from the machine.</string>
@@ -102,7 +113,6 @@
     <string name="bot_routines">Routines</string>
     <string name="chat_empty">Nothing said yet. %1$s keeps this conversation on the machine.</string>
     <string name="chat_hint">Message %1$s</string>
-    <string name="chat_working">%1$s is working</string>
     <string name="stop">Stop</string>
     <string name="chat_from_routine">Routine</string>
     <string name="chat_action_failed">%1$s (failed)</string>
@@ -118,9 +128,7 @@
     <string name="add_routine">Add routine</string>
     <string name="new_routine_for">New routine for %1$s</string>
     <string name="routine_until">%1$s · until %2$s</string>
-    <string name="routine_acts">Acts</string>
     <string name="routine_reports">Reports only</string>
-    <string name="remove_named">Remove %1$s</string>
     <string name="remove_routine_body">%1$s stops doing this by itself.</string>
     <string name="routine_what">What to do</string>
     <string name="routine_what_hint">The instruction the bot gets, in your words.</string>
@@ -148,11 +156,10 @@
     <string name="call_muted">Muted</string>
     <string name="call_paused">Paused while something else uses the phone\'s audio</string>
     <string name="call_ended">Call ended</string>
-    <string name="call_you">You</string>
     <string name="call_mute">Mute</string>
     <string name="call_speaker">Speaker</string>
     <string name="call_end">End</string>
-    <string name="call_close">Close</string>
+    <string name="call_standing">%1$s · %2$s</string>
     <string name="call_microphone_why">To talk with %1$s, Miniphant sends what the microphone hears to %2$s for as long as the call lasts. From there it goes to the voice model chosen for that machine.</string>
     <string name="call_microphone_refused">Without the microphone there is nothing to hear, so the call cannot start. You can still type in the chat.</string>
     <string name="call_allow_microphone">Allow the microphone</string>
@@ -173,6 +180,8 @@
     <string name="voice_model_hint">The provider\'s name for its voice model, e.g. %1$s.</string>
     <string name="voice_voice">Voice</string>
     <string name="voice_voice_hint">The provider\'s name for the voice, e.g. %1$s.</string>
+    <string name="voice_row">The model its bots are called with</string>
+    <string name="voice_set_up">Set up</string>
     <string name="voice_turn_off">Turn off</string>
     <string name="voice_turn_off_title">Turn off calls?</string>
     <string name="voice_turn_off_body">The bots on %1$s can no longer be called until a voice model is chosen again. The API key stays in the machine\'s vault.</string>

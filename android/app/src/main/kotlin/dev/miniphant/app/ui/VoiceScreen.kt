@@ -1,32 +1,10 @@
 package dev.miniphant.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenu
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedSecureTextField
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,11 +12,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.unit.dp
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
@@ -62,7 +38,6 @@ private val literal = KeyboardOptions(capitalization = KeyboardCapitalization.No
  * set up by hand on the machine is shown but not edited here: it has
  * settings this screen does not know, and saving would lose them.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VoiceScreen(hubs: HubRepository, machine: MachineState?, onBack: () -> Unit) {
     if (machine == null) {
@@ -106,32 +81,14 @@ fun VoiceScreen(hubs: HubRepository, machine: MachineState?, onBack: () -> Unit)
     val form = VoiceSettings(engine, model.trim(), voice.trim())
     val changed = form != saved || apiKey.text.isNotEmpty()
 
-    Scaffold(
-        modifier = Modifier.imePadding(),
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.voice_on, machine.name)) },
-                navigationIcon = { BackButton(onBack) },
-            )
-        },
-        snackbarHost = { SnackbarHost(commands.refusals) },
+    Page(
+        top = { DetailBar(stringResource(R.string.voice_on, machine.name), onBack) },
+        commands = commands,
+        keyboard = true,
     ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                stringResource(R.string.voice_intro),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (loaded && saved == null) {
-                Text(
-                    stringResource(R.string.voice_none),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
+        Form(padding) {
+            FormText(stringResource(R.string.voice_intro))
+            if (loaded && saved == null) FormText(stringResource(R.string.voice_none))
             ProviderField(
                 engine,
                 custom,
@@ -146,49 +103,42 @@ fun VoiceScreen(hubs: HubRepository, machine: MachineState?, onBack: () -> Unit)
                 },
             )
             if (engine.isNotEmpty()) {
-                OutlinedTextField(
+                Field(
                     value = model,
                     onValueChange = { model = it },
-                    modifier = Modifier.fillMaxWidth(),
+                    label = stringResource(R.string.bot_model),
+                    hint = known?.let { stringResource(R.string.voice_model_hint, it.model) },
                     readOnly = custom,
-                    label = { Text(stringResource(R.string.bot_model)) },
-                    supportingText = known?.let { { Text(stringResource(R.string.voice_model_hint, it.model)) } },
                     keyboardOptions = literal,
-                    singleLine = true,
                 )
-                OutlinedTextField(
+                Field(
                     value = voice,
                     onValueChange = { voice = it },
-                    modifier = Modifier.fillMaxWidth(),
+                    label = stringResource(R.string.voice_voice),
+                    hint = known?.let { stringResource(R.string.voice_voice_hint, it.voice) },
                     readOnly = custom,
-                    label = { Text(stringResource(R.string.voice_voice)) },
-                    supportingText = known?.let { { Text(stringResource(R.string.voice_voice_hint, it.voice)) } },
                     keyboardOptions = literal,
-                    singleLine = true,
                 )
             }
             if (known != null && needsKey) {
-                OutlinedSecureTextField(
+                SecretField(
                     state = apiKey,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.bot_api_key)) },
-                    supportingText = { Text(stringResource(R.string.bot_api_key_hint, machine.name)) },
+                    label = stringResource(R.string.bot_api_key),
+                    hint = stringResource(R.string.bot_api_key_hint, machine.name),
                 )
             }
 
-            if (machine.readOnly) ReadOnlyLine()
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
+            if (machine.readOnly) FormText(stringResource(R.string.read_only))
+            Row(horizontalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
+                // Turning off is asked about once more; only there is it red.
+                PillButton(
+                    stringResource(R.string.voice_turn_off),
                     onClick = { turningOff = true },
+                    Modifier.weight(1f),
                     enabled = machine.controllable && saved != null && !commands.busy,
-                ) {
-                    Text(stringResource(R.string.voice_turn_off))
-                }
-                Button(
+                )
+                PillButton(
+                    stringResource(R.string.save),
                     onClick = {
                         commands.send {
                             val secret = apiKey.text.toString().trim()
@@ -202,13 +152,13 @@ fun VoiceScreen(hubs: HubRepository, machine: MachineState?, onBack: () -> Unit)
                             engines = hubs.engines(machine.id)
                         }
                     },
+                    Modifier.weight(1f),
+                    kind = ButtonKind.Primary,
                     // Without its key a provider only makes calls that are refused.
                     enabled = machine.controllable && loaded && known != null && changed &&
                         form.model.isNotEmpty() && form.voice.isNotEmpty() &&
                         (!needsKey || apiKey.text.isNotBlank()) && !commands.busy,
-                ) {
-                    Text(stringResource(R.string.save))
-                }
+                )
             }
         }
     }
@@ -241,39 +191,31 @@ fun VoiceScreen(hubs: HubRepository, machine: MachineState?, onBack: () -> Unit)
 private class Loaded(val voice: VoiceSettings?)
 
 /** Chooses one of the providers known by name. One set up by hand shows as chosen until another is picked. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ProviderField(engine: String, custom: Boolean, enabled: Boolean, onChoose: (VoiceProvider) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { if (enabled) expanded = it }) {
-        OutlinedTextField(
-            value = when {
+    Labelled(
+        stringResource(R.string.voice_provider),
+        hint = if (custom) stringResource(R.string.voice_custom_hint) else null,
+    ) {
+        Select(
+            text = when {
                 engine.isEmpty() -> stringResource(R.string.voice_provider_none)
                 custom -> stringResource(R.string.voice_custom, engine)
                 else -> engine
             },
-            onValueChange = {},
-            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+            expanded = expanded,
+            onExpanded = { expanded = it },
+            wide = true,
             enabled = enabled,
-            readOnly = true,
-            label = { Text(stringResource(R.string.voice_provider)) },
-            supportingText = if (custom) {
-                { Text(stringResource(R.string.voice_custom_hint)) }
-            } else {
-                null
-            },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            singleLine = true,
-        )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ) {
             for (provider in voiceProviders) {
-                DropdownMenuItem(
-                    text = { Text(provider.engine) },
+                MenuItem(
+                    provider.engine,
                     onClick = {
                         onChoose(provider)
                         expanded = false
                     },
-                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
                 )
             }
         }

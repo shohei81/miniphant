@@ -1,31 +1,9 @@
 package dev.miniphant.app.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenu
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedSecureTextField
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,7 +14,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.unit.dp
 import dev.miniphant.app.BotKey
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
@@ -51,7 +28,6 @@ private val literal = KeyboardOptions(capitalization = KeyboardCapitalization.No
  * Defines a bot on [machine], or changes the one called [editing]. The hub
  * checks the fields; what it refuses, it explains.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BotFormScreen(
     hubs: HubRepository,
@@ -98,45 +74,34 @@ fun BotFormScreen(
     val provider = choice?.provider ?: model.isNotEmpty()
     val needsKey = choice?.provider == true && !choice.ready
 
-    Scaffold(
-        modifier = Modifier.imePadding(),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        if (editing == null) {
-                            stringResource(R.string.new_bot_on, machine.name)
-                        } else {
-                            stringResource(R.string.edit_bot, bot?.title ?: editing)
-                        },
-                    )
+    Page(
+        top = {
+            DetailBar(
+                if (editing == null) {
+                    stringResource(R.string.new_bot_on, machine.name)
+                } else {
+                    stringResource(R.string.edit_bot, bot?.title ?: editing)
                 },
-                navigationIcon = { BackButton(onBack) },
+                onBack,
             )
         },
-        snackbarHost = { SnackbarHost(commands.refusals) },
+        commands = commands,
+        keyboard = true,
     ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            OutlinedTextField(
+        Form(padding) {
+            Field(
                 value = title,
                 onValueChange = { title = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.bot_title)) },
-                supportingText = { Text(stringResource(R.string.bot_title_hint)) },
-                singleLine = true,
+                label = stringResource(R.string.bot_title),
+                hint = stringResource(R.string.bot_title_hint),
             )
             if (editing == null) {
-                OutlinedTextField(
+                Field(
                     value = name,
                     onValueChange = { name = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.bot_name)) },
-                    supportingText = { Text(stringResource(R.string.identifier_hint)) },
+                    label = stringResource(R.string.bot_name),
+                    hint = stringResource(R.string.identifier_hint),
                     keyboardOptions = literal,
-                    singleLine = true,
                 )
             }
             EngineField(
@@ -148,71 +113,65 @@ fun BotFormScreen(
                 onChoose = { engine = it },
             )
             if (provider) {
-                OutlinedTextField(
+                Field(
                     value = model,
                     onValueChange = { model = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.bot_model)) },
-                    supportingText = { Text(stringResource(R.string.bot_model_hint)) },
+                    label = stringResource(R.string.bot_model),
+                    hint = stringResource(R.string.bot_model_hint),
                     keyboardOptions = literal,
-                    singleLine = true,
                 )
             }
             if (needsKey) {
-                OutlinedSecureTextField(
+                SecretField(
                     state = apiKey,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.bot_api_key)) },
-                    supportingText = { Text(stringResource(R.string.bot_api_key_hint, machine.name)) },
+                    label = stringResource(R.string.bot_api_key),
+                    hint = stringResource(R.string.bot_api_key_hint, machine.name),
                 )
             }
-            OutlinedTextField(
+            Field(
                 value = cwd,
                 onValueChange = { cwd = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.bot_cwd)) },
-                supportingText = { Text(stringResource(R.string.bot_cwd_hint)) },
+                label = stringResource(R.string.bot_cwd),
+                hint = stringResource(R.string.bot_cwd_hint),
                 keyboardOptions = literal,
-                singleLine = true,
             )
-            OutlinedTextField(
+            Field(
                 value = instructions.orEmpty(),
                 onValueChange = { instructions = it },
-                modifier = Modifier.fillMaxWidth(),
+                label = stringResource(R.string.bot_instructions),
+                hint = stringResource(R.string.bot_instructions_hint),
                 enabled = instructions != null,
-                label = { Text(stringResource(R.string.bot_instructions)) },
-                supportingText = { Text(stringResource(R.string.bot_instructions_hint)) },
+                singleLine = false,
                 minLines = 5,
             )
-            if (machine.readOnly) ReadOnlyLine()
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                val text = instructions
-                Button(
-                    onClick = {
-                        commands.send {
-                            val secret = apiKey.text.toString().trim()
-                            if (needsKey && secret.isNotEmpty()) {
-                                hubs.setSecret(machine.id, engine, secret)
-                                apiKey.clearText()
-                            }
-                            val key = BotKey(machine.id, editing ?: name.trim())
-                            val chosenModel = model.trim().takeIf { provider && it.isNotEmpty() }
-                            val chosenCwd = cwd.trim().ifEmpty { null }
-                            if (editing == null) {
-                                hubs.createBot(key, title.trim(), engine, chosenModel, chosenCwd, text.orEmpty())
-                            } else {
-                                hubs.editBot(key, title.trim(), engine, chosenModel, chosenCwd, text.orEmpty())
-                            }
-                            onDone()
+            if (machine.readOnly) FormText(stringResource(R.string.read_only))
+            val text = instructions
+            PillButton(
+                stringResource(if (editing == null) R.string.create else R.string.save),
+                onClick = {
+                    commands.send {
+                        val secret = apiKey.text.toString().trim()
+                        if (needsKey && secret.isNotEmpty()) {
+                            hubs.setSecret(machine.id, engine, secret)
+                            apiKey.clearText()
                         }
-                    },
-                    enabled = machine.controllable && !commands.busy && text != null &&
-                        title.isNotBlank() && engine.isNotEmpty() && (editing != null || name.isNotBlank()) &&
-                        (!provider || model.isNotBlank()),
-                ) {
-                    Text(stringResource(if (editing == null) R.string.create else R.string.save))
-                }
-            }
+                        val key = BotKey(machine.id, editing ?: name.trim())
+                        val chosenModel = model.trim().takeIf { provider && it.isNotEmpty() }
+                        val chosenCwd = cwd.trim().ifEmpty { null }
+                        if (editing == null) {
+                            hubs.createBot(key, title.trim(), engine, chosenModel, chosenCwd, text.orEmpty())
+                        } else {
+                            hubs.editBot(key, title.trim(), engine, chosenModel, chosenCwd, text.orEmpty())
+                        }
+                        onDone()
+                    }
+                },
+                Modifier.fillMaxWidth(),
+                kind = ButtonKind.Primary,
+                enabled = machine.controllable && !commands.busy && text != null &&
+                    title.isNotBlank() && engine.isNotEmpty() && (editing != null || name.isNotBlank()) &&
+                    (!provider || model.isNotBlank()),
+            )
         }
     }
 }
@@ -221,7 +180,6 @@ fun BotFormScreen(
  * Picks what answers for the bot from what the hub offers. An engine that
  * cannot answer yet may still be chosen; the field says what it lacks.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EngineField(
     engine: String,
@@ -240,45 +198,21 @@ private fun EngineField(
         }
 
     val chosen = engines.find { it.name == engine }
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = onExpanded) {
-        OutlinedTextField(
-            value = engine,
-            onValueChange = {},
-            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
-            readOnly = true,
-            label = { Text(stringResource(R.string.bot_engine)) },
-            supportingText = { Text(chosen?.let { lacking(it) } ?: stringResource(R.string.bot_engine_hint)) },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            singleLine = true,
-        )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { onExpanded(false) }) {
+    Labelled(
+        stringResource(R.string.bot_engine),
+        hint = chosen?.let { lacking(it) } ?: stringResource(R.string.bot_engine_hint),
+    ) {
+        Select(engine, expanded = expanded, onExpanded = onExpanded, wide = true) {
             for ((group, provider) in listOf(R.string.engines_harnesses to false, R.string.engines_providers to true)) {
-                Text(
-                    stringResource(group),
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                MenuLabel(stringResource(group))
                 for (choice in engines.filter { it.provider == provider }) {
-                    val lacking = lacking(choice)
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(choice.name)
-                                if (lacking != null) {
-                                    Text(
-                                        lacking,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        },
+                    MenuItem(
+                        choice.name,
                         onClick = {
                             onChoose(choice.name)
                             onExpanded(false)
                         },
-                        contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                        second = lacking(choice),
                     )
                 }
             }

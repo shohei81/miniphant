@@ -1,0 +1,266 @@
+package dev.miniphant.app.ui
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.miniphant.app.Appearance
+import dev.miniphant.app.MachineState
+import dev.miniphant.app.R
+import dev.miniphant.app.ThemeChoice
+import dev.miniphant.app.describeStatus
+import dev.miniphant.app.hasLocalNetworkAccess
+import dev.miniphant.app.troubled
+import uniffi.mphant_ffi.Status
+
+/**
+ * How the app looks, the machines it is paired with (add one, rename one on
+ * this phone, pair it again, remove it), and the voice each machine's bots
+ * are called with.
+ */
+@Composable
+fun SettingsScreen(
+    machines: List<MachineState>,
+    appearance: Appearance,
+    onRename: (id: String, localName: String?) -> Unit,
+    onRemove: (id: String) -> Unit,
+    onPair: (replaces: String?) -> Unit,
+    onVoice: (id: String) -> Unit,
+    onBack: () -> Unit,
+) {
+    // Dialogs are kept by machine id so they survive a rotation and close by
+    // themselves if the machine goes away.
+    var renaming by rememberSaveable { mutableStateOf<String?>(null) }
+    var removing by rememberSaveable { mutableStateOf<String?>(null) }
+    val declined = declinedPermissions(asked = machines.isNotEmpty())
+
+    Page(top = { DetailBar(stringResource(R.string.settings), onBack) }) { padding ->
+        Form(padding) {
+            SettingsGroup(stringResource(R.string.appearance)) {
+                row { SettingsRow(stringResource(R.string.theme)) { ThemeSelect(appearance) } }
+            }
+            SettingsGroup(stringResource(R.string.machines)) {
+                for (machine in machines) {
+                    row {
+                        MachineRow(
+                            machine,
+                            onRename = { renaming = machine.id },
+                            onPairAgain = { onPair(machine.id) },
+                            onRemove = { removing = machine.id },
+                        )
+                    }
+                }
+                row {
+                    SettingsRow(stringResource(R.string.add_machine)) {
+                        PillButton(stringResource(R.string.pair), onClick = { onPair(null) }, small = true)
+                    }
+                }
+            }
+            if (machines.isNotEmpty()) {
+                SettingsGroup(stringResource(R.string.voice)) {
+                    for (machine in machines) {
+                        row {
+                            SettingsRow(machine.name, second = stringResource(R.string.voice_row)) {
+                                PillButton(
+                                    stringResource(R.string.voice_set_up),
+                                    onClick = { onVoice(machine.id) },
+                                    small = true,
+                                    spoken = stringResource(R.string.voice_on, machine.name),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (declined.isNotEmpty()) {
+                val context = LocalContext.current
+                SettingsGroup(stringResource(R.string.permissions)) {
+                    for (permission in declined) {
+                        row {
+                            SettingsRow(stringResource(permission.label), second = stringResource(permission.why)) {
+                                PillButton(
+                                    stringResource(R.string.open_settings),
+                                    onClick = { context.startActivity(permission.settings(context)) },
+                                    small = true,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machines.find { it.id == renaming }?.let { machine ->
+        RenameDialog(
+            machine,
+            onRename = { name ->
+                onRename(machine.id, name)
+                renaming = null
+            },
+            onDismiss = { renaming = null },
+        )
+    }
+    machines.find { it.id == removing }?.let { machine ->
+        ConfirmDialog(
+            title = stringResource(R.string.remove_title, machine.name),
+            text = stringResource(R.string.remove_machine_body),
+            confirm = stringResource(R.string.remove),
+            onConfirm = {
+                onRemove(machine.id)
+                removing = null
+            },
+            onDismiss = { removing = null },
+        )
+    }
+}
+
+@Composable
+private fun ThemeSelect(appearance: Appearance) {
+    val theme by appearance.theme.collectAsStateWithLifecycle()
+    var choosing by remember { mutableStateOf(false) }
+    Select(stringResource(theme.label), expanded = choosing, onExpanded = { choosing = it }) {
+        for (choice in ThemeChoice.entries) {
+            MenuItem(
+                stringResource(choice.label),
+                onClick = {
+                    choosing = false
+                    appearance.setTheme(choice)
+                },
+            )
+        }
+    }
+}
+
+/** A permission the app works worse without, and where the user can grant it after all. */
+private enum class Declined(
+    @param:StringRes val label: Int,
+    @param:StringRes val why: Int,
+    val settings: (Context) -> Intent,
+) {
+    LocalNetwork(
+        R.string.permission_local_network,
+        R.string.local_network_off,
+        { Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", it.packageName, null)) },
+    ),
+    Notifications(
+        R.string.permission_notifications,
+        R.string.notifications_off,
+        { Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, it.packageName) },
+    ),
+}
+
+/**
+ * A way back for someone who declined a permission prompt after pairing;
+ * nothing before they were [asked]. Both switches live in the system
+ * settings, so they are read again on every return to the screen.
+ */
+@Composable
+private fun declinedPermissions(asked: Boolean): List<Declined> {
+    val context = LocalContext.current
+    var declined by remember { mutableStateOf(emptyList<Declined>()) }
+    LifecycleResumeEffect(asked) {
+        declined = if (asked) {
+            listOfNotNull(
+                Declined.LocalNetwork.takeIf { !context.hasLocalNetworkAccess() },
+                Declined.Notifications.takeIf { !NotificationManagerCompat.from(context).areNotificationsEnabled() },
+            )
+        } else {
+            emptyList()
+        }
+        onPauseOrDispose {}
+    }
+    return declined
+}
+
+@Composable
+private fun MachineRow(
+    machine: MachineState,
+    onRename: () -> Unit,
+    onPairAgain: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val status = machine.describeStatus(LocalResources.current)
+    SettingsRow(
+        machine.name,
+        // A machine known by nothing else is already named by its address. That it is connected is not said.
+        second = listOfNotNull(
+            machine.address.takeIf { it != machine.name },
+            status.takeIf { machine.status is Status.Connecting },
+        ).joinToString(" · ").ifEmpty { null },
+        problem = status.takeIf { machine.troubled || machine.status is Status.Retrying },
+    ) {
+        Box {
+            IconAction(
+                R.drawable.ic_more,
+                stringResource(R.string.actions_for, machine.name),
+                onClick = { menuOpen = true },
+            )
+            Menu(menuOpen, onDismiss = { menuOpen = false }) {
+                MenuItem(
+                    stringResource(R.string.rename),
+                    onClick = {
+                        menuOpen = false
+                        onRename()
+                    },
+                )
+                MenuItem(
+                    stringResource(R.string.pair_again),
+                    onClick = {
+                        menuOpen = false
+                        onPairAgain()
+                    },
+                )
+                MenuItem(
+                    stringResource(R.string.remove),
+                    onClick = {
+                        menuOpen = false
+                        onRemove()
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RenameDialog(machine: MachineState, onRename: (String?) -> Unit, onDismiss: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf(machine.localName.orEmpty()) }
+    Sheet(
+        title = stringResource(R.string.rename_title),
+        onDismiss = onDismiss,
+        buttons = {
+            PillButton(stringResource(R.string.cancel), onDismiss, Modifier.weight(1f))
+            PillButton(
+                stringResource(R.string.save),
+                onClick = { onRename(name.trim().ifEmpty { null }) },
+                Modifier.weight(1f),
+                kind = ButtonKind.Primary,
+            )
+        },
+    ) {
+        Field(
+            value = name,
+            onValueChange = { name = it },
+            label = stringResource(R.string.machine_name),
+            hint = stringResource(R.string.rename_hint),
+            placeholder = machine.hubName,
+        )
+    }
+}
