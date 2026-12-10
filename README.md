@@ -155,6 +155,14 @@ The same conversation shows on every device, including what the bot did and
 what waits for your approval. The engine starts when you say something and is
 stopped after 15 idle minutes; the conversation continues where it was.
 
+A bot stays the same bot when you give it another engine or model, in the
+app or by editing `bot.toml`. Its instructions and memory were never the
+engine's, and the next engine is handed the conversation so far: the latest
+messages word for word and the opening of each earlier one, within a size
+that fits any model (about 10,000 characters). The chat gets one line, "Now
+answered by …", and goes on. A harness that is started again and can load
+its own earlier session keeps doing that instead.
+
 When a bot cannot answer, the chat says so in one plain sentence: the engine
 is not installed or needs signing in, the key is missing or was refused, the
 account is out of credit, the provider is busy, unreachable or having

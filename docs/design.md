@@ -74,6 +74,27 @@ An engine is one of:
   returned to the same provider, which DeepSeek requires once tools are
   offered.
 
+The engine can change under a conversation. The hub keeps what answered
+last (`engine.json`: engine name, and model for a provider) and compares it
+before every turn, after an edit from a device and on every routine tick, so
+an edit by hand is seen too. On a change the old engine's own memory, the
+harness session id and the provider context, is dropped: the new engine
+could not read it. The chat gets one line, "Now answered by …", an `action`
+message marked `engine_changed` so that clients can show it quietly.
+
+An engine that starts without a memory of the conversation is handed it from
+the transcript, in front of the message it is to answer: a harness in a new
+session, a model with no context. That covers every change of engine or
+model, and also a harness that cannot load its earlier session. The newest
+messages go word for word (8,000 characters, at most 2,000 of one message),
+older ones as the opening of each thing said (2,000 characters), still older
+ones are counted as left out. Turns that failed and their problems are not
+part of it. The size is fixed and small because the hub has no tokenizer for
+the engine it hands to: about 2,500 tokens of English, under 10,000 of the
+densest scripts. No model is called to summarise, so handing over cannot
+fail or cost a turn. A harness that loads its own session for the same
+engine name still does, and is told nothing twice.
+
 A turn that fails ends in a `problem` message. Its text is one of a closed
 set of plain sentences, chosen by kind; the message carries the kind, whether
 sending the same message again can help, and the one other thing that does
@@ -99,6 +120,7 @@ through the same message, without a retry.
   problems.jsonl    the details behind this conversation's problems
   session           the harness's id for the conversation
   context.json      what a provider's model is shown again
+  engine.json       what answered last, to notice a change
 ```
 
 ### How a harness bot reaches the hub
@@ -184,9 +206,9 @@ on Android. A bot's main pane is the same chat everywhere.
 - The inbox depends on herdr reporting `blocked`. An opencode permission
   dialog was reported as `working`, so that prompt did not reach the inbox.
   herdr's per-harness integrations (`herdr integration install`) may be needed.
-- A conversation cannot move between engines losslessly: after a switch the
-  new engine starts with the bot's instructions and memory, not the old
-  context. The transcript stays readable for the user.
+- A conversation does not move between engines losslessly: the new engine
+  gets the transcript, shortened where it is long, not the old engine's
+  context. Tool results and a harness's own notes are not in it.
 - A harness bot runs with the user's rights on the hub's machine. Approvals
   cover what the harness asks about and what goes through apps; the harness's
   own permission settings decide the rest. A provider bot has no such gap.

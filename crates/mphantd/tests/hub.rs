@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use mphant_client::{Client, Connection, Error, Machine, Notice, Observer, Status};
 use mphant_protocol::{
-    Approval, Bot, ChatMessage, Command, Fix, PairingCode, Problem, ProblemKind, Role, Routine,
-    ServerMessage, Session,
+    Approval, Bot, ChatMessage, Command, Fix, Mark, PairingCode, Problem, ProblemKind, Role,
+    Routine, ServerMessage, Session,
 };
 use mphantd::vault::{Backend, Vault};
 use mphantd::{Config, devices};
@@ -896,7 +896,8 @@ async fn paying_is_refused_without_asking() {
 /// A harness speaking ACP. It logs what it is asked and answers by keyword:
 /// "slow" waits to be cancelled, "danger" asks for permission first, and
 /// "refuse", "tiny", "fumble" and "explode" end the turn badly. Started with
-/// the extra argument `locked` it wants the user to sign in first.
+/// the extra argument `locked` it wants the user to sign in first, and with
+/// `forgetful` it cannot load a session it had before.
 const FAKE_AGENT: &str = r#"
 import json, sys
 
@@ -907,6 +908,8 @@ def note(*parts):
 def send(message):
     sys.stdout.write(json.dumps(message) + "\n")
     sys.stdout.flush()
+
+forgetful = sys.argv[2:] == ["forgetful"]
 
 def read():
     line = sys.stdin.readline()
@@ -928,7 +931,7 @@ while True:
     def reply(result):
         send({"jsonrpc": "2.0", "id": message["id"], "result": result})
     if method == "initialize":
-        reply({"protocolVersion": 1, "agentCapabilities": {"loadSession": True}})
+        reply({"protocolVersion": 1, "agentCapabilities": {"loadSession": not forgetful}})
     elif method in ("session/new", "session/load") and sys.argv[2:] == ["locked"]:
         send({"jsonrpc": "2.0", "id": message["id"],
               "error": {"code": -32000, "message": "Authentication required"}})
@@ -943,7 +946,8 @@ while True:
         session = params["sessionId"]
         texts = [block["text"] for block in params["prompt"]]
         note("prompt", *texts)
-        said = texts[-1]
+        # What it is told before the message is not the message.
+        said = texts[-1].split("\n)\n\n")[-1]
         if "slow" in said:
             chunk(session, "starting")
             while read().get("method") != "session/cancel":
@@ -999,14 +1003,31 @@ async fn create_fake_bot(client: &Client, home: &Path) {
 }
 
 /// Makes the fake harness the bot's engine. A different `extra` argument
-/// makes it a different engine as far as the hub can tell.
+/// makes the hub start it anew; it is still the same engine to the user.
 fn point_at_fake_agent(home: &Path, extra: &str) {
+    point_at_fake_agent_as(home, "fake", extra);
+}
+
+/// Makes the fake harness the bot's engine under the name `engine`.
+fn point_at_fake_agent_as(home: &Path, engine: &str, extra: &str) {
     let manifest = format!(
-        "title = \"Pal\"\nengine = \"fake\"\ncommand = [\"python3\", {:?}, {:?}, {extra:?}]\n",
+        "title = \"Pal\"\nengine = {engine:?}\ncommand = [\"python3\", {:?}, {:?}, {extra:?}]\n",
         home.join("fake_agent.py"),
         home.join("agent.log"),
     );
     std::fs::write(home.join("bots/pal/bot.toml"), manifest).unwrap();
+}
+
+/// Waits for the line that says another engine answers now.
+async fn now_answered_by(seen: &mut mpsc::UnboundedReceiver<Seen>) -> String {
+    loop {
+        if let Seen::Chat(_, message) = timeout(WAIT, seen.recv()).await.unwrap().unwrap()
+            && message.mark == Some(Mark::EngineChanged)
+        {
+            assert_eq!((message.role, message.done), (Role::Action, true));
+            return message.text;
+        }
+    }
 }
 
 /// What the fake harness was asked, one entry per request.
@@ -1248,7 +1269,7 @@ async fn missing_harness_is_told_plainly_and_the_turn_can_be_had_again() {
 
     // Once the harness is there, the same message is answered without being
     // said again: no second line from the user.
-    point_at_fake_agent(&home.0, "");
+    point_at_fake_agent_as(&home.0, "codex", "");
     let asked = history(&client).await[0].seq;
     assert_eq!(retry(&client, None).await, asked);
     assert_eq!(bot_says(&mut seen).await, ["Hello there", "Action: look around", "You said: hi"]);
@@ -1311,7 +1332,7 @@ async fn failed_routine_says_why_and_can_be_run_again() {
     assert_eq!(problem.kind, ProblemKind::NotInstalled);
 
     // Trying again gives the engine what the routine gave it.
-    point_at_fake_agent(&home.0, "");
+    point_at_fake_agent_as(&home.0, "opencode", "");
     retry(&client, None).await;
     assert_eq!(
         bot_says(&mut seen).await.last().unwrap(),
@@ -1353,7 +1374,8 @@ class Handler(BaseHTTPRequestHandler):
             entry = {"path": self.path, "auth": self.headers.get("Authorization"), "body": body}
             log.write(json.dumps(entry) + "\n")
         last = body["messages"][-1]
-        said = last.get("content") or ""
+        # What it is told before the message is not the message.
+        said = (last.get("content") or "").split("\n)\n\n")[-1]
         finish = "stop"
         thinks = body["model"] == "thinker"
         forgot = [m for m in body["messages"]
@@ -1713,6 +1735,139 @@ async fn trying_again_answers_the_failed_message_where_it_belongs() {
     assert_eq!(refusal(&client, none).await, "this bot has had no problem in this conversation");
 }
 
+/// What the model provider was last asked: the model, and its messages.
+fn last_request(home: &Path) -> (String, Vec<(String, String)>) {
+    let request = provider_log(home).pop().unwrap();
+    let messages = request["body"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (m["role"].as_str().unwrap().to_owned(), m["content"].as_str().unwrap().to_owned()))
+        .collect();
+    (request["body"]["model"].as_str().unwrap().to_owned(), messages)
+}
+
+#[tokio::test]
+async fn a_bot_stays_the_same_bot_when_its_engine_or_model_changes() {
+    let home = Home::new("handover");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    let _provider = create_model_bot(&client, &home.0).await;
+    let manifest = home.0.join("bots/pal/bot.toml");
+    let on_provider = std::fs::read_to_string(&manifest).unwrap();
+
+    client.call(say("remember my tea")).await.unwrap();
+    bot_says(&mut seen).await;
+    client.call(say("hello")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await, ["User: hello", "Hi there"]);
+    let so_far = "User: remember my tea\nYou did: Remember a fact\nYou: Result: Remembered.\n\
+                  User: hello\nYou: Hi there";
+
+    // Model to model. The chat says so in one line, and the new model is
+    // handed the conversation: not the old model's context, but what was
+    // said, in front of the message it is to answer.
+    std::fs::write(&manifest, on_provider.replace("test-model", "other-model")).unwrap();
+    assert_eq!(now_answered_by(&mut seen).await, "Now answered by mine (other-model).");
+    client.call(say("and you are?")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await, ["User: and you are?", "Hi there"]);
+    let (model, messages) = last_request(&home.0);
+    assert_eq!((model.as_str(), messages.len()), ("other-model", 2));
+    // Instructions and memory were never the engine's to keep.
+    assert!(messages[0].1.contains("# Pal") && messages[0].1.contains("- likes hojicha"), "{}", messages[0].1);
+    let told = &messages[1].1;
+    assert!(told.starts_with("(You are the same bot as before"), "{told}");
+    assert!(told.ends_with(&format!("{so_far}\n)\n\nand you are?")), "{told}");
+    // The second message to the same model is just the message.
+    client.call(say("hello")).await.unwrap();
+    bot_says(&mut seen).await;
+    let (_, messages) = last_request(&home.0);
+    assert_eq!((messages.len(), messages[3].1.as_str()), (4, "hello"));
+    let so_far = format!("{so_far}\nUser: and you are?\nYou: Hi there\nUser: hello\nYou: Hi there");
+
+    // Provider to harness. A new session, told who the bot is, what it
+    // remembers, and the conversation so far.
+    std::fs::write(home.0.join("fake_agent.py"), FAKE_AGENT).unwrap();
+    point_at_fake_agent(&home.0, "");
+    assert_eq!(now_answered_by(&mut seen).await, "Now answered by fake.");
+    client.call(say("still you?")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await.last().unwrap(), "You said: still you?");
+    let log = agent_log(&home.0);
+    assert_eq!((log.len(), log[0][0].as_str(), log[1].len()), (2, "new", 3));
+    assert!(log[1][1].contains("# Pal") && log[1][1].contains("- likes hojicha"), "{}", log[1][1]);
+    assert!(log[1][2].ends_with(&format!("{so_far}\n)\n\nstill you?")), "{}", log[1][2]);
+    let so_far = format!(
+        "{so_far}\nUser: still you?\nYou: Hello there\nYou did: look around\nYou: You said: still you?"
+    );
+
+    // Harness to harness. The other harness could not load the first one's
+    // session, so it is not asked to: it gets a new one and the transcript.
+    point_at_fake_agent_as(&home.0, "other", "");
+    assert_eq!(now_answered_by(&mut seen).await, "Now answered by other.");
+    client.call(say("and now?")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await.last().unwrap(), "You said: and now?");
+    let log = agent_log(&home.0);
+    assert_eq!((log.len(), log[2][0].as_str(), log[3].len()), (4, "new", 3));
+    assert!(log[3][2].ends_with(&format!("{so_far}\n)\n\nand now?")), "{}", log[3][2]);
+
+    // Harness to provider, the one from the beginning. What it knew then is
+    // out of date and is not what it is shown: it gets the transcript too.
+    std::fs::write(&manifest, &on_provider).unwrap();
+    assert_eq!(now_answered_by(&mut seen).await, "Now answered by mine (test-model).");
+    client.call(say("back again")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await, ["User: back again", "Hi there"]);
+    let (model, messages) = last_request(&home.0);
+    assert_eq!((model.as_str(), messages.len()), ("test-model", 2));
+    let told = &messages[1].1;
+    assert!(told.contains("User: still you?\nYou: Hello there"), "{told}");
+    assert!(told.ends_with("User: and now?\nYou: Hello there\nYou did: look around\nYou: You said: and now?\n)\n\nback again"), "{told}");
+
+    // An edit from an app says so at once, before anything is said.
+    let edit = Command::EditBot {
+        bot: "pal".into(),
+        title: "Pal".into(),
+        engine: "ollama".into(),
+        model: Some("llama3".into()),
+        cwd: None,
+        instructions: "Sort my inbox.".into(),
+    };
+    assert!(matches!(client.call(edit).await.unwrap(), ServerMessage::Done { .. }));
+    assert_eq!(now_answered_by(&mut seen).await, "Now answered by Ollama (llama3).");
+
+    // It was one conversation all along, with a quiet line at each change.
+    let kept = history(&client).await;
+    let changes = kept.iter().filter(|m| m.mark == Some(Mark::EngineChanged)).count();
+    assert_eq!(changes, 5);
+    assert_eq!(kept[0].text, "remember my tea");
+    assert!(kept.windows(2).all(|pair| pair[0].seq < pair[1].seq));
+    assert!(!home.0.join("bots/pal/chats").exists(), "the conversation was never started over");
+}
+
+#[tokio::test]
+async fn a_harness_that_lost_its_session_is_told_the_conversation_again() {
+    let home = Home::new("handoverlost");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    create_fake_bot(&client, &home.0).await;
+    point_at_fake_agent(&home.0, "forgetful");
+
+    client.call(say("my cat is Miso")).await.unwrap();
+    bot_says(&mut seen).await;
+    // The harness dies, and what it starts as next cannot load the session.
+    client.call(say("explode")).await.unwrap();
+    bot_says(&mut seen).await;
+    client.call(say("who is my cat?")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await.last().unwrap(), "You said: who is my cat?");
+
+    // Same engine, so the chat has no line about a change; but the new
+    // session starts from what was said. The turn that failed is not in it.
+    let log = agent_log(&home.0);
+    let (opened, prompt) = (&log[log.len() - 2], &log[log.len() - 1]);
+    assert_eq!((opened[0].as_str(), prompt.len()), ("new", 3));
+    let told = "\nThe latest messages, word for word:\n\
+                User: my cat is Miso\nYou: Hello there\nYou did: look around\n\
+                You: You said: my cat is Miso\n)\n\nwho is my cat?";
+    assert!(prompt[2].ends_with(told), "{}", prompt[2]);
+    assert!(history(&client).await.iter().all(|m| m.mark.is_none()));
+}
+
 #[tokio::test]
 async fn bot_engine_can_be_changed_once_its_key_is_stored() {
     let home = Home::new("edit");
@@ -1928,6 +2083,9 @@ async fn voice_call_connects_the_device_to_a_speech_model_that_acts_as_the_bot()
     let vault = Vault { home: home.0.clone(), backend: Backend::File };
     vault.set("voice-key", "sk-voice").unwrap();
 
+    // The bot's engine has its own memory of the chat before the call.
+    client.call(say("hi")).await.unwrap();
+    bot_says(&mut seen).await;
     assert!(matches!(client.call(start()).await.unwrap(), ServerMessage::Done { .. }));
     client.send_audio(b"hello".to_vec());
 
@@ -1946,7 +2104,7 @@ async fn voice_call_connects_the_device_to_a_speech_model_that_acts_as_the_bot()
             role => format!("{role:?}: {}", m.text),
         })
         .collect();
-    assert_eq!(kept[1..], ["User: what do I like", "You like ", "Action: Remember a fact", "tea."]);
+    assert_eq!(kept[kept.len() - 4..], ["User: what do I like", "You like ", "Action: Remember a fact", "tea."]);
 
     // The session was set up as the bot, with its tools and one that reaches
     // its engine, and the key went only to the provider.

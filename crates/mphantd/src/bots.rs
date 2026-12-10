@@ -2,13 +2,14 @@
 //! read and edit.
 //!
 //! ```text
-//! bot.toml    title, engine, model, working directory
-//! BOT.md      role and instructions, written by the user
-//! MEMORY.md   what the bot learned, written by the bot
-//! chat.jsonl  the conversation
+//! bot.toml        title, engine, model, working directory
+//! BOT.md          role and instructions, written by the user
+//! MEMORY.md       what the bot learned, written by the bot
+//! chat.jsonl      the conversation
 //! problems.jsonl  why turns failed, for the details behind a problem
-//! session     the engine's own id for the conversation, if it keeps one
-//! .mphant/    the bot's own pairing link, so a harness can call `mph`
+//! session         the engine's own id for the conversation, if it keeps one
+//! engine.json     what answered last, to notice when the engine was changed
+//! .mphant/        the bot's own pairing link, so a harness can call `mph`
 //! ```
 
 use std::fs;

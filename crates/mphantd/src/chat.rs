@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use mphant_protocol::{ChatMessage, ProblemKind, Role, ServerMessage};
+use mphant_protocol::{ChatMessage, Mark, ProblemKind, Role, ServerMessage};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::futures::Notified;
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -21,8 +22,7 @@ use tokio::time::{Instant, sleep, sleep_until, timeout};
 use crate::acp::{self, Incoming};
 use crate::bots::{self, Definition, Engine};
 use crate::problem::{self, Cause, Record, Subject, Trouble, Turn, failure};
-use crate::provider;
-use crate::{Hub, Verdict};
+use crate::{Hub, Verdict, handover, provider, store};
 
 /// An engine nobody talks to is stopped after this long. Its conversation
 /// continues when the next message starts it again.
@@ -64,6 +64,56 @@ enum Job {
     },
     /// Start the conversation over.
     Reset,
+    /// The bot's definition was edited: see whether another engine answers
+    /// from here on.
+    Refresh,
+}
+
+/// What answers for a bot, as far as the user chose it. Kept in the bot's
+/// `engine.json` after every look, to notice when it is no longer the same.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Label {
+    engine: String,
+    /// The model, where the hub is what calls it. A harness has its own
+    /// model settings, which the hub neither sets nor sees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+}
+
+impl Label {
+    fn of(bot: &Definition) -> Self {
+        Self {
+            engine: bot.engine_name.clone(),
+            model: match &bot.engine {
+                Engine::Provider { model, .. } => Some(model.clone()),
+                Engine::Harness { .. } => None,
+            },
+        }
+    }
+
+    fn path(dir: &Path) -> PathBuf {
+        dir.join("engine.json")
+    }
+
+    /// The label of what answered last, if anything did.
+    fn last(dir: &Path) -> Option<Self> {
+        serde_json::from_slice(&fs::read(Self::path(dir)).ok()?).ok()
+    }
+
+    /// The engine as people call it, with the model where one was chosen.
+    fn spoken(&self) -> String {
+        let engine = bots::spoken(&self.engine);
+        match &self.model {
+            Some(model) => format!("{engine} ({model})"),
+            None => engine.to_owned(),
+        }
+    }
+}
+
+/// Whether the bot was edited to be answered by something else than what
+/// answered it last.
+pub(crate) fn engine_differs(bot: &Definition) -> bool {
+    Label::last(&bot.dir).is_some_and(|last| last != Label::of(bot))
 }
 
 /// A started engine.
@@ -130,6 +180,7 @@ fn compose(state: &Mutex<State>, role: Role, text: &str, done: bool) -> ChatMess
         done,
         failed: false,
         problem: None,
+        mark: None,
     }
 }
 
@@ -381,6 +432,41 @@ impl Hub {
         }
         self.show(bot, dir, state, &message);
         text
+    }
+
+    /// Notices that the bot is no longer answered by what answered it last.
+    /// The old engine's own memory of the conversation is dropped, since
+    /// the new one cannot read it and starts from the transcript instead,
+    /// and the chat gets one line saying who answers now. Returns whether
+    /// the engine changed.
+    fn engine_change(&self, bot: &Definition, state: &Mutex<State>) -> Result<bool> {
+        let now = Label::of(bot);
+        let last = Label::last(&bot.dir);
+        if last.as_ref() == Some(&now) {
+            return Ok(false);
+        }
+        let changed = last.is_some();
+        if changed {
+            bot.unbind()?;
+            provider::forget(bot)?;
+        }
+        store::write_private(&Label::path(&bot.dir), &serde_json::to_vec(&now)?)?;
+        // A conversation that has not begun has nothing to mark.
+        if changed && !stored(&bot.dir)?.is_empty() {
+            let text = format!("Now answered by {}.", now.spoken());
+            let mut line = compose(state, Role::Action, &text, true);
+            line.mark = Some(Mark::EngineChanged);
+            self.show(&bot.name, &bot.dir, state, &line);
+        }
+        Ok(changed)
+    }
+
+    /// Has the bot's conversation look at its definition again, after an
+    /// edit that may have changed the engine.
+    pub(crate) fn engine_edited(self: &Arc<Self>, bot: &Definition) -> Result<()> {
+        // A worker that is gone belongs to a bot that is being removed.
+        let _ = self.chat(bot)?.jobs.send(Job::Refresh);
+        Ok(())
     }
 
     /// Tells every device that the message `seq` has been answered.
@@ -655,6 +741,16 @@ impl Hub {
                     }
                     continue;
                 }
+                Job::Refresh => {
+                    let changed = bots::load(&self.config.home, &name)
+                        .and_then(|bot| self.engine_change(&bot, &state));
+                    match changed {
+                        Ok(true) => running = None,
+                        Ok(false) => {}
+                        Err(e) => eprintln!("mphd: bot `{name}`: {e:#}"),
+                    }
+                    continue;
+                }
             };
             // The definition is read for every turn, so edits to the bot's
             // files apply to the next message.
@@ -683,15 +779,21 @@ impl Hub {
                     continue;
                 }
             };
+            // An edit by hand may have changed the engine since the last turn.
+            match self.engine_change(&bot, &state) {
+                Ok(true) => running = None,
+                Ok(false) => {}
+                Err(e) => eprintln!("mphd: bot `{name}`: {e:#}"),
+            }
             // What was said on a voice call never went through the engine.
             let heard = std::mem::take(&mut state.lock().expect("chat lock").heard);
-            if !heard.is_empty() {
-                text = format!(
+            let heard = (!heard.is_empty()).then(|| {
+                format!(
                     "(Since your last message here you were on a voice call with the user. \
-                     What was said:\n{}\n)\n\n{text}",
+                     What was said:\n{}\n)",
                     heard.join("\n")
-                );
-            }
+                )
+            });
             self.set_busy(&name, true);
             let mut reply = Reply::new(&self, &bot, &state);
             let stopped = stop.notified();
@@ -699,8 +801,12 @@ impl Hub {
             // From here on a stop request reaches this turn.
             stopped.as_mut().enable();
             let outcome = self
-                .turn(&bot, &mut running, &text, stopped, &mut reply)
+                .turn(&bot, &mut running, seq, heard.as_deref(), &text, stopped, &mut reply)
                 .await;
+            // Trying again gives the engine all of it once more.
+            if let Some(heard) = heard {
+                text = format!("{heard}\n\n{text}");
+            }
             reply.finish();
             let mut said = std::mem::take(&mut reply.said);
             let trouble = match outcome {
@@ -740,15 +846,39 @@ impl Hub {
         }
     }
 
+    /// Answers the message `seq` with the bot's engine, starting it if need
+    /// be. An engine that starts with no memory of the conversation, because
+    /// it is a new one or lost its own, is first told what was said so far.
+    /// One that has its memory is told only what it missed: `heard`, what
+    /// was said on a voice call.
+    #[allow(clippy::too_many_arguments)]
     async fn turn(
         self: &Arc<Self>,
         bot: &Definition,
         running: &mut Option<Running>,
+        seq: u64,
+        heard: Option<&str>,
         text: &str,
         mut stopped: Pin<&mut Notified<'_>>,
         reply: &mut Reply<'_>,
     ) -> Result<Option<Trouble>> {
         let stopped_early = || Trouble::new(ProblemKind::Stopped, "stopped on request");
+        // The message with what the engine has to read before it. The
+        // conversation so far includes what was said on calls.
+        let told = |blank: bool| -> Result<String> {
+            let so_far = match blank {
+                true => {
+                    let mut earlier = stored(&bot.dir)?;
+                    earlier.retain(|message| message.seq < seq);
+                    handover::compose(&earlier)
+                }
+                false => None,
+            };
+            Ok(match so_far.as_deref().or(heard) {
+                Some(before) => format!("{before}\n\n{text}"),
+                None => text.to_owned(),
+            })
+        };
         match &bot.engine {
             Engine::Harness { command } => {
                 let wanted = (bot.engine.clone(), bot.workdir().to_owned());
@@ -776,6 +906,7 @@ impl Hub {
                     unreachable!("the harness was just started");
                 };
                 let mut prompt = Vec::new();
+                let text = told(*fresh)?;
                 if *fresh {
                     let cli = Some(self.config.cli.as_path());
                     let who = bots::instructions(&self.config.home, bot, cli)?;
@@ -797,10 +928,11 @@ impl Hub {
                 let Some(Running::Provider { model, .. }) = running else {
                     unreachable!("the model was just loaded");
                 };
+                let text = told(model.blank())?;
                 // A turn that is dropped half way leaves the model's
                 // context as it was before.
                 tokio::select! {
-                    done = model.turn(self, bot, text, reply) => done,
+                    done = model.turn(self, bot, &text, reply) => done,
                     () = stopped.as_mut() => Ok(Some(stopped_early())),
                 }
             }

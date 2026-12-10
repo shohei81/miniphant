@@ -13,6 +13,7 @@ pub mod vault;
 mod acp;
 mod chat;
 mod family;
+mod handover;
 mod problem;
 mod provider;
 mod voice;
@@ -637,6 +638,12 @@ impl Hub {
             let now = Local::now().naive_local();
             let bots = self.bots.lock().expect("bots lock").clone();
             for bot in bots {
+                // So does a `bot.toml` that now names another engine.
+                if chat::engine_differs(&bot)
+                    && let Err(e) = self.engine_edited(&bot)
+                {
+                    eprintln!("mphd: bot `{}`: {e:#}", bot.name);
+                }
                 let due = match routines::due(&bot.dir, &bot.routines, now) {
                     Ok(due) => due,
                     Err(e) => {
@@ -759,6 +766,8 @@ impl Hub {
                     &instructions,
                 )?;
                 self.reload_bots()?;
+                // The chat says at once when another engine answers now.
+                self.engine_edited(&bots::load(home, &bot)?)?;
             }
             Command::Instructions { bot } => {
                 return bots::read_instructions(home, &bot).map(Outcome::Text);

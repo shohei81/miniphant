@@ -204,6 +204,11 @@ impl Model {
         Ok(Self { http, context })
     }
 
+    /// Whether the model has nothing of the conversation to look back on.
+    pub(crate) fn blank(&self) -> bool {
+        self.context.is_empty()
+    }
+
     /// Answers `text`. Abandoning the call leaves the context untouched, and
     /// so does failing. Trouble that comes back without an error is told to
     /// the user after an answer that still counts.

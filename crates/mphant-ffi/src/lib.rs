@@ -195,6 +195,10 @@ pub struct ChatMessage {
     /// Set on `Problem` messages from hubs that classify them; an older
     /// hub sends the words only.
     pub problem: Option<Problem>,
+    /// The line was written by Miniphant, not by the bot: another engine or
+    /// model answers from here on, and `text` says which. Its role is
+    /// `Action`. Show it quietly, like a divider; the conversation goes on.
+    pub engine_changed: bool,
 }
 
 impl From<mphant_protocol::Problem> for Problem {
@@ -247,6 +251,7 @@ impl From<mphant_protocol::ChatMessage> for ChatMessage {
             text: message.text,
             done: message.done,
             failed: message.failed,
+            engine_changed: message.mark == Some(mphant_protocol::Mark::EngineChanged),
             problem: message.problem.map(Problem::from),
         }
     }
@@ -674,8 +679,9 @@ impl Hub {
 
     /// Replaces a bot's title, engine, model, working directory and
     /// instructions; pass the current values for what should stay. Its
-    /// memory, routines and conversation are kept. A changed engine answers
-    /// from the next message on.
+    /// memory, routines and conversation are kept. A changed engine or model
+    /// answers from the next message on and is given the conversation so
+    /// far; the chat gets one line saying so (`engine_changed`).
     pub async fn edit_bot(
         &self,
         bot: String,

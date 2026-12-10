@@ -289,6 +289,22 @@ pub struct Problem {
     pub secret: Option<String>,
 }
 
+/// What a line the hub itself wrote into a conversation is about. Such a
+/// line has the role [`Role::Action`], so a client that does not know marks
+/// shows it as one more thing that happened; one that does shows it quietly,
+/// apart from what the bot did. A mark this client does not know reads as
+/// [`Mark::Other`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mark {
+    /// Another engine or model answers from here on; the text says which,
+    /// e.g. `Now answered by DeepSeek (deepseek-flash).` The conversation
+    /// goes on: the new engine was given what was said so far.
+    EngineChanged,
+    #[serde(other)]
+    Other,
+}
+
 /// One entry of a bot's conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatMessage {
@@ -307,6 +323,9 @@ pub struct ChatMessage {
     /// Set on [`Role::Problem`] messages by hubs that classify them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<Problem>,
+    /// Set on lines the hub wrote itself rather than the bot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<Mark>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -651,11 +670,20 @@ mod tests {
             done: true,
             failed: false,
             problem: None,
+            mark: None,
         };
         assert_eq!(
             serde_json::to_string(&plain).unwrap(),
             r#"{"seq":1,"at":0,"role":"bot","text":"hi","done":true,"failed":false}"#
         );
+        // The hub's own lines are actions to a client that knows no marks,
+        // and a mark from a newer hub is still a mark.
+        let line = r#"{"seq":4,"at":0,"role":"action","text":"Now answered by X.","done":true,"mark":"engine_changed"}"#;
+        let message: ChatMessage = serde_json::from_str(line).unwrap();
+        assert_eq!((message.role, message.mark), (Role::Action, Some(Mark::EngineChanged)));
+        let newer = line.replace("engine_changed", "moved_house");
+        assert_eq!(serde_json::from_str::<ChatMessage>(&newer).unwrap().mark, Some(Mark::Other));
+
         let retry = r#"{"id":1,"type":"retry","bot":"pal"}"#;
         let request: Request = serde_json::from_str(retry).unwrap();
         assert_eq!(request.command, Command::Retry { bot: "pal".into(), problem: None });
