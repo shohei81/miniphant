@@ -109,8 +109,72 @@ pub enum ChatRole {
     Bot,
     /// Something the bot did, e.g. a command it ran; one short line.
     Action,
-    /// Why the bot could not answer.
+    /// Why the bot could not answer: `text` is a plain sentence to show as
+    /// it is, and `problem` says what to offer with it.
     Problem,
+}
+
+/// What kind of trouble kept a bot from answering.
+#[derive(uniffi::Enum)]
+pub enum ProblemKind {
+    /// The harness is not installed on the hub's machine.
+    NotInstalled,
+    /// The harness needs the user to sign in to it.
+    SignIn,
+    /// No API key for the provider is stored.
+    KeyMissing,
+    /// The provider did not accept the API key.
+    KeyRefused,
+    /// The account is out of credit or over its plan's usage limit.
+    Quota,
+    /// Too many requests for the moment.
+    RateLimited,
+    /// The engine could not be reached, or the connection broke.
+    Network,
+    /// The provider failed or is overloaded on its side.
+    Unavailable,
+    /// The provider does not know the model the bot is set to use.
+    UnknownModel,
+    /// The model declined to answer.
+    Refused,
+    /// The reply ran into a length or step limit.
+    CutShort,
+    /// Something the bot tried to do failed and it gave no answer.
+    Tool,
+    /// The bot was stopped before it finished.
+    Stopped,
+    /// Anything else, including kinds a newer hub knows and this app does
+    /// not.
+    Unknown,
+}
+
+/// What the user can do about a problem besides trying again.
+#[derive(uniffi::Enum)]
+pub enum ProblemFix {
+    /// Install the harness on the hub's machine. Nothing an app can do;
+    /// the sentence says so.
+    Install,
+    /// Sign in to the harness on the hub's machine, in a terminal there.
+    SignIn,
+    /// Ask for the API key and store it with `set_secret` under the
+    /// problem's `secret`.
+    AddKey,
+    /// Open the bot's settings to choose another engine or model; for a
+    /// problem on a voice call, the voice settings.
+    ChangeEngine,
+}
+
+/// What to offer with a `Problem` message.
+#[derive(uniffi::Record)]
+pub struct Problem {
+    pub kind: ProblemKind,
+    /// Whether sending the same message again, with nothing changed, can
+    /// work: show "Try again" (`Hub::retry`) as the first choice. `retry`
+    /// works either way, so offer it again once the fix was applied.
+    pub retry: bool,
+    pub fix: Option<ProblemFix>,
+    /// With `AddKey`: the name to store the key under.
+    pub secret: Option<String>,
 }
 
 /// One entry of a bot's conversation.
@@ -128,6 +192,43 @@ pub struct ChatMessage {
     pub done: bool,
     /// The action did not succeed; only set on `Action` messages.
     pub failed: bool,
+    /// Set on `Problem` messages from hubs that classify them; an older
+    /// hub sends the words only.
+    pub problem: Option<Problem>,
+}
+
+impl From<mphant_protocol::Problem> for Problem {
+    fn from(problem: mphant_protocol::Problem) -> Self {
+        use mphant_protocol::{Fix, ProblemKind as K};
+        Self {
+            kind: match problem.kind {
+                K::NotInstalled => ProblemKind::NotInstalled,
+                K::SignIn => ProblemKind::SignIn,
+                K::KeyMissing => ProblemKind::KeyMissing,
+                K::KeyRefused => ProblemKind::KeyRefused,
+                K::Quota => ProblemKind::Quota,
+                K::RateLimited => ProblemKind::RateLimited,
+                K::Network => ProblemKind::Network,
+                K::Unavailable => ProblemKind::Unavailable,
+                K::UnknownModel => ProblemKind::UnknownModel,
+                K::Refused => ProblemKind::Refused,
+                K::CutShort => ProblemKind::CutShort,
+                K::Tool => ProblemKind::Tool,
+                K::Stopped => ProblemKind::Stopped,
+                K::Unknown => ProblemKind::Unknown,
+            },
+            retry: problem.retry,
+            fix: match problem.fix {
+                Some(Fix::Install) => Some(ProblemFix::Install),
+                Some(Fix::SignIn) => Some(ProblemFix::SignIn),
+                Some(Fix::AddKey) => Some(ProblemFix::AddKey),
+                Some(Fix::ChangeEngine) => Some(ProblemFix::ChangeEngine),
+                // A fix this app does not know is not offered.
+                Some(Fix::Other) | None => None,
+            },
+            secret: problem.secret,
+        }
+    }
 }
 
 impl From<mphant_protocol::ChatMessage> for ChatMessage {
@@ -146,6 +247,7 @@ impl From<mphant_protocol::ChatMessage> for ChatMessage {
             text: message.text,
             done: message.done,
             failed: message.failed,
+            problem: message.problem.map(Problem::from),
         }
     }
 }
@@ -539,6 +641,35 @@ impl Hub {
     pub async fn new_chat(&self, bot: String) -> Result<(), HubError> {
         self.call(Command::NewChat { bot }).await?;
         Ok(())
+    }
+
+    /// Has the bot answer again the message that ended in a problem, for a
+    /// "Try again" button: the user does not type it again. `problem` is the
+    /// `seq` of the `Problem` message, or absent for the latest one. Returns
+    /// the `seq` of the message being answered; `chat_answered` with it
+    /// follows. While the problem is still the last message, the answer
+    /// simply follows it. If more was said since, the hub first repeats the
+    /// original message at the end of the conversation. A problem from a
+    /// voice call has nothing to send again and is refused.
+    pub async fn retry(&self, bot: String, problem: Option<u64>) -> Result<u64, HubError> {
+        match self.client.call(Command::Retry { bot, problem }).await? {
+            ServerMessage::Retrying { seq, .. } => Ok(seq),
+            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
+            _ => Err(HubError::Protocol {
+                message: "the hub did not say what it is answering".into(),
+            }),
+        }
+    }
+
+    /// The technical detail the hub kept for a `Problem` message, for a
+    /// "Details" view: the error as the hub saw it, with keys and tokens
+    /// removed. `problem` is the message's `seq`, or absent for the latest.
+    /// Never shown by default; a hub that kept nothing refuses.
+    pub async fn problem_detail(&self, bot: String, problem: Option<u64>) -> Result<String, HubError> {
+        Ok(self
+            .call(Command::ProblemDetail { bot, problem })
+            .await?
+            .unwrap_or_default())
     }
 
     /// Replaces a bot's title, engine, model, working directory and

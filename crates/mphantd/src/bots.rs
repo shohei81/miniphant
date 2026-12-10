@@ -6,6 +6,7 @@
 //! BOT.md      role and instructions, written by the user
 //! MEMORY.md   what the bot learned, written by the bot
 //! chat.jsonl  the conversation
+//! problems.jsonl  why turns failed, for the details behind a problem
 //! session     the engine's own id for the conversation, if it keeps one
 //! .mphant/    the bot's own pairing link, so a harness can call `mph`
 //! ```
@@ -19,42 +20,66 @@ use serde::{Deserialize, Serialize};
 
 use mphant_protocol::{EngineChoice, EngineKind, Routine};
 
+use crate::problem::Subject;
 use crate::vault::Vault;
 use crate::{apps, routines, store};
 
+struct Harness {
+    name: &'static str,
+    /// What people call it.
+    title: &'static str,
+    command: &'static [&'static str],
+}
+
 /// Harnesses known by name, with the command that makes each speak the
 /// Agent Client Protocol on its standard streams.
-const HARNESSES: &[(&str, &[&str])] = &[
-    ("opencode", &["opencode", "acp"]),
-    ("codex", &["npx", "-y", "@agentclientprotocol/codex-acp"]),
-    ("claude", &["npx", "-y", "@agentclientprotocol/claude-agent-acp"]),
-    ("gemini", &["gemini", "--acp"]),
-    ("omp", &["omp", "acp"]),
-    ("hermes", &["hermes", "acp"]),
-    ("kimi", &["kimi", "acp"]),
+const HARNESSES: &[Harness] = &[
+    Harness { name: "opencode", title: "OpenCode", command: &["opencode", "acp"] },
+    Harness { name: "codex", title: "Codex", command: &["npx", "-y", "@agentclientprotocol/codex-acp"] },
+    Harness { name: "claude", title: "Claude Code", command: &["npx", "-y", "@agentclientprotocol/claude-agent-acp"] },
+    Harness { name: "gemini", title: "Gemini CLI", command: &["gemini", "--acp"] },
+    Harness { name: "omp", title: "omp", command: &["omp", "acp"] },
+    Harness { name: "hermes", title: "Hermes", command: &["hermes", "acp"] },
+    Harness { name: "kimi", title: "Kimi Code", command: &["kimi", "acp"] },
 ];
 
-/// Model providers known by name, with the base address of their
-/// OpenAI-compatible API and whether they need a key. The key is the vault
-/// secret named like the provider.
+struct Provider {
+    name: &'static str,
+    /// What people call it.
+    title: &'static str,
+    /// The base address of its OpenAI-compatible API.
+    base_url: &'static str,
+    needs_key: bool,
+}
+
+/// Model providers known by name. The key is the vault secret named like
+/// the provider.
 ///
 /// Zhipu (GLM) and Moonshot (Kimi) run one platform for mainland China and
 /// one for everywhere else, with separate accounts and keys; the `-cn` names
 /// are the mainland ones. DeepSeek has a single address.
-const PROVIDERS: &[(&str, &str, bool)] = &[
-    ("openai", "https://api.openai.com/v1", true),
-    ("anthropic", "https://api.anthropic.com/v1", true),
-    ("google", "https://generativelanguage.googleapis.com/v1beta/openai", true),
-    ("xai", "https://api.x.ai/v1", true),
-    ("openrouter", "https://openrouter.ai/api/v1", true),
-    ("groq", "https://api.groq.com/openai/v1", true),
-    ("deepseek", "https://api.deepseek.com", true),
-    ("zhipu", "https://api.z.ai/api/paas/v4", true),
-    ("zhipu-cn", "https://open.bigmodel.cn/api/paas/v4", true),
-    ("moonshot", "https://api.moonshot.ai/v1", true),
-    ("moonshot-cn", "https://api.moonshot.cn/v1", true),
-    ("ollama", "http://127.0.0.1:11434/v1", false),
+const PROVIDERS: &[Provider] = &[
+    Provider { name: "openai", title: "OpenAI", base_url: "https://api.openai.com/v1", needs_key: true },
+    Provider { name: "anthropic", title: "Anthropic", base_url: "https://api.anthropic.com/v1", needs_key: true },
+    Provider { name: "google", title: "Google Gemini", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", needs_key: true },
+    Provider { name: "xai", title: "xAI", base_url: "https://api.x.ai/v1", needs_key: true },
+    Provider { name: "openrouter", title: "OpenRouter", base_url: "https://openrouter.ai/api/v1", needs_key: true },
+    Provider { name: "groq", title: "Groq", base_url: "https://api.groq.com/openai/v1", needs_key: true },
+    Provider { name: "deepseek", title: "DeepSeek", base_url: "https://api.deepseek.com", needs_key: true },
+    Provider { name: "zhipu", title: "GLM", base_url: "https://api.z.ai/api/paas/v4", needs_key: true },
+    Provider { name: "zhipu-cn", title: "GLM", base_url: "https://open.bigmodel.cn/api/paas/v4", needs_key: true },
+    Provider { name: "moonshot", title: "Kimi", base_url: "https://api.moonshot.ai/v1", needs_key: true },
+    Provider { name: "moonshot-cn", title: "Kimi", base_url: "https://api.moonshot.cn/v1", needs_key: true },
+    Provider { name: "ollama", title: "Ollama", base_url: "http://127.0.0.1:11434/v1", needs_key: false },
 ];
+
+/// The engine `name` as people call it, e.g. `DeepSeek` for `deepseek`. An
+/// engine not known by name is called what the user called it.
+pub fn spoken(name: &str) -> &str {
+    let harness = HARNESSES.iter().find(|h| h.name == name).map(|h| h.title);
+    let provider = PROVIDERS.iter().find(|p| p.name == name).map(|p| p.title);
+    harness.or(provider).unwrap_or(name)
+}
 
 #[derive(Serialize, Deserialize)]
 struct Manifest {
@@ -137,6 +162,18 @@ impl Definition {
             _ => Ok(()),
         }
     }
+
+    /// The bot's engine as a problem message names it.
+    pub(crate) fn subject(&self) -> Subject {
+        Subject {
+            who: spoken(&self.engine_name).to_owned(),
+            voice: false,
+            secret: match &self.engine {
+                Engine::Provider { key, .. } => key.clone(),
+                Engine::Harness { .. } => None,
+            },
+        }
+    }
 }
 
 /// Only loopback addresses may be reached without TLS.
@@ -156,14 +193,15 @@ pub fn provider(
     base_url: Option<&str>,
     key: Option<&str>,
 ) -> Result<Option<(String, Option<String>)>> {
-    let (base_url, key) = match (base_url, PROVIDERS.iter().find(|p| p.0 == name)) {
+    let (base_url, key) = match (base_url, PROVIDERS.iter().find(|p| p.name == name)) {
         (Some(base_url), _) => (
             base_url.trim_end_matches('/').to_owned(),
             key.map(str::to_owned),
         ),
-        (None, Some(&(_, base_url, needs_key))) => {
-            (base_url.to_owned(), needs_key.then(|| name.to_owned()))
-        }
+        (None, Some(known)) => (
+            known.base_url.to_owned(),
+            known.needs_key.then(|| name.to_owned()),
+        ),
         (None, None) => return Ok(None),
     };
     if !encrypted_or_local(&base_url) {
@@ -182,17 +220,17 @@ fn engine(manifest: &Manifest) -> Result<Engine> {
             command: command.clone(),
         });
     }
-    if let Some((_, command)) = HARNESSES.iter().find(|(known, _)| *known == name) {
+    if let Some(known) = HARNESSES.iter().find(|known| known.name == name) {
         return Ok(Engine::Harness {
-            command: command.iter().map(|&part| part.to_owned()).collect(),
+            command: known.command.iter().map(|&part| part.to_owned()).collect(),
         });
     }
     let Some((base_url, key)) = provider(name, manifest.base_url.as_deref(), manifest.key.as_deref())?
     else {
         let known: Vec<&str> = HARNESSES
             .iter()
-            .map(|h| h.0)
-            .chain(PROVIDERS.iter().map(|p| p.0))
+            .map(|h| h.name)
+            .chain(PROVIDERS.iter().map(|p| p.name))
             .collect();
         bail!("unknown engine `{name}`; use one of: {}", known.join(", "));
     };
@@ -380,15 +418,15 @@ fn installed(program: &str) -> bool {
 /// The engines known by name, and whether each could answer right now.
 pub fn engines(vault: &Vault) -> Vec<EngineChoice> {
     let secrets = vault.names().unwrap_or_default();
-    let harnesses = HARNESSES.iter().map(|(name, command)| EngineChoice {
-        name: (*name).to_owned(),
+    let harnesses = HARNESSES.iter().map(|harness| EngineChoice {
+        name: harness.name.to_owned(),
         kind: EngineKind::Harness,
-        ready: installed(command[0]),
+        ready: installed(harness.command[0]),
     });
-    let providers = PROVIDERS.iter().map(|(name, _, needs_key)| EngineChoice {
-        name: (*name).to_owned(),
+    let providers = PROVIDERS.iter().map(|provider| EngineChoice {
+        name: provider.name.to_owned(),
         kind: EngineKind::Provider,
-        ready: !needs_key || secrets.contains(*name),
+        ready: !provider.needs_key || secrets.contains(provider.name),
     });
     harnesses.chain(providers).collect()
 }
@@ -546,6 +584,14 @@ mod tests {
 
         assert!(engine(&manifest("openai", None)).is_err(), "a provider needs a model");
         assert!(engine(&manifest("emacs", None)).is_err());
+    }
+
+    #[test]
+    fn engines_are_called_what_people_call_them() {
+        assert_eq!(spoken("deepseek"), "DeepSeek");
+        assert_eq!(spoken("moonshot-cn"), "Kimi");
+        assert_eq!(spoken("claude"), "Claude Code");
+        assert_eq!(spoken("my-own"), "my-own");
     }
 
     #[test]

@@ -14,12 +14,13 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use chrono::Local;
-use mphant_protocol::{Routine, ServerMessage};
+use mphant_protocol::{ProblemKind, Routine, ServerMessage};
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
 use crate::bots::{self, Definition, Engine};
 use crate::chat::Reply;
+use crate::problem::{self, Kind, Trouble, failure};
 use crate::{Hub, MAX_READ_LINES, Verdict, apps, herdr, routines, store};
 
 /// Model calls in one turn before the hub gives up on it.
@@ -31,6 +32,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const SILENCE: Duration = Duration::from_secs(180);
 const MAX_PARALLEL_CALLS: usize = 32;
 const MAX_FACT_CHARS: usize = 500;
+/// Characters of a provider's refusal kept for the details.
+const MAX_ERROR_CHARS: usize = 1000;
 
 /// A tool call as the model streamed it.
 #[derive(Default)]
@@ -47,6 +50,8 @@ struct Answer {
     /// that apart from the answer (DeepSeek, GLM, Kimi). Never shown.
     reasoning: String,
     calls: Vec<Call>,
+    /// Why the provider says the reply ended, e.g. `stop` or `length`.
+    finish: Option<String>,
 }
 
 /// The model's message as it goes back into the conversation. Providers
@@ -199,14 +204,16 @@ impl Model {
         Ok(Self { http, context })
     }
 
-    /// Answers `text`. Abandoning the call leaves the context untouched.
+    /// Answers `text`. Abandoning the call leaves the context untouched, and
+    /// so does failing. Trouble that comes back without an error is told to
+    /// the user after an answer that still counts.
     pub(crate) async fn turn(
         &mut self,
         hub: &Arc<Hub>,
         bot: &Definition,
         text: &str,
         reply: &mut Reply<'_>,
-    ) -> Result<()> {
+    ) -> Result<Option<Trouble>> {
         let Engine::Provider {
             base_url,
             key,
@@ -217,11 +224,12 @@ impl Model {
         };
         let home = &hub.config.home;
         let key = match key {
-            Some(name) => {
-                Some(hub.vault().get(name).with_context(|| {
-                    format!("the API key is missing; add it in the app, or with `mphd vault set {name}`")
-                })?)
-            }
+            Some(name) => Some(
+                hub.vault()
+                    .get(name)
+                    .with_context(|| format!("the vault has no usable secret `{name}`"))
+                    .kind(ProblemKind::KeyMissing)?,
+            ),
             None => None,
         };
         let system = json!({"role": "system", "content": bots::instructions(home, bot, None)?});
@@ -235,6 +243,18 @@ impl Model {
             let body = json!({"model": model, "messages": messages, "tools": tools, "stream": true});
             let mut answer = self.complete(&url, key.as_deref(), &body, reply).await?;
             reply.close_text();
+            let finish = answer.finish.take().unwrap_or_default();
+            let ended = format!("the provider ended the reply with the finish reason `{finish}`");
+            match finish.as_str() {
+                // What was said so far is not kept: it is not an answer.
+                "content_filter" | "sensitive" => return Err(failure(ProblemKind::Refused, ended)),
+                "network_error" => return Err(failure(ProblemKind::Unavailable, ended)),
+                // Half a tool call cannot be carried out.
+                "length" if !answer.calls.is_empty() => {
+                    return Err(failure(ProblemKind::CutShort, ended));
+                }
+                _ => {}
+            }
             if answer.calls.is_empty() {
                 context.push(assistant(answer.text, answer.reasoning, None));
                 // Keep the newest messages, starting at something the user said.
@@ -245,7 +265,8 @@ impl Model {
                 context.drain(..start);
                 store::write_private(&context_path(bot), &serde_json::to_vec(&context)?)?;
                 self.context = context;
-                return Ok(());
+                let cut = finish == "length";
+                return Ok(cut.then(|| Trouble::new(ProblemKind::CutShort, ended)));
             }
             for (index, call) in answer.calls.iter_mut().enumerate() {
                 if call.id.is_empty() {
@@ -276,7 +297,10 @@ impl Model {
                 context.push(json!({"role": "tool", "tool_call_id": call.id, "content": result}));
             }
         }
-        bail!("the model did not finish within {MAX_STEPS} steps")
+        Err(failure(
+            ProblemKind::CutShort,
+            format!("the model did not finish within {MAX_STEPS} steps"),
+        ))
     }
 
     /// One streamed model call. Text is shown as it arrives.
@@ -291,25 +315,36 @@ impl Model {
         if let Some(key) = key {
             request = request.bearer_auth(key);
         }
-        let mut response = request
-            .send()
-            .await
-            .with_context(|| format!("cannot reach {url}"))?;
+        let mut response = match request.send().await {
+            Ok(response) => response,
+            // Anything but a request that could not be made is the network.
+            Err(e) => {
+                let unreachable = !e.is_builder();
+                let error = anyhow::Error::new(e).context(format!("cannot reach {url}"));
+                return Err(match unreachable {
+                    true => error.context(problem::Cause(ProblemKind::Network)),
+                    false => error,
+                });
+            }
+        };
         let status = response.status();
         if !status.is_success() {
             let body = response.text().await.unwrap_or_default();
-            let message = serde_json::from_str::<Value>(&body)
-                .ok()
-                .and_then(|v| v["error"]["message"].as_str().map(str::to_owned))
-                .unwrap_or_else(|| body.chars().take(300).collect());
-            bail!("the provider answered {status}: {message}");
+            let kind = problem::of_status(status.as_u16(), &body);
+            // A provider may quote the key it refused.
+            let said: String = body.chars().take(MAX_ERROR_CHARS).collect();
+            let said = problem::redact(&said, key);
+            return Err(failure(kind, format!("the provider answered {status}: {said}")));
         }
         let mut answer = Answer::default();
         let mut buffer: Vec<u8> = Vec::new();
         loop {
             let chunk = timeout(SILENCE, response.chunk())
                 .await
-                .context("the provider stopped sending")??;
+                .context("the provider stopped sending")
+                .kind(ProblemKind::Network)?
+                .context("the connection to the provider broke")
+                .kind(ProblemKind::Network)?;
             let Some(chunk) = chunk else {
                 return Ok(answer);
             };
@@ -326,10 +361,17 @@ impl Model {
                 let Ok(event) = serde_json::from_str::<Value>(data) else {
                     continue;
                 };
-                if let Some(message) = event["error"]["message"].as_str() {
-                    bail!("the provider reported: {message}");
+                if !event["error"].is_null() {
+                    let said = event["error"].to_string();
+                    let kind = problem::guess(&said).unwrap_or(ProblemKind::Unknown);
+                    let said = problem::redact(&said, key);
+                    return Err(failure(kind, format!("the provider reported: {said}")));
                 }
-                let delta = &event["choices"][0]["delta"];
+                let choice = &event["choices"][0];
+                if let Some(finish) = choice["finish_reason"].as_str() {
+                    answer.finish = Some(finish.to_owned());
+                }
+                let delta = &choice["delta"];
                 if let Some(thought) = delta["reasoning_content"].as_str() {
                     answer.reasoning.push_str(thought);
                 }
@@ -340,7 +382,8 @@ impl Model {
                 for part in delta["tool_calls"].as_array().into_iter().flatten() {
                     let index = part["index"].as_u64().unwrap_or(0) as usize;
                     if index >= MAX_PARALLEL_CALLS {
-                        bail!("the model asked for too many tool calls at once");
+                        let many = "the model asked for too many tool calls at once";
+                        return Err(failure(ProblemKind::Tool, many));
                     }
                     if answer.calls.len() <= index {
                         answer.calls.resize_with(index + 1, Call::default);

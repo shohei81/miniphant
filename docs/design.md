@@ -74,6 +74,20 @@ An engine is one of:
   returned to the same provider, which DeepSeek requires once tools are
   offered.
 
+A turn that fails ends in a `problem` message. Its text is one of a closed
+set of plain sentences, chosen by kind; the message carries the kind, whether
+sending the same message again can help, and the one other thing that does
+(install, sign in, add a key, change the engine). The kind is read from what
+actually happened: the harness could not be started, ACP's "authentication
+required", the provider's HTTP status and error body (402 and 429 are told
+apart by the provider's error code, since some use 429 for an empty account),
+a broken or silent connection, the finish or stop reason, a stop request.
+The error itself goes to `problems.jsonl`, with keys and tokens removed, and
+is read with `Command::ProblemDetail`. `Command::Retry` gives the engine the
+failed turn's input again; the record keeps that input, so a routine or a
+task handed over from a call is retried as it was given. Voice calls report
+through the same message, without a retry.
+
 ```
 <home>/USER.md      facts about the user, shared by every bot
 <home>/bots/<name>/
@@ -82,6 +96,7 @@ An engine is one of:
   MEMORY.md         what this bot learned, written by the bot
   routines.toml     what, when, act or report, until
   chat.jsonl        the conversation; older ones in chats/
+  problems.jsonl    the details behind this conversation's problems
   session           the harness's id for the conversation
   context.json      what a provider's model is shown again
 ```

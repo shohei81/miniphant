@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use mphant_client::{Client, Connection, Error, Machine, Notice, Observer, Status};
 use mphant_protocol::{
-    Approval, Bot, ChatMessage, Command, PairingCode, Role, Routine, ServerMessage, Session,
+    Approval, Bot, ChatMessage, Command, Fix, PairingCode, Problem, ProblemKind, Role, Routine,
+    ServerMessage, Session,
 };
 use mphantd::vault::{Backend, Vault};
 use mphantd::{Config, devices};
@@ -893,7 +894,9 @@ async fn paying_is_refused_without_asking() {
 }
 
 /// A harness speaking ACP. It logs what it is asked and answers by keyword:
-/// "slow" waits to be cancelled, "danger" asks for permission first.
+/// "slow" waits to be cancelled, "danger" asks for permission first, and
+/// "refuse", "tiny", "fumble" and "explode" end the turn badly. Started with
+/// the extra argument `locked` it wants the user to sign in first.
 const FAKE_AGENT: &str = r#"
 import json, sys
 
@@ -926,6 +929,9 @@ while True:
         send({"jsonrpc": "2.0", "id": message["id"], "result": result})
     if method == "initialize":
         reply({"protocolVersion": 1, "agentCapabilities": {"loadSession": True}})
+    elif method in ("session/new", "session/load") and sys.argv[2:] == ["locked"]:
+        send({"jsonrpc": "2.0", "id": message["id"],
+              "error": {"code": -32000, "message": "Authentication required"}})
     elif method == "session/new":
         note("new", params["cwd"])
         reply({"sessionId": "first-session"})
@@ -944,6 +950,20 @@ while True:
                 pass
             note("cancelled")
             reply({"stopReason": "cancelled"})
+        elif "refuse" in said:
+            reply({"stopReason": "refusal"})
+        elif "tiny" in said:
+            chunk(session, "Once upon")
+            reply({"stopReason": "max_tokens"})
+        elif "fumble" in said:
+            update(session, {"sessionUpdate": "tool_call", "toolCallId": "t2",
+                             "title": "open the door", "kind": "execute", "status": "pending"})
+            update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "t2",
+                             "status": "failed"})
+            reply({"stopReason": "end_turn"})
+        elif "explode" in said:
+            send({"jsonrpc": "2.0", "id": message["id"],
+                  "error": {"code": -32603, "message": "internal error", "data": "token=abc123def456"}})
         elif "danger" in said:
             update(session, {"sessionUpdate": "tool_call", "toolCallId": "t1",
                              "title": "rm -rf build", "kind": "execute", "status": "pending",
@@ -1031,6 +1051,33 @@ async fn bot_says(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Vec<String> {
             Seen::Answered(bot) if bot == "pal" => return said,
             _ => {}
         }
+    }
+}
+
+/// The last message of the conversation, which must be a problem, with
+/// what the hub says can be done about it.
+async fn last_problem(client: &Client) -> (ChatMessage, Problem) {
+    let last = history(client).await.pop().unwrap();
+    assert_eq!(last.role, Role::Problem, "{last:?}");
+    let problem = last.problem.clone().expect("the problem has a kind");
+    (last, problem)
+}
+
+async fn details(client: &Client, problem: Option<u64>) -> String {
+    let ask = Command::ProblemDetail { bot: "pal".into(), problem };
+    match client.call(ask).await.unwrap() {
+        ServerMessage::Text { text, .. } => text,
+        other => panic!("expected the details, got {other:?}"),
+    }
+}
+
+/// Asks for the turn behind `problem` to be answered again and returns the
+/// message the bot is answering.
+async fn retry(client: &Client, problem: Option<u64>) -> u64 {
+    let again = Command::Retry { bot: "pal".into(), problem };
+    match client.call(again).await.unwrap() {
+        ServerMessage::Retrying { seq, .. } => seq,
+        other => panic!("expected a retry, got {other:?}"),
     }
 }
 
@@ -1147,9 +1194,12 @@ async fn bot_can_be_stopped_and_its_conversation_started_over() {
 
     let stop = Command::Stop { bot: "pal".into() };
     assert!(matches!(client.call(stop).await.unwrap(), ServerMessage::Done { .. }));
-    assert_eq!(bot_says(&mut seen).await, ["starting"]);
+    // The chat says how the turn ended, and the same turn can be had again.
+    assert_eq!(bot_says(&mut seen).await, ["starting", "Problem: The bot was stopped before it finished."]);
     assert!(agent_log(&home.0).contains(&vec!["cancelled".to_owned()]));
     wait_for(&mut seen, |s| matches!(s, Seen::Bots(bots) if !bots[0].busy)).await;
+    let (_, stopped) = last_problem(&client).await;
+    assert_eq!((stopped.kind, stopped.retry, stopped.fix), (ProblemKind::Stopped, true, None));
 
     // Starting over empties the conversation and the harness's session; the
     // bot is told who it is again.
@@ -1167,23 +1217,114 @@ async fn bot_can_be_stopped_and_its_conversation_started_over() {
 }
 
 #[tokio::test]
-async fn missing_harness_is_reported_in_the_chat() {
+async fn missing_harness_is_told_plainly_and_the_turn_can_be_had_again() {
     let home = Home::new("chatmissing");
     let (client, mut seen) = observed(&home.0, "laptop", true).await;
     create_fake_bot(&client, &home.0).await;
-    let manifest = "title = \"Pal\"\nengine = \"fake\"\ncommand = [\"/nonexistent/harness\"]\n";
+    let manifest = "title = \"Pal\"\nengine = \"codex\"\ncommand = [\"/nonexistent/harness\"]\n";
     std::fs::write(home.0.join("bots/pal/bot.toml"), manifest).unwrap();
 
+    // The chat names the engine the way people do and says what to do. No
+    // path and no error text.
     client.call(say("hi")).await.unwrap();
     let said = bot_says(&mut seen).await;
-    assert_eq!(said.len(), 2, "{said:?}");
-    assert!(said[1].starts_with("Problem: cannot run `/nonexistent/harness`"), "{}", said[1]);
+    let sentence = "Codex is not installed on the computer this bot runs on. \
+                    Install it there, or choose another engine for this bot.";
+    assert_eq!(said, ["User: hi".to_owned(), format!("Problem: {sentence}")]);
+    let (message, problem) = last_problem(&client).await;
+    assert_eq!(
+        problem,
+        Problem { kind: ProblemKind::NotInstalled, retry: false, fix: Some(Fix::Install), secret: None }
+    );
+
+    // What the hub saw is kept behind the message, for whoever asks.
+    for which in [None, Some(message.seq)] {
+        let detail = details(&client, which).await;
+        assert!(detail.contains("cannot run `/nonexistent/harness`"), "{detail}");
+        assert!(detail.contains("No such file"), "{detail}");
+    }
+    let other = Command::ProblemDetail { bot: "pal".into(), problem: Some(1) };
+    assert_eq!(refusal(&client, other).await, "no details were kept for that message");
+
+    // Once the harness is there, the same message is answered without being
+    // said again: no second line from the user.
+    point_at_fake_agent(&home.0, "");
+    let asked = history(&client).await[0].seq;
+    assert_eq!(retry(&client, None).await, asked);
+    assert_eq!(bot_says(&mut seen).await, ["Hello there", "Action: look around", "You said: hi"]);
+    assert_eq!(agent_log(&home.0)[1].last().unwrap(), "hi");
+    let roles: Vec<Role> = history(&client).await.iter().map(|m| m.role).collect();
+    assert_eq!(roles, [Role::User, Role::Problem, Role::Bot, Role::Action, Role::Bot]);
+}
+
+#[tokio::test]
+async fn harness_turns_that_end_badly_say_which_way() {
+    let home = Home::new("chatbad");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    create_fake_bot(&client, &home.0).await;
+
+    for (said, kind, retry, starts) in [
+        ("refuse this", ProblemKind::Refused, false, "fake declined to answer this."),
+        ("a tiny reply", ProblemKind::CutShort, false, "The reply was cut short"),
+        ("fumble it", ProblemKind::Tool, true, "Something the bot tried to do failed"),
+        ("explode", ProblemKind::Unknown, true, "Something went wrong and the bot could not answer."),
+    ] {
+        client.call(say(said)).await.unwrap();
+        bot_says(&mut seen).await;
+        let (message, problem) = last_problem(&client).await;
+        assert_eq!((problem.kind, problem.retry, problem.fix), (kind, retry, None), "{said}");
+        assert!(message.text.starts_with(starts), "{}", message.text);
+    }
+    // What an engine reports may carry a token; the details do not.
+    let detail = details(&client, None).await;
+    assert_eq!(detail, "internal error: token=[hidden]");
+
+    // A harness that wants the user to sign in says so with ACP's own code.
+    point_at_fake_agent(&home.0, "locked");
+    client.call(say("hi")).await.unwrap();
+    bot_says(&mut seen).await;
+    let (message, problem) = last_problem(&client).await;
+    assert_eq!((problem.kind, problem.retry, problem.fix), (ProblemKind::SignIn, false, Some(Fix::SignIn)));
+    assert!(message.text.starts_with("fake needs you to sign in."), "{}", message.text);
+    assert!(details(&client, None).await.contains("Authentication required"));
+}
+
+#[tokio::test]
+async fn failed_routine_says_why_and_can_be_run_again() {
+    let home = Home::new("routinefail");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    create_fake_bot(&client, &home.0).await;
+    let manifest = "title = \"Pal\"\nengine = \"opencode\"\ncommand = [\"/nonexistent/harness\"]\n";
+    std::fs::write(home.0.join("bots/pal/bot.toml"), manifest).unwrap();
+    let set = Command::SetRoutine { bot: "pal".into(), routine: every_minute("brief") };
+    client.call(set).await.unwrap();
+    std::fs::write(
+        home.0.join("bots/pal/routines.state.json"),
+        r#"{"brief":"2020-01-01T00:00:00"}"#,
+    )
+    .unwrap();
+
+    let said = bot_says(&mut seen).await;
+    assert_eq!(said[0], "Routine: Summarize my inbox.");
+    assert!(said[1].starts_with("Problem: OpenCode is not installed"), "{}", said[1]);
+    let (_, problem) = last_problem(&client).await;
+    assert_eq!(problem.kind, ProblemKind::NotInstalled);
+
+    // Trying again gives the engine what the routine gave it.
+    point_at_fake_agent(&home.0, "");
+    retry(&client, None).await;
+    assert_eq!(
+        bot_says(&mut seen).await.last().unwrap(),
+        "You said: Routine `brief`: Summarize my inbox."
+    );
 }
 
 /// A model provider with OpenAI's streaming chat completions. It logs each
 /// request and answers by keyword, calling a tool where the words ask for it.
 /// The model `thinker` reasons apart from its answers the way DeepSeek does,
 /// and like it refuses a conversation that comes back without the reasoning.
+/// Other words make it fail the ways providers do; "flaky" and "wobbly" fail
+/// only the first time they are said.
 const FAKE_PROVIDER: &str = r#"
 import json, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -1195,9 +1336,16 @@ def call(name, arguments):
     rest = {"index": 0, "function": {"arguments": arguments[half:]}}
     return [{"tool_calls": [start]}, {"tool_calls": [rest]}]
 
+seen = {}
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+    def refuse(self, status, error):
+        self.send_response(status)
+        self.end_headers()
+        self.wfile.write(json.dumps({"error": error}).encode())
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -1206,6 +1354,7 @@ class Handler(BaseHTTPRequestHandler):
             log.write(json.dumps(entry) + "\n")
         last = body["messages"][-1]
         said = last.get("content") or ""
+        finish = "stop"
         thinks = body["model"] == "thinker"
         forgot = [m for m in body["messages"]
                   if m["role"] == "assistant" and not m.get("reasoning_content")]
@@ -1218,10 +1367,28 @@ class Handler(BaseHTTPRequestHandler):
         if last["role"] == "tool":
             deltas = [{"content": "Result: "}, {"content": said}]
         elif "broken" in said:
-            self.send_response(401)
-            self.end_headers()
-            self.wfile.write(json.dumps({"error": {"message": "bad key"}}).encode())
-            return
+            # Some providers quote what they were sent.
+            auth = self.headers.get("Authorization")
+            return self.refuse(401, {"message": "bad key: " + auth})
+        elif "empty" in said:
+            return self.refuse(429, {"code": "insufficient_quota",
+                                     "message": "You exceeded your current quota."})
+        elif "busy" in said:
+            return self.refuse(429, {"code": "rate_limit_exceeded",
+                                     "message": "Rate limit reached. See your billing page."})
+        elif "nomodel" in said:
+            return self.refuse(404, {"message": "The model `test-model` does not exist"})
+        elif "flaky" in said or "wobbly" in said:
+            seen[said] = seen.get(said, 0) + 1
+            if seen[said] == 1:
+                return self.refuse(500, {"message": "internal error"})
+            deltas = [{"content": "Better now"}]
+        elif "essay" in said:
+            deltas = [{"content": "It was a dark and"}]
+            finish = "length"
+        elif "taboo" in said:
+            deltas = [{"content": "I"}]
+            finish = "content_filter"
         elif "note" in said:
             deltas = call("mail__read_note", '{"id": 7}')
         elif "send" in said:
@@ -1240,6 +1407,8 @@ class Handler(BaseHTTPRequestHandler):
             event = {"choices": [{"index": 0, "delta": delta}]}
             self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
             self.wfile.flush()
+        last = {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}
+        self.wfile.write(("data: " + json.dumps(last) + "\n\n").encode())
         self.wfile.write(b"data: [DONE]\n\n")
 
 server = HTTPServer(("127.0.0.1", 0), Handler)
@@ -1402,16 +1571,32 @@ async fn model_bot_cannot_send_without_the_user() {
 }
 
 #[tokio::test]
-async fn provider_failure_is_reported_and_forgotten() {
+async fn provider_failure_is_told_plainly_and_forgotten() {
     let home = Home::new("modelfail");
     let (client, mut seen) = observed(&home.0, "laptop", true).await;
     let _provider = create_model_bot(&client, &home.0).await;
 
     client.call(say("broken")).await.unwrap();
     let said = bot_says(&mut seen).await;
-    assert_eq!(said.len(), 2, "{said:?}");
-    assert!(said[1].starts_with("Problem: the provider answered 401"), "{}", said[1]);
-    assert!(said[1].ends_with("bad key"), "{}", said[1]);
+    let sentence = "mine did not accept the key. Check it or add a new one, then try again.";
+    assert_eq!(said, ["User: broken".to_owned(), format!("Problem: {sentence}")]);
+    let (_, problem) = last_problem(&client).await;
+    let add_key = Problem {
+        kind: ProblemKind::KeyRefused,
+        retry: false,
+        fix: Some(Fix::AddKey),
+        secret: Some("llm".into()),
+    };
+    assert_eq!(problem, add_key);
+    // The details have the provider's answer, but not the key it quoted.
+    let detail = details(&client, None).await;
+    assert_eq!(
+        detail,
+        "the API key was refused: the provider answered 401 Unauthorized: \
+         {\"error\": {\"message\": \"bad key: Bearer [hidden]\"}}"
+    );
+    let on_disk = std::fs::read_to_string(home.0.join("bots/pal/problems.jsonl")).unwrap();
+    assert!(!on_disk.contains("sk-test") && !said.concat().contains("sk-test"), "{on_disk}");
 
     // The failed turn is not part of what the model is shown next.
     client.call(say("hello")).await.unwrap();
@@ -1419,11 +1604,113 @@ async fn provider_failure_is_reported_and_forgotten() {
     let log = provider_log(&home.0);
     assert_eq!(log[1]["body"]["messages"].as_array().unwrap().len(), 2);
 
-    // Without its key the bot says how to store it.
+    // Each way a provider fails has its own words and its own way out.
+    for (said, kind, retry, fix, starts) in [
+        ("empty", ProblemKind::Quota, false, Some(Fix::ChangeEngine), "Your mine account has run out of credit"),
+        ("busy", ProblemKind::RateLimited, true, None, "mine is getting too many requests right now."),
+        ("nomodel", ProblemKind::UnknownModel, false, Some(Fix::ChangeEngine), "mine does not know the model"),
+        ("taboo", ProblemKind::Refused, false, None, "mine declined to answer this."),
+    ] {
+        client.call(say(said)).await.unwrap();
+        bot_says(&mut seen).await;
+        let (message, problem) = last_problem(&client).await;
+        assert_eq!((problem.kind, problem.retry, problem.fix), (kind, retry, fix), "{said}");
+        assert!(message.text.starts_with(starts), "{}", message.text);
+    }
+    // A reply that ran into the length limit is still what the model said.
+    client.call(say("essay")).await.unwrap();
+    let cut = bot_says(&mut seen).await;
+    assert_eq!(cut[1], "It was a dark and");
+    assert!(cut[2].starts_with("Problem: The reply was cut short"), "{}", cut[2]);
+    client.call(say("hello")).await.unwrap();
+    bot_says(&mut seen).await;
+    let log = provider_log(&home.0);
+    let shown: Vec<&str> = log.last().unwrap()["body"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["content"].as_str())
+        .collect();
+    assert!(shown.contains(&"It was a dark and") && !shown.contains(&"taboo"), "{shown:?}");
+
+    // A provider nobody answers at is a matter of the network.
+    let manifest = home.0.join("bots/pal/bot.toml");
+    let reachable = std::fs::read_to_string(&manifest).unwrap();
+    let port = reachable.split("127.0.0.1:").nth(1).unwrap().split('/').next().unwrap();
+    std::fs::write(&manifest, reachable.replace(port, "1")).unwrap();
+    client.call(say("hello")).await.unwrap();
+    bot_says(&mut seen).await;
+    let (message, problem) = last_problem(&client).await;
+    assert_eq!((problem.kind, problem.retry), (ProblemKind::Network, true));
+    assert!(message.text.starts_with("mine could not be reached."), "{}", message.text);
+    std::fs::write(&manifest, reachable).unwrap();
+
+    // Without its key the bot says which key to add.
     std::fs::remove_file(home.0.join("vault-secrets.json")).unwrap();
     client.call(say("hello")).await.unwrap();
     let said = bot_says(&mut seen).await;
-    assert!(said[1].contains("mphd vault set llm"), "{}", said[1]);
+    assert_eq!(said[1], "Problem: There is no key for mine yet. Add your mine key, then try again.");
+    let (_, problem) = last_problem(&client).await;
+    assert_eq!(problem, Problem { kind: ProblemKind::KeyMissing, ..add_key });
+}
+
+#[tokio::test]
+async fn trying_again_answers_the_failed_message_where_it_belongs() {
+    let home = Home::new("retry");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    let _provider = create_model_bot(&client, &home.0).await;
+
+    // The provider fails once. While the problem is the last thing in the
+    // conversation, trying again answers the message in place.
+    client.call(say("flaky")).await.unwrap();
+    bot_says(&mut seen).await;
+    let (_, problem) = last_problem(&client).await;
+    assert_eq!((problem.kind, problem.retry), (ProblemKind::Unavailable, true));
+    let asked = history(&client).await[0].seq;
+    assert_eq!(retry(&client, None).await, asked);
+    assert_eq!(bot_says(&mut seen).await, ["Better now"]);
+
+    // After more was said, the failed message is repeated at the end, so
+    // its answer does not stand under another question.
+    client.call(say("wobbly")).await.unwrap();
+    bot_says(&mut seen).await;
+    let (failed, _) = last_problem(&client).await;
+    client.call(say("hello")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await, ["User: hello", "Hi there"]);
+    let repeated = retry(&client, Some(failed.seq)).await;
+    assert_eq!(bot_says(&mut seen).await, ["User: wobbly", "Better now"]);
+    let kept = history(&client).await;
+    let texts: Vec<&str> = kept.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(texts[texts.len() - 4..], ["hello", "Hi there", "wobbly", "Better now"]);
+    assert_eq!(kept[kept.len() - 2].seq, repeated);
+    // The model was asked the same thing both times, and nothing else.
+    let asked: Vec<&str> = provider_log(&home.0)
+        .iter()
+        .map(|request| request["body"]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_owned())
+        .map(|said| if said == "wobbly" { "wobbly" } else { "other" })
+        .collect();
+    assert_eq!(asked.iter().filter(|said| **said == "wobbly").count(), 2);
+
+    // Reading the details is reading; trying again is taking part.
+    let addr = std::fs::read_to_string(home.0.join("listen")).unwrap();
+    let mut tablet = Connection::connect(&addr, &pair(&home.0, "tablet", false)).await.unwrap();
+    let detail = Command::ProblemDetail { bot: "pal".into(), problem: Some(failed.seq) };
+    let ServerMessage::Text { text, .. } = tablet.call(detail).await.unwrap() else {
+        panic!("a read-only device could not read the details");
+    };
+    assert!(text.contains("the provider answered 500"), "{text}");
+    let again = Command::Retry { bot: "pal".into(), problem: None };
+    let ServerMessage::Failed { message, .. } = tablet.call(again).await.unwrap() else {
+        panic!("a read-only device had the bot try again");
+    };
+    assert_eq!(message, "this device is paired read-only");
+
+    // A new conversation has no problems to look back at.
+    let over = Command::NewChat { bot: "pal".into() };
+    client.call(over).await.unwrap();
+    wait_for(&mut seen, |s| matches!(s, Seen::Cleared(bot) if bot == "pal")).await;
+    let none = Command::Retry { bot: "pal".into(), problem: None };
+    assert_eq!(refusal(&client, none).await, "this bot has had no problem in this conversation");
 }
 
 #[tokio::test]
@@ -1496,7 +1783,7 @@ async fn bot_engine_can_be_changed_once_its_key_is_stored() {
 /// A speech-to-speech provider speaking the Realtime protocol. It records
 /// what it is sent and plays a scripted call: audio that reads "hello" is
 /// answered with speech and a call to `remember`, "work" with a call to
-/// `work`, and "bye" by hanging up.
+/// `work`, "oops" with an error, and "bye" by hanging up.
 async fn start_voice_provider(log: Arc<std::sync::Mutex<Vec<Value>>>) -> u16 {
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD as BASE64;
@@ -1550,6 +1837,10 @@ async fn start_voice_provider(log: Arc<std::sync::Mutex<Vec<Value>>>) -> u16 {
                         "work" => vec![
                             json!({"type": "response.function_call_arguments.done", "call_id": "c2",
                                    "name": "work", "arguments": "{\"task\": \"say hi\"}"}),
+                        ],
+                        "oops" => vec![
+                            json!({"type": "error", "error": {"code": "rate_limit_exceeded",
+                                   "message": "slow down, sk-voice"}}),
                         ],
                         "bye" => {
                             let _ = socket.close(None).await;
@@ -1608,9 +1899,23 @@ async fn voice_call_connects_the_device_to_a_speech_model_that_acts_as_the_bot()
         panic!("the voice settings were not returned");
     };
     assert_eq!(saved, Some(voice("openai")));
-    // Without the provider's key nothing is dialled.
+    // Without the provider's key nothing is dialled. The caller is told in
+    // plain words, and the chat has the same with the key to add.
     let keyless = refusal(&client, start()).await;
-    assert!(keyless.contains("mphd vault set openai"), "{keyless}");
+    assert_eq!(keyless, "There is no key for OpenAI yet. Add your OpenAI key, then try again.");
+    let (message, problem) = last_problem(&client).await;
+    assert_eq!(message.text, keyless);
+    let add_key = Problem {
+        kind: ProblemKind::KeyMissing,
+        retry: false,
+        fix: Some(Fix::AddKey),
+        secret: Some("openai".into()),
+    };
+    assert_eq!(problem, add_key);
+    // A call ended no message, so there is nothing to send again.
+    let again = Command::Retry { bot: "pal".into(), problem: None };
+    let nothing = refusal(&client, again).await;
+    assert!(nothing.starts_with("that problem did not end a message"), "{nothing}");
 
     // A provider of the user's own, as `voice.toml` allows.
     let log = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1641,7 +1946,7 @@ async fn voice_call_connects_the_device_to_a_speech_model_that_acts_as_the_bot()
             role => format!("{role:?}: {}", m.text),
         })
         .collect();
-    assert_eq!(kept, ["User: what do I like", "You like ", "Action: Remember a fact", "tea."]);
+    assert_eq!(kept[1..], ["User: what do I like", "You like ", "Action: Remember a fact", "tea."]);
 
     // The session was set up as the bot, with its tools and one that reaches
     // its engine, and the key went only to the provider.
@@ -1693,6 +1998,16 @@ async fn voice_call_connects_the_device_to_a_speech_model_that_acts_as_the_bot()
     };
     let output = handed_back["item"]["output"].as_str().unwrap();
     assert!(output.starts_with("Hello thereYou said: "), "{output}");
+
+    // What the provider reports during a call is told the same plain way,
+    // without the key it may quote.
+    client.send_audio(b"oops".to_vec());
+    wait_for(&mut seen, |s| matches!(s, Seen::Chat(_, m) if m.role == Role::Problem)).await;
+    let (message, problem) = last_problem(&client).await;
+    assert_eq!(message.text, "mine is getting too many requests right now. Wait a moment and try again.");
+    assert_eq!((problem.kind, problem.retry), (ProblemKind::RateLimited, false));
+    let detail = details(&client, None).await;
+    assert!(detail.contains("slow down, [hidden]") && !detail.contains("sk-voice"), "{detail}");
 
     // When the provider hangs up, the device is told why.
     client.send_audio(b"bye".to_vec());

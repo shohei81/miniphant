@@ -31,18 +31,20 @@ use anyhow::{Context, Result, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use futures_util::{SinkExt, StreamExt};
-use mphant_protocol::{CALL_SAMPLE_RATE, ChatMessage, Role, VoiceSettings};
+use mphant_protocol::{CALL_SAMPLE_RATE, ChatMessage, ProblemKind, Role, VoiceSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
+use tokio_tungstenite::tungstenite::Error as WsError;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 
 use crate::bots::{self, Definition, Engine};
 use crate::chat::Reply;
+use crate::problem::{self, Kind, Subject, Trouble, failure};
 use crate::vault::Vault;
 use crate::{Hub, provider, store};
 
@@ -88,6 +90,7 @@ pub(crate) struct Line {
     dialect: Dialect,
     voice: String,
     transcribe: Option<String>,
+    subject: Subject,
 }
 
 /// What a call sends to the device.
@@ -181,17 +184,34 @@ pub fn set(home: &Path, voice: Option<VoiceSettings>) -> Result<()> {
     store::write_private(&path(home), toml::to_string(&file)?.as_bytes())
 }
 
-/// Reads the settings and the key. Fails with what the user has to do when
-/// a call cannot be placed.
+fn chosen(home: &Path) -> Result<File> {
+    load(home)?.context("no voice model is chosen for this machine; choose one in the voice settings")
+}
+
+/// The provider calls go to, as a problem message names it. Fails with what
+/// the user has to do when none is chosen.
+pub(crate) fn subject(home: &Path) -> Result<Subject> {
+    let file = chosen(home)?;
+    let (_, secret) = file.provider()?;
+    Ok(Subject {
+        who: bots::spoken(&file.engine).to_owned(),
+        voice: true,
+        secret,
+    })
+}
+
+/// Reads the settings and the key.
 pub(crate) fn line(home: &Path, vault: &Vault) -> Result<Line> {
-    let file = load(home)?.context(
-        "no voice model is chosen for this machine; choose one in the voice settings",
-    )?;
+    let subject = subject(home)?;
+    let file = chosen(home)?;
     let (socket, key) = file.provider()?;
     let key = match key {
-        Some(name) => Some(vault.get(&name).with_context(|| {
-                    format!("the API key is missing; add it in the app, or with `mphd vault set {name}`")
-                })?),
+        Some(name) => Some(
+            vault
+                .get(&name)
+                .with_context(|| format!("the vault has no usable secret `{name}`"))
+                .kind(ProblemKind::KeyMissing)?,
+        ),
         None => None,
     };
     let model: String = file
@@ -208,7 +228,30 @@ pub(crate) fn line(home: &Path, vault: &Vault) -> Result<Line> {
         dialect: file.dialect(),
         voice: file.voice,
         transcribe: file.transcribe,
+        subject,
     })
+}
+
+impl Line {
+    pub(crate) fn subject(&self) -> &Subject {
+        &self.subject
+    }
+}
+
+/// Why the provider did not take the call.
+fn undialled(error: WsError, key: Option<&str>) -> anyhow::Error {
+    match error {
+        WsError::Http(response) => {
+            let status = response.status();
+            let body = response.body().as_deref().map(String::from_utf8_lossy).unwrap_or_default();
+            let kind = problem::of_status(status.as_u16(), &body);
+            let said = problem::redact(&body, key);
+            failure(kind, format!("the voice provider answered {status}: {said}"))
+        }
+        other => anyhow::Error::new(other)
+            .context("cannot reach the voice provider")
+            .context(problem::Cause(ProblemKind::Network)),
+    }
 }
 
 /// What the voice model is told: who the bot is, how a call differs from
@@ -354,8 +397,9 @@ pub(crate) async fn call(
     }
     let (socket, _) = timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(request))
         .await
-        .context("the voice provider did not answer in time")?
-        .context("cannot reach the voice provider")?;
+        .context("the voice provider did not answer in time")
+        .kind(ProblemKind::Network)?
+        .map_err(|e| undialled(e, line.key.as_deref()))?;
     let (mut sink, mut source) = socket.split();
 
     let state = hub.call_state(&bot)?;
@@ -381,7 +425,9 @@ pub(crate) async fn call(
             message = source.next() => {
                 let text = match message {
                     None | Some(Ok(Message::Close(_))) => break "the voice provider ended the call".to_owned(),
-                    Some(Err(e)) => break format!("the connection to the voice provider failed: {e}"),
+                    Some(Err(e)) => {
+                        return Err(anyhow::Error::new(e).context("the connection to the voice provider failed"));
+                    }
                     Some(Ok(Message::Text(text))) => text,
                     Some(Ok(_)) => continue,
                 };
@@ -440,8 +486,11 @@ pub(crate) async fn call(
                         });
                     }
                     Some("error") => {
-                        let message = event["error"]["message"].as_str().unwrap_or("an error");
-                        reply.problem(&format!("The voice provider reported: {message}"));
+                        let said = event["error"].to_string();
+                        let kind = problem::guess(&said).unwrap_or(ProblemKind::Unknown);
+                        let said = problem::redact(&said, line.key.as_deref());
+                        let trouble = Trouble::new(kind, format!("the voice provider reported: {said}"));
+                        reply.problem(&trouble, &line.subject, None);
                     }
                     _ => {}
                 }

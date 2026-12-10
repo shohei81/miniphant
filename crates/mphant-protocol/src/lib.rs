@@ -25,12 +25,12 @@ pub mod hex {
             b'a'..=b'f' => Some(c - b'a' + 10),
             _ => None,
         };
-        let text = text.as_bytes();
-        if text.len() % 2 != 0 {
+        let (pairs, []) = text.as_bytes().as_chunks::<2>() else {
             return None;
-        }
-        text.chunks_exact(2)
-            .map(|pair| Some(digit(pair[0])? << 4 | digit(pair[1])?))
+        };
+        pairs
+            .iter()
+            .map(|&[high, low]| Some(digit(high)? << 4 | digit(low)?))
             .collect()
     }
 }
@@ -215,8 +215,78 @@ pub enum Role {
     Bot,
     /// Something the bot did, e.g. a command it ran or a tool it called.
     Action,
-    /// Why the bot could not answer.
+    /// Why the bot could not answer, in words for the user. What kind of
+    /// trouble it is and what helps is in [`ChatMessage::problem`].
     Problem,
+}
+
+/// What kind of trouble kept a bot from answering. A hub may know kinds
+/// this client does not; those read as [`ProblemKind::Unknown`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProblemKind {
+    /// The harness is not installed on the hub's machine.
+    NotInstalled,
+    /// The harness needs the user to sign in to it.
+    SignIn,
+    /// No API key for the provider is in the vault.
+    KeyMissing,
+    /// The provider did not accept the API key.
+    KeyRefused,
+    /// The account is out of credit or over its plan's usage limit.
+    Quota,
+    /// Too many requests for the moment.
+    RateLimited,
+    /// The engine could not be reached, or the connection broke.
+    Network,
+    /// The provider failed or is overloaded on its side.
+    Unavailable,
+    /// The provider does not know the model the bot is set to use.
+    UnknownModel,
+    /// The model declined to answer.
+    Refused,
+    /// The reply ran into a length or step limit.
+    CutShort,
+    /// Something the bot tried to do failed and it gave no answer.
+    Tool,
+    /// The bot was stopped before it finished.
+    Stopped,
+    #[serde(other)]
+    Unknown,
+}
+
+/// What the user can do about a problem besides trying again. A fix this
+/// client does not know reads as [`Fix::Other`]: offer nothing for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fix {
+    /// Install the harness on the hub's machine.
+    Install,
+    /// Sign in to the harness on the hub's machine.
+    SignIn,
+    /// Store an API key: [`Command::SetSecret`] under [`Problem::secret`].
+    AddKey,
+    /// Give the bot another engine or model: [`Command::EditBot`]. For a
+    /// problem on a voice call, choose another voice model.
+    ChangeEngine,
+    #[serde(other)]
+    Other,
+}
+
+/// What a [`Role::Problem`] message is about. Its text is the sentence to
+/// show; the technical detail stays on the hub and is read with
+/// [`Command::ProblemDetail`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Problem {
+    pub kind: ProblemKind,
+    /// Whether the same message can succeed if it is simply sent again.
+    /// [`Command::Retry`] works either way, e.g. after the fix was applied.
+    pub retry: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<Fix>,
+    /// With [`Fix::AddKey`]: the name of the vault secret the key goes under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
 }
 
 /// One entry of a bot's conversation.
@@ -234,6 +304,9 @@ pub struct ChatMessage {
     /// answer says so in a [`Role::Problem`] message.
     #[serde(default)]
     pub failed: bool,
+    /// Set on [`Role::Problem`] messages by hubs that classify them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<Problem>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -311,6 +384,29 @@ pub enum Command {
     Stop { bot: String },
     /// Starts the bot's conversation over. Its memory file stays.
     NewChat { bot: String },
+    /// Has the bot answer again the message that ended in a problem, without
+    /// the user saying it again. `problem` is the `seq` of the
+    /// [`Role::Problem`] message, or absent for the latest one. While that
+    /// problem is still the last message of the conversation, the answer
+    /// simply follows it. If more was said since, the original message is
+    /// first repeated at the end of the conversation, so that the answer
+    /// stands below what it answers. Answered with
+    /// [`ServerMessage::Retrying`]. A problem on a voice call ended no
+    /// message and cannot be retried.
+    Retry {
+        bot: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<u64>,
+    },
+    /// Reads the technical detail the hub kept for a problem, with anything
+    /// that looks like a key or token removed. `problem` is the `seq` of the
+    /// [`Role::Problem`] message, or absent for the latest one. Read-only
+    /// devices may ask. Answered with [`ServerMessage::Text`].
+    ProblemDetail {
+        bot: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<u64>,
+    },
     /// Replaces a bot's title, engine, model, working directory and
     /// instructions. Its memory, routines and conversation stay.
     EditBot {
@@ -424,6 +520,12 @@ pub enum ServerMessage {
         id: u64,
         engines: Vec<EngineChoice>,
     },
+    /// Answers [`Command::Retry`]: the bot is answering the message `seq`
+    /// again, and [`ServerMessage::Answered`] with that `seq` follows.
+    Retrying {
+        id: u64,
+        seq: u64,
+    },
     /// Answers [`Command::Voice`]. Absent while no voice model is chosen.
     Voice {
         id: u64,
@@ -458,6 +560,7 @@ impl ServerMessage {
             | Self::Text { id, .. }
             | Self::History { id, .. }
             | Self::Engines { id, .. }
+            | Self::Retrying { id, .. }
             | Self::Voice { id, .. }
             | Self::Failed { id, .. } => Some(*id),
             Self::Welcome { .. }
@@ -522,6 +625,40 @@ mod tests {
         ] {
             assert_eq!(bad.parse::<PairingLink>(), Err(InvalidPairingCode), "{bad}");
         }
+    }
+
+    #[test]
+    fn problems_are_understood_across_versions() {
+        // An older hub sends a problem as words only.
+        let old = r#"{"seq":3,"at":0,"role":"problem","text":"cannot run x","done":true}"#;
+        let message: ChatMessage = serde_json::from_str(old).unwrap();
+        assert_eq!((message.role, message.problem), (Role::Problem, None));
+
+        // A newer hub may know kinds and fixes this client does not.
+        let newer = r#"{"seq":3,"at":0,"role":"problem","text":"The moon is full.","done":true,
+            "problem":{"kind":"full_moon","retry":true,"fix":"wait_a_month","later_field":1}}"#;
+        let message: ChatMessage = serde_json::from_str(newer).unwrap();
+        let problem = message.problem.unwrap();
+        assert_eq!((problem.kind, problem.retry), (ProblemKind::Unknown, true));
+        assert_eq!((problem.fix, problem.secret), (Some(Fix::Other), None));
+
+        // Messages without a problem look as they always did.
+        let plain = ChatMessage {
+            seq: 1,
+            at: 0,
+            role: Role::Bot,
+            text: "hi".into(),
+            done: true,
+            failed: false,
+            problem: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&plain).unwrap(),
+            r#"{"seq":1,"at":0,"role":"bot","text":"hi","done":true,"failed":false}"#
+        );
+        let retry = r#"{"id":1,"type":"retry","bot":"pal"}"#;
+        let request: Request = serde_json::from_str(retry).unwrap();
+        assert_eq!(request.command, Command::Retry { bot: "pal".into(), problem: None });
     }
 
     #[test]

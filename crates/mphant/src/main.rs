@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use mphant_client::{Connection, Received};
 use mphant_protocol::{
-    Bot, CALL_SAMPLE_RATE, ChatMessage, Command, EngineKind, PairingLink, Role, Routine,
+    Bot, CALL_SAMPLE_RATE, ChatMessage, Command, EngineKind, Fix, PairingLink, Role, Routine,
     ServerMessage, Session, VoiceSettings,
 };
 
@@ -31,6 +31,8 @@ const USAGE: &str = "usage: mph <command>
                              are the mainland-China platforms)
   chat <bot> [text]          talk to a bot; without text, show the conversation
   bot stop <name>            interrupt what the bot is doing
+  bot retry <name>           have the bot answer again what last ended in a problem
+  bot details <name>         print the technical detail behind the last problem
   bot reset <name>           start the bot's conversation over
   bot remove <name>          delete the bot's definition, memory and conversation
   notify <title> <body>      show a notice on every connected device
@@ -261,6 +263,20 @@ fn show(message: &ChatMessage, with_user: bool) {
     }
 }
 
+/// Prints what can be done about a problem, as commands.
+fn advise(bot: &str, message: &ChatMessage) {
+    let Some(problem) = &message.problem else {
+        return;
+    };
+    if let (Some(Fix::AddKey), Some(secret)) = (problem.fix, &problem.secret) {
+        println!("    add the key on the hub's machine: mphd vault set {secret}");
+    }
+    if problem.retry || problem.fix.is_some() {
+        println!("    try again: mph bot retry {bot}");
+    }
+    println!("    details: mph bot details {bot}");
+}
+
 async fn voice(args: &[&str]) -> Result<()> {
     let mut hub = connect().await?;
     let voice = match *args {
@@ -374,9 +390,40 @@ async fn chat(bot: &str, text: &str) -> Result<()> {
                     mine = Some(message.seq);
                 } else if mine.is_some() {
                     show(&message, false);
+                    advise(bot, &message);
                 }
             }
             ServerMessage::Answered { bot: from, seq } if from == bot && Some(seq) == mine => {
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Has the bot answer again what last ended in a problem, and prints what
+/// it does until it has answered.
+async fn retry(bot: &str) -> Result<()> {
+    let mut hub = connect().await?;
+    let asked = hub
+        .send(Command::Retry {
+            bot: bot.to_owned(),
+            problem: None,
+        })
+        .await?;
+    let mut answering = None;
+    loop {
+        match hub.recv().await? {
+            ServerMessage::Failed { id, message } if id == asked => bail!(message),
+            ServerMessage::Retrying { id, seq } if id == asked => answering = Some(seq),
+            ServerMessage::Chat { bot: from, message }
+                if from == bot && message.done && answering.is_some() =>
+            {
+                // A message repeated at the end shows what is being answered.
+                show(&message, true);
+                advise(bot, &message);
+            }
+            ServerMessage::Answered { bot: from, seq } if from == bot && Some(seq) == answering => {
                 return Ok(());
             }
             _ => {}
@@ -485,6 +532,16 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             let bot = (*name).to_owned();
             call(&mut connect().await?, Command::Stop { bot }).await?;
         }
+        ["bot", "retry", name] => retry(name).await?,
+        ["bot", "details", name] => {
+            let detail = Command::ProblemDetail {
+                bot: (*name).to_owned(),
+                problem: None,
+            };
+            if let Some(detail) = call(&mut connect().await?, detail).await? {
+                println!("{detail}");
+            }
+        }
         ["bot", "reset", name] => {
             let bot = (*name).to_owned();
             call(&mut connect().await?, Command::NewChat { bot }).await?;
@@ -497,6 +554,11 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             match connect().await?.call(history).await? {
                 ServerMessage::History { messages, .. } => {
                     messages.iter().for_each(|m| show(m, true));
+                    // What to do about a problem matters while it is the
+                    // last word.
+                    if let Some(last) = messages.last() {
+                        advise(bot, last);
+                    }
                 }
                 ServerMessage::Failed { message, .. } => bail!(message),
                 _ => {}

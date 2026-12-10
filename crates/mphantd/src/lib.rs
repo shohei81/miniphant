@@ -13,6 +13,7 @@ pub mod vault;
 mod acp;
 mod chat;
 mod family;
+mod problem;
 mod provider;
 mod voice;
 
@@ -178,6 +179,7 @@ enum Outcome {
     History(Vec<ChatMessage>),
     Engines(Vec<EngineChoice>),
     Voice(Option<VoiceSettings>),
+    Retrying(u64),
 }
 
 /// A voice call in progress on one connection. Dropping it hangs up.
@@ -685,6 +687,7 @@ impl Hub {
             Command::Read { .. }
                 | Command::History { .. }
                 | Command::Instructions { .. }
+                | Command::ProblemDetail { .. }
                 | Command::Engines
                 | Command::Voice
         );
@@ -732,6 +735,12 @@ impl Hub {
             }
             Command::Stop { bot } => self.stop_bot(&bot)?,
             Command::NewChat { bot } => self.new_chat(&bot)?,
+            Command::Retry { bot, problem } => {
+                return self.retry(&bot, problem).map(Outcome::Retrying);
+            }
+            Command::ProblemDetail { bot, problem } => {
+                return self.problem_detail(&bot, problem).map(Outcome::Text);
+            }
             Command::EditBot {
                 bot,
                 title,
@@ -821,14 +830,21 @@ impl Hub {
             bail!("bots cannot place calls");
         }
         let bot = bots::load(&self.config.home, bot)?;
-        let line = voice::line(&self.config.home, &self.vault())?;
+        // Why a call cannot be placed or fails is told in plain words, here
+        // and in the bot's conversation, like a turn that fails.
+        let subject = voice::subject(&self.config.home)?;
+        let line = match voice::line(&self.config.home, &self.vault()) {
+            Ok(line) => line,
+            Err(e) => bail!(self.call_problem(&bot, &subject, &e)),
+        };
         let (mic, heard) = mpsc::channel(CALL_BACKLOG);
         let (said, out) = mpsc::channel(CALL_BACKLOG);
         let hub = self.clone();
         let task = tokio::spawn(async move {
-            let reason = match voice::call(hub, bot, line, heard, said.clone()).await {
+            let subject = line.subject().clone();
+            let reason = match voice::call(hub.clone(), bot.clone(), line, heard, said.clone()).await {
                 Ok(reason) => reason,
-                Err(e) => format!("{e:#}"),
+                Err(e) => hub.call_problem(&bot, &subject, &e),
             };
             let reason = Some(reason).filter(|reason| !reason.is_empty());
             let _ = said.send(CallOut::Ended(reason)).await;
@@ -844,6 +860,7 @@ impl Hub {
             Ok(Outcome::History(messages)) => ServerMessage::History { id, messages },
             Ok(Outcome::Engines(engines)) => ServerMessage::Engines { id, engines },
             Ok(Outcome::Voice(voice)) => ServerMessage::Voice { id, voice },
+            Ok(Outcome::Retrying(seq)) => ServerMessage::Retrying { id, seq },
             Err(e) => ServerMessage::Failed {
                 id,
                 message: format!("{e:#}"),

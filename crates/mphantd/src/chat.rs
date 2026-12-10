@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use mphant_protocol::{ChatMessage, Role, ServerMessage};
+use mphant_protocol::{ChatMessage, ProblemKind, Role, ServerMessage};
 use serde_json::{Value, json};
 use tokio::sync::futures::Notified;
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -20,6 +20,7 @@ use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use crate::acp::{self, Incoming};
 use crate::bots::{self, Definition, Engine};
+use crate::problem::{self, Cause, Record, Subject, Trouble, Turn, failure};
 use crate::provider;
 use crate::{Hub, Verdict};
 
@@ -117,6 +118,21 @@ fn append(dir: &Path, message: &ChatMessage) -> Result<()> {
     Ok(())
 }
 
+/// A new message at the end of the conversation.
+fn compose(state: &Mutex<State>, role: Role, text: &str, done: bool) -> ChatMessage {
+    let mut state = state.lock().expect("chat lock");
+    state.next_seq += 1;
+    ChatMessage {
+        seq: state.next_seq,
+        at: now(),
+        role,
+        text: text.to_owned(),
+        done,
+        failed: false,
+        problem: None,
+    }
+}
+
 /// Collects what the bot produces during one turn and shows it as chat
 /// messages: text grows in place, and each action gets a line of its own.
 pub(crate) struct Reply<'a> {
@@ -132,6 +148,8 @@ pub(crate) struct Reply<'a> {
     said: String,
     /// The user's message while they are still speaking on a call.
     speaking: Option<ChatMessage>,
+    /// The action that failed, while the bot has said nothing since.
+    failed: Option<String>,
 }
 
 impl<'a> Reply<'a> {
@@ -146,6 +164,7 @@ impl<'a> Reply<'a> {
             dirty: false,
             said: String::new(),
             speaking: None,
+            failed: None,
         }
     }
 
@@ -185,20 +204,11 @@ impl<'a> Reply<'a> {
     }
 
     fn message(&self, role: Role, text: &str, done: bool) -> ChatMessage {
-        let mut state = self.state.lock().expect("chat lock");
-        state.next_seq += 1;
-        ChatMessage {
-            seq: state.next_seq,
-            at: now(),
-            role,
-            text: text.to_owned(),
-            done,
-            failed: false,
-        }
+        compose(self.state, role, text, done)
     }
 
     fn show(&self, message: &ChatMessage) {
-        self.hub.show(self.bot, self.state, message);
+        self.hub.show(&self.bot.name, &self.bot.dir, self.state, message);
     }
 
     /// Whether text arrived that clients have not seen.
@@ -222,6 +232,7 @@ impl<'a> Reply<'a> {
             return;
         }
         self.said.push_str(chunk);
+        self.failed = None;
         match &mut self.text {
             Some(message) => message.text.push_str(chunk),
             None => self.text = Some(self.message(Role::Bot, chunk, false)),
@@ -267,16 +278,20 @@ impl<'a> Reply<'a> {
         message.done = matches!(status, Some("completed" | "failed"));
         if message.done {
             let (_, message) = self.actions.remove(at);
+            self.failed = message.failed.then(|| message.text.clone());
             self.show(&message);
         } else {
             self.show(&self.actions[at].1);
         }
     }
 
-    /// Says why the bot could not go on.
-    pub(crate) fn problem(&mut self, text: &str) {
+    /// Says why the bot could not go on, in the sentence for that kind of
+    /// trouble, and returns the sentence. `turn` is what failed, when the
+    /// trouble ended a turn.
+    pub(crate) fn problem(&mut self, trouble: &Trouble, subject: &Subject, turn: Option<Turn>) -> String {
         self.close_text();
-        self.show(&self.message(Role::Problem, text, true));
+        let (name, dir) = (&self.bot.name, &self.bot.dir);
+        self.hub.post_problem(name, dir, self.state, trouble, subject, turn)
     }
 
     /// Ends everything still open, however the turn ended.
@@ -316,7 +331,7 @@ fn describe(params: &Value, reply: &Reply, inputs: &HashMap<String, Value>) -> (
 impl Hub {
     /// Sends a message of a conversation to every device, and keeps it:
     /// in memory while it is being written, in the file once it is done.
-    fn show(&self, bot: &Definition, state: &Mutex<State>, message: &ChatMessage) {
+    fn show(&self, bot: &str, dir: &Path, state: &Mutex<State>, message: &ChatMessage) {
         {
             let mut state = state.lock().expect("chat lock");
             state.live.retain(|m| m.seq != message.seq);
@@ -325,17 +340,57 @@ impl Hub {
             }
         }
         if message.done
-            && let Err(e) = append(&bot.dir, message)
+            && let Err(e) = append(dir, message)
         {
-            eprintln!("mphd: cannot keep the chat of `{}`: {e:#}", bot.name);
+            eprintln!("mphd: cannot keep the chat of `{bot}`: {e:#}");
         }
         let json = serde_json::to_string(&ServerMessage::Chat {
-            bot: bot.name.clone(),
+            bot: bot.to_owned(),
             message: message.clone(),
         })
         .expect("chat messages serialize");
         // No receivers only means no device is connected right now.
         let _ = self.events.send(json.into());
+    }
+
+    /// Writes a problem into the conversation of the bot `bot` in `dir`: the
+    /// sentence for its kind in the chat, the detail in the bot's log.
+    /// Returns the sentence.
+    pub(crate) fn post_problem(
+        &self,
+        bot: &str,
+        dir: &Path,
+        state: &Mutex<State>,
+        trouble: &Trouble,
+        subject: &Subject,
+        turn: Option<Turn>,
+    ) -> String {
+        let (text, problem) = problem::describe(trouble.kind, subject);
+        let mut message = compose(state, Role::Problem, &text, true);
+        message.problem = Some(problem);
+        let record = Record {
+            seq: message.seq,
+            at: message.at,
+            kind: trouble.kind,
+            detail: trouble.detail.clone(),
+            turn,
+        };
+        // Kept first, so the details are there when the message arrives.
+        if let Err(e) = problem::keep(dir, record) {
+            eprintln!("mphd: cannot keep the details of a problem of `{bot}`: {e:#}");
+        }
+        self.show(bot, dir, state, &message);
+        text
+    }
+
+    /// Tells every device that the message `seq` has been answered.
+    fn answered(&self, bot: &str, seq: u64) {
+        let answered = serde_json::to_string(&ServerMessage::Answered {
+            bot: bot.to_owned(),
+            seq,
+        })
+        .expect("events serialize");
+        let _ = self.events.send(answered.into());
     }
 
     fn set_busy(&self, bot: &str, busy: bool) {
@@ -399,8 +454,8 @@ impl Hub {
         }
         let bot = bots::load(&self.config.home, bot)?;
         let chat = self.chat(&bot)?;
-        let message = Reply::new(self, &bot, &chat.state).message(role, text, true);
-        self.show(&bot, &chat.state, &message);
+        let message = compose(&chat.state, role, text, true);
+        self.show(&bot.name, &bot.dir, &chat.state, &message);
         chat.jobs
             .send(Job::Turn {
                 seq: message.seq,
@@ -425,8 +480,8 @@ impl Hub {
         }
         let chat = self.chat(bot)?;
         let shown = format!("From the call: {task}");
-        let message = Reply::new(self, bot, &chat.state).message(Role::Action, &shown, true);
-        self.show(bot, &chat.state, &message);
+        let message = compose(&chat.state, Role::Action, &shown, true);
+        self.show(&bot.name, &bot.dir, &chat.state, &message);
         let (answer, answered) = oneshot::channel();
         chat.jobs
             .send(Job::Turn {
@@ -455,6 +510,68 @@ impl Hub {
         messages.sort_by_key(|m| m.seq);
         let limit = limit.min(MAX_HISTORY);
         Ok(messages.split_off(messages.len().saturating_sub(limit)))
+    }
+
+    /// Has the bot answer again the message that ended in a problem, and
+    /// returns the `seq` of the message it is answering. `problem` is the
+    /// problem message, or `None` for the latest. While that problem is
+    /// still the end of the conversation the answer simply follows it;
+    /// after anything else was said, the original message is repeated at
+    /// the end first, so the answer stands below what it answers.
+    pub(crate) fn retry(self: &Arc<Self>, bot: &str, problem: Option<u64>) -> Result<u64> {
+        let bot = bots::load(&self.config.home, bot)?;
+        let record = problem::find(&bot.dir, problem)?;
+        let turn = record
+            .turn
+            .context("that problem did not end a message, so there is nothing to send again")?;
+        let chat = self.chat(&bot)?;
+        let kept = stored(&bot.dir)?;
+        let writing = !chat.state.lock().expect("chat lock").live.is_empty();
+        let at_the_end = kept.last().map(|m| m.seq) == Some(record.seq) && !writing;
+        let seq = if at_the_end {
+            if self.is_busy(&bot.name) {
+                bail!("the bot is already working on it");
+            }
+            turn.seq
+        } else {
+            let original = kept
+                .iter()
+                .find(|m| m.seq == turn.seq)
+                .context("the message that failed is no longer in the conversation")?;
+            let again = compose(&chat.state, original.role, &original.text, true);
+            self.show(&bot.name, &bot.dir, &chat.state, &again);
+            again.seq
+        };
+        chat.jobs
+            .send(Job::Turn {
+                seq,
+                text: turn.prompt,
+                answer: None,
+            })
+            .ok()
+            .context("the bot was removed")?;
+        Ok(seq)
+    }
+
+    /// The detail the hub kept for a problem message, or for the latest.
+    pub(crate) fn problem_detail(&self, bot: &str, problem: Option<u64>) -> Result<String> {
+        let bot = bots::load(&self.config.home, bot)?;
+        Ok(problem::find(&bot.dir, problem)?.detail)
+    }
+
+    /// Writes into the bot's conversation why a voice call failed, and
+    /// returns the sentence for whoever is on the call.
+    pub(crate) fn call_problem(
+        self: &Arc<Self>,
+        bot: &Definition,
+        subject: &Subject,
+        error: &anyhow::Error,
+    ) -> String {
+        let trouble = Trouble::of(error);
+        match self.chat(bot) {
+            Ok(chat) => self.post_problem(&bot.name, &bot.dir, &chat.state, &trouble, subject, None),
+            Err(_) => problem::describe(trouble.kind, subject).0,
+        }
     }
 
     /// Interrupts the turn in progress, if there is one.
@@ -488,6 +605,7 @@ impl Hub {
         let bot = bots::load(&self.config.home, name)?;
         bot.unbind()?;
         provider::forget(&bot)?;
+        problem::clear(&bot.dir)?;
         // The old conversation is kept for the user, out of the way.
         let log = log_path(&bot.dir);
         if log.exists() {
@@ -512,16 +630,21 @@ impl Hub {
         state: Arc<Mutex<State>>,
     ) {
         let mut running: Option<Running> = None;
+        // A job taken off the queue while looking at what follows a stop.
+        let mut next: Option<Job> = None;
         loop {
-            let job = tokio::select! {
-                job = queue.recv() => match job {
-                    Some(job) => job,
-                    None => return,
+            let job = match next.take() {
+                Some(job) => job,
+                None => tokio::select! {
+                    job = queue.recv() => match job {
+                        Some(job) => job,
+                        None => return,
+                    },
+                    () = sleep(IDLE), if running.is_some() => {
+                        running = None;
+                        continue;
+                    }
                 },
-                () = sleep(IDLE), if running.is_some() => {
-                    running = None;
-                    continue;
-                }
             };
             let (seq, mut text, answer) = match job {
                 Job::Turn { seq, text, answer } => (seq, text, answer),
@@ -538,7 +661,25 @@ impl Hub {
             let bot = match bots::load(&self.config.home, &name) {
                 Ok(bot) => bot,
                 Err(e) => {
-                    eprintln!("mphd: bot `{name}`: {e:#}");
+                    let dir = self.config.home.join("bots").join(&name);
+                    // A bot that is gone has nobody to tell.
+                    if !dir.is_dir() {
+                        eprintln!("mphd: bot `{name}`: {e:#}");
+                        continue;
+                    }
+                    // Its files were edited into something that cannot answer.
+                    let subject = Subject {
+                        who: "The bot".to_owned(),
+                        voice: false,
+                        secret: None,
+                    };
+                    let turn = Some(Turn { seq, prompt: text });
+                    let sentence =
+                        self.post_problem(&name, &dir, &state, &Trouble::of(&e), &subject, turn);
+                    if let Some(answer) = answer {
+                        let _ = answer.send(format!("error: {sentence}"));
+                    }
+                    self.answered(&name, seq);
                     continue;
                 }
             };
@@ -562,23 +703,39 @@ impl Hub {
                 .await;
             reply.finish();
             let mut said = std::mem::take(&mut reply.said);
-            if let Err(e) = outcome {
-                // Whatever state the engine is in, the next turn starts a
-                // new one.
-                running = None;
-                reply.problem(&format!("{e:#}"));
-                said = format!("error: {e:#}");
+            let trouble = match outcome {
+                Ok(Some(trouble)) => Some(trouble),
+                Ok(None) => reply.failed.take().map(|action| {
+                    let detail = format!("`{action}` failed and the engine ended the turn without a reply");
+                    Trouble::new(ProblemKind::Tool, detail)
+                }),
+                Err(e) => {
+                    // Whatever state the engine is in, the next turn starts
+                    // a new one.
+                    running = None;
+                    Some(Trouble::of(&e))
+                }
+            };
+            // A stop that belongs to removing the bot or to starting its
+            // conversation over is not news.
+            let silent = trouble.as_ref().is_some_and(|t| t.kind == ProblemKind::Stopped) && {
+                next = queue.try_recv().ok();
+                matches!(next, Some(Job::Reset))
+                    || !self.chats.lock().expect("chats lock").contains_key(&name)
+            };
+            if let Some(trouble) = trouble.filter(|_| !silent) {
+                let turn = Turn { seq, prompt: text };
+                let sentence = reply.problem(&trouble, &bot.subject(), Some(turn));
+                said = match said.trim() {
+                    "" => format!("error: {sentence}"),
+                    said => format!("{said}\n\n({sentence})"),
+                };
             }
             if let Some(answer) = answer {
                 // Whoever handed this over may have stopped waiting.
                 let _ = answer.send(said);
             }
-            let answered = serde_json::to_string(&ServerMessage::Answered {
-                bot: name.clone(),
-                seq,
-            })
-            .expect("events serialize");
-            let _ = self.events.send(answered.into());
+            self.answered(&name, seq);
             self.set_busy(&name, false);
         }
     }
@@ -590,7 +747,8 @@ impl Hub {
         text: &str,
         mut stopped: Pin<&mut Notified<'_>>,
         reply: &mut Reply<'_>,
-    ) -> Result<()> {
+    ) -> Result<Option<Trouble>> {
+        let stopped_early = || Trouble::new(ProblemKind::Stopped, "stopped on request");
         match &bot.engine {
             Engine::Harness { command } => {
                 let wanted = (bot.engine.clone(), bot.workdir().to_owned());
@@ -599,7 +757,7 @@ impl Hub {
                     *running = None;
                     let started = tokio::select! {
                         started = self.start_harness(bot, command) => started?,
-                        () = stopped.as_mut() => return Ok(()),
+                        () = stopped.as_mut() => return Ok(Some(stopped_early())),
                     };
                     *running = Some(Running::Harness {
                         made_for: wanted,
@@ -643,7 +801,7 @@ impl Hub {
                 // context as it was before.
                 tokio::select! {
                     done = model.turn(self, bot, text, reply) => done,
-                    () = stopped.as_mut() => Ok(()),
+                    () = stopped.as_mut() => Ok(Some(stopped_early())),
                 }
             }
         }
@@ -683,7 +841,7 @@ impl Hub {
         prompt: Vec<Value>,
         mut stopped: Pin<&mut Notified<'_>>,
         reply: &mut Reply<'_>,
-    ) -> Result<()> {
+    ) -> Result<Option<Trouble>> {
         let cancel = json!({"sessionId": session});
         let sent = agent
             .send("session/prompt", json!({"sessionId": session, "prompt": prompt}))
@@ -703,7 +861,8 @@ impl Hub {
                     continue;
                 }
                 () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
-                    bail!("the engine did not stop and was shut down");
+                    let shut_down = "the engine did not stop when asked and was shut down";
+                    return Err(failure(ProblemKind::Stopped, shut_down));
                 }
                 () = sleep(FLUSH), if reply.dirty() => {
                     reply.flush();
@@ -712,14 +871,23 @@ impl Hub {
             };
             match incoming {
                 Incoming::Reply { id, result } if id == sent => {
-                    match result?["stopReason"].as_str() {
-                        Some("refusal") => reply.problem("The model refused to answer."),
-                        Some("max_tokens" | "max_turn_requests") => {
-                            reply.problem("The reply was cut short by a limit of the engine.");
+                    let result = match result {
+                        Ok(result) => result,
+                        // An engine may answer a stop with an error.
+                        Err(e) if deadline.is_some() => {
+                            return Err(e.context(Cause(ProblemKind::Stopped)));
                         }
-                        _ => {}
-                    }
-                    return Ok(());
+                        Err(e) => return Err(e),
+                    };
+                    let reason = result["stopReason"].as_str().unwrap_or_default();
+                    let kind = match reason {
+                        "refusal" => ProblemKind::Refused,
+                        "max_tokens" | "max_turn_requests" => ProblemKind::CutShort,
+                        "cancelled" => ProblemKind::Stopped,
+                        _ => return Ok(None),
+                    };
+                    let detail = format!("the engine ended the turn with the stop reason `{reason}`");
+                    return Ok(Some(Trouble::new(kind, detail)));
                 }
                 Incoming::Update(update) => match update["sessionUpdate"].as_str() {
                     Some("agent_message_chunk") => {

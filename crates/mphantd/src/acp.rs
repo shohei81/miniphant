@@ -4,18 +4,21 @@
 //!
 //! <https://agentclientprotocol.com>
 
+use std::io::ErrorKind;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
+use mphant_protocol::ProblemKind;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio::time::timeout;
 
 use crate::family::Family;
+use crate::problem::{self, Cause};
 
 /// A harness may have to be downloaded on first use.
 const START_TIMEOUT: Duration = Duration::from_secs(180);
@@ -73,8 +76,18 @@ impl Agent {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(log);
-        let mut family = Family::spawn(&mut child)
-            .with_context(|| format!("cannot run `{program}`; is it installed?"))?;
+        // A missing directory fails the same way as a missing program.
+        if !cwd.is_dir() {
+            bail!("the working directory {} does not exist", cwd.display());
+        }
+        let mut family = Family::spawn(&mut child).map_err(|e| {
+            let missing = matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied);
+            let error = anyhow::Error::new(e).context(format!("cannot run `{program}`"));
+            match missing {
+                true => error.context(Cause(ProblemKind::NotInstalled)),
+                false => error,
+            }
+        })?;
         let stdin = family.child.stdin.take().expect("stdin is piped");
         let stdout = family.child.stdout.take().expect("stdout is piped");
         let mut agent = Self {
@@ -154,10 +167,7 @@ impl Agent {
             let Some(method) = message["method"].as_str() else {
                 let Some(id) = id.as_u64() else { continue };
                 let result = match message.get("error").filter(|e| !e.is_null()) {
-                    Some(error) => Err(anyhow!(
-                        "{}",
-                        error["message"].as_str().unwrap_or("the agent reported an error")
-                    )),
+                    Some(error) => Err(reported(error)),
                     None => Ok(message["result"].take()),
                 };
                 return Ok(Incoming::Reply { id, result });
@@ -226,16 +236,27 @@ impl Agent {
         let reply = timeout(OPEN_TIMEOUT, self.request("session/new", params))
             .await
             .context("the agent did not open a session in time")?
-            // Signing in is between the user and the harness; the hub
-            // never sees those credentials.
-            .context(
-                "the harness did not open a session; if it needs signing in, \
-                 run it once in a terminal on the hub's machine",
-            )?;
+            // A harness that needs signing in says so here. That is between
+            // the user and the harness; the hub never sees those credentials.
+            .context("the harness did not open a session")?;
         let id = reply["sessionId"]
             .as_str()
             .context("the agent opened a session without an id")?;
         Ok((id.to_owned(), true))
+    }
+}
+
+/// An error the agent answered a request with, marked with its kind where
+/// the agent's code or words give one.
+fn reported(error: &Value) -> anyhow::Error {
+    let message = error["message"].as_str().unwrap_or("the agent reported an error");
+    let failure = match error["data"].as_str().filter(|data| !data.is_empty()) {
+        Some(data) => anyhow!("{message}: {data}"),
+        None => anyhow!("{message}"),
+    };
+    match problem::of_agent(error["code"].as_i64(), message) {
+        Some(kind) => failure.context(Cause(kind)),
+        None => failure,
     }
 }
 

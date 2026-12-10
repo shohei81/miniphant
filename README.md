@@ -145,6 +145,8 @@ mph bot new mail opencode --title "Mail bot" --instructions mail.md
 mph chat mail Anything from the landlord this week?
 mph chat mail                             # read the conversation back
 mph bot stop mail                         # interrupt it
+mph bot retry mail                        # answer again what ended in a problem
+mph bot details mail                      # the technical detail behind that problem
 mph bot reset mail                        # start the conversation over
 mph bots
 ```
@@ -152,6 +154,20 @@ mph bots
 The same conversation shows on every device, including what the bot did and
 what waits for your approval. The engine starts when you say something and is
 stopped after 15 idle minutes; the conversation continues where it was.
+
+When a bot cannot answer, the chat says so in one plain sentence: the engine
+is not installed or needs signing in, the key is missing or was refused, the
+account is out of credit, the provider is busy, unreachable or having
+trouble, it does not know the model, the model declined, the reply was cut
+short, something the bot tried failed, or the bot was stopped. The same
+holds on a voice call and for a routine. Each problem says whether trying
+again can help and what else does (sign in, add a key, change the engine),
+so the apps can offer exactly that. Trying again sends the same message to
+the bot without you typing it again: its answer follows the problem, or, if
+you have said more since, the message is repeated at the end of the
+conversation first. The error as the hub saw it is kept out of the chat, in
+the bot's directory with keys and tokens removed, and shown when you ask for
+the details.
 
 A bot is a directory of plain files on the hub's machine,
 `~/.mphant/bots/<name>/`:
@@ -162,6 +178,7 @@ A bot is a directory of plain files on the hub's machine,
 | `BOT.md` | you | Role and instructions. |
 | `MEMORY.md` | the bot | Lasting facts it learned. They survive `bot reset`. |
 | `chat.jsonl` | Miniphant | The conversation. |
+| `problems.jsonl` | Miniphant | Why turns failed: the details behind the last 50 problems. |
 
 `~/.mphant/USER.md` holds facts about you that every bot is told. For a
 harness or provider not in the table, set `command = ["my-agent", "acp"]` or
