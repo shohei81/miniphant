@@ -117,7 +117,7 @@ impl Vault {
     pub fn get(&self, name: &str) -> Result<String> {
         check(name)?;
         if !self.names()?.contains(name) {
-            bail!("no secret named `{name}` in the vault; add it with `mphantd vault set {name}`");
+            bail!("no secret named `{name}` in the vault");
         }
         match self.backend {
             #[cfg(target_os = "macos")]

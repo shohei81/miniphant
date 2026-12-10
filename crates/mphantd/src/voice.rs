@@ -189,7 +189,9 @@ pub(crate) fn line(home: &Path, vault: &Vault) -> Result<Line> {
     )?;
     let (socket, key) = file.provider()?;
     let key = match key {
-        Some(name) => Some(vault.get(&name)?),
+        Some(name) => Some(vault.get(&name).with_context(|| {
+                    format!("the API key is missing; store it with `mphantd vault set {name}`")
+                })?),
         None => None,
     };
     let model: String = file
