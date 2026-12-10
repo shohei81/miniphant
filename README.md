@@ -1,48 +1,133 @@
-<p align="center"><img src="design/icon/rounded.png" width="128" alt="Miniphant icon: a small elephant"></p>
+<p align="center"><img src="design/icon/rounded.png" width="112" alt="Miniphant icon: a small elephant"></p>
 
-# Miniphant
+<h1 align="center">Miniphant</h1>
 
-Personal assistants and coding agents, on every machine you own, in one place.
+<p align="center">
+Your assistants and your coding agents, on every machine you own, in one quiet app.
+</p>
 
-Miniphant sits on top of [herdr](https://github.com/herdrdev/herdr). herdr keeps
-agent terminals alive; Miniphant adds a hub per machine, bots you chat with
-(answered by the harness or model you choose) with memory, routines, apps and
-approvals, and native clients for macOS and Android.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp">
+    <img src="docs/images/chat-light.webp" width="840" alt="The Mac app. A bot has read a mail and drafted the reply; the send waits for Allow or Deny.">
+  </picture>
+</p>
 
-Status: early, and not yet used day to day by anyone. The hub, the CLI and
-both apps do what is described here. Voice calls have only run against a
-scripted provider, never a real one or a real microphone. See
-[docs/design.md](docs/design.md).
+Miniphant puts two things in one place:
 
-## Build and run
+- **Bots** are assistants you chat with or call. Each keeps its own
+  instructions, memory, routines and apps. What answers is the harness or model
+  you already use (opencode, Codex, Claude Code, Gemini, or any OpenAI-compatible
+  API), and you can change it without losing the conversation.
+- **Sessions** are the coding agents running in terminals on your machines.
+  You see which are working and which wait for you, and you answer from the Mac
+  or from your phone.
+
+There is no Miniphant server and no account. A small hub runs on each of your
+machines, and your devices connect to it directly over TLS 1.3 with a pinned
+certificate.
+
+## What you get
+
+**One inbox for everything that waits for you.** A coding agent asks whether it
+may run a command; a bot wants to send a mail. Both land in the same list on
+every device, with the exact command or arguments, and one tap answers.
+
+<p align="center">
+  <img src="docs/images/inbox.webp" width="840" alt="The inbox: an approval for sending a mail, and a coding agent that asks to run a command.">
+</p>
+
+**Your agents, from anywhere.** Sessions come from
+[herdr](https://github.com/herdrdev/herdr), which keeps agent terminals alive.
+On the Mac a session is the real terminal. On the phone you read it, answer its
+question, or send it a prompt.
+
+<p align="center">
+  <img src="docs/images/sessions.webp" width="840" alt="Sessions on two machines. One is working, one waits for an answer, one has finished.">
+</p>
+
+**Bots that act, and ask first.** A bot uses apps for you: mail, a calendar,
+notes. Anything that sends, shares, posts or deletes waits for your approval.
+Anything that pays is refused. Credentials stay in the hub's vault and a bot
+never sees them.
+
+**Bots that work while you are away.** "Summarize my inbox every weekday at
+eight" becomes a routine. The answer is in the chat when you look.
+
+**Talk to it.** A call connects you to a speech-to-speech model that is the bot
+for the length of the call: same instructions, memory and approvals. It hands
+real work to the bot's engine and tells you the outcome.
+
+<p align="center">
+  <img src="docs/images/phone.webp" width="840" alt="The Android app: bots, a chat with an approval, the inbox, and a call.">
+</p>
+
+**Nothing to trust but your own machines.** Bots are directories of plain
+files. Secrets live in the macOS Keychain. Every connection is encrypted and
+pinned, and a device can be revoked in one command.
+
+## Get started
+
+You need a Rust toolchain. Miniphant is developed and tested on macOS (Apple
+silicon); the hub and CLI should build on Linux, which is untested.
 
 ```sh
-cargo build
-cargo run -p mphantd                       # hub, next to a running herdr server
-cargo run -p mphantd -- pair laptop        # prints a pairing link and its QR code
-cargo run -p mphant -- login <link>        # on that device
-cargo run -p mphant -- sessions --watch    # follow sessions
-cargo run -p mphant -- inbox               # sessions waiting for an answer
-cargo run -p mphant -- keys w1:p2 1 enter  # answer one
-cargo run -p mphant -- prompt w1:p2 run the tests
+git clone https://github.com/shohei81/miniphant && cd miniphant
+cargo install --locked --path crates/mphantd    # mphd, the hub
+cargo install --locked --path crates/mphant     # mph, the command line client
 ```
 
-Requires herdr 0.9.5 or later. `cargo test` runs the hub against a scripted
-herdr, a scripted harness and a scripted model provider.
+Start the hub and pair this terminal with it:
 
-### Apps
+```sh
+mphd &                    # listens on 127.0.0.1:4747
+mphd pair laptop          # prints a pairing link and its QR code
+mph login <link>
+```
+
+Make a bot and talk to it. A harness uses its own sign-in; a provider needs a
+key in the vault.
+
+```sh
+mph bot new pal opencode                    # or: codex, claude, gemini, omp, hermes
+mph chat pal What can you do?
+
+mphd vault set openai                       # reads the key from the terminal
+mph bot new scribe openai --model gpt-5
+```
+
+For sessions, run [herdr](https://github.com/herdrdev/herdr) 0.9.5 or later on
+the same machine and start your agents in it:
+
+```sh
+mph sessions --watch
+mph inbox                 # sessions waiting for an answer
+mph keys w1:p2 1 enter    # answer one
+mph prompt w1:p2 run the tests
+```
+
+### The apps
+
+Neither app is signed or published yet, so both are built from source.
 
 ```sh
 cd macos && ./build-app.sh && open build/Miniphant.app   # Apple silicon, Swift 6
 
 cd android && export JAVA_HOME=<a JDK 21>
-./build-rust.sh && ./gradlew assembleDebug               # needs the Android SDK and NDK, cargo-ndk
+./build-rust.sh && ./gradlew assembleDebug               # Android SDK and NDK, cargo-ndk
 ```
 
-Pair either with the link or QR code from `mphd pair <name> --addr host:port`.
-Both show sessions (a live terminal on the Mac for local ones), bot chats,
-routines, and an inbox of waiting sessions and approvals, and notify for
-approvals, replies and notices. Neither is signed or published yet.
+Pair an app with a link or QR code from `mphd pair <name>`. A phone has to
+reach the hub, so let the hub listen on an address the phone can reach (a
+[Tailscale](https://tailscale.com) address is the simple way) and put that
+address in the link:
+
+```sh
+MPHANT_LISTEN=100.64.0.7:4747 mphd &
+mphd pair phone --addr 100.64.0.7:4747
+```
+
+Run a hub on every machine you want to see, and pair your devices with each.
 
 ## Bots
 
@@ -57,11 +142,10 @@ you choose per bot and can change later:
 
 ```sh
 mph bot new mail opencode --title "Mail bot" --instructions mail.md
-mph bot new pal openai --model gpt-5      # after: mphd vault set openai
-mph chat pal What is on my calendar today?
-mph chat pal                              # read the conversation back
-mph bot stop pal                          # interrupt it
-mph bot reset pal                         # start the conversation over
+mph chat mail Anything from the landlord this week?
+mph chat mail                             # read the conversation back
+mph bot stop mail                         # interrupt it
+mph bot reset mail                        # start the conversation over
 mph bots
 ```
 
@@ -109,7 +193,7 @@ themselves, so "do this every Monday" in a conversation is enough.
 
 Routines are stored in `routines.toml` in the bot's directory.
 
-### Apps
+### Apps and approvals
 
 An app is a service a bot may use for you: mail, a calendar, a notes folder.
 The hub runs the app's [MCP](https://modelcontextprotocol.io) server and holds
@@ -175,6 +259,36 @@ minutes is ended. `mph call <bot>` is a call over standard input and
 output, as raw 24 kHz mono 16-bit audio, for trying a provider without an
 app; it has no echo cancellation, so use headphones.
 
+## How it fits together
+
+```mermaid
+flowchart LR
+  subgraph devices["Your devices"]
+    mac["Mac app"]
+    phone["Android app"]
+    cli["mph"]
+  end
+  subgraph machine["Each of your machines"]
+    hub["mphd, the hub"]
+    herdr["herdr: agent terminals"]
+    engines["Engines: opencode, codex, claude, …"]
+    apps["Apps: MCP servers"]
+  end
+  providers["Model and voice providers"]
+  mac -- "TLS 1.3, pinned" --> hub
+  phone -- "TLS 1.3, pinned" --> hub
+  cli -- "TLS 1.3, pinned" --> hub
+  hub --> herdr
+  hub --> engines
+  hub --> apps
+  hub -- "HTTPS" --> providers
+```
+
+The hub owns every bot's conversation, memory, routines, apps and approvals,
+so each device shows the same state and a bot keeps working when no device is
+connected. [docs/design.md](docs/design.md) has the decisions and the
+protocol.
+
 ## Security
 
 - **Encryption**: every connection is TLS 1.3. The hub creates a self-signed
@@ -201,22 +315,31 @@ on the hub's machine, so its own permission settings still matter.
 A device with control access can type into your agents, which is equivalent to
 shell access on the hub's machine. Treat pairing links like SSH keys.
 
-The hub listens on `127.0.0.1:4747`. To reach it from other devices, set
-`MPHANT_LISTEN` (for example to a Tailscale address) and pair with
-`mphd pair <name> --addr host:port` so the link carries an address the
-device can reach.
+## Status
 
-## Layout
+Early. Nobody uses it day to day yet.
+
+- The hub, the CLI and both apps do what this page describes. The pictures
+  show the design the apps are being moved to.
+- Voice calls have only run against a scripted provider, never a real one or
+  a real microphone.
+- The apps are unsigned and unpublished; there is no iOS app.
+
+## Development
+
+`cargo test` runs the hub against a scripted herdr, a scripted harness and a
+scripted model provider.
 
 | Path | Role |
 | --- | --- |
-| `crates/mphantd` | The hub daemon. |
-| `crates/mphant` | Command line client. |
+| `crates/mphantd` | The hub daemon, `mphd`. |
+| `crates/mphant` | The command line client, `mph`. |
 | `crates/mphant-client` | Client core: pinned TLS connection, reconnection. |
 | `crates/mphant-ffi` | Swift and Kotlin bindings for the client core (UniFFI). |
 | `crates/mphant-protocol` | Wire types shared by all of the above. |
 | `macos` | The macOS app (Swift, embedded Ghostty terminal). |
 | `android` | The Android app (Kotlin, Jetpack Compose). |
+| `design` | The icon and the app design. |
 
 ## License
 

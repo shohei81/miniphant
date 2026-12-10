@@ -845,3 +845,6 @@ svg {
   color: var(--fg);
   font-weight: 600;
 }
+
+/* On a dark page a black window needs a light edge to be seen. */
+.mac.dark, .phone.dark { box-shadow: 0 30px 70px rgba(0, 0, 0, .28), 0 0 0 1px rgba(255, 255, 255, .18); }
