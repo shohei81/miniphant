@@ -176,6 +176,10 @@ pub struct Problem {
     pub fix: Option<ProblemFix>,
     /// With `AddKey`: the name to store the key under.
     pub secret: Option<String>,
+    /// True when the problem ended a voice call rather than a chat turn:
+    /// there is no message to send again, and the fix is in the voice
+    /// settings. False from a hub that does not say.
+    pub voice: bool,
 }
 
 /// One entry of a bot's conversation.
@@ -232,6 +236,7 @@ impl From<mphant_protocol::Problem> for Problem {
                 Some(Fix::Other) | None => None,
             },
             secret: problem.secret,
+            voice: problem.voice,
         }
     }
 }

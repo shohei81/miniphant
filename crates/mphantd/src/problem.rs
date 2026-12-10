@@ -383,7 +383,7 @@ pub(crate) fn describe(kind: ProblemKind, subject: &Subject) -> (String, Problem
     };
     // A call ended no message, so there is nothing to send again.
     let retry = retry && !subject.voice;
-    (text, Problem { kind, retry, fix, secret })
+    (text, Problem { kind, retry, fix, secret, voice: subject.voice })
 }
 
 /// Whether `word` looks like a key or token rather than something to read.
@@ -563,6 +563,7 @@ mod tests {
                 // The key to add is named only where adding one is the fix.
                 assert_eq!(problem.secret.is_some(), problem.fix == Some(Fix::AddKey), "{kind:?}");
                 assert!(!(voice && problem.retry), "a call has no message to send again");
+                assert_eq!(problem.voice, voice, "{kind:?}");
             }
         }
     }

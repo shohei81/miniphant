@@ -1258,7 +1258,13 @@ async fn missing_harness_is_told_plainly_and_the_turn_can_be_had_again() {
     let (message, problem) = last_problem(&client).await;
     assert_eq!(
         problem,
-        Problem { kind: ProblemKind::NotInstalled, retry: false, fix: Some(Fix::Install), secret: None }
+        Problem {
+            kind: ProblemKind::NotInstalled,
+            retry: false,
+            fix: Some(Fix::Install),
+            secret: None,
+            voice: false,
+        }
     );
 
     // What the hub saw is kept behind the message, for whoever asks.
@@ -1611,6 +1617,7 @@ async fn provider_failure_is_told_plainly_and_forgotten() {
         retry: false,
         fix: Some(Fix::AddKey),
         secret: Some("llm".into()),
+        voice: false,
     };
     assert_eq!(problem, add_key);
     // The details have the provider's answer, but not the key it quoted.
@@ -2068,6 +2075,7 @@ async fn voice_call_connects_the_device_to_a_speech_model_that_acts_as_the_bot()
         retry: false,
         fix: Some(Fix::AddKey),
         secret: Some("openai".into()),
+        voice: true,
     };
     assert_eq!(problem, add_key);
     // A call ended no message, so there is nothing to send again.

@@ -304,6 +304,11 @@ pub struct Problem {
     /// With [`Fix::AddKey`]: the name of the vault secret the key goes under.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret: Option<String>,
+    /// True when the problem ended a voice call rather than a chat turn.
+    /// Such a problem ended no message, so [`Command::Retry`] refuses it.
+    /// Absent from hubs that do not say, which reads as a chat turn.
+    #[serde(default)]
+    pub voice: bool,
 }
 
 /// What a line the hub itself wrote into a conversation is about. Such a
@@ -785,6 +790,10 @@ mod tests {
         let problem = message.problem.unwrap();
         assert_eq!((problem.kind, problem.retry), (ProblemKind::Unknown, true));
         assert_eq!((problem.fix, problem.secret), (Some(Fix::Other), None));
+        // That one says nothing of a call, as a hub before `voice` would not.
+        assert!(!problem.voice);
+        let call = r#"{"kind":"network","retry":false,"voice":true}"#;
+        assert!(serde_json::from_str::<Problem>(call).unwrap().voice);
 
         // Messages without a problem look as they always did.
         let plain = ChatMessage {
