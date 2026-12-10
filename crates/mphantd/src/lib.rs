@@ -83,7 +83,7 @@ pub struct Config {
     pub herdr_socket: PathBuf,
     /// Name shown to clients for this machine.
     pub machine: String,
-    /// The `mphant` binary that bots are told to run.
+    /// The `mph` binary that bots are told to run.
     pub cli: PathBuf,
     /// How often due routines are looked for; also how late one may start.
     pub routine_tick: Duration,
@@ -252,7 +252,7 @@ impl Hub {
         let mut reported = self.skipped.lock().expect("skipped lock");
         if *reported != skipped {
             for problem in &skipped {
-                eprintln!("mphantd: {problem}");
+                eprintln!("mphd: {problem}");
             }
             *reported = skipped;
         }
@@ -324,7 +324,7 @@ impl Hub {
         loop {
             let Err(e) = self.follow().await;
             if self.state.borrow().online || !reported {
-                eprintln!("mphantd: {e:#}; retrying");
+                eprintln!("mphd: {e:#}; retrying");
                 reported = true;
             }
             self.publish(false, Vec::new(), HashMap::new());
@@ -346,7 +346,7 @@ impl Hub {
                     seen = now;
                     self.paired.send_replace(Arc::new(digests));
                 }
-                Err(e) => eprintln!("mphantd: {e:#}"),
+                Err(e) => eprintln!("mphd: {e:#}"),
             }
         }
     }
@@ -375,7 +375,7 @@ impl Hub {
                         return Ok(response);
                     }
                     Some(Err(e)) => {
-                        eprintln!("mphantd: {e:#}");
+                        eprintln!("mphd: {e:#}");
                         (
                             StatusCode::INTERNAL_SERVER_ERROR,
                             "device registry unreadable",
@@ -445,7 +445,7 @@ impl Hub {
         let app = apps::load(&self.config.home)?
             .into_iter()
             .find(|a| a.name == name)
-            .with_context(|| format!("no app named `{name}`; see `mphant apps`"))?;
+            .with_context(|| format!("no app named `{name}`; see `mph apps`"))?;
         let slot = self
             .apps
             .lock()
@@ -535,7 +535,7 @@ impl Hub {
                 .tools
                 .iter()
                 .find(|t| t.name == tool)
-                .with_context(|| format!("`{name}` has no tool `{tool}`; see `mphant app tools {name}`"))?;
+                .with_context(|| format!("`{name}` has no tool `{tool}`; see `mph app tools {name}`"))?;
             app.rule(tool, known.destructive())
         };
         match rule {
@@ -582,7 +582,7 @@ impl Hub {
     }
 
     /// Makes sure the bot's pairing link exists and is still accepted, so
-    /// `mphant` run by the bot connects as the device `bot:<name>`.
+    /// `mph` run by the bot connects as the device `bot:<name>`.
     fn ensure_login(&self, bot: &Definition) -> Result<()> {
         let home = &self.config.home;
         let addr = self.addr.to_string();
@@ -630,7 +630,7 @@ impl Hub {
             sleep(self.config.routine_tick).await;
             // The user may have edited a bot's files by hand.
             if let Err(e) = self.reload_bots() {
-                eprintln!("mphantd: {e:#}");
+                eprintln!("mphd: {e:#}");
             }
             let now = Local::now().naive_local();
             let bots = self.bots.lock().expect("bots lock").clone();
@@ -639,7 +639,7 @@ impl Hub {
                     Ok(due) => due,
                     Err(e) => {
                         if waiting.insert((bot.name.clone(), String::new())) {
-                            eprintln!("mphantd: routines of `{}`: {e:#}", bot.name);
+                            eprintln!("mphd: routines of `{}`: {e:#}", bot.name);
                         }
                         continue;
                     }
@@ -664,7 +664,7 @@ impl Hub {
                         Err(e) => {
                             if waiting.insert(key) {
                                 eprintln!(
-                                    "mphantd: routine `{}` of `{}` is waiting: {e:#}",
+                                    "mphd: routine `{}` of `{}` is waiting: {e:#}",
                                     routine.name, bot.name
                                 );
                             }
@@ -856,7 +856,7 @@ impl Hub {
         let (ws, device) = timeout(HANDSHAKE_TIMEOUT, self.handshake(stream))
             .await
             .context("handshake timed out")??;
-        eprintln!("mphantd: {} connected from {peer}", device.name);
+        eprintln!("mphd: {} connected from {peer}", device.name);
         let (mut sink, mut source) = ws.split();
         let mut state = self.state.subscribe();
         let mut bots = self.bots_json.subscribe();
@@ -888,7 +888,7 @@ impl Hub {
                 changed = paired.changed() => {
                     changed?;
                     if !paired.borrow_and_update().contains(&device.token_sha256) {
-                        eprintln!("mphantd: {} was revoked; closing {peer}", device.name);
+                        eprintln!("mphd: {} was revoked; closing {peer}", device.name);
                         let frame = CloseFrame { code: CloseCode::Policy, reason: "device revoked".into() };
                         sink.send(Message::Close(Some(frame))).await?;
                         return Ok(());
@@ -1012,7 +1012,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     // Bots run on this machine; a hub bound to every interface is reached
     // over loopback.
     let mut addr = listener.local_addr()?;
-    // `mphantd pair` runs as a separate process and puts this in its links.
+    // `mphd pair` runs as a separate process and puts this in its links.
     store::write_private(&config.home.join("listen"), addr.to_string().as_bytes())?;
     if addr.ip().is_unspecified() {
         addr.set_ip(match addr {
@@ -1068,14 +1068,14 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     loop {
         let (stream, peer) = listener.accept().await?;
         let Ok(permit) = connections.clone().try_acquire_owned() else {
-            eprintln!("mphantd: too many connections; refusing {peer}");
+            eprintln!("mphd: too many connections; refusing {peer}");
             continue;
         };
         let hub = hub.clone();
         tokio::spawn(async move {
             let _permit = permit;
             if let Err(e) = hub.serve(stream, peer).await {
-                eprintln!("mphantd: {peer}: {e:#}");
+                eprintln!("mphd: {peer}: {e:#}");
             }
         });
     }

@@ -1,4 +1,4 @@
-//! Wire types shared by the Miniphant hub (`mphantd`) and its clients.
+//! Wire types shared by the Miniphant hub (`mphd`) and its clients.
 //!
 //! Messages are JSON text frames over a TLS WebSocket.
 
@@ -88,7 +88,7 @@ impl FromStr for PairingCode {
 }
 
 /// A pairing code together with the address to reach its hub:
-/// `mphant://<host:port>/<code>`. This is what `mphantd pair` prints and
+/// `mphant://<host:port>/<code>`. This is what `mphd pair` prints and
 /// encodes as a QR code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairingLink {

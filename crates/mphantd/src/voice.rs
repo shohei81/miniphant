@@ -190,7 +190,7 @@ pub(crate) fn line(home: &Path, vault: &Vault) -> Result<Line> {
     let (socket, key) = file.provider()?;
     let key = match key {
         Some(name) => Some(vault.get(&name).with_context(|| {
-                    format!("the API key is missing; add it in the app, or with `mphantd vault set {name}`")
+                    format!("the API key is missing; add it in the app, or with `mphd vault set {name}`")
                 })?),
         None => None,
     };

@@ -11,8 +11,8 @@ use mphant_protocol::{
     ServerMessage, Session, VoiceSettings,
 };
 
-const USAGE: &str = "usage: mphant <command>
-  login <link>               save the link printed by `mphantd pair`
+const USAGE: &str = "usage: mph <command>
+  login <link>               save the link printed by `mphd pair`
   sessions [--watch]         list sessions
   inbox                      show sessions waiting for an answer
   read <session> [lines]     print the end of a session's terminal
@@ -79,7 +79,7 @@ fn login(link: &str) -> Result<()> {
 
 async fn connect() -> Result<Connection> {
     let path = login_path()?;
-    let saved = fs::read_to_string(&path).context("not logged in; run `mphant login <link>`")?;
+    let saved = fs::read_to_string(&path).context("not logged in; run `mph login <link>`")?;
     let link: PairingLink = saved
         .parse()
         .with_context(|| format!("{} is not valid", path.display()))?;
@@ -166,7 +166,7 @@ async fn run(
         .sessions
         .into_iter()
         .find(|s| s.pane_id == pane)
-        .with_context(|| format!("no session at `{pane}`; see `mphant sessions`"))?;
+        .with_context(|| format!("no session at `{pane}`; see `mph sessions`"))?;
     call(hub, command(session.id)).await
 }
 
@@ -467,7 +467,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         ["bots"] => {
             let bots = bots(&mut connect().await?).await?;
             if bots.is_empty() {
-                println!("No bots. Create one with `mphant bot new <name> <engine>`.");
+                println!("No bots. Create one with `mph bot new <name> <engine>`.");
             }
             for bot in bots {
                 let state = if bot.busy { "busy" } else { "idle" };
@@ -594,7 +594,7 @@ async fn main() -> ExitCode {
             ExitCode::from(2)
         }
         Err(e) => {
-            eprintln!("mphant: {e:#}");
+            eprintln!("mph: {e:#}");
             ExitCode::FAILURE
         }
     }

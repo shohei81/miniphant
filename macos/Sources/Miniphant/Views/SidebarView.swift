@@ -58,7 +58,7 @@ struct SidebarView: View {
             Button("Remove", role: .destructive) { model.remove(machine) }
         } message: { _ in
             Text(
-                "Its pairing link is deleted from the Keychain. To stop the hub from accepting the link, also run “mphantd revoke” on that machine."
+                "Its pairing link is deleted from the Keychain. To stop the hub from accepting the link, also run “mphd revoke” on that machine."
             )
         }
     }

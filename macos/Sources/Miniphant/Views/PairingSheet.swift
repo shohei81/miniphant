@@ -18,7 +18,7 @@ struct PairingSheet: View {
             Text(title)
                 .font(.headline)
             Text(
-                "On the machine, run “mphantd pair <device name>” and paste the pairing link it prints."
+                "On the machine, run “mphd pair <device name>” and paste the pairing link it prints."
             )
             .font(.callout)
             .foregroundStyle(.secondary)

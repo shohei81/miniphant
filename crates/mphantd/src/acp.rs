@@ -218,7 +218,7 @@ impl Agent {
             match timeout(OPEN_TIMEOUT, self.request(method, params)).await {
                 Ok(Ok(_)) => return Ok((saved.to_owned(), false)),
                 // The harness may have forgotten it; start over below.
-                Ok(Err(e)) => eprintln!("mphantd: could not continue session {saved}: {e:#}"),
+                Ok(Err(e)) => eprintln!("mphd: could not continue session {saved}: {e:#}"),
                 Err(_) => bail!("the agent did not open its session in time"),
             }
         }

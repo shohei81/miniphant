@@ -7,7 +7,7 @@
 //! MEMORY.md   what the bot learned, written by the bot
 //! chat.jsonl  the conversation
 //! session     the engine's own id for the conversation, if it keeps one
-//! .mphant/    the bot's own pairing link, so a harness can call `mphant`
+//! .mphant/    the bot's own pairing link, so a harness can call `mph`
 //! ```
 
 use std::fs;
@@ -398,7 +398,7 @@ pub fn memory_path(bot: &Definition) -> PathBuf {
 
 /// What the engine is told before the conversation: who the bot is, what it
 /// knows, and how it reaches Miniphant. A harness runs commands, so it gets
-/// the `mphant` command line at `cli`; a model called directly gets tools
+/// the `mph` command line at `cli`; a model called directly gets tools
 /// instead and is told so.
 pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result<String> {
     let read = |path: PathBuf| fs::read_to_string(path).unwrap_or_default();

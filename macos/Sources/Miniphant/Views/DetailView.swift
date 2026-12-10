@@ -72,7 +72,7 @@ struct DetailView: View {
             ContentUnavailableView {
                 Label("No Machines", systemImage: "desktopcomputer")
             } description: {
-                Text("Pair a machine that runs mphantd to see its agent sessions here.")
+                Text("Pair a machine that runs mphd to see its agent sessions here.")
             } actions: {
                 Button("New Machine…") { model.pairing = .add }
             }
@@ -139,7 +139,7 @@ struct StoppedMachineView: View {
                 )
             }
         case .rejected:
-            repair("The hub no longer knows this device, for example after “mphantd revoke”.")
+            repair("The hub no longer knows this device, for example after “mphd revoke”.")
         case .linkMissing:
             repair("The pairing link for this machine is missing from the Keychain.")
         case .connecting, .connected, .retrying:

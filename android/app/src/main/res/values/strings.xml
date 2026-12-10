@@ -44,7 +44,7 @@
 
     <string name="pairing_title">Pair a machine</string>
     <string name="pairing_intro">On the machine, run the command below, then scan the QR code it prints or paste the link.</string>
-    <string name="pairing_command" translatable="false">mphantd pair &lt;device name&gt;</string>
+    <string name="pairing_command" translatable="false">mphd pair &lt;device name&gt;</string>
     <string name="scan_qr">Scan QR code</string>
     <string name="scan_hint">Point the camera at the QR code in the terminal.</string>
     <string name="scan_not_pairing_code">That is not a Miniphant pairing code.</string>
@@ -67,7 +67,7 @@
     <string name="save">Save</string>
     <string name="remove">Remove</string>
     <string name="remove_title">Remove %1$s?</string>
-    <string name="remove_machine_body">This phone forgets the pairing. To end its access on the machine as well, run \"mphantd revoke\" there.</string>
+    <string name="remove_machine_body">This phone forgets the pairing. To end its access on the machine as well, run \"mphd revoke\" there.</string>
     <string name="notifications_off">Notifications are off, so you will not hear about sessions waiting for you.</string>
     <string name="local_network_off">Access to the local network is off, so machines on your Wi-Fi cannot be reached. Allow \"Nearby devices\" in the app\'s permissions.</string>
     <string name="open_settings">Open settings</string>

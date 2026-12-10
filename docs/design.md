@@ -20,18 +20,18 @@ Grok Bot.
 | Auth | Each device pairs once and gets a pairing code: certificate fingerprint plus a bearer secret, sent in the WebSocket upgrade. The hub stores only the secret's SHA-256. Devices are control or read-only. Revoking closes open connections. |
 | Runtime | herdr owns agent terminals. Miniphant depends on it through the socket API and never forks it. |
 | Bots | The hub owns the conversation, memory, routines, apps and approvals. What answers is pluggable per bot: a harness over the Agent Client Protocol, or a model provider's API with the hub running the tool loop. Bots do not run in herdr. |
-| Hub | `mphantd`, one per machine, written in Rust, single binary, SQLite and plain files. Runs next to herdr because the herdr socket is local. |
+| Hub | `mphd`, one per machine, written in Rust, single binary, SQLite and plain files. Runs next to herdr because the herdr socket is local. |
 | Machines | Local, remote (HTTPS and WebSocket, Tailscale as the documented path), SSH, cloud. A cloud host is just another machine. |
 | Client core | Rust library shared by all native clients, exposed to Swift and Kotlin through UniFFI. Shares protocol types with the hub. |
 | macOS client | Swift. Embeds libghostty; each terminal view runs `herdr agent attach <target>`. |
 | Android client | Kotlin, Jetpack Compose. Chat view instead of a terminal. Keeps its own connection to the hub for notifications. |
-| CLI | `mphant`. |
+| CLI | `mph`. |
 | License | Apache-2.0. |
 | Voice | A call connects the device's microphone and speaker to a speech-to-speech model, through the hub: device ⇄ hub over the existing TLS connection as raw audio, hub ⇄ provider over the provider's realtime WebSocket. The key stays in the hub's vault. For the length of the call that model is the bot: same instructions and memory, same tools and approval rules, plus a tool that hands work to the bot's engine and returns its answer. Transcripts of both sides go into the bot's chat, and the engine is told what was said before its next turn. The provider is pluggable: anything that speaks the Realtime protocol. |
 
 ## Model
 
-- **Machine**: a host running `mphantd` and herdr.
+- **Machine**: a host running `mphd` and herdr.
 - **Bot**: a named assistant with a conversation. Instructions, memory,
   routines, apps, and the engine that answers. The engine can change; the
   rest stays.
@@ -84,7 +84,7 @@ An engine is one of:
 
 ### How a harness bot reaches the hub
 
-It runs the `mphant` command line, the same way agents drive herdr through
+It runs the `mph` command line, the same way agents drive herdr through
 its CLI. Every harness can run a shell command, so nothing needs configuring
 per harness. Each bot is paired as its own device (`bot:<name>`) and finds its
 link through `MPHANT_HOME` in its environment, so the hub knows which bot is
@@ -97,7 +97,7 @@ sessions, and manage its own routines. A provider bot gets the same as tools.
   (time of day with optional weekdays, or an interval), does (act or report
   only), until.
 - **Apps**: third-party services reached through MCP servers that the hub
-  runs. The bot calls `mphant app call`; the hub looks up the tool, applies
+  runs. The bot calls `mph app call`; the hub looks up the tool, applies
   the approval rule, and makes the call. Going through the CLI keeps this the
   same for every harness and lets the hub name the bot that asked.
 - **Vault**: app secrets, in the macOS Keychain or an owner-only file. They
@@ -143,7 +143,7 @@ on Android. A bot's main pane is the same chat everywhere.
   (`agent_not_idle`); `source: visible` always works.
 - A bot on opencode, driven over ACP (`opencode acp`, 1.19.6): it was told its
   instructions in the first prompt, appended to its memory file, ran
-  `mphant notify` (the notice arrived on a connected client), was interrupted
+  `mph notify` (the notice arrived on a connected client), was interrupted
   with `session/cancel`, and continued its session after the hub restarted
   (`session/load`). A bot on `hermes acp` answered a prompt. The codex
   adapter (`@agentclientprotocol/codex-acp` 2.13.0) completed the handshake
@@ -178,7 +178,7 @@ on Android. A bot's main pane is the same chat everywhere.
 - Wake word on Android.
 - Bot-to-bot messaging and group conversations.
 - Giving a harness the apps as native tools (ACP lets a client hand MCP
-  servers to a session) instead of through the `mphant` command line.
+  servers to a session) instead of through the `mph` command line.
 - Images and files in a conversation.
 
 ## Order of work

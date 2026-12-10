@@ -37,7 +37,7 @@ cd android && export JAVA_HOME=<a JDK 21>
 ./build-rust.sh && ./gradlew assembleDebug               # needs the Android SDK and NDK, cargo-ndk
 ```
 
-Pair either with the link or QR code from `mphantd pair <name> --addr host:port`.
+Pair either with the link or QR code from `mphd pair <name> --addr host:port`.
 Both show sessions (a live terminal on the Mac for local ones), bot chats,
 routines, and an inbox of waiting sessions and approvals, and notify for
 approvals, replies and notices. Neither is signed or published yet.
@@ -54,13 +54,13 @@ you choose per bot and can change later:
 | A provider: `openai`, `anthropic`, `google`, `xai`, `openrouter`, `groq`, `ollama` | A model called directly through its OpenAI-compatible API, with a key from the vault. | Only what Miniphant hands it: apps, memory, notifications, routines, and looking at coding sessions. No shell. |
 
 ```sh
-mphant bot new mail opencode --title "Mail bot" --instructions mail.md
-mphant bot new pal openai --model gpt-5      # after: mphantd vault set openai
-mphant chat pal What is on my calendar today?
-mphant chat pal                              # read the conversation back
-mphant bot stop pal                          # interrupt it
-mphant bot reset pal                         # start the conversation over
-mphant bots
+mph bot new mail opencode --title "Mail bot" --instructions mail.md
+mph bot new pal openai --model gpt-5      # after: mphd vault set openai
+mph chat pal What is on my calendar today?
+mph chat pal                              # read the conversation back
+mph bot stop pal                          # interrupt it
+mph bot reset pal                         # start the conversation over
+mph bots
 ```
 
 The same conversation shows on every device, including what the bot did and
@@ -82,8 +82,8 @@ harness or provider not in the table, set `command = ["my-agent", "acp"]` or
 `base_url = "https://…/v1"` (with `key = "<vault name>"`) in `bot.toml`. A
 provider must be reached over HTTPS unless it runs on the hub's machine.
 
-A harness bot reaches Miniphant by running `mphant` as itself: `mphant notify`
-reaches your devices, and `mphant sessions`, `read` and `prompt` let it work
+A harness bot reaches Miniphant by running `mph` as itself: `mph notify`
+reaches your devices, and `mph sessions`, `read` and `prompt` let it work
 with the coding agents on the machine. A provider bot has the same abilities
 as tools, and instructing a coding agent asks you first.
 
@@ -93,10 +93,10 @@ A routine is work a bot starts by itself. It says what to do and when: at a
 time of day (optionally only on some weekdays) or on an interval.
 
 ```sh
-mphant routine add mail brief --at 08:00 --days mon,tue,wed,thu,fri Summarize my inbox
-mphant routine add mail watch --every 30m --report Check for mail from the landlord
-mphant routines
-mphant routine remove mail watch
+mph routine add mail brief --at 08:00 --days mon,tue,wed,thu,fri Summarize my inbox
+mph routine add mail watch --every 30m --report Check for mail from the landlord
+mph routines
+mph routine remove mail watch
 ```
 
 When a routine is due the hub says its instruction in the bot's conversation,
@@ -126,10 +126,10 @@ MAIL_TOKEN = "vault:mail"      # filled from the vault
 ```
 
 ```sh
-mphantd vault set mail         # reads the secret from the terminal or stdin
-mphant apps
-mphant app tools mail
-mphant app call mail search '{"query": "from:landlord"}'
+mphd vault set mail         # reads the secret from the terminal or stdin
+mph apps
+mph app tools mail
+mph app call mail search '{"query": "from:landlord"}'
 ```
 
 Secrets live in the macOS Keychain, or with `MPHANT_VAULT=file` in an
@@ -143,8 +143,8 @@ Before the hub makes a call it decides who has to agree:
 | Sends, shares, posts, publishes, deletes, or the tool declares itself destructive | Waits until you allow or deny it on one of your devices (15 minutes at most). |
 | Anything else | Runs at once. |
 
-`mphant approvals` lists what is waiting with the exact arguments, and
-`mphant approve <id>` or `mphant deny <id>` answers. Bots cannot answer.
+`mph approvals` lists what is waiting with the exact arguments, and
+`mph approve <id>` or `mph deny <id>` answers. Bots cannot answer.
 
 ### Voice
 
@@ -156,9 +156,9 @@ work to the bot's engine (a harness that runs commands, say) and tells you
 the outcome. What both of you said is written into the bot's chat.
 
 ```sh
-mphantd vault set xai
-mphant voice xai grok-voice-latest eve      # provider, model, voice
-mphant voice                                 # show it; `mphant voice off` removes it
+mphd vault set xai
+mph voice xai grok-voice-latest eve      # provider, model, voice
+mph voice                                 # show it; `mph voice off` removes it
 ```
 
 `xai` and `openai` are known by name. Any other provider that speaks OpenAI's
@@ -169,7 +169,7 @@ model that writes down what you say, where the provider wants one named.
 
 The hub holds the connection to the provider, so the key stays in its vault
 and the phone only talks to the hub. A call in which nobody speaks for five
-minutes is ended. `mphant call <bot>` is a call over standard input and
+minutes is ended. `mph call <bot>` is a call over standard input and
 output, as raw 24 kHz mono 16-bit audio, for trying a provider without an
 app; it has no echo cancellation, so use headphones.
 
@@ -180,11 +180,11 @@ app; it has no echo cancellation, so use headphones.
 - **Pinning**: a pairing link carries the SHA-256 of that certificate, and the
   client accepts no other. There is no certificate authority to trust or to
   compromise.
-- **Devices**: `mphantd pair <name>` prints a pairing link once, as text and as
-  a QR code. The hub keeps only the SHA-256 of its secret. `mphantd devices`
-  lists devices and `mphantd revoke <name>` removes one and closes its open
+- **Devices**: `mphd pair <name>` prints a pairing link once, as text and as
+  a QR code. The hub keeps only the SHA-256 of its secret. `mphd devices`
+  lists devices and `mphd revoke <name>` removes one and closes its open
   connections within a second.
-- **Least privilege**: `mphantd pair <name> --read-only` creates a device that
+- **Least privilege**: `mphd pair <name> --read-only` creates a device that
   can watch and read but not send prompts or keys.
 - **Files**: the hub's directory (`~/.mphant`, or `$MPHANT_HOME`) and the
   client's saved link are readable by their owner only.
@@ -201,7 +201,7 @@ shell access on the hub's machine. Treat pairing links like SSH keys.
 
 The hub listens on `127.0.0.1:4747`. To reach it from other devices, set
 `MPHANT_LISTEN` (for example to a Tailscale address) and pair with
-`mphantd pair <name> --addr host:port` so the link carries an address the
+`mphd pair <name> --addr host:port` so the link carries an address the
 device can reach.
 
 ## Layout

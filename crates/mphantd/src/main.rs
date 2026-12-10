@@ -10,7 +10,7 @@ use qrcode::QrCode;
 use qrcode::render::unicode::Dense1x2;
 use tokio::net::TcpListener;
 
-const USAGE: &str = "usage: mphantd [command]
+const USAGE: &str = "usage: mphd [command]
   (none)                                        run the hub
   pair <device> [--read-only] [--addr host:port]  pair a device
   revoke <device>                               unpair a device
@@ -77,7 +77,7 @@ async fn main() -> Result<()> {
             }
         }
         println!("{link}");
-        eprintln!("Paired `{name}`. Scan the code in the app, or run: mphant login <link>");
+        eprintln!("Paired `{name}`. Scan the code in the app, or run: mph login <link>");
         eprintln!("The link is a credential and cannot be shown again.");
         Ok(())
     };
@@ -125,13 +125,13 @@ async fn main() -> Result<()> {
         machine: machine_name().await?,
         cli: std::env::current_exe()?
             .canonicalize()?
-            .with_file_name("mphant"),
+            .with_file_name("mph"),
         routine_tick: Duration::from_secs(15),
         vault: vault.backend,
     };
     let listener = TcpListener::bind(&listen)
         .await
         .with_context(|| format!("cannot listen on {listen}"))?;
-    eprintln!("mphantd: {} listening on {listen}", config.machine);
+    eprintln!("mphd: {} listening on {listen}", config.machine);
     mphantd::run(config, listener).await
 }

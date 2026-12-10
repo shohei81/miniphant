@@ -327,7 +327,7 @@ impl Hub {
         if message.done
             && let Err(e) = append(&bot.dir, message)
         {
-            eprintln!("mphantd: cannot keep the chat of `{}`: {e:#}", bot.name);
+            eprintln!("mphd: cannot keep the chat of `{}`: {e:#}", bot.name);
         }
         let json = serde_json::to_string(&ServerMessage::Chat {
             bot: bot.name.clone(),
@@ -528,7 +528,7 @@ impl Hub {
                 Job::Reset => {
                     running = None;
                     if let Err(e) = self.reset(&name, &state) {
-                        eprintln!("mphantd: cannot start over with `{name}`: {e:#}");
+                        eprintln!("mphd: cannot start over with `{name}`: {e:#}");
                     }
                     continue;
                 }
@@ -538,7 +538,7 @@ impl Hub {
             let bot = match bots::load(&self.config.home, &name) {
                 Ok(bot) => bot,
                 Err(e) => {
-                    eprintln!("mphantd: bot `{name}`: {e:#}");
+                    eprintln!("mphd: bot `{name}`: {e:#}");
                     continue;
                 }
             };
@@ -655,7 +655,7 @@ impl Hub {
         bot: &Definition,
         command: &[String],
     ) -> Result<(acp::Agent, String, bool)> {
-        // The harness reaches the hub with the `mphant` command line, as
+        // The harness reaches the hub with the `mph` command line, as
         // the device `bot:<name>`.
         self.ensure_login(bot)?;
         let bot_home = bot.dir.join(".mphant");

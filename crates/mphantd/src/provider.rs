@@ -196,7 +196,7 @@ impl Model {
         let key = match key {
             Some(name) => {
                 Some(hub.vault().get(name).with_context(|| {
-                    format!("the API key is missing; add it in the app, or with `mphantd vault set {name}`")
+                    format!("the API key is missing; add it in the app, or with `mphd vault set {name}`")
                 })?)
             }
             None => None,
@@ -345,7 +345,7 @@ impl Hub {
         let apps = match apps::load(&self.config.home) {
             Ok(apps) => apps,
             Err(e) => {
-                eprintln!("mphantd: {e:#}");
+                eprintln!("mphd: {e:#}");
                 return tools;
             }
         };
@@ -353,7 +353,7 @@ impl Hub {
             let listed = match self.app_tool_list(&app.name).await {
                 Ok(listed) => listed,
                 Err(e) => {
-                    eprintln!("mphantd: {e:#}");
+                    eprintln!("mphd: {e:#}");
                     continue;
                 }
             };

@@ -43,7 +43,7 @@ fn config(home: &Path) -> Config {
         home: home.to_owned(),
         herdr_socket: home.join("herdr.sock"),
         machine: "testbox".into(),
-        cli: "/opt/mphant/bin/mphant".into(),
+        cli: "/opt/mphant/bin/mph".into(),
         routine_tick: Duration::from_millis(100),
         vault: Backend::File,
     }
@@ -1059,7 +1059,7 @@ async fn harness_bot_answers_in_a_conversation_the_hub_keeps() {
     assert_eq!(log[0], ["new", bot_dir.to_str().unwrap()]);
     assert_eq!(log[1].len(), 3, "{:?}", log[1]);
     assert!(log[1][1].contains("# Pal") && log[1][1].contains("Sort my inbox."), "{}", log[1][1]);
-    assert!(log[1][1].contains("/opt/mphant/bin/mphant notify"), "{}", log[1][1]);
+    assert!(log[1][1].contains("/opt/mphant/bin/mph notify"), "{}", log[1][1]);
     assert_eq!(log[1][2], "hi");
     assert_eq!(std::fs::read_to_string(bot_dir.join("session")).unwrap(), "first-session");
 
@@ -1374,7 +1374,7 @@ async fn provider_failure_is_reported_and_forgotten() {
     std::fs::remove_file(home.0.join("vault-secrets.json")).unwrap();
     client.call(say("hello")).await.unwrap();
     let said = bot_says(&mut seen).await;
-    assert!(said[1].contains("mphantd vault set llm"), "{}", said[1]);
+    assert!(said[1].contains("mphd vault set llm"), "{}", said[1]);
 }
 
 #[tokio::test]
@@ -1553,7 +1553,7 @@ async fn voice_call_connects_the_device_to_a_speech_model_that_acts_as_the_bot()
     assert_eq!(saved, Some(voice("openai")));
     // Without the provider's key nothing is dialled.
     let keyless = refusal(&client, start()).await;
-    assert!(keyless.contains("mphantd vault set openai"), "{keyless}");
+    assert!(keyless.contains("mphd vault set openai"), "{keyless}");
 
     // A provider of the user's own, as `voice.toml` allows.
     let log = Arc::new(std::sync::Mutex::new(Vec::new()));
