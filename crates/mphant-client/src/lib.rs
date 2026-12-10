@@ -2,8 +2,10 @@
 //! a hub. The CLI and the native apps all connect through this crate.
 
 mod client;
+mod transfer;
 
 pub use client::{Client, Machine, Notice, Observer, Status};
+pub use transfer::{ImportChoices, Imported, TransferError, Transport, export_bot, import_bot};
 
 use std::fmt;
 use std::sync::Arc;
@@ -133,6 +135,23 @@ pub enum Received {
     Message(ServerMessage),
     /// What the bot says on a voice call, as raw audio.
     Audio(Vec<u8>),
+    /// A piece of an archive: the answer to the [`Command::Pull`] with
+    /// this id.
+    Chunk { id: u64, data: Vec<u8> },
+}
+
+/// What a command was answered with, and the bytes that came with the
+/// answer: a piece of an archive after [`ServerMessage::Chunk`], nothing
+/// otherwise.
+pub type Answer = (ServerMessage, Vec<u8>);
+
+/// The refusal a command gets on this side when the hub is too old to
+/// know it. Such a hub would close the connection on it.
+pub(crate) fn unknown_to_hub() -> ServerMessage {
+    ServerMessage::Failed {
+        id: 0,
+        message: "the hub on that machine is too old for this; update Miniphant there".into(),
+    }
 }
 
 pub struct Connection {
@@ -141,6 +160,10 @@ pub struct Connection {
     next_id: u64,
     control: bool,
     herdr_socket: String,
+    protocol: u32,
+    /// The request whose piece of an archive is the next binary message,
+    /// and how long the hub said it is.
+    announced: Option<(u64, u32)>,
 }
 
 impl Connection {
@@ -196,6 +219,8 @@ impl Connection {
             next_id: 1,
             control: false,
             herdr_socket: String::new(),
+            protocol: 0,
+            announced: None,
         };
         let welcome = timeout(CONNECT_TIMEOUT, hub.recv())
             .await
@@ -203,12 +228,14 @@ impl Connection {
         let ServerMessage::Welcome {
             control,
             herdr_socket,
+            protocol,
         } = welcome
         else {
             return Err(Error::Protocol("the hub did not introduce itself".into()));
         };
         hub.control = control;
         hub.herdr_socket = herdr_socket;
+        hub.protocol = protocol;
         Ok(hub)
     }
 
@@ -222,8 +249,14 @@ impl Connection {
         &self.herdr_socket
     }
 
-    /// The next thing from the hub: a message, or what the bot says on a
-    /// voice call.
+    /// Whether the hub knows this command. One it does not know must not
+    /// be sent: the hub would close the connection.
+    pub fn supports(&self, command: &Command) -> bool {
+        command.since() <= self.protocol
+    }
+
+    /// The next thing from the hub: a message, what the bot says on a
+    /// voice call, or a piece of an archive that was asked for.
     pub async fn receive(&mut self) -> Result<Received> {
         loop {
             match self.source.next().await {
@@ -234,11 +267,25 @@ impl Connection {
                     return Err(Error::Closed(reason));
                 }
                 Some(Ok(Message::Text(text))) => {
-                    return serde_json::from_str(&text)
-                        .map(Received::Message)
-                        .map_err(|e| Error::Protocol(e.to_string()));
+                    if self.announced.is_some() {
+                        return Err(Error::Protocol("a piece of an archive did not follow".into()));
+                    }
+                    match serde_json::from_str(&text).map_err(|e| Error::Protocol(e.to_string()))? {
+                        // Kept here rather than awaited, so a caller that
+                        // stops waiting in between loses nothing.
+                        ServerMessage::Chunk { id, bytes } => self.announced = Some((id, bytes)),
+                        message => return Ok(Received::Message(message)),
+                    }
                 }
-                Some(Ok(Message::Binary(audio))) => return Ok(Received::Audio(audio.into())),
+                Some(Ok(Message::Binary(data))) => match self.announced.take() {
+                    Some((id, bytes)) if data.len() == bytes as usize => {
+                        return Ok(Received::Chunk { id, data: data.into() });
+                    }
+                    Some(_) => {
+                        return Err(Error::Protocol("a piece of an archive has the wrong size".into()));
+                    }
+                    None => return Ok(Received::Audio(data.into())),
+                },
                 Some(Ok(_)) => {}
             }
         }
@@ -265,27 +312,50 @@ impl Connection {
 
     /// Sends a command and returns the id its reply will carry.
     pub async fn send(&mut self, command: Command) -> Result<u64> {
+        self.send_with(command, None).await
+    }
+
+    /// Sends a command and, right behind it, the bytes it speaks of: the
+    /// piece of an archive for [`Command::Push`].
+    pub async fn send_with(&mut self, command: Command, data: Option<Vec<u8>>) -> Result<u64> {
         let id = self.next_id;
         self.next_id += 1;
         let json = serde_json::to_string(&Request { id, command })
             .map_err(|e| Error::Protocol(e.to_string()))?;
-        self.sink
-            .send(Message::text(json))
-            .await
-            .map_err(|e| Error::Closed(e.to_string()))?;
+        let closed = |e: WsError| Error::Closed(e.to_string());
+        self.sink.send(Message::text(json)).await.map_err(closed)?;
+        if let Some(data) = data {
+            self.sink.send(Message::binary(data)).await.map_err(closed)?;
+        }
         Ok(id)
+    }
+
+    /// Sends a command, with the bytes it speaks of if any, and waits for
+    /// its answer, discarding what arrives in between. A command the hub
+    /// is too old to know is answered here, with a refusal.
+    pub async fn exchange(&mut self, command: Command, data: Option<Vec<u8>>) -> Result<Answer> {
+        if !self.supports(&command) {
+            return Ok((unknown_to_hub(), Vec::new()));
+        }
+        let sent = self.send_with(command, data).await?;
+        loop {
+            match self.receive().await? {
+                Received::Message(message) if message.reply_id() == Some(sent) => {
+                    return Ok((message, Vec::new()));
+                }
+                Received::Chunk { id, data } if id == sent => {
+                    let bytes = data.len() as u32;
+                    return Ok((ServerMessage::Chunk { id, bytes }, data));
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Sends a command and waits for its reply, discarding session updates
     /// that arrive in between. Clients that display sessions should use
     /// [`send`](Self::send) and [`recv`](Self::recv) instead.
     pub async fn call(&mut self, command: Command) -> Result<ServerMessage> {
-        let sent = self.send(command).await?;
-        loop {
-            let message = self.recv().await?;
-            if message.reply_id() == Some(sent) {
-                return Ok(message);
-            }
-        }
+        Ok(self.exchange(command, None).await?.0)
     }
 }

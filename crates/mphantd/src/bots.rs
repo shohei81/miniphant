@@ -13,13 +13,13 @@
 //! ```
 
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use mphant_protocol::{EngineChoice, EngineKind, Routine};
+use mphant_protocol::{EngineChoice, EngineKind, MAX_NOTES_BYTES, Routine};
 
 use crate::problem::Subject;
 use crate::vault::Vault;
@@ -256,7 +256,7 @@ pub fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-fn dir(home: &Path, name: &str) -> Result<PathBuf> {
+pub(crate) fn dir(home: &Path, name: &str) -> Result<PathBuf> {
     if !valid_name(name) {
         bail!("bot names are 1 to 32 of a-z, 0-9 and `-`");
     }
@@ -406,6 +406,148 @@ pub fn edit(
 pub fn read_instructions(home: &Path, name: &str) -> Result<String> {
     let bot = load(home, name)?;
     Ok(fs::read_to_string(bot.dir.join("BOT.md")).unwrap_or_default())
+}
+
+/// Reads one of the Markdown files a bot is told. One that does not exist
+/// yet is empty.
+fn read_notes(path: &Path) -> Result<String> {
+    let Some(file) = store::open_regular(path)? else {
+        return Ok(String::new());
+    };
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut text = String::new();
+    file.take(MAX_NOTES_BYTES as u64 + 1)
+        .read_to_string(&mut text)
+        .with_context(|| format!("{name} is not text"))?;
+    if text.len() > MAX_NOTES_BYTES {
+        bail!(
+            "{name} has grown past {} KiB and cannot be shown here; read it on the hub's machine",
+            MAX_NOTES_BYTES / 1024
+        );
+    }
+    Ok(text)
+}
+
+fn write_notes(path: &Path, text: &str) -> Result<()> {
+    if text.len() > MAX_NOTES_BYTES {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        bail!("{name} holds at most {} KiB", MAX_NOTES_BYTES / 1024);
+    }
+    // Whoever appends a line next finds the last one ended.
+    let mut text = text.to_owned();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    store::write_private(path, text.as_bytes())
+}
+
+pub fn read_memory(home: &Path, name: &str) -> Result<String> {
+    read_notes(&memory_path(&load(home, name)?))
+}
+
+pub fn write_memory(home: &Path, name: &str, text: &str) -> Result<()> {
+    write_notes(&memory_path(&load(home, name)?), text)
+}
+
+/// What every bot on the hub is told about the user.
+pub fn read_user_notes(home: &Path) -> Result<String> {
+    read_notes(&home.join("USER.md"))
+}
+
+pub fn write_user_notes(home: &Path, text: &str) -> Result<()> {
+    write_notes(&home.join("USER.md"), text)
+}
+
+/// A definition that came in an archive: checked, but not a bot yet.
+pub struct Foreign {
+    manifest: Manifest,
+    engine: Engine,
+    cwd: Option<PathBuf>,
+}
+
+impl Foreign {
+    /// Reads a `bot.toml` from elsewhere. Its working directory is a path
+    /// on another machine and is not taken over.
+    pub fn parse(text: &str) -> Result<Self> {
+        let mut manifest: Manifest = toml::from_str(text).context("its bot.toml is not valid")?;
+        manifest.title = manifest.title.trim().to_owned();
+        if manifest.title.is_empty() {
+            bail!("its bot.toml has no title");
+        }
+        if manifest.base_url.is_none() {
+            manifest.key = None;
+        }
+        let cwd = manifest.cwd.take();
+        let engine = engine(&manifest).context("in its bot.toml")?;
+        Ok(Self {
+            manifest,
+            engine,
+            cwd,
+        })
+    }
+
+    pub fn title(&self) -> &str {
+        &self.manifest.title
+    }
+
+    /// The engine as people name it, e.g. `opencode` or `openai:gpt-5`.
+    pub fn engine(&self) -> String {
+        match &self.manifest.model {
+            Some(model) => format!("{}:{model}", self.manifest.engine),
+            None => self.manifest.engine.clone(),
+        }
+    }
+
+    /// Whether a harness answers for it: a program with a shell, that works
+    /// in the bot's directory and takes its own configuration from there.
+    pub fn harness(&self) -> bool {
+        matches!(self.engine, Engine::Harness { .. })
+    }
+
+    /// The working directory it had where it came from.
+    pub fn cwd(&self) -> Option<&Path> {
+        self.cwd.as_deref()
+    }
+
+    /// What it would have this hub do that only the user can vouch for: an
+    /// engine known by name is the hub's own choice of program or address,
+    /// one spelled out in the file is the archive's.
+    pub fn asks(&self) -> Vec<String> {
+        let mut asks = Vec::new();
+        if let Some(command) = &self.manifest.command {
+            asks.push(format!(
+                "its engine is the command {command:?}, a program that would run on this machine with your rights"
+            ));
+        }
+        if let Some(base_url) = &self.manifest.base_url {
+            let key = match &self.manifest.key {
+                Some(key) => format!(" and the key `{key}` from this hub's vault"),
+                None => String::new(),
+            };
+            asks.push(format!(
+                "its engine is the address `{base_url}`, which would be sent the conversation{key}"
+            ));
+        }
+        asks
+    }
+
+    /// The `bot.toml` to keep for it.
+    pub fn to_toml(&self) -> Result<String> {
+        Ok(toml::to_string(&self.manifest)?)
+    }
+}
+
+/// What the user has to bring before the bot can answer, if anything.
+pub fn missing(bot: &Definition, vault: &Vault) -> Option<String> {
+    match &bot.engine {
+        Engine::Harness { command } if !installed(&command[0]) => {
+            Some(format!("`{}` is not installed on this machine", command[0]))
+        }
+        Engine::Provider { key: Some(key), .. } if !vault.names().unwrap_or_default().contains(key) => {
+            Some(format!("the key `{key}` is not in this hub's vault; store it with `mphd vault set {key}`"))
+        }
+        _ => None,
+    }
 }
 
 /// Whether `program` can be started by name.

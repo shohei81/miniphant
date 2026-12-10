@@ -10,7 +10,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
-use crate::{Connection, Error, Received, Result};
+use crate::{Answer, Connection, Error, Received, Result, unknown_to_hub};
 
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const SLOWEST_RETRY: Duration = Duration::from_secs(30);
@@ -71,13 +71,15 @@ pub trait Observer: Send + Sync + 'static {
     fn call_ended(&self, reason: Option<String>);
 }
 
-type Reply = oneshot::Sender<Result<ServerMessage>>;
+type Reply = oneshot::Sender<Result<Answer>>;
+/// A command, the bytes that go with it, and where its answer goes.
+type Queued = (Command, Option<Vec<u8>>, Reply);
 
 /// Pieces of microphone audio that may wait for the connection.
 const AUDIO_BACKLOG: usize = 64;
 
 pub struct Client {
-    commands: mpsc::Sender<(Command, Reply)>,
+    commands: mpsc::Sender<Queued>,
     audio: mpsc::Sender<Vec<u8>>,
     retry_now: Arc<Notify>,
     task: JoinHandle<()>,
@@ -109,10 +111,17 @@ impl Client {
     /// disconnected instead of queueing: a prompt delivered minutes late is
     /// worse than one that visibly failed.
     pub async fn call(&self, command: Command) -> Result<ServerMessage> {
+        Ok(self.exchange(command, None).await?.0)
+    }
+
+    /// Like [`call`](Self::call), for the commands that move an archive:
+    /// `data` is the piece that goes with [`Command::Push`], and the answer
+    /// to [`Command::Pull`] comes with its piece.
+    pub async fn exchange(&self, command: Command, data: Option<Vec<u8>>) -> Result<Answer> {
         let (reply, answer) = oneshot::channel();
         let lost = || Error::Closed("connection lost".into());
         self.commands
-            .send((command, reply))
+            .send((command, data, reply))
             .await
             .map_err(|_| lost())?;
         answer.await.map_err(|_| lost())?
@@ -142,7 +151,7 @@ async fn run(
     addr: String,
     code: PairingCode,
     observer: Arc<dyn Observer>,
-    mut queue: mpsc::Receiver<(Command, Reply)>,
+    mut queue: mpsc::Receiver<Queued>,
     mut heard: mpsc::Receiver<Vec<u8>>,
     retry_now: Arc<Notify>,
 ) {
@@ -172,7 +181,7 @@ async fn run(
                 () = &mut wait, if !fatal => break false,
                 () = retry_now.notified(), if !fatal => break true,
                 queued = queue.recv() => match queued {
-                    Some((_, reply)) => refuse(reply),
+                    Some((_, _, reply)) => refuse(reply),
                     None => return,
                 },
             }
@@ -189,7 +198,7 @@ async fn run(
 async fn pump(
     hub: &mut Connection,
     observer: &dyn Observer,
-    queue: &mut mpsc::Receiver<(Command, Reply)>,
+    queue: &mut mpsc::Receiver<Queued>,
     heard: &mut mpsc::Receiver<Vec<u8>>,
 ) -> Error {
     let mut waiting: HashMap<u64, Reply> = HashMap::new();
@@ -198,57 +207,61 @@ async fn pump(
     let mut in_call = false;
     let error = loop {
         tokio::select! {
-            received = hub.receive() => match received.map(|r| match r {
-                Received::Audio(audio) => {
-                    observer.call_audio(audio);
-                    None
-                }
-                Received::Message(message) => Some(message),
-            }) {
+            received = hub.receive() => match received {
                 Err(e) => break e,
-                Ok(None) => {}
-                Ok(Some(ServerMessage::CallInterrupted)) => observer.call_interrupted(),
-                Ok(Some(ServerMessage::CallEnded { reason })) => {
-                    in_call = false;
-                    observer.call_ended(reason);
-                }
-                Ok(Some(message)) => match message {
-                ServerMessage::Sessions { machine, online, sessions } => {
-                    observer.machine_changed(Machine {
-                        name: machine,
-                        online,
-                        control: hub.control(),
-                        herdr_socket: hub.herdr_socket().to_owned(),
-                        sessions,
-                    });
-                }
-                ServerMessage::Bots { bots } => observer.bots_changed(bots),
-                ServerMessage::Approvals { approvals } => observer.approvals_changed(approvals),
-                ServerMessage::Notice { bot, title, body } => {
-                    observer.notice(Notice { bot, title, body });
-                }
-                ServerMessage::Chat { bot, message } => observer.chat_message(bot, message),
-                ServerMessage::Answered { bot, seq } => observer.chat_answered(bot, seq),
-                ServerMessage::Cleared { bot } => observer.chat_cleared(bot),
-                reply => {
-                    let id = reply.reply_id();
-                    if id.is_some() && id == calling.take_if(|asked| Some(*asked) == id) {
-                        in_call = matches!(reply, ServerMessage::Done { .. });
-                    }
-                    if let Some(caller) = id.and_then(|id| waiting.remove(&id)) {
-                        let _ = caller.send(Ok(reply));
+                Ok(Received::Audio(audio)) => observer.call_audio(audio),
+                Ok(Received::Chunk { id, data }) => {
+                    if let Some(caller) = waiting.remove(&id) {
+                        let bytes = data.len() as u32;
+                        let _ = caller.send(Ok((ServerMessage::Chunk { id, bytes }, data)));
                     }
                 }
+                Ok(Received::Message(message)) => match message {
+                    ServerMessage::CallInterrupted => observer.call_interrupted(),
+                    ServerMessage::CallEnded { reason } => {
+                        in_call = false;
+                        observer.call_ended(reason);
+                    }
+                    ServerMessage::Sessions { machine, online, sessions } => {
+                        observer.machine_changed(Machine {
+                            name: machine,
+                            online,
+                            control: hub.control(),
+                            herdr_socket: hub.herdr_socket().to_owned(),
+                            sessions,
+                        });
+                    }
+                    ServerMessage::Bots { bots } => observer.bots_changed(bots),
+                    ServerMessage::Approvals { approvals } => observer.approvals_changed(approvals),
+                    ServerMessage::Notice { bot, title, body } => {
+                        observer.notice(Notice { bot, title, body });
+                    }
+                    ServerMessage::Chat { bot, message } => observer.chat_message(bot, message),
+                    ServerMessage::Answered { bot, seq } => observer.chat_answered(bot, seq),
+                    ServerMessage::Cleared { bot } => observer.chat_cleared(bot),
+                    reply => {
+                        let id = reply.reply_id();
+                        if id.is_some() && id == calling.take_if(|asked| Some(*asked) == id) {
+                            in_call = matches!(reply, ServerMessage::Done { .. });
+                        }
+                        if let Some(caller) = id.and_then(|id| waiting.remove(&id)) {
+                            let _ = caller.send(Ok((reply, Vec::new())));
+                        }
+                    }
                 },
             },
             queued = queue.recv() => match queued {
                 None => break Error::Closed("client stopped".into()),
-                Some((command, reply)) => {
+                // Sending it would cost the connection.
+                Some((command, _, reply)) if !hub.supports(&command) => {
+                    let _ = reply.send(Ok((unknown_to_hub(), Vec::new())));
+                }
+                Some((command, data, reply)) => {
                     let starts = matches!(command, Command::StartCall { .. });
                     if matches!(command, Command::EndCall) {
                         in_call = false;
                     }
-                    match hub.send(command).await {
+                    match hub.send_with(command, data).await {
                         Ok(id) => {
                             if starts {
                                 calling = Some(id);

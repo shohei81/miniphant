@@ -13,6 +13,23 @@ pub const DEFAULT_ADDR: &str = "127.0.0.1:4747";
 /// Upper bound for a single message in either direction.
 pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 
+/// What this version of the protocol knows, announced by the hub in
+/// [`ServerMessage::Welcome`]. A hub that says less does not know the
+/// commands added since; see [`Command::since`].
+///
+/// - 1: memory and user notes, bot archives.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Largest piece of an archive carried by one message.
+pub const TRANSFER_CHUNK_BYTES: usize = 256 * 1024;
+
+/// Largest bot archive a hub makes or takes.
+pub const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Largest `MEMORY.md` or `USER.md` that can be read or replaced over the
+/// connection.
+pub const MAX_NOTES_BYTES: usize = 256 * 1024;
+
 pub mod hex {
     pub fn encode(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -370,8 +387,10 @@ pub struct Request {
     pub command: Command,
 }
 
-/// `session` is a [`Session::id`], `bot` a [`Bot::name`]. Everything except
-/// [`Command::Read`] needs a device with control access.
+/// `session` is a [`Session::id`], `bot` a [`Bot::name`]. Commands that
+/// change something or make a bot act need a device with control access; a
+/// read-only device can read terminals, conversations, instructions, memory
+/// and settings, and export a bot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
@@ -473,6 +492,77 @@ pub enum Command {
     },
     /// Answers a pending approval. Bots cannot decide.
     Decide { approval: u64, allow: bool },
+    /// Reads what a bot remembers, its `MEMORY.md`.
+    Memory { bot: String },
+    /// Replaces what a bot remembers, at most [`MAX_NOTES_BYTES`]. A
+    /// harness is told at the start of its next conversation, a provider's
+    /// model with the next message.
+    SetMemory { bot: String, text: String },
+    /// Reads the facts about the user that every bot on the hub is told,
+    /// its `USER.md`.
+    UserNotes,
+    /// Replaces them, at most [`MAX_NOTES_BYTES`].
+    SetUserNotes { text: String },
+    /// Packs a bot into one archive on the hub and offers it for download:
+    /// the answer is a [`ServerMessage::Transfer`], read with
+    /// [`Command::Pull`]. A connection holds one transfer at a time; a new
+    /// one replaces it.
+    ExportBot { bot: String },
+    /// Asks for the piece of a download that starts at `offset`. The answer
+    /// is a [`ServerMessage::Chunk`] and, right after it, one binary message
+    /// with that piece: at most [`TRANSFER_CHUNK_BYTES`], less only at the
+    /// end of the archive.
+    Pull { transfer: u64, offset: u64 },
+    /// Announces an archive of `bytes` bytes, at most
+    /// [`MAX_ARCHIVE_BYTES`], that this device will send with
+    /// [`Command::Push`]. The answer is a [`ServerMessage::Transfer`].
+    Upload { bytes: u64 },
+    /// The next piece of an upload. Its bytes follow this request as one
+    /// binary message of at most [`TRANSFER_CHUNK_BYTES`], with nothing in
+    /// between.
+    Push { transfer: u64 },
+    /// Makes a bot from a completely uploaded archive. The answer is a
+    /// [`ServerMessage::Imported`], or a [`ServerMessage::Untrusted`] when
+    /// the archive asks for more than was vouched for. The upload is used
+    /// up either way.
+    ImportBot {
+        transfer: u64,
+        /// The bot's name here; the one in the archive when absent.
+        #[serde(default)]
+        name: Option<String>,
+        /// Take the place of a bot with that name, which is deleted.
+        #[serde(default)]
+        replace: bool,
+        /// The user vouches for the archive: it may name the program or
+        /// address that answers for the bot, and bring files into the
+        /// directory a harness works in. Bots cannot vouch.
+        #[serde(default)]
+        trust: bool,
+    },
+    /// Drops a transfer and what the hub holds for it. Transfers also end
+    /// with their connection.
+    EndTransfer { transfer: u64 },
+}
+
+impl Command {
+    /// The first [`PROTOCOL_VERSION`] that knows this command. A hub that
+    /// announced an older one closes the connection on it, so clients check
+    /// before sending.
+    pub fn since(&self) -> u32 {
+        match self {
+            Self::Memory { .. }
+            | Self::SetMemory { .. }
+            | Self::UserNotes
+            | Self::SetUserNotes { .. }
+            | Self::ExportBot { .. }
+            | Self::Pull { .. }
+            | Self::Upload { .. }
+            | Self::Push { .. }
+            | Self::ImportBot { .. }
+            | Self::EndTransfer { .. } => 1,
+            _ => 0,
+        }
+    }
 }
 
 /// Sent by the hub.
@@ -486,6 +576,9 @@ pub enum ServerMessage {
         /// The herdr socket the hub follows. A client on the hub's own
         /// machine attaches to agents through it.
         herdr_socket: String,
+        /// The hub's [`PROTOCOL_VERSION`]; 0 from hubs older than the field.
+        #[serde(default)]
+        protocol: u32,
     },
     /// The full session list of the hub's machine, ordered by workspace.
     /// Sent on connect and again whenever it changes. `online` is false while
@@ -558,6 +651,34 @@ pub enum ServerMessage {
     CallEnded {
         reason: Option<String>,
     },
+    /// Answers [`Command::ExportBot`] and [`Command::Upload`]: the handle
+    /// for the archive and its size.
+    Transfer {
+        id: u64,
+        transfer: u64,
+        bytes: u64,
+    },
+    /// Answers [`Command::Pull`]. The next binary message on the connection
+    /// is the piece, `bytes` long.
+    Chunk {
+        id: u64,
+        bytes: u32,
+    },
+    /// Answers [`Command::ImportBot`]: the bot exists now. `notes` tell the
+    /// user what they should know about it, one sentence each.
+    Imported {
+        id: u64,
+        bot: String,
+        notes: Vec<String>,
+    },
+    /// Answers [`Command::ImportBot`]: nothing was imported, because the
+    /// archive asks for what `reasons` say and only the user can vouch for
+    /// that. Show them, and repeat the command with `trust` if the user
+    /// agrees.
+    Untrusted {
+        id: u64,
+        reasons: Vec<String>,
+    },
     Done {
         id: u64,
     },
@@ -581,6 +702,10 @@ impl ServerMessage {
             | Self::Engines { id, .. }
             | Self::Retrying { id, .. }
             | Self::Voice { id, .. }
+            | Self::Transfer { id, .. }
+            | Self::Chunk { id, .. }
+            | Self::Imported { id, .. }
+            | Self::Untrusted { id, .. }
             | Self::Failed { id, .. } => Some(*id),
             Self::Welcome { .. }
             | Self::Sessions { .. }
@@ -704,5 +829,25 @@ mod tests {
             r#"{"id":7,"type":"keys","session":"term_1","keys":["enter"]}"#
         );
         assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), request);
+    }
+
+    #[test]
+    fn older_and_newer_peers_still_understand_each_other() {
+        // A hub from before the protocol had versions.
+        let old = r#"{"type":"welcome","control":true,"herdr_socket":"/tmp/h.sock"}"#;
+        let ServerMessage::Welcome { protocol, .. } = serde_json::from_str(old).unwrap() else {
+            panic!("not a welcome");
+        };
+        assert_eq!(protocol, 0);
+        // Its commands are sent to it as before; the new ones are not.
+        let read = Command::Read { session: "s".into(), lines: 1 };
+        assert_eq!(read.since(), 0);
+        assert!(Command::ExportBot { bot: "b".into() }.since() > protocol);
+
+        // A client that leaves out the choices added to a command later
+        // makes the careful one.
+        let import: Command = serde_json::from_str(r#"{"type":"import_bot","transfer":3}"#).unwrap();
+        let careful = Command::ImportBot { transfer: 3, name: None, replace: false, trust: false };
+        assert_eq!(import, careful);
     }
 }

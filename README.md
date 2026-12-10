@@ -184,14 +184,17 @@ A bot is a directory of plain files on the hub's machine,
 | --- | --- | --- |
 | `bot.toml` | you | Title, engine, model, working directory. |
 | `BOT.md` | you | Role and instructions. |
-| `MEMORY.md` | the bot | Lasting facts it learned. They survive `bot reset`. |
-| `chat.jsonl` | Miniphant | The conversation. |
+| `MEMORY.md` | the bot, and you | Lasting facts it learned. They survive `bot reset`. |
+| `routines.toml` | you or the bot | The work it starts by itself. |
+| `chat.jsonl` | Miniphant | The conversation. Earlier ones are in `chats/`. |
 | `problems.jsonl` | Miniphant | Why turns failed: the details behind the last 50 problems. |
 
 `~/.mphant/USER.md` holds facts about you that every bot is told. For a
 harness or provider not in the table, set `command = ["my-agent", "acp"]` or
 `base_url = "https://…/v1"` (with `key = "<vault name>"`) in `bot.toml`. A
 provider must be reached over HTTPS unless it runs on the hub's machine.
+[Your data](#your-data) shows how to read and correct what a bot remembers
+and how to take a bot out of Miniphant.
 
 DeepSeek, GLM and Kimi are providers by name like the others. The name is
 also the name of the key in the vault:
@@ -306,6 +309,85 @@ minutes is ended. `mph call <bot>` is a call over standard input and
 output, as raw 24 kHz mono 16-bit audio, for trying a provider without an
 app; it has no echo cancellation, so use headphones.
 
+## Your data
+
+What a bot learns about you is yours. You can read it, correct it, take it
+out and move it, from the command line or from a paired device.
+
+```sh
+mph bot memory mail                  # what the bot remembers
+mph bot memory mail --edit           # correct it in $EDITOR; --set <file> replaces it
+mph user --edit                      # what every bot is told about you
+
+mph bot export mail                  # writes mail-2026-12-10.zip here
+mph bot export mail ~/backups/mail.zip
+mph bot import mail-2026-12-10.zip   # on this hub or any other
+mph bot import mail-2026-12-10.zip --name mail-2
+```
+
+A change to a bot's memory reaches a harness when its next conversation
+starts and a provider's model with the next message.
+
+An export is one zip file of plain files. Zip, because every computer and
+every phone opens it without installing anything, and because a zip reader
+sees the whole list of files before it unpacks one, which lets the hub
+refuse a bad archive before writing anything.
+
+| In the archive | What it is |
+| --- | --- |
+| `README.md` | This table. |
+| `miniphant.toml` | The bot's name, when and on which machine the archive was made, how many links were left out, and the format's number (1). |
+| `bot.toml`, `BOT.md`, `MEMORY.md`, `routines.toml` | The bot's definition, instructions, memory and routines, as they are in its directory. |
+| `chat.jsonl` | The conversation as the hub keeps it, one JSON message per line. |
+| `chat.md` | The same conversation as Markdown, to read. |
+| `chats/<time>.jsonl`, `.md` | Earlier conversations, one for each `bot reset`, in the same two forms. |
+| `files/…` | Everything else in the bot's directory: the files it gathered. |
+
+Never in an archive: secrets from the vault, the bot's own login to the hub
+(`.mphant/`), the engine's log, session id and model context, the errors
+behind problems (`problems.jsonl`), `USER.md` (it belongs to the hub, not to
+one bot), symbolic links and what they point to, and anything outside the
+bot's directory. A working directory given with `--cwd` is not the bot's own
+and is not packed; its path stays in `bot.toml`.
+
+An archive holds at most 10,000 files, 1 GiB unpacked and 256 MiB packed; a
+bot that keeps more is refused with the limit it broke. The hub packs into a
+temporary file and the device fetches it in pieces of 256 KiB over the
+connection it already has, one piece per request, so neither side holds more
+than a piece in memory and chat, notices and approvals keep flowing. The
+file is written under `<name>.part` and renamed when it is complete.
+
+`mph bot import` makes the bot again from such a file. Nothing in an
+archive is trusted:
+
+- Paths that are absolute or contain `..`, links, special files, files that
+  appear twice, archives over the limits above, encrypted or zip64 archives
+  and unknown engines are refused, and nothing is written.
+- `bot.toml`, the routines and the conversation are parsed and written anew;
+  routines count from the moment of the import. Every file is created for
+  the owner only and never executable, whatever the archive says. The hub's
+  own files (`.mphant/`, `session`, `engine.log`, …) cannot come in.
+- The working directory is not taken over: the bot works in its own
+  directory until you give it another.
+- A name that is taken is refused. `--name <new-name>` imports under another
+  name; `--replace` deletes the bot that has the name and puts this one in
+  its place.
+- Some things only you can vouch for, and without `--trust` the import
+  stops and lists them: a `command` in `bot.toml` (a program that would run
+  on the hub's machine with your rights), a `base_url` (an address that would
+  be sent the conversation and a key from the vault), and files for a bot
+  that a harness answers (a harness takes settings, tools and hooks from the
+  directory it works in). An engine known by name, and files for a model
+  without a shell, need no vouching. Bots cannot vouch.
+
+Importing a bot is taking on its instructions and routines. Read `BOT.md`
+and `routines.toml` in an archive you did not make; the import prints which
+routines will start by themselves. Keys do not travel: store them on the new
+hub with `mphd vault set <name>`.
+
+A device paired read-only can read a bot's memory and export a bot, as it
+can read its conversation; it cannot change memory or import.
+
 ## How it fits together
 
 ```mermaid
@@ -348,12 +430,17 @@ protocol.
   lists devices and `mphd revoke <name>` removes one and closes its open
   connections within a second.
 - **Least privilege**: `mphd pair <name> --read-only` creates a device that
-  can watch and read but not send prompts or keys.
+  can watch and read (terminals, conversations, memory, a bot's archive) but
+  not send prompts or keys, change a bot, or import one.
 - **Files**: the hub's directory (`~/.mphant`, or `$MPHANT_HOME`) and the
   client's saved link are readable by their owner only.
 - **Apps**: credentials stay in the hub's vault and are given only to the
   app's own server process. Calls that reach other people or destroy data
   need your approval each time, and bots cannot approve.
+- **Archives**: an export never contains a secret, a login or anything
+  outside the bot's directory. An import is checked before anything is
+  written, and a program or address named by the archive is only taken over
+  when you say so.
 
 Approvals guard the app path against a bot's mistakes and against text that
 tricks it. They do not confine the bot: a harness runs with your user's rights

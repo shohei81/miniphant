@@ -11,18 +11,22 @@ pub mod store;
 pub mod vault;
 
 mod acp;
+mod archive;
 mod chat;
 mod family;
 mod handover;
 mod problem;
 mod provider;
+mod transfer;
 mod voice;
+mod zip;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::convert::Infallible;
 use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -30,8 +34,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
-    Approval, Bot, ChatMessage, Command, EngineChoice, MAX_MESSAGE_BYTES, PairingCode, PairingLink, Request,
-    Role, ServerMessage, Session, VoiceSettings,
+    Approval, Bot, ChatMessage, Command, EngineChoice, MAX_ARCHIVE_BYTES, MAX_MESSAGE_BYTES, PROTOCOL_VERSION,
+    PairingCode, PairingLink, Request, Role, ServerMessage, Session, VoiceSettings,
 };
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast::error::RecvError;
@@ -49,11 +53,13 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 
 use apps::{App, Rule, Server};
+use archive::Unpacked;
 use bots::Definition;
 use chrono::Local;
 use devices::Device;
 use identity::Identity;
 use serde_json::Value;
+use transfer::Transfer;
 use vault::Vault;
 use voice::CallOut;
 
@@ -131,6 +137,7 @@ struct Hub {
     /// A serialized [`ServerMessage::Approvals`].
     approvals_json: watch::Sender<Arc<str>>,
     next_approval: AtomicU64,
+    next_transfer: AtomicU64,
 }
 
 struct Running {
@@ -181,6 +188,63 @@ enum Outcome {
     Engines(Vec<EngineChoice>),
     Voice(Option<VoiceSettings>),
     Retrying(u64),
+}
+
+/// The answer to a command that ran beside its connection, and the
+/// transfer it made for that connection, if it made one.
+struct Finished {
+    reply: String,
+    transfer: Option<Transfer>,
+}
+
+/// What a command about a connection's transfer leads to.
+enum Step {
+    Reply(ServerMessage),
+    /// The reply, and the piece of the archive that follows it.
+    Piece(ServerMessage, Vec<u8>),
+    /// Nothing yet: the piece this command announced comes first.
+    Wait,
+    /// Work that runs beside the connection and answers when it is done.
+    Later(Pin<Box<dyn Future<Output = Finished> + Send>>),
+}
+
+fn failed(id: u64, error: impl std::fmt::Display) -> String {
+    let reply = ServerMessage::Failed {
+        id,
+        message: error.to_string(),
+    };
+    serde_json::to_string(&reply).expect("replies serialize")
+}
+
+/// Whether the device may send the command at all. A device paired
+/// read-only reads, a bot's archive included; it changes nothing and makes
+/// no bot act.
+fn permit(device: &Device, command: &Command) -> Result<()> {
+    let reads = matches!(
+        command,
+        Command::Read { .. }
+            | Command::History { .. }
+            | Command::Instructions { .. }
+            | Command::ProblemDetail { .. }
+            | Command::Engines
+            | Command::Voice
+            | Command::Memory { .. }
+            | Command::UserNotes
+            | Command::ExportBot { .. }
+            | Command::Pull { .. }
+            | Command::EndTransfer { .. }
+    );
+    if !device.control && !reads {
+        bail!("this device is paired read-only");
+    }
+    Ok(())
+}
+
+/// The connection's transfer, if it is the one a command names.
+fn named(slot: &mut Option<Transfer>, wanted: u64) -> Result<&mut Transfer> {
+    slot.as_mut()
+        .filter(|transfer| transfer.id == wanted)
+        .context("there is no such transfer on this connection")
 }
 
 /// A voice call in progress on one connection. Dropping it hangs up.
@@ -612,6 +676,7 @@ impl Hub {
         };
         store::write_private(&path, link.to_string().as_bytes())
     }
+
     fn remove_bot(&self, name: &str) -> Result<()> {
         let home = &self.config.home;
         let device = bots::load(home, name)?.device();
@@ -622,6 +687,178 @@ impl Hub {
             devices::revoke(home, &device)?;
         }
         self.reload_bots()
+    }
+
+    /// Packs the bot into an archive for a device to fetch.
+    async fn export(&self, bot: Definition) -> Result<Transfer> {
+        let home = self.config.home.clone();
+        let machine = self.config.machine.clone();
+        let id = self.next_transfer.fetch_add(1, Ordering::Relaxed);
+        // Compressing a large directory takes a while.
+        tokio::task::spawn_blocking(move || {
+            let mut made = Transfer::outgoing(&home, id)?;
+            archive::pack(&bot, &machine, Local::now(), made.file())?;
+            made.seal()?;
+            Ok(made)
+        })
+        .await?
+    }
+
+    /// Makes a bot from an uploaded archive and returns its name and what
+    /// the user should know about it. The inner error is what the archive
+    /// asks for that only the user can vouch for; nothing was imported then.
+    async fn import(
+        &self,
+        mut upload: Transfer,
+        choices: archive::Choices,
+    ) -> Result<Result<(String, Vec<String>), Vec<String>>> {
+        let home = self.config.home.clone();
+        let replace = choices.replace;
+        let unpacked = tokio::task::spawn_blocking(move || {
+            let staging = upload.beside("bot");
+            let now = Local::now().naive_local();
+            archive::unpack(&home, upload.file(), &staging, &choices, now)
+        })
+        .await??;
+        let mut staged = match unpacked {
+            Unpacked::Staged(staged) => staged,
+            Unpacked::Untrusted(asks) => return Ok(Err(asks)),
+        };
+        let home = &self.config.home;
+        let name = staged.name.clone();
+        let dir = bots::dir(home, &name)?;
+        store::create_private_dir(&home.join("bots"))?;
+        // A bot that is replaced stops, and steps aside until the new one
+        // is in its place.
+        let aside = staged.dir.with_extension("old");
+        let replaced = replace && fs::symlink_metadata(&dir).is_ok();
+        if replaced {
+            self.drop_chat(&name);
+            fs::rename(&dir, &aside)?;
+        }
+        if let Err(e) = fs::rename(&staged.dir, &dir) {
+            if replaced {
+                fs::rename(&aside, &dir)?;
+            }
+            return Err(e).with_context(|| format!("cannot put `{name}` in its place"));
+        }
+        if replaced {
+            let _ = fs::remove_dir_all(&aside);
+            // The login of the bot that was there went with its files.
+            let device = format!("bot:{name}");
+            if devices::list(home)?.iter().any(|d| d.name == device) {
+                devices::revoke(home, &device)?;
+            }
+        }
+        store::create_private(&home.join("USER.md"), b"")?;
+        self.reload_bots()?;
+        let mut notes = std::mem::take(&mut staged.notes);
+        if let Some(missing) = bots::missing(&bots::load(home, &name)?, &self.vault()) {
+            notes.push(format!("It cannot answer yet: {missing}."));
+        }
+        Ok(Ok((name, notes)))
+    }
+
+    /// Carries out a command about the connection's transfer, which is in
+    /// `slot`. A piece that a command announces is expected in `pushing`.
+    fn transfer_step(
+        self: &Arc<Self>,
+        id: u64,
+        device: &Device,
+        command: Command,
+        slot: &mut Option<Transfer>,
+        pushing: &mut Option<(u64, u64)>,
+    ) -> Result<Step> {
+        // The piece follows whatever is wrong with its announcement, so
+        // that is judged when the piece is here.
+        if let Command::Push { transfer } = command {
+            *pushing = Some((id, transfer));
+            return Ok(Step::Wait);
+        }
+        permit(device, &command)?;
+        let home = &self.config.home;
+        match command {
+            Command::ExportBot { bot } => {
+                let bot = bots::load(home, &bot)?;
+                let hub = self.clone();
+                Ok(Step::Later(Box::pin(async move {
+                    match hub.export(bot).await {
+                        Ok(made) => {
+                            let reply = ServerMessage::Transfer {
+                                id,
+                                transfer: made.id,
+                                bytes: made.bytes,
+                            };
+                            Finished {
+                                reply: serde_json::to_string(&reply).expect("replies serialize"),
+                                transfer: Some(made),
+                            }
+                        }
+                        Err(e) => Finished {
+                            reply: failed(id, format!("{e:#}")),
+                            transfer: None,
+                        },
+                    }
+                })))
+            }
+            Command::Pull { transfer, offset } => {
+                let piece = named(slot, transfer)?.piece(offset)?;
+                let bytes = piece.len() as u32;
+                Ok(Step::Piece(ServerMessage::Chunk { id, bytes }, piece))
+            }
+            Command::Upload { bytes } => {
+                if bytes == 0 || bytes > MAX_ARCHIVE_BYTES {
+                    bail!("a bot's archive has at most {} MiB", MAX_ARCHIVE_BYTES >> 20);
+                }
+                let transfer = self.next_transfer.fetch_add(1, Ordering::Relaxed);
+                *slot = Some(Transfer::incoming(home, transfer, bytes)?);
+                Ok(Step::Reply(ServerMessage::Transfer {
+                    id,
+                    transfer,
+                    bytes,
+                }))
+            }
+            Command::ImportBot {
+                transfer,
+                name,
+                replace,
+                trust,
+            } => {
+                // Vouching is a decision, like an approval.
+                if trust && device.name.starts_with("bot:") {
+                    bail!("bots cannot vouch for an archive");
+                }
+                named(slot, transfer)?.whole()?;
+                let upload = slot.take().context("the upload is gone")?;
+                let choices = archive::Choices {
+                    name,
+                    replace,
+                    trust,
+                };
+                let hub = self.clone();
+                Ok(Step::Later(Box::pin(async move {
+                    let reply = match hub.import(upload, choices).await {
+                        Ok(Ok((bot, notes))) => ServerMessage::Imported { id, bot, notes },
+                        Ok(Err(reasons)) => ServerMessage::Untrusted { id, reasons },
+                        Err(e) => ServerMessage::Failed {
+                            id,
+                            message: format!("{e:#}"),
+                        },
+                    };
+                    Finished {
+                        reply: serde_json::to_string(&reply).expect("replies serialize"),
+                        transfer: None,
+                    }
+                })))
+            }
+            Command::EndTransfer { transfer } => {
+                if slot.as_ref().is_some_and(|held| held.id == transfer) {
+                    *slot = None;
+                }
+                Ok(Step::Reply(ServerMessage::Done { id }))
+            }
+            _ => bail!("that is not about a transfer"),
+        }
     }
 
     /// Fires routines when they are due: the routine's instruction is said
@@ -689,18 +926,7 @@ impl Hub {
         device: &Device,
         command: Command,
     ) -> Result<Outcome> {
-        let reads = matches!(
-            command,
-            Command::Read { .. }
-                | Command::History { .. }
-                | Command::Instructions { .. }
-                | Command::ProblemDetail { .. }
-                | Command::Engines
-                | Command::Voice
-        );
-        if !device.control && !reads {
-            bail!("this device is paired read-only");
-        }
+        permit(device, &command)?;
         let home = &self.config.home;
         let socket = &self.config.herdr_socket;
         match command {
@@ -824,6 +1050,18 @@ impl Hub {
                     .map(Outcome::Text);
             }
             Command::Decide { approval, allow } => self.decide(device, approval, allow)?,
+            Command::Memory { bot } => return bots::read_memory(home, &bot).map(Outcome::Text),
+            Command::SetMemory { bot, text } => bots::write_memory(home, &bot, &text)?,
+            Command::UserNotes => return bots::read_user_notes(home).map(Outcome::Text),
+            Command::SetUserNotes { text } => bots::write_user_notes(home, &text)?,
+            Command::ExportBot { .. }
+            | Command::Pull { .. }
+            | Command::Upload { .. }
+            | Command::Push { .. }
+            | Command::ImportBot { .. }
+            | Command::EndTransfer { .. } => {
+                bail!("a transfer belongs to the connection it was started on");
+            }
         }
         Ok(Outcome::Done)
     }
@@ -875,7 +1113,12 @@ impl Hub {
                 message: format!("{e:#}"),
             },
         };
-        serde_json::to_string(&reply).expect("replies serialize")
+        let json = serde_json::to_string(&reply).expect("replies serialize");
+        if json.len() > MAX_MESSAGE_BYTES {
+            // The client would close the connection over it.
+            return failed(id, "the answer is too large to send");
+        }
+        json
     }
 
     async fn serve(self: &Arc<Self>, stream: TcpStream, peer: SocketAddr) -> Result<()> {
@@ -890,9 +1133,14 @@ impl Hub {
         let mut events = self.events.subscribe();
         let mut approvals = self.approvals_json.subscribe();
         let mut call: Option<Call> = None;
+        // The archive this connection is fetching or sending, and the
+        // request and transfer of a piece that was announced.
+        let mut transfer: Option<Transfer> = None;
+        let mut pushing: Option<(u64, u64)> = None;
         let welcome = ServerMessage::Welcome {
             control: device.control,
             herdr_socket: self.config.herdr_socket.display().to_string(),
+            protocol: PROTOCOL_VERSION,
         };
         sink.send(Message::text(serde_json::to_string(&welcome)?)).await?;
         // Then a new connection always hears the sessions, the bots, and
@@ -903,7 +1151,7 @@ impl Hub {
         sink.send(Message::text(&*roster)).await?;
         let pending = approvals.borrow_and_update().clone();
         sink.send(Message::text(&*pending)).await?;
-        let (answers, mut outbox) = mpsc::channel::<String>(8);
+        let (answers, mut outbox) = mpsc::channel::<Finished>(8);
         let mut calls = JoinSet::new();
         loop {
             tokio::select! {
@@ -942,7 +1190,13 @@ impl Hub {
                     let json = approvals.borrow_and_update().clone();
                     sink.send(Message::text(&*json)).await?;
                 }
-                Some(reply) = outbox.recv() => sink.send(Message::text(reply)).await?,
+                Some(finished) = outbox.recv() => {
+                    // A new transfer takes the place of the one before.
+                    if finished.transfer.is_some() {
+                        transfer = finished.transfer;
+                    }
+                    sink.send(Message::text(finished.reply)).await?;
+                }
                 out = async {
                     match &mut call {
                         Some(call) => call.out.recv().await,
@@ -967,6 +1221,10 @@ impl Hub {
                 incoming = source.next() => match incoming {
                     None | Some(Ok(Message::Close(_))) => return Ok(()),
                     Some(Ok(Message::Text(text))) => {
+                        if let Some((announced, _)) = pushing.take() {
+                            let reply = failed(announced, "the piece did not follow its announcement");
+                            sink.send(Message::text(reply)).await?;
+                        }
                         let Request { id, command } =
                             serde_json::from_str(&text).context("malformed request")?;
                         let reply = match command {
@@ -994,20 +1252,58 @@ impl Hub {
                                 let answers = answers.clone();
                                 calls.spawn(async move {
                                     let reply = hub.reply(id, &device, command).await;
-                                    let _ = answers.send(reply).await;
+                                    let _ = answers.send(Finished { reply, transfer: None }).await;
                                 });
                                 continue;
+                            }
+                            Command::ExportBot { .. }
+                            | Command::Pull { .. }
+                            | Command::Upload { .. }
+                            | Command::Push { .. }
+                            | Command::ImportBot { .. }
+                            | Command::EndTransfer { .. } => {
+                                match self.transfer_step(id, &device, command, &mut transfer, &mut pushing) {
+                                    Ok(Step::Reply(reply)) => serde_json::to_string(&reply)?,
+                                    Ok(Step::Piece(reply, piece)) => {
+                                        // Back to back: nothing else is
+                                        // sent from here in between.
+                                        sink.send(Message::text(serde_json::to_string(&reply)?)).await?;
+                                        sink.send(Message::binary(piece)).await?;
+                                        continue;
+                                    }
+                                    Ok(Step::Wait) => continue,
+                                    // Packing and unpacking take a while;
+                                    // like an app call they run beside the
+                                    // connection and end with it.
+                                    Ok(Step::Later(work)) => {
+                                        let answers = answers.clone();
+                                        calls.spawn(async move {
+                                            let _ = answers.send(work.await).await;
+                                        });
+                                        continue;
+                                    }
+                                    Err(e) => failed(id, format!("{e:#}")),
+                                }
                             }
                             command => self.reply(id, &device, command).await,
                         };
                         sink.send(Message::text(reply)).await?;
                     }
-                    Some(Ok(Message::Binary(heard))) => {
-                        // What the microphone hears. Audio that arrives
-                        // faster than the provider takes it is dropped
-                        // rather than played late.
-                        if let Some(call) = &call {
-                            let _ = call.mic.try_send(heard.into());
+                    Some(Ok(Message::Binary(data))) => {
+                        if let Some((id, wanted)) = pushing.take() {
+                            let push = Command::Push { transfer: wanted };
+                            let taken = permit(&device, &push)
+                                .and_then(|()| named(&mut transfer, wanted)?.take(&data));
+                            let reply = match taken {
+                                Ok(()) => serde_json::to_string(&ServerMessage::Done { id })?,
+                                Err(e) => failed(id, format!("{e:#}")),
+                            };
+                            sink.send(Message::text(reply)).await?;
+                        } else if let Some(call) = &call {
+                            // What the microphone hears. Audio that arrives
+                            // faster than the provider takes it is dropped
+                            // rather than played late.
+                            let _ = call.mic.try_send(data.into());
                         }
                     }
                     // A client that just went away (app killed, network gone)
@@ -1052,6 +1348,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         online: false,
         sessions: Vec::new(),
     })?;
+    transfer::sweep(&config.home);
     let hub = Arc::new(Hub {
         config,
         addr,
@@ -1073,6 +1370,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         waiting: Mutex::new(BTreeMap::new()),
         approvals_json: watch::Sender::new("".into()),
         next_approval: AtomicU64::new(1),
+        next_transfer: AtomicU64::new(1),
     });
     hub.reload_bots()?;
     hub.publish_approvals();

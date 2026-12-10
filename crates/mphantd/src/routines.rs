@@ -166,6 +166,24 @@ pub fn set(bot_dir: &Path, routine: Routine, now: NaiveDateTime) -> Result<()> {
     save_state(bot_dir, &state)
 }
 
+/// Makes the routines in `text`, a `routines.toml` from elsewhere, the
+/// bot's own. Each is checked like one set by hand and counts from `now`.
+pub fn adopt(bot_dir: &Path, text: &str, now: NaiveDateTime) -> Result<Vec<Routine>> {
+    let routines = toml::from_str::<File>(text)
+        .context("its routines.toml is not valid")?
+        .routine;
+    let mut state = State::new();
+    for routine in &routines {
+        Plan::of(routine).with_context(|| format!("its routine `{}`", routine.name))?;
+        if state.insert(routine.name.clone(), now).is_some() {
+            bail!("its routine `{}` is defined twice", routine.name);
+        }
+    }
+    save(bot_dir, routines.clone())?;
+    save_state(bot_dir, &state)?;
+    Ok(routines)
+}
+
 pub fn remove(bot_dir: &Path, name: &str) -> Result<()> {
     let mut routines = list(bot_dir)?;
     let before = routines.len();

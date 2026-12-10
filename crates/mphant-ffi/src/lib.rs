@@ -5,10 +5,11 @@
 //! app's own language.
 
 use std::fmt;
+use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
-use mphant_client::{Client, Observer};
-use mphant_protocol::{Command, PairingLink, ServerMessage};
+use mphant_client::{Client, ImportChoices, Imported, Observer, TransferError};
+use mphant_protocol::{Command, MAX_NOTES_BYTES, PairingLink, ServerMessage};
 use tokio::runtime::Runtime;
 
 uniffi::setup_scaffolding!();
@@ -818,5 +819,166 @@ impl Hub {
     pub async fn decide(&self, approval: u64, allow: bool) -> Result<(), HubError> {
         self.call(Command::Decide { approval, allow }).await?;
         Ok(())
+    }
+
+    /// What the bot remembers: its `MEMORY.md`, which the bot writes and
+    /// the user may read and correct. A device paired read-only can read
+    /// it.
+    pub async fn memory(&self, bot: String) -> Result<String, HubError> {
+        Ok(self.call(Command::Memory { bot }).await?.unwrap_or_default())
+    }
+
+    /// Replaces what the bot remembers; at most `max_notes_bytes()` of
+    /// UTF-8. A harness learns of it when its next conversation starts, a
+    /// provider's model with the next message. Read it again right before
+    /// editing: the bot may have added to it.
+    pub async fn set_memory(&self, bot: String, text: String) -> Result<(), HubError> {
+        fits(&text)?;
+        self.call(Command::SetMemory { bot, text }).await?;
+        Ok(())
+    }
+
+    /// What every bot on this hub is told about the user: the hub's
+    /// `USER.md`.
+    pub async fn user_notes(&self) -> Result<String, HubError> {
+        Ok(self.call(Command::UserNotes).await?.unwrap_or_default())
+    }
+
+    /// Replaces what every bot on this hub is told about the user; at most
+    /// `max_notes_bytes()` of UTF-8.
+    pub async fn set_user_notes(&self, text: String) -> Result<(), HubError> {
+        fits(&text)?;
+        self.call(Command::SetUserNotes { text }).await?;
+        Ok(())
+    }
+
+    /// Has the hub pack the bot into one zip archive of plain files and
+    /// writes it to `path` on this device, replacing what is there once all
+    /// of it has arrived; until then the data is in `path` + `.part`, which
+    /// is removed if the export fails or is cancelled. The directory must
+    /// exist and be writable. The archive is streamed in pieces of 256 KiB
+    /// and never held in memory; `observer` hears after each piece. Returns
+    /// the archive's size in bytes. A device paired read-only may export.
+    ///
+    /// The archive holds the bot's private conversation and memory: write
+    /// it inside the app's own storage and let the user choose where it
+    /// goes from there.
+    pub async fn export_bot(
+        &self,
+        bot: String,
+        path: String,
+        observer: Arc<dyn TransferObserver>,
+    ) -> Result<u64, ArchiveError> {
+        let mut hub = &self.client;
+        let mut progress = |done, total| observer.progress(done, total);
+        Ok(mphant_client::export_bot(&mut hub, &bot, Path::new(&path), &mut progress).await?)
+    }
+
+    /// Sends the archive at `path` on this device to the hub, at most 256
+    /// MiB, and has it make a bot from it. `name` renames the bot; without
+    /// it the bot keeps the name in the archive. `replace` lets it take the
+    /// place of a bot with that name, which is deleted: ask the user first.
+    /// `observer` hears how much of the file the hub has.
+    ///
+    /// Pass `trust: false` first. If the outcome is `NeedsTrust`, nothing
+    /// was imported: show the user its reasons, and only if they agree call
+    /// again with `trust: true`.
+    pub async fn import_bot(
+        &self,
+        path: String,
+        name: Option<String>,
+        replace: bool,
+        trust: bool,
+        observer: Arc<dyn TransferObserver>,
+    ) -> Result<ImportOutcome, ArchiveError> {
+        let mut hub = &self.client;
+        let mut progress = |done, total| observer.progress(done, total);
+        let choices = ImportChoices {
+            name,
+            replace,
+            trust,
+        };
+        let imported = mphant_client::import_bot(&mut hub, Path::new(&path), choices, &mut progress).await?;
+        Ok(match imported {
+            Imported::Bot { name, notes } => ImportOutcome::Imported { bot: name, notes },
+            Imported::Untrusted { reasons } => ImportOutcome::NeedsTrust { reasons },
+        })
+    }
+}
+
+/// The hub refuses more; say so before the text is sent.
+fn fits(text: &str) -> Result<(), HubError> {
+    if text.len() > MAX_NOTES_BYTES {
+        return Err(HubError::Refused {
+            message: format!("that is more than {} KiB", MAX_NOTES_BYTES / 1024),
+        });
+    }
+    Ok(())
+}
+
+/// The most UTF-8 bytes `set_memory` and `set_user_notes` take.
+#[uniffi::export]
+pub fn max_notes_bytes() -> u64 {
+    MAX_NOTES_BYTES as u64
+}
+
+/// Implemented by the app to follow an export or import. Called on a
+/// background thread, once at the start and after each piece of 256 KiB.
+#[uniffi::export(with_foreign)]
+pub trait TransferObserver: Send + Sync {
+    /// `done` of `total` bytes of the archive have been moved.
+    fn progress(&self, done: u64, total: u64);
+}
+
+/// How `Hub::import_bot` ended when nothing failed.
+#[derive(uniffi::Enum)]
+pub enum ImportOutcome {
+    /// The bot exists on the hub now and is in the next `bots_changed`.
+    /// `notes` are sentences for the user: what the bot is, which routines
+    /// it will start by itself, what it still needs before it can answer.
+    Imported { bot: String, notes: Vec<String> },
+    /// Nothing was imported. The archive asks for what `reasons` say, one
+    /// sentence each, and only the user can vouch for that: a program to
+    /// run as the bot's engine, an address to send the conversation to,
+    /// files for a harness to work among. Importing again with `trust`
+    /// accepts them.
+    NeedsTrust { reasons: Vec<String> },
+}
+
+/// Why an export or import did not happen. Crosses the boundary as its
+/// variant plus one message; show the message.
+#[derive(Debug, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum ArchiveError {
+    /// The connection to the hub failed or is down. Try again when the
+    /// status is connected.
+    Connection { message: String },
+    /// The hub refused; `message` says why, e.g. that no such bot exists,
+    /// that a bot with the name exists already, or what is wrong with the
+    /// archive.
+    Refused { message: String },
+    /// The file on this device could not be read or written.
+    File { message: String },
+}
+
+impl fmt::Display for ArchiveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Connection { message } | Self::Refused { message } | Self::File { message } => {
+                f.write_str(message)
+            }
+        }
+    }
+}
+
+impl From<TransferError> for ArchiveError {
+    fn from(error: TransferError) -> Self {
+        match error {
+            TransferError::Hub(e) => Self::Connection {
+                message: e.to_string(),
+            },
+            TransferError::Refused(message) => Self::Refused { message },
+            TransferError::File(message) => Self::File { message },
+        }
     }
 }

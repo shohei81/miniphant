@@ -28,6 +28,7 @@ Grok Bot.
 | CLI | `mph`. |
 | License | Apache-2.0. |
 | Voice | A call connects the device's microphone and speaker to a speech-to-speech model, through the hub: device ⇄ hub over the existing TLS connection as raw audio, hub ⇄ provider over the provider's realtime WebSocket. The key stays in the hub's vault. For the length of the call that model is the bot: same instructions and memory, same tools and approval rules, plus a tool that hands work to the bot's engine and returns its answer. Transcripts of both sides go into the bot's chat, and the engine is told what was said before its next turn. The provider is pluggable: anything that speaks the Realtime protocol. |
+| Archives | A bot leaves and enters a hub as one zip file of plain files, over the connection a device already has, in pieces the device asks for or sends one at a time. Zip because every desktop and phone opens it, and because its directory lets the hub judge every entry before unpacking any. The hub reads and writes zip itself, the plain subset only, so what it accepts is exactly what is written down here. |
 
 ## Model
 
@@ -111,6 +112,7 @@ through the same message, without a retry.
 
 ```
 <home>/USER.md      facts about the user, shared by every bot
+<home>/transfers/   archives on their way to or from a device
 <home>/bots/<name>/
   bot.toml          title, engine, model, working directory
   BOT.md            role and instructions, written by the user
@@ -121,7 +123,74 @@ through the same message, without a retry.
   session           the harness's id for the conversation
   context.json      what a provider's model is shown again
   engine.json       what answered last, to notice a change
+  engine.log        what the harness wrote to its error stream
+  .mphant/          the bot's own login to the hub
+  (anything else)   what the bot gathered
 ```
+
+### Taking a bot out and bringing one in
+
+An archive is the bot's directory minus what belongs to the hub, plus a
+label and readable copies of the conversations:
+
+```
+README.md           what the files are
+miniphant.toml      format = 1, name, exported (time), machine, left_out
+bot.toml  BOT.md  MEMORY.md  routines.toml
+chat.jsonl          the conversation as stored
+chat.md             the same, as Markdown
+chats/<time>.jsonl  earlier conversations, and each as .md
+files/…             everything else in the directory
+```
+
+Left behind on export: `session`, `context.json`, `engine.json`,
+`engine.log`, `problems.jsonl`, `routines.state.json`, `.mphant/`, links
+(never followed; counted in `left_out`), `USER.md`, the vault, and a working
+directory outside the bot's own. A conversation therefore moves as a
+transcript, not as engine context: the engine that answers on the new hub
+starts without a memory of its own and is handed the conversation so far,
+as after a change of engine. Problems in the transcript keep their sentence;
+their details and the ability to try them again stay behind.
+
+On the wire (protocol version 1, announced in `Welcome`; a client does not
+send these commands to a hub that announced less):
+
+- **Out.** `ExportBot` has the hub pack the archive into
+  `<home>/transfers/` beside the connection and answers `Transfer` with a
+  handle and the size. The device then asks for one piece at a time with
+  `Pull { transfer, offset }`; the answer is `Chunk` followed immediately by
+  one binary message with at most 256 KiB. `EndTransfer` deletes the hub's
+  copy; so does the end of the connection or a newer transfer on it.
+- **In.** `Upload { bytes }` opens a transfer, each `Push` is followed
+  immediately by one binary message, and `ImportBot { transfer, name,
+  replace, trust }` checks the archive, unpacks it next to the upload and
+  moves it into place in one rename. The answer is `Imported` with notes for
+  the user, or `Untrusted` with what the archive asks for.
+
+Binary messages are call audio unless the text message right before them
+said otherwise, which keeps a call and a transfer apart on one connection.
+One piece per round trip is the flow control: nothing queues on either
+side, and every other message fits in between. Limits: 256 KiB a piece, 256
+MiB an archive, 10,000 files and 1 GiB unpacked, 256 KiB for `BOT.md`,
+`MEMORY.md` and `USER.md`, 32 MiB a conversation on import. The hub's cost
+is one piece of memory and one temporary file per connection.
+
+Import treats the archive as hostile. The zip directory is read first and
+every entry judged (path inside the bot, ordinary file, no duplicates,
+sizes within the limits) before one is unpacked; an entry is cut off at the
+size the directory announced, which bounds what a zip bomb can write.
+`bot.toml`, routines and conversations are parsed and written anew, files
+are created owner-only and never executable, and names of the hub's own
+files are refused among the gathered ones. What makes the hub run or
+contact something of the archive's choosing needs the user's word
+(`trust`): a `command`, a `base_url`, and files placed where a harness
+works, since harnesses read permissions, hooks and tool servers from their
+working directory. A bot's connection cannot give that word.
+
+Memory is also reachable without an export: `Memory`/`SetMemory` read and
+replace a bot's `MEMORY.md`, `UserNotes`/`SetUserNotes` the hub's `USER.md`.
+Reading, like exporting, is open to read-only devices, as conversations and
+instructions are; replacing and importing need control.
 
 ### How a harness bot reaches the hub
 
@@ -222,6 +291,9 @@ on Android. A bot's main pane is the same chat everywhere.
   way, which is fine on Wi-Fi and a tailnet and heavy on a weak mobile link.
 - Wake word on Android.
 - Bot-to-bot messaging and group conversations.
+- Carrying on an interrupted transfer. A connection that drops takes its
+  transfer with it and the device starts over.
+- Exporting `USER.md` and the hub's settings, for moving a whole hub.
 - Giving a harness the apps as native tools (ACP lets a client hand MCP
   servers to a session) instead of through the `mph` command line.
 - Images and files in a conversation.

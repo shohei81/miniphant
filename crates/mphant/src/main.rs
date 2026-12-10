@@ -1,14 +1,14 @@
 use std::fs;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use mphant_client::{Connection, Received};
+use mphant_client::{Connection, ImportChoices, Imported, Received};
 use mphant_protocol::{
-    Bot, CALL_SAMPLE_RATE, ChatMessage, Command, EngineKind, Fix, PairingLink, Role, Routine,
-    ServerMessage, Session, VoiceSettings,
+    Bot, CALL_SAMPLE_RATE, ChatMessage, Command, EngineKind, Fix, MAX_NOTES_BYTES, PairingLink, Role,
+    Routine, ServerMessage, Session, VoiceSettings,
 };
 
 const USAGE: &str = "usage: mph <command>
@@ -35,6 +35,17 @@ const USAGE: &str = "usage: mph <command>
   bot details <name>         print the technical detail behind the last problem
   bot reset <name>           start the bot's conversation over
   bot remove <name>          delete the bot's definition, memory and conversation
+  bot memory <name> [--edit | --set <file>]
+                             show what the bot remembers, or change it
+  user [--edit | --set <file>]
+                             show what every bot is told about you, or change it
+  bot export <name> [file]   write all the bot keeps to one zip file of plain
+                             files (default: <name>-<date>.zip)
+  bot import <file> [--name <new-name>] [--replace] [--trust]
+                             make a bot from such a file. --replace lets it take
+                             the place of a bot with its name; --trust accepts
+                             what the archive asks for that only you can vouch
+                             for, such as a command to run as the bot's engine
   notify <title> <body>      show a notice on every connected device
   notices                    print notices as they arrive
   routines                   list every bot's routines
@@ -157,6 +168,146 @@ async fn call(hub: &mut Connection, command: Command) -> Result<Option<String>> 
         ServerMessage::Failed { message, .. } => bail!(message),
         _ => Ok(None),
     }
+}
+
+/// Shows how far a transfer is, on one line, when someone is watching.
+fn progress() -> impl FnMut(u64, u64) + Send {
+    let watched = std::io::stderr().is_terminal();
+    move |done, total| {
+        if watched && total > 0 {
+            eprint!("\r{:>3}% of {} KiB", done * 100 / total, total.div_ceil(1024));
+            if done == total {
+                eprintln!();
+            }
+        }
+    }
+}
+
+/// Fetches the bot's archive into `file`, or into a file in this directory
+/// named after the bot and today.
+async fn export(bot: &str, file: Option<&str>) -> Result<()> {
+    let file = match file {
+        Some(file) => PathBuf::from(file),
+        None => PathBuf::from(format!("{bot}-{}.zip", chrono::Local::now().format("%Y-%m-%d"))),
+    };
+    let mut hub = connect().await?;
+    mphant_client::export_bot(&mut hub, bot, &file, &mut progress()).await?;
+    println!("{}", file.display());
+    Ok(())
+}
+
+async fn import(file: &str, options: &[&str]) -> Result<()> {
+    let mut choices = ImportChoices::default();
+    let mut options = options.iter();
+    while let Some(option) = options.next() {
+        match *option {
+            "--name" => {
+                let name = options.next().context("--name needs a value")?;
+                choices.name = Some((*name).to_owned());
+            }
+            "--replace" => choices.replace = true,
+            "--trust" => choices.trust = true,
+            other => bail!("unknown option `{other}`"),
+        }
+    }
+    let mut hub = connect().await?;
+    let imported = mphant_client::import_bot(&mut hub, Path::new(file), choices, &mut progress()).await?;
+    match imported {
+        Imported::Bot { notes, .. } => notes.iter().for_each(|note| println!("{note}")),
+        Imported::Untrusted { reasons } => {
+            let mut refusal = String::from("nothing was imported. Only you can vouch for what this archive asks:");
+            for reason in reasons {
+                refusal.push_str(&format!("\n  - {reason}"));
+            }
+            refusal.push_str(
+                "\nThe archive is a zip file of plain files; read it, and import it with --trust if you agree.",
+            );
+            bail!(refusal);
+        }
+    }
+    Ok(())
+}
+
+/// A file for the editor that goes when the editing is over.
+struct Draft(PathBuf);
+
+impl Drop for Draft {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Lets the user change `text` in their editor and returns what they saved.
+fn edit(text: &str) -> Result<String> {
+    let editor = std::env::var("VISUAL")
+        .or_else(|_| std::env::var("EDITOR"))
+        .unwrap_or_else(|_| "vi".to_owned());
+    let mut words = editor.split_whitespace();
+    let program = words.next().context("EDITOR is empty")?;
+    let draft = Draft(std::env::temp_dir().join(format!("mph-{}.md", std::process::id())));
+    // What a bot remembers is private, also while it is being edited.
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&draft.0)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .with_context(|| format!("cannot write {}", draft.0.display()))?;
+    let status = std::process::Command::new(program)
+        .args(words)
+        .arg(&draft.0)
+        .status()
+        .with_context(|| format!("cannot run `{editor}`"))?;
+    if !status.success() {
+        bail!("`{editor}` did not finish; nothing was changed");
+    }
+    fs::read_to_string(&draft.0).with_context(|| format!("cannot read {}", draft.0.display()))
+}
+
+/// Shows, edits or replaces what a bot remembers or, without a bot, what
+/// every bot is told about the user.
+async fn notes(bot: Option<&str>, options: &[&str]) -> Result<()> {
+    let read = || match bot {
+        Some(bot) => Command::Memory { bot: bot.to_owned() },
+        None => Command::UserNotes,
+    };
+    let replace = |text: String| match bot {
+        Some(bot) => Command::SetMemory {
+            bot: bot.to_owned(),
+            text,
+        },
+        None => Command::SetUserNotes { text },
+    };
+    match *options {
+        [] => {
+            let text = call(&mut connect().await?, read()).await?.unwrap_or_default();
+            print!("{text}");
+            if !text.is_empty() && !text.ends_with('\n') {
+                println!();
+            }
+        }
+        ["--set", file] => {
+            let text = fs::read_to_string(file).with_context(|| format!("cannot read {file}"))?;
+            if text.len() > MAX_NOTES_BYTES {
+                bail!("{file} has more than {} KiB", MAX_NOTES_BYTES / 1024);
+            }
+            call(&mut connect().await?, replace(text)).await?;
+        }
+        ["--edit"] => {
+            let old = call(&mut connect().await?, read()).await?.unwrap_or_default();
+            // No connection is held while the editor is open.
+            let new = edit(&old)?;
+            if new == old {
+                eprintln!("Nothing was changed.");
+            } else if new.len() > MAX_NOTES_BYTES {
+                bail!("that is more than {} KiB; nothing was changed", MAX_NOTES_BYTES / 1024);
+            } else {
+                call(&mut connect().await?, replace(new)).await?;
+            }
+        }
+        _ => bail!("give --edit, --set <file>, or nothing to read"),
+    }
+    Ok(())
 }
 
 /// Runs one command against the session whose pane is `pane`.
@@ -362,7 +513,7 @@ async fn voice_call(bot: &str) -> Result<()> {
                     };
                     eprintln!("{who}: {}", message.text.trim_end());
                 }
-                Received::Message(_) => {}
+                Received::Message(_) | Received::Chunk { .. } => {}
             },
             () = &mut hang_up, if !open => {
                 call(&mut hub, Command::EndCall).await?;
@@ -548,6 +699,11 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             let bot = (*name).to_owned();
             call(&mut connect().await?, Command::NewChat { bot }).await?;
         }
+        ["bot", "memory", name, ref options @ ..] => notes(Some(name), options).await?,
+        ["user", ref options @ ..] => notes(None, options).await?,
+        ["bot", "export", name] => export(name, None).await?,
+        ["bot", "export", name, file] => export(name, Some(file)).await?,
+        ["bot", "import", file, ref options @ ..] => import(file, options).await?,
         ["chat", bot] => {
             let history = Command::History {
                 bot: (*bot).to_owned(),
