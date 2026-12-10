@@ -137,8 +137,8 @@ you choose per bot and can change later:
 
 | Engine | What it is | Can do |
 | --- | --- | --- |
-| A harness: `opencode`, `codex`, `claude`, `gemini`, `omp`, `hermes` | The coding agent you already use, with its own sign-in and model settings. Miniphant talks to it over the [Agent Client Protocol](https://agentclientprotocol.com). | Whatever the harness can: shell, files, its own tools. Its permission requests come to you as approvals. |
-| A provider: `openai`, `anthropic`, `google`, `xai`, `openrouter`, `groq`, `ollama` | A model called directly through its OpenAI-compatible API, with a key from the vault. | Only what Miniphant hands it: apps, memory, notifications, routines, and looking at coding sessions. No shell. |
+| A harness: `opencode`, `codex`, `claude`, `gemini`, `omp`, `hermes`, `kimi` | The coding agent you already use, with its own sign-in and model settings. Miniphant talks to it over the [Agent Client Protocol](https://agentclientprotocol.com). | Whatever the harness can: shell, files, its own tools. Its permission requests come to you as approvals. |
+| A provider: `openai`, `anthropic`, `google`, `xai`, `openrouter`, `groq`, `deepseek`, `zhipu`, `moonshot`, `ollama` | A model called directly through its OpenAI-compatible API, with a key from the vault. | Only what Miniphant hands it: apps, memory, notifications, routines, and looking at coding sessions. No shell. |
 
 ```sh
 mph bot new mail opencode --title "Mail bot" --instructions mail.md
@@ -167,6 +167,28 @@ A bot is a directory of plain files on the hub's machine,
 harness or provider not in the table, set `command = ["my-agent", "acp"]` or
 `base_url = "https://…/v1"` (with `key = "<vault name>"`) in `bot.toml`. A
 provider must be reached over HTTPS unless it runs on the hub's machine.
+
+DeepSeek, GLM and Kimi are providers by name like the others. The name is
+also the name of the key in the vault:
+
+```sh
+mphd vault set deepseek
+mph bot new pal deepseek --model deepseek-flash
+```
+
+| Name | Platform | Model names, for example |
+| --- | --- | --- |
+| `deepseek` | DeepSeek, one address everywhere (`api.deepseek.com`) | `deepseek-flash`, `deepseek-v4-pro` |
+| `zhipu` | GLM outside mainland China (Z.ai, `api.z.ai`) | `glm-5.4` |
+| `zhipu-cn` | GLM in mainland China (BigModel, `open.bigmodel.cn`) | `glm-5.4` |
+| `moonshot` | Kimi outside mainland China (`api.moonshot.ai`) | `kimi-k3`, `kimi-k2.6` |
+| `moonshot-cn` | Kimi in mainland China (`api.moonshot.cn`) | `kimi-k3`, `kimi-k2.6` |
+
+The two platforms of a vendor have separate accounts, and a key from one is
+refused by the other, so each name has its own key. The model name is passed
+on as you give it; the vendor's documentation lists the current ones. What
+these models think before they answer stays out of the chat. Kimi's command
+line is a harness as well (`kimi`); sign in by running it once in a terminal.
 
 A harness bot reaches Miniphant by running `mph` as itself: `mph notify`
 reaches your devices, and `mph sessions`, `read` and `prompt` let it work

@@ -43,7 +43,30 @@ struct Call {
 #[derive(Default)]
 struct Answer {
     text: String,
+    /// What the model thought before answering, where the provider sends
+    /// that apart from the answer (DeepSeek, GLM, Kimi). Never shown.
+    reasoning: String,
     calls: Vec<Call>,
+}
+
+/// The model's message as it goes back into the conversation. Providers
+/// that send their reasoning apart want it back with the message it led to:
+/// DeepSeek refuses the next request without it once tools are offered, and
+/// Kimi and GLM reason on from it between tool calls. It only ever returns
+/// to the provider it came from.
+fn assistant(text: String, reasoning: String, calls: Option<Vec<Value>>) -> Value {
+    let mut message = json!({"role": "assistant"});
+    message["content"] = match (text.is_empty(), &calls) {
+        (true, Some(_)) => Value::Null,
+        _ => text.into(),
+    };
+    if !reasoning.is_empty() {
+        message["reasoning_content"] = reasoning.into();
+    }
+    if let Some(calls) = calls {
+        message["tool_calls"] = calls.into();
+    }
+    message
 }
 
 pub(crate) struct Model {
@@ -213,7 +236,7 @@ impl Model {
             let mut answer = self.complete(&url, key.as_deref(), &body, reply).await?;
             reply.close_text();
             if answer.calls.is_empty() {
-                context.push(json!({"role": "assistant", "content": answer.text}));
+                context.push(assistant(answer.text, answer.reasoning, None));
                 // Keep the newest messages, starting at something the user said.
                 let surplus = context.len().saturating_sub(MAX_CONTEXT);
                 let start = (surplus..context.len())
@@ -240,8 +263,7 @@ impl Model {
                     })
                 })
                 .collect();
-            let said = (!answer.text.is_empty()).then_some(answer.text);
-            context.push(json!({"role": "assistant", "content": said, "tool_calls": requested}));
+            context.push(assistant(answer.text, answer.reasoning, Some(requested)));
             for call in answer.calls {
                 let title = title(&call.name);
                 reply.action(&call.id, Some(&title), Some("in_progress"));
@@ -308,6 +330,9 @@ impl Model {
                     bail!("the provider reported: {message}");
                 }
                 let delta = &event["choices"][0]["delta"];
+                if let Some(thought) = delta["reasoning_content"].as_str() {
+                    answer.reasoning.push_str(thought);
+                }
                 if let Some(text) = delta["content"].as_str() {
                     answer.text.push_str(text);
                     reply.text(text);
@@ -504,6 +529,19 @@ mod tests {
         assert!(!callable("mail__send mail"));
         assert!(!callable("mail__send.mail"));
         assert!(!callable(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn reasoning_goes_back_with_the_message_it_led_to_and_nowhere_else() {
+        let plain = assistant("Hi".into(), String::new(), None);
+        assert_eq!(plain, json!({"role": "assistant", "content": "Hi"}));
+        let thought = assistant("Hi".into(), "They greeted me.".into(), None);
+        assert_eq!(thought["reasoning_content"], "They greeted me.");
+        let calls = vec![json!({"id": "c1"})];
+        let calling = assistant(String::new(), "I need the note.".into(), Some(calls));
+        assert_eq!(calling["content"], Value::Null);
+        assert_eq!(calling["reasoning_content"], "I need the note.");
+        assert_eq!(calling["tool_calls"][0]["id"], "c1");
     }
 
     #[test]

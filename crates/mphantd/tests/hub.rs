@@ -1182,6 +1182,8 @@ async fn missing_harness_is_reported_in_the_chat() {
 
 /// A model provider with OpenAI's streaming chat completions. It logs each
 /// request and answers by keyword, calling a tool where the words ask for it.
+/// The model `thinker` reasons apart from its answers the way DeepSeek does,
+/// and like it refuses a conversation that comes back without the reasoning.
 const FAKE_PROVIDER: &str = r#"
 import json, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -1204,6 +1206,15 @@ class Handler(BaseHTTPRequestHandler):
             log.write(json.dumps(entry) + "\n")
         last = body["messages"][-1]
         said = last.get("content") or ""
+        thinks = body["model"] == "thinker"
+        forgot = [m for m in body["messages"]
+                  if m["role"] == "assistant" and not m.get("reasoning_content")]
+        if thinks and forgot:
+            self.send_response(400)
+            self.end_headers()
+            error = {"message": "Missing `reasoning_content` field in the assistant message"}
+            self.wfile.write(json.dumps({"error": error}).encode())
+            return
         if last["role"] == "tool":
             deltas = [{"content": "Result: "}, {"content": said}]
         elif "broken" in said:
@@ -1219,6 +1230,9 @@ class Handler(BaseHTTPRequestHandler):
             deltas = call("remember", '{"fact": "likes hojicha"}')
         else:
             deltas = [{"content": "Hi "}, {"content": "there"}]
+        if thinks:
+            deltas = [{"content": None, "reasoning_content": "SECRET THOUGHT: "},
+                      {"content": "", "reasoning_content": "what do they want?"}] + deltas
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -1332,6 +1346,41 @@ async fn model_bot_answers_with_the_tools_the_hub_gives_it() {
 }
 
 #[tokio::test]
+async fn reasoning_sent_apart_stays_out_of_the_chat_and_goes_back_to_the_model() {
+    let home = Home::new("modelthinks");
+    install_app(&home.0);
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    let _provider = create_model_bot(&client, &home.0).await;
+    let manifest = home.0.join("bots/pal/bot.toml");
+    let thinking = std::fs::read_to_string(&manifest).unwrap().replace("test-model", "thinker");
+    std::fs::write(&manifest, thinking).unwrap();
+
+    // The model reasons before the tool call and again before its answer.
+    // Neither is shown, and the provider, which refuses a tool result whose
+    // call comes back without its reasoning, takes the second request.
+    client.call(say("read the note")).await.unwrap();
+    assert_eq!(
+        bot_says(&mut seen).await,
+        ["User: read the note", "Action: mail: read_note", "Result: read_note ok token=s3cret"]
+    );
+    client.call(say("hello")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await, ["User: hello", "Hi there"]);
+    assert!(history(&client).await.iter().all(|m| !m.text.contains("THOUGHT")));
+
+    // Every message of the model went back with the reasoning that led to it.
+    let log = provider_log(&home.0);
+    let returned: Vec<(&str, &str)> = log[2]["body"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .map(|m| (m["content"].as_str().unwrap_or("(a tool call)"), m["reasoning_content"].as_str().unwrap()))
+        .collect();
+    let thought = "SECRET THOUGHT: what do they want?";
+    assert_eq!(returned, [("(a tool call)", thought), ("Result: read_note ok token=s3cret", thought)]);
+}
+
+#[tokio::test]
 async fn model_bot_cannot_send_without_the_user() {
     let home = Home::new("modelask");
     install_app(&home.0);
@@ -1396,6 +1445,14 @@ async fn bot_engine_can_be_changed_once_its_key_is_stored() {
     assert_eq!(ready(&before, "openai"), Some(false));
     // A local provider needs no key.
     assert_eq!(ready(&before, "ollama"), Some(true));
+    // The Chinese model families are listed like the others: providers by
+    // both of their platforms, and Kimi's command line as a harness.
+    for provider in ["deepseek", "zhipu", "zhipu-cn", "moonshot", "moonshot-cn"] {
+        let listed = before.iter().find(|e| e.name == provider).unwrap();
+        assert_eq!((listed.kind, listed.ready), (mphant_protocol::EngineKind::Provider, false));
+    }
+    let kimi = before.iter().find(|e| e.name == "kimi").unwrap();
+    assert_eq!(kimi.kind, mphant_protocol::EngineKind::Harness);
 
     let secret = Command::SetSecret { name: "openai".into(), secret: "sk-live".into() };
     assert!(matches!(client.call(secret).await.unwrap(), ServerMessage::Done { .. }));

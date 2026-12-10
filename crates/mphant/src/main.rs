@@ -25,8 +25,10 @@ const USAGE: &str = "usage: mph <command>
   bots                       list bots
   bot new <name> <engine> [--model M] [--title T] [--cwd DIR] [--instructions FILE]
                              <engine> is a harness (opencode, codex, claude, gemini,
-                             omp, hermes) or a provider with --model (openai,
-                             anthropic, google, xai, openrouter, groq, ollama)
+                             omp, hermes, kimi) or a provider with --model (openai,
+                             anthropic, google, xai, openrouter, groq, deepseek,
+                             zhipu, moonshot, ollama; zhipu-cn and moonshot-cn
+                             are the mainland-China platforms)
   chat <bot> [text]          talk to a bot; without text, show the conversation
   bot stop <name>            interrupt what the bot is doing
   bot reset <name>           start the bot's conversation over

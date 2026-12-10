@@ -473,12 +473,12 @@ impl Hub {
             .unwrap_or_default())
     }
 
-    /// Defines a bot on the hub's machine. `engine` is a harness
-    /// (`opencode`, `codex`, `claude`, `gemini`, `omp`, `hermes`) or a model
-    /// provider (`openai`, `anthropic`, `google`, `xai`, `openrouter`,
-    /// `groq`, `ollama`); a provider needs `model`. `cwd`, if given, is an
-    /// existing absolute directory there. Empty `instructions` get a
-    /// one-line default.
+    /// Defines a bot on the hub's machine. `engine` is one of the names
+    /// `engines()` lists: a harness (`opencode`, `codex`, `claude`, `kimi`,
+    /// ...) or a model provider (`openai`, `anthropic`, `deepseek`, `zhipu`,
+    /// `moonshot`, `ollama`, ...); a provider needs `model`. `cwd`, if
+    /// given, is an existing absolute directory there. Empty `instructions`
+    /// get a one-line default.
     pub async fn create_bot(
         &self,
         name: String,

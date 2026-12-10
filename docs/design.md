@@ -68,7 +68,11 @@ An engine is one of:
   system prompt and a fixed set of tools: remember, notify, routines, read
   and (with approval) instruct coding sessions, and the tools of the
   configured apps under the usual approval rules. It has no shell and no
-  files, so those rules cannot be bypassed.
+  files, so those rules cannot be bypassed. What a model thinks before it
+  answers, where the provider sends that apart (`reasoning_content`: DeepSeek,
+  GLM, Kimi), is never shown; it is kept with the model's message and
+  returned to the same provider, which DeepSeek requires once tools are
+  offered.
 
 ```
 <home>/USER.md      facts about the user, shared by every bot

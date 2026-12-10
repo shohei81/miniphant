@@ -31,11 +31,16 @@ const HARNESSES: &[(&str, &[&str])] = &[
     ("gemini", &["gemini", "--acp"]),
     ("omp", &["omp", "acp"]),
     ("hermes", &["hermes", "acp"]),
+    ("kimi", &["kimi", "acp"]),
 ];
 
 /// Model providers known by name, with the base address of their
 /// OpenAI-compatible API and whether they need a key. The key is the vault
 /// secret named like the provider.
+///
+/// Zhipu (GLM) and Moonshot (Kimi) run one platform for mainland China and
+/// one for everywhere else, with separate accounts and keys; the `-cn` names
+/// are the mainland ones. DeepSeek has a single address.
 const PROVIDERS: &[(&str, &str, bool)] = &[
     ("openai", "https://api.openai.com/v1", true),
     ("anthropic", "https://api.anthropic.com/v1", true),
@@ -43,6 +48,11 @@ const PROVIDERS: &[(&str, &str, bool)] = &[
     ("xai", "https://api.x.ai/v1", true),
     ("openrouter", "https://openrouter.ai/api/v1", true),
     ("groq", "https://api.groq.com/openai/v1", true),
+    ("deepseek", "https://api.deepseek.com", true),
+    ("zhipu", "https://api.z.ai/api/paas/v4", true),
+    ("zhipu-cn", "https://open.bigmodel.cn/api/paas/v4", true),
+    ("moonshot", "https://api.moonshot.ai/v1", true),
+    ("moonshot-cn", "https://api.moonshot.cn/v1", true),
     ("ollama", "http://127.0.0.1:11434/v1", false),
 ];
 
@@ -536,6 +546,40 @@ mod tests {
 
         assert!(engine(&manifest("openai", None)).is_err(), "a provider needs a model");
         assert!(engine(&manifest("emacs", None)).is_err());
+    }
+
+    #[test]
+    fn deepseek_glm_and_kimi_are_engines_by_name() {
+        // Each platform has its own key, so each name has its own secret.
+        for (name, base_url) in [
+            ("deepseek", "https://api.deepseek.com"),
+            ("zhipu", "https://api.z.ai/api/paas/v4"),
+            ("zhipu-cn", "https://open.bigmodel.cn/api/paas/v4"),
+            ("moonshot", "https://api.moonshot.ai/v1"),
+            ("moonshot-cn", "https://api.moonshot.cn/v1"),
+        ] {
+            let expected = Engine::Provider {
+                base_url: base_url.into(),
+                key: Some(name.into()),
+                model: "m".into(),
+            };
+            assert_eq!(engine(&manifest(name, Some("m"))).unwrap(), expected, "{name}");
+            assert!(valid_name(name), "`{name}` must be usable as a vault secret's name");
+        }
+        // The address can still be replaced by hand, keeping the name's key.
+        let mut moved = manifest("zhipu", Some("glm-5.4"));
+        moved.base_url = Some("https://open.bigmodel.cn/api/paas/v4/".into());
+        moved.key = Some("zhipu".into());
+        let Engine::Provider { base_url, key, .. } = engine(&moved).unwrap() else {
+            panic!("zhipu is a provider");
+        };
+        assert_eq!(base_url, "https://open.bigmodel.cn/api/paas/v4");
+        assert_eq!(key.as_deref(), Some("zhipu"));
+
+        let Engine::Harness { command } = engine(&manifest("kimi", None)).unwrap() else {
+            panic!("kimi is a harness");
+        };
+        assert_eq!(command, ["kimi", "acp"]);
     }
 
     #[test]
