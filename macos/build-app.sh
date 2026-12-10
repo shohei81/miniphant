@@ -76,6 +76,7 @@ assemble_app() {
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" \
         -c "Set :CFBundleVersion $version" "$app/Contents/Info.plist"
     cp "$here/Resources/THIRD_PARTY_NOTICES.txt" "$app/Contents/Resources/"
+    cp "$here/Resources/Miniphant.icns" "$app/Contents/Resources/"
     # libghostty derives TERMINFO from the parent of its resources directory.
     cp -R "$vendor/Resources/ghostty/terminfo" "$app/Contents/Resources/"
     cp -R "$vendor/Resources/ghostty/themes" "$app/Contents/Resources/ghostty/"

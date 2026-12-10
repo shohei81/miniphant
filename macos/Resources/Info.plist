@@ -6,6 +6,8 @@
 	<string>en</string>
 	<key>CFBundleExecutable</key>
 	<string>Miniphant</string>
+	<key>CFBundleIconFile</key>
+	<string>Miniphant</string>
 	<key>CFBundleIdentifier</key>
 	<string>dev.miniphant.app</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -22,10 +24,10 @@
 	<string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Miniphant sends what the microphone hears to the bot you are on a voice call with.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Miniphant sends what the microphone hears to the bot you are on a voice call with.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSSupportsAutomaticTermination</key>
