@@ -7,52 +7,44 @@
           style="width:22px;height:11px;border-radius:3px"></i></div>
     </div>
     <div class="ptop"><span class="t grow">Bots</span>
-      <div class="ibtn">{{monitor:21}}</div>
-      <div class="ibtn">{{plus:22}}</div>
+      <div class="ibtn">{{plus:23}}</div>
+      <div class="ibtn">{{sliders:22}}</div>
     </div>
     <div class="pbody">
-      <div class="phead"><span>mac-mini</span>
-        <div class="dot s on"></div>
+      <div class="phead">mac-mini</div>
+      <div class="prow">
+        <div class="grow">
+          <div class="cut">Pal</div>
+          <div class="d cut">opencode</div>
+        </div>
+        <div class="spin"></div>
       </div>
       <div class="prow">
-        <div class="dot working"></div>
         <div class="grow">
-          <div class="t"><span class="grow cut">Pal</span>
-            <div class="spin" style="width:14px;height:14px"></div>
-          </div>
-          <div class="d cut">On it. I'm updating the README and running…</div>
+          <div class="cut">Mail</div>
+          <div class="d cut">openai · gpt-5</div>
+        </div>
+        <div class="mark attention"></div>
+      </div>
+      <div class="prow">
+        <div class="grow">
+          <div class="cut">Ops</div>
+          <div class="d cut">codex · 2 routines</div>
         </div>
       </div>
+      <div class="phead" style="padding-top:20px">studio</div>
       <div class="prow">
-        <div class="dot blocked"></div>
         <div class="grow">
-          <div class="t"><span class="grow cut">Mail</span><span class="tag blocked"
-              style="font-size:11.5px">Approve</span></div>
-          <div class="d cut">Send a mail</div>
-        </div>
-      </div>
-      <div class="prow">
-        <div class="dot idle"></div>
-        <div class="grow">
-          <div class="t"><span class="grow cut">Ops</span><span class="age num">7:02</span></div>
-          <div class="d cut">Nightly backup finished, 3.2 GB</div>
-        </div>
-      </div>
-      <div class="phead" style="padding-top:22px"><span>studio</span>
-        <div class="dot s on"></div>
-      </div>
-      <div class="prow">
-        <div class="dot done"></div>
-        <div class="grow">
-          <div class="t"><span class="grow cut">Research</span><span class="age">Tue</span></div>
-          <div class="d cut">Three new papers on the list since Friday</div>
+          <div class="cut">Research</div>
+          <div class="d cut">xai · grok-4</div>
         </div>
       </div>
     </div>
     <div class="pnav">
-      <div>{{terminal:22}}Sessions</div>
-      <div class="on">{{bubble:22}}Bots</div>
-      <div>{{inbox:22}}Inbox<span class="cnt">2</span></div>
+      <div>{{terminal:23}}Sessions</div>
+      <div class="on">{{bubble:23}}Bots</div>
+      <div>{{inbox:23}}Inbox<div class="mark attention"></div>
+      </div>
     </div>
     <div class="gesture"><i></i></div>
   </div>
@@ -63,42 +55,37 @@
       <div class="sys"><i style="width:15px;height:10px"></i><i style="width:13px;height:10px"></i><i
           style="width:22px;height:11px;border-radius:3px"></i></div>
     </div>
-    <div class="ptop" style="padding-left:6px">
-      <div class="ibtn">{{back:22}}</div>
+    <div class="ptop" style="padding-left:4px">
+      <div class="ibtn">{{back:23}}</div>
       <div class="grow">
         <div style="font-size:17px;line-height:22px;font-weight:600">Mail</div>
-        <div class="mono fg2 cut" style="font-size:11.5px;line-height:16px">openai/gpt-5 · mac-mini</div>
+        <div class="fg2 cut" style="font-size:13px;line-height:17px">openai · gpt-5</div>
       </div>
-      <div class="ibtn">{{phone:21}}</div>
-      <div class="ibtn">{{more:21}}</div>
+      <div class="ibtn">{{wave:22}}</div>
+      <div class="ibtn">{{more:22}}</div>
     </div>
-    <div class="seg">
-      <div class="on">Chat</div>
-      <div>Routines · 1</div>
+    <div class="ptabs">
+      <div class="tab on">Chat</div>
+      <div class="tab">Routines</div>
     </div>
     <div class="plog">
       <div class="you">Anything from the landlord this week?</div>
-      <div class="steps">
-        <div class="step"><span class="c-idle">{{check:13}}</span><span class="mono">mail: search</span></div>
-        <div class="step"><span class="c-idle">{{check:13}}</span><span class="mono">mail: read_message</span></div>
+      <div class="v">
+        <div class="step">mail: search</div>
+        <div class="step">mail: read_message</div>
       </div>
       <div class="bot">One mail, from Tuesday: the meter reading is due <b>Friday</b>. I drafted the reply with last
         month's number.</div>
       <div class="card">
-        <div class="eyebrow">
-          <div class="dot s blocked"></div><span class="c-blocked">Needs your approval</span>
-        </div>
         <div>
-          <div class="title">Send a mail</div>
-          <div class="mono fg2" style="font-size:11.5px;line-height:17px">mail: send_mail</div>
+          <div class="title">mail: send_mail</div>
+          <div class="sub">Mail asks before it does this</div>
         </div>
         <div class="well mono">
-          <div class="p">{</div>
-          <div>&nbsp;&nbsp;<span class="k">"to"</span><span class="p">:</span> <span
-              class="s">"landlord@example.com"</span><span class="p">,</span></div>
-          <div>&nbsp;&nbsp;<span class="k">"subject"</span><span class="p">:</span> <span class="s">"Re: Meter
-              reading"</span></div>
-          <div class="p">}</div>
+          <div>{</div>
+          <div>&nbsp;&nbsp;"to": "landlord@example.com",</div>
+          <div>&nbsp;&nbsp;"subject": "Re: Meter reading"</div>
+          <div>}</div>
         </div>
         <div class="h" style="gap:8px">
           <div class="btn">Deny</div>
@@ -107,7 +94,7 @@
       </div>
     </div>
     <div class="composer"><span class="grow">Message Mail</span>
-      <div class="send">{{up:17}}</div>
+      <div class="send">{{stop:15}}</div>
     </div>
     <div class="gesture"><i></i></div>
   </div>
@@ -121,21 +108,15 @@
     <div class="ptop"><span class="t grow">Inbox</span></div>
     <div class="pbody" style="padding:4px 16px 0;gap:12px">
       <div class="card">
-        <div class="eyebrow">
-          <div class="dot s blocked"></div><span class="c-blocked grow">Needs your approval</span><span class="fg3"
-            style="font-weight:400">1m</span>
-        </div>
         <div>
-          <div class="title">Send a mail</div>
-          <div class="fg2" style="font-size:13px;line-height:19px">Mail · mac-mini</div>
+          <div class="title">mail: send_mail</div>
+          <div class="sub">Mail asks before it does this</div>
         </div>
         <div class="well mono">
-          <div class="p">{</div>
-          <div>&nbsp;&nbsp;<span class="k">"to"</span><span class="p">:</span> <span
-              class="s">"landlord@example.com"</span><span class="p">,</span></div>
-          <div>&nbsp;&nbsp;<span class="k">"subject"</span><span class="p">:</span> <span class="s">"Re: Meter
-              reading"</span></div>
-          <div class="p">}</div>
+          <div>{</div>
+          <div>&nbsp;&nbsp;"to": "landlord@example.com",</div>
+          <div>&nbsp;&nbsp;"subject": "Re: Meter reading"</div>
+          <div>}</div>
         </div>
         <div class="h" style="gap:8px">
           <div class="btn">Deny</div>
@@ -143,31 +124,28 @@
         </div>
       </div>
       <div class="card">
-        <div class="eyebrow">
-          <div class="dot s blocked"></div><span class="c-blocked grow">Blocked</span><span class="fg3"
-            style="font-weight:400">4m</span>
-        </div>
         <div>
           <div class="title">herdr-plugins</div>
-          <div class="fg2" style="font-size:13px;line-height:19px"><span class="mono"
-              style="font-size:12px">codex</span> · mac-mini</div>
+          <div class="sub">codex on mac-mini waits for an answer</div>
         </div>
         <div class="well mono">
           <div>Allow codex to run this command?</div>
-          <div>&nbsp;&nbsp;<b>rm -rf target/ &amp;&amp; cargo build</b></div>
+          <div>&nbsp;&nbsp;rm -rf target/ &amp;&amp; cargo build</div>
           <div>1. Yes&nbsp;&nbsp;2. Always&nbsp;&nbsp;3. No</div>
         </div>
         <div class="h" style="gap:8px">
-          <div class="btn">Yes</div>
-          <div class="btn">Always</div>
-          <div class="btn">No</div>
+          <div class="btn">1</div>
+          <div class="btn">2</div>
+          <div class="btn">3</div>
+          <div class="btn">Esc</div>
         </div>
       </div>
     </div>
     <div class="pnav">
-      <div>{{terminal:22}}Sessions</div>
-      <div>{{bubble:22}}Bots</div>
-      <div class="on">{{inbox:22}}Inbox<span class="cnt">2</span></div>
+      <div>{{terminal:23}}Sessions</div>
+      <div>{{bubble:23}}Bots</div>
+      <div class="on">{{inbox:23}}Inbox<div class="mark attention"></div>
+      </div>
     </div>
     <div class="gesture"><i></i></div>
   </div>
@@ -178,15 +156,15 @@
       <div class="sys"><i style="width:15px;height:10px"></i><i style="width:13px;height:10px"></i><i
           style="width:22px;height:11px;border-radius:3px"></i></div>
     </div>
-    <div class="ptop" style="padding-left:6px">
-      <div class="ibtn">{{back:22}}</div>
-      <div class="grow"></div><span class="mono fg2 num" style="font-size:13px;padding-right:14px">02:14</span>
+    <div class="ptop" style="padding-left:4px">
+      <div class="ibtn">{{back:23}}</div>
+      <div class="grow"></div>
     </div>
-    <div class="v" style="padding:20px 24px 0;gap:2px">
+    <div class="v" style="padding:16px 24px 0;gap:2px">
       <div style="font-size:28px;line-height:36px;font-weight:600">Pal</div>
-      <div class="mono fg2" style="font-size:12px;line-height:18px">grok-voice/eve · mac-mini</div>
+      <div class="fg2 num" style="font-size:15px;line-height:21px">Speaking · 2:14</div>
     </div>
-    <div class="v" style="flex:1;justify-content:center;padding:0 24px;gap:16px">
+    <div class="v" style="flex:1;justify-content:center;padding:0 24px">
       <div class="bars" style="height:72px;gap:5px"><i style="height:8px;width:5px"></i><i
           style="height:18px;width:5px"></i><i style="height:36px;width:5px"></i><i style="height:58px;width:5px"></i><i
           style="height:72px;width:5px"></i><i style="height:46px;width:5px"></i><i style="height:64px;width:5px"></i><i
@@ -195,22 +173,19 @@
           style="height:10px;width:5px"></i><i style="height:18px;width:5px"></i><i style="height:6px;width:5px"></i><i
           style="height:10px;width:5px"></i><i style="height:5px;width:5px"></i><i style="height:5px;width:5px"></i><i
           style="height:5px;width:5px"></i></div>
-      <div class="h accent" style="gap:8px;font-size:14px;font-weight:500">
-        <div class="dot s" style="background:var(--accent)"></div>Speaking
-      </div>
     </div>
-    <div class="v" style="padding:0 24px 28px;gap:10px">
-      <div class="fg2" style="font-size:14px;line-height:20px">Yes, do that. And check that the tests still pass.</div>
-      <div style="font-size:17px;line-height:25px">On it. I'm updating the README and running the tests.</div>
+    <div class="v" style="padding:0 24px 32px;gap:10px">
+      <div class="fg2" style="font-size:15px;line-height:21px">Yes, do that. And check that the tests still pass.</div>
+      <div style="font-size:18px;line-height:26px">On it. I'm updating the README and running the tests.</div>
     </div>
     <div class="h" style="justify-content:center;gap:28px;padding:0 16px 24px">
-      <div class="v" style="align-items:center;gap:6px;font-size:11.5px;color:var(--fg2)">
+      <div class="v" style="align-items:center;gap:6px;font-size:12px;color:var(--fg2)">
         <div class="round" style="color:var(--fg)">{{mic:24}}</div>Mute
       </div>
-      <div class="v" style="align-items:center;gap:6px;font-size:11.5px;color:var(--fg2)">
-        <div class="round end">{{hangup:26}}</div>End
+      <div class="v" style="align-items:center;gap:6px;font-size:12px;color:var(--fg2)">
+        <div class="round danger">{{hangup:26}}</div>End
       </div>
-      <div class="v" style="align-items:center;gap:6px;font-size:11.5px;color:var(--fg2)">
+      <div class="v" style="align-items:center;gap:6px;font-size:12px;color:var(--fg2)">
         <div class="round" style="color:var(--fg)">{{speaker:24}}</div>Speaker
       </div>
     </div>
@@ -227,56 +202,51 @@
           style="width:22px;height:11px;border-radius:3px"></i></div>
     </div>
     <div class="ptop"><span class="t grow">Sessions</span>
-      <div class="ibtn">{{monitor:21}}</div>
+      <div class="ibtn">{{sliders:22}}</div>
     </div>
     <div class="pbody">
-      <div class="phead"><span>mac-mini</span>
-        <div class="dot s on"></div>
+      <div class="phead">mac-mini</div>
+      <div class="prow">
+        <div class="grow">
+          <div class="cut">miniphant</div>
+          <div class="d cut">claude · ~/Documents/repo</div>
+        </div>
+        <div class="spin"></div>
       </div>
       <div class="prow">
-        <div class="dot working"></div>
         <div class="grow">
-          <div class="t"><span class="grow cut">miniphant</span><span class="age">now</span></div>
-          <div class="d cut"><span class="mono" style="font-size:13px">claude</span> · working</div>
+          <div class="cut">herdr-plugins</div>
+          <div class="d cut">codex · ~/src/herdr-plugins</div>
         </div>
+        <div class="mark attention"></div>
       </div>
       <div class="prow">
-        <div class="dot blocked"></div>
         <div class="grow">
-          <div class="t"><span class="grow cut">herdr-plugins</span><span class="age">4m</span></div>
-          <div class="d cut"><span class="mono" style="font-size:13px">codex</span> · <span
-              class="c-blocked">blocked</span></div>
+          <div class="cut">dotfiles</div>
+          <div class="d cut">opencode · ~/dotfiles</div>
         </div>
+      </div>
+      <div class="phead" style="padding-top:20px">studio</div>
+      <div class="prow">
+        <div class="grow">
+          <div class="cut">paper-figures</div>
+          <div class="d cut">claude · ~/research/fig</div>
+        </div>
+        <div class="spin"></div>
       </div>
       <div class="prow">
-        <div class="dot idle"></div>
         <div class="grow">
-          <div class="t"><span class="grow cut">dotfiles</span><span class="age">1h</span></div>
-          <div class="d cut"><span class="mono" style="font-size:13px">opencode</span> · idle</div>
+          <div class="cut">train-run-17</div>
+          <div class="d cut">codex · ~/research/train</div>
         </div>
-      </div>
-      <div class="phead" style="padding-top:22px"><span>studio</span>
-        <div class="dot s on"></div>
-      </div>
-      <div class="prow">
-        <div class="dot working"></div>
-        <div class="grow">
-          <div class="t"><span class="grow cut">paper-figures</span><span class="age">2m</span></div>
-          <div class="d cut"><span class="mono" style="font-size:13px">claude</span> · working</div>
-        </div>
-      </div>
-      <div class="prow">
-        <div class="dot done"></div>
-        <div class="grow">
-          <div class="t"><span class="grow cut">train-run-17</span><span class="age">26m</span></div>
-          <div class="d cut"><span class="mono" style="font-size:13px">codex</span> · done</div>
-        </div>
+        <div class="mark unread"></div>
       </div>
     </div>
     <div class="pnav">
-      <div class="on">{{terminal:22}}Sessions</div>
-      <div>{{bubble:22}}Bots</div>
-      <div>{{inbox:22}}Inbox<span class="cnt">2</span></div>
+      <div class="on">{{terminal:23}}Sessions</div>
+      <div>{{bubble:23}}Bots</div>
+      <div>{{inbox:23}}Inbox<div class="mark attention"></div>
+      </div>
     </div>
     <div class="gesture"><i></i></div>
   </div>
@@ -287,127 +257,124 @@
       <div class="sys"><i style="width:15px;height:10px"></i><i style="width:13px;height:10px"></i><i
           style="width:22px;height:11px;border-radius:3px"></i></div>
     </div>
-    <div class="ptop" style="padding-left:6px">
-      <div class="ibtn">{{back:22}}</div>
+    <div class="ptop" style="padding-left:4px">
+      <div class="ibtn">{{back:23}}</div>
       <div class="grow">
         <div style="font-size:17px;line-height:22px;font-weight:600">herdr-plugins</div>
-        <div class="fg2 cut" style="font-size:12px;line-height:16px"><span class="mono"
-            style="font-size:11.5px">codex</span> · <span class="c-blocked">blocked</span></div>
+        <div class="fg2 cut" style="font-size:13px;line-height:17px">codex · mac-mini</div>
       </div>
-      <div class="ibtn">{{more:21}}</div>
+      <div class="ibtn">{{more:22}}</div>
     </div>
-    <div class="pterm mono"><div><span style="color:#bb9af7">●</span> I need to clear the build directory before</div><div>&nbsp;&nbsp;the release build.</div><div>&nbsp;</div><div><span class="c-working">Allow codex to run this command?</span></div><div>&nbsp;</div><div>&nbsp;&nbsp;<span class="w">rm -rf target/ &amp;&amp; cargo build --release</span></div><div>&nbsp;</div><div><span class="accent">❯ 1. Yes</span></div><div>&nbsp;&nbsp;2. Yes, and don't ask again</div><div>&nbsp;&nbsp;3. No</div></div>
+    <div class="pterm mono">
+      <div>● I need to clear the build directory before</div>
+      <div>&nbsp;&nbsp;the release build.</div>
+      <div>&nbsp;</div>
+      <div>Allow codex to run this command?</div>
+      <div>&nbsp;</div>
+      <div>&nbsp;&nbsp;rm -rf target/ &amp;&amp; cargo build --release</div>
+      <div>&nbsp;</div>
+      <div>❯ 1. Yes</div>
+      <div>&nbsp;&nbsp;2. Yes, and don't ask again</div>
+      <div>&nbsp;&nbsp;3. No</div>
+    </div>
     <div class="h" style="gap:8px;padding:10px 12px">
-      <div class="btn">Yes</div>
-      <div class="btn">Always</div>
-      <div class="btn">No</div>
-      <div class="btn" style="flex:none;width:56px">esc</div>
+      <div class="btn">1</div>
+      <div class="btn">2</div>
+      <div class="btn">3</div>
+      <div class="btn">Esc</div>
     </div>
     <div class="composer"><span class="grow">Send to codex</span>
-      <div class="send">{{up:17}}</div>
+      <div class="send" style="background:var(--fill);color:var(--fg3)">{{up:17}}</div>
     </div>
     <div class="gesture"><i></i></div>
   </div>
 
-  <!-- ============ Android · Bots, light ============ -->
-  <div class="frame phone light">
+  <!-- ============ Android · Bots, dark ============ -->
+  <div class="frame phone dark">
     <div class="status"><span class="num">9:41</span>
       <div class="sys"><i style="width:15px;height:10px"></i><i style="width:13px;height:10px"></i><i
           style="width:22px;height:11px;border-radius:3px"></i></div>
     </div>
     <div class="ptop"><span class="t grow">Bots</span>
-      <div class="ibtn">{{monitor:21}}</div>
-      <div class="ibtn">{{plus:22}}</div>
+      <div class="ibtn">{{plus:23}}</div>
+      <div class="ibtn">{{sliders:22}}</div>
     </div>
     <div class="pbody">
-      <div class="phead"><span>mac-mini</span>
-        <div class="dot s on"></div>
+      <div class="phead">mac-mini</div>
+      <div class="prow">
+        <div class="grow">
+          <div class="cut">Pal</div>
+          <div class="d cut">opencode</div>
+        </div>
+        <div class="spin"></div>
       </div>
       <div class="prow">
-        <div class="dot working"></div>
         <div class="grow">
-          <div class="t"><span class="grow cut">Pal</span>
-            <div class="spin" style="width:14px;height:14px"></div>
-          </div>
-          <div class="d cut">On it. I'm updating the README and running…</div>
+          <div class="cut">Mail</div>
+          <div class="d cut">openai · gpt-5</div>
+        </div>
+        <div class="mark attention"></div>
+      </div>
+      <div class="prow">
+        <div class="grow">
+          <div class="cut">Ops</div>
+          <div class="d cut">codex · 2 routines</div>
         </div>
       </div>
+      <div class="phead" style="padding-top:20px">studio</div>
       <div class="prow">
-        <div class="dot blocked"></div>
         <div class="grow">
-          <div class="t"><span class="grow cut">Mail</span><span class="tag blocked"
-              style="font-size:11.5px">Approve</span></div>
-          <div class="d cut">Send a mail</div>
-        </div>
-      </div>
-      <div class="prow">
-        <div class="dot idle"></div>
-        <div class="grow">
-          <div class="t"><span class="grow cut">Ops</span><span class="age num">7:02</span></div>
-          <div class="d cut">Nightly backup finished, 3.2 GB</div>
-        </div>
-      </div>
-      <div class="phead" style="padding-top:22px"><span>studio</span>
-        <div class="dot s on"></div>
-      </div>
-      <div class="prow">
-        <div class="dot done"></div>
-        <div class="grow">
-          <div class="t"><span class="grow cut">Research</span><span class="age">Tue</span></div>
-          <div class="d cut">Three new papers on the list since Friday</div>
+          <div class="cut">Research</div>
+          <div class="d cut">xai · grok-4</div>
         </div>
       </div>
     </div>
     <div class="pnav">
-      <div>{{terminal:22}}Sessions</div>
-      <div class="on">{{bubble:22}}Bots</div>
-      <div>{{inbox:22}}Inbox<span class="cnt">2</span></div>
+      <div>{{terminal:23}}Sessions</div>
+      <div class="on">{{bubble:23}}Bots</div>
+      <div>{{inbox:23}}Inbox<div class="mark attention"></div>
+      </div>
     </div>
     <div class="gesture"><i></i></div>
   </div>
 
-  <!-- ============ Android · Chat, light ============ -->
-  <div class="frame phone light">
+  <!-- ============ Android · Chat, dark ============ -->
+  <div class="frame phone dark">
     <div class="status"><span class="num">9:41</span>
       <div class="sys"><i style="width:15px;height:10px"></i><i style="width:13px;height:10px"></i><i
           style="width:22px;height:11px;border-radius:3px"></i></div>
     </div>
-    <div class="ptop" style="padding-left:6px">
-      <div class="ibtn">{{back:22}}</div>
+    <div class="ptop" style="padding-left:4px">
+      <div class="ibtn">{{back:23}}</div>
       <div class="grow">
         <div style="font-size:17px;line-height:22px;font-weight:600">Mail</div>
-        <div class="mono fg2 cut" style="font-size:11.5px;line-height:16px">openai/gpt-5 · mac-mini</div>
+        <div class="fg2 cut" style="font-size:13px;line-height:17px">openai · gpt-5</div>
       </div>
-      <div class="ibtn">{{phone:21}}</div>
-      <div class="ibtn">{{more:21}}</div>
+      <div class="ibtn">{{wave:22}}</div>
+      <div class="ibtn">{{more:22}}</div>
     </div>
-    <div class="seg">
-      <div class="on">Chat</div>
-      <div>Routines · 1</div>
+    <div class="ptabs">
+      <div class="tab on">Chat</div>
+      <div class="tab">Routines</div>
     </div>
     <div class="plog">
       <div class="you">Anything from the landlord this week?</div>
-      <div class="steps">
-        <div class="step"><span class="c-idle">{{check:13}}</span><span class="mono">mail: search</span></div>
-        <div class="step"><span class="c-idle">{{check:13}}</span><span class="mono">mail: read_message</span></div>
+      <div class="v">
+        <div class="step">mail: search</div>
+        <div class="step">mail: read_message</div>
       </div>
       <div class="bot">One mail, from Tuesday: the meter reading is due <b>Friday</b>. I drafted the reply with last
         month's number.</div>
       <div class="card">
-        <div class="eyebrow">
-          <div class="dot s blocked"></div><span class="c-blocked">Needs your approval</span>
-        </div>
         <div>
-          <div class="title">Send a mail</div>
-          <div class="mono fg2" style="font-size:11.5px;line-height:17px">mail: send_mail</div>
+          <div class="title">mail: send_mail</div>
+          <div class="sub">Mail asks before it does this</div>
         </div>
         <div class="well mono">
-          <div class="p">{</div>
-          <div>&nbsp;&nbsp;<span class="k">"to"</span><span class="p">:</span> <span
-              class="s">"landlord@example.com"</span><span class="p">,</span></div>
-          <div>&nbsp;&nbsp;<span class="k">"subject"</span><span class="p">:</span> <span class="s">"Re: Meter
-              reading"</span></div>
-          <div class="p">}</div>
+          <div>{</div>
+          <div>&nbsp;&nbsp;"to": "landlord@example.com",</div>
+          <div>&nbsp;&nbsp;"subject": "Re: Meter reading"</div>
+          <div>}</div>
         </div>
         <div class="h" style="gap:8px">
           <div class="btn">Deny</div>
@@ -416,7 +383,7 @@
       </div>
     </div>
     <div class="composer"><span class="grow">Message Mail</span>
-      <div class="send">{{up:17}}</div>
+      <div class="send">{{stop:15}}</div>
     </div>
     <div class="gesture"><i></i></div>
   </div>
@@ -426,80 +393,79 @@
 
   <!-- ============ Notes ============ -->
   <div class="frame notes">
-    <div class="h" style="gap:14px"><img src="{{ICON}}" width="44" height="44" alt="">
-      <div>
-        <div style="font-size:15px;line-height:22px;font-weight:600">Miniphant — a Ghostty window with a herdr sidebar
-        </div>
-        <div class="fg2">Native controls on one surface colour that comes from the terminal. State is the only thing
-          that is coloured.</div>
-      </div>
+    <div>
+      <div style="font-size:15px;line-height:22px;font-weight:600">Miniphant</div>
+      <div class="fg2">Black on white, or white on black. Nothing is drawn that does not say something.</div>
     </div>
     <div>
-      <h3>Surface and ink</h3>
+      <h3>Everything is the ink at an opacity</h3>
       <div class="sw">
-        <div><i style="background:#1a1b26"></i>Surface · the terminal's background, at its opacity and blur</div>
-        <div><i style="background:rgba(192,202,245,.05)"></i>Fill 1 · ink 5% · cards, fields</div>
-        <div><i style="background:rgba(192,202,245,.09)"></i>Fill 2 · ink 9% · selected row, your message, buttons</div>
-        <div><i style="background:rgba(192,202,245,.15)"></i>Fill 3 · ink 15% · pressed, selected segment</div>
-        <div><i style="background:rgba(192,202,245,.38)"></i>Ink 38% · tertiary text</div>
-        <div><i style="background:rgba(192,202,245,.62)"></i>Ink 62% · secondary text</div>
-        <div><i style="background:#c0caf5"></i>Ink · the terminal's foreground</div>
-        <div><i style="background:#7aa2f7"></i>Accent · palette 4 · the one primary action</div>
+        <div><i style="background:#fff"></i>Background · white, or black in dark</div>
+        <div><i style="background:rgba(13,13,13,.05)"></i>Fill · 5% · selected row, your message, buttons, wells</div>
+        <div><i style="background:rgba(13,13,13,.09)"></i>Fill, pressed · 9%</div>
+        <div><i style="background:rgba(13,13,13,.1);height:1px;margin:20px 0 25px;border:0;border-radius:0"></i>Line ·
+          10% · cards, fields, dividers</div>
+        <div><i style="background:rgba(13,13,13,.36)"></i>Text, tertiary · 36%</div>
+        <div><i style="background:rgba(13,13,13,.56)"></i>Text, secondary · 56%</div>
+        <div><i style="background:#0d0d0d"></i>Text, and the primary button</div>
       </div>
     </div>
     <div class="cols">
       <div class="grow">
-        <h3>State · herdr's vocabulary</h3>
-        <div class="v" style="gap:8px">
-          <div class="h" style="gap:9px">
-            <div class="dot working"></div><span>Working</span><span class="fg2">· palette 3</span>
+        <h3>The only two colours</h3>
+        <div class="v" style="gap:10px">
+          <div class="h" style="gap:10px">
+            <div class="mark attention"></div><span>It waits for you</span>
           </div>
-          <div class="h" style="gap:9px">
-            <div class="dot blocked"></div><span>Blocked — it needs you</span><span class="fg2">· palette 1</span>
+          <div class="h" style="gap:10px">
+            <div class="mark" style="background:var(--danger)"></div><span>It failed, or it ends something</span>
           </div>
-          <div class="h" style="gap:9px">
-            <div class="dot done"></div><span>Done, not yet seen</span><span class="fg2">· palette 6</span>
+        </div>
+        <h3 style="margin-top:22px">Marks without colour</h3>
+        <div class="v" style="gap:10px">
+          <div class="h" style="gap:10px">
+            <div class="spin" style="width:10px;height:10px;margin:0 -1px"></div><span>Working</span>
           </div>
-          <div class="h" style="gap:9px">
-            <div class="dot idle"></div><span>Idle</span>
+          <div class="h" style="gap:10px">
+            <div class="mark unread"></div><span>Finished, not yet seen</span>
           </div>
-          <div class="h" style="gap:9px">
-            <div class="dot s on" style="margin:0 1px"></div><span>Machine online</span><span class="fg2">· palette
-              2</span>
+          <div class="h" style="gap:10px">
+            <div class="mark"></div><span class="fg2">Idle: no mark</span>
           </div>
         </div>
       </div>
       <div class="grow">
         <h3>Controls</h3>
-        <div class="v" style="gap:10px">
+        <div class="v" style="gap:12px">
           <div class="h" style="gap:8px">
-            <div class="btn primary">Allow</div>
             <div class="btn">Deny</div>
+            <div class="btn primary">Allow</div>
+            <div class="btn danger">End</div>
             <div class="btn plain">Open chat</div>
-            <div class="btn end">End</div>
           </div>
-          <div class="h" style="gap:8px">
-            <div class="ibtn on">{{phone:15}}</div>
-            <div class="ibtn">{{clock:15}}</div><span class="kbd">esc</span><span class="tag blocked">Approve</span>
-            <div class="spin"></div>
-            <div class="pending"><i></i><i></i><i></i></div>
+          <div class="h" style="gap:10px">
+            <div class="tabs" style="padding:0">
+              <div class="tab on">Chat</div>
+              <div class="tab">Routines</div>
+            </div>
+            <div class="switch on"></div>
+            <div class="switch"></div>
+            <div class="select">Follow system{{down:13}}</div>
           </div>
-          <div class="composer" style="width:260px"><span class="grow">Message Pal</span>
-            <div class="send">{{up:14}}</div>
+          <div class="composer" style="width:280px"><span class="grow">Message Pal</span>
+            <div class="send">{{up:15}}</div>
           </div>
         </div>
       </div>
-      <ul class="grow" style="flex:1.5">
+      <ul class="grow" style="flex:1.4">
         <h3>Rules</h3>
-        <li><b>One surface.</b> Title bar, sidebar and content share the terminal's background; regions are split by a 1
-          px darker line, never by a second colour.</li>
-        <li><b>Ink at low opacity</b> makes every fill and stroke, so any terminal theme works.</li>
-        <li><b>Compact.</b> macOS: 13 pt text, 24–26 pt controls, radii 4–10. Android: 15–16 sp text, 44–48 dp controls,
-          radii 8–14.</li>
-        <li><b>System font</b> for the interface and for prose; the terminal's font for what a machine wrote: tool
-          names, code, paths, engines.</li>
-        <li><b>One accent-filled control per view.</b> Everything else is ink.</li>
-        <li><b>Nothing decorative:</b> no avatars, gradients, glows or illustrations.</li>
+        <li><b>No colour without a meaning.</b> Orange means it waits for you; red means failure or an ending. Nothing
+          else is coloured, code included.</li>
+        <li><b>The default state has no mark.</b> Online, idle, sent, finished and seen are not drawn.</li>
+        <li><b>One black button per view</b> at most: the thing you most likely came to do.</li>
+        <li><b>One row height in every state.</b> The mark always sits in the same trailing slot.</li>
+        <li><b>System font.</b> Monospace only for code, commands and terminal text.</li>
+        <li><b>No avatars, icons beside labels, shadows inside the window, gradients or tints.</b></li>
       </ul>
     </div>
   </div>
