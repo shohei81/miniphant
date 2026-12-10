@@ -43,7 +43,7 @@ import dev.miniphant.app.describeStatus
 import dev.miniphant.app.hasLocalNetworkAccess
 import dev.miniphant.app.troubled
 
-/** The paired machines: add one, rename one on this phone, pair one again, or remove it. */
+/** The paired machines: add one, rename one on this phone, set its voice, pair it again, or remove it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MachinesScreen(
@@ -51,6 +51,7 @@ fun MachinesScreen(
     onRename: (id: String, localName: String?) -> Unit,
     onRemove: (id: String) -> Unit,
     onPair: (replaces: String?) -> Unit,
+    onVoice: (id: String) -> Unit,
     onBack: () -> Unit,
 ) {
     // Dialogs are kept by machine id so they survive a rotation and close by
@@ -87,6 +88,7 @@ fun MachinesScreen(
                 MachineRow(
                     machine,
                     onRename = { renaming = machine.id },
+                    onVoice = { onVoice(machine.id) },
                     onPairAgain = { onPair(machine.id) },
                     onRemove = { removing = machine.id },
                 )
@@ -167,6 +169,7 @@ private fun SettingsCard(text: String, settings: Intent) {
 private fun MachineRow(
     machine: MachineState,
     onRename: () -> Unit,
+    onVoice: () -> Unit,
     onPairAgain: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -202,6 +205,13 @@ private fun MachineRow(
                         onClick = {
                             menuOpen = false
                             onRename()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.voice)) },
+                        onClick = {
+                            menuOpen = false
+                            onVoice()
                         },
                     )
                     DropdownMenuItem(

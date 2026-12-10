@@ -140,6 +140,44 @@
     <string name="routine_no_last_day">None</string>
     <string name="clear">Clear</string>
 
+    <string name="call">Call</string>
+    <string name="call_connecting">Connecting…</string>
+    <string name="call_listening">Listening</string>
+    <string name="call_speaking">Speaking</string>
+    <string name="call_working">Working</string>
+    <string name="call_muted">Muted</string>
+    <string name="call_paused">Paused while something else uses the phone\'s audio</string>
+    <string name="call_ended">Call ended</string>
+    <string name="call_you">You</string>
+    <string name="call_mute">Mute</string>
+    <string name="call_speaker">Speaker</string>
+    <string name="call_end">End</string>
+    <string name="call_close">Close</string>
+    <string name="call_microphone_why">To talk with %1$s, Miniphant sends what the microphone hears to %2$s for as long as the call lasts. From there it goes to the voice model chosen for that machine.</string>
+    <string name="call_microphone_refused">Without the microphone there is nothing to hear, so the call cannot start. You can still type in the chat.</string>
+    <string name="call_allow_microphone">Allow the microphone</string>
+    <string name="call_microphone_denied">Miniphant may not use the microphone. Allow it in the system settings.</string>
+    <string name="call_microphone_busy">The microphone could not be used. Another app may have it.</string>
+    <string name="call_audio_taken">Something else is using the phone\'s audio, so the call cannot start.</string>
+    <string name="call_audio_lost">Another app took over the phone\'s audio.</string>
+    <string name="call_bot_gone">The bot is no longer there.</string>
+
+    <string name="voice">Voice</string>
+    <string name="voice_on">Voice on %1$s</string>
+    <string name="voice_intro">A call connects you to a speech-to-speech model that acts as the bot: it hears you, answers in its own voice and uses the bot\'s tools. The machine holds the connection and the key.</string>
+    <string name="voice_none">No voice model is chosen, so the bots on this machine cannot be called.</string>
+    <string name="voice_provider">Provider</string>
+    <string name="voice_provider_none">Choose a provider</string>
+    <string name="voice_custom">Custom (%1$s)</string>
+    <string name="voice_custom_hint">Set up by hand on the machine. It stays as it is unless you choose another provider.</string>
+    <string name="voice_model_hint">The provider\'s name for its voice model, e.g. %1$s.</string>
+    <string name="voice_voice">Voice</string>
+    <string name="voice_voice_hint">The provider\'s name for the voice, e.g. %1$s.</string>
+    <string name="voice_turn_off">Turn off</string>
+    <string name="voice_turn_off_title">Turn off calls?</string>
+    <string name="voice_turn_off_body">The bots on %1$s can no longer be called until a voice model is chosen again. The API key stays in the machine\'s vault.</string>
+    <string name="voice_turn_off_custom">What was set up by hand on the machine for this provider is removed with it.</string>
+
     <string name="channel_connection">Connection</string>
     <string name="channel_connection_description">Shown while Miniphant stays connected to your machines.</string>
     <string name="channel_waiting">Sessions waiting for you</string>
@@ -148,6 +186,8 @@
     <string name="channel_approvals_description">A bot may only do something once you allow it.</string>
     <string name="channel_replies">Replies from bots</string>
     <string name="channel_replies_description">A bot finished answering.</string>
+    <string name="channel_calls">Calls</string>
+    <string name="channel_calls_description">Shown while you are on a call with a bot.</string>
     <string name="channel_notices">Notices from bots</string>
     <string name="channel_notices_description">Something a bot wants you to see now.</string>
     <string name="notification_blocked_title">%1$s is waiting for you</string>

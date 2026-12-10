@@ -24,6 +24,7 @@ import dev.miniphant.app.HubRepository
 import dev.miniphant.app.Notifier
 import dev.miniphant.app.SessionKey
 import dev.miniphant.app.Visible
+import dev.miniphant.app.call.Calls
 import dev.miniphant.app.permissionsToRequestOnPairing
 
 private sealed interface Screen {
@@ -32,6 +33,9 @@ private sealed interface Screen {
     data class Session(val key: SessionKey) : Screen
 
     data class Bot(val key: BotKey) : Screen
+
+    /** The voice call with a bot; it lies over the bot's chat. */
+    data class Call(val bot: BotKey) : Screen
 
     /** [bot] is the bot being edited; null defines a new one. */
     data class BotForm(val machineId: String, val bot: String?) : Screen
@@ -43,6 +47,8 @@ private sealed interface Screen {
 
     data object Machines : Screen
 
+    data class Voice(val machineId: String) : Screen
+
     /** Also the screen's key for saved state. The session id comes last because it is the hub's to choose. */
     fun encode(): String =
         when (this) {
@@ -51,6 +57,8 @@ private sealed interface Screen {
             is Pairing -> "pairing|${replaces.orEmpty()}"
             is BotForm -> "bot-form|$machineId|${bot.orEmpty()}"
             is Bot -> "bot|${key.machineId}|${key.name}"
+            is Call -> "call|${bot.machineId}|${bot.name}"
+            is Voice -> "voice|$machineId"
             is NewRoutine -> "new-routine|${bot.machineId}|${bot.name}"
             is Session -> "session|${key.machineId}|${key.sessionId}"
         }
@@ -64,6 +72,8 @@ private sealed interface Screen {
                 "pairing" -> Pairing(parts[1].ifEmpty { null })
                 "bot-form" -> BotForm(parts[1], parts[2].ifEmpty { null })
                 "bot" -> Bot(BotKey(parts[1], parts[2]))
+                "call" -> Call(BotKey(parts[1], parts[2]))
+                "voice" -> Voice(parts[1])
                 "new-routine" -> NewRoutine(BotKey(parts[1], parts[2]))
                 else -> Session(SessionKey(parts[1], parts[2]))
             }
@@ -80,6 +90,7 @@ private val backStackSaver = listSaver<SnapshotStateList<Screen>, String>(
 @Composable
 fun App(
     hubs: HubRepository,
+    calls: Calls,
     notifier: Notifier,
     requested: Destination?,
     onRequestShown: () -> Unit,
@@ -90,8 +101,18 @@ fun App(
     val machines by hubs.machines.collectAsStateWithLifecycle()
     val screen = backStack.last()
 
+    // A screen's saved state can only be dropped for good once the screen has
+    // left the composition; before that, the holder may still have a copy
+    // from the last time the activity was stopped, and would bring it back
+    // when the same screen is opened again.
+    val left = remember { mutableStateListOf<String>() }
+    LaunchedEffect(left.size) {
+        left.forEach(savedStates::removeState)
+        left.clear()
+    }
+
     fun back(to: Int = backStack.lastIndex) {
-        while (backStack.size > to) savedStates.removeState(backStack.removeAt(backStack.lastIndex).encode())
+        while (backStack.size > to) left += backStack.removeAt(backStack.lastIndex).encode()
     }
     BackHandler(enabled = backStack.size > 1) { back() }
 
@@ -102,6 +123,10 @@ fun App(
                 Destination.Inbox -> tab = HomeTab.Inbox
                 is Destination.Session -> backStack += Screen.Session(requested.key)
                 is Destination.Chat -> backStack += Screen.Bot(requested.bot)
+                is Destination.Call -> {
+                    backStack += Screen.Bot(requested.bot)
+                    backStack += Screen.Call(requested.bot)
+                }
             }
             onRequestShown()
         }
@@ -117,6 +142,8 @@ fun App(
                 }
                 is Screen.Session -> Visible.Detail(screen.key)
                 is Screen.Bot -> Visible.Chat(screen.key)
+                // The call shows the bot's replies and approvals as its chat does.
+                is Screen.Call -> Visible.Chat(screen.bot)
                 else -> null
             },
         )
@@ -161,6 +188,16 @@ fun App(
                 name = screen.key.name,
                 onAddRoutine = { backStack += Screen.NewRoutine(screen.key) },
                 onEdit = { backStack += Screen.BotForm(screen.key.machineId, screen.key.name) },
+                onCall = { backStack += Screen.Call(screen.key) },
+                onVoice = { backStack += Screen.Voice(screen.key.machineId) },
+                onBack = ::back,
+            )
+
+            is Screen.Call -> CallScreen(
+                hubs = hubs,
+                calls = calls,
+                machine = machines.find { it.id == screen.bot.machineId },
+                name = screen.bot.name,
                 onBack = ::back,
             )
 
@@ -206,6 +243,13 @@ fun App(
                 onRename = hubs::rename,
                 onRemove = hubs::remove,
                 onPair = { replaces -> backStack += Screen.Pairing(replaces) },
+                onVoice = { backStack += Screen.Voice(it) },
+                onBack = ::back,
+            )
+
+            is Screen.Voice -> VoiceScreen(
+                hubs = hubs,
+                machine = machines.find { it.id == screen.machineId },
                 onBack = ::back,
             )
         }

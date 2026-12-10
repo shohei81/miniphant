@@ -12,6 +12,9 @@ sealed interface Destination {
 
     data class Chat(val bot: BotKey) : Destination
 
+    /** The call with [bot] that is going on. */
+    data class Call(val bot: BotKey) : Destination
+
     /** An intent that opens the app here. */
     fun intent(context: Context): Intent {
         val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -19,6 +22,7 @@ sealed interface Destination {
             Inbox -> intent.putExtra(KIND, INBOX)
             is Session -> intent.putExtra(KIND, SESSION).putExtra(MACHINE, key.machineId).putExtra(NAME, key.sessionId)
             is Chat -> intent.putExtra(KIND, CHAT).putExtra(MACHINE, bot.machineId).putExtra(NAME, bot.name)
+            is Call -> intent.putExtra(KIND, CALL).putExtra(MACHINE, bot.machineId).putExtra(NAME, bot.name)
         }
     }
 
@@ -29,6 +33,7 @@ sealed interface Destination {
         private const val INBOX = "inbox"
         private const val SESSION = "session"
         private const val CHAT = "chat"
+        private const val CALL = "call"
 
         /** The destination [intent] was made for; null for an ordinary launch. */
         fun of(intent: Intent): Destination? {
@@ -36,7 +41,11 @@ sealed interface Destination {
             if (kind == INBOX) return Inbox
             val machine = intent.getStringExtra(MACHINE) ?: return null
             val name = intent.getStringExtra(NAME) ?: return null
-            return if (kind == CHAT) Chat(BotKey(machine, name)) else Session(SessionKey(machine, name))
+            return when (kind) {
+                CHAT -> Chat(BotKey(machine, name))
+                CALL -> Call(BotKey(machine, name))
+                else -> Session(SessionKey(machine, name))
+            }
         }
     }
 }

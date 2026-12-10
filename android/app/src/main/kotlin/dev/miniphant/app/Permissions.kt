@@ -9,6 +9,9 @@ import androidx.core.content.ContextCompat
 private fun Context.granted(permission: String): Boolean =
     ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
+/** Whether a call can hear the user. Asked for when the first call starts. */
+fun Context.hasMicrophone(): Boolean = granted(Manifest.permission.RECORD_AUDIO)
+
 /**
  * False when Android keeps the app from connecting to addresses on the local
  * network, which is where a hub usually is. Connections then time out

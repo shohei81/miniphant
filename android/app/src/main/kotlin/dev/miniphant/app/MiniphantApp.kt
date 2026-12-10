@@ -3,6 +3,8 @@ package dev.miniphant.app
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.Network
+import dev.miniphant.app.call.Calls
+import dev.miniphant.app.call.isWith
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,17 +23,23 @@ class MiniphantApp : Application() {
         private set
     lateinit var notifier: Notifier
         private set
+    lateinit var calls: Calls
+        private set
 
     override fun onCreate() {
         super.onCreate()
         notifier = Notifier(this)
         hubs = HubRepository(MachineStore(this), scope)
+        calls = Calls(this, hubs)
         scope.launch { hubs.machines.collect(notifier::machinesChanged) }
         scope.launch {
             hubs.events.collect { event ->
                 when (event) {
                     is HubEvent.Noticed -> notifier.notice(event.machineId, event.notice)
-                    is HubEvent.Answered -> notifier.answered(event.bot, hubs.chats.value[event.bot].orEmpty())
+                    // On a call the answer is heard; a notification would only sound over it.
+                    is HubEvent.Answered -> if (!calls.current.value.isWith(event.bot)) {
+                        notifier.answered(event.bot, hubs.chats.value[event.bot].orEmpty())
+                    }
                 }
             }
         }

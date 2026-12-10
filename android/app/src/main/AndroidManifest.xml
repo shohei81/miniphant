@@ -16,10 +16,21 @@
          for apps holding one of a few connectivity permissions; this is the
          one that applies to devices reached over the network. -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <!-- Voice calls with bots: the microphone, also while the app is in
+         the background; sending the bot's voice to the speaker or the
+         earpiece; and keeping a call going with the screen off. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Scanning is optional: a pairing link can also be pasted. -->
     <uses-feature
         android:name="android.hardware.camera.any"
+        android:required="false" />
+
+    <uses-feature
+        android:name="android.hardware.microphone"
         android:required="false" />
 
     <application
@@ -50,6 +61,6 @@
         <service
             android:name=".HubService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice|microphone" />
     </application>
 </manifest>

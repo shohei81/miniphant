@@ -8,6 +8,8 @@ import android.os.SystemClock
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
+import dev.miniphant.app.call.CallState
 import java.util.concurrent.atomic.AtomicInteger
 import uniffi.mphant_ffi.Approval
 import uniffi.mphant_ffi.ChatMessage
@@ -59,6 +61,8 @@ class Notifier(private val context: Context) {
         channel(CHANNEL_APPROVALS, high, R.string.channel_approvals, R.string.channel_approvals_description)
         channel(CHANNEL_REPLIES, normal, R.string.channel_replies, R.string.channel_replies_description)
         channel(CHANNEL_NOTICES, high, R.string.channel_notices, R.string.channel_notices_description)
+        // Low, so that the call's own notification makes no sound over the call.
+        channel(CHANNEL_CALLS, low, R.string.channel_calls, R.string.channel_calls_description)
     }
 
     /**
@@ -180,6 +184,24 @@ class Notifier(private val context: Context) {
             .build()
     }
 
+    /**
+     * What takes the place of [connection] while a call runs: who it is
+     * with, how it stands, and [end] to hang up without opening the app.
+     */
+    fun call(call: CallState, end: PendingIntent): Notification {
+        val bot = Person.Builder().setName(title(call.bot)).setImportant(true).build()
+        return NotificationCompat.Builder(context, CHANNEL_CALLS)
+            .setSmallIcon(R.drawable.ic_call)
+            .setStyle(NotificationCompat.CallStyle.forOngoingCall(bot, end))
+            .setContentText(context.getString(call.phase.label))
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setContentIntent(open(Destination.Call(call.bot), call.bot.hashCode()))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .build()
+    }
+
     private fun channel(id: String, importance: Int, name: Int, description: Int) {
         manager.createNotificationChannel(
             NotificationChannelCompat.Builder(id, importance)
@@ -286,6 +308,7 @@ class Notifier(private val context: Context) {
         const val CHANNEL_APPROVALS = "approvals"
         const val CHANNEL_REPLIES = "replies"
         const val CHANNEL_NOTICES = "notices"
+        const val CHANNEL_CALLS = "calls"
         const val WAITING_ID = 1
         const val APPROVAL_ID = 3
         const val REPLY_ID = 4

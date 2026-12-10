@@ -14,6 +14,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -41,6 +42,7 @@ import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
 import uniffi.mphant_ffi.Bot
 import uniffi.mphant_ffi.Routine
+import uniffi.mphant_ffi.Status
 
 private enum class BotTab(@param:StringRes val label: Int) {
     Chat(R.string.bot_chat),
@@ -56,6 +58,8 @@ fun BotScreen(
     name: String,
     onAddRoutine: () -> Unit,
     onEdit: () -> Unit,
+    onCall: () -> Unit,
+    onVoice: () -> Unit,
     onBack: () -> Unit,
 ) {
     val bot = machine?.bots?.find { it.name == name }
@@ -90,6 +94,14 @@ fun BotScreen(
                     },
                     navigationIcon = { BackButton(onBack) },
                     actions = {
+                        CallButton(
+                            machine,
+                            commands,
+                            onCall = {
+                                // A call needs a voice model on the machine; without one, this is where to choose it.
+                                commands.send { if (hubs.voice(machine.id) == null) onVoice() else onCall() }
+                            },
+                        )
                         IconButton(onClick = { menuOpen = true }) {
                             Icon(
                                 painterResource(R.drawable.ic_more_vert),
@@ -227,5 +239,30 @@ private fun RoutineRow(routine: Routine, removable: Boolean, onRemove: () -> Uni
         },
     ) {
         Text(routine.name)
+    }
+}
+
+/**
+ * Starts a call. A read-only phone may not place one; there the button
+ * looks switched off and says why when tapped, which a disabled button
+ * could not.
+ */
+@Composable
+private fun CallButton(machine: MachineState, commands: Commands, onCall: () -> Unit) {
+    val reason = stringResource(R.string.read_only)
+    val colors =
+        if (machine.readOnly) {
+            IconButtonDefaults.iconButtonColors(
+                contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+            )
+        } else {
+            IconButtonDefaults.iconButtonColors()
+        }
+    IconButton(
+        onClick = { if (machine.readOnly) commands.report(reason) else onCall() },
+        enabled = machine.status is Status.Connected && !commands.busy,
+        colors = colors,
+    ) {
+        Icon(painterResource(R.drawable.ic_call), stringResource(R.string.call))
     }
 }

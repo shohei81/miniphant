@@ -79,11 +79,14 @@ class Commands(private val scope: CoroutineScope) {
         }
     }
 
-    private fun refuse(refusal: HubException) {
+    /** Shows [problem] where refusals go: something else the user has to read to get on. */
+    fun report(problem: String) {
         refusals.currentSnackbarData?.dismiss()
         // Not awaited: the snackbar stays up long after the command is over.
-        scope.launch { refusals.showSnackbar(refusal.message.orEmpty()) }
+        scope.launch { refusals.showSnackbar(problem) }
     }
+
+    private fun refuse(refusal: HubException) = report(refusal.message.orEmpty())
 }
 
 @Composable

@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             MiniphantTheme {
-                App(app.hubs, app.notifier, requested, onRequestShown = { requested = null })
+                App(app.hubs, app.calls, app.notifier, requested, onRequestShown = { requested = null })
             }
         }
     }

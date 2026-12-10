@@ -22,6 +22,7 @@ import uniffi.mphant_ffi.Notice
 import uniffi.mphant_ffi.Routine
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.Status
+import uniffi.mphant_ffi.VoiceSettings
 import uniffi.mphant_ffi.pairingLinkAddress
 
 /** A session on one of the paired machines. */
@@ -71,6 +72,18 @@ sealed interface HubEvent {
     class Answered(val bot: BotKey) : HubEvent
 }
 
+/** The receiving end of a voice call. Called on the client core's threads. */
+interface CallLine {
+    /** The next piece of what the bot says, in the format of [HubRepository.sendCallAudio]. */
+    fun audio(machineId: String, audio: ByteArray)
+
+    /** The user spoke over the bot: what was not played yet is not to be played. */
+    fun interrupted(machineId: String)
+
+    /** The call is over without this phone having ended it. */
+    fun ended(machineId: String, reason: String?)
+}
+
 /** How many messages of a conversation are loaded and kept. */
 private const val CHAT_LIMIT = 200
 
@@ -103,6 +116,10 @@ class HubRepository(
      */
     val chats: StateFlow<Map<BotKey, List<ChatMessage>>> = conversations.asStateFlow()
     val events: SharedFlow<HubEvent> = incoming.asSharedFlow()
+
+    /** Where a call's sound and its end are delivered. Audio is too frequent and too urgent for a flow. */
+    @Volatile
+    var callLine: CallLine? = null
 
     init {
         synchronized(lock) {
@@ -269,6 +286,34 @@ class HubRepository(
     @Throws(HubException::class)
     suspend fun removeRoutine(bot: BotKey, routine: String) = hub(bot.machineId).removeRoutine(bot.name, routine)
 
+    /** The speech-to-speech model the machine's bots are called with; null when none is chosen. */
+    @Throws(HubException::class)
+    suspend fun voice(machineId: String): VoiceSettings? = hub(machineId).voice()
+
+    /** Chooses the voice model, or with null none, after which calls cannot be placed. */
+    @Throws(HubException::class)
+    suspend fun setVoice(machineId: String, voice: VoiceSettings?) = hub(machineId).setVoice(voice)
+
+    /**
+     * Places a voice call with [bot]. From its return on, the microphone
+     * goes to [sendCallAudio] and the bot's voice arrives at [callLine].
+     */
+    @Throws(HubException::class)
+    suspend fun startCall(bot: BotKey) = hub(bot.machineId).startCall(bot.name)
+
+    /** Hangs up the call on the machine. */
+    @Throws(HubException::class)
+    suspend fun endCall(machineId: String) = hub(machineId).endCall()
+
+    /**
+     * Hands over what the microphone heard: mono 16-bit samples at
+     * [callSampleRate], a few hundredths of a second at a time. Returns at
+     * once, and does nothing once the machine is gone.
+     */
+    fun sendCallAudio(machineId: String, audio: ByteArray) {
+        synchronized(lock) { connections[machineId]?.hub }?.sendCallAudio(audio)
+    }
+
     private fun hub(machineId: String): Hub =
         synchronized(lock) { connections[machineId]?.hub }
             ?: throw HubException.Closed("this machine is no longer paired")
@@ -380,6 +425,18 @@ class HubRepository(
             synchronized(lock) {
                 if (active) conversations.value += BotKey(id, bot) to emptyList()
             }
+        }
+
+        override fun callAudio(audio: ByteArray) {
+            callLine?.audio(id, audio)
+        }
+
+        override fun callInterrupted() {
+            callLine?.interrupted(id)
+        }
+
+        override fun callEnded(reason: String?) {
+            callLine?.ended(id, reason)
         }
     }
 }

@@ -2,6 +2,7 @@ package dev.miniphant.app
 
 import android.content.res.Resources
 import androidx.annotation.StringRes
+import dev.miniphant.app.call.CallPhase
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.Status
 
@@ -15,6 +16,17 @@ enum class SessionStatus(@param:StringRes val label: Int) {
     Done(R.string.status_done),
     Unknown(R.string.status_unknown),
 }
+
+val CallPhase.label: Int
+    @StringRes get() = when (this) {
+        CallPhase.Connecting -> R.string.call_connecting
+        CallPhase.Listening -> R.string.call_listening
+        CallPhase.Speaking -> R.string.call_speaking
+        CallPhase.Working -> R.string.call_working
+        CallPhase.Muted -> R.string.call_muted
+        CallPhase.Paused -> R.string.call_paused
+        CallPhase.Ended -> R.string.call_ended
+    }
 
 val Session.kind: SessionStatus
     get() = when (status) {
