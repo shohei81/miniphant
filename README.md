@@ -1,3 +1,5 @@
+<p align="center"><img src="design/icon/rounded.png" width="128" alt="Miniphant icon: a small elephant"></p>
+
 # Miniphant
 
 Personal assistants and coding agents, on every machine you own, in one place.
