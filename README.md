@@ -8,8 +8,8 @@ agent terminals alive; Miniphant adds a hub per machine, bots you chat with
 approvals, and native clients for macOS and Android.
 
 Status: early, and not yet used day to day by anyone. The hub, the CLI and
-both apps do what is described here except voice calls, which the hub and
-CLI support and the apps do not yet. See
+both apps do what is described here. Voice calls have only run against a
+scripted provider, never a real one or a real microphone. See
 [docs/design.md](docs/design.md).
 
 ## Build and run
