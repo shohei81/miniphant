@@ -174,6 +174,11 @@ final class GhosttySurfaceView: NSView {
             ) { [weak self] _ in
                 MainActor.assumeIsolated { self?.updateFocus() }
             },
+            center.addObserver(
+                forName: GhosttyRuntime.appearanceDidChange, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateColorScheme() }
+            },
         ]
         startIfReady()
         updateDisplay()
@@ -203,11 +208,6 @@ final class GhosttySurfaceView: NSView {
         updateSize()
     }
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateColorScheme()
-    }
-
     private func updateSize() {
         guard let surface, bounds.width > 0, bounds.height > 0 else { return }
         let backing = convertToBacking(bounds)
@@ -227,12 +227,9 @@ final class GhosttySurfaceView: NSView {
         ghostty_surface_set_occlusion(surface, window.occlusionState.contains(.visible))
     }
 
-    /// Lets a `light:…,dark:…` theme follow the system appearance.
+    /// Lets a `light:…,dark:…` theme follow the app's appearance.
     private func updateColorScheme() {
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let scheme = dark ? GHOSTTY_COLOR_SCHEME_DARK : GHOSTTY_COLOR_SCHEME_LIGHT
-        runtime.setColorScheme(scheme)
-        if let surface { ghostty_surface_set_color_scheme(surface, scheme) }
+        if let surface { ghostty_surface_set_color_scheme(surface, runtime.colorScheme) }
     }
 
     // MARK: - Focus

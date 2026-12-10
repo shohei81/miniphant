@@ -1,76 +1,52 @@
 import MphantFFI
 import SwiftUI
 
-/// One bot: its conversation, with its routines beside it in an inspector.
+/// One bot: its name and what answers for it, the ways to call it, see its
+/// routines and change it, and below that its conversation.
 struct BotDetailView: View {
     let model: AppModel
     let machine: MachineConnection
     let ref: BotRef
-    @AppStorage("showRoutines") private var showRoutines = true
 
     var body: some View {
         if let bot = machine.bot(named: ref.bot) {
-            BotChatView(model: model, machine: machine, bot: bot)
-                // A fresh view per bot, so each gets its own draft and scroll position.
-                .id(ref)
-                .navigationTitle(bot.title)
-                .navigationSubtitle("\(machine.name) · \(bot.engineLabel)")
-                .inspector(isPresented: $showRoutines) {
-                    RoutinesView(model: model, machine: machine, ref: ref, bot: bot)
-                        .inspectorColumnWidth(min: 220, ideal: 280, max: 420)
-                }
-                .toolbar {
-                    ToolbarItemGroup {
-                        Group {
-                            Button {
-                                if model.call?.ref == ref {
-                                    model.endCall()
-                                } else {
-                                    model.startCall(ref)
-                                }
-                            } label: {
-                                if model.call?.ref == ref {
-                                    Label("End Call", systemImage: "phone.down.fill")
-                                } else {
-                                    Label("Call", systemImage: "phone")
-                                }
-                            }
-                            .help(
-                                !machine.control
-                                    ? "This device is paired read-only and cannot call"
-                                    : model.call?.ref == ref ? "End the call" : "Talk with the bot")
-                            Button {
-                                model.resettingBot = ref
-                            } label: {
-                                Label("New Conversation", systemImage: "square.and.pencil")
-                            }
-                            .help("Start the conversation over")
-                            Button {
+            let onCall = model.call.map { $0.ref == ref && $0.isUp } ?? false
+            VStack(spacing: 0) {
+                PaneHeader(model: model, name: bot.title, detail: bot.engineLabel) {
+                    IconButton(
+                        symbol: "waveform", label: onCall ? "End call" : "Call", on: onCall
+                    ) {
+                        if onCall {
+                            model.endCall()
+                        } else {
+                            model.startCall(ref)
+                        }
+                    }
+                    .disabled(!machine.control || machine.state != .connected)
+                    IconButton(symbol: "clock", label: "Routines") {
+                        model.routines = ref
+                    }
+                    IconMenu(symbol: "ellipsis", label: "More") {
+                        [
+                            .item("Edit bot…", enabled: machine.control) {
                                 model.botSheet = .edit(ref)
-                            } label: {
-                                Label("Edit Bot", systemImage: "slider.horizontal.3")
-                            }
-                            .help("Change the bot's title, engine or instructions")
-                            Button {
+                            },
+                            .item("New conversation…", enabled: machine.control) {
+                                model.resettingBot = ref
+                            },
+                            .separator,
+                            .item("Remove bot…", enabled: machine.control) {
                                 model.removingBot = ref
-                            } label: {
-                                Label("Remove Bot", systemImage: "trash")
-                            }
-                            .help("Remove this bot")
-                        }
-                        .disabled(!machine.control)
-                        Button {
-                            showRoutines.toggle()
-                        } label: {
-                            Label("Routines", systemImage: "calendar.badge.clock")
-                        }
-                        .help("Show or hide the bot's routines")
+                            },
+                        ]
                     }
                 }
+                BotChatView(model: model, machine: machine, bot: bot)
+                    // A fresh view per bot, so each gets its own draft and scroll position.
+                    .id(ref)
+            }
         } else if machine.state == .connected {
-            ContentUnavailableView(
-                "Bot Removed", systemImage: "person.crop.circle.badge.xmark",
-                description: Text("This bot no longer exists on “\(machine.name)”."))
+            EmptyNote("This bot was removed")
         } else {
             ConnectingView(machine: machine)
         }
@@ -82,96 +58,13 @@ extension Bot {
     var engineLabel: String {
         model.map { "\(engine) · \($0)" } ?? engine
     }
-}
 
-/// The work a bot starts by itself, with add and remove.
-private struct RoutinesView: View {
-    let model: AppModel
-    let machine: MachineConnection
-    let ref: BotRef
-    let bot: Bot
-    @ViewState private var adding = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Routines")
-                    .font(.headline)
-                Spacer()
-                Button {
-                    adding = true
-                } label: {
-                    Label("Add Routine", systemImage: "plus")
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help("Add a routine")
-                .disabled(!machine.control)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            if !machine.control {
-                ReadOnlyLine()
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-            }
-            Divider()
-            if bot.routines.isEmpty {
-                Text(
-                    "No routines. A routine is work the bot starts by itself, at a time of day or on an interval."
-                )
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding(12)
-                Spacer(minLength: 0)
-            } else {
-                List(bot.routines, id: \.name) { routine in
-                    RoutineRow(routine: routine, canRemove: machine.control) {
-                        model.removeRoutine(routine.name, from: ref)
-                    }
-                }
-            }
+    /// A row's second line: what answers, and how many routines it has.
+    var detail: String {
+        switch routines.count {
+        case 0: engineLabel
+        case 1: "\(engineLabel) · 1 routine"
+        case let count: "\(engineLabel) · \(count) routines"
         }
-        .sheet(isPresented: $adding) {
-            RoutineSheet(machine: machine, bot: bot)
-        }
-    }
-}
-
-/// Name, schedule, whether it acts or only reports, and the instruction.
-private struct RoutineRow: View {
-    let routine: Routine
-    let canRemove: Bool
-    let remove: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack {
-                Text(routine.name)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                Spacer()
-                Button(action: remove) {
-                    Label("Remove Routine “\(routine.name)”", systemImage: "trash")
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help("Remove this routine")
-                .disabled(!canRemove)
-            }
-            Text(schedule)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(routine.what)
-                .font(.callout)
-                .lineLimit(4)
-        }
-        .padding(.vertical, 2)
-    }
-
-    private var schedule: String {
-        var parts = [routine.schedule, routine.report ? "reports only" : "acts"]
-        if let until = routine.until { parts.append("until \(until)") }
-        return parts.joined(separator: " · ")
     }
 }

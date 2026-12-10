@@ -1,8 +1,9 @@
 import MphantFFI
 import SwiftUI
 
-/// A bot's conversation: what was said, what the bot did, what waits for the
-/// user's decision, and a field to say more.
+/// A bot's conversation in one centred column: what was said, what the bot
+/// did, what waits for the user's decision, and at the bottom the composer,
+/// or the bar of a call in its place.
 struct BotChatView: View {
     let model: AppModel
     let machine: MachineConnection
@@ -15,8 +16,12 @@ struct BotChatView: View {
     @ViewState private var atBottom = true
     /// The height of the message list, to tell its resizing from scrolling.
     @ViewState private var viewport: CGFloat = 0
+    /// The height of the conversation, to tell its growing from scrolling.
+    @ViewState private var extent: CGFloat = 0
 
     private static let bottom = "bottom"
+    /// Read where the conversation is measured, which is off the main actor.
+    private nonisolated static let content = "content"
 
     private var ref: BotRef { BotRef(machine: machine.id, bot: bot.name) }
 
@@ -24,177 +29,155 @@ struct BotChatView: View {
         let chat = machine.chat(for: bot.name)
         let approvals = machine.approvals.filter { $0.bot == bot.name }
         VStack(spacing: 0) {
-            messageList(chat)
-            if let call = model.call, call.ref == ref {
-                // On a call the panel takes the place of everything typed.
-                Divider()
-                CallPanel(model: model, call: call, bot: bot)
+            if chat.loaded, chat.messages.isEmpty, approvals.isEmpty, chat.failure == nil {
+                EmptyNote("Say something to \(bot.title)")
             } else {
-                if !approvals.isEmpty {
-                    Divider()
-                    VStack(spacing: 8) {
-                        ForEach(approvals, id: \.id) { approval in
-                            ApprovalCard(
-                                model: model,
-                                pending: AppModel.PendingApproval(
-                                    machine: machine, approval: approval))
-                        }
-                    }
-                    .padding(12)
-                }
-                if bot.busy {
-                    Divider()
-                    workingBar
-                }
-                Divider()
-                composer
+                conversation(chat, approvals: approvals)
             }
+            dock
         }
         // Again whenever the bot behind this view changes; reconnects reload
         // through the machine.
         .task(id: ref) { await machine.loadHistory(for: bot.name) }
+        .onExitCommand(perform: stop)
     }
 
-    private func messageList(_ chat: ChatLog) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(spacing: 0) {
-                    if let failure = chat.failure {
-                        Label(failure, systemImage: "exclamationmark.triangle")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 12)
-                    }
-                    if chat.loaded, chat.messages.isEmpty {
-                        Text("Say something to \(bot.title).")
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 40)
-                    }
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(chat.messages, id: \.seq) { message in
-                            MessageView(message: message)
-                        }
-                    }
-                    .padding(16)
-                    Color.clear
-                        .frame(height: 1)
-                        .id(Self.bottom)
-                        .onGeometryChange(for: Position.self) { marker in
-                            // Within a line or two of the end counts as at the end.
-                            let viewport = marker.bounds(of: .scrollView)?.height ?? 0
-                            return Position(
-                                atBottom: marker.frame(in: .scrollView).maxY <= viewport + 40,
-                                viewport: viewport)
-                        } action: { position in
-                            let resized = position.viewport != viewport
-                            viewport = position.viewport
-                            if atBottom, !position.atBottom, resized {
-                                // What sits below the list grew over its end;
-                                // nobody scrolled away.
-                                proxy.scrollTo(Self.bottom, anchor: .bottom)
-                            } else {
-                                atBottom = position.atBottom
+    // MARK: - Conversation
+
+    private func conversation(_ chat: ChatLog, approvals: [Approval]) -> some View {
+        GeometryReader { pane in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        column(chat, approvals: approvals)
+                        Color.clear
+                            .frame(height: Size.line)
+                            .id(Self.bottom)
+                            .onGeometryChange(for: Position.self) { marker in
+                                // Within a line or two of the end counts as at the end.
+                                let viewport = marker.bounds(of: .scrollView)?.height ?? 0
+                                return Position(
+                                    atBottom: marker.frame(in: .scrollView).maxY
+                                        <= viewport + Space.x48,
+                                    viewport: viewport,
+                                    extent: marker.frame(in: .named(Self.content)).maxY)
+                            } action: { position in
+                                let moved =
+                                    position.viewport != viewport || position.extent != extent
+                                viewport = position.viewport
+                                extent = position.extent
+                                if atBottom, !position.atBottom, moved {
+                                    // The conversation grew past its end, by a card
+                                    // or a long answer, or what sits below the list
+                                    // grew over it; nobody scrolled away.
+                                    proxy.scrollTo(Self.bottom, anchor: .bottom)
+                                } else {
+                                    atBottom = position.atBottom
+                                }
                             }
-                        }
+                    }
+                    .coordinateSpace(.named(Self.content))
+                    // A short conversation rests on the composer.
+                    .frame(maxWidth: .infinity, minHeight: pane.size.height, alignment: .bottom)
+                    .overlayScrollers()
                 }
-                .frame(maxWidth: .infinity)
-            }
-            .background(Color(nsColor: .textBackgroundColor))
-            .onChange(of: Progress(chat)) {
-                if atBottom { proxy.scrollTo(Self.bottom, anchor: .bottom) }
-            }
-            .onChange(of: chat.loaded) {
-                proxy.scrollTo(Self.bottom, anchor: .bottom)
-            }
-            .onAppear {
-                proxy.scrollTo(Self.bottom, anchor: .bottom)
+                // Nothing of the conversation shows through the header above it.
+                .clipped()
+                .onChange(of: Progress(chat, approvals: approvals.count, busy: bot.busy)) {
+                    if atBottom { proxy.scrollTo(Self.bottom, anchor: .bottom) }
+                }
+                .onChange(of: chat.loaded) {
+                    proxy.scrollTo(Self.bottom, anchor: .bottom)
+                }
+                .onAppear {
+                    proxy.scrollTo(Self.bottom, anchor: .bottom)
+                }
             }
         }
+    }
+
+    private func column(_ chat: ChatLog, approvals: [Approval]) -> some View {
+        VStack(alignment: .leading, spacing: Space.x14) {
+            if let failure = chat.failure {
+                ErrorLine(message: failure, style: .chat)
+            }
+            LazyVStack(alignment: .leading, spacing: Space.x14) {
+                ForEach(Entry.grouping(chat.messages)) { entry in
+                    EntryView(entry: entry)
+                }
+            }
+            ForEach(Array(approvals.enumerated()), id: \.element.id) { index, approval in
+                ApprovalCard(
+                    model: model,
+                    pending: AppModel.PendingApproval(machine: machine, approval: approval),
+                    primary: index == 0)
+            }
+            // Before the first word or step of a turn there is nothing else
+            // to show that the bot is at it.
+            if bot.busy, chat.messages.allSatisfy(\.done) {
+                Spinner()
+            }
+        }
+        .frame(maxWidth: Size.column)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, Space.x24)
+        .padding(.bottom, Space.x14)
     }
 
     /// Where the end of the conversation is, in a list of this height.
     private struct Position: Equatable {
         let atBottom: Bool
         let viewport: CGFloat
+        let extent: CGFloat
     }
 
     /// What grows as a conversation moves on; a change means "follow it".
     private struct Progress: Equatable {
         let count: Int
         let lastLength: Int
+        let approvals: Int
+        let busy: Bool
 
         @MainActor
-        init(_ chat: ChatLog) {
+        init(_ chat: ChatLog, approvals: Int, busy: Bool) {
             count = chat.messages.count
             lastLength = chat.messages.last?.text.utf8.count ?? 0
+            self.approvals = approvals
+            self.busy = busy
         }
     }
 
-    private var workingBar: some View {
-        HStack(spacing: 8) {
-            ProgressView()
-                .controlSize(.small)
-            Text("\(bot.title) is working…")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Button("Stop") { model.stopBot(ref) }
-                .controlSize(.small)
-                .disabled(!machine.control)
-                .help("Interrupt what the bot is doing")
+    // MARK: - Dock
+
+    private var dock: some View {
+        VStack(alignment: .leading, spacing: Space.x8) {
+            if let call = model.call, call.ref == ref {
+                if case .ended(let obstacle) = call.phase {
+                    CallEnded(model: model, obstacle: obstacle)
+                    composer
+                } else {
+                    CallBar(model: model, call: call, title: bot.title)
+                }
+            } else {
+                composer
+            }
+            if let sendError {
+                ErrorLine(message: sendError)
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(.bar)
+        .frame(maxWidth: Size.column)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, Space.x24)
+        .padding(.bottom, Size.dockInset)
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !machine.control {
-                ReadOnlyLine()
-            }
-            if let sendError {
-                Label(sendError, systemImage: "exclamationmark.octagon.fill")
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
-            }
-            HStack(alignment: .bottom, spacing: 8) {
-                ComposerField(
-                    text: $draft, isEnabled: machine.control,
-                    focusRequests: model.promptFocusRequests, onSend: send
-                )
-                .overlay(alignment: .topLeading) {
-                    if draft.isEmpty {
-                        Text("Message \(bot.title)")
-                            .foregroundStyle(.tertiary)
-                            .padding(.leading, 9)
-                            .padding(.top, 6)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .background(
-                    Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6)
-                )
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.separator))
-                Button {
-                    model.startCall(ref)
-                } label: {
-                    Label("Call", systemImage: "phone")
-                }
-                .labelStyle(.iconOnly)
-                .disabled(!machine.control)
-                .help(
-                    machine.control
-                        ? "Talk with \(bot.title)" : "This device is paired read-only and cannot call")
-                Button("Send", action: send)
-                    .disabled(
-                        !machine.control
-                            || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .padding(12)
-        .background(.bar)
+        Composer(
+            text: $draft,
+            placeholder: machine.control
+                ? "Message \(bot.title)" : "This device is paired read-only",
+            isEnabled: machine.control, canStop: bot.busy,
+            focusRequests: model.promptFocusRequests, onSend: send, onStop: stop)
     }
 
     /// The hub takes a message even while the bot is busy and queues it.
@@ -214,150 +197,172 @@ struct BotChatView: View {
             }
         }
     }
+
+    /// Interrupts what the bot is doing.
+    private func stop() {
+        guard machine.control, bot.busy else { return }
+        model.stopBot(ref)
+    }
 }
 
-/// One entry of a conversation, drawn by who it is from.
-private struct MessageView: View {
-    let message: ChatMessage
+/// One thing in the column: a message, or the steps a bot took in a row,
+/// which sit together as one block.
+private enum Entry: Identifiable {
+    case message(ChatMessage)
+    case steps([ChatMessage])
+
+    var id: UInt64 {
+        switch self {
+        case .message(let message): message.seq
+        case .steps(let steps): steps[0].seq
+        }
+    }
+
+    static func grouping(_ messages: [ChatMessage]) -> [Entry] {
+        var entries: [Entry] = []
+        for message in messages {
+            if message.role == .action, case .steps(let steps) = entries.last {
+                entries[entries.count - 1] = .steps(steps + [message])
+            } else {
+                entries.append(message.role == .action ? .steps([message]) : .message(message))
+            }
+        }
+        return entries
+    }
+}
+
+private struct EntryView: View {
+    let entry: Entry
+    @Environment(\.theme) private var theme
 
     var body: some View {
-        content
-            .help(
-                Date(timeIntervalSince1970: TimeInterval(message.at))
-                    .formatted(date: .abbreviated, time: .shortened))
+        switch entry {
+        case .steps(let steps):
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(steps, id: \.seq) { step in
+                    StepLine(message: step)
+                        .help(time(of: step))
+                }
+            }
+        case .message(let message):
+            content(message)
+                .help(time(of: message))
+        }
     }
 
     @ViewBuilder
-    private var content: some View {
+    private func content(_ message: ChatMessage) -> some View {
         switch message.role {
         case .user:
-            bubble(tint: Color.accentColor.opacity(0.18))
+            bubble(message.text)
         case .routine:
-            VStack(alignment: .trailing, spacing: 3) {
-                Label("From a routine", systemImage: "calendar.badge.clock")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                bubble(tint: Color.secondary.opacity(0.15))
+            VStack(alignment: .trailing, spacing: Space.x4) {
+                DetailText("From a routine")
+                bubble(message.text)
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
         case .bot:
-            VStack(alignment: .leading, spacing: 6) {
+            if message.text.isEmpty, !message.done {
+                Spinner()
+            } else {
                 MarkdownView(source: message.text)
-                if !message.done {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel("Still writing")
-                }
             }
-            .frame(maxWidth: 680, alignment: .leading)
         case .action:
-            ActionLine(message: message)
+            StepLine(message: message)
         case .problem:
-            Label(message.text, systemImage: "exclamationmark.octagon.fill")
-                .foregroundStyle(.red)
-                .textSelection(.enabled)
-                .padding(10)
-                .frame(maxWidth: 680, alignment: .leading)
-                .background(.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            ErrorLine(message: message.text, style: .chat)
         }
     }
 
-    private func bubble(tint: Color) -> some View {
-        Text(message.text)
+    /// Your message: a fill bubble at the right.
+    private func bubble(_ text: String) -> some View {
+        Text(text)
+            .text(.chat)
             .textSelection(.enabled)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(tint, in: RoundedRectangle(cornerRadius: 12))
-            .frame(maxWidth: 520, alignment: .trailing)
+            .padding(.horizontal, Space.x14)
+            .padding(.vertical, Space.x8)
+            .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.bubble))
+            .frame(maxWidth: Size.column * Size.bubbleShare, alignment: .trailing)
             .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private func time(of message: ChatMessage) -> String {
+        Date(timeIntervalSince1970: TimeInterval(message.at))
+            .formatted(date: .abbreviated, time: .shortened)
     }
 }
 
-/// Something the bot did, on one line: running, done, or failed.
-private struct ActionLine: View {
+/// Something the bot did, on one line of secondary text. A spinner leads it
+/// while it runs; it is red if it failed.
+private struct StepLine: View {
     let message: ChatMessage
-
-    private var failed: Bool { message.failed }
+    @Environment(\.theme) private var theme
 
     var body: some View {
-        HStack(spacing: 6) {
-            Group {
-                if !message.done {
-                    ProgressView()
-                        .controlSize(.mini)
-                } else if failed {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.red)
-                } else {
-                    Image(systemName: "checkmark.circle")
-                        .foregroundStyle(.secondary)
-                }
+        HStack(spacing: Space.x8) {
+            if !message.done {
+                Spinner()
+                    .accessibilityHidden(true)
             }
-            .frame(width: 16)
             Text(message.text)
-                .font(.system(.callout, design: .monospaced))
-                .foregroundStyle(failed ? .red : .secondary)
+                .text(.step)
+                .foregroundStyle(message.failed ? theme.danger : theme.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .help(message.text)
+                .textSelection(.enabled)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityValue(!message.done ? "Running" : failed ? "Failed" : "Done")
+        .accessibilityValue(!message.done ? Mark.working.label : message.failed ? "failed" : "")
     }
 }
 
-/// Something that waits for the user's decision, with exactly what would be
-/// done and the two answers.
+/// Something that waits for the user's decision: what would be done, who
+/// asks, the exact input, and the two answers.
 struct ApprovalCard: View {
     let model: AppModel
     let pending: AppModel.PendingApproval
+    /// Whether Allow is the one primary button of the view it is in.
+    var primary = true
+    /// Leads to the asking bot's chat, where the card is shown outside it.
+    var opensChat = false
 
     var body: some View {
         let machine = pending.machine
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "hand.raised.fill")
-                    .foregroundStyle(.orange)
-                Text("\(pending.asker) asks to")
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(machine.name)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Text(pending.approval.title)
-                .font(.system(.body, design: .monospaced).weight(.medium))
-                .textSelection(.enabled)
+        Card {
+            CardTitle(title: pending.approval.title, detail: asking)
             if !pending.approval.detail.isEmpty {
-                ScrollView([.vertical, .horizontal]) {
-                    Text(pending.approval.detail)
-                        .font(.system(.callout, design: .monospaced))
-                        .textSelection(.enabled)
-                        .fixedSize()
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 120)
-                .fixedSize(horizontal: false, vertical: true)
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                Well(text: pending.approval.detail)
             }
-            HStack {
-                if !machine.control {
-                    ReadOnlyLine()
+            HStack(spacing: Space.x8) {
+                if opensChat, let bot = pending.approval.bot {
+                    Button("Open chat") {
+                        model.bot = BotRef(machine: machine.id, bot: bot)
+                        model.show(.bots)
+                    }
+                    .buttonStyle(.pill(.plain))
                 }
-                Spacer()
+                if !machine.control {
+                    DetailText("This device is paired read-only")
+                }
+                Spacer(minLength: 0)
                 Group {
                     Button("Deny") { model.decide(pending.ref, allow: false) }
+                        .buttonStyle(.pill)
                     Button("Allow") { model.decide(pending.ref, allow: true) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.pill(primary ? .primary : .normal))
                 }
                 .disabled(!machine.control || model.deciding.contains(pending.ref))
             }
         }
-        .padding(12)
-        .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.orange.opacity(0.35)))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Approval: \(pending.approval.title)")
+    }
+
+    /// Who asks, and on which machine when there are several.
+    private var asking: String {
+        let asker =
+            // In the bot's own chat its machine is already known.
+            opensChat && model.machines.count > 1
+            ? "\(pending.asker) on \(pending.machine.name)" : pending.asker
+        return "\(asker) asks before it does this"
     }
 }

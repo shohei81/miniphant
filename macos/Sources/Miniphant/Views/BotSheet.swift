@@ -21,68 +21,69 @@ struct BotSheet: View {
     @ViewState private var loading = true
     @ViewState private var failure: String?
     @ViewState private var busy = false
-    @FocusState private var focus: Field?
+    @FocusState private var focus: Focus?
 
-    private enum Field {
+    private enum Focus {
         case name, title
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(heading)
-                .font(.headline)
-            Text(
-                "A bot keeps its instructions, memory and conversation whichever engine answers for it."
-            )
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-
-            Form {
+        SheetFrame(
+            title: heading,
+            message:
+                "A bot keeps its instructions, memory and conversation whichever engine answers for it.",
+            width: Size.wideSheet
+        ) {
+            VStack(alignment: .leading, spacing: Space.x12) {
                 identity
                 enginePicker
                 if isProvider {
-                    TextField("Model", text: $modelName, prompt: Text("The provider's name for it"))
+                    Field(label: "Model") {
+                        TextBox(
+                            label: "Model", prompt: "The provider's name for it", text: $modelName)
+                    }
                     if selected?.ready == false {
-                        SecureField(
-                            "API key", text: $apiKey,
-                            prompt: Text("Goes to the hub's vault, not kept on this Mac"))
+                        Field(
+                            label: "API key", note: "Goes to the hub's vault, not kept on this Mac"
+                        ) {
+                            TextBox(label: "API key", text: $apiKey, secure: true)
+                        }
                     }
                 }
-                TextField(
-                    "Working directory", text: $cwd,
-                    prompt: Text("Optional; the bot's own directory otherwise"))
-                LabeledContent("Instructions") {
+                Field(
+                    label: "Working directory",
+                    note: "Optional; the bot's own directory otherwise"
+                ) {
+                    TextBox(label: "Working directory", text: $cwd)
+                }
+                Field(label: "Instructions") {
                     TextEditor(text: $instructions)
-                        .font(.body)
-                        .frame(height: 120)
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(.separator))
+                        .scrollContentBackground(.hidden)
+                        .scrollIndicators(.never)
+                        // The editor's text starts where a field's does.
+                        .padding(.horizontal, -Size.editorInset)
+                        .padding(.vertical, Space.x6)
+                        .frame(height: Size.editor)
+                        .fieldBox()
+                        .accessibilityLabel("Instructions")
                 }
             }
             .disabled(loading)
-
             if let failure {
-                Label(failure, systemImage: "exclamationmark.octagon.fill")
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
+                ErrorLine(message: failure)
             }
-
-            HStack {
-                if loading {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button(isEditing ? "Save" : "Create", action: submit)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(busy || loading || !isComplete)
+        } actions: {
+            if loading {
+                Spinner()
             }
+            Button("Cancel") { dismiss() }
+                .buttonStyle(.pill)
+                .keyboardShortcut(.cancelAction)
+            Button(isEditing ? "Save" : "Create", action: submit)
+                .buttonStyle(.pill(.primary))
+                .keyboardShortcut(.defaultAction)
+                .disabled(busy || loading || !isComplete)
         }
-        .padding(20)
-        .frame(width: 520)
         .onAppear(perform: prefill)
         // Each time the sheet is shown, and again when another machine is
         // chosen: readiness changes as harnesses are installed and keys stored.
@@ -96,62 +97,64 @@ struct BotSheet: View {
         switch request {
         case .create:
             if model.machinesForNewBot.count > 1 {
-                Picker("Machine", selection: $machineID) {
-                    ForEach(model.machinesForNewBot) { machine in
-                        Text(machine.name).tag(UUID?.some(machine.id))
-                    }
+                Field(label: "Machine") {
+                    Select(
+                        label: "Machine", selection: $machineID,
+                        options: model.machinesForNewBot.map {
+                            SelectOption(value: UUID?.some($0.id), title: $0.name)
+                        },
+                        wide: true)
                 }
             }
-            TextField("Name", text: $name, prompt: Text("a-z, 0-9 and -"))
-                .focused($focus, equals: .name)
+            Field(label: "Name") {
+                TextBox(label: "Name", prompt: "a-z, 0-9 and -", text: $name)
+                    .focused($focus, equals: .name)
+            }
         case .edit(let ref):
-            LabeledContent("Name", value: ref.bot)
+            Field(label: "Name") {
+                Text(ref.bot)
+                    .text(.body)
+                    .textSelection(.enabled)
+            }
         }
-        TextField("Title", text: $title, prompt: Text("How the bot is shown, e.g. Mail bot"))
-            .focused($focus, equals: .title)
+        Field(label: "Title") {
+            TextBox(label: "Title", prompt: "How the bot is shown, e.g. Mail bot", text: $title)
+                .focused($focus, equals: .title)
+        }
     }
 
+    /// The chosen engine's own title says when it cannot answer yet, and why.
     private var enginePicker: some View {
-        LabeledContent("Engine") {
-            VStack(alignment: .leading, spacing: 4) {
-                Picker("Engine", selection: $engine) {
-                    Section("Harnesses") {
-                        ForEach(engines.filter { !$0.provider }, id: \.name) { choice in
-                            Text(label(choice)).tag(choice.name)
-                        }
-                    }
-                    Section("Model providers") {
-                        ForEach(engines.filter(\.provider), id: \.name) { choice in
-                            Text(label(choice)).tag(choice.name)
-                        }
-                    }
-                    // An engine set by hand in the bot's files stays selectable.
-                    if !engine.isEmpty, selected == nil {
-                        Section("Custom") {
-                            Text(engine).tag(engine)
-                        }
-                    }
-                }
-                .labelsHidden()
-                if let selected, !selected.ready {
-                    Text(
-                        selected.provider
-                            ? "\(selected.name) needs an API key before it can answer."
-                            : "\(selected.name) is not installed on \(machine?.name ?? "the machine"); the bot cannot answer until it is."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
+        Field(label: "Engine") {
+            Select(label: "Engine", selection: $engine, options: engineOptions, wide: true)
+        }
+    }
+
+    /// Harnesses, then model providers, then an engine set by hand in the
+    /// bot's files, which stays selectable.
+    private var engineOptions: [SelectOption<String>] {
+        var options: [SelectOption<String>] = []
+        func add(_ choices: [EngineChoice], under header: String) {
+            for (index, choice) in choices.enumerated() {
+                options.append(
+                    SelectOption(
+                        value: choice.name, title: label(choice), header: index == 0 ? header : nil)
+                )
             }
         }
+        add(engines.filter { !$0.provider }, under: "Harnesses")
+        add(engines.filter(\.provider), under: "Model providers")
+        if !engine.isEmpty, selected == nil {
+            options.append(SelectOption(value: engine, title: engine, header: "Custom"))
+        }
+        return options
     }
 
     private func label(_ choice: EngineChoice) -> String {
         if choice.ready { return choice.name }
         let reason =
             choice.provider
-            ? "Needs an API key" : "Not installed on \(machine?.name ?? "the machine")"
+            ? "needs an API key" : "not installed on \(machine?.name ?? "the machine")"
         return "\(choice.name) — \(reason)"
     }
 
@@ -163,7 +166,7 @@ struct BotSheet: View {
 
     private var heading: String {
         switch request {
-        case .create: "New Bot"
+        case .create: "New bot"
         case .edit(let ref): "Edit “\(editedBot?.title ?? ref.bot)”"
         }
     }
@@ -255,8 +258,8 @@ struct BotSheet: View {
                         name: name, title: title, engine: engine,
                         model: isProvider ? modelName : nil, cwd: cwd.isEmpty ? nil : cwd,
                         instructions: instructions)
-                    model.tab = .bots
-                    model.selection = .bot(BotRef(machine: machine.id, bot: name))
+                    model.bot = BotRef(machine: machine.id, bot: name)
+                    model.show(.bots)
                 case .edit(let ref):
                     try await machine.editBot(
                         ref.bot, title: title, engine: engine,

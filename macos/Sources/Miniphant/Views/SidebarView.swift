@@ -1,432 +1,338 @@
 import MphantFFI
 import SwiftUI
 
-/// The left rail. Two tabs: every session, grouped by machine and workspace
-/// under an inbox and a search field, and the roster of bots by machine.
+/// The left rail: the strip with the window's buttons and the `+` menu, the
+/// three tabs, the chosen tab's list, and the way into the settings.
 struct SidebarView: View {
     @Bindable var model: AppModel
-    @FocusState private var focus: Field?
-    @ViewState private var newName = ""
+    @FocusState private var focus: Focus?
 
-    private enum Field {
+    private enum Focus {
         case search, list
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Show", selection: $model.tab) {
-                Text("Sessions").tag(SidebarTab.sessions)
-                Text("Bots").tag(SidebarTab.bots)
+            HStack {
+                Spacer()
+                IconMenu(symbol: "plus", label: "New") {
+                    [
+                        .item("New bot…", enabled: !model.machinesForNewBot.isEmpty) {
+                            model.botSheet = .create
+                        },
+                        .item("Add machine…") { model.pairing = .add },
+                    ]
+                }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 10)
-            .padding(.bottom, 8)
+            .padding(.trailing, Space.x2)
+            .frame(height: Size.header)
 
-            switch model.tab {
-            case .sessions:
-                sessionsRail
-                sessionList
-            case .bots:
-                botsRail
-                botList
+            Tabs(
+                selection: $model.tab,
+                items: SidebarTab.allCases.map { tab in
+                    TabItem(
+                        value: tab, title: tab.title,
+                        attention: tab == .inbox && model.inboxCount > 0)
+                }
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, Space.x10)
+
+            if model.tab == .sessions, model.searching {
+                searchField
             }
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    switch model.tab {
+                    case .sessions: sessions
+                    case .bots: bots
+                    case .inbox: inbox
+                    }
+                }
+                // A list of its own per tab: rows of different tabs can stand
+                // for the same session and must not be taken for each other.
+                .id(model.tab)
+                .overlayScrollers()
+            }
+            .clipped()
+            .focusable()
+            .focusEffectDisabled()
+            .focused($focus, equals: .list)
+            .onMoveCommand(perform: move)
+
+            IconButton(symbol: "slider.horizontal.3", label: "Settings") {
+                model.settings = .general
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Space.x2)
         }
-        // Without this the search field, as the first text control, takes
-        // the keyboard when the window opens.
+        .padding(.horizontal, Space.x10)
+        .padding(.bottom, Space.x10)
+        // Without this the first text control takes the keyboard when the
+        // window opens.
         .defaultFocus($focus, .list)
+        // The search field goes when it is left empty.
+        .onChange(of: focus) {
+            if focus != .search, !model.isSearching { model.searching = false }
+        }
         .onChange(of: model.searchFocusRequests) {
             focus = .search
-        }
-        .alert(
-            "Rename Machine", isPresented: presenting($model.renaming), presenting: model.renaming
-        ) {
-            machine in
-            TextField("Name", text: $newName)
-            Button("Rename") { model.rename(machine, to: newName) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("The name is only used in this app. Leave it empty to use the hub's name.")
-        }
-        .onChange(of: model.renaming?.id) {
-            newName = model.renaming?.customName ?? ""
-        }
-        .confirmationDialog(
-            "Remove “\(model.removing?.name ?? "")”?", isPresented: presenting($model.removing),
-            presenting: model.removing
-        ) { machine in
-            Button("Remove", role: .destructive) { model.remove(machine) }
-        } message: { _ in
-            Text(
-                "Its pairing link is deleted from the Keychain. To stop the hub from accepting the link, also run “mphd revoke” on that machine."
-            )
         }
     }
 
     // MARK: - Sessions
 
-    /// The fixed top of the Sessions tab; only the sessions below it scroll.
-    private var sessionsRail: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            RailButton(title: "New machine", systemImage: "plus") {
-                model.pairing = .add
-            }
-            RailButton(
-                title: "Inbox", systemImage: "tray", count: model.inboxCount,
-                selected: model.selection == .inbox
-            ) {
-                model.selection = .inbox
-            }
-            searchField
-                .padding(.top, 6)
-        }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 6)
-    }
-
-    private var sessionList: some View {
-        List(selection: $model.selection) {
-            ForEach(model.machines) { machine in
-                let workspaces = model.workspaces(of: machine)
-                // A search hides machines without a match.
-                if !model.isSearching || !workspaces.isEmpty {
-                    Section {
-                        SessionRows(model: model, machine: machine, workspaces: workspaces)
-                    } header: {
-                        MachineHeader(machine: machine)
-                            .contextMenu { machineMenu(machine) }
+    @ViewBuilder
+    private var sessions: some View {
+        ForEach(model.machines) { machine in
+            let sessions = model.sessions(of: machine)
+            // A search hides machines without a match.
+            if !model.isSearching || !sessions.isEmpty {
+                header(machine)
+                MachineNotice(model: model, machine: machine, forSessions: true)
+                if machine.state == .connected, machine.herdrOnline, machine.sessions.isEmpty {
+                    ListNote("No sessions")
+                }
+                // A hub's ids are only unique on its machine, so a row is
+                // told apart by both.
+                ForEach(
+                    sessions.map {
+                        (ref: SessionRef(machine: machine.id, session: $0.id), session: $0)
+                    },
+                    id: \.ref
+                ) { item in
+                    let ref = item.ref
+                    let session = item.session
+                    Row(
+                        name: session.name, detail: session.detail, mark: session.state.mark,
+                        selected: model.session == ref, dimmed: machine.state != .connected
+                    ) {
+                        model.session = ref
+                        focus = .list
                     }
                 }
             }
-
-            if model.isSearching, model.machines.allSatisfy({ model.workspaces(of: $0).isEmpty }) {
-                Text("No matching sessions")
-                    .foregroundStyle(.secondary)
-            }
         }
-        .listStyle(.sidebar)
-        .focused($focus, equals: .list)
+        if model.isSearching, model.machines.allSatisfy({ model.sessions(of: $0).isEmpty }) {
+            ListNote("No matching sessions")
+        }
     }
 
     private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-            TextField("Search", text: $model.searchText)
-                .textFieldStyle(.plain)
-                .focused($focus, equals: .search)
-                .onExitCommand { model.searchText = "" }
-            if !model.searchText.isEmpty {
-                Button {
-                    model.searchText = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.vertical, 4)
-        .padding(.horizontal, 6)
-        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+        TextBox(label: "Search sessions", prompt: "Search sessions", text: $model.searchText)
+            .focused($focus, equals: .search)
+            .onExitCommand { model.endSearch() }
+            .padding(.bottom, Space.x10)
     }
 
     // MARK: - Bots
 
-    private var botsRail: some View {
-        RailButton(title: "New bot", systemImage: "plus") {
-            model.botSheet = .create
-        }
-        .disabled(model.machinesForNewBot.isEmpty)
-        .help(
-            model.machinesForNewBot.isEmpty
-                ? "Needs a connected machine this device may control" : "Define a bot on a machine"
-        )
-        .padding(.horizontal, 10)
-        .padding(.bottom, 6)
-    }
-
-    private var botList: some View {
-        List(selection: $model.selection) {
-            ForEach(model.machines) { machine in
-                Section {
-                    BotRows(model: model, machine: machine)
-                } header: {
-                    MachineHeader(machine: machine)
-                        .contextMenu { machineMenu(machine) }
+    @ViewBuilder
+    private var bots: some View {
+        ForEach(model.machines) { machine in
+            header(machine)
+            MachineNotice(model: model, machine: machine, forSessions: false)
+            if machine.state == .connected, machine.bots.isEmpty {
+                ListNote("No bots yet")
+            }
+            ForEach(
+                machine.bots.map { (ref: BotRef(machine: machine.id, bot: $0.name), bot: $0) },
+                id: \.ref
+            ) { item in
+                let ref = item.ref
+                let bot = item.bot
+                Row(
+                    name: bot.title,
+                    detail: model.call.map { $0.ref == ref && $0.isUp } == true
+                        ? "On a call" : bot.detail,
+                    mark: mark(of: bot, on: machine),
+                    selected: model.bot == ref, dimmed: machine.state != .connected
+                ) {
+                    model.bot = ref
+                    focus = .list
+                }
+                .contextMenu {
+                    Group {
+                        Button("Edit…") { model.botSheet = .edit(ref) }
+                        Button("New conversation…") { model.resettingBot = ref }
+                        Divider()
+                        Button("Remove…") { model.removingBot = ref }
+                    }
+                    .disabled(!machine.control)
                 }
             }
         }
-        .listStyle(.sidebar)
-        .focused($focus, equals: .list)
+    }
+
+    /// Waiting for the user says more than working, and a row has one mark.
+    private func mark(of bot: Bot, on machine: MachineConnection) -> Mark {
+        if machine.approvals.contains(where: { $0.bot == bot.name }) { return .attention }
+        return bot.busy ? .working : .none
+    }
+
+    // MARK: - Inbox
+
+    @ViewBuilder
+    private var inbox: some View {
+        let approvals = model.approvals.map { (item: InboxItem.approval($0.ref), pending: $0) }
+        let waiting = model.waiting.map { (item: InboxItem.session($0.ref), entry: $0) }
+        ForEach(approvals, id: \.item) { row in
+            let item = row.item
+            let pending = row.pending
+            Row(
+                name: pending.asker, detail: pending.approval.title,
+                selected: model.inboxFocus == item
+            ) {
+                model.inboxFocus = item
+                focus = .list
+            }
+        }
+        ForEach(waiting, id: \.item) { row in
+            let item = row.item
+            let entry = row.entry
+            Row(
+                name: entry.session.name,
+                detail: "\(entry.session.agent) · \(entry.machine.name)",
+                selected: model.inboxFocus == item
+            ) {
+                model.inboxFocus = item
+                focus = .list
+            }
+        }
     }
 
     // MARK: - Machines
 
+    /// The machine's name above its rows, only when there is more than one
+    /// machine to tell apart.
     @ViewBuilder
-    private func machineMenu(_ machine: MachineConnection) -> some View {
-        Button("Rename…") { model.renaming = machine }
-        Button("Pair Again…") { model.pairing = .repair(machine) }
-        Button("Voice…") { model.voiceSettings = .init(machine: machine) }
-            .disabled(!machine.canChangeVoice)
-        Divider()
-        Button("Remove…", role: .destructive) { model.removing = machine }
+    private func header(_ machine: MachineConnection) -> some View {
+        if model.machines.count > 1 {
+            SectionHeader(
+                title: machine.state == .connected ? machine.name : "\(machine.name) · offline"
+            )
+            .padding(.top, machine.id == model.machines.first?.id ? 0 : Space.x6)
+            .help(machine.connectionDetail)
+            .contextMenu {
+                Button("Rename…") { model.renaming = machine }
+                Button("Pair again…") { model.pairing = .repair(machine) }
+                Button("Voice…") { model.showVoiceSettings(for: machine) }
+                    .disabled(!machine.canChangeVoice)
+                Divider()
+                Button("Remove…") { model.removing = machine }
+            }
+        }
     }
 
-    private func presenting(_ item: Binding<MachineConnection?>) -> Binding<Bool> {
-        Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
+    // MARK: - Keyboard
+
+    /// The arrow keys move through the list on show.
+    private func move(_ direction: MoveCommandDirection) {
+        let offset: Int
+        switch direction {
+        case .up: offset = -1
+        case .down: offset = 1
+        default: return
+        }
+        switch model.tab {
+        case .sessions:
+            model.selectSession(offset: offset)
+        case .bots:
+            let refs = model.machines.flatMap { machine in
+                machine.bots.map { BotRef(machine: machine.id, bot: $0.name) }
+            }
+            model.bot = stepped(model.bot, in: refs, by: offset)
+        case .inbox:
+            let items =
+                model.approvals.map { InboxItem.approval($0.ref) }
+                + model.waiting.map { InboxItem.session($0.ref) }
+            model.inboxFocus = stepped(model.inboxFocus, in: items, by: offset)
+        }
+    }
+
+    private func stepped<Item: Equatable>(_ current: Item?, in items: [Item], by offset: Int)
+        -> Item?
+    {
+        guard !items.isEmpty else { return current }
+        guard let index = current.flatMap(items.firstIndex(of:)) else {
+            return offset > 0 ? items.first : items.last
+        }
+        return items[min(max(index + offset, 0), items.count - 1)]
     }
 }
 
-/// A machine's name and the state of its hub connection.
-private struct MachineHeader: View {
-    let machine: MachineConnection
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text(machine.name)
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            Text(status.text)
-                .font(.caption)
-                .foregroundStyle(status.color)
-                .lineLimit(1)
-        }
-        .padding(.trailing, 8)
-        .help(detail)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var status: (text: String, color: Color) {
-        switch machine.state {
-        case .connecting: ("Connecting…", .secondary)
-        case .connected:
-            if !machine.herdrOnline {
-                ("herdr offline", .orange)
-            } else {
-                (machine.control ? "Connected" : "Read-only", .secondary)
-            }
-        case .retrying: ("Reconnecting…", .orange)
-        case .rejected, .linkMissing: ("Not paired", .red)
-        case .untrusted: ("Not trusted", .red)
-        }
-    }
-
-    private var detail: String {
-        let address = machine.address ?? "No pairing link"
-        switch machine.state {
+extension MachineConnection {
+    /// Where the machine's hub is and, if it cannot be reached, why.
+    var connectionDetail: String {
+        let address = address ?? "No pairing link"
+        switch state {
         case .retrying(let reason), .untrusted(let reason): return "\(address)\n\(reason)"
         case .connecting, .connected, .rejected, .linkMissing: return address
         }
     }
 }
 
-/// What a machine lists instead of sessions or bots while its hub cannot be
-/// used; nothing when it can.
+/// What a machine lists above its sessions or bots while its hub, or herdr
+/// on it, cannot be used; nothing when it can.
 private struct MachineNotice: View {
     let model: AppModel
     let machine: MachineConnection
+    /// herdr only matters to sessions.
+    let forSessions: Bool
 
     var body: some View {
         switch machine.state {
-        case .rejected, .linkMissing:
-            VStack(alignment: .leading, spacing: 6) {
-                Text("This device must be paired again.")
-                Button("Pair Again…") { model.pairing = .repair(machine) }
-            }
-            .padding(.vertical, 2)
-            .selectionDisabled()
-        case .untrusted:
-            // Pairing again stays in the context menu: it is only right after
-            // the hub itself was checked.
-            note(
-                "The hub's certificate does not match the pairing link. Check the hub before pairing again."
-            )
-        case .retrying(let reason):
-            if machine.sessions.isEmpty { note(reason) }
-        case .connected:
-            if !machine.herdrOnline { note("herdr is not running on this machine.") }
         case .connecting:
-            EmptyView()
-        }
-    }
-}
-
-/// A machine's sessions by workspace, or why there are none.
-private struct SessionRows: View {
-    let model: AppModel
-    let machine: MachineConnection
-    let workspaces: [AppModel.WorkspaceGroup]
-
-    var body: some View {
-        MachineNotice(model: model, machine: machine)
-        if machine.state == .connected, machine.herdrOnline, machine.sessions.isEmpty {
-            note("No sessions")
-        }
-        ForEach(workspaces) { workspace in
-            Label(workspace.name, systemImage: "folder")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .selectionDisabled()
-            ForEach(workspace.sessions, id: \.id) { session in
-                SessionRow(session: session)
-                    .padding(.leading, 12)
-                    .tag(
-                        SidebarSelection.session(
-                            SessionRef(machine: machine.id, session: session.id)))
+            LoadingLine(text: "Connecting")
+                .padding(.horizontal, Space.x10)
+                .padding(.vertical, Space.x6)
+        case .rejected, .linkMissing:
+            ListNote("This device must be paired again")
+            Button("Pair again") { model.pairing = .repair(machine) }
+                .buttonStyle(.pill(height: Size.smallButton))
+                .padding(.horizontal, Space.x10)
+                .padding(.bottom, Space.x6)
+        case .untrusted:
+            // Pairing again stays in the machine's menu: it is only right
+            // after the hub itself was checked.
+            ListNote(
+                "The hub's certificate does not match the pairing link. Check the hub before pairing again.",
+                failed: true)
+        case .retrying(let reason):
+            if machine.sessions.isEmpty, machine.bots.isEmpty {
+                ListNote(reason, failed: true)
+            }
+        case .connected:
+            if forSessions, !machine.herdrOnline {
+                ListNote("herdr is not running on this machine")
             }
         }
     }
 }
 
-/// A machine's bots, or why there are none.
-private struct BotRows: View {
-    let model: AppModel
-    let machine: MachineConnection
+/// A line of the list that is not a row: why there are none, or what is
+/// wrong with the machine.
+private struct ListNote: View {
+    let text: String
+    var failed = false
 
-    var body: some View {
-        MachineNotice(model: model, machine: machine)
-        if machine.state == .connected, machine.bots.isEmpty {
-            note("No bots")
-        }
-        ForEach(machine.bots, id: \.name) { bot in
-            let ref = BotRef(machine: machine.id, bot: bot.name)
-            BotRow(bot: bot)
-                .tag(SidebarSelection.bot(ref))
-                .contextMenu {
-                    Group {
-                        Button("Edit…") { model.botSheet = .edit(ref) }
-                        Button("New Conversation…") { model.resettingBot = ref }
-                        Divider()
-                        Button("Remove…", role: .destructive) { model.removingBot = ref }
-                    }
-                    .disabled(!machine.control)
-                }
-        }
+    init(_ text: String, failed: Bool = false) {
+        self.text = text
+        self.failed = failed
     }
-}
-
-private func note(_ text: String) -> some View {
-    Text(text)
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .lineLimit(4)
-        .selectionDisabled()
-}
-
-/// Status dot, agent name and terminal title.
-struct SessionRow: View {
-    let session: Session
-
-    var body: some View {
-        HStack(spacing: 8) {
-            StatusDot(status: session.state)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(session.agent)
-                    .lineLimit(1)
-                Text(session.displayTitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-        }
-        .padding(.vertical, 1)
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(session.state.label)
-    }
-}
-
-/// Title, engine and model, how many routines, and a spinner while it works.
-private struct BotRow: View {
-    let bot: Bot
-
-    var body: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(bot.title)
-                    .lineLimit(1)
-                Text("\(bot.engineLabel) · \(routines)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            if bot.busy {
-                ProgressView()
-                    .controlSize(.small)
-                    .help("Working")
-            }
-        }
-        .padding(.vertical, 1)
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(bot.busy ? "Working" : "")
-    }
-
-    private var routines: String {
-        switch bot.routines.count {
-        case 0: "no routines"
-        case 1: "1 routine"
-        case let count: "\(count) routines"
-        }
-    }
-}
-
-struct StatusDot: View {
-    let status: SessionStatus
 
     var body: some View {
         Group {
-            // "Unknown" is drawn hollow so it does not read as idle.
-            if status == .unknown {
-                Circle().strokeBorder(status.color, lineWidth: 1.5)
+            if failed {
+                ErrorLine(message: text, style: .detail)
             } else {
-                Circle().fill(status.color)
+                DetailText(text)
             }
         }
-        .frame(width: 9, height: 9)
-        .help(status.label)
-        .accessibilityLabel(status.label)
-    }
-}
-
-/// A full-width action at the top of the sidebar, optionally showing a count
-/// and a selected state.
-private struct RailButton: View {
-    let title: String
-    let systemImage: String
-    var count = 0
-    var selected = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: systemImage)
-                    .foregroundStyle(.tint)
-                    .frame(width: 18)
-                Text(title)
-                Spacer()
-                if count > 0 {
-                    Text(count, format: .number)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(.orange, in: Capsule())
-                }
-            }
-            .padding(.vertical, 5)
-            .padding(.horizontal, 8)
-            .background(
-                selected ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
-                in: RoundedRectangle(cornerRadius: 6)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(count > 0 ? "\(count) waiting for you" : "")
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .lineLimit(4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Space.x10)
+        .padding(.vertical, Space.x6)
     }
 }

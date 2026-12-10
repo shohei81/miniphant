@@ -36,20 +36,17 @@ struct LocalSessionView: View {
         attachment.attach(paneID: session.paneId, socket: machine.herdrSocket)
     }
 
+    /// The attach process ended; the terminal keeps its last output below.
     private var detachedBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "bolt.horizontal.circle")
-                .foregroundStyle(.secondary)
-            Text("The terminal detached from this session.")
-                .font(.callout)
-            Spacer()
+        HStack(spacing: Space.x8) {
+            DetailText("The terminal detached from this session")
+                .frame(maxWidth: .infinity, alignment: .leading)
             Button("Reattach", action: attach)
-                .controlSize(.small)
+                .buttonStyle(.pill)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(.bar)
-        .overlay(alignment: .bottom) { Divider() }
+        .padding(.leading, Space.x20)
+        .padding(.trailing, Space.x12)
+        .frame(height: Size.header)
     }
 }
 

@@ -9,8 +9,12 @@ final class GhosttyRuntime {
     /// libghostty could not start.
     static let shared: GhosttyRuntime? = GhosttyRuntime()
 
+    /// Posted when the app switches between its light and dark appearance.
+    static let appearanceDidChange = Notification.Name("GhosttyRuntime.appearance")
+
     private(set) var app: ghostty_app_t?
     private var config: ghostty_config_t
+    private var systemAppearance: NSKeyValueObservation?
 
     private init?() {
         Self.exportResourcesDirectory()
@@ -40,14 +44,16 @@ final class GhosttyRuntime {
         observeApplication()
     }
 
+    /// Whether the app is in its dark appearance: the system's, or the one
+    /// chosen in the app's settings. A `light:…,dark:…` theme follows it.
+    var colorScheme: ghostty_color_scheme_e {
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return dark ? GHOSTTY_COLOR_SCHEME_DARK : GHOSTTY_COLOR_SCHEME_LIGHT
+    }
+
     func tick() {
         guard let app else { return }
         ghostty_app_tick(app)
-    }
-
-    func setColorScheme(_ scheme: ghostty_color_scheme_e) {
-        guard let app else { return }
-        ghostty_app_set_color_scheme(app, scheme)
     }
 
     /// Handles an action libghostty asks the host to perform. Returning
@@ -91,6 +97,14 @@ final class GhosttyRuntime {
         observe(NSTextInputContext.keyboardSelectionDidChangeNotification) {
             ghostty_app_keyboard_changed($0)
         }
+        ghostty_app_set_color_scheme(app, colorScheme)
+        systemAppearance = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, let app = self.app else { return }
+                ghostty_app_set_color_scheme(app, self.colorScheme)
+                NotificationCenter.default.post(name: Self.appearanceDidChange, object: nil)
+            }
+        }
     }
 
     private func observe(
@@ -119,8 +133,8 @@ final class GhosttyRuntime {
 
     /// libghostty only takes overrides as a file loaded after the user's own.
     private static func overridesFile() -> URL? {
-        // A translucent background would blend with the split view behind the
-        // pane instead of the desktop, washing out the theme.
+        // The window is opaque, so a translucent terminal would have nothing
+        // of the desktop to show and would only wash out its theme.
         let overrides = "background-opacity = 1\n"
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("dev.miniphant.app.ghostty-overrides.conf")

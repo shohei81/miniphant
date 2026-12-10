@@ -23,7 +23,8 @@ enum CallPermission {
             message:
                 "Miniphant may not use the microphone, so the bot cannot hear you. Allow it in System Settings, then call again.",
             settings: URL(
-                string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"))
+                string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+            ))
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: return nil
         case .notDetermined: return await AVCaptureDevice.requestAccess(for: .audio) ? nil : refused
@@ -54,6 +55,9 @@ final class CallAudio: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     private let muted = Guarded(false)
+    /// The mean power of the loudest piece of sound, either way, since the
+    /// level was last asked for.
+    private let loudest = Guarded<Float>(0)
 
     // Only touched where the microphone delivers.
     private var resampler: AVAudioConverter?
@@ -81,6 +85,29 @@ final class CallAudio: @unchecked Sendable {
 
     init(onPlaying: @escaping @Sendable (Bool) -> Void) {
         self.onPlaying = onPlaying
+    }
+
+    /// How loud the call was since this was last asked, from 0 to 1:
+    /// whichever is louder of what the microphone heard and what the bot said.
+    func takeLevel() -> Double {
+        let power = loudest.withLock { value in
+            defer { value = 0 }
+            return value
+        }
+        guard power > 0 else { return 0 }
+        // Speech sits between about -50 and -10 dB.
+        let decibels = 10 * log10(Double(power))
+        return min(max((decibels + 50) / 40, 0), 1)
+    }
+
+    private func measure(_ buffer: AVAudioPCMBuffer) {
+        guard buffer.frameLength > 0, let samples = buffer.floatChannelData?[0] else { return }
+        var sum: Float = 0
+        for frame in 0..<Int(buffer.frameLength) {
+            sum += samples[frame] * samples[frame]
+        }
+        let power = sum / Float(buffer.frameLength)
+        loudest.withLock { $0 = max($0, power) }
     }
 
     var isMuted: Bool {
@@ -112,6 +139,11 @@ final class CallAudio: @unchecked Sendable {
             // call lasts long.
             autoreleasepool { self?.capture(buffer, send: send) }
         }
+        // The bot's voice is measured where it is played, so the level shown
+        // is the sound of this moment and not of what is still queued.
+        player.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+            self?.measure(buffer)
+        }
         engine.prepare()
         try engine.start()
         player.play()
@@ -130,6 +162,7 @@ final class CallAudio: @unchecked Sendable {
         // An engine that never ran has no microphone to give back.
         guard wasRunning else { return }
         engine.inputNode.removeTap(onBus: 0)
+        player.removeTap(onBus: 0)
         player.stop()
         engine.stop()
     }
@@ -224,6 +257,7 @@ final class CallAudio: @unchecked Sendable {
         guard !isMuted, buffer.frameLength > 0, let channels = buffer.floatChannelData else {
             return
         }
+        measure(buffer)
         let heardRate = buffer.format.sampleRate
         if resampler?.inputFormat.sampleRate != heardRate,
             let mono = AVAudioFormat(standardFormatWithSampleRate: heardRate, channels: 1)
@@ -231,7 +265,8 @@ final class CallAudio: @unchecked Sendable {
             resampler = AVAudioConverter(from: mono, to: Self.wire)
         }
         let capacity =
-            AVAudioFrameCount((Double(buffer.frameLength) * Self.rate / heardRate).rounded(.up)) + 16
+            AVAudioFrameCount((Double(buffer.frameLength) * Self.rate / heardRate).rounded(.up))
+            + 16
         guard let resampler,
             let first = AVAudioPCMBuffer(
                 pcmFormat: resampler.inputFormat, frameCapacity: buffer.frameLength),

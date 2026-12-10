@@ -1,8 +1,8 @@
 import MphantFFI
 import SwiftUI
 
-/// The pane next to the sidebar: the selected session or bot, the inbox, or
-/// why there is nothing to show.
+/// The pane beside the sidebar: what the chosen tab shows, or one line
+/// saying why there is nothing to show.
 struct DetailView: View {
     let model: AppModel
 
@@ -17,27 +17,25 @@ struct DetailView: View {
 
     @ViewBuilder
     private var content: some View {
-        switch model.selection {
+        switch model.tab {
         case .inbox:
             InboxView(model: model)
-        case .session(let ref):
-            if let machine = model.machine(id: ref.machine) {
+        case .sessions:
+            if let ref = model.session, let machine = model.machine(id: ref.machine) {
                 sessionDetail(ref, on: machine)
             } else {
-                noSelection
+                nothing("No session selected")
             }
-        case .bot(let ref):
-            if let machine = model.machine(id: ref.machine) {
+        case .bots:
+            if let ref = model.bot, let machine = model.machine(id: ref.machine) {
                 if machine.isStopped {
                     StoppedMachineView(model: model, machine: machine)
                 } else {
                     BotDetailView(model: model, machine: machine, ref: ref)
                 }
             } else {
-                noSelection
+                nothing("No bot selected")
             }
-        case nil:
-            noSelection
         }
     }
 
@@ -49,60 +47,80 @@ struct DetailView: View {
             SessionContentView(model: model, machine: machine, session: session)
                 // A fresh view per session, so each gets its own terminal.
                 .id(ref)
-                .navigationTitle(session.agent)
-                .navigationSubtitle(
-                    "\(machine.name) · \(session.workspace) · \(session.displayTitle)")
         } else if !machine.herdrOnline {
-            ContentUnavailableView(
-                "herdr Is Not Running", systemImage: "moon.zzz",
-                description: Text("“\(machine.name)” is reachable, but herdr is not running there.")
-            )
+            EmptyNote("herdr is not running on “\(machine.name)”")
         } else if machine.state == .connected {
-            ContentUnavailableView(
-                "Session Ended", systemImage: "terminal",
-                description: Text("This session no longer exists on “\(machine.name)”."))
+            EmptyNote("This session has ended")
         } else {
             ConnectingView(machine: machine)
         }
     }
 
     @ViewBuilder
-    private var noSelection: some View {
+    private func nothing(_ text: String) -> some View {
         if model.machines.isEmpty {
-            ContentUnavailableView {
-                Label("No Machines", systemImage: "desktopcomputer")
-            } description: {
-                Text("Pair a machine that runs mphd to see its agent sessions here.")
-            } actions: {
-                Button("New Machine…") { model.pairing = .add }
+            EmptyNote(text: "No machines yet") {
+                Button("Add machine") { model.pairing = .add }
+                    .buttonStyle(.pill)
             }
         } else {
-            ContentUnavailableView(
-                "Nothing Selected", systemImage: "terminal",
-                description: Text("Select a session or a bot in the sidebar."))
+            EmptyNote(text)
         }
     }
 }
 
-/// One session: a bar when it waits for the user, above its terminal. A
-/// session on this Mac gets the real terminal; anything else, and a device
-/// paired read-only, gets the hub's view of it.
+/// The strip at the top of a pane: a name in semibold, a secondary line
+/// beside it, and the pane's icon buttons at the right.
+struct PaneHeader<Trailing: View>: View {
+    let model: AppModel
+    let name: String
+    var detail = ""
+    @ViewBuilder let trailing: Trailing
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: Space.x8) {
+            Text(name)
+                .text(.header, .semibold)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+            Text(detail)
+                .text(.body)
+                .foregroundStyle(theme.secondary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            trailing
+        }
+        // Without the sidebar the window's buttons sit over this strip.
+        .padding(.leading, model.sidebarHidden ? Size.windowButtons : Space.x20)
+        .padding(.trailing, Space.x12)
+        .frame(height: Size.header)
+    }
+}
+
+extension PaneHeader where Trailing == EmptyView {
+    init(model: AppModel, name: String) {
+        self.init(model: model, name: name) {}
+    }
+}
+
+/// One session, edge to edge. A session on this Mac gets the real terminal;
+/// anything else, and a device paired read-only, gets the hub's view of it.
 struct SessionContentView: View {
     let model: AppModel
     let machine: MachineConnection
     let session: Session
 
     var body: some View {
-        VStack(spacing: 0) {
-            if session.state == .blocked {
-                WaitingBar(name: session.agent)
-            }
+        Group {
             if machine.isLocal, machine.control {
                 LocalSessionView(model: model, machine: machine, session: session)
             } else {
                 RemoteSessionView(model: model, machine: machine, session: session, notice: nil)
             }
         }
+        // Without the sidebar the window's buttons would sit on the terminal.
+        .padding(.top, model.sidebarHidden ? Size.header : 0)
     }
 }
 
@@ -111,11 +129,16 @@ struct ConnectingView: View {
     let machine: MachineConnection
 
     var body: some View {
-        ContentUnavailableView {
-            Label("Connecting to “\(machine.name)”", systemImage: "network")
-        } description: {
-            if case .retrying(let reason) = machine.state { Text(reason) }
+        VStack(spacing: Space.x8) {
+            LoadingLine(text: "Connecting to “\(machine.name)”")
+            if case .retrying(let reason) = machine.state {
+                ErrorLine(message: reason)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: Size.sheet)
+            }
         }
+        .padding(Space.x24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -123,107 +146,39 @@ struct ConnectingView: View {
 struct StoppedMachineView: View {
     let model: AppModel
     let machine: MachineConnection
+    @Environment(\.theme) private var theme
 
     var body: some View {
         switch machine.state {
         case .untrusted(let reason):
             // No button here on purpose: pairing again without checking the
             // hub would accept whatever answered in its place.
-            ContentUnavailableView {
-                Label(
-                    "“\(machine.name)” Is Not the Hub You Paired With",
-                    systemImage: "exclamationmark.shield")
-            } description: {
+            VStack(spacing: Space.x8) {
+                ErrorLine(message: "“\(machine.name)” is not the hub you paired with")
                 Text(
-                    "The hub's certificate is not the one from the pairing link: its identity was reset, or something sits between this Mac and the hub. Check the hub on its machine first. Only if you reset it yourself, pair again from the machine's menu in the sidebar.\n\n\(reason)"
+                    "The hub's certificate is not the one from the pairing link: its identity was reset, or something sits between this Mac and the hub. Check the hub on its machine first. Only if you reset it yourself, pair again from the Machine menu.\n\n\(reason)"
                 )
+                .text(.body)
+                .foregroundStyle(theme.secondary)
+                .textSelection(.enabled)
             }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: Size.sheet)
+            .padding(Space.x24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .rejected:
-            repair("The hub no longer knows this device, for example after “mphd revoke”.")
+            repair("The hub no longer knows this device, for example after “mphd revoke”")
         case .linkMissing:
-            repair("The pairing link for this machine is missing from the Keychain.")
+            repair("The pairing link for “\(machine.name)” is missing from the Keychain")
         case .connecting, .connected, .retrying:
             EmptyView()
         }
     }
 
     private func repair(_ explanation: String) -> some View {
-        ContentUnavailableView {
-            Label("Pair “\(machine.name)” Again", systemImage: "link.badge.plus")
-        } description: {
-            Text(explanation)
-        } actions: {
-            Button("Pair Again…") { model.pairing = .repair(machine) }
+        EmptyNote(text: explanation) {
+            Button("Pair again") { model.pairing = .repair(machine) }
+                .buttonStyle(.pill)
         }
-    }
-}
-
-private struct WaitingBar: View {
-    let name: String
-
-    var body: some View {
-        HStack(spacing: 8) {
-            StatusDot(status: .blocked)
-            Text("\(name) is waiting for you")
-                .font(.callout)
-            Spacer()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(.orange.opacity(0.14))
-        .overlay(alignment: .bottom) { Divider() }
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// Everything that waits for the user, across machines: approvals to give
-/// or deny, and sessions that need an answer.
-private struct InboxView: View {
-    let model: AppModel
-
-    var body: some View {
-        let approvals = model.approvals
-        let waiting = model.waiting
-        Group {
-            if approvals.isEmpty, waiting.isEmpty {
-                ContentUnavailableView(
-                    "Nothing Is Waiting for You", systemImage: "tray",
-                    description: Text(
-                        "Approvals a bot asks for and sessions that need an answer appear here."))
-            } else {
-                List {
-                    if !approvals.isEmpty {
-                        Section("Approvals") {
-                            ForEach(approvals) { pending in
-                                ApprovalCard(model: model, pending: pending)
-                                    .listRowSeparator(.hidden)
-                            }
-                        }
-                    }
-                    if !waiting.isEmpty {
-                        Section("Sessions") {
-                            ForEach(waiting) { item in
-                                Button {
-                                    model.selection = .session(item.ref)
-                                } label: {
-                                    HStack {
-                                        SessionRow(session: item.session)
-                                        Spacer()
-                                        Text("\(item.machine.name) · \(item.session.workspace)")
-                                            .font(.callout)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .navigationTitle("Inbox")
-        .navigationSubtitle(model.inboxCount == 0 ? "" : "\(model.inboxCount) waiting for you")
     }
 }

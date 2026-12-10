@@ -17,12 +17,6 @@ final class AppModel {
         }
     }
 
-    struct WorkspaceGroup: Identifiable {
-        let name: String
-        var sessions: [Session]
-        var id: String { name }
-    }
-
     struct WaitingSession: Identifiable {
         let machine: MachineConnection
         let session: Session
@@ -53,38 +47,78 @@ final class AppModel {
     }
 
     private(set) var machines: [MachineConnection] = []
-    var tab: SidebarTab {
-        didSet { defaults.set(tab.rawValue, forKey: DefaultsKey.tab) }
+    /// The pages of the settings.
+    enum SettingsPage: String, CaseIterable, Identifiable {
+        case general, voice, devices
+
+        var id: String { rawValue }
+        var title: String { rawValue.capitalized }
     }
-    var selection: SidebarSelection? {
+
+    var tab: SidebarTab {
         didSet {
-            saveSelection()
-            // A call belongs to the chat it was started from.
-            if let call, selection != .bot(call.ref) { endCall() }
+            defaults.set(tab.rawValue, forKey: DefaultsKey.tab)
+            paneChanged()
         }
     }
+    /// The session the Sessions tab shows.
+    var session: SessionRef? {
+        didSet {
+            save(session, as: DefaultsKey.session)
+            paneChanged()
+        }
+    }
+    /// The bot the Bots tab shows.
+    var bot: BotRef? {
+        didSet {
+            save(bot, as: DefaultsKey.bot)
+            paneChanged()
+        }
+    }
+    /// What the pane beside the sidebar shows: the chosen tab's selection.
+    var selection: SidebarSelection? {
+        switch tab {
+        case .sessions: session.map(SidebarSelection.session)
+        case .bots: bot.map(SidebarSelection.bot)
+        case .inbox: .inbox
+        }
+    }
+    /// The entry of the inbox its list points at.
+    var inboxFocus: InboxItem?
+    var sidebarHidden = false
     var searchText = ""
+    /// True while the search field of the Sessions tab is shown.
+    var searching = false
+    /// The theme the app wears.
+    var themeChoice: ThemeChoice {
+        didSet { themeChoice.apply() }
+    }
+    /// The settings page on show; `nil` while the settings are closed.
+    var settings: SettingsPage?
+    /// The machine the Voice page is about.
+    var voiceMachine: UUID?
+    /// True when a call the hub has no voice model for led to the Voice page.
+    var voiceForCall = false
     var pairing: PairingRequest?
-    /// The machine whose rename alert or removal confirmation is showing.
+    /// The machine whose rename sheet or removal confirmation is showing.
     var renaming: MachineConnection?
     var removing: MachineConnection?
     var botSheet: BotSheetRequest?
-    /// The voice settings sheet, and whether a call the hub has no voice
-    /// model for led to it.
-    struct VoiceSheetRequest: Identifiable {
-        let machine: MachineConnection
-        var forCall = false
-        var id: UUID { machine.id }
-    }
-
-    var voiceSettings: VoiceSheetRequest?
+    /// The bot whose routines are on show.
+    var routines: BotRef?
     /// The voice call under way; there is one microphone, so one call.
     private(set) var call: Call?
     /// The bot whose removal, or whose new conversation, waits for confirmation.
     var removingBot: BotRef?
     var resettingBot: BotRef?
     /// What a hub answered to an action that has no form to show it in.
-    var failure: String?
+    var failure: Failure?
+
+    /// A hub's refusal or failure, in its own words.
+    struct Failure: Identifiable {
+        let message: String
+        let id = UUID()
+    }
     /// Approvals whose decision is on its way to the hub.
     private(set) var deciding: Set<ApprovalRef> = []
     /// False while the main window is closed.
@@ -103,12 +137,15 @@ final class AppModel {
 
     init() {
         tab = defaults.string(forKey: DefaultsKey.tab).flatMap(SidebarTab.init) ?? .sessions
+        themeChoice = ThemeChoice.stored
+        themeChoice.apply()
         machines = loadRecords().map { record in
             MachineConnection(
                 id: record.id, customName: record.name, link: PairingStore.link(for: record.id))
         }
         machines.forEach(observe)
-        selection = loadSelection()
+        session = load(DefaultsKey.session)
+        bot = load(DefaultsKey.bot)
         notifier.onOpen = { [weak self] target in self?.open(target) }
         notifier.onDecide = { [weak self] ref, allow in self?.decide(ref, allow: allow) }
         notifier.isInFront = { [weak self] target in self?.isInFront(target) ?? false }
@@ -171,9 +208,9 @@ final class AppModel {
         PairingStore.remove(for: machine.id)
         machines.removeAll { $0.id == machine.id }
         saveRecords()
-        if selectedMachine == nil, selection != .inbox {
-            selection = nil
-        }
+        if session?.machine == machine.id { session = nil }
+        if bot?.machine == machine.id { bot = nil }
+        if voiceMachine == machine.id { voiceMachine = nil }
         updateBadge()
     }
 
@@ -207,18 +244,9 @@ final class AppModel {
 
     // MARK: - Sessions
 
-    /// The machine's sessions matching the search, grouped by workspace in
-    /// the hub's order.
-    func workspaces(of machine: MachineConnection) -> [WorkspaceGroup] {
-        var groups: [WorkspaceGroup] = []
-        for session in machine.sessions where matchesSearch(session, on: machine) {
-            if let index = groups.firstIndex(where: { $0.name == session.workspace }) {
-                groups[index].sessions.append(session)
-            } else {
-                groups.append(WorkspaceGroup(name: session.workspace, sessions: [session]))
-            }
-        }
-        return groups
+    /// The machine's sessions matching the search, in the hub's order.
+    func sessions(of machine: MachineConnection) -> [Session] {
+        machine.sessions.filter { matchesSearch($0, on: machine) }
     }
 
     /// Sessions waiting for the user, across all machines.
@@ -234,29 +262,40 @@ final class AppModel {
         !searchText.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
-    func showInbox() {
-        tab = .sessions
-        selection = .inbox
+    /// Brings a tab forward, from a menu command or a notification.
+    func show(_ tab: SidebarTab) {
+        settings = nil
+        self.tab = tab
+    }
+
+    /// Opens the Voice page of the settings for a machine.
+    func showVoiceSettings(for machine: MachineConnection?, forCall: Bool = false) {
+        voiceMachine = machine?.id
+        voiceForCall = forCall
+        settings = .voice
+    }
+
+    /// A call belongs to the chat it was started from: it ends when that
+    /// chat is no longer what the pane shows.
+    private func paneChanged() {
+        if let call, selection != .bot(call.ref) { endCall() }
     }
 
     /// Moves the selection through the sessions in sidebar order.
     func selectSession(offset: Int) {
         let refs = machines.flatMap { machine in
-            workspaces(of: machine).flatMap(\.sessions).map {
-                SessionRef(machine: machine.id, session: $0.id)
-            }
+            sessions(of: machine).map { SessionRef(machine: machine.id, session: $0.id) }
         }
         guard !refs.isEmpty else { return }
-        let current: Int? =
-            if case .session(let ref) = selection { refs.firstIndex(of: ref) } else { nil }
+        let current = session.flatMap(refs.firstIndex(of:))
         let next =
             if let current {
                 min(max(current + offset, 0), refs.count - 1)
             } else {
                 offset > 0 ? 0 : refs.count - 1
             }
-        tab = .sessions
-        selection = .session(refs[next])
+        session = refs[next]
+        show(.sessions)
     }
 
     func focusPrompt() {
@@ -264,8 +303,14 @@ final class AppModel {
     }
 
     func focusSearch() {
-        tab = .sessions
+        show(.sessions)
+        searching = true
         searchFocusRequests += 1
+    }
+
+    func endSearch() {
+        searchText = ""
+        searching = false
     }
 
     private func matchesSearch(_ session: Session, on machine: MachineConnection) -> Bool {
@@ -299,7 +344,7 @@ final class AppModel {
                     // Unless the user has moved on while the hub answered.
                     if self.call === call {
                         endCall()
-                        voiceSettings = VoiceSheetRequest(machine: machine, forCall: true)
+                        showVoiceSettings(for: machine, forCall: true)
                     }
                     return
                 }
@@ -343,14 +388,7 @@ final class AppModel {
         guard let machine = machine(id: ref.machine) else { return }
         Task {
             let removed = await report { try await machine.removeBot(ref.bot) }
-            if removed, selection == .bot(ref) { selection = nil }
-        }
-    }
-
-    func removeRoutine(_ name: String, from ref: BotRef) {
-        guard let machine = machine(id: ref.machine) else { return }
-        Task {
-            await report { try await machine.removeRoutine(name, bot: ref.bot) }
+            if removed, bot == ref { bot = nil }
         }
     }
 
@@ -362,7 +400,7 @@ final class AppModel {
             try await command()
             return true
         } catch {
-            failure = error.userMessage
+            failure = Failure(message: error.userMessage)
             return false
         }
     }
@@ -461,7 +499,9 @@ final class AppModel {
 
     /// Whether the user is looking at what a notification is about.
     private func isInFront(_ target: UserNotifier.Target) -> Bool {
-        guard windowOpen, NSApp.isActive, NSApp.keyWindow != nil else { return false }
+        guard windowOpen, settings == nil, NSApp.isActive, NSApp.keyWindow != nil else {
+            return false
+        }
         return switch target {
         case .session(let ref): selection == .session(ref)
         case .bot(let ref): selection == .bot(ref)
@@ -472,15 +512,17 @@ final class AppModel {
     private func open(_ target: UserNotifier.Target?) {
         switch target {
         case .session(let ref):
-            tab = .sessions
-            selection = .session(ref)
+            session = ref
+            show(.sessions)
         case .bot(let ref):
-            tab = .bots
-            selection = .bot(ref)
-            notifier.withdraw(ids: machine(id: ref.machine).map { [replyID($0, bot: ref.bot)] } ?? [])
-        case .approval:
+            bot = ref
+            show(.bots)
+            notifier.withdraw(
+                ids: machine(id: ref.machine).map { [replyID($0, bot: ref.bot)] } ?? [])
+        case .approval(let ref):
             // Approvals from every machine are answered in the inbox.
-            showInbox()
+            inboxFocus = .approval(ref)
+            show(.inbox)
         case nil:
             break
         }
@@ -504,7 +546,8 @@ final class AppModel {
 
     private enum DefaultsKey {
         static let machines = "machines"
-        static let selection = "selection"
+        static let session = "selectedSession"
+        static let bot = "selectedBot"
         static let tab = "tab"
     }
 
@@ -518,12 +561,12 @@ final class AppModel {
         defaults.set(try? JSONEncoder().encode(records), forKey: DefaultsKey.machines)
     }
 
-    private func loadSelection() -> SidebarSelection? {
-        guard let data = defaults.data(forKey: DefaultsKey.selection) else { return nil }
-        return try? JSONDecoder().decode(SidebarSelection.self, from: data)
+    private func load<Value: Decodable>(_ key: String) -> Value? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(Value.self, from: data)
     }
 
-    private func saveSelection() {
-        defaults.set(try? JSONEncoder().encode(selection), forKey: DefaultsKey.selection)
+    private func save<Value: Encodable>(_ value: Value?, as key: String) {
+        defaults.set(value.flatMap { try? JSONEncoder().encode($0) }, forKey: key)
     }
 }

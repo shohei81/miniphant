@@ -17,38 +17,49 @@ struct MiniphantApp: App {
         Window("Miniphant", id: Self.windowID) {
             RootView(model: model)
         }
-        .defaultSize(width: 1120, height: 720)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(Size.window)
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { model.settings = model.settings ?? .general }
+                    .keyboardShortcut(",")
+            }
             CommandGroup(replacing: .newItem) {
-                Button("New Machine…") { model.pairing = .add }
+                Button("New machine…") { model.pairing = .add }
                     .keyboardShortcut("n")
                 NewBotMenuItem(model: model)
             }
-            SidebarCommands()
             CommandGroup(before: .sidebar) {
-                Button("Sessions") { model.tab = .sessions }
+                Button("Sessions") { model.show(.sessions) }
                     .keyboardShortcut("1")
-                Button("Bots") { model.tab = .bots }
+                Button("Bots") { model.show(.bots) }
                     .keyboardShortcut("2")
+                Button("Inbox") { model.show(.inbox) }
+                    .keyboardShortcut("3")
+                Divider()
+                SidebarMenuItem(model: model)
                 Divider()
             }
             CommandGroup(after: .textEditing) {
-                Button("Find Session…") { model.focusSearch() }
+                Button("Find session…") { model.focusSearch() }
                     .keyboardShortcut("f")
             }
             // There is no help book; an empty Help menu would only show a dead item.
             CommandGroup(replacing: .help) {}
             CommandMenu("Session") {
-                Button("Show Inbox") { model.showInbox() }
+                Button("Show inbox") { model.show(.inbox) }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
                 Divider()
-                Button("Previous Session") { model.selectSession(offset: -1) }
+                Button("Previous session") { model.selectSession(offset: -1) }
                     .keyboardShortcut(.upArrow, modifiers: [.command, .option])
-                Button("Next Session") { model.selectSession(offset: 1) }
+                Button("Next session") { model.selectSession(offset: 1) }
                     .keyboardShortcut(.downArrow, modifiers: [.command, .option])
                 Divider()
-                Button("Focus Prompt") { model.focusPrompt() }
+                Button("Focus prompt") { model.focusPrompt() }
                     .keyboardShortcut("l")
+            }
+            CommandMenu("Bot") {
+                BotMenuItems(model: model)
             }
             CommandMenu("Machine") {
                 MachineMenuItems(model: model)
@@ -57,15 +68,14 @@ struct MiniphantApp: App {
     }
 }
 
+/// The window: the sidebar and, beside it, the pane of the chosen tab, all
+/// on the theme's one background. The settings lie over both while open.
 private struct RootView: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        NavigationSplitView {
-            SidebarView(model: model)
-                .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 440)
-        } detail: {
-            DetailView(model: model)
+        Themed {
+            Shell(model: model)
         }
         .sheet(item: $model.pairing) { request in
             PairingSheet(model: model, request: request)
@@ -73,58 +83,137 @@ private struct RootView: View {
         .sheet(item: $model.botSheet) { request in
             BotSheet(model: model, request: request)
         }
-        .sheet(item: $model.voiceSettings) { request in
-            VoiceSheet(request: request)
+        .sheet(item: $model.routines) { ref in
+            RoutinesSheet(model: model, ref: ref)
         }
-        .alert("The Hub Did Not Do That", isPresented: presenting($model.failure), presenting: model.failure) {
-            _ in
-            Button("OK", role: .cancel) {}
-        } message: { message in
-            // The hub's own words: they say what to change.
-            Text(message)
+        .sheet(item: $model.renaming) { machine in
+            RenameSheet(model: model, machine: machine)
         }
-        .confirmationDialog(
-            "Remove “\(title(of: model.removingBot))”?",
-            isPresented: presenting($model.removingBot), presenting: model.removingBot
-        ) { ref in
-            Button("Remove", role: .destructive) { model.removeBot(ref) }
-        } message: { _ in
-            Text("The bot's instructions, memory, routines and conversation are deleted from its machine.")
+        .sheet(item: $model.removing) { machine in
+            ConfirmSheet(
+                title: "Remove “\(machine.name)”?",
+                message:
+                    "Its pairing link is deleted from the Keychain. To stop the hub from accepting the link, also run “mphd revoke” on that machine.",
+                confirm: "Remove", destructive: true
+            ) {
+                model.remove(machine)
+            }
         }
-        .confirmationDialog(
-            "Start a new conversation with “\(title(of: model.resettingBot))”?",
-            isPresented: presenting($model.resettingBot), presenting: model.resettingBot
-        ) { ref in
-            Button("New Conversation") { model.startNewChat(ref) }
-        } message: { _ in
-            Text("The conversation so far is cleared on every device. The bot keeps its memory.")
+        .sheet(item: $model.removingBot) { ref in
+            ConfirmSheet(
+                title: "Remove “\(title(of: ref))”?",
+                message:
+                    "The bot's instructions, memory, routines and conversation are deleted from its machine.",
+                confirm: "Remove", destructive: true
+            ) {
+                model.removeBot(ref)
+            }
         }
-        .frame(minWidth: 720, minHeight: 420)
+        .sheet(item: $model.resettingBot) { ref in
+            ConfirmSheet(
+                title: "Start a new conversation with “\(title(of: ref))”?",
+                message:
+                    "The conversation so far is cleared on every device. The bot keeps its memory.",
+                confirm: "New conversation"
+            ) {
+                model.startNewChat(ref)
+            }
+        }
+        .sheet(item: $model.failure) { failure in
+            FailureSheet(failure: failure)
+        }
         // A closed window keeps its views alive. The model is told, so the
-        // detail pane can let go of its terminal until the window is back.
+        // pane can let go of its terminal until the window is back.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) {
             if isMainWindow($0.object) { model.windowOpen = false }
         }
         .onReceive(
             NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)
         ) {
-            if isMainWindow($0.object), ($0.object as? NSWindow)?.occlusionState.contains(.visible) == true {
+            if isMainWindow($0.object),
+                ($0.object as? NSWindow)?.occlusionState.contains(.visible) == true
+            {
                 model.windowOpen = true
             }
         }
     }
 
-    private func title(of ref: BotRef?) -> String {
-        guard let ref else { return "" }
-        return model.machine(id: ref.machine)?.bot(named: ref.bot)?.title ?? ref.bot
-    }
-
-    private func presenting<Item>(_ item: Binding<Item?>) -> Binding<Bool> {
-        Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
+    private func title(of ref: BotRef) -> String {
+        model.machine(id: ref.machine)?.bot(named: ref.bot)?.title ?? ref.bot
     }
 
     private func isMainWindow(_ object: Any?) -> Bool {
         (object as? NSWindow)?.identifier?.rawValue == MiniphantApp.windowID
+    }
+}
+
+private struct Shell: View {
+    let model: AppModel
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let covered = model.settings != nil
+        ZStack {
+            HStack(spacing: 0) {
+                if !model.sidebarHidden {
+                    SidebarView(model: model)
+                        .frame(width: Size.sidebar)
+                    Line(vertical: true)
+                }
+                DetailView(model: model)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            // What lies under the settings keeps its state, and is out of
+            // reach of the pointer, the keyboard and VoiceOver meanwhile.
+            .disabled(covered)
+            .accessibilityHidden(covered)
+            if covered {
+                SettingsView(model: model)
+            }
+        }
+        .background(theme.background)
+        .ignoresSafeArea()
+        .frame(minWidth: Size.minWindow.width, minHeight: Size.minWindow.height)
+        .background(WindowLook(background: theme.background))
+    }
+}
+
+/// Gives the window the app's look: the content reaches under a transparent
+/// title bar without a title, on the theme's opaque background. An empty
+/// toolbar makes the title bar as tall as the strip at the top of the
+/// sidebar, which centres the window's three buttons in it.
+private struct WindowLook: NSViewRepresentable {
+    let background: Color
+
+    func makeNSView(context: Context) -> Probe {
+        Probe()
+    }
+
+    func updateNSView(_ probe: Probe, context: Context) {
+        probe.background = NSColor(background)
+    }
+
+    final class Probe: NSView {
+        var background: NSColor? {
+            didSet { apply() }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+        }
+
+        private func apply() {
+            guard let window else { return }
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.isOpaque = true
+            if let background { window.backgroundColor = background }
+            if window.toolbar == nil {
+                window.toolbar = NSToolbar()
+                window.toolbarStyle = .unified
+            }
+        }
     }
 }
 
@@ -133,9 +222,52 @@ private struct NewBotMenuItem: View {
     let model: AppModel
 
     var body: some View {
-        Button("New Bot…") { model.botSheet = .create }
+        Button("New bot…") { model.botSheet = .create }
             .keyboardShortcut("n", modifiers: [.command, .shift])
             .disabled(model.machinesForNewBot.isEmpty)
+    }
+}
+
+private struct SidebarMenuItem: View {
+    let model: AppModel
+
+    var body: some View {
+        Button(model.sidebarHidden ? "Show sidebar" : "Hide sidebar") {
+            model.sidebarHidden.toggle()
+        }
+        .keyboardShortcut("s", modifiers: [.command, .control])
+    }
+}
+
+/// Acts on the bot the Bots tab shows: what the buttons of its header and
+/// its More menu do, where the keyboard and VoiceOver reach them too.
+private struct BotMenuItems: View {
+    let model: AppModel
+
+    var body: some View {
+        let machine = model.tab == .bots ? model.bot.flatMap { model.machine(id: $0.machine) } : nil
+        let ref = model.bot.flatMap { ref in machine?.bot(named: ref.bot) == nil ? nil : ref }
+        let onCall = ref != nil && model.call.map { $0.ref == ref && $0.isUp } == true
+        let canChange = ref != nil && machine?.control == true
+        Button(onCall ? "End call" : "Call") {
+            guard let ref else { return }
+            if onCall {
+                model.endCall()
+            } else {
+                model.startCall(ref)
+            }
+        }
+        .disabled(!canChange || machine?.state != .connected)
+        Button("Routines…") { model.routines = ref }
+            .disabled(ref == nil)
+        Divider()
+        Group {
+            Button("Edit…") { model.botSheet = ref.map(AppModel.BotSheetRequest.edit) }
+            Button("New conversation…") { model.resettingBot = ref }
+            Divider()
+            Button("Remove…") { model.removingBot = ref }
+        }
+        .disabled(!canChange)
     }
 }
 
@@ -148,12 +280,10 @@ private struct MachineMenuItems: View {
     var body: some View {
         Group {
             Button("Rename…") { model.renaming = model.selectedMachine }
-            Button("Pair Again…") {
+            Button("Pair again…") {
                 model.pairing = model.selectedMachine.map(AppModel.PairingRequest.repair)
             }
-            Button("Voice…") {
-                model.voiceSettings = model.selectedMachine.map { .init(machine: $0) }
-            }
+            Button("Voice…") { model.showVoiceSettings(for: model.selectedMachine) }
                 .disabled(model.selectedMachine?.canChangeVoice != true)
             Divider()
             Button("Remove…") { model.removing = model.selectedMachine }

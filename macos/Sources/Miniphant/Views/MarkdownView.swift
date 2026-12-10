@@ -6,7 +6,7 @@ import SwiftUI
 enum Markdown {
     enum Block: Equatable {
         case paragraph(String)
-        case heading(level: Int, text: String)
+        case heading(String)
         /// A fenced code block, or a table kept as the text it was typed as.
         case code(String)
         /// A list item; `depth` counts levels of nesting.
@@ -38,9 +38,9 @@ enum Markdown {
                 blocks.append(.code(code.joined(separator: "\n")))
             } else if trimmed.isEmpty {
                 endParagraph()
-            } else if let heading = trimmed.firstMatch(of: /^(#{1,6})\s+(.*)$/) {
+            } else if let heading = trimmed.firstMatch(of: /^#{1,6}\s+(.*)$/) {
                 endParagraph()
-                blocks.append(.heading(level: heading.1.count, text: String(heading.2)))
+                blocks.append(.heading(String(heading.1)))
             } else if trimmed.wholeMatch(of: /(-{3,}|\*{3,}|_{3,})/) != nil {
                 endParagraph()
                 blocks.append(.rule)
@@ -78,10 +78,17 @@ enum Markdown {
     }
 
     /// Inline markup as styled text; the source itself if it does not parse.
+    /// A link is underlined: nothing else tells it from the text around it.
     static func inline(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        guard var styled = try? AttributedString(markdown: text, options: options) else {
+            return AttributedString(text)
+        }
+        for run in styled.runs where run.link != nil {
+            styled[run.range].underlineStyle = .single
+        }
+        return styled
     }
 
     /// The text without its markup on one line, for a notification body.
@@ -93,13 +100,15 @@ enum Markdown {
     }
 }
 
-/// Renders a bot's Markdown message.
+/// Renders a bot's Markdown message: plain text on the background, a
+/// heading by its weight alone, code in a well.
 struct MarkdownView: View {
     let source: String
+    @Environment(\.theme) private var theme
 
     var body: some View {
         let blocks = Markdown.blocks(source)
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.x8) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 view(for: block)
             }
@@ -112,39 +121,29 @@ struct MarkdownView: View {
         switch block {
         case .paragraph(let text):
             Text(Markdown.inline(text))
-        case .heading(let level, let text):
+                .text(.chat)
+        case .heading(let text):
             Text(Markdown.inline(text))
-                .font(
-                    level == 1
-                        ? .title2.weight(.semibold)
-                        : level == 2 ? .title3.weight(.semibold) : .headline
-                )
-                .padding(.top, 2)
+                .text(.chat, .semibold)
         case .code(let code):
-            ScrollView(.horizontal) {
-                Text(code)
-                    .font(.system(.callout, design: .monospaced))
-                    .fixedSize()
-                    .padding(10)
-            }
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+            Well(text: code, maxLines: nil)
         case .item(let marker, let depth, let text):
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
                 Text(marker)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.secondary)
                     .monospacedDigit()
                 Text(Markdown.inline(text))
             }
-            .padding(.leading, CGFloat(depth) * 16)
+            .text(.chat)
+            .padding(.leading, CGFloat(depth) * Space.x16)
         case .quote(let text):
             Text(Markdown.inline(text))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 10)
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(.quaternary).frame(width: 3)
-                }
+                .text(.chat)
+                .foregroundStyle(theme.secondary)
+                .padding(.leading, Space.x12)
+                .overlay(alignment: .leading) { Line(vertical: true) }
         case .rule:
-            Divider()
+            Line()
         }
     }
 }

@@ -14,55 +14,52 @@ struct PairingSheet: View {
     @ViewState private var failure: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(title)
-                .font(.headline)
-            Text(
+        SheetFrame(
+            title: title,
+            message:
                 "On the machine, run “mphd pair <device name>” and paste the pairing link it prints."
-            )
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-
-            Form {
-                HStack {
-                    SecureField("Pairing link", text: $link, prompt: Text("mphant://…"))
-                    Button("Paste") {
-                        link = NSPasteboard.general.string(forType: .string) ?? ""
+        ) {
+            VStack(alignment: .leading, spacing: Space.x12) {
+                Field(label: "Pairing link") {
+                    HStack(spacing: Space.x8) {
+                        TextBox(
+                            label: "Pairing link", prompt: "mphant://…", text: $link, secure: true)
+                        Button("Paste") {
+                            link = NSPasteboard.general.string(forType: .string) ?? ""
+                        }
+                        .buttonStyle(.pill)
                     }
                 }
-                LabeledContent("Hub address") {
+                Field(label: "Hub address") {
+                    // The same height whatever it says, so pasting a link
+                    // moves nothing below it.
                     addressLine
+                        .frame(minHeight: TextStyle.body.lineHeight)
                 }
                 if case .add = request {
-                    TextField(
-                        "Name", text: $name, prompt: Text("Optional; the hub's name otherwise"))
+                    Field(label: "Name", note: "Optional; the hub's name otherwise") {
+                        TextBox(label: "Name", text: $name)
+                    }
                 }
             }
-
             if let failure {
-                Label(failure, systemImage: "exclamationmark.octagon.fill")
-                    .font(.callout)
-                    .foregroundStyle(.red)
+                ErrorLine(message: failure)
             }
-
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button(confirmTitle, action: save)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(address == nil)
-            }
+        } actions: {
+            Button("Cancel") { dismiss() }
+                .buttonStyle(.pill)
+                .keyboardShortcut(.cancelAction)
+            Button(confirmTitle, action: save)
+                .buttonStyle(.pill(.primary))
+                .keyboardShortcut(.defaultAction)
+                .disabled(address == nil)
         }
-        .padding(20)
-        .frame(width: 460)
     }
 
     private var title: String {
         switch request {
-        case .add: "New Machine"
-        case .repair(let machine): "Pair “\(machine.name)” Again"
+        case .add: "Add machine"
+        case .repair(let machine): "Pair “\(machine.name)” again"
         }
     }
 
@@ -84,13 +81,12 @@ struct PairingSheet: View {
     private var addressLine: some View {
         if let address {
             Text(address)
+                .text(.body)
                 .textSelection(.enabled)
         } else if trimmedLink.isEmpty {
-            Text("Shown once a link is pasted")
-                .foregroundStyle(.secondary)
+            DetailText("Shown once a link is pasted")
         } else {
-            Text("Not a Miniphant pairing link")
-                .foregroundStyle(.red)
+            ErrorLine(message: "Not a Miniphant pairing link", style: .detail)
         }
     }
 

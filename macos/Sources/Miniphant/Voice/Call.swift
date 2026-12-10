@@ -28,9 +28,14 @@ final class Call {
     private(set) var muted = false
     /// True while the bot's voice is coming out of the speaker.
     private(set) var speaking = false
+    /// How loud the call was over its last moments, oldest first, 0 to 1.
+    private(set) var levels = [Double](repeating: 0, count: 6)
+    /// When sound began to flow; the call's length is counted from here.
+    private(set) var startedAt: Date?
     /// The conversation's last message when the call began; what the call
     /// shows was said after it.
     private var since: UInt64 = 0
+    @ObservationIgnored private var meter: Task<Void, Never>?
 
     @ObservationIgnored private var audio: CallAudio?
     /// True while the hub has a call open for this device.
@@ -51,19 +56,6 @@ final class Call {
         case .live where isWorking: .working
         case .live: muted ? .muted : .listening
         }
-    }
-
-    /// The last thing the user said on this call, "…" while they say it.
-    var heard: String? {
-        spoken.last { $0.role == .user }?.text
-    }
-
-    /// What the bot said, or is saying, since the user last spoke.
-    var reply: String? {
-        guard let last = spoken.last(where: { $0.role == .user || $0.role == .bot }),
-            last.role == .bot
-        else { return nil }
-        return last.text
     }
 
     /// The call's part of the bot's conversation.
@@ -100,6 +92,8 @@ final class Call {
             try audio.start(send: send)
             audio.isMuted = muted
             phase = .live
+            startedAt = Date()
+            followLevel(of: audio)
         } catch {
             guard !closed else { return }
             closed = true
@@ -130,8 +124,23 @@ final class Call {
         audio?.isMuted = muted
     }
 
+    /// Reads how loud the call is a dozen times a second while it lasts.
+    private func followLevel(of audio: CallAudio) {
+        meter = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(80))
+                guard let self, !Task.isCancelled else { return }
+                let levels = Array(self.levels.dropFirst()) + [audio.takeLevel()]
+                if levels != self.levels { self.levels = levels }
+            }
+        }
+    }
+
     private func hangUp() {
         audio?.stop()
+        meter?.cancel()
+        meter = nil
+        levels = levels.map { _ in 0 }
         audio = nil
         speaking = false
         machine.releaseCallAudio()

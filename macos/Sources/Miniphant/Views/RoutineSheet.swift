@@ -1,5 +1,84 @@
+import AppKit
 import MphantFFI
 import SwiftUI
+
+/// The work a bot starts by itself: its routines, with add and remove.
+struct RoutinesSheet: View {
+    let model: AppModel
+    let ref: BotRef
+
+    @Environment(\.dismiss) private var dismiss
+    @ViewState private var adding = false
+    @ViewState private var failure: String?
+    /// The routine whose removal is on its way to the hub.
+    @ViewState private var removing: String?
+
+    var body: some View {
+        if let machine = model.machine(id: ref.machine), let bot = machine.bot(named: ref.bot) {
+            SheetFrame(
+                title: "Routines",
+                message:
+                    "What \(bot.title) does by itself, at a time of day or on an interval.",
+                width: Size.wideSheet
+            ) {
+                if bot.routines.isEmpty {
+                    DetailText("No routines yet")
+                } else {
+                    SettingsGroup {
+                        ForEach(bot.routines, id: \.name) { routine in
+                            SettingsRow(label: routine.name, detail: detail(of: routine)) {
+                                Button("Remove") { remove(routine, on: machine) }
+                                    .buttonStyle(.pill(height: Size.smallButton))
+                                    .disabled(!machine.control || removing != nil)
+                                    .accessibilityLabel("Remove routine “\(routine.name)”")
+                            }
+                        }
+                    }
+                }
+                if !machine.control {
+                    DetailText("This device is paired read-only")
+                }
+                if let failure {
+                    ErrorLine(message: failure)
+                }
+            } actions: {
+                Button("Add routine") { adding = true }
+                    .buttonStyle(.pill)
+                    .disabled(!machine.control)
+                Button("Done") { dismiss() }
+                    .buttonStyle(.pill(.primary))
+                    .keyboardShortcut(.defaultAction)
+            }
+            .onExitCommand { dismiss() }
+            .sheet(isPresented: $adding) {
+                RoutineSheet(machine: machine, bot: bot)
+            }
+        } else {
+            // The bot is gone, and its routines with it.
+            Color.clear.onAppear { dismiss() }
+        }
+    }
+
+    /// When it runs, whether it acts or only reports, and the instruction.
+    private func detail(of routine: Routine) -> String {
+        var parts = [routine.schedule, routine.report ? "reports only" : "acts"]
+        if let until = routine.until { parts.append("until \(until)") }
+        return parts.joined(separator: " · ") + "\n" + routine.what
+    }
+
+    private func remove(_ routine: Routine, on machine: MachineConnection) {
+        removing = routine.name
+        Task {
+            do {
+                try await machine.removeRoutine(routine.name, bot: ref.bot)
+                failure = nil
+            } catch {
+                failure = error.userMessage
+            }
+            removing = nil
+        }
+    }
+}
 
 /// Adds a routine to a bot: what to do, and either a time of day with
 /// optional weekdays or an interval.
@@ -40,92 +119,87 @@ struct RoutineSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("New Routine for \(bot.title)")
-                .font(.headline)
-
-            Form {
-                TextField("Name", text: $name, prompt: Text("a-z, 0-9 and -"))
-                TextField(
-                    "What", text: $what, prompt: Text("The instruction, in your words"),
-                    axis: .vertical
-                )
-                .lineLimit(3...6)
-
-                Picker("Runs", selection: $timing) {
-                    Text("At a time of day").tag(Timing.timeOfDay)
-                    Text("On an interval").tag(Timing.interval)
+        SheetFrame(title: "New routine", message: "For \(bot.title)", width: Size.wideSheet) {
+            VStack(alignment: .leading, spacing: Space.x12) {
+                Field(label: "Name") {
+                    TextBox(label: "Name", prompt: "a-z, 0-9 and -", text: $name)
                 }
-                .pickerStyle(.segmented)
-
+                Field(label: "What") {
+                    TextBox(
+                        label: "What", prompt: "The instruction, in your words", text: $what,
+                        lines: 3...6)
+                }
+                Field(label: "Runs") {
+                    Tabs(
+                        selection: $timing,
+                        items: [
+                            TabItem(value: Timing.timeOfDay, title: "At a time of day"),
+                            TabItem(value: Timing.interval, title: "On an interval"),
+                        ])
+                }
                 switch timing {
                 case .timeOfDay:
-                    DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute)
-                    LabeledContent("Days") {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 4) {
-                                ForEach(Weekday.allCases) { day in
-                                    Toggle(day.label, isOn: selected(day))
-                                        .toggleStyle(.button)
-                                }
+                    Field(label: "Time") {
+                        DateField(selection: $time, elements: .hourMinute)
+                            .fixedSize()
+                            .fieldBox()
+                    }
+                    Field(
+                        label: "Days",
+                        note: "Every day when none is chosen. The time is “\(machine.name)”'s own."
+                    ) {
+                        HStack(spacing: Space.x2) {
+                            ForEach(Weekday.allCases) { day in
+                                ChoicePill(title: day.label, isOn: selected(day))
                             }
-                            .controlSize(.small)
-                            Text(
-                                "Every day when none is chosen. The time is “\(machine.name)”'s own."
-                            )
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                         }
                     }
                 case .interval:
-                    LabeledContent("Every") {
-                        HStack {
+                    Field(label: "Every") {
+                        HStack(spacing: Space.x8) {
                             TextField("Interval", value: $interval, format: .number)
-                                .labelsHidden()
-                                .frame(width: 60)
-                            Picker("Unit", selection: $unit) {
-                                Text("minutes").tag(IntervalUnit.minutes)
-                                Text("hours").tag(IntervalUnit.hours)
-                            }
-                            .labelsHidden()
-                            .fixedSize()
+                                .fieldBox()
+                                .frame(width: Size.numberField)
+                            Select(
+                                label: "Unit", selection: $unit,
+                                options: [
+                                    SelectOption(value: IntervalUnit.minutes, title: "minutes"),
+                                    SelectOption(value: IntervalUnit.hours, title: "hours"),
+                                ], tall: true)
                         }
                     }
                 }
-
-                LabeledContent("Report only") {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle("Report only", isOn: $reportOnly)
-                            .labelsHidden()
-                        Text("The bot changes nothing and only tells you what it found.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                SettingsGroup {
+                    SettingsRow(
+                        label: "Report only",
+                        detail: "The bot changes nothing and only tells you what it found"
+                    ) {
+                        Switch(label: "Report only", isOn: $reportOnly)
+                    }
+                    SettingsRow(label: "Ends") {
+                        Switch(label: "Ends", isOn: $ends)
+                    }
+                    if ends {
+                        SettingsRow(label: "Last day") {
+                            DateField(selection: $lastDay, elements: .yearMonthDay)
+                                .fixedSize()
+                                .fieldBox()
+                        }
                     }
                 }
-                Toggle("Ends", isOn: $ends)
-                if ends {
-                    DatePicker("Last day", selection: $lastDay, displayedComponents: .date)
-                }
             }
-
             if let failure {
-                Label(failure, systemImage: "exclamationmark.octagon.fill")
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
+                ErrorLine(message: failure)
             }
-
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Add", action: add)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(busy || !isComplete)
-            }
+        } actions: {
+            Button("Cancel") { dismiss() }
+                .buttonStyle(.pill)
+                .keyboardShortcut(.cancelAction)
+            Button("Add", action: add)
+                .buttonStyle(.pill(.primary))
+                .keyboardShortcut(.defaultAction)
+                .disabled(busy || !isComplete)
         }
-        .padding(20)
-        .frame(width: 480)
     }
 
     private var isComplete: Bool {

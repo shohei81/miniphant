@@ -2,8 +2,8 @@ import MphantFFI
 import SwiftUI
 
 /// A session reached only through its hub: the terminal's text, refreshed
-/// about once a second, with a prompt field and quick keys. Hubs do not
-/// offer an interactive stream yet.
+/// about once a second, with a composer and quick keys. Hubs do not offer
+/// an interactive stream yet.
 struct RemoteSessionView: View {
     let model: AppModel
     let machine: MachineConnection
@@ -16,88 +16,78 @@ struct RemoteSessionView: View {
     @ViewState private var draft = ""
     @ViewState private var actionError: String?
     @ViewState private var busy = false
-    @FocusState private var promptFocused: Bool
 
     private static let lines: UInt32 = 200
 
     var body: some View {
         VStack(spacing: 0) {
-            if let notice { bar(notice, systemImage: "info.circle") }
-            if let status { bar(status, systemImage: "exclamationmark.triangle") }
+            notes
             ScrollView([.vertical, .horizontal]) {
                 Text(screen)
-                    .font(.system(size: 12, design: .monospaced))
+                    .text(.mono)
                     .textSelection(.enabled)
                     .fixedSize()
-                    .padding(12)
+                    .padding(.horizontal, Space.x16)
+                    .padding(.vertical, Space.x14)
+                    .overlayScrollers()
             }
             .defaultScrollAnchor(.bottomLeading)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor))
-            Divider()
             controls
         }
         // Reading restarts whenever the connection comes back.
         .task(id: machine.state == .connected) { await poll() }
-        .onChange(of: model.promptFocusRequests) { promptFocused = true }
     }
 
-    private var status: String? {
-        switch machine.state {
-        case .connected: readError
-        case .connecting: "Connecting…"
-        case .retrying(let reason): "Not connected: \(reason)"
-        case .rejected, .untrusted, .linkMissing: nil
+    /// Why this is not the real terminal, and what is wrong with the
+    /// connection, above the text they are about.
+    @ViewBuilder
+    private var notes: some View {
+        VStack(alignment: .leading, spacing: Space.x4) {
+            if let notice {
+                DetailText(notice)
+            }
+            switch machine.state {
+            case .connected:
+                if let readError { ErrorLine(message: readError, style: .detail) }
+            case .connecting:
+                LoadingLine(text: "Connecting")
+            case .retrying(let reason):
+                ErrorLine(message: "Not connected: \(reason)", style: .detail)
+            case .rejected, .untrusted, .linkMissing:
+                EmptyView()
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Space.x16)
+        .padding(.top, Space.x14)
     }
 
     private var controls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !machine.control {
-                ReadOnlyLine()
+        VStack(alignment: .leading, spacing: Space.x8) {
+            Composer(
+                text: $draft,
+                placeholder: machine.control
+                    ? "Message \(session.agent)" : "This device is paired read-only",
+                isEnabled: machine.control, focusRequests: model.promptFocusRequests,
+                onSend: send)
+            HStack(spacing: Space.x6) {
+                ForEach(SessionKey.all) { key in
+                    Button(key.label) { press(key) }
+                        .buttonStyle(.pill(height: Size.smallButton))
+                        .help("Press \(key.name) in the session")
+                        .accessibilityLabel(key.name)
+                }
             }
+            .disabled(busy || !machine.control)
             if let actionError {
-                Label(actionError, systemImage: "exclamationmark.octagon.fill")
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
+                ErrorLine(message: actionError)
             }
-            Group {
-                HStack(alignment: .bottom, spacing: 8) {
-                    TextField("Message \(session.agent)", text: $draft, axis: .vertical)
-                        .lineLimit(1...6)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($promptFocused)
-                        .onSubmit(send)
-                    Button("Send", action: send)
-                        .disabled(
-                            busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                HStack(spacing: 6) {
-                    ForEach(QuickKey.all) { key in
-                        Button(key.label) { press(key) }
-                            .help("Press \(key.name) in the session")
-                            .accessibilityLabel(key.name)
-                    }
-                }
-                .controlSize(.small)
-                .disabled(busy)
-            }
-            .disabled(!machine.control)
         }
-        .padding(12)
-        .background(.bar)
-    }
-
-    private func bar(_ text: String, systemImage: String) -> some View {
-        Label(text, systemImage: systemImage)
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(.bar)
-            .overlay(alignment: .bottom) { Divider() }
+        .frame(maxWidth: Size.column)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, Space.x24)
+        .padding(.bottom, Size.dockInset)
     }
 
     private func poll() async {
@@ -125,11 +115,11 @@ struct RemoteSessionView: View {
         }
     }
 
-    private func press(_ key: QuickKey) {
+    private func press(_ key: SessionKey) {
         perform { try await machine.press([key.name], session: session.id) }
     }
 
-    /// Runs a hub command and shows its refusal or failure under the prompt.
+    /// Runs a hub command and shows its refusal or failure under the composer.
     private func perform(_ command: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
         busy = true
@@ -145,31 +135,27 @@ struct RemoteSessionView: View {
     }
 }
 
-/// Keys the hub can press in a session, named as its protocol names them.
-private struct QuickKey: Identifiable {
+/// A key the hub can press in a session, named as its protocol names it.
+struct SessionKey: Identifiable {
     let name: String
     let label: String
     var id: String { name }
 
     static let all = [
-        QuickKey(name: "enter", label: "Enter"),
-        QuickKey(name: "esc", label: "Esc"),
-        QuickKey(name: "tab", label: "Tab"),
-        QuickKey(name: "up", label: "↑"),
-        QuickKey(name: "down", label: "↓"),
-        QuickKey(name: "1", label: "1"),
-        QuickKey(name: "2", label: "2"),
-        QuickKey(name: "3", label: "3"),
-        QuickKey(name: "y", label: "y"),
-        QuickKey(name: "n", label: "n"),
+        SessionKey(name: "enter", label: "Enter"),
+        SessionKey(name: "esc", label: "Esc"),
+        SessionKey(name: "tab", label: "Tab"),
+        SessionKey(name: "up", label: "↑"),
+        SessionKey(name: "down", label: "↓"),
+        SessionKey(name: "1", label: "1"),
+        SessionKey(name: "2", label: "2"),
+        SessionKey(name: "3", label: "3"),
+        SessionKey(name: "y", label: "y"),
+        SessionKey(name: "n", label: "n"),
     ]
-}
 
-/// The one line that explains disabled controls on a read-only pairing.
-struct ReadOnlyLine: View {
-    var body: some View {
-        Label("This device is paired read-only.", systemImage: "lock")
-            .font(.callout)
-            .foregroundStyle(.secondary)
+    /// The keys that answer what an agent asks; the rest move around.
+    static let answers = ["1", "2", "3", "y", "n", "enter", "esc"].compactMap { name in
+        all.first { $0.name == name }
     }
 }
