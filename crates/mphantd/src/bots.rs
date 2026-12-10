@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use mphant_protocol::{EngineChoice, EngineKind, MAX_NOTES_BYTES, Routine};
+use mphant_protocol::{Capabilities, EngineChoice, EngineKind, MAX_NOTES_BYTES, Routine};
 
 use crate::problem::Subject;
 use crate::vault::Vault;
@@ -113,6 +113,36 @@ pub enum Engine {
         key: Option<String>,
         model: String,
     },
+}
+
+impl Engine {
+    pub fn kind(&self) -> EngineKind {
+        match self {
+            Self::Harness { .. } => EngineKind::Harness,
+            Self::Provider { .. } => EngineKind::Provider,
+        }
+    }
+
+    pub fn capabilities(&self) -> Capabilities {
+        capabilities(self.kind())
+    }
+}
+
+/// What a bot can do on an engine of `kind`, as the hub runs it today. A
+/// harness is a program on this machine with its own shell, files, tools
+/// and session, resumed over ACP. A provider only answers: the hub runs
+/// its tools and sends the conversation every turn. Neither is given
+/// images or a screen yet.
+pub fn capabilities(kind: EngineKind) -> Capabilities {
+    let harness = kind == EngineKind::Harness;
+    Capabilities {
+        shell: harness,
+        files: harness,
+        own_tools: harness,
+        resumes: harness,
+        images: false,
+        computer_use: false,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -498,10 +528,9 @@ impl Foreign {
         }
     }
 
-    /// Whether a harness answers for it: a program with a shell, that works
-    /// in the bot's directory and takes its own configuration from there.
-    pub fn harness(&self) -> bool {
-        matches!(self.engine, Engine::Harness { .. })
+    /// What its engine can do here.
+    pub fn capabilities(&self) -> Capabilities {
+        self.engine.capabilities()
     }
 
     /// The working directory it had where it came from.
@@ -565,11 +594,13 @@ pub fn engines(vault: &Vault) -> Vec<EngineChoice> {
         name: harness.name.to_owned(),
         kind: EngineKind::Harness,
         ready: installed(harness.command[0]),
+        capabilities: capabilities(EngineKind::Harness),
     });
     let providers = PROVIDERS.iter().map(|provider| EngineChoice {
         name: provider.name.to_owned(),
         kind: EngineKind::Provider,
         ready: !provider.needs_key || secrets.contains(provider.name),
+        capabilities: capabilities(EngineKind::Provider),
     });
     harnesses.chain(providers).collect()
 }

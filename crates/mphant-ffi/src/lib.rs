@@ -283,6 +283,38 @@ pub struct EngineChoice {
     /// Whether it can answer right now: the harness is installed on the
     /// hub's machine, or the provider's key is stored.
     pub ready: bool,
+    /// What a bot on it can do; show it instead of guessing from the name.
+    pub capabilities: Capabilities,
+}
+
+/// What an engine can do for a bot. All false from hubs that do not say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct Capabilities {
+    /// Runs commands on the hub's machine.
+    pub shell: bool,
+    /// Reads and writes files in the bot's working directory.
+    pub files: bool,
+    /// Brings tools of its own beyond the hub's.
+    pub own_tools: bool,
+    /// Keeps its own session across turns.
+    pub resumes: bool,
+    /// Takes images in a message.
+    pub images: bool,
+    /// Uses a computer's screen, pointer and keyboard.
+    pub computer_use: bool,
+}
+
+impl From<mphant_protocol::Capabilities> for Capabilities {
+    fn from(c: mphant_protocol::Capabilities) -> Self {
+        Self {
+            shell: c.shell,
+            files: c.files,
+            own_tools: c.own_tools,
+            resumes: c.resumes,
+            images: c.images,
+            computer_use: c.computer_use,
+        }
+    }
 }
 
 #[derive(uniffi::Record)]
@@ -727,6 +759,7 @@ impl Hub {
                     name: e.name,
                     provider: e.kind == mphant_protocol::EngineKind::Provider,
                     ready: e.ready,
+                    capabilities: e.capabilities.into(),
                 })
                 .collect()),
             ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),

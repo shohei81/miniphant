@@ -225,6 +225,11 @@ sessions, and manage its own routines. A provider bot gets the same as tools.
   has no reachable address, without the operator being able to read
   anything; it also carries push notifications. Designed in
   [relay.md](relay.md).
+- **Chat view of a session**: a session drawn as a chat beside its
+  terminal, from the harness's own transcript. Designed in
+  [session-view.md](session-view.md).
+- **Engine conformance suite**: the engine contract and capabilities are
+  in [engines.md](engines.md); the suite is planned there.
 - **Skills**: named procedures in `SKILL.md` format, shared across bots.
 - **OAuth for apps**: an app that needs a browser sign-in has to be signed in
   by its own server; the hub only passes stored secrets.

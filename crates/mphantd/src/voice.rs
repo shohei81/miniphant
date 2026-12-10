@@ -42,7 +42,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 
-use crate::bots::{self, Definition, Engine};
+use crate::bots::{self, Definition};
 use crate::chat::Reply;
 use crate::problem::{self, Kind, Subject, Trouble, failure};
 use crate::vault::Vault;
@@ -258,9 +258,10 @@ fn undialled(error: WsError, key: Option<&str>) -> anyhow::Error {
 /// the chat, and what was said there lately.
 fn instructions(hub: &Hub, bot: &Definition, recent: &[ChatMessage]) -> Result<String> {
     let mut text = bots::instructions(&hub.config.home, bot, None)?;
-    let desk = match &bot.engine {
-        Engine::Harness { .. } => "run commands, read and write files, and take as long as it needs",
-        Engine::Provider { .. } => "think a problem through at length",
+    let desk = if bot.engine.capabilities().shell {
+        "run commands, read and write files, and take as long as it needs"
+    } else {
+        "think a problem through at length"
     };
     text.push_str(&format!(
         "\n## This is a voice call\n\n\

@@ -367,6 +367,31 @@ pub struct EngineChoice {
     /// Whether it can answer right now: the harness is installed on the
     /// hub's machine, or the provider's key is in the vault.
     pub ready: bool,
+    /// What a bot on it can do. Absent from hubs older than the field,
+    /// where it reads as nothing.
+    #[serde(default)]
+    pub capabilities: Capabilities,
+}
+
+/// What an engine can do for a bot, declared by the hub so the apps show
+/// it as it is rather than guess from the engine's name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Capabilities {
+    /// Runs commands on the hub's machine.
+    pub shell: bool,
+    /// Reads and writes files in the bot's working directory, and takes
+    /// settings, tools and hooks from the files it finds there.
+    pub files: bool,
+    /// Brings tools of its own beyond the ones the hub gives it.
+    pub own_tools: bool,
+    /// Keeps its own session across turns, which the hub resumes; without
+    /// it the hub sends the conversation again each turn.
+    pub resumes: bool,
+    /// Takes images in a message.
+    pub images: bool,
+    /// Uses a computer's screen, pointer and keyboard.
+    pub computer_use: bool,
 }
 
 /// Samples per second of call audio, in both directions.
@@ -732,6 +757,15 @@ mod tests {
 
     const FP: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
     const SECRET: &str = "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100";
+
+    #[test]
+    fn engines_from_hubs_before_capabilities_can_do_nothing() {
+        let old: EngineChoice = serde_json::from_str(r#"{"name":"codex","kind":"harness","ready":true}"#).unwrap();
+        assert_eq!(old.capabilities, Capabilities::default());
+        // A field added later is left out by the hub that knows none of it.
+        let partial: Capabilities = serde_json::from_str(r#"{"shell":true}"#).unwrap();
+        assert_eq!(partial, Capabilities { shell: true, ..Capabilities::default() });
+    }
 
     #[test]
     fn pairing_code_round_trips() {

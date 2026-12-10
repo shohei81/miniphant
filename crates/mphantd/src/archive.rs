@@ -531,7 +531,7 @@ pub(crate) fn unpack<R: Read + Seek>(
     chats.sort_unstable();
 
     let mut asks = foreign.asks();
-    if foreign.harness() && !files.is_empty() {
+    if foreign.capabilities().files && !files.is_empty() {
         asks.push(format!(
             "it brings {} into the directory its harness works in, and a harness takes settings, tools and hooks from the files it finds there",
             count(files.len(), "file")

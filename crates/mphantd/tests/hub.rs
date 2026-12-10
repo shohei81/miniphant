@@ -1905,6 +1905,10 @@ async fn bot_engine_can_be_changed_once_its_key_is_stored() {
     }
     let kimi = before.iter().find(|e| e.name == "kimi").unwrap();
     assert_eq!(kimi.kind, mphant_protocol::EngineKind::Harness);
+    // What each can do is said, not left to the apps to guess by name.
+    assert!(kimi.capabilities.shell && kimi.capabilities.resumes);
+    let openai = before.iter().find(|e| e.name == "openai").unwrap();
+    assert!(!openai.capabilities.shell && !openai.capabilities.files && !openai.capabilities.resumes);
 
     let secret = Command::SetSecret { name: "openai".into(), secret: "sk-live".into() };
     assert!(matches!(client.call(secret).await.unwrap(), ServerMessage::Done { .. }));
