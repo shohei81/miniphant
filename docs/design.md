@@ -111,6 +111,10 @@ sessions, and manage its own routines. A provider bot gets the same as tools.
 
 ### Not built yet
 
+- **Relay**: a hosted, self-deployable way for a device to reach a hub that
+  has no reachable address, without the operator being able to read
+  anything; it also carries push notifications. Designed in
+  [relay.md](relay.md).
 - **Skills**: named procedures in `SKILL.md` format, shared across bots.
 - **OAuth for apps**: an app that needs a browser sign-in has to be signed in
   by its own server; the hub only passes stored secrets.
