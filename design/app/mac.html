@@ -1,0 +1,331 @@
+<div class="row">
+
+  <!-- ============ macOS · bots · chat ============ -->
+  <div class="frame mac">
+    <div class="titlebar">
+      <div class="lights"><i style="background:#f7768e"></i><i style="background:#e0af68"></i><i
+          style="background:#9ece6a"></i></div>
+      <div class="wtab"><span class="n">1</span>sessions</div>
+      <div class="wtab on"><span class="n">2</span>bots</div>
+      <div class="wtab"><span class="n">3</span>inbox <span class="yellow b">2</span></div>
+      <div class="grow"></div>
+    </div>
+    <div class="body">
+      <div class="rail">
+        <div class="rlabel"><span class="grow">mac-mini</span><span class="green">●</span></div>
+        <div class="ritem on">
+          <div class="l1"><span class="blue">●</span><span class="grow cut">pal</span>
+            <div class="spin"></div>
+          </div>
+          <div class="l2 cut">opencode</div>
+        </div>
+        <div class="ritem">
+          <div class="l1"><span class="yellow">●</span><span class="grow cut">mail</span><span class="yellow">!</span>
+          </div>
+          <div class="l2 cut">openai/gpt-5</div>
+        </div>
+        <div class="ritem">
+          <div class="l1"><span class="dim">○</span><span class="grow cut">ops</span></div>
+          <div class="l2 cut">codex · 2 routines</div>
+        </div>
+        <div class="rlabel" style="padding-top:16px"><span class="grow">studio</span><span class="green">●</span></div>
+        <div class="ritem">
+          <div class="l1"><span class="dim">○</span><span class="grow cut">research</span></div>
+          <div class="l2 cut">xai/grok-4</div>
+        </div>
+        <div class="rfoot"><span>new</span><span>menu</span></div>
+      </div>
+      <div class="main">
+        <div class="mhead"><span class="white b">pal</span><span class="dim">opencode</span><span
+            class="dim cut grow">~/.mphant/bots/pal</span><span class="dim">call</span><span
+            class="dim">routines</span><span class="dim">edit</span></div>
+        <div class="log">
+          <div class="col">
+            <div class="you"><span class="blue b">&gt;</span><span>Anything from the landlord this week? If the meter
+                reading is due, reply with last month's number.</span></div>
+            <div class="acts">
+              <div class="act"><span class="green">✓</span><span class="cyan">mail: search</span><span
+                  class="cut">from:landlord newer_than:7d</span></div>
+              <div class="act"><span class="green">✓</span><span class="cyan">mail: read_message</span><span
+                  class="cut">"Meter reading due Friday"</span></div>
+            </div>
+            <div class="bot">One mail, from Tuesday: the meter reading is due <b>Friday</b>. Last month you sent 48 213
+              kWh. I drafted the reply with that number and it is ready to go.</div>
+            <div class="box ask">
+              <div class="cap">approval · mail: send_mail</div>
+              <div class="cap r">mac-mini</div>
+              <div class="v">
+                <div class="dim">{</div>
+                <div>&nbsp;&nbsp;<span class="blue">"to"</span><span class="dim">:</span> <span
+                    class="green">"landlord@example.com"</span><span class="dim">,</span></div>
+                <div>&nbsp;&nbsp;<span class="blue">"subject"</span><span class="dim">:</span> <span class="green">"Re:
+                    Meter reading due Friday"</span><span class="dim">,</span></div>
+                <div>&nbsp;&nbsp;<span class="blue">"body"</span><span class="dim">:</span> <span class="green">"Hello,
+                    the reading is 48 213 kWh. Best, Shohei"</span></div>
+                <div class="dim">}</div>
+              </div>
+              <div class="h" style="gap:8px;margin-top:12px">
+                <div class="key warn"><i>a</i>allow</div>
+                <div class="key"><i>d</i>deny</div>
+              </div>
+            </div>
+            <div class="act">
+              <div class="spin"></div><span>pal is waiting for you</span><span class="grow"></span><span>esc to
+                stop</span>
+            </div>
+          </div>
+        </div>
+        <div class="prompt"><span class="blue b">&gt;</span><span class="dim grow"><span class="cursor"></span> message
+            pal</span><span class="dim">enter to send</span></div>
+      </div>
+    </div>
+    <div class="sline">
+      <div class="mode">BOTS</div>
+      <div class="seg">mac-mini</div>
+      <div class="seg2">pal</div>
+      <div class="seg2">opencode</div>
+      <div class="grow"></div>
+      <div class="seg2 green">● connected</div>
+      <div class="alert">2 waiting</div>
+    </div>
+  </div>
+
+  <!-- ============ macOS · sessions · terminal ============ -->
+  <div class="frame mac">
+    <div class="titlebar">
+      <div class="lights"><i style="background:#f7768e"></i><i style="background:#e0af68"></i><i
+          style="background:#9ece6a"></i></div>
+      <div class="wtab on"><span class="n">1</span>sessions</div>
+      <div class="wtab"><span class="n">2</span>bots</div>
+      <div class="wtab"><span class="n">3</span>inbox <span class="yellow b">2</span></div>
+      <div class="grow"></div>
+    </div>
+    <div class="body">
+      <div class="rail">
+        <div class="rlabel"><span class="grow">mac-mini</span><span class="green">●</span></div>
+        <div class="ritem on">
+          <div class="l1"><span class="blue">●</span><span class="grow cut">miniphant</span><span class="dim"
+              style="font-weight:400">now</span></div>
+          <div class="l2 cut">claude · working</div>
+        </div>
+        <div class="ritem">
+          <div class="l1"><span class="yellow">●</span><span class="grow cut">herdr-plugins</span><span
+              class="dim">4m</span></div>
+          <div class="l2 cut yellow">codex · needs an answer</div>
+        </div>
+        <div class="ritem">
+          <div class="l1"><span class="dim">○</span><span class="grow cut">dotfiles</span><span class="dim">1h</span>
+          </div>
+          <div class="l2 cut">opencode · idle</div>
+        </div>
+        <div class="rlabel" style="padding-top:16px"><span class="grow">studio <span
+              style="opacity:.6">remote</span></span><span class="green">●</span></div>
+        <div class="ritem">
+          <div class="l1"><span class="blue">●</span><span class="grow cut">paper-figures</span><span
+              class="dim">2m</span></div>
+          <div class="l2 cut">claude · working</div>
+        </div>
+        <div class="ritem">
+          <div class="l1"><span class="green">●</span><span class="grow cut">train-run-17</span><span
+              class="dim">26m</span></div>
+          <div class="l2 cut">codex · done</div>
+        </div>
+        <div class="rfoot"><span>new</span><span>menu</span></div>
+      </div>
+      <div class="main">
+        <div class="term"><span class="blue b">&gt;</span> <span class="white">cargo test -p mphantd</span>
+          <span class="green">Finished</span> `test` profile [unoptimized + debuginfo] in 6.41s
+          <span class="green">Running</span> tests/hub.rs
+
+          running 28 tests
+          test paired_device_sees_offline_machine_without_herdr ... <span class="green">ok</span>
+          test voice_call_connects_the_device_to_a_speech_model ... <span class="green">ok</span>
+          test outward_app_call_waits_until_the_user_allows_it ... <span class="green">ok</span>
+          test hanging_up_ends_the_call_at_the_provider ... <span class="green">ok</span>
+
+          test result: <span class="green">ok</span>. 28 passed; 0 failed; finished in 2.13s
+
+          <span class="magenta">●</span> <span class="white">All 28 hub tests pass.</span> The call path now closes the provider
+socket when the device hangs up. Next I will update the README.
+
+          <span class="magenta">●</span> <span class="yellow">Update</span>(README.md)
+          <span class="dim">Added 6 lines, removed 2 lines</span>
+
+          <span class="dim">────────────────────────────────────────────────────────────────────────</span>
+          <span class="blue b">&gt;</span> <span class="cursor"></span>
+          <span class="dim">────────────────────────────────────────────────────────────────────────</span>
+          <span class="dim">esc to interrupt · 41% context</span>
+        </div>
+      </div>
+    </div>
+    <div class="sline">
+      <div class="mode">SESSIONS</div>
+      <div class="seg">mac-mini</div>
+      <div class="seg2">miniphant</div>
+      <div class="seg2">claude</div>
+      <div class="seg2">~/Documents/repo</div>
+      <div class="grow"></div>
+      <div class="seg2 blue">● working</div>
+      <div class="alert">2 waiting</div>
+    </div>
+  </div>
+
+</div>
+<div class="row">
+
+  <!-- ============ macOS · inbox ============ -->
+  <div class="frame mac">
+    <div class="titlebar">
+      <div class="lights"><i style="background:#f7768e"></i><i style="background:#e0af68"></i><i
+          style="background:#9ece6a"></i></div>
+      <div class="wtab"><span class="n">1</span>sessions</div>
+      <div class="wtab"><span class="n">2</span>bots</div>
+      <div class="wtab on"><span class="n">3</span>inbox <span class="yellow b">2</span></div>
+      <div class="grow"></div>
+    </div>
+    <div class="body">
+      <div class="rail">
+        <div class="rlabel"><span class="grow">waiting for you</span><span class="yellow">2</span></div>
+        <div class="ritem on">
+          <div class="l1"><span class="yellow">●</span><span class="grow cut">mail</span><span class="dim"
+              style="font-weight:400">1m</span></div>
+          <div class="l2 cut">approval · send_mail</div>
+        </div>
+        <div class="ritem">
+          <div class="l1"><span class="yellow">●</span><span class="grow cut">herdr-plugins</span><span
+              class="dim">4m</span></div>
+          <div class="l2 cut">codex · asks to run a command</div>
+        </div>
+        <div class="rfoot"><span>j/k move</span><span>menu</span></div>
+      </div>
+      <div class="main">
+        <div class="log" style="justify-content:flex-start;padding-top:18px">
+          <div class="col" style="gap:22px">
+            <div class="box ask">
+              <div class="cap">approval · mail: send_mail</div>
+              <div class="cap r">mail · mac-mini · 1m ago</div>
+              <div class="v">
+                <div class="dim">{</div>
+                <div>&nbsp;&nbsp;<span class="blue">"to"</span><span class="dim">:</span> <span
+                    class="green">"landlord@example.com"</span><span class="dim">,</span></div>
+                <div>&nbsp;&nbsp;<span class="blue">"subject"</span><span class="dim">:</span> <span class="green">"Re:
+                    Meter reading due Friday"</span><span class="dim">,</span></div>
+                <div>&nbsp;&nbsp;<span class="blue">"body"</span><span class="dim">:</span> <span class="green">"Hello,
+                    the reading is 48 213 kWh. Best, Shohei"</span></div>
+                <div class="dim">}</div>
+              </div>
+              <div class="h" style="gap:8px;margin-top:12px">
+                <div class="key warn"><i>a</i>allow</div>
+                <div class="key"><i>d</i>deny</div>
+                <div class="grow"></div>
+                <div class="key"><i>o</i>open chat</div>
+              </div>
+            </div>
+            <div class="box">
+              <div class="cap">session · herdr-plugins</div>
+              <div class="cap r">codex · mac-mini · 4m ago</div>
+              <div class="v fg2">
+                <div>Allow codex to run this command?</div>
+                <div>&nbsp;</div>
+                <div class="white">&nbsp;&nbsp;rm -rf target/ &amp;&amp; cargo build --release</div>
+                <div>&nbsp;</div>
+                <div>1. Yes&nbsp;&nbsp;&nbsp;2. Yes, and don't ask again&nbsp;&nbsp;&nbsp;3. No</div>
+              </div>
+              <div class="h" style="gap:8px;margin-top:12px">
+                <div class="key"><i>1</i>yes</div>
+                <div class="key"><i>2</i>always</div>
+                <div class="key"><i>3</i>no</div>
+                <div class="key"><i>esc</i>interrupt</div>
+                <div class="grow"></div>
+                <div class="key"><i>o</i>open session</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="sline">
+      <div class="mode" style="background:var(--yellow)">INBOX</div>
+      <div class="seg">2 waiting</div>
+      <div class="seg2">mail · approval</div>
+      <div class="grow"></div>
+      <div class="seg2 green">● connected</div>
+    </div>
+  </div>
+
+  <!-- ============ macOS · call ============ -->
+  <div class="frame mac">
+    <div class="titlebar">
+      <div class="lights"><i style="background:#f7768e"></i><i style="background:#e0af68"></i><i
+          style="background:#9ece6a"></i></div>
+      <div class="wtab"><span class="n">1</span>sessions</div>
+      <div class="wtab on"><span class="n">2</span>bots</div>
+      <div class="wtab"><span class="n">3</span>inbox</div>
+      <div class="grow"></div>
+    </div>
+    <div class="body">
+      <div class="rail">
+        <div class="rlabel"><span class="grow">mac-mini</span><span class="green">●</span></div>
+        <div class="ritem on">
+          <div class="l1"><span class="green">●</span><span class="grow cut">pal</span></div>
+          <div class="l2 cut green">on a call · 02:14</div>
+        </div>
+        <div class="ritem">
+          <div class="l1"><span class="dim">○</span><span class="grow cut">mail</span></div>
+          <div class="l2 cut">openai/gpt-5</div>
+        </div>
+        <div class="ritem">
+          <div class="l1"><span class="dim">○</span><span class="grow cut">ops</span></div>
+          <div class="l2 cut">codex · 2 routines</div>
+        </div>
+        <div class="rfoot"><span>new</span><span>menu</span></div>
+      </div>
+      <div class="main">
+        <div class="mhead"><span class="white b">pal</span><span class="dim">opencode</span><span
+            class="dim cut grow">~/.mphant/bots/pal</span><span class="dim">routines</span><span class="dim">edit</span>
+        </div>
+        <div class="log">
+          <div class="col">
+            <div class="you"><span class="blue b">&gt;</span><span>What is still open on the release?</span></div>
+            <div class="bot">Two things: the Android build needs signing, and the README still says voice is untested.
+              Want me to take the README now?</div>
+            <div class="you"><span class="blue b">&gt;</span><span>Yes, do that. And check that the tests still
+                pass.</span></div>
+            <div class="acts">
+              <div class="act"><span class="green">✓</span><span class="cyan">from the call</span><span
+                  class="cut">update the README, then run the tests</span></div>
+              <div class="act">
+                <div class="spin"></div><span class="cyan">cargo test</span>
+              </div>
+            </div>
+            <div class="box live">
+              <div class="cap">call · working</div>
+              <div class="cap r">grok-voice/eve · 02:14</div>
+              <div class="h" style="gap:16px">
+                <div class="wave"><i style="height:6px"></i><i style="height:12px"></i><i style="height:22px"></i><i
+                    style="height:30px"></i><i style="height:18px"></i><i style="height:26px"></i><i
+                    style="height:12px"></i><i style="height:20px"></i><i style="height:8px"></i><i
+                    style="height:14px"></i><i style="height:5px"></i></div>
+                <div class="grow cut">"On it. I'm updating the README and running the tests."</div>
+                <div class="key"><i>m</i>mute</div>
+                <div class="key stop"><i>h</i>hang up</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="prompt"><span class="blue b">&gt;</span><span class="dim grow"><span class="cursor"></span> message
+            pal</span><span class="dim">enter to send</span></div>
+      </div>
+    </div>
+    <div class="sline">
+      <div class="mode" style="background:var(--green)">CALL</div>
+      <div class="seg">mac-mini</div>
+      <div class="seg2">pal</div>
+      <div class="seg2">grok-voice/eve</div>
+      <div class="seg2">02:14</div>
+      <div class="grow"></div>
+      <div class="seg2 green">● connected</div>
+    </div>
+  </div>
+
+</div>

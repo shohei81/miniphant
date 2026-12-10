@@ -1,0 +1,684 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: #0d0e14;
+  padding: 60px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.row {
+  display: flex;
+  gap: 60px;
+  margin-bottom: 60px;
+  align-items: flex-start;
+}
+
+/* Tokyo Night, the palette of the terminal the app sits beside. */
+.frame {
+  --bg: #1a1b26;
+  --bg-dark: #16161e;
+  --hl: #292e42;
+  --line: #2a2e42;
+  --line2: #3b4261;
+  --fg: #c0caf5;
+  --fg2: #a9b1d6;
+  --dim: #565f89;
+  --white: #e6e9f7;
+  --blue: #7aa2f7;
+  --cyan: #7dcfff;
+  --magenta: #bb9af7;
+  --green: #9ece6a;
+  --yellow: #e0af68;
+  --orange: #ff9e64;
+  --red: #f7768e;
+  color: var(--fg);
+  background: var(--bg);
+  overflow: hidden;
+  position: relative;
+  flex: none;
+  font-family: "JetBrains Mono", "SF Mono", Menlo, monospace;
+  font-variant-ligatures: none;
+}
+
+.h {
+  display: flex;
+  align-items: center;
+}
+
+.v {
+  display: flex;
+  flex-direction: column;
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.dim {
+  color: var(--dim);
+}
+
+.fg2 {
+  color: var(--fg2);
+}
+
+.white {
+  color: var(--white);
+}
+
+.blue {
+  color: var(--blue);
+}
+
+.cyan {
+  color: var(--cyan);
+}
+
+.green {
+  color: var(--green);
+}
+
+.yellow {
+  color: var(--yellow);
+}
+
+.red {
+  color: var(--red);
+}
+
+.magenta {
+  color: var(--magenta);
+}
+
+.b {
+  font-weight: 700;
+}
+
+.cut {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.spin {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line2);
+  border-top-color: var(--blue);
+  flex: none;
+}
+
+.key {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border: 1px solid var(--line2);
+  color: var(--fg2);
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.key i {
+  font-style: normal;
+  color: var(--dim);
+}
+
+.key.go {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: var(--bg-dark);
+  font-weight: 700;
+}
+
+.key.go i {
+  color: rgba(22, 22, 30, .6);
+}
+
+.key.warn {
+  background: var(--yellow);
+  border-color: var(--yellow);
+  color: var(--bg-dark);
+  font-weight: 700;
+}
+
+.key.warn i {
+  color: rgba(22, 22, 30, .6);
+}
+
+.key.stop {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--bg-dark);
+  font-weight: 700;
+}
+
+.key.stop i {
+  color: rgba(22, 22, 30, .6);
+}
+
+/* A box with its title set into the top border, as terminal programs draw them. */
+.box {
+  border: 1px solid var(--line2);
+  position: relative;
+  padding: 14px 14px 12px;
+  margin-top: 8px;
+}
+
+.box>.cap {
+  position: absolute;
+  top: -9px;
+  left: 10px;
+  background: var(--bg);
+  padding: 0 6px;
+  color: var(--dim);
+  white-space: nowrap;
+  line-height: 18px;
+}
+
+.box>.cap.r {
+  left: auto;
+  right: 10px;
+}
+
+.box.ask {
+  border-color: var(--yellow);
+}
+
+.box.ask>.cap {
+  color: var(--yellow);
+}
+
+.box.live {
+  border-color: var(--blue);
+}
+
+.box.live>.cap {
+  color: var(--blue);
+}
+
+.pre {
+  white-space: pre;
+}
+
+/* ---------- macOS ---------- */
+.mac {
+  width: 1180px;
+  height: 760px;
+  border-radius: 11px;
+  display: flex;
+  flex-direction: column;
+  font-size: 12.5px;
+  line-height: 19px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .5), 0 0 0 1px rgba(255, 255, 255, .08);
+}
+
+.titlebar {
+  height: 38px;
+  background: var(--bg-dark);
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+}
+
+.lights {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  width: 78px;
+  flex: none;
+}
+
+.lights i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+
+.wtab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  color: var(--dim);
+  border-right: 1px solid var(--line);
+}
+
+.wtab.on {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.wtab .n {
+  color: var(--dim);
+}
+
+.wtab.on .n {
+  background: var(--blue);
+  color: var(--bg-dark);
+  font-weight: 700;
+  padding: 0 6px;
+  line-height: 17px;
+}
+
+.body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.rail {
+  width: 236px;
+  background: var(--bg-dark);
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  padding-top: 10px;
+}
+
+.rlabel {
+  display: flex;
+  padding: 8px 14px 4px;
+  color: var(--dim);
+}
+
+.ritem {
+  padding: 3px 14px 4px 12px;
+  border-left: 2px solid transparent;
+}
+
+.ritem.on {
+  background: var(--hl);
+  border-left-color: var(--blue);
+}
+
+.ritem .l1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg);
+}
+
+.ritem.on .l1 {
+  color: var(--white);
+  font-weight: 700;
+}
+
+.ritem .l2 {
+  padding-left: 17px;
+  color: var(--dim);
+}
+
+.rfoot {
+  margin-top: auto;
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  color: var(--dim);
+}
+
+.main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mhead {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+.log {
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 0 18px 12px;
+}
+
+.col {
+  width: 100%;
+  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 21px;
+}
+
+.you {
+  background: var(--hl);
+  color: var(--white);
+  padding: 6px 12px;
+  display: flex;
+  gap: 10px;
+}
+
+.bot b {
+  color: var(--white);
+  font-weight: 700;
+}
+
+.acts {
+  display: flex;
+  flex-direction: column;
+}
+
+.act {
+  display: flex;
+  gap: 10px;
+  color: var(--dim);
+  align-items: center;
+}
+
+.prompt {
+  margin: 0 18px 12px;
+  border-top: 1px solid var(--line2);
+  padding-top: 10px;
+  display: flex;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 21px;
+  flex: none;
+}
+
+.cursor {
+  display: inline-block;
+  width: 8px;
+  height: 17px;
+  background: var(--fg);
+  opacity: .7;
+  vertical-align: -3px;
+}
+
+.sline {
+  height: 22px;
+  display: flex;
+  align-items: stretch;
+  background: var(--bg-dark);
+  flex: none;
+  font-size: 12px;
+  line-height: 22px;
+}
+
+.sline>div {
+  padding: 0 11px;
+  white-space: nowrap;
+}
+
+.sline .mode {
+  background: var(--blue);
+  color: var(--bg-dark);
+  font-weight: 700;
+}
+
+.sline .seg {
+  background: var(--hl);
+  color: var(--fg);
+}
+
+.sline .seg2 {
+  color: var(--fg2);
+  border-right: 1px solid var(--line);
+}
+
+.sline .alert {
+  background: var(--yellow);
+  color: var(--bg-dark);
+  font-weight: 700;
+}
+
+.term {
+  flex: 1;
+  padding: 12px 18px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--fg2);
+  white-space: pre;
+  overflow: hidden;
+}
+
+.wave {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 30px;
+}
+
+.wave i {
+  display: block;
+  width: 5px;
+  background: var(--blue);
+}
+
+/* ---------- Android ---------- */
+.phone {
+  width: 412px;
+  height: 892px;
+  border-radius: 34px;
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+  line-height: 21px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .5), 0 0 0 1px rgba(255, 255, 255, .08);
+}
+
+.status {
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+  font-size: 13px;
+  font-weight: 700;
+  flex: none;
+  color: var(--fg2);
+}
+
+.ptop {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 20px 10px;
+  flex: none;
+  min-height: 52px;
+}
+
+.ptop .t {
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 700;
+  color: var(--white);
+}
+
+.pbody {
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.plabel {
+  display: flex;
+  padding: 14px 20px 4px;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.pitem {
+  padding: 9px 20px 10px 18px;
+  border-left: 2px solid transparent;
+}
+
+.pitem .l1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  color: var(--white);
+  font-weight: 700;
+}
+
+.pitem .l2 {
+  padding-left: 19px;
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.ptabs {
+  height: 60px;
+  display: flex;
+  align-items: stretch;
+  background: var(--bg-dark);
+  border-top: 1px solid var(--line);
+  flex: none;
+}
+
+.ptabs>div {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--dim);
+  font-size: 14px;
+}
+
+.ptabs .on {
+  color: var(--white);
+  font-weight: 700;
+  box-shadow: inset 0 2px 0 var(--blue);
+  background: var(--bg);
+}
+
+.ptabs .cnt {
+  background: var(--yellow);
+  color: var(--bg-dark);
+  font-weight: 700;
+  padding: 0 6px;
+  line-height: 18px;
+  font-size: 12px;
+}
+
+.gesture {
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  background: var(--bg-dark);
+}
+
+.gesture i {
+  width: 112px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line2);
+}
+
+.plog {
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 0 16px 12px;
+  line-height: 22px;
+}
+
+.phone .you {
+  padding: 8px 12px;
+}
+
+.phone .box {
+  padding: 16px 14px 14px;
+}
+
+.phone .key {
+  height: 46px;
+  flex: 1;
+  justify-content: center;
+  font-size: 14px;
+}
+
+.pprompt {
+  margin: 0 16px;
+  border-top: 1px solid var(--line2);
+  padding: 12px 0;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex: none;
+}
+
+.subtabs {
+  display: flex;
+  gap: 20px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+.subtabs div {
+  padding: 8px 0 9px;
+  color: var(--dim);
+}
+
+.subtabs .on {
+  color: var(--white);
+  font-weight: 700;
+  box-shadow: inset 0 -2px 0 var(--blue);
+}
+
+/* ---------- notes ---------- */
+.found {
+  width: 1180px;
+  padding: 40px;
+  border-radius: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+  font-size: 12.5px;
+  line-height: 19px;
+}
+
+.sw {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sw>div {
+  width: 90px;
+}
+
+.sw i {
+  display: block;
+  height: 44px;
+  border: 1px solid var(--line2);
+  margin-bottom: 6px;
+}
+
+.cols {
+  display: flex;
+  gap: 40px;
+}
