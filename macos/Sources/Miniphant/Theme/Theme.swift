@@ -168,8 +168,9 @@ enum Size {
     static let line: CGFloat = 1
     /// How wide the line between two panes is to grab.
     static let dividerGrip: CGFloat = 8
-    /// The strip at the top of the sidebar and of a pane.
-    static let header: CGFloat = 52
+    /// The strip at the top of the sidebar and of a pane, below the
+    /// window's title bar.
+    static let header: CGFloat = 44
     static let sidebar: CGFloat = 260
     /// Above and below the two lines of a row, as the mockups have it.
     static let rowInset: CGFloat = 7
@@ -182,8 +183,6 @@ enum Size {
     /// A button inside a settings row.
     static let smallButton: CGFloat = 28
     static let iconButton: CGFloat = 30
-    /// What the window's three buttons take of a strip they sit over.
-    static let windowButtons: CGFloat = 84
     /// Under the composer, as the mockups have it.
     static let dockInset: CGFloat = 18
     static let icon: CGFloat = 14

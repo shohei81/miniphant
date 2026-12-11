@@ -15,8 +15,6 @@ struct SettingsView: View {
         let page = model.settings ?? .general
         HStack(spacing: 0) {
             VStack(spacing: Space.x2) {
-                // Below the strip of the window's title bar, which takes the
-                // clicks on it.
                 Button {
                     model.settings = nil
                 } label: {
@@ -25,7 +23,7 @@ struct SettingsView: View {
                 .buttonStyle(.pill)
                 .keyboardShortcut(.cancelAction)
                 .help("Back to \(model.tab.title)")
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: Size.header, alignment: .leading)
                 .padding(.bottom, Space.x10)
                 ForEach(AppModel.SettingsPage.allCases) { item in
                     NavRow(title: item.title, selected: item == page) {
@@ -34,8 +32,6 @@ struct SettingsView: View {
                 }
                 Spacer(minLength: 0)
             }
-            // The window's buttons sit over the top of the list.
-            .padding(.top, Size.header)
             .padding(.horizontal, Space.x10)
             .padding(.bottom, Space.x10)
             .frame(width: Size.settingsList)

@@ -16,7 +16,7 @@ struct BotDetailView: View {
             let onPage = model.botPage == ref
             let onBrowser = model.botBrowser == ref
             VStack(spacing: 0) {
-                PaneHeader(model: model, name: bot.title) {
+                PaneHeader(name: bot.title) {
                     IconButton(
                         symbol: "waveform", label: onCall ? "End call" : "Call", on: onCall
                     ) {
@@ -56,6 +56,7 @@ struct BotDetailView: View {
                     }
                 }
                 if onPage {
+                    BackToChat(model: model, bot: bot)
                     BotPageView(model: model, machine: machine, bot: bot)
                         .id(ref)
                 } else if onBrowser {
@@ -72,6 +73,44 @@ struct BotDetailView: View {
         } else {
             ConnectingView(machine: machine)
         }
+    }
+}
+
+/// The way from a bot's page or its browser back to its conversation: a
+/// Back button at the top, Cmd-W, and Esc unless the page under it needs
+/// that key.
+struct BackToChat: View {
+    let model: AppModel
+    let bot: Bot
+    /// False while Esc belongs to what is on show, e.g. a browser the user
+    /// took over.
+    var escape = true
+
+    var body: some View {
+        HStack(spacing: Space.x8) {
+            Button(action: back) {
+                Label("Back", systemImage: "chevron.backward")
+            }
+            .buttonStyle(.pill)
+            .keyboardShortcut(escape ? KeyboardShortcut.cancelAction : nil)
+            .help("Back to the conversation with \(bot.title)")
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Space.x20)
+        .padding(.bottom, Space.x8)
+        // Cmd-W leads back rather than closing the window. A shortcut in
+        // the window comes before the menu's.
+        .background {
+            Button("Back to the conversation", action: back)
+                .keyboardShortcut("w")
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func back() {
+        model.botPage = nil
+        model.botBrowser = nil
     }
 }
 

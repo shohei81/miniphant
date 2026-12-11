@@ -66,15 +66,14 @@ struct NothingSelected: View {
     }
 }
 
-/// The strip at the top of a pane: a name in semibold, a secondary line
-/// beside it, and the pane's icon buttons at the right.
+/// The strip at the top of a pane, below the window's title bar: a name in
+/// semibold, a secondary line beside it, and the pane's icon buttons at the
+/// right.
 struct PaneHeader<Trailing: View>: View {
-    let model: AppModel
     let name: String
     var detail = ""
     @ViewBuilder let trailing: Trailing
     @Environment(\.theme) private var theme
-    @Environment(\.pane) private var pane
 
     var body: some View {
         HStack(spacing: Space.x8) {
@@ -89,19 +88,15 @@ struct PaneHeader<Trailing: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }
-        // Without the sidebar the window's buttons sit over this strip.
-        .padding(
-            .leading,
-            model.sidebarHidden && pane.underWindowButtons ? Size.windowButtons : Space.x20
-        )
+        .padding(.leading, Space.x20)
         .padding(.trailing, Space.x12)
         .frame(height: Size.header)
     }
 }
 
 extension PaneHeader where Trailing == EmptyView {
-    init(model: AppModel, name: String) {
-        self.init(model: model, name: name) {}
+    init(name: String) {
+        self.init(name: name) {}
     }
 }
 
@@ -111,8 +106,6 @@ struct SessionContentView: View {
     let model: AppModel
     let machine: MachineConnection
     let session: Session
-    @Environment(\.pane) private var pane
-
     var body: some View {
         if session.chat {
             // The hub can read this session's conversation: a switch
@@ -120,7 +113,7 @@ struct SessionContentView: View {
             let ref = SessionRef(machine: machine.id, session: session.id)
             let chat = model.chatSessions.contains(ref)
             VStack(spacing: 0) {
-                PaneHeader(model: model, name: session.name, detail: session.detail) {
+                PaneHeader(name: session.name, detail: session.detail) {
                     Tabs(
                         selection: Binding(
                             get: { chat },
@@ -140,8 +133,6 @@ struct SessionContentView: View {
             }
         } else {
             terminal
-                // Without the sidebar the window's buttons would sit on the terminal.
-                .padding(.top, model.sidebarHidden && pane.underWindowButtons ? Size.header : 0)
         }
     }
 

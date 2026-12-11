@@ -25,17 +25,21 @@ struct BrowserView: View {
     }
 
     var body: some View {
-        VStack(spacing: Space.x12) {
-            if let browser {
-                bar(browser)
-                screen(browser)
-                below(browser)
-            } else {
-                Spacer()
+        VStack(spacing: 0) {
+            // Esc is the page's while the user has the browser.
+            BackToChat(model: model, bot: bot, escape: browser?.held != true)
+            VStack(spacing: Space.x12) {
+                if let browser {
+                    bar(browser)
+                    screen(browser)
+                    below(browser)
+                } else {
+                    Spacer()
+                }
             }
+            .padding(.horizontal, Space.x24)
+            .padding(.bottom, Space.x16)
         }
-        .padding(.horizontal, Space.x24)
-        .padding(.bottom, Space.x16)
         // Again whenever the connection comes back or the browser opens.
         .task(id: Watch(connected: machine.state == .connected, open: bot.browser)) {
             let browser = machine.browser(for: bot.name)

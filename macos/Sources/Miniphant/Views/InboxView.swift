@@ -10,7 +10,7 @@ struct InboxView: View {
         let approvals = model.approvals
         let waiting = model.waiting
         VStack(spacing: 0) {
-            PaneHeader(model: model, name: "Inbox")
+            PaneHeader(name: "Inbox")
             if approvals.isEmpty, waiting.isEmpty {
                 EmptyNote("Nothing waits for you")
             } else {

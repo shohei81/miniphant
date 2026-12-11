@@ -76,9 +76,10 @@ struct MiniphantApp: App {
     }
 }
 
-/// The window: the sidebar and, beside it, the pane of the chosen tab, all
-/// on the theme's one background. The settings take the pane's place while
-/// open, and the sidebar stays: choosing anything in it leaves them.
+/// The window: the strip of its title bar, below it the sidebar and, beside
+/// that, the pane of the chosen tab, all on the theme's one background. The
+/// settings take the pane's place while open, and the sidebar stays:
+/// choosing anything in it leaves them.
 private struct RootView: View {
     @Bindable var model: AppModel
 
@@ -221,11 +222,15 @@ private struct Shell: View {
 
     var body: some View {
         let covered = model.settings != nil
+        // Nothing that takes a click lies in the title bar, which keeps
+        // clicks for moving the window, and in a window in the background
+        // for bringing it forward.
         HStack(spacing: 0) {
             if !model.sidebarHidden {
                 SidebarView(model: model)
                     .frame(width: Size.sidebar)
                 Line(vertical: true)
+                    .ignoresSafeArea()
             }
             ZStack {
                 // What lies under the settings keeps its state, and is out of
@@ -240,16 +245,13 @@ private struct Shell: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(theme.background)
-        .ignoresSafeArea()
         .frame(minWidth: Size.minWindow.width, minHeight: Size.minWindow.height)
         .background(WindowLook(background: theme.background))
     }
 }
 
-/// Gives the window the app's look: the content reaches under a transparent
-/// title bar without a title, on the theme's opaque background. An empty
-/// toolbar makes the title bar as tall as the strip at the top of the
-/// sidebar, which centres the window's three buttons in it.
+/// Gives the window the app's look: a transparent title bar without a
+/// title, on the theme's opaque background.
 private struct WindowLook: NSViewRepresentable {
     let background: Color
 
@@ -277,10 +279,6 @@ private struct WindowLook: NSViewRepresentable {
             window.titleVisibility = .hidden
             window.isOpaque = true
             if let background { window.backgroundColor = background }
-            if window.toolbar == nil {
-                window.toolbar = NSToolbar()
-                window.toolbarStyle = .unified
-            }
         }
     }
 }

@@ -24,10 +24,7 @@ struct SessionPanesView: View {
                     SessionPane(model: model, pane: pane)
                         .environment(
                             \.pane,
-                            PaneContext(
-                                id: pane.id, focused: focused,
-                                underWindowButtons: frame.minX == 0 && frame.minY == 0,
-                                dimmed: several && !focused)
+                            PaneContext(id: pane.id, focused: focused, dimmed: several && !focused)
                         )
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel(several ? "Pane" : "")
@@ -142,9 +139,6 @@ private struct PaneDivider: View {
 struct PaneContext: Equatable {
     var id: UUID?
     var focused = true
-    /// The pane reaches the window's top left corner, where the window's
-    /// buttons sit while the sidebar is hidden.
-    var underWindowButtons = true
     /// Other panes are on show and this one is not focused.
     var dimmed = false
 }

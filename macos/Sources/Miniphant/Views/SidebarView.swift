@@ -1,8 +1,8 @@
 import MphantFFI
 import SwiftUI
 
-/// The left rail: the strip with the window's buttons and the `+` menu, the
-/// three tabs, the chosen tab's list, and the way into the settings.
+/// The left rail: the three tabs with the `+` menu beside them, the chosen
+/// tab's list, and the way into the settings.
 struct SidebarView: View {
     @Bindable var model: AppModel
     @FocusState private var focus: Focus?
@@ -13,8 +13,18 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Spacer()
+            // Level with the pane's header, below the window's title bar.
+            HStack(spacing: Space.x8) {
+                Tabs(
+                    // A tab chosen while the settings are open leaves them.
+                    selection: Binding(get: { model.tab }, set: { model.show($0) }),
+                    items: SidebarTab.allCases.map { tab in
+                        TabItem(
+                            value: tab, title: tab.title,
+                            attention: tab == .inbox && model.inboxCount > 0)
+                    }
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
                 IconMenu(symbol: "plus", label: "New") {
                     [
                         .item("New bot…", enabled: !model.machinesForNewBot.isEmpty) {
@@ -26,18 +36,6 @@ struct SidebarView: View {
             }
             .padding(.trailing, Space.x2)
             .frame(height: Size.header)
-
-            Tabs(
-                // A tab chosen while the settings are open leaves them.
-                selection: Binding(get: { model.tab }, set: { model.show($0) }),
-                items: SidebarTab.allCases.map { tab in
-                    TabItem(
-                        value: tab, title: tab.title,
-                        attention: tab == .inbox && model.inboxCount > 0)
-                }
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, Space.x10)
 
             if model.tab == .sessions, model.searching {
                 searchField
