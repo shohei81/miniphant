@@ -303,6 +303,9 @@ pub struct Machine {
     pub session_chats: HashMap<String, ChatLog>,
     /// Statuses in the last update with herdr online; `None` until the first.
     known_statuses: Option<HashMap<String, String>>,
+    /// The message each bot's reply notification is about, by bot, so that
+    /// a reply seen on another device takes it away (#33).
+    pub notified_replies: HashMap<String, u64>,
     /// Where a call's audio from this hub is played, while there is a call.
     pub player: Arc<Mutex<Option<Player>>>,
 }
@@ -326,6 +329,7 @@ impl Machine {
             chats: HashMap::new(),
             session_chats: HashMap::new(),
             known_statuses: None,
+            notified_replies: HashMap::new(),
             player: Arc::new(Mutex::new(None)),
         }
     }

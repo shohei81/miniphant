@@ -22,6 +22,10 @@ pub enum Event {
     Cleared(String),
     SessionChat(String, ChatMessage),
     SessionCleared(String),
+    /// A bot's conversation was seen on some device down to `seq`.
+    ChatSeen(String, u64),
+    /// These notices were seen on some device.
+    NoticesSeen(Vec<u64>),
     CallEnded(Option<String>),
 }
 
@@ -83,6 +87,14 @@ impl Observer for Forward {
 
     fn session_chat_cleared(&self, session: String) {
         self.post(Event::SessionCleared(session));
+    }
+
+    fn chat_seen(&self, bot: String, seq: u64) {
+        self.post(Event::ChatSeen(bot, seq));
+    }
+
+    fn notices_seen(&self, notices: Vec<u64>) {
+        self.post(Event::NoticesSeen(notices));
     }
 
     fn call_audio(&self, audio: Vec<u8>) {

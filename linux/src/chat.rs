@@ -85,6 +85,9 @@ pub struct ChatPage {
     /// Whether the end of the conversation is in view; only then does new
     /// text scroll it.
     at_bottom: Cell<bool>,
+    /// The last message the hub was told is seen here.
+    seen: Cell<u64>,
+    app: std::rc::Weak<App>,
     search: RefCell<Search>,
     search_field: SearchField,
 }
@@ -226,6 +229,8 @@ impl ChatPage {
                 send_error,
                 drawn: RefCell::new(Vec::new()),
                 at_bottom: Cell::new(true),
+                seen: Cell::new(0),
+                app: Rc::downgrade(app),
                 search: RefCell::new(Search::default()),
                 search_field,
             }
@@ -238,6 +243,7 @@ impl ChatPage {
             if let Some(page) = weak.upgrade() {
                 let end = adjustment.upper() - adjustment.page_size();
                 page.at_bottom.set(adjustment.value() >= end - 48.0);
+                page.report_seen();
             }
         });
         let weak = Rc::downgrade(&page);
@@ -440,6 +446,31 @@ impl ChatPage {
                 }
             }
         }
+    }
+
+    /// The conversation is seen down to its last message while it is on
+    /// screen at its end with the window in front (#33).
+    pub fn report_seen(&self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let last = {
+            let state = app.state.borrow();
+            if state.settings.is_some() {
+                return;
+            }
+            state
+                .machine(&self.bot.machine)
+                .and_then(|m| m.chats.get(&self.bot.bot))
+                .and_then(|c| c.messages.last())
+                .map(|m| m.seq)
+        };
+        let Some(last) = last else { return };
+        if !self.at_bottom.get() || !app.window.is_active() || last <= self.seen.get() {
+            return;
+        }
+        self.seen.set(last);
+        app.seen(&self.bot, last);
     }
 
     fn draw_entries(&self, app: &Rc<App>, machine: &Machine, messages: &[ChatMessage]) {

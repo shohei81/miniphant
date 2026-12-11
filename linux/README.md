@@ -47,6 +47,10 @@ As the Mac app (`macos/`, `design/app/mac.html`):
   dialog, the machine, an optional new name, Replace, and the hub's trust
   question with Trust and import); Settings › General › About you edits
   each hub's `USER.md`.
+- **Seen elsewhere** (#33): a chat on screen at its end with the window
+  in front tells the hub (`Seen`), an opened notice or one shown in its
+  bot's chat too (`SeenNotice`); what other devices saw withdraws the
+  reply and notice notifications here.
 - **Inbox**: approvals and sessions waiting for an answer, as cards.
 - **Settings**: General (theme: follow the system, light or dark;
   machines), Voice (the speech-to-speech model of a machine), Devices (what

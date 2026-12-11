@@ -16,6 +16,8 @@ pub enum Target {
     Session(SessionRef),
     Bot(BotRef),
     Approval(MachineId, u64),
+    /// A notice from a hub, by its id there, and the bot that sent it.
+    Notice(MachineId, u64, Option<String>),
 }
 
 impl Target {
@@ -24,11 +26,26 @@ impl Target {
             Target::Session(r) => app::target(&["session", &r.machine, &r.session]),
             Target::Bot(r) => app::target(&["bot", &r.machine, &r.bot]),
             Target::Approval(machine, id) => app::target(&["approval", machine, &id.to_string()]),
+            Target::Notice(machine, id, bot) => app::target(&[
+                "notice",
+                machine,
+                &id.to_string(),
+                bot.as_deref().unwrap_or(""),
+            ]),
         }
     }
 
     pub fn decode(text: &str) -> Option<Self> {
         let parts = app::parts(text);
+        if let [kind, machine, id, bot] = parts.as_slice()
+            && kind == "notice"
+        {
+            return Some(Target::Notice(
+                machine.clone(),
+                id.parse().ok()?,
+                (!bot.is_empty()).then(|| bot.clone()),
+            ));
+        }
         let [kind, machine, what] = parts.as_slice() else {
             return None;
         };
@@ -59,9 +76,14 @@ pub fn reply_id(machine: &str, bot: &str) -> String {
     format!("reply-{machine}-{bot}")
 }
 
-/// Notices never replace one another.
-pub fn notice_id() -> String {
-    format!("notice-{}", crate::store::new_id())
+/// Notices never replace one another. One with an id can be withdrawn
+/// when it is seen on another device; 0 is from a hub that does not say.
+pub fn notice_id(machine: &str, notice: u64) -> String {
+    if notice == 0 {
+        format!("notice-{}", crate::store::new_id())
+    } else {
+        format!("notice-{machine}-{notice}")
+    }
 }
 
 pub fn post(

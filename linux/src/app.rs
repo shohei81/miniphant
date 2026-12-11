@@ -267,6 +267,8 @@ impl App {
                 && let Some(app) = weak.upgrade()
             {
                 app.withdraw_shown();
+                // A chat at its end is seen now: other devices hear of it.
+                app.pane_changed();
             }
         });
     }
@@ -395,7 +397,10 @@ impl App {
         match current {
             Some(Page::Inbox(page)) => page.update(self),
             Some(Page::Session(page)) => page.update(self),
-            Some(Page::Bot(page)) => page.update(self),
+            Some(Page::Bot(page)) => {
+                page.update(self);
+                page.report_seen();
+            }
             Some(Page::Other) => {
                 // A note about a machine says what it says now.
                 if matches!(key, PaneKey::Stopped(_) | PaneKey::Connecting(_)) {
@@ -588,6 +593,9 @@ impl App {
         match (target, &key) {
             (Target::Session(r), PaneKey::Session { session, .. }) => r == session,
             (Target::Bot(r), PaneKey::Bot(bot)) => r == bot,
+            (Target::Notice(machine, _, Some(from)), PaneKey::Bot(bot)) => {
+                &bot.machine == machine && &bot.bot == from
+            }
             (Target::Approval(..), PaneKey::Inbox) => true,
             (Target::Approval(machine, id), PaneKey::Bot(bot)) => {
                 let state = self.state.borrow();
@@ -714,6 +722,12 @@ impl App {
             Some(Target::Bot(bot)) => self.select_bot(bot),
             Some(Target::Approval(machine, id)) => {
                 self.focus_inbox(InboxItem::Approval(machine, id))
+            }
+            Some(Target::Notice(machine, id, bot)) => {
+                self.seen_notice(&machine, id);
+                if let Some(bot) = bot {
+                    self.select_bot(BotRef { machine, bot });
+                }
             }
             None => {}
         }
@@ -1131,6 +1145,24 @@ impl App {
         }
     }
 
+    /// Tells the hub that the conversation with `bot` is on screen down to
+    /// `seq`, so other devices take their notifications of it away (#33).
+    pub fn seen(self: &Rc<Self>, bot: &BotRef, seq: u64) {
+        let command = Command::Seen {
+            bot: bot.bot.clone(),
+            seq,
+        };
+        // A hub too old to know it has nothing to tell other devices.
+        self.call(&bot.machine, command, |_, _| {});
+    }
+
+    /// Tells the hub that a notice was seen here.
+    pub fn seen_notice(self: &Rc<Self>, machine: &str, notice: u64) {
+        if notice != 0 {
+            self.call(machine, Command::SeenNotice { notice }, |_, _| {});
+        }
+    }
+
     pub fn decide(self: &Rc<Self>, machine: &str, approval: u64, allow: bool) {
         let key = (machine.to_owned(), approval);
         if !self.state.borrow_mut().deciding.insert(key.clone()) {
@@ -1329,20 +1361,20 @@ impl App {
                         .unwrap_or_else(|| bot.clone()),
                     None => machine.name(),
                 };
-                let target = notice.bot.as_ref().map(|bot| {
-                    Target::Bot(BotRef {
-                        machine: id.clone(),
-                        bot: bot.clone(),
-                    })
-                });
+                let target = Target::Notice(id.clone(), notice.id, notice.bot.clone());
                 drop(state);
+                // Shown in front, in the chat of the bot that sent it: seen.
+                if notice.bot.is_some() && self.is_in_front(&target) {
+                    self.seen_notice(&id, notice.id);
+                    return;
+                }
                 notify::post(
                     self,
-                    &notify::notice_id(),
+                    &notify::notice_id(&id, notice.id),
                     &notice.title,
                     &subtitle,
                     &notice.body,
-                    target,
+                    Some(target),
                     false,
                 );
                 return;
@@ -1371,6 +1403,25 @@ impl App {
                     chat.clear();
                 }
                 redraw = PANE;
+            }
+            Event::ChatSeen(bot, seq) => {
+                let seen = machine
+                    .notified_replies
+                    .get(&bot)
+                    .is_some_and(|notified| *notified <= seq);
+                if seen {
+                    machine.notified_replies.remove(&bot);
+                    drop(state);
+                    notify::withdraw(&self.app, &notify::reply_id(&id, &bot));
+                }
+                return;
+            }
+            Event::NoticesSeen(notices) => {
+                drop(state);
+                for notice in notices {
+                    notify::withdraw(&self.app, &notify::notice_id(&id, notice));
+                }
+                return;
             }
             Event::CallEnded(reason) => {
                 let ours = state.call.as_ref().is_some_and(|c| c.machine == id);
@@ -1469,9 +1520,10 @@ impl App {
         let Some(m) = state.machine_mut(machine) else {
             return;
         };
-        let Some(reply) = m.chat(bot).last_reply().map(|r| r.text.clone()) else {
+        let Some((reply, seq)) = m.chat(bot).last_reply().map(|r| (r.text.clone(), r.seq)) else {
             return;
         };
+        m.notified_replies.insert(bot.to_owned(), seq);
         let title = m
             .bot(bot)
             .map(|b| b.title.clone())
