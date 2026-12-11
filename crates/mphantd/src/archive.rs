@@ -525,7 +525,7 @@ pub(crate) fn unpack<R: Read + Seek>(
     archive: R,
     staging: &Path,
     choices: &Choices,
-    now: NaiveDateTime,
+    now: routines::Instant,
 ) -> Result<Unpacked> {
     let mut zip = Reader::open(archive, MAX_ENTRIES, MAX_PATH_BYTES)?;
     // Every file of the archive by its path, after all of them passed.
@@ -713,8 +713,8 @@ mod tests {
         }
     }
 
-    fn noon() -> NaiveDateTime {
-        "2026-12-10T12:00:00".parse().unwrap()
+    fn noon() -> routines::Instant {
+        "2026-12-10T12:00:00+00:00".parse().unwrap()
     }
 
     fn try_unpack(scratch: &Scratch, bytes: Vec<u8>, choices: &Choices) -> Result<Unpacked> {

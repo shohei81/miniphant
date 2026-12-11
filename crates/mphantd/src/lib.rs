@@ -981,7 +981,7 @@ impl Hub {
         let replace = choices.replace;
         let unpacked = tokio::task::spawn_blocking(move || {
             let staging = upload.beside("bot");
-            let now = Local::now().naive_local();
+            let now = Local::now().fixed_offset();
             archive::unpack(&home, upload.file(), &staging, &choices, now)
         })
         .await??;
@@ -1156,7 +1156,7 @@ impl Hub {
             if let Err(e) = self.reload_bots() {
                 eprintln!("mphd: {e:#}");
             }
-            let now = Local::now().naive_local();
+            let now = Local::now().fixed_offset();
             let bots = self.bots.lock().expect("bots lock").clone();
             for bot in bots {
                 // So does a `bot.toml` that now names another engine.
@@ -1319,7 +1319,7 @@ impl Hub {
             }
             Command::SetRoutine { bot, routine } => {
                 let bot = bots::load(home, &bot)?;
-                routines::set(&bot.dir, routine, Local::now().naive_local())?;
+                routines::set(&bot.dir, routine, Local::now().fixed_offset())?;
                 self.reload_bots()?;
             }
             Command::RemoveRoutine { bot, routine } => {
@@ -1458,7 +1458,8 @@ impl Hub {
                     about,
                     routines,
                 };
-                let made = roles::create(home, &self.vault(), request, Local::now().naive_local())?;
+                let made =
+                    roles::create(home, &self.vault(), request, Local::now().fixed_offset())?;
                 self.reload_bots()?;
                 // Whoever is given an engine that acts without asking hears so.
                 let notes: Vec<String> = bots::unasked(&made.bot).into_iter().collect();

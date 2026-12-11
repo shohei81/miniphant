@@ -624,7 +624,7 @@ impl Hub {
             "routine_set" => {
                 let routine: Routine =
                     serde_json::from_value(args.clone()).context("that is not a routine")?;
-                routines::set(&bot.dir, routine, Local::now().naive_local())?;
+                routines::set(&bot.dir, routine, Local::now().fixed_offset())?;
                 self.reload_bots()?;
                 Ok("Saved.".to_owned())
             }

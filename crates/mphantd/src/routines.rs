@@ -3,6 +3,10 @@
 //! A bot's routines live in `routines.toml` next to its other files. When
 //! each one was last due is kept apart in `routines.state.json`, so the
 //! definitions stay readable and editable by hand.
+//!
+//! A time of day and the weekdays are the user's, on the local clock. An
+//! interval is time that passed, so it is measured between instants: it
+//! keeps its length when the clocks change.
 
 use std::collections::HashMap;
 use std::fs;
@@ -10,7 +14,10 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Weekday};
+use chrono::{
+    DateTime, Datelike, FixedOffset, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta,
+    TimeZone, Weekday,
+};
 use mphant_protocol::Routine;
 use serde::{Deserialize, Serialize};
 
@@ -94,15 +101,18 @@ impl Plan {
     }
 
     /// Whether the routine should run at `now`, having last been due (or
-    /// created) at `since`. Both are local wall-clock times.
-    pub fn due(&self, since: NaiveDateTime, now: NaiveDateTime) -> bool {
-        if self.until.is_some_and(|last_day| now.date() > last_day) {
+    /// created) at `since`, each with the local clock's offset then.
+    pub fn due(&self, since: Instant, now: Instant) -> bool {
+        let (wall_since, wall) = (since.naive_local(), now.naive_local());
+        if self.until.is_some_and(|last_day| wall.date() > last_day) {
             return false;
         }
         match &self.schedule {
             Schedule::At { time, days } => {
-                let today = now.date().and_time(*time);
-                (days.is_empty() || days.contains(&now.weekday())) && since < today && today <= now
+                let today = wall.date().and_time(*time);
+                (days.is_empty() || days.contains(&wall.weekday()))
+                    && wall_since < today
+                    && today <= wall
             }
             Schedule::Every(interval) => now - since >= *interval,
         }
@@ -138,13 +148,36 @@ fn save(bot_dir: &Path, routines: Vec<Routine>) -> Result<()> {
     store::write_private(&bot_dir.join("routines.toml"), text.as_bytes())
 }
 
-type State = HashMap<String, NaiveDateTime>;
+/// A moment, with the local clock's offset at that moment.
+pub type Instant = DateTime<FixedOffset>;
+
+type State = HashMap<String, Instant>;
+
+/// When a routine was last due, as kept in `routines.state.json`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Stored {
+    Instant(Instant),
+    /// Kept by an earlier hub: the local clock's time, without its offset.
+    Wall(NaiveDateTime),
+}
 
 fn load_state(bot_dir: &Path) -> State {
-    fs::read(bot_dir.join("routines.state.json"))
+    let stored: HashMap<String, Stored> = fs::read(bot_dir.join("routines.state.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    stored
+        .into_iter()
+        .filter_map(|(name, at)| {
+            let at = match at {
+                Stored::Instant(at) => at,
+                // A time the clocks skipped counts as never seen.
+                Stored::Wall(at) => Local.from_local_datetime(&at).earliest()?.fixed_offset(),
+            };
+            Some((name, at))
+        })
+        .collect()
 }
 
 fn save_state(bot_dir: &Path, state: &State) -> Result<()> {
@@ -156,7 +189,7 @@ fn save_state(bot_dir: &Path, state: &State) -> Result<()> {
 
 /// Adds the routine, or replaces the one with its name. Its schedule counts
 /// from `now`, so a time of day that already passed waits for tomorrow.
-pub fn set(bot_dir: &Path, routine: Routine, now: NaiveDateTime) -> Result<()> {
+pub fn set(bot_dir: &Path, routine: Routine, now: Instant) -> Result<()> {
     Plan::of(&routine)?;
     let mut routines = list(bot_dir)?;
     let mut state = load_state(bot_dir);
@@ -171,7 +204,7 @@ pub fn set(bot_dir: &Path, routine: Routine, now: NaiveDateTime) -> Result<()> {
 
 /// Makes the routines in `text`, a `routines.toml` from elsewhere, the
 /// bot's own. Each is checked like one set by hand and counts from `now`.
-pub fn adopt(bot_dir: &Path, text: &str, now: NaiveDateTime) -> Result<Vec<Routine>> {
+pub fn adopt(bot_dir: &Path, text: &str, now: Instant) -> Result<Vec<Routine>> {
     let routines = toml::from_str::<File>(text)
         .context("its routines.toml is not valid")?
         .routine;
@@ -201,28 +234,34 @@ pub fn remove(bot_dir: &Path, name: &str) -> Result<()> {
 }
 
 /// Records that the routine ran, so it is not due again until its next time.
-pub fn mark(bot_dir: &Path, name: &str, now: NaiveDateTime) -> Result<()> {
+pub fn mark(bot_dir: &Path, name: &str, now: Instant) -> Result<()> {
     let mut state = load_state(bot_dir);
     state.insert(name.to_owned(), now);
     save_state(bot_dir, &state)
 }
 
 /// The routines that should run now. A routine seen for the first time,
-/// e.g. one added by editing the file, starts counting from `now`.
-pub fn due(bot_dir: &Path, routines: &[Routine], now: NaiveDateTime) -> Result<Vec<Routine>> {
+/// e.g. one added by editing the file, starts counting from `now`; so does
+/// one last due after `now`, as when the clock was set back, which would
+/// otherwise wait out the time the clock went back as well.
+pub fn due(bot_dir: &Path, routines: &[Routine], now: Instant) -> Result<Vec<Routine>> {
     let mut state = load_state(bot_dir);
-    let mut unseen = false;
+    let mut changed = false;
     let mut due = Vec::new();
     for routine in routines {
-        let since = *state.entry(routine.name.clone()).or_insert_with(|| {
-            unseen = true;
-            now
-        });
+        let since = match state.get(&routine.name) {
+            Some(&since) if since <= now => since,
+            _ => {
+                state.insert(routine.name.clone(), now);
+                changed = true;
+                now
+            }
+        };
         if Plan::of(routine)?.due(since, now) {
             due.push(routine.clone());
         }
     }
-    if unseen {
+    if changed {
         save_state(bot_dir, &state)?;
     }
     Ok(due)
@@ -245,11 +284,56 @@ mod tests {
     }
 
     /// 2026-12-07 is a Monday.
-    fn at(day: u32, hour: u32, minute: u32) -> NaiveDateTime {
-        NaiveDate::from_ymd_opt(2026, 12, day)
+    fn at(day: u32, hour: u32, minute: u32) -> Instant {
+        on(12, day, hour, minute, 0)
+    }
+
+    /// The local time in 2026 on a clock `offset` hours from UTC.
+    fn on(month: u32, day: u32, hour: u32, minute: u32, offset: i32) -> Instant {
+        FixedOffset::east_opt(offset * 3600)
             .unwrap()
-            .and_hms_opt(hour, minute, 0)
+            .with_ymd_and_hms(2026, month, day, hour, minute, 0)
             .unwrap()
+    }
+
+    #[test]
+    fn an_interval_is_time_that_passed_whatever_the_clocks_say() {
+        let plan = Plan::of(&routine(None, &[], Some("30m"))).unwrap();
+        // New York, March 8: 01:50 EST, then 03:00 EDT is ten minutes on.
+        assert!(!plan.due(on(3, 8, 1, 50, -5), on(3, 8, 3, 0, -4)));
+        assert!(plan.due(on(3, 8, 1, 50, -5), on(3, 8, 3, 20, -4)));
+        // November 1: the first 01:50 EDT, then 01:20 EST is thirty on.
+        assert!(!plan.due(on(11, 1, 1, 50, -4), on(11, 1, 1, 19, -5)));
+        assert!(plan.due(on(11, 1, 1, 50, -4), on(11, 1, 1, 20, -5)));
+        // A machine taken to another time zone.
+        assert!(!plan.due(on(12, 7, 8, 0, 1), on(12, 7, 7, 20, 0)));
+        assert!(plan.due(on(12, 7, 8, 0, 1), on(12, 7, 7, 30, 0)));
+        // A time of day stays the local clock's.
+        let daily = Plan::of(&routine(Some("08:00"), &[], None)).unwrap();
+        assert!(daily.due(on(3, 7, 9, 0, -5), on(3, 8, 8, 0, -4)));
+    }
+
+    #[test]
+    fn a_clock_set_back_waits_one_interval_from_then() {
+        let dir =
+            std::env::temp_dir().join(format!("mphantd-routines-back-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let every = [routine(None, &[], Some("30m"))];
+        mark(&dir, "brief", at(8, 12, 0)).unwrap();
+        // The clock goes back a day: not due a day and a half later, but
+        // thirty minutes after the clock went back.
+        assert!(due(&dir, &every, at(7, 12, 0)).unwrap().is_empty());
+        assert!(due(&dir, &every, at(7, 12, 29)).unwrap().is_empty());
+        assert_eq!(due(&dir, &every, at(7, 12, 30)).unwrap(), every);
+        // What an earlier hub kept, without an offset, still counts.
+        fs::write(
+            dir.join("routines.state.json"),
+            r#"{"brief":"2020-01-01T00:00:00"}"#,
+        )
+        .unwrap();
+        assert_eq!(due(&dir, &every, at(7, 12, 0)).unwrap(), every);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

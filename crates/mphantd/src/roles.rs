@@ -11,7 +11,6 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use chrono::NaiveDateTime;
 use mphant_protocol::{BotRole, ConnectorState, Routine};
 use serde::Deserialize;
 
@@ -157,7 +156,12 @@ pub struct Made {
 
 /// Makes a bot from a role, its routines included; their schedules count
 /// from `now`.
-pub fn create(home: &Path, vault: &Vault, request: Request, now: NaiveDateTime) -> Result<Made> {
+pub fn create(
+    home: &Path,
+    vault: &Vault,
+    request: Request,
+    now: routines::Instant,
+) -> Result<Made> {
     let role = all(home)?
         .into_iter()
         .find(|entry| entry.name == request.role)
