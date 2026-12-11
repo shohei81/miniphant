@@ -779,6 +779,39 @@ async fn bots_created_at_the_same_moment_are_all_made() {
     assert!(left.is_empty(), "{left:?}");
 }
 
+#[test]
+fn devices_paired_at_once_are_all_kept() {
+    let home = Home::new("pairmany");
+    // Bots log in as devices of their own, so several may pair at once,
+    // with each other and with `mphantd pair`.
+    const DEVICES: usize = 32;
+    let start = std::sync::Barrier::new(DEVICES);
+    std::thread::scope(|scope| {
+        for n in 0..DEVICES {
+            let (home, start) = (&home.0, &start);
+            scope.spawn(move || {
+                start.wait();
+                devices::pair(home, &format!("bot:b{n}"), true).unwrap();
+            });
+        }
+    });
+    let paired = devices::list(&home.0).unwrap();
+    assert_eq!(paired.len(), DEVICES, "{paired:?}");
+
+    // Revoking at once loses none either.
+    let start = std::sync::Barrier::new(DEVICES / 2);
+    std::thread::scope(|scope| {
+        for n in 0..DEVICES / 2 {
+            let (home, start) = (&home.0, &start);
+            scope.spawn(move || {
+                start.wait();
+                devices::revoke(home, &format!("bot:b{n}")).unwrap();
+            });
+        }
+    });
+    assert_eq!(devices::list(&home.0).unwrap().len(), DEVICES / 2);
+}
+
 #[tokio::test]
 async fn read_only_device_can_read_a_chat_but_not_take_part() {
     let home = Home::new("botro");

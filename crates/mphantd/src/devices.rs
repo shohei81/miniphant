@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -44,8 +45,25 @@ fn save(home: &Path, devices: &[Device]) -> Result<()> {
     store::write_private(&path(home), &serde_json::to_vec_pretty(devices)?)
 }
 
+/// Holds the registry for one read, change and rewrite, across the hub and
+/// `mphantd pair`/`revoke`, so that two changes at once both stay. Released
+/// when dropped.
+fn lock(home: &Path) -> Result<fs::File> {
+    let path = home.join("devices.lock");
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(&path)
+        .with_context(|| format!("cannot open {}", path.display()))?;
+    file.lock().with_context(|| format!("cannot lock {}", path.display()))?;
+    Ok(file)
+}
+
 /// Registers a device and returns its secret, which cannot be shown again.
 pub fn pair(home: &Path, name: &str, control: bool) -> Result<String> {
+    let _held = lock(home)?;
     let mut devices = list(home)?;
     if devices.iter().any(|d| d.name == name) {
         bail!("a device named `{name}` is already paired; revoke it first");
@@ -63,6 +81,7 @@ pub fn pair(home: &Path, name: &str, control: bool) -> Result<String> {
 }
 
 pub fn revoke(home: &Path, name: &str) -> Result<()> {
+    let _held = lock(home)?;
     let mut devices = list(home)?;
     let before = devices.len();
     devices.retain(|d| d.name != name);
