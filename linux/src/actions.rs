@@ -84,6 +84,9 @@ pub fn install(app: &Rc<App>) {
     action_with(app, window, "remove-machine", |app, machine| {
         sheets::remove_machine(app, &machine)
     });
+    action_with(app, window, "machine-relay", |app, machine| {
+        sheets::relay(app, &machine)
+    });
     action_with(app, window, "machine-voice", |app, machine| {
         app.show_voice_settings(&machine, false)
     });

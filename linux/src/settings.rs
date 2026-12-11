@@ -177,10 +177,27 @@ impl Settings {
             let remove = widgets::small_pill("Remove", Pill::Normal);
             remove.set_action_name(Some("win.remove-machine"));
             remove.set_action_target_value(Some(&machine.id.to_variant()));
+            let controls = widgets::hbox(8);
+            // Not for this computer's own hub, which is reached directly.
+            if !machine.is_local() {
+                let relay = widgets::small_pill("Relay", Pill::Normal);
+                relay.set_action_name(Some("win.machine-relay"));
+                relay.set_action_target_value(Some(&machine.id.to_variant()));
+                relay.update_property(&[gtk::accessible::Property::Label(&format!(
+                    "Relay for {}",
+                    machine.name()
+                ))]);
+                controls.append(&relay);
+            }
+            controls.append(&remove);
+            let detail = match machine.relay.as_deref().or(machine.hub_relay.as_deref()) {
+                Some(relay) => format!("{detail} · relay {relay}"),
+                None => detail,
+            };
             rows.push(widgets::settings_row(
                 &machine.name(),
                 &detail,
-                Some(remove.upcast_ref()),
+                Some(controls.upcast_ref()),
             ));
         }
         let add = widgets::small_pill("Add", Pill::Normal);

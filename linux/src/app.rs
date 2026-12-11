@@ -198,7 +198,11 @@ impl App {
         let machines = saved
             .machines
             .iter()
-            .map(|r| Machine::new(r.id.clone(), r.name.clone()))
+            .map(|r| {
+                let mut machine = Machine::new(r.id.clone(), r.name.clone());
+                machine.relay = r.relay.clone();
+                machine
+            })
             .collect();
         let this = Rc::new(Self {
             app: app.clone(),
@@ -785,6 +789,7 @@ impl App {
                 .map(|m| store::Record {
                     id: m.id.clone(),
                     name: m.custom_name.clone(),
+                    relay: m.relay.clone(),
                 })
                 .collect(),
             session: state.session.clone(),
@@ -844,6 +849,9 @@ impl App {
             let _inside = self.rt.enter();
             Arc::new(Client::start(link.clone(), Arc::new(forward)))
         };
+        if machine.relay.is_some() {
+            client.set_relay(machine.relay.clone());
+        }
         machine.reset_for(&link, client, generation);
         drop(state);
         self.changed();
@@ -921,6 +929,27 @@ impl App {
         }
         self.save();
         self.changed();
+    }
+
+    /// Reaches the machine through the relay `host` instead of the one its
+    /// hub names, or, with an empty `host`, through that one again.
+    pub fn set_relay(self: &Rc<Self>, id: &str, host: &str) -> Result<(), String> {
+        let host = match host.trim() {
+            "" => None,
+            typed => Some(
+                mphant_protocol::relay::host(typed)
+                    .ok_or_else(|| format!("“{typed}” is not a relay host."))?,
+            ),
+        };
+        if let Some(machine) = self.state.borrow_mut().machine_mut(id) {
+            if let Some(client) = &machine.client {
+                client.set_relay(host.clone());
+            }
+            machine.relay = host;
+        }
+        self.save();
+        self.changed();
+        Ok(())
     }
 
     pub fn remove_machine(self: &Rc<Self>, id: &str) {
@@ -1441,6 +1470,17 @@ impl App {
                 for notice in notices {
                     notify::withdraw(&self.app, &notify::notice_id(&id, notice));
                 }
+                return;
+            }
+            // The hub moved to another relay: its link is kept with it, so
+            // the next start goes there too.
+            Event::RelayChanged(link) => {
+                machine.hub_relay = link.relay.clone();
+                let name = machine.name();
+                drop(state);
+                self.rt
+                    .spawn(store::store_link(id.clone(), name, link.to_string()));
+                self.changed();
                 return;
             }
             Event::CallEnded(reason) => {

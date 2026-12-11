@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use mphant_client::{Machine, Notice, Observer, Status};
-use mphant_protocol::{Approval, Bot, ChatMessage};
+use mphant_protocol::{Approval, Bot, ChatMessage, PairingLink};
 
 use crate::audio::Player;
 use crate::model::MachineId;
@@ -26,6 +26,8 @@ pub enum Event {
     ChatSeen(String, u64),
     /// These notices were seen on some device.
     NoticesSeen(Vec<u64>),
+    /// The hub moved to the relay this link names.
+    RelayChanged(PairingLink),
     CallEnded(Option<String>),
 }
 
@@ -95,6 +97,10 @@ impl Observer for Forward {
 
     fn notices_seen(&self, notices: Vec<u64>) {
         self.post(Event::NoticesSeen(notices));
+    }
+
+    fn relay_changed(&self, link: PairingLink) {
+        self.post(Event::RelayChanged(link));
     }
 
     fn call_audio(&self, audio: Vec<u8>) {

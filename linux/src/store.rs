@@ -31,6 +31,9 @@ pub struct Record {
     pub id: String,
     #[serde(default)]
     pub name: Option<String>,
+    /// The relay chosen for the machine in the app, over its hub's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
 }
 
 fn path() -> PathBuf {

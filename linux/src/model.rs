@@ -274,6 +274,10 @@ pub struct Machine {
     pub generation: u64,
     pub state: ConnState,
     pub address: Option<String>,
+    /// The relay the user chose for this machine, over the hub's.
+    pub relay: Option<String>,
+    /// The relay the machine's link names, which its hub keeps current.
+    pub hub_relay: Option<String>,
     pub hub_name: Option<String>,
     pub herdr_online: bool,
     pub control: bool,
@@ -302,6 +306,8 @@ impl Machine {
             generation: 0,
             state: ConnState::LinkMissing(None),
             address: None,
+            relay: None,
+            hub_relay: None,
             hub_name: None,
             herdr_online: true,
             control: true,
@@ -378,6 +384,7 @@ impl Machine {
         self.generation = generation;
         self.client = Some(client);
         self.address = Some(link.addr.clone());
+        self.hub_relay = link.relay.clone();
         self.state = ConnState::Connecting;
         self.sessions.clear();
         self.bots.clear();

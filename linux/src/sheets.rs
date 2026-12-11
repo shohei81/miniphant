@@ -204,6 +204,53 @@ pub fn rename(app: &Rc<App>, machine: &str) {
     sheet.present(&app.window);
 }
 
+/// The relay this computer reaches a machine through when its address does
+/// not answer: the one its hub names, or one chosen here.
+pub fn relay(app: &Rc<App>, machine: &str) {
+    let (current, hubs) = app
+        .state
+        .borrow()
+        .machine(machine)
+        .map(|m| (m.relay.clone(), m.hub_relay.clone()))
+        .unwrap_or_default();
+    let sheet = Sheet::new(
+        "Relay",
+        "Its hub tells this computer which relay it uses. If it moved to another one while this computer could not reach it, give that one here. Leave it empty to follow the hub again.",
+        420,
+    );
+    let host = widgets::entry(hubs.as_deref().unwrap_or("relay.example.workers.dev"));
+    host.set_text(current.as_deref().unwrap_or_default());
+    let note = match &hubs {
+        Some(hubs) => format!("The hub's: {hubs}"),
+        None => "The hub names no relay.".to_owned(),
+    };
+    sheet
+        .content
+        .append(&widgets::field("Relay host", &host, Some(note.as_str())));
+    let error = widgets::error_line("");
+    error.set_visible(false);
+    sheet.content.append(&error);
+    sheet.cancel("Cancel");
+    let button = widgets::pill("Save", Pill::Primary);
+    let (weak, dialog, id) = (Rc::downgrade(app), sheet.dialog.clone(), machine.to_owned());
+    let typed = host.clone();
+    button.connect_clicked(move |_| {
+        let Some(app) = weak.upgrade() else { return };
+        match app.set_relay(&id, &typed.text()) {
+            Ok(()) => {
+                dialog.close();
+            }
+            Err(why) => {
+                error.set_text(&why);
+                error.set_visible(true);
+            }
+        }
+    });
+    widgets::submits(&button, &[host.upcast_ref()]);
+    sheet.actions.append(&button);
+    sheet.present(&app.window);
+}
+
 pub fn remove_machine(app: &Rc<App>, machine: &str) {
     let name = app
         .state
