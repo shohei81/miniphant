@@ -156,6 +156,22 @@ class Notifier(
     // ids of notices still on screen.
     private val noticeIds = AtomicInteger(SystemClock.elapsedRealtime().toInt())
 
+    /** The message each bot's reply or routine notification shows, by its tag and id. */
+    private val replies = HashMap<Pair<String, Int>, ULong>()
+
+    /** How far each bot's conversation was seen, here or on another device. */
+    private val seenUpTo = HashMap<BotKey, ULong>()
+
+    /** The notification of each notice a hub numbered, by machine and the hub's id. */
+    private val notices = HashMap<Pair<String, ULong>, Int>()
+
+    /** Notices seen somewhere, so that one arriving after the news is not shown. The hub repeats at most 64. */
+    private val seenNotices = LinkedHashSet<Pair<String, ULong>>()
+
+    /** The app is in front: what it notifies about now shows over it and counts as seen. */
+    @Volatile
+    var inFront = false
+
     init {
         for (kind in NotificationKind.entries) {
             manager.createNotificationChannel(
@@ -273,6 +289,8 @@ class Notifier(
         if (!manager.areNotificationsEnabled()) return
         if (visible == Visible.Chat(bot)) return
         val reply = conversation.lastOrNull { it.role == ChatRole.BOT || it.role == ChatRole.PROBLEM } ?: return
+        // Read on another device before the news got here.
+        seenUpTo[bot]?.let { if (reply.seq <= it) return }
         val text = (if (reply.role == ChatRole.BOT) Markdown.plain(reply.text) else reply.text).take(REPLY_PREVIEW_CHARS)
         val routine = conversation.find { it.seq == seq }?.takeIf { it.role == ChatRole.ROUTINE }
         val kind = if (routine != null) NotificationKind.Routines else NotificationKind.Replies
@@ -285,7 +303,41 @@ class Notifier(
             .setContentIntent(open(Destination.Chat(bot), bot.hashCode()))
             .setAutoCancel(true)
             .build()
-        manager.notify(bot.tag, if (routine != null) ROUTINE_ID else REPLY_ID, notification)
+        val id = if (routine != null) ROUTINE_ID else REPLY_ID
+        replies[bot.tag to id] = reply.seq
+        manager.notify(bot.tag, id, notification)
+    }
+
+    /** [bot]'s conversation was seen down to [seq] somewhere: its replies and routine results up to there are old news. */
+    @Synchronized
+    fun chatSeen(bot: BotKey, seq: ULong) {
+        // The hub says it only when it grows, or anew after a conversation started over.
+        seenUpTo[bot] = seq
+        for (id in listOf(REPLY_ID, ROUTINE_ID)) {
+            val shown = replies[bot.tag to id] ?: continue
+            if (shown <= seq) {
+                manager.cancel(bot.tag, id)
+                replies -= bot.tag to id
+            }
+        }
+    }
+
+    /** These notices from [machineId] were seen on some device. */
+    @Synchronized
+    fun noticesSeen(machineId: String, seen: List<ULong>) {
+        for (notice in seen) {
+            val key = machineId to notice
+            seenNotices += key
+            notices.remove(key)?.let { manager.cancel(NOTICE_TAG, it) }
+        }
+        while (seenNotices.size > SEEN_NOTICES_KEPT) seenNotices.remove(seenNotices.first())
+    }
+
+    /** A notice's notification was tapped: tell its machine, so the others withdraw theirs. */
+    fun opened(intent: Intent) {
+        val machineId = intent.getStringExtra(NOTICE_MACHINE) ?: return
+        val notice = intent.getLongExtra(NOTICE_ID, 0L).toULong()
+        scope.launch { hubs.seenNotice(machineId, notice) }
     }
 
     /** Shows what a bot or device on [machineId] wants the user to see. Tapping it opens the bot's chat. */
@@ -293,19 +345,25 @@ class Notifier(
     fun notice(machineId: String, notice: Notice) {
         if (!manager.areNotificationsEnabled()) return
         val bot = notice.bot?.let { BotKey(machineId, it) }
+        val key = machineId to notice.id
+        if (notice.id != 0uL && key in seenNotices) return
         val id = noticeIds.incrementAndGet()
+        val opens = (if (bot != null) Destination.Chat(bot).intent(context) else Intent(context, MainActivity::class.java))
+            .putExtra(NOTICE_MACHINE, machineId)
+            .putExtra(NOTICE_ID, notice.id.toLong())
         val notification = builder(NotificationKind.Notices)
             .setContentTitle(notice.title)
             .setContentText(notice.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(notice.body))
             .setSubText(bot?.let(::title))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setContentIntent(
-                if (bot != null) open(Destination.Chat(bot), id) else launch(id),
-            )
+            .setContentIntent(activity(opens, id))
             .setAutoCancel(true)
             .build()
         manager.notify(NOTICE_TAG, id, notification)
+        if (notice.id != 0uL) notices[key] = id
+        // It shows over the app the user has in front: they have seen it.
+        if (inFront) scope.launch { hubs.seenNotice(machineId, notice.id) }
     }
 
     /** The ongoing notification of [HubService]. */
@@ -506,5 +564,8 @@ class Notifier(
         const val FINISHED_ID = 5
         const val ROUTINE_ID = 6
         const val NOTICE_TAG = "notice"
+        const val NOTICE_MACHINE = "notice-machine"
+        const val NOTICE_ID = "notice-id"
+        const val SEEN_NOTICES_KEPT = 256
     }
 }

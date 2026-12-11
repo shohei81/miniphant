@@ -42,6 +42,8 @@ class MiniphantApp : Application() {
             hubs.events.collect { event ->
                 when (event) {
                     is HubEvent.Noticed -> notifier.notice(event.machineId, event.notice)
+                    is HubEvent.ChatSeen -> notifier.chatSeen(event.bot, event.seq)
+                    is HubEvent.NoticesSeen -> notifier.noticesSeen(event.machineId, event.notices)
                     // On a call the answer is heard; a notification would only sound over it.
                     is HubEvent.Answered -> if (!calls.current.value.isWith(event.bot)) {
                         notifier.answered(event.bot, event.seq, hubs.chats.value[event.bot].orEmpty())

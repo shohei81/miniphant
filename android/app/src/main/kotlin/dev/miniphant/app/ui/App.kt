@@ -158,6 +158,10 @@ fun App(
         )
         onPauseOrDispose { notifier.setVisible(null) }
     }
+    LifecycleResumeEffect(Unit) {
+        notifier.inFront = true
+        onPauseOrDispose { notifier.inFront = false }
+    }
 
     val context = LocalContext.current
     // A pairing waiting for the permission prompts to close. Like every copy

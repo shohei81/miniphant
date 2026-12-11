@@ -77,6 +77,12 @@ sealed interface HubEvent {
 
     /** [bot] finished answering its message numbered [seq]; everything it said is in its chat. */
     class Answered(val bot: BotKey, val seq: ULong) : HubEvent
+
+    /** [bot]'s conversation was seen down to the message numbered [seq], on this device or another. */
+    class ChatSeen(val bot: BotKey, val seq: ULong) : HubEvent
+
+    /** The notices with these ids, from [machineId], were seen on some device. */
+    class NoticesSeen(val machineId: String, val notices: List<ULong>) : HubEvent
 }
 
 /** The receiving end of a voice call. Called on the client core's threads. */
@@ -393,6 +399,29 @@ class HubRepository(
     @Throws(HubException::class)
     suspend fun say(bot: BotKey, text: String) = hub(bot.machineId).say(bot.name, text)
 
+    /**
+     * Tells the machine [bot]'s conversation was seen down to the message
+     * numbered [seq], so every device withdraws what it notified about it.
+     * Hubs before protocol 4 do not know it, and nothing else depends on it.
+     */
+    suspend fun seen(bot: BotKey, seq: ULong) {
+        try {
+            hub(bot.machineId).seen(bot.name, seq)
+        } catch (_: HubException) {
+            // Too old, or the connection is down: the notifications elsewhere stay.
+        }
+    }
+
+    /** Tells the machine its notice numbered [notice] was seen here; see [seen]. Id 0 is an older hub's. */
+    suspend fun seenNotice(machineId: String, notice: ULong) {
+        if (notice == 0uL) return
+        try {
+            hub(machineId).seenNotice(notice)
+        } catch (_: HubException) {
+            // As with seen.
+        }
+    }
+
     /** Interrupts what [bot] is doing. */
     @Throws(HubException::class)
     suspend fun stop(bot: BotKey) = hub(bot.machineId).stop(bot.name)
@@ -600,6 +629,14 @@ class HubRepository(
 
         override fun chatAnswered(bot: String, seq: ULong) {
             incoming.tryEmit(HubEvent.Answered(BotKey(id, bot), seq))
+        }
+
+        override fun chatSeen(bot: String, seq: ULong) {
+            incoming.tryEmit(HubEvent.ChatSeen(BotKey(id, bot), seq))
+        }
+
+        override fun noticesSeen(notices: List<ULong>) {
+            incoming.tryEmit(HubEvent.NoticesSeen(id, notices))
         }
 
         override fun chatCleared(bot: String) {

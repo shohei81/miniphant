@@ -35,7 +35,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // A recreated activity restores its own screen; the intent was
         // handled the first time.
-        if (savedInstanceState == null) requested = Destination.of(intent)
+        if (savedInstanceState == null) {
+            requested = Destination.of(intent)
+            (application as MiniphantApp).notifier.opened(intent)
+        }
 
         val app = application as MiniphantApp
         lifecycleScope.launch {
@@ -76,6 +79,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         requested = Destination.of(intent)
+        (application as MiniphantApp).notifier.opened(intent)
     }
 
     /**

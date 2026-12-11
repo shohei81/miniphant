@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -39,12 +40,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import dev.miniphant.app.BotKey
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
 import dev.miniphant.app.describeStatus
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.Bot
 import uniffi.mphant_ffi.ChatMessage
@@ -82,6 +88,18 @@ fun ChatPane(
 
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
+    // Seen down to the newest message while it is on screen at the end of the
+    // list with the app in front: every device then withdraws its notifications.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val newest by rememberUpdatedState(messages.lastOrNull()?.seq)
+    LaunchedEffect(key, list) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            snapshotFlow { newest.takeIf { !list.canScrollBackward } }
+                .filterNotNull()
+                .distinctUntilChanged()
+                .collect { seq -> hubs.seen(key, seq) }
+        }
+    }
     var draft by rememberSaveable(key) { mutableStateOf("") }
     val standings = remember(messages) { standings(messages) }
     // For each key stored from here, the newest message there was then: the
