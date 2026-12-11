@@ -170,8 +170,9 @@ struct Hub {
     session_events: broadcast::Sender<SessionEvent>,
     /// Bots that are answering right now.
     busy: Mutex<HashSet<String>>,
-    /// Why bots were left out of the list, as last reported in the log.
-    skipped: Mutex<Vec<String>>,
+    /// Held while the bots are reread, so two rereads never interleave;
+    /// holds why bots were left out or kept, as last reported in the log.
+    rereading: Mutex<Vec<String>>,
     /// Running app servers by app name. Each has its own lock, so a slow
     /// call to one app does not hold up another.
     apps: tokio::sync::Mutex<HashMap<String, Slot>>,
@@ -409,15 +410,33 @@ impl Hub {
     }
 
     /// Rereads bot definitions from disk and reports each broken one once.
+    /// A bot that was read before keeps that definition while its files
+    /// cannot be read, as while an editor or `echo … > bot.toml` is writing
+    /// them in place, so it does not drop out of the list for a moment.
     fn reload_bots(&self) -> Result<()> {
-        let (bots, skipped) = bots::list(&self.config.home)?;
-        *self.bots.lock().expect("bots lock") = bots;
-        let mut reported = self.skipped.lock().expect("skipped lock");
-        if *reported != skipped {
-            for problem in &skipped {
+        let mut reported = self.rereading.lock().expect("rereading lock");
+        let (mut bots, skipped) = bots::list(&self.config.home)?;
+        let mut defined = self.bots.lock().expect("bots lock");
+        let problems: Vec<String> = skipped
+            .into_iter()
+            .map(
+                |(name, problem)| match defined.iter().find(|b| b.name == name) {
+                    Some(last) => {
+                        bots.push(last.clone());
+                        format!("bot `{name}` keeps its last good definition: {problem}")
+                    }
+                    None => format!("skipping bot `{name}`: {problem}"),
+                },
+            )
+            .collect();
+        bots.sort_by(|a, b| a.name.cmp(&b.name));
+        *defined = bots;
+        drop(defined);
+        if *reported != problems {
+            for problem in &problems {
                 eprintln!("mphd: {problem}");
             }
-            *reported = skipped;
+            *reported = problems;
         }
         drop(reported);
         self.publish_bots();
@@ -980,6 +999,11 @@ impl Hub {
         let replaced = replace && fs::symlink_metadata(&dir).is_ok();
         if replaced {
             self.drop_chat(&name);
+        }
+        // Rereading the bots waits until the new one is in its place, so the
+        // bot is never found missing in between.
+        let rereading = self.rereading.lock().expect("rereading lock");
+        if replaced {
             fs::rename(&dir, &aside)?;
         }
         if let Err(e) = fs::rename(&staged.dir, &dir) {
@@ -988,6 +1012,7 @@ impl Hub {
             }
             return Err(e).with_context(|| format!("cannot put `{name}` in its place"));
         }
+        drop(rereading);
         if replaced {
             let _ = fs::remove_dir_all(&aside);
             // Neither does the bot that comes get the browser of the one
@@ -2041,7 +2066,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         followers: Mutex::new(HashMap::new()),
         session_events: broadcast::Sender::new(EVENT_BACKLOG),
         busy: Mutex::new(HashSet::new()),
-        skipped: Mutex::new(Vec::new()),
+        rereading: Mutex::new(Vec::new()),
         apps: tokio::sync::Mutex::new(HashMap::new()),
         // A sign-in is not sent on to another address: what was posted
         // there is for that one.

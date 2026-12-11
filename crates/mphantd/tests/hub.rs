@@ -1382,6 +1382,57 @@ async fn paying_is_refused_without_asking() {
     }
 }
 
+#[tokio::test]
+async fn a_bot_toml_written_in_place_keeps_the_bot_meanwhile() {
+    let home = Home::new("appedit");
+    install_app(&home.0);
+    let (user, mut seen) = observed(&home.0, "laptop", true).await;
+    wait_for(&mut seen, |s| matches!(s, Seen::Machine(_))).await;
+    let addr = std::fs::read_to_string(home.0.join("listen")).unwrap();
+    user.call(create_bot("mail", "opencode", None))
+        .await
+        .unwrap();
+    wait_for(&mut seen, |s| matches!(s, Seen::Bots(b) if b.len() == 1)).await;
+    let mut bot = Connection::connect(&addr, &pair(&home.0, "bot:mail", true))
+        .await
+        .unwrap();
+    let read = bot.call(app_call("read_note", "{}")).await.unwrap();
+    assert!(matches!(read, ServerMessage::Text { .. }), "{read:?}");
+
+    // Written in place, in pieces slower than the hub rereads it, so the
+    // hub reads it empty and half there while the bot calls its app.
+    let path = home.0.join("bots/mail/bot.toml");
+    let manifest = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("Mail bot", "Post bot");
+    assert!(manifest.contains("Post bot"), "{manifest}");
+    let writing = tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&path).unwrap();
+        for piece in manifest.as_bytes().chunks(manifest.len().div_ceil(3)) {
+            std::thread::sleep(Duration::from_millis(400));
+            file.write_all(piece).unwrap();
+        }
+    });
+    while !writing.is_finished() {
+        let read = bot.call(app_call("read_note", "{}")).await.unwrap();
+        assert!(matches!(read, ServerMessage::Text { .. }), "{read:?}");
+    }
+    writing.await.unwrap();
+
+    // No list sent to devices left the bot out, and the finished file counts.
+    loop {
+        let next = timeout(WAIT, seen.recv()).await.unwrap().unwrap();
+        if let Seen::Bots(bots) = next {
+            let titles: Vec<&str> = bots.iter().map(|b| b.title.as_str()).collect();
+            assert_eq!(titles.len(), 1, "{titles:?}");
+            if titles == ["Post bot"] {
+                break;
+            }
+        }
+    }
+}
+
 /// A harness speaking ACP. It logs what it is asked and answers by keyword:
 /// "slow" waits to be cancelled, "danger" asks for permission first,
 /// "drift" leaves its mode, and "refuse", "tiny", "fumble" and "explode"
@@ -1565,24 +1616,16 @@ fn point_at_fake_agent_as(home: &Path, engine: &str, extra: &str) {
         home.join("fake_agent.py"),
         home.join("agent.log"),
     );
-    write_manifest(home, &manifest);
+    std::fs::write(home.join("bots/pal/bot.toml"), manifest).unwrap();
 }
 
 /// Makes the fake harness the bot's engine, declared to ask before acting
 /// in its mode `careful`.
 fn point_at_careful_fake_agent(home: &Path, extra: &str) {
     point_at_fake_agent(home, extra);
-    let manifest = std::fs::read_to_string(home.join("bots/pal/bot.toml")).unwrap();
-    write_manifest(home, &(manifest + "asking_mode = \"careful\"\n"));
-}
-
-/// Replaces `pal`'s `bot.toml` at once, as an editor saving it does, so that
-/// a hub rereading it meanwhile never reads half of it.
-fn write_manifest(home: &Path, manifest: &str) {
     let path = home.join("bots/pal/bot.toml");
-    let new = path.with_extension("toml.new");
-    std::fs::write(&new, manifest).unwrap();
-    std::fs::rename(new, path).unwrap();
+    let manifest = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, manifest + "asking_mode = \"careful\"\n").unwrap();
 }
 
 /// Waits for the line that says another engine answers now.
@@ -2660,7 +2703,7 @@ async fn create_model_bot(client: &Client, home: &Path) -> tokio::process::Child
         "title = \"Pal\"\nengine = \"mine\"\nmodel = \"test-model\"\nkey = \"llm\"\nbase_url = \"http://127.0.0.1:{}/v1\"\n",
         port.trim()
     );
-    write_manifest(home, &manifest);
+    std::fs::write(home.join("bots/pal/bot.toml"), manifest).unwrap();
     let vault = Vault {
         home: home.to_owned(),
         backend: Backend::File,

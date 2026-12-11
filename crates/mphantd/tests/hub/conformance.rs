@@ -668,8 +668,9 @@ impl Script for Provider {
     }
 
     fn change_engine(&self, home: &Path) {
-        let manifest = std::fs::read_to_string(home.join("bots/pal/bot.toml")).unwrap();
-        write_manifest(home, &manifest.replace("test-model", "other-model"));
+        let path = home.join("bots/pal/bot.toml");
+        let manifest = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(path, manifest.replace("test-model", "other-model")).unwrap();
     }
 
     fn told(&self, home: &Path) -> String {

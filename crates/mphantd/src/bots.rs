@@ -649,9 +649,12 @@ pub fn load(home: &Path, name: &str) -> Result<Definition> {
     })
 }
 
-/// Every bot, by name, and why any were skipped. A bot whose files cannot
-/// be read is left out so one broken definition does not hide the others.
-pub fn list(home: &Path) -> Result<(Vec<Definition>, Vec<String>)> {
+/// A bot whose files cannot be read, by name, and why.
+pub type Unreadable = (String, String);
+
+/// Every bot, by name, and the bots whose files cannot be read. A broken
+/// definition does not hide the others.
+pub fn list(home: &Path) -> Result<(Vec<Definition>, Vec<Unreadable>)> {
     let entries = match fs::read_dir(home.join("bots")) {
         Ok(entries) => entries,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Default::default()),
@@ -665,7 +668,7 @@ pub fn list(home: &Path) -> Result<(Vec<Definition>, Vec<String>)> {
         };
         match load(home, name) {
             Ok(bot) => bots.push(bot),
-            Err(e) => skipped.push(format!("skipping bot `{name}`: {e:#}")),
+            Err(e) => skipped.push((name.to_owned(), format!("{e:#}"))),
         }
     }
     bots.sort_by(|a, b| a.name.cmp(&b.name));
