@@ -1057,6 +1057,23 @@ struct LoadingLine: View {
     }
 }
 
+/// Something Miniphant itself notes between two turns of a conversation,
+/// such as who answers from here on: one small centred line, drawn as
+/// lightly as text gets, so the conversation reads on across it.
+struct QuietLine: View {
+    let text: String
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Text(text)
+            .text(.detail)
+            .foregroundStyle(theme.tertiary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(maxWidth: .infinity)
+    }
+}
+
 /// One direct sentence about what failed, under the thing that failed.
 struct ErrorLine: View {
     let message: String

@@ -213,7 +213,8 @@ struct BotChatView: View {
 }
 
 /// One thing in the column: a message, or the steps a bot took in a row,
-/// which sit together as one block.
+/// which sit together as one block. A line Miniphant wrote itself, saying
+/// that another engine answers from here on, is not one of the bot's steps.
 private enum Entry: Identifiable {
     case message(ChatMessage)
     case steps([ChatMessage])
@@ -228,10 +229,11 @@ private enum Entry: Identifiable {
     static func grouping(_ messages: [ChatMessage]) -> [Entry] {
         var entries: [Entry] = []
         for message in messages {
-            if message.role == .action, case .steps(let steps) = entries.last {
+            let step = message.role == .action && !message.engineChanged
+            if step, case .steps(let steps) = entries.last {
                 entries[entries.count - 1] = .steps(steps + [message])
             } else {
-                entries.append(message.role == .action ? .steps([message]) : .message(message))
+                entries.append(step ? .steps([message]) : .message(message))
             }
         }
         return entries
@@ -279,7 +281,11 @@ private struct EntryView: View {
                 MarkdownView(source: message.text)
             }
         case .action:
-            StepLine(message: message)
+            if message.engineChanged {
+                QuietLine(text: message.text)
+            } else {
+                StepLine(message: message)
+            }
         case .problem:
             ProblemLine(
                 model: model, machine: machine, bot: bot, message: message, onRetry: onRetry)
