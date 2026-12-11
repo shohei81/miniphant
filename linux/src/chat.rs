@@ -252,6 +252,14 @@ impl ChatPage {
                 && page.at_bottom.get()
             {
                 adjustment.set_value(adjustment.upper() - adjustment.page_size());
+                // The upper bound moves while the viewport lays out what
+                // grew, and a value set then is not where it puts its child
+                // until it lays it out again, which it must be asked to do
+                // once this layout is over: a long conversation opened
+                // showed its start with the scroll bar at its end.
+                if let Some(viewport) = page.scroller.child() {
+                    glib::idle_add_local_once(move || viewport.queue_allocate());
+                }
             }
         });
 
