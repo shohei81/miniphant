@@ -1,6 +1,10 @@
 # Miniphant relay design
 
-Status: design, nothing built. Tracks issue #5; the push part serves issue #2.
+Status: milestone 1 built (issue #20): the hub's relay link, the client's
+route choice, `mphd relay`, and the relay Worker in [`relay/`](../relay/),
+tested in Cloudflare's local runtime. Nothing is deployed yet; that waits for
+the relay's domain (Open questions). Push (section 4) is not built. Tracks
+issue #5; the push part serves issue #2.
 Prices and limits are as published on 2026-12-10 and linked where used.
 
 ## Problem
@@ -136,6 +140,37 @@ at each end standing in for the changes of milestone 1:
 This shows the framing and the security argument hold in the real runtime. It
 says nothing about Cloudflare's network: latency, idle timeouts, how often
 connections are cut, and the bill are unverified until milestone 2.
+
+### Checked in this repository
+
+Milestone 1 repeats those cases with the code that ships, in two places:
+
+- `crates/mphantd/tests/relay.rs`: the real hub and client against a relay
+  scripted in the test, which is honest, flips a bit, cross-wires two hubs,
+  stalls, or opens more pipes than the hub allows.
+- `relay/test/e2e/run.mjs`: `mphd` and `mph` built from this tree through the
+  Worker in `wrangler dev` (4.173.1, workerd 1.20261208), first as deployed,
+  then wrapped in `relay/test/e2e/hostile.ts`, which keeps every byte, flips a
+  bit or hands the device to another hub. `relay/test/relay.test.ts` checks
+  the Worker alone in the same runtime, including every limit.
+
+| Case | Result |
+| --- | --- |
+| Honest relay | `mph sessions`, `bots`, `notify` work. Of the bytes carried, `mphantd` appears in the clear; `Bearer`, the secret and the notice's text never do. |
+| Relay flips one bit | `mph`: "unexpected data from the hub: IO error: cannot decrypt peer's message". The command is not reported done. |
+| Relay hands the device to another hub | `mph`: "cannot reach the hub: through the relay: invalid peer certificate". Not "pair again"; the client keeps retrying. The secret never reaches the other hub. |
+| Stranger with a made-up secret | Relay answers 403; `mph`: "the relay does not admit this device". The hub sees no connection. |
+| Another key registers as the hub, with its own certificate or the hub's | Relay closes with 4401; the hub stays registered. |
+| A registration replayed to a new challenge or another relay | Does not verify. |
+| Hub revokes the device | The open connection ends; the relay refuses the device with 403 from then on. |
+| Hub idle 14 s, then a device connects | The object had left memory; the hub's socket and its admission list were still there. |
+| Relay stops passing anything on | The hub sends one window (256 KiB) into the stalled pipe and no more, and keeps serving everyone else. |
+| Relay opens 40 pipes | The hub refuses those beyond 32 at once; direct devices still connect. |
+| 300 notices of 4 KB up and back | Arrive intact, over four windows each way. |
+| Relay keeps its sockets open and passes nothing on | The client's keep-alive ping, which travels inside the pipe, goes unanswered: "the hub stopped answering", then a new connection once the relay recovers. |
+
+The 30-second call of the proof of concept is not repeated: calls need a
+speech provider. The pipe carries call audio like any other bytes.
 
 ### How a hub authenticates
 
@@ -495,8 +530,11 @@ mphant:///mph1.<fp>.<secret>?relay=relay.example                      relay only
 ```
 
 `relay` is a host with optional port; the relay always speaks `wss` under
-`/v1`. A link needs an address, a relay, or both. Other query parameters are
-ignored. The hub id is not in the link: it is the fingerprint.
+`/v1`, except a relay on the device's own machine (`localhost`, `127.x`,
+`[::1]`), spoken to with plain `ws` so that one can be tried locally; the
+session inside is pinned TLS either way. A link needs an address, a relay,
+or both. Other query parameters are ignored. The hub id is not in the link:
+it is the fingerprint.
 
 - Every link valid today parses as before and connects as before.
 - A client from before this change rejects the new forms with "not a
@@ -527,25 +565,34 @@ refusal by the relay itself is `Unreachable` with the reason, and is retried.
 
 ### Hub and client changes, by name
 
-- `mphant-protocol`: `PairingLink` gains `relay: Option<String>` and accepts
-  an empty `addr`; `relay::admission(&digest)`; the frame types; `Welcome`
-  gains `features: Vec<String>` with a serde default (old clients ignore it).
-  A client sends a new command only when the feature is listed, because a hub
-  from before closes the connection on a command it cannot parse.
-- `mphantd`: `handshake` and `serve` become generic over the byte stream; a
-  relay link task; `<home>/relay.toml`; `mphd relay <host>`, `relay off`,
-  `relay status`, `relay id`.
-- `mphant-client`: `Connection::connect` generic over the stream; the route
-  choice; `Client::route()`.
-- `mphant-ffi`, additions only: `pairing_link_relay(link) -> Option<String>`,
-  `Hub::route() -> Route` (`None`, `Direct`, `Relay`), and for section 4
-  `Hub::set_push(target)`. `pairing_link_address` returns the relay's host
-  when a link has no address. No callback is added, so app code keeps
-  compiling.
+As built in milestone 1:
 
-**Decision.** One registered socket per hub, multiplexed by a 4-byte id, with
-end-to-end credit. The link grows a `?relay=` parameter and may omit the
-address. Direct first, relay after 1.5 s. Nothing on the direct path changes.
+- `mphant-protocol`: `PairingLink` has `relay: Option<String>` and accepts an
+  empty `addr`; module `relay` with `admission`, `verifier`, `bearer`,
+  `registration`, `url`, the frame types (`DATA`, `CREDIT`), the window
+  (`WINDOW`, `GRANT`, `MAX_DATA`), the control messages (`Control`) and the
+  close codes. `Welcome` has `features: Vec<String>` with a serde default;
+  a hub with a relay set names `FEATURE_RELAY` there. No command was added,
+  so `PROTOCOL_VERSION` is unchanged; a client sends a new command only when the
+  feature is listed, because a hub from before closes the connection on a
+  command it cannot parse.
+- `mphant-client`: `Connection::open(&PairingLink)` chooses the route,
+  `Connection::connect` is the direct path as before, `connect_relay` the
+  relayed one; both run the same pinned TLS and upgrade over any byte
+  stream. `Connection::route()` and `Client::route()` say which (`Route`);
+  `Client::start` and `Client::start_with` take the link. Module `pipe` is the framed stream with
+  credit, shared with the hub; module `relay` opens the outer WebSocket with
+  root certificates compiled in.
+- `mphantd`: `handshake` and `serve` are generic over the byte stream;
+  module `relay` is the link task; `<home>/relay.toml` holds the relay,
+  `<home>/relay-state` what the running hub last reported;
+  `mphd relay <host>`, `relay off`, `relay status`, `relay id`. The hub
+  follows `relay.toml` within a second, so none of these needs a restart.
+- `mphant-ffi`, additions only: `pairing_link_relay(link) -> Option<String>`,
+  `Hub::route() -> Route` (`None`, `Direct`, `Relay`).
+  `pairing_link_address` returns the relay's host when a link has no
+  address. No callback was added, so app code keeps compiling. For section
+  4, `Hub::set_push(target)` comes later.
 
 ## 4. Push notifications
 
@@ -662,8 +709,9 @@ Google see that something happened and when, never what.
 
 ### Self-deployed
 
-The repository gets a `relay/` directory: one Worker, one Durable Object
-class, a `wrangler` configuration. `wrangler deploy`, then
+The repository has a `relay/` directory: one Worker, one Durable Object
+class, a `wrangler` configuration, and a deploy guide
+([relay/README.md](../relay/README.md)). `wrangler deploy`, then
 `mphd relay <name>.workers.dev`. No accounts and no database. It is closed by
 default: a `HUBS` variable lists the hub ids it serves (`mphd relay id`
 prints one), because an open relay on the internet will be found. Limits are
@@ -786,20 +834,18 @@ Billing provider and price are the owner's (below).
 
 Each milestone is one issue and ships on its own.
 
-1. **A pinned session through a relay, in the hub and the client.** The link
-   format, admission value and frames in `mphant-protocol`; `handshake` and
-   `connect` over any byte stream; the hub's relay link with registration
-   proof, admission list, flow control and the 32-connection cap; the
-   client's route choice and error mapping; `mphd relay`, and `mphd pair`
-   printing relay links. Tested in `hub.rs` against a scripted relay that is
-   in turn honest, bit-flipping, cross-wiring, replaying a registration, and
-   stalling. This is the smallest thing that proves the security argument:
-   the real client and the real hub, a relay that misbehaves, and the same
-   outcomes as the table in section 1.
-2. **The relay Worker, self-deployable.** `relay/` with the allow-list and
-   limits, a deploy guide, and a measurement run on Cloudflare: added round
-   trip, idle timeout, cuts per week, and the bill for a scripted hour of
-   call. Updates the numbers in this document.
+1. **A pinned session through a relay, in the hub and the client.** Built
+   (issue #20). The link format, admission value and frames in
+   `mphant-protocol`; `handshake` and `connect` over any byte stream; the
+   hub's relay link with registration proof, admission list, flow control
+   and the 32-connection cap; the client's route choice and error mapping;
+   `mphd relay`, and `mphd pair` printing relay links. The Worker from
+   milestone 2 was built with it, so the hostile cases run against the real
+   runtime as well as a scripted relay (section 1, Checked in this
+   repository).
+2. **The relay on Cloudflare.** Deploy it, and measure: added round trip,
+   idle timeout, cuts per week, and the bill for a scripted hour of call.
+   Updates the numbers in this document. Needs the domain and the account.
 3. **Apps on the relay.** `Hub::route()` shown in both apps; pairing accepts
    the new links; the Android app does not hold a background connection on
    the relay route.
@@ -841,5 +887,5 @@ time.
   jurisdiction.
 - **Support.** What is promised when the relay is down: a status page only,
   or more.
-- **A second language in the repository.** The Worker is about 400 lines of
-  TypeScript. Acceptable, or should it be Rust compiled to WebAssembly?
+- **A second language in the repository.** Decided: the Worker is
+  TypeScript (issue #20), about 500 lines.

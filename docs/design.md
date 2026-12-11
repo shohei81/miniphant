@@ -16,7 +16,7 @@ Grok Bot.
 
 | Area | Decision |
 | --- | --- |
-| Transport | TLS 1.3 WebSocket. The hub holds a self-signed certificate; clients pin its SHA-256, learned from the pairing code. No certificate authority, no plaintext mode. |
+| Transport | TLS 1.3 WebSocket. The hub holds a self-signed certificate; clients pin its SHA-256, learned from the pairing code. No certificate authority, no plaintext mode. A device that cannot reach the hub's address goes through a relay, which carries the same pinned session as opaque bytes ([relay.md](relay.md)). |
 | Auth | Each device pairs once and gets a pairing code: certificate fingerprint plus a bearer secret, sent in the WebSocket upgrade. The hub stores only the secret's SHA-256. Devices are control or read-only. Revoking closes open connections. |
 | Runtime | herdr owns agent terminals. Miniphant depends on it through the socket API and never forks it. |
 | Bots | The hub owns the conversation, memory, routines, apps and approvals. What answers is pluggable per bot: a harness over the Agent Client Protocol, or a model provider's API with the hub running the tool loop. Bots do not run in herdr. |
@@ -254,10 +254,10 @@ sessions, and manage its own routines. A provider bot gets the same as tools.
 
 ### Not built yet
 
-- **Relay**: a hosted, self-deployable way for a device to reach a hub that
-  has no reachable address, without the operator being able to read
-  anything; it also carries push notifications. Designed in
-  [relay.md](relay.md).
+- **Relay, beyond the self-deployed pipe**: the relay that lets a device
+  reach a hub without a reachable address is built and self-deployable
+  (`relay/`, `mphd relay`); the hosted service, its push gateway and the
+  apps' display of the route are not. See [relay.md](relay.md).
 - **Chat view of a session in the apps**: the hub already serves a
   session's conversation, read from the transcript of Claude Code, Codex,
   opencode or omp; the apps do not show it yet. See

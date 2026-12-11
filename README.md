@@ -181,6 +181,18 @@ MPHANT_LISTEN=100.64.0.7:4747 mphd &
 mphd pair phone --addr 100.64.0.7:4747
 ```
 
+Without an address the phone can reach, the hub can go through a relay
+instead: a small Cloudflare Worker you deploy yourself
+([relay/README.md](relay/README.md)) that both ends connect out to. The
+device's pinned TLS session runs through it unchanged, so the relay cannot
+read or change anything. Point the hub at it, and links from then on name
+it; a device tries the hub's address first and the relay 1.5 s later:
+
+```sh
+mphd relay relay.example.com     # mphd relay status, mphd relay off
+mphd pair phone
+```
+
 Run a hub on every machine you want to see, and pair your devices with each.
 On a machine without the Mac app, install the hub on its own. On a Mac, with
 Homebrew, which builds it from the release's source:
@@ -578,6 +590,12 @@ protocol.
   a QR code. The hub keeps only the SHA-256 of its secret. `mphd devices`
   lists devices and `mphd revoke <name>` removes one and closes its open
   connections within a second.
+- **Relay**: a relay carries the pinned TLS session as opaque bytes. The hub
+  proves its identity to the relay with its certificate's key, and tells it
+  which devices to admit by a value derived one way from each secret's
+  SHA-256, so the relay holds nothing that opens the hub. A TLS failure
+  through a relay is reported as "cannot reach", never as "pair again", and
+  at most half the hub's connections may come through it.
 - **Least privilege**: `mphd pair <name> --read-only` creates a device that
   can watch and read (terminals, conversations, memory, a bot's archive) but
   not send prompts or keys, change a bot, or import one.
