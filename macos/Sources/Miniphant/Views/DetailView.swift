@@ -27,12 +27,19 @@ struct DetailView: View {
                 nothing("No session selected")
             }
         case .bots:
-            if let ref = model.bot, let machine = model.machine(id: ref.machine) {
+            // A machine without bots starts with what the user wants help
+            // with, also where the bot last shown was removed.
+            let empty = model.machinesForNewBot.first(where: \.bots.isEmpty)
+            if let ref = model.bot, let machine = model.machine(id: ref.machine),
+                machine !== empty
+            {
                 if machine.isStopped {
                     StoppedMachineView(model: model, machine: machine)
                 } else {
                     BotDetailView(model: model, machine: machine, ref: ref)
                 }
+            } else if let empty {
+                RolePickerView(model: model, machine: empty)
             } else {
                 nothing("No bot selected")
             }

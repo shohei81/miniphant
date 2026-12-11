@@ -46,6 +46,8 @@ final class MachineConnection: Identifiable {
     private(set) var approvals: [Approval] = []
     /// The hub's connectors, from `loadConnectors()`.
     private(set) var connectors: [Connector]?
+    /// The roles a new bot can start from, from `loadRoles()`.
+    private(set) var roles: [BotRole]?
 
     /// Runs after every change to `state` or `sessions`.
     @ObservationIgnored var onChange: ((BlockedChange) -> Void)?
@@ -204,6 +206,7 @@ final class MachineConnection: Identifiable {
         bots = []
         approvals = []
         connectors = nil
+        roles = nil
         chats = [:]
         sessionChats = [:]
         herdrOnline = true
@@ -397,6 +400,30 @@ final class MachineConnection: Identifiable {
         try await liveHub().importBot(
             path: file.path, name: name, replace: replace, trust: trust,
             observer: TransferEvents(progress))
+    }
+
+    // MARK: - Roles
+
+    /// Fetches the roles once per connection; they change only with the
+    /// hub's files. Read-only devices may read them.
+    func loadRoles() async throws {
+        guard roles == nil else { return }
+        roles = try await liveHub().roles()
+    }
+
+    func role(named name: String) -> BotRole? {
+        roles?.first { $0.name == name }
+    }
+
+    /// Makes a bot from a role and has it do its first thing. The hub names
+    /// it, titles it, and chooses its engine unless `engine` is given.
+    func createBot(
+        fromRole role: String, about: String?, routines: [String]?, engine: String?,
+        model: String?
+    ) async throws -> CreatedBot {
+        try await liveHub().createBotFromRole(
+            role: role, name: nil, title: nil, engine: engine, model: model, about: about,
+            routines: routines, start: true)
     }
 
     // MARK: - Connectors

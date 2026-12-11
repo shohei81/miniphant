@@ -723,9 +723,11 @@ struct ComposerShell<Content: View>: View {
 
 // MARK: - Settings
 
-/// A section of a settings page: a label above a group.
+/// A section of a settings page: a label above a group. Content that is a
+/// group of its own already, such as a bot's connectors, is not `grouped`.
 struct SettingsSection<Content: View>: View {
     let label: String
+    var grouped = true
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -733,7 +735,11 @@ struct SettingsSection<Content: View>: View {
             DetailText(label, style: .label)
                 .padding(.horizontal, Space.x4)
                 .accessibilityAddTraits(.isHeader)
-            SettingsGroup { content }
+            if grouped {
+                SettingsGroup { content }
+            } else {
+                content
+            }
         }
     }
 }

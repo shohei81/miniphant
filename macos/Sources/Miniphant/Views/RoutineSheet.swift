@@ -80,11 +80,13 @@ struct RoutinesSheet: View {
     }
 }
 
-/// Adds a routine to a bot: what to do, and either a time of day with
-/// optional weekdays or an interval.
+/// Adds a routine to a bot, or changes or removes one: what to do, and
+/// either a time of day with optional weekdays or an interval.
 struct RoutineSheet: View {
     let machine: MachineConnection
     let bot: Bot
+    /// The routine being changed; `nil` for a new one.
+    var editing: Routine?
 
     @Environment(\.dismiss) private var dismiss
     @ViewState private var name = ""
@@ -119,10 +121,18 @@ struct RoutineSheet: View {
     }
 
     var body: some View {
-        SheetFrame(title: "New routine", message: "For \(bot.title)", width: Size.wideSheet) {
+        SheetFrame(
+            title: editing == nil ? "New routine" : "Change routine", message: "For \(bot.title)",
+            width: Size.wideSheet
+        ) {
             VStack(alignment: .leading, spacing: Space.x12) {
                 Field(label: "Name") {
-                    TextBox(label: "Name", prompt: "a-z, 0-9 and -", text: $name)
+                    if let editing {
+                        Text(editing.name)
+                            .text(.body)
+                    } else {
+                        TextBox(label: "Name", prompt: "a-z, 0-9 and -", text: $name)
+                    }
                 }
                 Field(label: "What") {
                     TextBox(
@@ -192,13 +202,61 @@ struct RoutineSheet: View {
                 ErrorLine(message: failure)
             }
         } actions: {
+            if editing != nil {
+                Button("Remove", action: remove)
+                    .buttonStyle(.pill)
+                    .disabled(busy)
+                Spacer(minLength: 0)
+            }
             Button("Cancel") { dismiss() }
                 .buttonStyle(.pill)
                 .keyboardShortcut(.cancelAction)
-            Button("Add", action: add)
+            Button(editing == nil ? "Add" : "Save", action: add)
                 .buttonStyle(.pill(.primary))
                 .keyboardShortcut(.defaultAction)
                 .disabled(busy || !isComplete)
+        }
+        .onAppear(perform: prefill)
+    }
+
+    /// What the routine being changed has now.
+    private func prefill() {
+        guard let editing else { return }
+        name = editing.name
+        what = editing.what
+        if let at = editing.at {
+            timing = .timeOfDay
+            let clock = at.split(separator: ":").compactMap { Int($0) }
+            if clock.count == 2 {
+                time =
+                    Calendar.current.date(
+                        bySettingHour: clock[0], minute: clock[1], second: 0, of: Date()) ?? time
+            }
+            days = Set(editing.days.compactMap(Weekday.init(rawValue:)))
+        } else if let every = editing.every, let number = Int(every.dropLast()) {
+            timing = .interval
+            switch every.last {
+            case "h":
+                unit = .hours
+                interval = number
+            case "d":
+                unit = .hours
+                interval = number * 24
+            default:
+                unit = .minutes
+                interval = number
+            }
+        }
+        reportOnly = editing.report
+        if let until = editing.until {
+            let parts = until.split(separator: "-").compactMap { Int($0) }
+            if parts.count == 3,
+                let day = Calendar(identifier: .gregorian).date(
+                    from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+            {
+                ends = true
+                lastDay = day
+            }
         }
     }
 
@@ -238,11 +296,26 @@ struct RoutineSheet: View {
             schedule: "")
     }
 
+    /// Adds the routine, or replaces the one of the same name.
     private func add() {
         busy = true
         Task {
             do {
                 try await machine.setRoutine(routine, bot: bot.name)
+                dismiss()
+            } catch {
+                failure = error.userMessage
+            }
+            busy = false
+        }
+    }
+
+    private func remove() {
+        guard let editing else { return }
+        busy = true
+        Task {
+            do {
+                try await machine.removeRoutine(editing.name, bot: bot.name)
                 dismiss()
             } catch {
                 failure = error.userMessage

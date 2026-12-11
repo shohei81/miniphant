@@ -38,12 +38,19 @@ final class AppModel {
 
     /// The bot sheet: a new bot, or changes to an existing one.
     enum BotSheetRequest: Identifiable {
+        /// A new bot, from the roles, or blank.
         case create
+        /// A new bot from a role chosen in the first run on a machine;
+        /// `nil` for the user's own words.
+        case fromRole(machine: UUID, role: String?)
         case edit(BotRef)
 
-        var id: BotRef? {
-            if case .edit(let ref) = self { return ref }
-            return nil
+        var id: String {
+            switch self {
+            case .create: "create"
+            case .fromRole(let machine, let role): "role/\(machine)/\(role ?? "")"
+            case .edit(let ref): "edit/\(ref.machine)/\(ref.bot)"
+            }
         }
     }
 
@@ -81,9 +88,12 @@ final class AppModel {
     var bot: BotRef? {
         didSet {
             save(bot, as: DefaultsKey.bot)
+            if botPage != bot { botPage = nil }
             paneChanged()
         }
     }
+    /// The bot whose page is on show instead of its conversation.
+    var botPage: BotRef?
     /// What the pane beside the sidebar shows: the chosen tab's selection.
     var selection: SidebarSelection? {
         switch tab {

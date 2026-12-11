@@ -82,7 +82,11 @@ private struct RootView: View {
             PairingSheet(model: model, request: request)
         }
         .sheet(item: $model.botSheet) { request in
-            BotSheet(model: model, request: request)
+            if case .edit = request {
+                BotSheet(model: model, request: request)
+            } else {
+                NewBotSheet(model: model, request: request)
+            }
         }
         .sheet(item: $model.routines) { ref in
             RoutinesSheet(model: model, ref: ref)
