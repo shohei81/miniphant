@@ -14,6 +14,7 @@ struct BotDetailView: View {
         if let bot = machine.bot(named: ref.bot) {
             let onCall = model.call.map { $0.ref == ref && $0.isUp } ?? false
             let onPage = model.botPage == ref
+            let onBrowser = model.botBrowser == ref
             VStack(spacing: 0) {
                 PaneHeader(model: model, name: bot.title) {
                     IconButton(
@@ -26,6 +27,12 @@ struct BotDetailView: View {
                         }
                     }
                     .disabled(!machine.control || machine.state != .connected)
+                    // While the bot's browser is open, and while it is on show.
+                    if bot.browser || onBrowser {
+                        IconButton(symbol: "macwindow", label: "Browser", on: onBrowser) {
+                            model.botBrowser = onBrowser ? nil : ref
+                        }
+                    }
                     IconButton(symbol: "info.circle", label: "Bot page", on: onPage) {
                         model.botPage = onPage ? nil : ref
                     }
@@ -50,6 +57,9 @@ struct BotDetailView: View {
                 }
                 if onPage {
                     BotPageView(model: model, machine: machine, bot: bot)
+                        .id(ref)
+                } else if onBrowser {
+                    BrowserView(model: model, machine: machine, bot: bot)
                         .id(ref)
                 } else {
                     BotChatView(model: model, machine: machine, bot: bot)

@@ -46,6 +46,8 @@ final class MachineConnection: Identifiable {
     private(set) var connectors: [Connector]?
     /// The roles a new bot can start from, from `loadRoles()`.
     private(set) var roles: [BotRole]?
+    /// The bot's browser this connection shows; one at a time.
+    private(set) var shownBrowser: BotBrowser?
 
     /// Runs after every hub event.
     @ObservationIgnored var onChange: (() -> Void)?
@@ -217,6 +219,9 @@ final class MachineConnection: Identifiable {
         sessionChats = [:]
         herdrOnline = true
         seenSaid = [:]
+        // Shown again once connected; the hub took it back with the old
+        // connection.
+        shownBrowser?.close()
         onReset?()
     }
 
@@ -582,6 +587,7 @@ final class MachineConnection: Identifiable {
         bots = []
         chats = [:]
         sessionChats = [:]
+        shownBrowser?.close()
         apply([])
         onReset?()
     }
@@ -614,6 +620,98 @@ final class MachineConnection: Identifiable {
         if machine.online { onSessions?(machine.sessions) }
     }
 }
+
+// MARK: - The bot's browser
+
+extension MachineConnection {
+    /// The bot's browser as this connection shows it, made on first use. A
+    /// connection shows one browser at a time: another bot's is left.
+    func browser(for bot: String) -> BotBrowser {
+        if let browser = shownBrowser, browser.bot == bot { return browser }
+        if let other = shownBrowser { leave(other) }
+        let browser = BotBrowser(bot: bot)
+        browser.deliver = { [weak self] input in
+            guard let self else { return }
+            try await self.browserInput(input, to: bot)
+        }
+        shownBrowser = browser
+        return browser
+    }
+
+    /// Has the hub send the browser's pictures, one after each is drawn,
+    /// until `leave(_:)`, until it closes or the connection is lost. Call
+    /// again once connected while the bot's browser is open.
+    func watch(_ browser: BotBrowser) async {
+        guard shownBrowser === browser else { return }
+        guard state == .connected, bot(named: browser.bot)?.browser == true, let hub else {
+            browser.notOpen()
+            return
+        }
+        let bot = browser.bot
+        let generation = generation
+        browser.waitForPictures()
+        browser.confirm = { seq in
+            Task { try? await hub.frameSeen(bot: bot, seq: seq) }
+        }
+        let listener = BrowserEvents { [weak self, weak browser] event in
+            guard let self, let browser, self.generation == generation,
+                self.shownBrowser === browser
+            else { return }
+            switch event {
+            case .frame(let frame, let picture): browser.show(frame, picture.image)
+            case .skipped(let seq): browser.drawn(seq)
+            case .closed: browser.close()
+            }
+        }
+        do {
+            try await hub.watchBrowser(bot: bot, listener: listener)
+        } catch {
+            guard shownBrowser === browser else { return }
+            browser.close()
+            browser.failure = error.userMessage
+        }
+    }
+
+    /// Stops showing the browser here, handing it back first if the user
+    /// has it: nobody could use it from here once it is not shown.
+    func leave(_ browser: BotBrowser) {
+        guard shownBrowser === browser else { return }
+        shownBrowser = nil
+        let held = browser.held
+        browser.close()
+        guard state == .connected, let hub else { return }
+        let bot = browser.bot
+        Task {
+            if held { try? await hub.handBack(bot: bot) }
+            try? await hub.leaveBrowser(bot: bot)
+        }
+    }
+
+    /// Gives the browser to the user, opening it if it is closed; the bot's
+    /// browser calls wait until it is handed back.
+    func takeOver(_ browser: BotBrowser) async throws {
+        try await liveHub().takeOver(bot: browser.bot)
+        browser.failure = nil
+        browser.held = true
+    }
+
+    func handBack(_ browser: BotBrowser) async throws {
+        try await liveHub().handBack(bot: browser.bot)
+        browser.held = false
+        browser.composing = ""
+    }
+
+    /// Closes the bot's browser and deletes its profile: the sites it was
+    /// signed in to forget it.
+    func forgetBrowser(of bot: String) async throws {
+        try await liveHub().forgetBrowser(bot: bot)
+    }
+
+    private func browserInput(_ input: BrowserInput, to bot: String) async throws {
+        try await liveHub().browserInput(bot: bot, input: input)
+    }
+}
+
 
 /// Receives hub callbacks on the client core's threads and replays them, in
 /// order, on the main actor.

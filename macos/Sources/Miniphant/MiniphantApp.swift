@@ -160,6 +160,16 @@ private struct RootView: View {
                 model.startNewChat(ref)
             }
         }
+        .sheet(item: $model.forgettingBrowser) { ref in
+            ConfirmSheet(
+                title: "Forget the browser of “\(title(of: ref))”?",
+                message:
+                    "Its browser is closed and its profile deleted: the sites it was signed in to forget it.",
+                confirm: "Forget", destructive: true
+            ) {
+                model.forgetBrowser(ref)
+            }
+        }
         .sheet(item: $model.addingKey) { request in
             AddKeySheet(request: request)
         }

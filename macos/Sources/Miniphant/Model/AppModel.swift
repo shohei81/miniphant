@@ -105,12 +105,23 @@ final class AppModel {
         didSet {
             save(bot, as: DefaultsKey.bot)
             if botPage != bot { botPage = nil }
+            if botBrowser != bot { botBrowser = nil }
             paneChanged()
         }
     }
     /// The bot whose page is on show instead of its conversation.
     var botPage: BotRef? {
-        didSet { frontChanged() }
+        didSet {
+            if botPage != nil { botBrowser = nil }
+            frontChanged()
+        }
+    }
+    /// The bot whose browser is on show instead of its conversation.
+    var botBrowser: BotRef? {
+        didSet {
+            if botBrowser != nil { botPage = nil }
+            frontChanged()
+        }
     }
     /// What the pane beside the sidebar shows: the chosen tab's selection.
     var selection: SidebarSelection? {
@@ -155,6 +166,8 @@ final class AppModel {
     /// The bot whose removal, or whose new conversation, waits for confirmation.
     var removingBot: BotRef?
     var resettingBot: BotRef?
+    /// The bot whose browser's forgetting waits for confirmation.
+    var forgettingBrowser: BotRef?
     /// The bot whose memory is on show.
     var memory: BotRef?
     /// The export under way, from the save panel to the file being written.
@@ -806,6 +819,21 @@ final class AppModel {
         }
     }
 
+    /// Shows the bot's browser in place of its conversation.
+    func showBrowser(_ ref: BotRef) {
+        bot = ref
+        botBrowser = ref
+        show(.bots)
+    }
+
+    /// Closes the bot's browser and deletes its profile.
+    func forgetBrowser(_ ref: BotRef) {
+        guard let machine = machine(id: ref.machine) else { return }
+        Task {
+            await report { try await machine.forgetBrowser(of: ref.bot) }
+        }
+    }
+
     /// Asks where the bot's archive goes, then writes it there.
     func exportBot(_ ref: BotRef) {
         let panel = NSSavePanel()
@@ -920,8 +948,9 @@ final class AppModel {
         }
         return switch selection {
         case .session(let ref): .session(machine: ref.machine, session: ref.session)
-        // The bot's page hides its conversation.
-        case .bot(let ref): botPage == ref ? nil : .bot(machine: ref.machine, bot: ref.bot)
+        // The bot's page and its browser hide its conversation.
+        case .bot(let ref):
+            botPage == ref || botBrowser == ref ? nil : .bot(machine: ref.machine, bot: ref.bot)
         case .inbox: .inbox
         case nil: nil
         }
@@ -1064,6 +1093,7 @@ final class AppModel {
         case .bot(let machine, let bot):
             self.bot = BotRef(machine: machine, bot: bot)
             botPage = nil
+            botBrowser = nil
             show(.bots)
         case .approval(let machine, let id):
             // Approvals from every machine are answered in the inbox.

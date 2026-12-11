@@ -553,7 +553,8 @@ private struct StepLine: View {
 }
 
 /// Something that waits for the user's decision: what would be done, who
-/// asks, the exact input, and the two answers.
+/// asks, the exact input, and the two answers. A step in a bot's browser
+/// shows the page, the element and what the form holds.
 struct ApprovalCard: View {
     let model: AppModel
     let pending: AppModel.PendingApproval
@@ -561,21 +562,36 @@ struct ApprovalCard: View {
     var primary = true
     /// Leads to the asking bot's chat, where the card is shown outside it.
     var opensChat = false
+    /// Leads to the asking bot's browser while it is open, unless the card
+    /// is shown under it.
+    var offersBrowser = true
 
     var body: some View {
         let machine = pending.machine
+        let ask = BrowserAsk(pending.approval)
         Card {
-            CardTitle(title: pending.approval.title, detail: asking)
-            if !pending.approval.detail.isEmpty {
+            CardTitle(title: ask?.action ?? pending.approval.title, detail: asking(ask))
+            if let ask {
+                BrowserAskView(ask: ask)
+            } else if !pending.approval.detail.isEmpty {
                 Well(text: pending.approval.detail)
             }
             HStack(spacing: Space.x8) {
                 if opensChat, let bot = pending.approval.bot {
                     Button("Open chat") {
                         model.bot = BotRef(machine: machine.id, bot: bot)
+                        model.botPage = nil
+                        model.botBrowser = nil
                         model.show(.bots)
                     }
                     .buttonStyle(.pill(.plain))
+                }
+                if offersBrowser, ask != nil, let bot = pending.approval.bot,
+                    machine.bot(named: bot)?.browser == true
+                {
+                    Button("Watch") { model.showBrowser(BotRef(machine: machine.id, bot: bot)) }
+                        .buttonStyle(.pill(.plain))
+                        .help("See the page in the bot's browser")
                 }
                 if !machine.control {
                     DetailText("This device is paired read-only")
@@ -595,12 +611,14 @@ struct ApprovalCard: View {
     }
 
     /// Who asks, and on which machine when there are several.
-    private var asking: String {
+    private func asking(_ ask: BrowserAsk?) -> String {
         let asker =
             // In the bot's own chat its machine is already known.
             opensChat && model.machines.count > 1
             ? "\(pending.asker) on \(pending.machine.name)" : pending.asker
-        return "\(asker) asks before it does this"
+        return ask == nil
+            ? "\(asker) asks before it does this"
+            : "\(asker) asks before it does this in its browser"
     }
 }
 

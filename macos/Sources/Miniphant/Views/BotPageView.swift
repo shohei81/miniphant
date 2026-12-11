@@ -30,6 +30,9 @@ struct BotPageView: View {
                 knows
                 byItself
                 touches
+                if usesBrowser {
+                    browserSection
+                }
                 instructionsSection
                 more
                 if let failure {
@@ -142,6 +145,63 @@ struct BotPageView: View {
                     SettingsRow(label: "Asking “\(machine.name)”") { Spinner() }
                 }
             }
+        }
+    }
+
+    /// Whether the bot has a browser of its own: it is open, or the
+    /// machine has the browser connector and the bot may use it.
+    private var usesBrowser: Bool {
+        if bot.browser { return true }
+        guard let browser = machine.connector(named: Self.browserConnector),
+            browser.state != .notAdded
+        else { return false }
+        return bot.connectors?.contains(Self.browserConnector) ?? true
+    }
+
+    /// The hub's name for the bot's own browser among the connectors.
+    private static let browserConnector = "browser"
+
+    private var browserSection: some View {
+        SettingsSection(label: "Its browser") {
+            SettingsRow(
+                label: bot.browser ? "Open" : "Closed",
+                detail: bot.browser
+                    ? "Watch what it does there"
+                    : "It opens when \(bot.title) uses it"
+            ) {
+                if bot.browser {
+                    Button("Watch") { model.showBrowser(ref) }
+                        .buttonStyle(.pill(height: Size.smallButton))
+                        .accessibilityLabel("Watch its browser")
+                }
+            }
+            if canChange {
+                SettingsRow(
+                    label: "Sign in to a site",
+                    detail: "Take its browser over and sign in; it stays signed in for \(bot.title)"
+                ) {
+                    Button("Take over") { signIn() }
+                        .buttonStyle(.pill(height: Size.smallButton))
+                        .accessibilityLabel("Take its browser over")
+                }
+                SettingsRow(
+                    label: "Forget this browser",
+                    detail:
+                        "Closes it and deletes what it keeps: the sites it was signed in to forget it"
+                ) {
+                    Button("Forget") { model.forgettingBrowser = ref }
+                        .buttonStyle(.pill(height: Size.smallButton))
+                        .accessibilityLabel("Forget its browser")
+                }
+            }
+        }
+    }
+
+    /// Takes the browser over, opening it if it is closed, and shows it.
+    private func signIn() {
+        change {
+            try await machine.takeOver(machine.browser(for: bot.name))
+            model.showBrowser(ref)
         }
     }
 
