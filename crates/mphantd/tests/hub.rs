@@ -4785,3 +4785,243 @@ async fn a_bot_uses_only_the_connectors_chosen_for_it() {
         "{read:?}"
     );
 }
+
+fn from_role(role: &str) -> Command {
+    role_bot(role, None, None, false)
+}
+
+/// Makes a bot from `role` with these choices and the hub's for the rest.
+fn role_bot(role: &str, engine: Option<&str>, routines: Option<&[&str]>, start: bool) -> Command {
+    Command::CreateBotFromRole {
+        role: role.into(),
+        name: None,
+        title: None,
+        engine: engine.map(str::to_owned),
+        model: None,
+        about: None,
+        routines: routines.map(|names| names.iter().map(|n| (*n).to_owned()).collect()),
+        start,
+    }
+}
+
+async fn roles(client: &Client) -> Vec<mphant_protocol::BotRole> {
+    match client.call(Command::Roles).await.unwrap() {
+        ServerMessage::Roles { roles, .. } => roles,
+        other => panic!("expected roles, got {other:?}"),
+    }
+}
+
+/// Waits for the bot list to have the bot `name`, and returns it.
+async fn listed_bot(seen: &mut mpsc::UnboundedReceiver<Seen>, name: &str) -> Bot {
+    loop {
+        if let Seen::Bots(bots) = timeout(WAIT, seen.recv()).await.unwrap().unwrap()
+            && let Some(bot) = bots.into_iter().find(|bot| bot.name == name)
+        {
+            return bot;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_bot_made_from_a_role_brings_its_instructions_connectors_and_routines() {
+    let home = Home::new("roles");
+    let addr = start_hub(&home.0).await;
+    let (events, mut seen) = mpsc::unbounded_channel();
+    let client = Client::start(
+        addr.clone(),
+        pair(&home.0, "laptop", true),
+        Arc::new(Recorder(events)),
+    );
+
+    // The roles the user picks from, each saying what it is for. With no
+    // connector working yet, the first thing a bot would do needs none.
+    let listed = roles(&client).await;
+    let names: Vec<&str> = listed.iter().map(|role| role.name.as_str()).collect();
+    for wanted in ["secretary", "home", "travel", "health", "money", "study"] {
+        assert!(names.contains(&wanted), "{names:?}");
+    }
+    let travel = listed.iter().find(|role| role.name == "travel").unwrap();
+    assert_eq!(travel.title, "Travel");
+    assert!(!travel.summary.is_empty());
+    assert!(
+        travel.first.starts_with("Ask me where I am going next"),
+        "{}",
+        travel.first
+    );
+
+    // Some of its routines, an engine of the user's choosing, and the
+    // user's own words.
+    let made = client
+        .call(Command::CreateBotFromRole {
+            role: "secretary".into(),
+            name: None,
+            title: None,
+            engine: Some("opencode".into()),
+            model: None,
+            about: Some("my parents' paperwork".into()),
+            routines: Some(vec!["morning".into()]),
+            start: false,
+        })
+        .await
+        .unwrap();
+    let ServerMessage::BotCreated { bot, notes, .. } = made else {
+        panic!("expected a new bot, got {made:?}");
+    };
+    // Named after the role, and OpenCode asks before it acts.
+    assert_eq!((bot.as_str(), notes.len()), ("secretary", 0), "{notes:?}");
+    let secretary = listed_bot(&mut seen, "secretary").await;
+    assert_eq!(secretary.title, "Secretary");
+    assert_eq!(secretary.role.as_deref(), Some("secretary"));
+    assert_eq!(
+        secretary.connectors.as_deref(),
+        Some(&["gmail", "google-calendar", "todoist", "notion"].map(String::from)[..])
+    );
+    assert_eq!(schedules(&[secretary]), ["08:00 mon,tue,wed,thu,fri"]);
+    let ServerMessage::Text { text, .. } = client
+        .call(Command::Instructions {
+            bot: "secretary".into(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("expected the instructions");
+    };
+    assert!(text.starts_with("You are my secretary."), "{text}");
+    assert!(
+        text.trim_end()
+            .ends_with("What I want help with, in my words: my parents' paperwork"),
+        "{text}"
+    );
+
+    // The next one of the role gets the next name, and every routine.
+    let again = role_bot("secretary", Some("opencode"), None, false);
+    let made = client.call(again).await.unwrap();
+    assert!(
+        matches!(&made, ServerMessage::BotCreated { bot, .. } if bot == "secretary-2"),
+        "{made:?}"
+    );
+    let second = listed_bot(&mut seen, "secretary-2").await;
+    assert_eq!(second.routines.len(), 2);
+
+    // What the role does not have is refused, and nothing is made.
+    assert_eq!(
+        refusal(&client, from_role("pilot")).await,
+        "there is no role `pilot`; see `mph roles`"
+    );
+    let lunch = role_bot("secretary", Some("opencode"), Some(&["lunch"]), false);
+    let refused = refusal(&client, lunch).await;
+    assert!(refused.contains("has no routine `lunch`"), "{refused}");
+    assert!(!home.0.join("bots/secretary-3").exists());
+
+    // The hub's own file adds roles; one that names a connector the hub
+    // does not know cannot make a bot.
+    write_file(
+        &home.0.join("roles.toml"),
+        r#"
+[[role]]
+name = "radio"
+title = "Radio"
+instructions = "Find me shows."
+connectors = ["radio"]
+first = "a"
+first_alone = "b"
+"#,
+    );
+    assert_eq!(roles(&client).await.last().unwrap().name, "radio");
+    let unknown = role_bot("radio", Some("opencode"), None, false);
+    let refused = refusal(&client, unknown).await;
+    assert!(
+        refused.contains("uses the connector `radio`, which this hub does not know"),
+        "{refused}"
+    );
+
+    // Once one of a role's connectors works, its first thing uses it.
+    write_file(
+        &home.0.join("connectors.toml"),
+        "[[connector]]\nname = \"brave-search\"\ntitle = \"Brave Search\"\ncommand = [\"true\"]\n",
+    );
+    let added = client
+        .call(Command::AddConnector {
+            connector: "brave-search".into(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(added, ServerMessage::Done { .. }), "{added:?}");
+    let travel = roles(&client)
+        .await
+        .into_iter()
+        .find(|role| role.name == "travel")
+        .unwrap();
+    assert!(
+        travel.first.starts_with("Find my upcoming trips"),
+        "{}",
+        travel.first
+    );
+
+    // A read-only device may look at the roles and make no bot.
+    let viewer = Client::start(
+        addr,
+        pair(&home.0, "tablet", false),
+        Arc::new(Recorder(mpsc::unbounded_channel().0)),
+    );
+    while viewer.call(Command::Roles).await.is_err() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        refusal(&viewer, from_role("home")).await,
+        "this device is paired read-only"
+    );
+}
+
+#[tokio::test]
+async fn a_bot_from_a_role_gets_the_engine_the_others_have_and_starts_at_once() {
+    let home = Home::new("rolestart");
+    let (client, _seen) = observed(&home.0, "laptop", true).await;
+    let _provider = create_model_bot(&client, &home.0).await;
+
+    let made = client
+        .call(role_bot("travel", None, None, true))
+        .await
+        .unwrap();
+    let ServerMessage::BotCreated { bot, notes, .. } = made else {
+        panic!("expected a new bot, got {made:?}");
+    };
+    assert_eq!((bot.as_str(), notes.len()), ("travel", 0), "{notes:?}");
+    // The engine pal has, as pal's bot.toml says it, model and address
+    // included.
+    let manifest = std::fs::read_to_string(home.0.join("bots/travel/bot.toml")).unwrap();
+    let pal = std::fs::read_to_string(home.0.join("bots/pal/bot.toml")).unwrap();
+    for line in pal.lines().filter(|line| !line.starts_with("title")) {
+        assert!(manifest.contains(line), "{line} in {manifest}");
+    }
+    assert!(manifest.contains("role = \"travel\""), "{manifest}");
+
+    // It is at work on its first thing at once, told who it is and how to
+    // work with the user.
+    let request = timeout(WAIT, async {
+        loop {
+            if let Some(request) = provider_log(&home.0).into_iter().next() {
+                return request;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let messages = request["body"]["messages"].as_array().unwrap();
+    let system = messages[0]["content"].as_str().unwrap();
+    for part in [
+        "# Travel",
+        "You help me plan and make trips",
+        "## How to work",
+        "Be brief",
+        "Never pay, transfer or buy",
+    ] {
+        assert!(system.contains(part), "{part} in {system}");
+    }
+    assert_eq!(
+        messages.last().unwrap()["content"],
+        "Ask me where I am going next and when, then give me a short checklist for that \
+         trip: documents, bookings to make, what to pack."
+    );
+}

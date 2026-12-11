@@ -25,6 +25,14 @@ const USAGE: &str = "usage: mph <command>
   voice <provider> <model> <voice> | voice off
   call <bot>                 a voice call: raw 24 kHz mono 16-bit audio on stdin and stdout
   bots                       list bots
+  roles                      list the roles a new bot can start from
+  bot new <name> [engine] --role R [--model M] [--title T] [--about TEXT]
+          [--routines a,b | --no-routines] [--start]
+                             make a bot from a role: its instructions, connectors
+                             and routines (all of them unless chosen). Without an
+                             engine the hub picks the one your bots have, or an
+                             installed harness. --about adds what you want help
+                             with; --start has it do its first task
   bot new <name> <engine> [--model M] [--title T] [--cwd DIR] [--instructions FILE]
                              <engine> is a harness (opencode, codex, claude, gemini,
                              omp, hermes, kimi) or a provider with --model (openai,
@@ -435,6 +443,59 @@ async fn new_bot(name: &str, engine: &str, options: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// Makes a bot from a role, `options` holding `--role` and, first, the
+/// engine if one is chosen.
+async fn new_bot_from_role(name: &str, options: &[&str]) -> Result<()> {
+    let (engine, options) = match options {
+        [engine, rest @ ..] if !engine.starts_with("--") => (Some((*engine).to_owned()), rest),
+        _ => (None, options),
+    };
+    let (mut role, mut title, mut model, mut about) = (None, None, None, None);
+    let (mut routines, mut start) = (None, false);
+    let mut options = options.iter();
+    while let Some(option) = options.next() {
+        let mut value = || {
+            options
+                .next()
+                .map(|value| (*value).to_owned())
+                .with_context(|| format!("{option} needs a value"))
+        };
+        match *option {
+            "--role" => role = Some(value()?),
+            "--title" => title = Some(value()?),
+            "--model" => model = Some(value()?),
+            "--about" => about = Some(value()?),
+            "--routines" => {
+                routines = Some(value()?.split(',').map(str::to_owned).collect());
+            }
+            "--no-routines" => routines = Some(Vec::new()),
+            "--start" => start = true,
+            other => bail!("unknown option `{other}`"),
+        }
+    }
+    let create = Command::CreateBotFromRole {
+        role: role.context("--role needs a value")?,
+        name: Some(name.to_owned()),
+        title,
+        engine,
+        model,
+        about,
+        routines,
+        start,
+    };
+    match connect().await?.call(create).await? {
+        ServerMessage::BotCreated { bot, notes, .. } => {
+            notes.iter().for_each(|note| println!("{note}"));
+            if start {
+                println!("It is on its first task: mph chat {bot}");
+            }
+            Ok(())
+        }
+        ServerMessage::Failed { message, .. } => bail!(message),
+        other => bail!("unexpected answer: {other:?}"),
+    }
+}
+
 async fn switch_engine(name: &str, engine: &str, options: &[&str]) -> Result<()> {
     let model = match options {
         [] => None,
@@ -756,6 +817,18 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
                 };
                 println!("{}\t{state}\t{engine}\t{}", bot.name, bot.title);
             }
+        }
+        ["roles"] => match connect().await?.call(Command::Roles).await? {
+            ServerMessage::Roles { roles, .. } => {
+                for role in roles {
+                    println!("{}\t{}\t{}", role.name, role.title, role.summary);
+                }
+            }
+            ServerMessage::Failed { message, .. } => bail!(message),
+            _ => {}
+        },
+        ["bot", "new", name, ref options @ ..] if options.contains(&"--role") => {
+            new_bot_from_role(name, options).await?;
         }
         ["bot", "new", name, engine, ref options @ ..] => new_bot(name, engine, options).await?,
         ["bot", "engine", name, engine, ref options @ ..] => {

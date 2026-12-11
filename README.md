@@ -222,6 +222,25 @@ The same conversation shows on every device, including what the bot did and
 what waits for your approval. The engine starts when you say something and is
 stopped after 15 idle minutes; the conversation continues where it was.
 
+A new bot can start from a role: Secretary, Home, Travel, Health, Money,
+Study, Research or Assistant. The role writes the bot's instructions in
+plain words, chooses which connectors it may use, adds routines that only
+look and tell (a morning brief, say), and gives it a first task that ends
+with something you can use. Without an engine named, the bot gets the one
+your other bots have, or an installed harness that asks before it acts.
+`~/.mphant/roles.toml` adds roles of your own; [docs/assistant.md](docs/assistant.md)
+has the roles and how the apps use them.
+
+```sh
+mph roles
+mph bot new sec --role secretary --start          # it does its first task
+mph bot new trips --role travel --about "a family trip to Kyoto" --no-routines
+```
+
+Every bot is told to be brief, to offer a reminder when something will need
+doing later, and to say exactly what and to whom before anything leaves the
+chat.
+
 A bot stays the same bot when you give it another engine or model, in the
 app or by editing `bot.toml`. Its instructions and memory were never the
 engine's, and the next engine is handed the conversation so far: the latest

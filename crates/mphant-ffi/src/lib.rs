@@ -61,6 +61,40 @@ pub struct Bot {
     /// The connectors and apps the bot may use, by name; every one the hub
     /// has, now and later, when absent.
     pub connectors: Option<Vec<String>>,
+    /// The `BotRole::name` the bot was made from; absent for a bot made
+    /// otherwise.
+    pub role: Option<String>,
+}
+
+/// A template for a new bot: what it is for, its instructions, the
+/// connectors and routines it suggests, and the first thing it does.
+#[derive(uniffi::Record)]
+pub struct BotRole {
+    /// Identifier, e.g. `secretary`; pass it to `create_bot_from_role`.
+    pub name: String,
+    /// What the role is called, e.g. `Secretary`; the new bot's title.
+    pub title: String,
+    /// One line saying what it helps with.
+    pub summary: String,
+    /// The bot's instructions, in the user's words to the bot.
+    pub instructions: String,
+    /// The connectors (`Connector::name`) a bot of this role may use.
+    pub connectors: Vec<String>,
+    /// The routines it suggests, all report-only.
+    pub routines: Vec<Routine>,
+    /// What the bot does first when made with `start`, as this hub would
+    /// have it now.
+    pub first: String,
+}
+
+/// A bot made from a role.
+#[derive(uniffi::Record)]
+pub struct CreatedBot {
+    /// Its name, which the hub chose when none was given.
+    pub bot: String,
+    /// Sentences the user should read, e.g. that its engine acts without
+    /// asking.
+    pub notes: Vec<String>,
 }
 
 /// Where a connector stands on a hub.
@@ -160,6 +194,21 @@ pub struct Routine {
     /// The schedule as people read it, e.g. `08:00 mon,fri`. Ignored when
     /// sending a routine to the hub.
     pub schedule: String,
+}
+
+impl From<mphant_protocol::Routine> for Routine {
+    fn from(r: mphant_protocol::Routine) -> Self {
+        Routine {
+            schedule: r.schedule(),
+            name: r.name,
+            what: r.what,
+            at: r.at,
+            days: r.days,
+            every: r.every,
+            report: r.report,
+            until: r.until,
+        }
+    }
 }
 
 /// Something a bot or another device wants the user to see now.
@@ -605,20 +654,8 @@ impl Observer for Bridge {
                     cwd: b.cwd,
                     busy: b.busy,
                     connectors: b.connectors,
-                    routines: b
-                        .routines
-                        .into_iter()
-                        .map(|r| Routine {
-                            schedule: r.schedule(),
-                            name: r.name,
-                            what: r.what,
-                            at: r.at,
-                            days: r.days,
-                            every: r.every,
-                            report: r.report,
-                            until: r.until,
-                        })
-                        .collect(),
+                    role: b.role,
+                    routines: b.routines.into_iter().map(Routine::from).collect(),
                 })
                 .collect(),
         );
@@ -1143,6 +1180,66 @@ impl Hub {
         self.call(Command::SetBotConnectors { bot, connectors })
             .await?;
         Ok(())
+    }
+
+    /// The roles a new bot can start from, in the hub's order. Read-only
+    /// devices may ask. Needs a hub of protocol 5.
+    pub async fn roles(&self) -> Result<Vec<BotRole>, HubError> {
+        match self.client.call(Command::Roles).await? {
+            ServerMessage::Roles { roles, .. } => Ok(roles
+                .into_iter()
+                .map(|r| BotRole {
+                    name: r.name,
+                    title: r.title,
+                    summary: r.summary,
+                    instructions: r.instructions,
+                    connectors: r.connectors,
+                    routines: r.routines.into_iter().map(Routine::from).collect(),
+                    first: r.first,
+                })
+                .collect()),
+            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// Makes a bot from the role `role` and returns its name and sentences
+    /// for the user to read. Everything else may be left to the hub:
+    /// `name` (the role's, then `-2`, `-3`, …), `title` (the role's), the
+    /// engine (what the hub's bots have, or an installed harness that asks
+    /// before acting; it fails when there is none) and `routines` (all of
+    /// the role's when `None`). `about` is what the user wants help with in
+    /// their own words. With `start` the bot does `BotRole::first` at once;
+    /// it shows in the chat. Needs a hub of protocol 5.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_bot_from_role(
+        &self,
+        role: String,
+        name: Option<String>,
+        title: Option<String>,
+        engine: Option<String>,
+        model: Option<String>,
+        about: Option<String>,
+        routines: Option<Vec<String>>,
+        start: bool,
+    ) -> Result<CreatedBot, HubError> {
+        let create = Command::CreateBotFromRole {
+            role,
+            name,
+            title,
+            engine,
+            model,
+            about,
+            routines,
+            start,
+        };
+        match self.client.call(create).await? {
+            ServerMessage::BotCreated { bot, notes, .. } => Ok(CreatedBot { bot, notes }),
+            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
+            other => Err(HubError::Refused {
+                message: format!("unexpected answer: {other:?}"),
+            }),
+        }
     }
 
     /// Starts a voice call with a bot. One call at a time per hub. Once it

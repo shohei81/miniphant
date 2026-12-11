@@ -219,9 +219,26 @@ pub fn spoken(name: &str) -> &str {
     harness.or(provider).unwrap_or(name)
 }
 
+/// How every bot works with the user, whatever its role or engine.
+const MANNER: &str = "\n## How to work\n\n\
+    - Be brief: answer first, in a few plain lines, without preamble, and no \
+    longer than the question needs.\n\
+    - Look ahead: when something will need doing later (a reply that is owed, \
+    a date, a renewal, a document to bring), say so and offer a reminder or a \
+    routine. Do not wait to be asked twice.\n\
+    - Be careful with anything that leaves this chat: before something is \
+    sent, posted, booked, shared or deleted, say exactly what and to whom. The \
+    user approves it on their device. Never pay, transfer or buy: say what to \
+    pay, to whom and by when.\n\
+    - When it is unclear what the user wants, ask one short question rather \
+    than guess.\n";
+
 #[derive(Serialize, Deserialize)]
 struct Manifest {
     title: String,
+    /// The role the bot was made from, if it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    role: Option<String>,
     engine: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model: Option<String>,
@@ -325,6 +342,8 @@ pub struct Definition {
     pub routines: Vec<Routine>,
     /// The connectors and apps the bot may use; every one when `None`.
     pub connectors: Option<Vec<String>>,
+    /// The role it was made from, if it was.
+    pub role: Option<String>,
 }
 
 impl Definition {
@@ -511,6 +530,7 @@ pub fn load(home: &Path, name: &str) -> Result<Definition> {
         model: manifest.model,
         cwd: manifest.cwd,
         connectors: manifest.connectors,
+        role: manifest.role,
     })
 }
 
@@ -561,18 +581,120 @@ pub fn create(
     cwd: Option<&str>,
     instructions: &str,
 ) -> Result<Definition> {
-    let dir = dir(home, name)?;
     let manifest = manifest(title, engine_name, model, cwd, None)?;
-    if !store::create_private(
-        &dir.join("bot.toml"),
-        toml::to_string(&manifest)?.as_bytes(),
-    )? {
+    make(home, name, &manifest, instructions)
+}
+
+/// Makes a bot from the role `role`, which may use exactly `connectors`.
+/// Without `engine` (a name, and a model for a provider) it gets the one
+/// [`default_engine`] chooses.
+#[allow(clippy::too_many_arguments)]
+pub fn create_from_role(
+    home: &Path,
+    vault: &Vault,
+    name: &str,
+    title: &str,
+    engine: Option<(&str, Option<&str>)>,
+    instructions: &str,
+    role: &str,
+    connectors: Vec<String>,
+) -> Result<Definition> {
+    let mut manifest = match engine {
+        Some((engine_name, model)) => manifest(title, engine_name, model, None, None)?,
+        None => {
+            let title = titled(title)?;
+            let chosen = default_engine(home, vault)?.context(
+                "nothing can answer for a bot on this machine yet: install OpenCode, Codex, \
+                 Claude Code or omp, or store a provider's key and choose it",
+            )?;
+            Manifest { title, ..chosen }
+        }
+    };
+    manifest.role = Some(role.to_owned());
+    manifest.connectors = Some(connectors);
+    make(home, name, &manifest, instructions)
+}
+
+fn make(home: &Path, name: &str, manifest: &Manifest, instructions: &str) -> Result<Definition> {
+    let dir = dir(home, name)?;
+    if !store::create_private(&dir.join("bot.toml"), toml::to_string(manifest)?.as_bytes())? {
         bail!("a bot named `{name}` already exists");
     }
     write_instructions(&dir, &manifest.title, instructions)?;
     store::write_private(&dir.join("MEMORY.md"), b"")?;
     store::create_private(&home.join("USER.md"), b"")?;
     load(home, name)
+}
+
+fn titled(title: &str) -> Result<String> {
+    match title.trim() {
+        "" => bail!("a bot needs a title"),
+        title => Ok(title.to_owned()),
+    }
+}
+
+/// What answers for a new bot nobody chose an engine for, as the settings
+/// of its `bot.toml`; `None` when nothing can.
+///
+/// The engine most bots on the hub have, with the model and whatever their
+/// `bot.toml` says about it (a command, an address), if it can answer now:
+/// whoever made their bots with one engine gets it again. Else the first
+/// harness the hub can make ask before it acts that is installed. A
+/// provider is not chosen otherwise, since nothing says which model.
+fn default_engine(home: &Path, vault: &Vault) -> Result<Option<Manifest>> {
+    type Settings = (
+        String,
+        Option<String>,
+        Option<Vec<String>>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    // In order of first use among the bots by name, with how many use it.
+    let mut used: Vec<(Settings, usize)> = Vec::new();
+    for bot in list(home)?.0 {
+        if missing(&bot, vault).is_some() {
+            continue;
+        }
+        let m = read_manifest(&bot.dir.join("bot.toml"), &bot.name)?;
+        let settings = (
+            m.engine,
+            m.model,
+            m.command,
+            m.asking_mode,
+            m.base_url,
+            m.key,
+        );
+        match used.iter_mut().find(|(known, _)| *known == settings) {
+            Some((_, count)) => *count += 1,
+            None => used.push((settings, 1)),
+        }
+    }
+    let most = used
+        .into_iter()
+        .fold(None, |best: Option<(Settings, usize)>, next| match best {
+            Some(best) if best.1 >= next.1 => Some(best),
+            _ => Some(next),
+        });
+    if let Some(((engine, model, command, asking_mode, base_url, key), _)) = most {
+        return Ok(Some(Manifest {
+            title: String::new(),
+            role: None,
+            engine,
+            model,
+            cwd: None,
+            command,
+            asking_mode,
+            base_url,
+            key,
+            connectors: None,
+        }));
+    }
+    HARNESSES
+        .iter()
+        .find(|harness| harness.asks && installed(harness.command[0]))
+        .map(|harness| manifest("-", harness.name, None, None, None))
+        .transpose()
 }
 
 /// Checks and builds what goes into `bot.toml`. `old` is the manifest being
@@ -584,19 +706,20 @@ fn manifest(
     cwd: Option<&str>,
     old: Option<Manifest>,
 ) -> Result<Manifest> {
-    if title.trim().is_empty() {
-        bail!("a bot needs a title");
-    }
+    let title = titled(title)?;
     let engine_name = engine_name.trim();
-    // Which connectors it may use does not depend on the engine.
+    // Which connectors it may use, and the role it was made from, do not
+    // depend on the engine.
     let connectors = old.as_ref().and_then(|old| old.connectors.clone());
+    let role = old.as_ref().and_then(|old| old.role.clone());
     let old = old.filter(|old| old.engine == engine_name);
     let (command, asking_mode, base_url, key) = match old {
         Some(old) => (old.command, old.asking_mode, old.base_url, old.key),
         None => (None, None, None, None),
     };
     let manifest = Manifest {
-        title: title.trim().to_owned(),
+        title,
+        role,
         engine: engine_name.to_owned(),
         model: model.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty()),
         cwd: cwd.map(resolve_cwd).transpose()?,
@@ -874,12 +997,13 @@ pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result
             memory.trim()
         ));
     }
+    text.push_str(MANNER);
     text.push_str(&format!(
         "\n## Miniphant\n\n\
          You are the bot `{name}`, running under Miniphant. The user talks to you \
-         in a chat on their phone or computer and is often away, so write short, \
-         plain replies. What you remember is the only thing you keep when a \
-         conversation is started over.\n\n"
+         in a chat on their phone or computer and is often away. What you \
+         remember is the only thing you keep when a conversation is started \
+         over.\n\n"
     ));
     let apps: Vec<String> = apps::load(home)?
         .into_iter()
@@ -975,6 +1099,7 @@ mod tests {
     fn manifest(engine: &str, model: Option<&str>) -> Manifest {
         Manifest {
             title: "T".into(),
+            role: None,
             engine: engine.into(),
             model: model.map(str::to_owned),
             cwd: None,

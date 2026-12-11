@@ -114,7 +114,7 @@ through the same message, without a retry.
 <home>/USER.md      facts about the user, shared by every bot
 <home>/transfers/   archives on their way to or from a device
 <home>/bots/<name>/
-  bot.toml          title, engine, model, working directory
+  bot.toml          title, role, engine, model, working directory, connectors
   BOT.md            role and instructions, written by the user
   MEMORY.md         what this bot learned, written by the bot
   routines.toml     what, when, act or report, until

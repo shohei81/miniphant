@@ -8,6 +8,7 @@ pub mod devices;
 pub mod herdr;
 pub mod identity;
 pub mod oauth;
+pub mod roles;
 pub mod routines;
 pub mod store;
 pub mod transcript;
@@ -37,7 +38,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
-    Approval, Bot, ChatMessage, Command, Connector, EngineChoice, MAX_ARCHIVE_BYTES,
+    Approval, Bot, BotRole, ChatMessage, Command, Connector, EngineChoice, MAX_ARCHIVE_BYTES,
     MAX_MESSAGE_BYTES, PROTOCOL_VERSION, PairingCode, PairingLink, Request, Role, ServerMessage,
     Session, VoiceSettings,
 };
@@ -234,6 +235,8 @@ enum Outcome {
     Voice(Option<VoiceSettings>),
     Retrying(u64),
     Connectors(Vec<Connector>),
+    Roles(Vec<BotRole>),
+    BotCreated { bot: String, notes: Vec<String> },
     SignIn(oauth::Started),
 }
 
@@ -280,6 +283,7 @@ fn permit(device: &Device, command: &Command) -> Result<()> {
             | Command::Memory { .. }
             | Command::UserNotes
             | Command::Connectors
+            | Command::Roles
             | Command::ExportBot { .. }
             | Command::Pull { .. }
             | Command::EndTransfer { .. }
@@ -364,6 +368,7 @@ impl Hub {
                     busy: busy.contains(&bot.name),
                     routines: bot.routines.clone(),
                     connectors: bot.connectors.clone(),
+                    role: bot.role.clone(),
                 })
                 .collect()
         };
@@ -1330,6 +1335,38 @@ impl Hub {
                 bots::set_connectors(home, &bot, connectors)?;
                 self.reload_bots()?;
             }
+            Command::Roles => return roles::list(home, &self.vault()).map(Outcome::Roles),
+            Command::CreateBotFromRole {
+                role,
+                name,
+                title,
+                engine,
+                model,
+                about,
+                routines,
+                start,
+            } => {
+                let request = roles::Request {
+                    role,
+                    name,
+                    title,
+                    engine,
+                    model,
+                    about,
+                    routines,
+                };
+                let made = roles::create(home, &self.vault(), request, Local::now().naive_local())?;
+                self.reload_bots()?;
+                // Whoever is given an engine that acts without asking hears so.
+                let notes: Vec<String> = bots::unasked(&made.bot).into_iter().collect();
+                if start {
+                    self.say(&made.bot.name, Role::User, &made.first, None)?;
+                }
+                return Ok(Outcome::BotCreated {
+                    bot: made.bot.name,
+                    notes,
+                });
+            }
             Command::Memory { bot } => return bots::read_memory(home, &bot).map(Outcome::Text),
             Command::SetMemory { bot, text } => bots::write_memory(home, &bot, &text)?,
             Command::UserNotes => return bots::read_user_notes(home).map(Outcome::Text),
@@ -1479,6 +1516,8 @@ impl Hub {
             Ok(Outcome::Voice(voice)) => ServerMessage::Voice { id, voice },
             Ok(Outcome::Retrying(seq)) => ServerMessage::Retrying { id, seq },
             Ok(Outcome::Connectors(connectors)) => ServerMessage::Connectors { id, connectors },
+            Ok(Outcome::Roles(roles)) => ServerMessage::Roles { id, roles },
+            Ok(Outcome::BotCreated { bot, notes }) => ServerMessage::BotCreated { id, bot, notes },
             Ok(Outcome::SignIn(started)) => ServerMessage::SignIn {
                 id,
                 url: started.url,

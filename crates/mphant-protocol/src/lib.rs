@@ -20,7 +20,12 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// - 1: memory and user notes, bot archives.
 /// - 2: a session's conversation as chat messages.
 /// - 3: connectors, and which of them a bot may use.
-pub const PROTOCOL_VERSION: u32 = 3;
+/// - 5: roles: bots made from a template for what they help with.
+pub const PROTOCOL_VERSION: u32 = ROLES_SINCE;
+
+/// The version that brought [`Command::Roles`] and
+/// [`Command::CreateBotFromRole`].
+const ROLES_SINCE: u32 = 5;
 
 /// Largest piece of an archive carried by one message.
 pub const TRANSFER_CHUNK_BYTES: usize = 256 * 1024;
@@ -183,6 +188,37 @@ pub struct Bot {
     /// the field means.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connectors: Option<Vec<String>>,
+    /// The [`BotRole::name`] the bot was made from; absent for a bot made
+    /// otherwise, and from hubs older than roles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+}
+
+/// A template for a new bot: what it is for, its instructions, the
+/// connectors and routines it suggests, and the first thing it does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotRole {
+    /// Identifier, same rules as bot names, e.g. `secretary`.
+    pub name: String,
+    /// What the role is called, e.g. `Secretary`; a new bot's title.
+    pub title: String,
+    /// One line saying what it helps with.
+    #[serde(default)]
+    pub summary: String,
+    /// The bot's `BOT.md`, in the user's words to the bot.
+    #[serde(default)]
+    pub instructions: String,
+    /// The [`Connector::name`]s a bot of this role may use.
+    #[serde(default)]
+    pub connectors: Vec<String>,
+    /// The routines it suggests, all report-only.
+    #[serde(default)]
+    pub routines: Vec<Routine>,
+    /// What the bot does first when made with `start`, as this hub would
+    /// have it now: a task that needs none of the connectors when none of
+    /// them is ready here.
+    #[serde(default)]
+    pub first: String,
 }
 
 /// Where a connector stands on a hub. A state this client does not know
@@ -819,6 +855,36 @@ pub enum Command {
         bot: String,
         connectors: Option<Vec<String>>,
     },
+    /// Lists the roles a new bot can start from. Answered with
+    /// [`ServerMessage::Roles`]. Read-only devices may ask.
+    Roles,
+    /// Makes a bot from the role `role`: its title, instructions, the
+    /// connectors it may use and the routines named in `routines` (every
+    /// one of the role's when absent). `name` is the role's name when
+    /// absent, with `-2`, `-3`, … when that is taken; `title` the role's
+    /// title. Without `engine` the hub chooses one: the engine (and model)
+    /// most bots on the hub have, if it is ready, else an installed harness
+    /// that asks before it acts; it fails when none is. `about` is what the
+    /// user said they want help with, in their own words, added to the
+    /// instructions. With `start`, the hub then says [`BotRole::first`] to
+    /// the bot as the user. Answered with [`ServerMessage::BotCreated`].
+    CreateBotFromRole {
+        role: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        engine: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        routines: Option<Vec<String>>,
+        #[serde(default)]
+        start: bool,
+    },
 }
 
 impl Command {
@@ -847,6 +913,7 @@ impl Command {
             | Self::AwaitSignIn { .. }
             | Self::CheckConnector { .. }
             | Self::SetBotConnectors { .. } => 3,
+            Self::Roles | Self::CreateBotFromRole { .. } => ROLES_SINCE,
             _ => 0,
         }
     }
@@ -992,6 +1059,19 @@ pub enum ServerMessage {
         id: u64,
         connectors: Vec<Connector>,
     },
+    /// Answers [`Command::Roles`], in the hub's order.
+    Roles {
+        id: u64,
+        roles: Vec<BotRole>,
+    },
+    /// Answers [`Command::CreateBotFromRole`]: the bot's name, and
+    /// sentences the user should read, e.g. that its engine does not ask
+    /// before it acts.
+    BotCreated {
+        id: u64,
+        bot: String,
+        notes: Vec<String>,
+    },
     /// Answers [`Command::SignIn`]. Open `url` in a browser.
     ///
     /// With `code`, the page asks for that code and nothing else is needed:
@@ -1043,6 +1123,8 @@ impl ServerMessage {
             | Self::Imported { id, .. }
             | Self::Untrusted { id, .. }
             | Self::Connectors { id, .. }
+            | Self::Roles { id, .. }
+            | Self::BotCreated { id, .. }
             | Self::SignIn { id, .. }
             | Self::Failed { id, .. } => Some(*id),
             Self::Welcome { .. }
@@ -1291,5 +1373,37 @@ mod tests {
             panic!("not a sign-in");
         };
         assert_eq!((code.as_deref(), redirect), (Some("WDJB-MJHT"), None));
+    }
+
+    #[test]
+    fn roles_are_understood_across_versions() {
+        // A bot from a hub before roles has none, and one made otherwise
+        // looks to an older client as bots always did.
+        let old = r#"{"name":"pal","title":"Pal","engine":"opencode","model":null,"cwd":null,"busy":false,"routines":[]}"#;
+        let bot: Bot = serde_json::from_str(old).unwrap();
+        assert_eq!(bot.role, None);
+        assert_eq!(serde_json::to_string(&bot).unwrap(), old);
+
+        // Neither command goes to a hub that announced less.
+        assert!(Command::Roles.since() > Command::Connectors.since());
+        let made: Command =
+            serde_json::from_str(r#"{"type":"create_bot_from_role","role":"travel"}"#).unwrap();
+        assert_eq!(made.since(), Command::Roles.since());
+        assert!(made.since() <= PROTOCOL_VERSION);
+        // Left out, every choice is the hub's, and nothing is said to the
+        // bot.
+        assert_eq!(
+            made,
+            Command::CreateBotFromRole {
+                role: "travel".into(),
+                name: None,
+                title: None,
+                engine: None,
+                model: None,
+                about: None,
+                routines: None,
+                start: false,
+            }
+        );
     }
 }
