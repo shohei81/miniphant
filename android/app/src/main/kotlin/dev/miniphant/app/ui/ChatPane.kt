@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.BotKey
@@ -105,7 +106,7 @@ fun ChatPane(
                 itemsIndexed(newestFirst, key = { _, message -> message.seq.toLong() }) { index, message ->
                     // The steps of one run stand together as lines of one paragraph.
                     val earlier = newestFirst.getOrNull(index + 1)
-                    val joined = message.role == ChatRole.ACTION && earlier?.role == ChatRole.ACTION
+                    val joined = message.isStep && earlier?.isStep == true
                     val gap = if (joined || earlier == null) Theme.size.none else Theme.space.x14
                     Message(message, Modifier.padding(top = gap))
                 }
@@ -137,6 +138,9 @@ fun ChatPane(
     }
 }
 
+/** Something the bot did. A line saying that another engine answers from here on has the role, and is not one. */
+private val ChatMessage.isStep: Boolean get() = role == ChatRole.ACTION && !engineChanged
+
 @Composable
 private fun Message(message: ChatMessage, modifier: Modifier = Modifier) {
     when (message.role) {
@@ -146,6 +150,15 @@ private fun Message(message: ChatMessage, modifier: Modifier = Modifier) {
 
         // Selectable: an answer is often something to copy.
         ChatRole.BOT -> SelectionContainer(modifier) { MarkdownText(message.text, Modifier.fillMaxWidth()) }
+
+        // Written by Miniphant, not done by the bot: the conversation goes on, so it only marks the place.
+        ChatRole.ACTION if message.engineChanged -> Text(
+            message.text,
+            modifier.fillMaxWidth(),
+            style = Theme.type.label,
+            color = Theme.colors.tertiary,
+            textAlign = TextAlign.Center,
+        )
 
         ChatRole.ACTION -> Row(
             modifier,
