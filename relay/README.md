@@ -48,37 +48,62 @@ device could use it; `--addr host:port` still puts one in.
 ## Deploy your own
 
 You need a Cloudflare account; the free plan is enough for a personal relay
-(docs/relay.md, Costs). These steps have not been run against Cloudflare yet:
-they follow Cloudflare's documentation, and the first deployment is part of
-the next milestone.
+(docs/relay.md, Costs). The relay answers at
+`miniphant-relay.<your-subdomain>.workers.dev`, the `workers.dev` name
+Cloudflare gives the Worker. It serves only the hubs it lists: one that
+served any hub would be found and used by strangers. The hosted relay with
+accounts (docs/relay.md, Service) does not exist yet, so this list is how
+a relay is closed for now.
 
-1. Pick the relay's name before pairing anything. It goes into every pairing
-   link, and changing it later means pairing every device again. Either the
-   `workers.dev` name Cloudflare gives the Worker
-   (`miniphant-relay.<your-subdomain>.workers.dev`) or a host name on a
-   domain you have on Cloudflare, added as a
-   [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
-   of the Worker.
-2. List the hubs it serves. On each machine run `mphd relay id`, and put the
-   ids in `HUBS` in `wrangler.jsonc`, separated by commas. A relay serves no
-   one else: one that served any hub would be found and used by strangers.
-3. Deploy:
+1. Log in to Cloudflare once, in this directory:
 
    ```sh
-   cd relay && npm install
+   cd relay && npm ci
    npx wrangler login
-   npx wrangler deploy
    ```
 
-4. On each machine: `mphd relay <name>`, then `mphd relay status` until it
-   says the hub is registered. If the relay is reached under a name other
-   than the one in its URL (behind another proxy), set `RELAY_HOST` to the
-   name hubs use; registrations are signed for that name.
-5. Pair devices again with `mphd pair <device>`: links made before the relay
-   was set do not name it.
+   A new account is asked once, by the first deploy, to pick its
+   `workers.dev` subdomain.
+2. On each machine whose hub the relay should serve, run `mphd relay id`.
+3. Deploy, with those ids:
 
-To add a hub later, add its id to `HUBS` and deploy again. `mphd relay off`
-takes a hub off the relay.
+   ```sh
+   ./deploy.sh <hub id> [<hub id> ...]
+   ```
+
+   On a machine with `mphd`, `./deploy.sh` alone serves this machine's hub.
+   The script deploys with the ids as `HUBS` (they stay out of
+   `wrangler.jsonc`, kept in the git-ignored `.hubs` for the next deploy)
+   and prints the relay's host. `./deploy.sh --dry-run <ids>` builds without
+   deploying.
+4. On each of those machines: `mphd relay <host>` (in the Mac app: Settings ›
+   This Mac › Relay › Change), then `mphd relay status` until it says the
+   hub is registered.
+5. Links from `mphd pair <device>` now name the relay. A device paired before
+   learns it the next time it connects to the hub at its address, if its app
+   is from this version or later; otherwise pair it again.
+
+To add a hub later, run `./deploy.sh` again with every id; without ids it
+deploys the last list again. `mphd relay off` takes a hub off the relay.
+
+### Moving to another host
+
+The relay's host is not fixed in the devices. When a hub is pointed at
+another relay (`mphd relay <new host>`, or the Mac app's Relay row), it
+tells every connected device, through the old relay too, before it leaves
+that one, and the apps keep the new host in place of the old in their
+stored link. A device that was away during the move still tries the old
+host; give it the new one in its settings: in the Mac app the machine's
+menu › Relay…, on Android and Linux the machine's Relay in Settings. The
+relay is trusted with carrying bytes only, so a wrong or hostile host can
+make the hub unreachable and nothing else.
+
+To serve the relay under a domain of your own instead, add it to the
+Worker as a
+[custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
+and move the hubs to it as above. If the relay is reached under a name
+other than the one in its URL (behind another proxy), set `RELAY_HOST` to
+the name hubs use; registrations are signed for that name.
 
 Durable Objects that are busy keep their code for up to an hour after a
 deploy (`code_update_strategy`), so deploying does not cut a call shorter

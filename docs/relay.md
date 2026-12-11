@@ -2,9 +2,11 @@
 
 Status: milestone 1 built (issue #20): the hub's relay link, the client's
 route choice, `mphd relay`, and the relay Worker in [`relay/`](../relay/),
-tested in Cloudflare's local runtime. Nothing is deployed yet; that waits for
-the relay's domain (Open questions). Push (section 4) is not built. Tracks
-issue #5; the push part serves issue #2.
+tested in Cloudflare's local runtime. The relay is hosted on `workers.dev`
+for now (`relay/deploy.sh` deploys it in one command) and its host can be
+moved without pairing again (The relay's host, below); nothing is deployed
+yet. Push (section 4) is not built. Tracks issue #5; the push part serves
+issue #2.
 Prices and limits are as published on 2026-12-10 and linked where used.
 
 ## Problem
@@ -33,7 +35,7 @@ phone connects outward, and something in the middle joins the two.
 | Hub identity | The SHA-256 of the hub's certificate, already in every pairing code. The hub proves it holds the certificate's key; no new secret. |
 | Device admission | A value derived one-way from the pairing secret's digest. The hub tells the relay which values to admit; revoking removes one. |
 | Pipe | One outward WebSocket per hub, shared by its devices; a 4-byte connection id per message; flow control between the two ends, not in the relay. |
-| Link | `mphant://[host:port]/<code>[?relay=<host>]`. Links without `?relay` are today's links. |
+| Link | `mphant://[host:port]/<code>[?relay=<host>]`. Links without `?relay` are today's links. The hub tells its devices when its relay changes, and they keep the new host in their link. |
 | Route | Direct first; the relay 1.5 s later or at once when there is no direct address. |
 | Push | The hub encrypts the notification to the device (RFC 8291); the relay only holds the FCM/APNs sender credentials and forwards ciphertext. |
 | State | The pipe keeps none. The hosted service keeps accounts, hub ids and monthly usage counters. |
@@ -168,6 +170,7 @@ Milestone 1 repeats those cases with the code that ships, in two places:
 | Relay opens 40 pipes | The hub refuses those beyond 32 at once; direct devices still connect. |
 | 300 notices of 4 KB up and back | Arrive intact, over four windows each way. |
 | Relay keeps its sockets open and passes nothing on | The client's keep-alive ping, which travels inside the pipe, goes unanswered: "the hub stopped answering", then a new connection once the relay recovers. |
+| Hub moves to another relay | A device connected through the old relay and one on the direct path both hear the new host; the first comes back through the new relay with the link it was given, no new pairing. A device that was away comes back once the user gives it the new relay by hand. |
 
 The 30-second call of the proof of concept is not repeated: calls need a
 speech provider. The pipe carries call audio like any other bytes.
@@ -545,6 +548,29 @@ it is the fingerprint.
   a direct address. A relay host adds about 30 characters to a QR code of
   about 160.
 
+### The relay's host
+
+The relay's host is in every link, so it would be fixed for good if the hub
+could not change it. From protocol 8 a device asks, right after it is
+welcomed on either route, with `Command::FollowRelay`; the hub answers with
+`ServerMessage::Relay { host }` and sends it again whenever `relay.toml`
+changes. Only devices that ask hear it, so a client from before never
+receives a message it cannot read. The device uses the host from its next
+attempt on and the app stores the link with it in place of the old one.
+
+- A hub that moves announces the new host first and keeps its link to the
+  old relay up for three seconds more, so a device connected through that
+  relay hears where to go before the relay drops it.
+- A device that was away during the move still has the old host. The user
+  can give each machine a relay in the app's settings, which is used over
+  the one in the link and the one the hub names.
+- The announcement comes from the hub inside the pinned session, and the
+  host, announced or typed, gets what every relay gets: the pinned session
+  as ciphertext. A wrong host can make the hub unreachable through it;
+  `Untrusted` stays final on the direct route only.
+- A host that is not a relay host is ignored, and so is "no relay" for a
+  link without an address, which would leave the device no way to the hub.
+
 ### Choosing a route
 
 Per connection attempt, in `mphant-client`:
@@ -593,6 +619,12 @@ As built in milestone 1:
   `pairing_link_address` returns the relay's host when a link has no
   address. No callback was added, so app code keeps compiling. For section
   4, `Hub::set_push(target)` comes later.
+- Moving the relay (protocol 8): `Command::FollowRelay`,
+  `ServerMessage::Relay`, `relay::host` for hosts as people paste them;
+  `Client::set_relay` and `Observer::relay_changed`; in the FFI
+  `relay_host`, `Hub::set_relay` and `HubObserver::relay_changed`, which the
+  apps implement. The hub's `relay` is a `watch` that every connection that
+  follows it subscribes to.
 
 ## 4. Push notifications
 
@@ -711,13 +743,21 @@ Google see that something happened and when, never what.
 
 The repository has a `relay/` directory: one Worker, one Durable Object
 class, a `wrangler` configuration, and a deploy guide
-([relay/README.md](../relay/README.md)). `wrangler deploy`, then
-`mphd relay <name>.workers.dev`. No accounts and no database. It is closed by
-default: a `HUBS` variable lists the hub ids it serves (`mphd relay id`
-prints one), because an open relay on the internet will be found. Limits are
+([relay/README.md](../relay/README.md)). `relay/deploy.sh <hub id> …`
+deploys it as `miniphant-relay.<subdomain>.workers.dev` and prints the host
+for `mphd relay`. No accounts and no database. It is closed by default: a
+`HUBS` variable lists the hub ids it serves (`mphd relay id` prints one),
+because an open relay on the internet will be found; `deploy.sh` passes the
+list with every deploy and keeps it out of the repository. Limits are
 variables. Push through it needs the deployer's own Firebase project and an
 app built for it; otherwise UnifiedPush. It fits Cloudflare's free plan
 (section 2). Self-hosting stays free and complete.
+
+**Until the hosted service exists** the relay Miniphant runs is a
+self-deployed one on `workers.dev`, closed by the same list: the open relay
+with limits per account needs the accounts of section 5, Hosted, which are
+not built. Moving it to a domain later costs no pairing (section 3, The
+relay's host).
 
 ### Hosted
 
@@ -845,7 +885,8 @@ Each milestone is one issue and ships on its own.
    repository).
 2. **The relay on Cloudflare.** Deploy it, and measure: added round trip,
    idle timeout, cuts per week, and the bill for a scripted hour of call.
-   Updates the numbers in this document. Needs the domain and the account.
+   Updates the numbers in this document. Needs the account; the host is
+   `workers.dev` for now.
 3. **Apps on the relay.** `Hub::route()` shown in both apps; pairing accepts
    the new links; the Android app does not hold a background connection on
    the relay route.
@@ -870,8 +911,9 @@ time.
 
 - **Cloudflare account.** Whose, and when to move it to the US$5 plan. Needed
   for milestone 2.
-- **Domain.** The relay's host name goes into every pairing link and cannot
-  change without re-pairing. Which domain, and is it owned?
+- **Domain.** Decided for now: the relay runs on `workers.dev`, and moves
+  to a dedicated domain later without pairing again (section 3, The relay's
+  host). Which domain, and when, stays open.
 - **Cloudflare's terms.** Who asks about 2.2.1(j), and is the service
   conditional on the answer?
 - **Price and shape.** US$4 a month is an assumption. One plan or two? A

@@ -1,20 +1,42 @@
-// The Miniphant relay. See README.md for deploying your own.
+// The Miniphant relay. See README.md for deploying your own: ./deploy.sh.
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
+	// Deployed as miniphant-relay.<your workers.dev subdomain>.workers.dev.
 	"name": "miniphant-relay",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-12-01",
+	"workers_dev": true,
+	// Hubs sign the host they register at, so the relay answers at one name
+	// only; a preview URL per version would be another.
+	"preview_urls": false,
 	"durable_objects": {
-		"bindings": [{ "name": "HUB", "class_name": "HubRelay" }],
+		"bindings": [
+			{
+				"name": "HUB",
+				"class_name": "HubRelay"
+			}
+		],
 		// A busy object keeps its code for up to an hour after a deploy, so a
 		// deploy does not cut calls shorter than that.
-		"code_update_strategy": { "mode": "deferred", "max_delay": 3600 }
+		"code_update_strategy": {
+			"mode": "deferred",
+			"max_delay": 3600
+		}
 	},
-	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["HubRelay"] }],
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": [
+				"HubRelay"
+			]
+		}
+	],
 	"vars": {
 		// The hubs this relay serves: `mphd relay id` on each, separated by
-		// commas. A relay that serves any hub would be found and used by
-		// strangers, so there is no such setting.
+		// commas. Empty here, so a relay deployed without a list serves
+		// nobody; deploy.sh sets it with every deploy. A relay that serves
+		// any hub would be found and used by strangers, so there is no such
+		// setting.
 		"HUBS": "",
 		"PIPES": "8",
 		"FRAME": "1048576",
@@ -23,5 +45,7 @@
 		"CONNECTS": "30"
 	},
 	// No request logs: the relay keeps no record of who connected when.
-	"observability": { "enabled": false }
+	"observability": {
+		"enabled": false
+	}
 }

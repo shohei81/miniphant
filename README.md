@@ -182,16 +182,21 @@ mphd pair phone --addr 100.64.0.7:4747
 ```
 
 Without an address the phone can reach, the hub can go through a relay
-instead: a small Cloudflare Worker you deploy yourself
-([relay/README.md](relay/README.md)) that both ends connect out to. The
+instead: a small Cloudflare Worker you deploy yourself with one command,
+on your own `workers.dev` address
+([relay/README.md](relay/README.md)), that both ends connect out to. The
 device's pinned TLS session runs through it unchanged, so the relay cannot
 read or change anything. Point the hub at it, and links from then on name
 it; a device tries the hub's address first and the relay 1.5 s later:
 
 ```sh
-mphd relay relay.example.com     # mphd relay status, mphd relay off
+mphd relay miniphant-relay.you.workers.dev   # mphd relay status, mphd relay off
 mphd pair phone
 ```
+
+The hub tells its devices which relay it uses, so it can move to another
+one later without pairing them again; a device that was away while it
+moved can be given the new one in its settings (Relay).
 
 Run a hub on every machine you want to see, and pair your devices with each.
 On a machine without the Mac app, install the hub on its own. On a Mac, with
