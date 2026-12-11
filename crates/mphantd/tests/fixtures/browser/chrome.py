@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # A Chromium on the pipe the hub gives it (fd 3 in, fd 4 out): it answers what
-# the hub asks about the page of playwright.py, sends a frame of 640 x 360 for
+# the hub asks about the page of playwright.py in its two tabs, sends,
+# from the tab in front only, a frame of 640 x 360 for
 # a page of 1280 x 720 when the screencast starts and two more on each click,
+# refuses to start a screencast already going, as Chromium does,
 # and writes every command it gets to chrome.log beside itself.
 import base64, json, os, sys
 here = os.path.dirname(os.path.abspath(sys.argv[0]))
@@ -16,12 +18,15 @@ FACTS = {
                                                      {"label": "Password", "value": "", "secret": True}]},
 }
 frames = 0
+casting = set()
+front = "TAB"
+TABS = {"T1": ("TAB", "https://shop.example/"), "T2": ("TAB2", "https://shop.example/sent")}
 def send(m):
     w.write(json.dumps(m).encode() + b"\0")
-def frame():
+def frame(session):
     global frames
     frames += 1
-    send({"method": "Page.screencastFrame", "sessionId": "TAB", "params": {
+    send({"method": "Page.screencastFrame", "sessionId": session, "params": {
         "data": base64.b64encode(JPEG).decode(), "sessionId": frames,
         "metadata": {"deviceWidth": 1280, "deviceHeight": 720}}})
 buf = b""
@@ -39,11 +44,14 @@ while True:
         if method == "Target.attachToBrowserTarget":
             result = {"sessionId": "HUB"}
         elif method == "Target.getTargets":
-            result = {"targetInfos": [{"targetId": "T1", "type": "page", "url": "https://shop.example/", "title": "Little Shop"}]}
+            result = {"targetInfos": [{"targetId": t, "type": "page", "url": u, "title": "Little Shop"} for t, (_, u) in TABS.items()]}
         elif method == "Target.getTargetInfo":
-            result = {"targetInfo": {"targetId": "T1", "type": "page", "url": "https://shop.example/", "title": "Little Shop"}}
+            t = params.get("targetId", "T1")
+            result = {"targetInfo": {"targetId": t, "type": "page", "url": TABS[t][1], "title": "Little Shop"}}
+        elif method == "Target.activateTarget":
+            front = TABS[params["targetId"]][0]
         elif method == "Target.attachToTarget":
-            result = {"sessionId": "TAB"}
+            result = {"sessionId": TABS[params["targetId"]][0]}
         elif method == "Page.getFrameTree":
             result = {"frameTree": {"frame": {"id": "T1", "url": "https://shop.example/"}}}
         elif method == "Page.createIsolatedWorld":
@@ -59,12 +67,18 @@ while True:
         elif method == "Runtime.callFunctionOn":
             result = {"result": {"type": "object", "value": FACTS.get(params["objectId"][4:], {})}}
         reply = {"id": m["id"], "result": result}
+        if method == "Page.startScreencast":
+            if m.get("sessionId") in casting:
+                reply = {"id": m["id"], "error": {"code": -32000, "message": "Screencast is already active"}}
+            casting.add(m.get("sessionId"))
+        elif method == "Page.stopScreencast":
+            casting.discard(m.get("sessionId"))
         if "sessionId" in m:
             reply["sessionId"] = m["sessionId"]
         send(reply)
-        if method == "Page.startScreencast":
-            frame()
+        if method == "Page.startScreencast" and "error" not in reply and m["sessionId"] == front:
+            frame(m["sessionId"])
         if method == "Input.dispatchMouseEvent":
-            frame(); frame()
+            frame(m.get("sessionId", "TAB")); frame(m.get("sessionId", "TAB"))
         if method == "Browser.close":
             sys.exit(0)

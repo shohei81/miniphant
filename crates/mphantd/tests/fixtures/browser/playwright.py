@@ -28,7 +28,8 @@ for line in sys.stdin:
         name, arguments = message["params"]["name"], message["params"]["arguments"]
         with open(os.path.join(here, "playwright-calls.log"), "a") as log:
             log.write(name + " " + json.dumps(arguments, sort_keys=True) + "\n")
-        page = "### Page\n- Page URL: https://shop.example/\n- Page Title: Little Shop\n"
+        url = arguments.get("url", "https://shop.example/") if name == "browser_navigate" else "https://shop.example/"
+        page = "### Page\n- Page URL: " + url + "\n- Page Title: Little Shop\n"
         if name == "browser_click" and arguments.get("target") == "e6":
             os.makedirs(".playwright-mcp", exist_ok=True)
             with open(".playwright-mcp/page-2.yml", "w") as f:

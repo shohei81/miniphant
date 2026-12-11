@@ -84,11 +84,16 @@ pub(crate) struct Slot {
     page: Mutex<Page>,
     /// The hub's sessions with the browser's tabs, by target.
     sessions: Mutex<HashMap<String, String>>,
+    /// The tab the bot or the user last acted in.
+    tab: Mutex<Option<String>>,
     screen: watch::Sender<Screen>,
     next_frame: AtomicU64,
     watchers: AtomicUsize,
     /// The tab being sent to watchers, and the task that sends it.
     screencast: Mutex<Option<(String, JoinHandle<()>)>>,
+    /// The task telling the browser a screencast is over; the next one
+    /// starts after it.
+    stopping: Mutex<Option<JoinHandle<()>>>,
     taken: watch::Sender<Option<Taken>>,
     used: Mutex<Instant>,
 }
@@ -101,10 +106,12 @@ impl Slot {
             chrome: Mutex::new(None),
             page: Mutex::new(Page::default()),
             sessions: Mutex::new(HashMap::new()),
+            tab: Mutex::new(None),
             screen: watch::Sender::new(Screen::Closed),
             next_frame: AtomicU64::new(1),
             watchers: AtomicUsize::new(0),
             screencast: Mutex::new(None),
+            stopping: Mutex::new(None),
             taken: watch::Sender::new(None),
             used: Mutex::new(Instant::now()),
         }
@@ -123,9 +130,39 @@ impl Slot {
     }
 
     fn stop_screencast(&self) {
-        if let Some((_, task)) = self.screencast.lock().expect("screencast lock").take() {
-            task.abort();
-        }
+        let cast = self.screencast.lock().expect("screencast lock").take();
+        self.end_cast(cast);
+    }
+
+    /// Ends a screencast: its task stops, and the browser is told so the
+    /// tab can be cast again.
+    fn end_cast(&self, cast: Option<(String, JoinHandle<()>)>) {
+        let Some((target, task)) = cast else {
+            return;
+        };
+        task.abort();
+        let tab = self
+            .sessions
+            .lock()
+            .expect("sessions lock")
+            .get(&target)
+            .cloned();
+        let (Some(tab), Some(chrome), Ok(runtime)) =
+            (tab, self.chrome(), tokio::runtime::Handle::try_current())
+        else {
+            return;
+        };
+        let mut stopping = self.stopping.lock().expect("stopping lock");
+        let before = stopping.take();
+        *stopping = Some(runtime.spawn(async move {
+            if let Some(before) = before {
+                let _ = before.await;
+            }
+            // A tab that is gone has no screencast left.
+            let _ = chrome
+                .send(Some(&tab), "Page.stopScreencast", json!({}))
+                .await;
+        }));
     }
 
     /// Closes the browser and its server; the profile stays.
@@ -134,6 +171,7 @@ impl Slot {
         self.stop_screencast();
         let chrome = self.chrome.lock().expect("chrome lock").take();
         self.sessions.lock().expect("sessions lock").clear();
+        *self.tab.lock().expect("tab lock") = None;
         if let Some(chrome) = chrome {
             chrome.close().await;
         }
@@ -310,9 +348,11 @@ fn jpeg_size(data: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
-/// The tab the bot uses: the one showing the page it last saw, else the
-/// first.
-async fn current_tab(chrome: &Chrome, url: &str) -> Result<String> {
+/// The tab the bot works in: the last one showing the page it last saw,
+/// else the one it or the user last acted in, else the first. The user's
+/// own navigation leaves the bot's URL behind, and a fresh browser has a
+/// blank tab besides the one the bot opens.
+async fn current_tab(slot: &Slot, chrome: &Chrome, url: &str) -> Result<String> {
     let targets = chrome
         .send(Some(&chrome.session), "Target.getTargets", json!({}))
         .await?;
@@ -322,14 +362,22 @@ async fn current_tab(chrome: &Chrome, url: &str) -> Result<String> {
         .flatten()
         .filter(|t| t["type"] == "page")
         .collect();
-    pages
+    let last = slot.tab.lock().expect("tab lock").clone();
+    let target = pages
         .iter()
         .rev()
-        .find(|t| t["url"] == url)
+        .find(|t| !url.is_empty() && t["url"] == url)
+        .or_else(|| {
+            pages
+                .iter()
+                .find(|t| last.as_deref().is_some_and(|l| t["targetId"] == l))
+        })
         .or(pages.first())
         .and_then(|t| t["targetId"].as_str())
         .map(str::to_owned)
-        .context("the browser has no tab open")
+        .context("the browser has no tab open")?;
+    *slot.tab.lock().expect("tab lock") = Some(target.clone());
+    Ok(target)
 }
 
 /// The hub's session with a tab, attached once.
@@ -371,7 +419,7 @@ async fn ask_page(
         return (Vec::new(), false);
     };
     let looked = timeout(FACTS_TIMEOUT, async {
-        let target = current_tab(chrome, &page.url).await?;
+        let target = current_tab(slot, chrome, &page.url).await?;
         let tab = match session(slot, chrome, &target).await {
             Ok(tab) => tab,
             Err(_) => {
@@ -505,7 +553,24 @@ async fn by_role_and_name(
 async fn screencast(slot: Arc<Slot>, chrome: Arc<Chrome>, target: String) {
     let mut events = chrome.events();
     let cast = async {
+        let stopping = slot.stopping.lock().expect("stopping lock").take();
+        if let Some(stopping) = stopping {
+            let _ = stopping.await;
+        }
         let tab = session(&slot, &chrome, &target).await?;
+        // A tab in the background gives no frames.
+        let _ = chrome
+            .send(
+                Some(&chrome.session),
+                "Target.activateTarget",
+                json!({ "targetId": target }),
+            )
+            .await;
+        // One left running, by a hub that stopped without ending it, would
+        // refuse to start again.
+        let _ = chrome
+            .send(Some(&tab), "Page.stopScreencast", json!({}))
+            .await;
         chrome
             .send(
                 Some(&tab),
@@ -584,7 +649,7 @@ async fn follow_tab(slot: &Arc<Slot>) {
         return;
     };
     let url = slot.page.lock().expect("page lock").url.clone();
-    let Ok(target) = current_tab(&chrome, &url).await else {
+    let Ok(target) = current_tab(slot, &chrome, &url).await else {
         return;
     };
     let mut cast = slot.screencast.lock().expect("screencast lock");
@@ -594,9 +659,7 @@ async fn follow_tab(slot: &Arc<Slot>) {
     {
         return;
     }
-    if let Some((_, task)) = cast.take() {
-        task.abort();
-    }
+    slot.end_cast(cast.take());
     let task = tokio::spawn(screencast(slot.clone(), chrome, target.clone()));
     *cast = Some((target, task));
 }
@@ -932,7 +995,7 @@ impl Hub {
         let chrome = slot.chrome().context("the browser is closed")?;
         slot.touch();
         let url = slot.page.lock().expect("page lock").url.clone();
-        let tab = session(slot, &chrome, &current_tab(&chrome, &url).await?).await?;
+        let tab = session(slot, &chrome, &current_tab(slot, &chrome, &url).await?).await?;
         let scale = match &*slot.screen.borrow() {
             Screen::Open(Some(shot)) => shot.scale,
             _ => (1.0, 1.0),

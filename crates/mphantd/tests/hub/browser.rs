@@ -601,6 +601,109 @@ async fn devices_watch_take_over_and_forget_a_bots_browser() {
     .await;
 }
 
+/// The first frame on `connection` newer than `after`, past the one the
+/// hub had already; each is marked seen.
+async fn shown_after(connection: &mut Connection, after: u64) -> mphant_protocol::BrowserFrame {
+    loop {
+        let (shown, _) = frame(connection).await;
+        connection
+            .send(Command::FrameSeen {
+                bot: shown.bot.clone(),
+                seq: shown.seq,
+            })
+            .await
+            .unwrap();
+        if shown.seq > after {
+            return shown;
+        }
+    }
+}
+
+async fn frame_after(connection: &mut Connection, after: u64) -> u64 {
+    shown_after(connection, after).await.seq
+}
+
+#[tokio::test]
+async fn watching_again_after_everyone_left_gets_fresh_frames() {
+    let (home, user, _seen, mut bot, addr) = shop("browser-rewatch").await;
+    let go = |url: &str| browser_call("browser_navigate", json!({ "url": url }));
+    let watch = || Command::WatchBrowser { bot: "shop".into() };
+    let done = |answer: ServerMessage| assert!(matches!(answer, ServerMessage::Done { .. }));
+    text(&mut bot, go("https://shop.example/")).await;
+    let code = pair(&home.0, "phone", false);
+
+    // The bot moves to another tab, which is in the background, and back
+    // while a device watches; the device leaves and watches again. Each
+    // tab is brought forward and cast afresh.
+    let mut phone = Connection::connect(&addr, &code).await.unwrap();
+    done(phone.call(watch()).await.unwrap());
+    let mut seq = frame_after(&mut phone, 0).await;
+    for url in ["https://shop.example/sent", "https://shop.example/"] {
+        text(&mut bot, go(url)).await;
+        seq = frame_after(&mut phone, seq).await;
+    }
+    let leave = || Command::LeaveBrowser { bot: "shop".into() };
+    done(phone.call(leave()).await.unwrap());
+    done(phone.call(watch()).await.unwrap());
+    frame_after(&mut phone, seq).await;
+
+    // A forgotten browser opens afresh on its first tab when the user takes
+    // it over; once handed back the bot's tab is the one shown.
+    done(phone.call(leave()).await.unwrap());
+    done(
+        user.call(Command::ForgetBrowser { bot: "shop".into() })
+            .await
+            .unwrap(),
+    );
+    let mut laptop = Connection::connect(&addr, &pair(&home.0, "laptop2", true))
+        .await
+        .unwrap();
+    done(
+        laptop
+            .call(Command::TakeOver { bot: "shop".into() })
+            .await
+            .unwrap(),
+    );
+    done(laptop.call(watch()).await.unwrap());
+    // A fresh browser counts its frames afresh.
+    seq = frame_after(&mut laptop, 0).await;
+    done(
+        laptop
+            .call(Command::HandBack { bot: "shop".into() })
+            .await
+            .unwrap(),
+    );
+    text(&mut bot, go("https://shop.example/sent")).await;
+    let shown = shown_after(&mut laptop, seq).await;
+    assert_eq!(shown.url, "https://shop.example/sent");
+    seq = shown.seq;
+    drop(laptop);
+    drop(phone);
+
+    for _ in 0..3 {
+        let mut phone = Connection::connect(&addr, &code).await.unwrap();
+        assert!(matches!(
+            phone
+                .call(Command::WatchBrowser { bot: "shop".into() })
+                .await
+                .unwrap(),
+            ServerMessage::Done { .. }
+        ));
+        seq = frame_after(&mut phone, seq).await;
+        // The hub hears the watcher left and ends the screencast.
+        let stopped = || chrome_log(&home.0).matches("Page.stopScreencast").count();
+        let before = stopped();
+        drop(phone);
+        timeout(WAIT, async {
+            while stopped() == before {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+}
+
 #[tokio::test]
 async fn a_missing_browser_is_said_plainly() {
     let home = Home::new("browser-missing");
@@ -740,9 +843,8 @@ async fn real() {
     assert!(snapshot.contains("Little Shop") && snapshot.contains("Request a quote"));
 
     // A device watches.
-    let mut phone = Connection::connect(&addr, &pair(&home.0, "phone", false))
-        .await
-        .unwrap();
+    let phone_code = pair(&home.0, "phone", false);
+    let mut phone = Connection::connect(&addr, &phone_code).await.unwrap();
     assert!(matches!(
         phone
             .call(Command::WatchBrowser { bot: "shop".into() })
@@ -756,6 +858,22 @@ async fn real() {
     eprintln!("frame: {shown:?}, {} bytes", jpeg.len());
     std::fs::write(home.0.join("frame.jpg"), &jpeg).unwrap();
     assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
+
+    // Leaving and watching again brings fresh frames.
+    drop(phone);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut phone = Connection::connect(&addr, &phone_code).await.unwrap();
+    assert!(matches!(
+        phone
+            .call(Command::WatchBrowser { bot: "shop".into() })
+            .await
+            .unwrap(),
+        ServerMessage::Done { .. }
+    ));
+    let again = timeout(Duration::from_secs(10), frame_after(&mut phone, shown.seq))
+        .await
+        .unwrap();
+    eprintln!("frame after watching again: {again}");
 
     // A refusal on a card field whose label says nothing.
     let reference = find_ref(&snapshot, "textbox", "Reference");
@@ -849,9 +967,8 @@ async fn real() {
 
     // The user takes over, opens the shop and types a name into the page;
     // the bot sees it once the browser is handed back.
-    let mut laptop = Connection::connect(&addr, &pair(&home.0, "laptop2", true))
-        .await
-        .unwrap();
+    let laptop_code = pair(&home.0, "laptop2", true);
+    let mut laptop = Connection::connect(&addr, &laptop_code).await.unwrap();
     assert!(matches!(
         laptop
             .call(Command::TakeOver { bot: "shop".into() })
@@ -904,4 +1021,58 @@ async fn real() {
         seen_by_bot.contains("textbox \"Name\"") && seen_by_bot.contains("Bea"),
         "{seen_by_bot}"
     );
+
+    // A forgotten browser opens afresh when the user takes it over; once
+    // handed back, watchers see the tab the bot works in.
+    let done = |answer: ServerMessage| assert!(matches!(answer, ServerMessage::Done { .. }));
+    let shop = || "shop".to_owned();
+    done(
+        user.call(Command::ForgetBrowser { bot: shop() })
+            .await
+            .unwrap(),
+    );
+    let mut laptop = Connection::connect(&addr, &laptop_code).await.unwrap();
+    done(
+        timeout(slow, laptop.call(Command::TakeOver { bot: shop() }))
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+    done(
+        laptop
+            .call(Command::WatchBrowser { bot: shop() })
+            .await
+            .unwrap(),
+    );
+    let blank = timeout(Duration::from_secs(10), shown_after(&mut laptop, 0))
+        .await
+        .unwrap();
+    eprintln!("taken over afresh: {blank:?}");
+    done(
+        laptop
+            .call(Command::HandBack { bot: shop() })
+            .await
+            .unwrap(),
+    );
+    timeout(
+        slow,
+        bot.call(call(
+            "browser_navigate",
+            json!({"url": format!("{site}/pay")}),
+        )),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let paying = timeout(Duration::from_secs(20), async {
+        loop {
+            let shown = shown_after(&mut laptop, 0).await;
+            if shown.url.ends_with("/pay") {
+                return shown;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    eprintln!("the bot's tab: {paying:?}");
 }
