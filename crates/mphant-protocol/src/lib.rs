@@ -19,7 +19,8 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///
 /// - 1: memory and user notes, bot archives.
 /// - 2: a session's conversation as chat messages.
-pub const PROTOCOL_VERSION: u32 = 2;
+/// - 3: connectors, and which of them a bot may use.
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Largest piece of an archive carried by one message.
 pub const TRANSFER_CHUNK_BYTES: usize = 256 * 1024;
@@ -177,6 +178,96 @@ pub struct Bot {
     /// Whether the bot is working on something right now.
     pub busy: bool,
     pub routines: Vec<Routine>,
+    /// The connectors and apps the bot may use, by name. Absent means every
+    /// one the hub has, now and later; that is also what a hub older than
+    /// the field means.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connectors: Option<Vec<String>>,
+}
+
+/// Where a connector stands on a hub. A state this client does not know
+/// reads as [`ConnectorState::Unknown`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectorState {
+    /// In the catalogue, and not used on this hub.
+    NotAdded,
+    /// Added, and something it needs is missing: a key
+    /// ([`ConnectorSecret::set`]) or the sign-in ([`Connector::signed_in`]).
+    NeedsSignIn,
+    /// Added, with everything it needs.
+    Ready,
+    /// Added, and the last attempt to use it failed;
+    /// [`Connector::problem`] says why.
+    Failing,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Something the user types in once so a connector can work: an API key, or
+/// the identity of the OAuth client a sign-in runs under. It is stored in
+/// the hub's vault and never sent back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectorSecret {
+    /// Names it within the connector: [`Command::SetConnectorSecret`].
+    pub key: String,
+    /// What to call the field, e.g. `API key`.
+    pub label: String,
+    /// Where the user gets it, in a sentence or two.
+    #[serde(default)]
+    pub help: String,
+    /// The page where they get it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// The connector works without it.
+    #[serde(default)]
+    pub optional: bool,
+    /// Whether the vault holds one.
+    pub set: bool,
+}
+
+/// A service bots can reach: one of the hub's catalogue, or an app the user
+/// wrote into `apps.toml` by hand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Connector {
+    /// Identifier: 1 to 32 of `a-z`, `0-9` and `-`.
+    pub name: String,
+    pub title: String,
+    /// One line on what it is for.
+    #[serde(default)]
+    pub description: String,
+    /// What it is, for grouping: `mail`, `calendar`, `notes`, `files`,
+    /// `tasks`, `search`, `code`, or anything else.
+    #[serde(default)]
+    pub kind: String,
+    /// Written by hand into `apps.toml`. It is in use, and is changed and
+    /// removed there, not with these commands.
+    #[serde(default)]
+    pub custom: bool,
+    pub state: ConnectorState,
+    /// With [`ConnectorState::Failing`]: why, in a sentence for the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    /// What runs for it: a command on the hub's machine, or the address of
+    /// the service's own server.
+    #[serde(default)]
+    pub runs: String,
+    /// What has to be installed on the hub's machine for it, if anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires: Option<String>,
+    /// Where the server comes from: its project or documentation page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// What the user has to type in, in the order to ask for it.
+    #[serde(default)]
+    pub secrets: Vec<ConnectorSecret>,
+    /// Signing in happens in a browser: [`Command::SignIn`], once every
+    /// secret that is not optional is set.
+    #[serde(default)]
+    pub oauth: bool,
+    /// Whether the hub holds a sign-in for it.
+    #[serde(default)]
+    pub signed_in: bool,
 }
 
 /// Work a bot starts by itself. Exactly one of `at` and `every` is set.
@@ -669,6 +760,65 @@ pub enum Command {
     LeaveSessionChat {
         session: String,
     },
+    /// Lists the hub's catalogue of connectors with where each stands, and
+    /// the apps written by hand. Read-only devices may ask. Answered with
+    /// [`ServerMessage::Connectors`].
+    Connectors,
+    /// Starts using a connector of the catalogue on this hub. Bots cannot
+    /// do this, nor any of the commands that follow.
+    AddConnector {
+        connector: String,
+    },
+    /// Stops a connector's server and takes it away from every bot. With
+    /// `forget`, what the vault holds for it alone goes too: its keys and
+    /// its sign-in.
+    RemoveConnector {
+        connector: String,
+        #[serde(default)]
+        forget: bool,
+    },
+    /// Stores what the user typed for [`ConnectorSecret::key`] in the
+    /// hub's vault. It cannot be read back.
+    SetConnectorSecret {
+        connector: String,
+        key: String,
+        secret: String,
+    },
+    /// Starts signing in to a connector's service in a browser. The answer
+    /// is a [`ServerMessage::SignIn`] with the page to open;
+    /// [`Command::AwaitSignIn`] tells how it ended. A new sign-in for the
+    /// same connector takes the place of one still under way.
+    SignIn {
+        connector: String,
+    },
+    /// Hands the hub the address the service sent the browser to at the
+    /// end of a sign-in, for a browser that is not on the hub's machine
+    /// and so could not deliver it itself: see [`ServerMessage::SignIn`].
+    FinishSignIn {
+        connector: String,
+        redirect: String,
+    },
+    /// Waits until the sign-in under way for a connector has ended:
+    /// answered with [`ServerMessage::Done`] once the hub holds the
+    /// sign-in, or [`ServerMessage::Failed`] with why not. That can take
+    /// as long as the user takes, up to [`ServerMessage::SignIn::expires`].
+    AwaitSignIn {
+        connector: String,
+    },
+    /// Starts the connector's server and asks it for its tools, to see
+    /// that it works: [`ServerMessage::Done`], or [`ServerMessage::Failed`]
+    /// with a sentence for the user, which is then also the connector's
+    /// [`Connector::problem`]. The first time, a server may have to be
+    /// downloaded, which can take minutes.
+    CheckConnector {
+        connector: String,
+    },
+    /// Chooses the connectors and apps a bot may use; `None` gives it
+    /// every one the hub has, now and later. Bots cannot do this.
+    SetBotConnectors {
+        bot: String,
+        connectors: Option<Vec<String>>,
+    },
 }
 
 impl Command {
@@ -688,6 +838,15 @@ impl Command {
             | Self::ImportBot { .. }
             | Self::EndTransfer { .. } => 1,
             Self::SessionChat { .. } | Self::LeaveSessionChat { .. } => 2,
+            Self::Connectors
+            | Self::AddConnector { .. }
+            | Self::RemoveConnector { .. }
+            | Self::SetConnectorSecret { .. }
+            | Self::SignIn { .. }
+            | Self::FinishSignIn { .. }
+            | Self::AwaitSignIn { .. }
+            | Self::CheckConnector { .. }
+            | Self::SetBotConnectors { .. } => 3,
             _ => 0,
         }
     }
@@ -827,6 +986,34 @@ pub enum ServerMessage {
         id: u64,
         reasons: Vec<String>,
     },
+    /// Answers [`Command::Connectors`]: the catalogue in its own order,
+    /// then the apps written by hand.
+    Connectors {
+        id: u64,
+        connectors: Vec<Connector>,
+    },
+    /// Answers [`Command::SignIn`]. Open `url` in a browser.
+    ///
+    /// With `code`, the page asks for that code and nothing else is needed:
+    /// show it, and wait.
+    ///
+    /// Without, the service ends by sending the browser to `redirect`, an
+    /// address on the hub's own machine. A browser there delivers it by
+    /// itself. A browser anywhere else cannot reach it: the device then
+    /// hands the whole address it was sent to, with everything after the
+    /// `?`, to [`Command::FinishSignIn`]. It gets that address by listening
+    /// on the same port itself while the browser is open, or from the user,
+    /// who copies it out of the page that failed to load.
+    SignIn {
+        id: u64,
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        redirect: Option<String>,
+        /// Seconds until the hub gives up on this sign-in.
+        expires: u32,
+    },
     Done {
         id: u64,
     },
@@ -855,6 +1042,8 @@ impl ServerMessage {
             | Self::Chunk { id, .. }
             | Self::Imported { id, .. }
             | Self::Untrusted { id, .. }
+            | Self::Connectors { id, .. }
+            | Self::SignIn { id, .. }
             | Self::Failed { id, .. } => Some(*id),
             Self::Welcome { .. }
             | Self::Sessions { .. }
@@ -1058,5 +1247,49 @@ mod tests {
             .since(),
             2
         );
+    }
+
+    #[test]
+    fn connectors_are_understood_across_versions() {
+        // A hub from before connectors lists its bots without them, which
+        // means what it always meant: a bot may use every app.
+        let old = r#"{"name":"pal","title":"Pal","engine":"opencode","model":null,"cwd":null,"busy":false,"routines":[]}"#;
+        let bot: Bot = serde_json::from_str(old).unwrap();
+        assert_eq!(bot.connectors, None);
+        // And a bot that may use everything looks to an older client as
+        // bots always did.
+        assert_eq!(serde_json::to_string(&bot).unwrap(), old);
+
+        // Its commands are not sent to a hub that announced less.
+        assert_eq!(Command::Connectors.since(), 3);
+        let choose = Command::SetBotConnectors {
+            bot: "pal".into(),
+            connectors: Some(vec![]),
+        };
+        assert_eq!(choose.since(), 3);
+        // Keeping what is in the vault is the careful way to remove.
+        let remove: Command =
+            serde_json::from_str(r#"{"type":"remove_connector","connector":"gmail"}"#).unwrap();
+        assert_eq!(
+            remove,
+            Command::RemoveConnector {
+                connector: "gmail".into(),
+                forget: false
+            }
+        );
+
+        // A newer hub may know states and fields this client does not.
+        let newer = r#"{"name":"gmail","title":"Gmail","state":"on_holiday","later_field":1}"#;
+        let connector: Connector = serde_json::from_str(newer).unwrap();
+        assert_eq!(connector.state, ConnectorState::Unknown);
+        assert!(connector.secrets.is_empty() && !connector.oauth && !connector.custom);
+
+        // A sign-in that asks for a code has no address to hand back.
+        let device = r#"{"type":"sign_in","id":4,"url":"https://example.com/device","code":"WDJB-MJHT","expires":900}"#;
+        let ServerMessage::SignIn { code, redirect, .. } = serde_json::from_str(device).unwrap()
+        else {
+            panic!("not a sign-in");
+        };
+        assert_eq!((code.as_deref(), redirect), (Some("WDJB-MJHT"), None));
     }
 }
