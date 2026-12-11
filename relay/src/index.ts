@@ -325,7 +325,14 @@ export class HubRelay extends DurableObject<Env> {
 		const generation = base64(crypto.getRandomValues(new Uint8Array(12)));
 		socket.serializeAttachment({ role: "hub", hub: seen.hub, registered: true, admit, generation } satisfies HubAttachment);
 		const { pipes, frame, rate } = this.limits;
-		socket.send(JSON.stringify({ t: "registered", limits: { pipes, frame: Math.min(frame, DATA_LIMIT), rate } }));
+		// With the period the rate is averaged over, so the hub can pace
+		// what it sends and grants to stay under it.
+		socket.send(
+			JSON.stringify({
+				t: "registered",
+				limits: { pipes, frame: Math.min(frame, DATA_LIMIT), rate, period_ms: RATE_PERIOD_MS },
+			}),
+		);
 	}
 
 	async webSocketClose(socket: WebSocket, code: number, reason: string): Promise<void> {

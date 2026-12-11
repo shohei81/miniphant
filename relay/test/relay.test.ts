@@ -128,7 +128,11 @@ async function register(hub: TestHub, admit: string[] = []): Promise<{ peer: Pee
 	peer!.socket.send(
 		JSON.stringify({ t: "register", v: 1, cert: hub.cert, sig: await sign(hub, HOST, nonce), admit }),
 	);
-	expect(await peer!.json()).toMatchObject({ t: "registered", limits: { pipes: 3 } });
+	// What the hub paces each pipe to: `RATE` bytes a second over 10 s.
+	expect(await peer!.json()).toMatchObject({
+		t: "registered",
+		limits: { pipes: 3, rate: 100000, period_ms: 10000 },
+	});
 	return { peer: peer!, nonce };
 }
 

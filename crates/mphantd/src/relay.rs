@@ -313,7 +313,7 @@ impl Hub {
         };
         sink.send(Message::text(serde_json::to_string(&register)?))
             .await?;
-        let Control::Registered { .. } = timeout(HANDSHAKE_TIMEOUT, control(&mut source))
+        let Control::Registered { limits } = timeout(HANDSHAKE_TIMEOUT, control(&mut source))
             .await
             .context("the relay did not confirm the registration")??
         else {
@@ -341,7 +341,7 @@ impl Hub {
                     match message {
                         Message::Text(text) => match serde_json::from_str(&text) {
                             Ok(Control::Open { c }) => {
-                                if !self.open_relayed(c, host, &out, &mut ends, connections, relayed) {
+                                if !self.open_relayed(c, host, &limits, &out, &mut ends, connections, relayed) {
                                     sink.send(close(c)).await?;
                                 }
                             }
@@ -409,10 +409,12 @@ impl Hub {
 
     /// Serves the device the relay admitted as connection `c`, if there is
     /// room for it.
+    #[allow(clippy::too_many_arguments)]
     fn open_relayed(
         self: &Arc<Self>,
         c: u32,
         host: &str,
+        limits: &wire::Limits,
         out: &pipe::Outbox,
         ends: &mut HashMap<u32, End>,
         connections: &Arc<Semaphore>,
@@ -425,7 +427,13 @@ impl Hub {
             eprintln!("mphd: too many connections; refusing one through relay {host}");
             return false;
         };
-        let (pipe, end) = pipe::pipe(c, true, out.clone());
+        let (mut pipe, end) = pipe::pipe(c, true, out.clone());
+        // Under the relay's limit, so a large transfer goes at the relay's
+        // rate instead of ending the pipe. A tenth is left for the frames
+        // the network bunches together on the way.
+        if let Some(budget) = limits.budget() {
+            pipe.pace(budget - budget / 10, limits.period());
+        }
         ends.insert(c, end);
         let hub = self.clone();
         let peer = format!("relay {host}");

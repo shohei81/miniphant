@@ -454,8 +454,13 @@ hub   GET /v1/hub/<hub id>            Upgrade: websocket
 relay {"t":"challenge","nonce":"<32 bytes, base64>","v":1}
 hub   {"t":"register","v":1,"cert":"<DER, base64>","sig":"<r||s, base64>",
        "admit":["<verifier, base64>", …]}
-relay {"t":"registered","limits":{"pipes":8,"frame":65536,"rate":256000}}
+relay {"t":"registered","limits":{"pipes":8,"frame":65536,"rate":256000,"period_ms":10000}}
 ```
+
+A pipe that carries more than `rate` bytes a second one way, averaged over
+`period_ms` (10 s when absent), is closed with 4429. The hub paces each
+relayed pipe to stay under: it writes no faster, and grants the device credit
+no faster, so a large archive goes at the relay's rate instead.
 
 On failure the relay closes with 4401. A newer registration for the same hub
 closes the older socket with 4409: a hub that lost its network comes back

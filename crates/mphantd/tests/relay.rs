@@ -127,7 +127,13 @@ enum Mode {
     CrossWire,
     /// Stops passing anything on, and counts what the hub sends meanwhile.
     Stall,
+    /// Limits each pipe as the Worker does, to [`RATE`] bytes a second
+    /// each way over [`PERIOD_MS`], and ends a pipe that goes over.
+    RateLimited,
 }
+
+const RATE: u32 = 1_000_000;
+const PERIOD_MS: u32 = 500;
 
 struct Registration {
     host: String,
@@ -164,6 +170,32 @@ struct State {
     /// Connections the hub said were over.
     hub_closed: Vec<u32>,
     stalled_from_hub: usize,
+    /// Bytes by pipe and direction in the current period, as the Worker
+    /// counts them, and the pipes ended for going over.
+    rates: HashMap<(u32, bool), (tokio::time::Instant, u64)>,
+    over_rate: usize,
+}
+
+impl State {
+    /// Counts `bytes` on pipe `c` towards the hub or not; false if that
+    /// goes over a [`Mode::RateLimited`] relay's rate.
+    fn within_rate(&mut self, c: u32, to_hub: bool, bytes: usize) -> bool {
+        if self.mode != Mode::RateLimited {
+            return true;
+        }
+        let now = tokio::time::Instant::now();
+        let period = Duration::from_millis(PERIOD_MS.into());
+        let seen = self.rates.entry((c, to_hub)).or_insert((now, 0));
+        if now - seen.0 >= period {
+            *seen = (now, 0);
+        }
+        seen.1 += bytes as u64;
+        let within = seen.1 <= u64::from(RATE) * u64::from(PERIOD_MS) / 1000;
+        if !within {
+            self.over_rate += 1;
+        }
+        within
+    }
 }
 
 #[derive(Clone)]
@@ -191,6 +223,8 @@ impl Relay {
                 refused: Vec::new(),
                 hub_closed: Vec::new(),
                 stalled_from_hub: 0,
+                rates: HashMap::new(),
+                over_rate: 0,
             })),
         };
         tokio::spawn({
@@ -332,9 +366,17 @@ impl Relay {
             let _ = sink.send(Message::Close(Some(frame))).await;
             return;
         }
-        let registered = Control::Registered {
-            limits: wire::Limits::default(),
+        let limits = if self.with(|s| s.mode) == Mode::RateLimited {
+            wire::Limits {
+                pipes: 8,
+                frame: 70_000,
+                rate: RATE,
+                period_ms: PERIOD_MS,
+            }
+        } else {
+            wire::Limits::default()
         };
+        let registered = Control::Registered { limits };
         sink.send(Message::text(serde_json::to_string(&registered).unwrap()))
             .await
             .unwrap();
@@ -389,6 +431,12 @@ impl Relay {
                                 }
                                 s.to_device.extend_from_slice(&rest[1..]);
                             }
+                            if !s.within_rate(c, false, rest.len()) {
+                                if let Some((device, _)) = s.hubs.get_mut(&id).unwrap().pipes.remove(&c) {
+                                    let _ = device.send(close(wire::close::RATE));
+                                }
+                                return;
+                            }
                             if let Some((device, _)) = s.hubs.get(&id).and_then(|h| h.pipes.get(&c)) {
                                 let _ = device.send(Message::binary(rest));
                             }
@@ -437,13 +485,19 @@ impl Relay {
             tokio::select! {
                 message = source.next() => match message {
                     Some(Ok(Message::Binary(frame))) if !frame.is_empty() => {
-                        let stalled = self.with(|s| {
+                        let (stalled, within) = self.with(|s| {
                             if frame[0] == wire::DATA {
                                 s.device_frames += 1;
                                 s.to_hub.extend_from_slice(&frame[1..]);
                             }
-                            s.mode == Mode::Stall
+                            (s.mode == Mode::Stall, s.within_rate(c, true, frame.len()))
                         });
+                        if !within {
+                            let _ = sink.send(close(wire::close::RATE)).await;
+                            let _ = to_hub.send(Message::text(format!(r#"{{"t":"close","c":{c}}}"#)));
+                            self.with(|s| s.hubs.get_mut(&id).map(|slot| slot.pipes.remove(&c)));
+                            break;
+                        }
                         if !stalled {
                             let mut tagged = c.to_be_bytes().to_vec();
                             tagged.extend_from_slice(&frame);
@@ -979,6 +1033,74 @@ async fn direct_comes_first_and_the_relay_takes_over_when_it_fails() {
             .unwrap(),
         ServerMessage::Done { .. }
     ));
+}
+
+#[tokio::test]
+async fn a_large_archive_goes_both_ways_at_the_relays_rate_instead_of_ending_the_pipe() {
+    let home = Home::new("rate");
+    // A bot with more to export than the relay lets through in a period,
+    // in a file that does not compress.
+    let bot = home.0.join("bots/pal");
+    std::fs::create_dir_all(&bot).unwrap();
+    std::fs::write(
+        bot.join("bot.toml"),
+        "title = \"Pal\"\nengine = \"openai\"\nmodel = \"gpt-5\"\n",
+    )
+    .unwrap();
+    let mut noise = 0x2545_f491_u32;
+    let found: Vec<u8> = (0..3 * RATE / 2)
+        .map(|_| {
+            noise ^= noise << 13;
+            noise ^= noise >> 17;
+            noise ^= noise << 5;
+            noise as u8
+        })
+        .collect();
+    std::fs::write(bot.join("found.bin"), &found).unwrap();
+    let relay = Relay::start(Mode::RateLimited).await;
+    start_hub(&home.0, &relay).await;
+    let phone = pair_relayed(&home.0, &relay, "phone").await;
+
+    // Only the relay reaches the hub.
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let away = closed.local_addr().unwrap().to_string();
+    drop(closed);
+    let (events, mut seen) = mpsc::unbounded_channel();
+    let client = Client::start(link(&away, &relay, &phone), Arc::new(Recorder(events)));
+    connected(&mut seen).await;
+    assert_eq!(client.route(), Some(Route::Relay));
+
+    let file = home.0.join("pal.zip");
+    let mut hub = &client;
+    let bytes = timeout(
+        WAIT,
+        mphant_client::export_bot(&mut hub, "pal", &file, &mut |_, _| {}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(bytes > u64::from(RATE), "{bytes}");
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), bytes);
+    // And back the other way, under another name.
+    let choices = mphant_client::ImportChoices {
+        name: Some("pal2".into()),
+        ..Default::default()
+    };
+    let imported = timeout(
+        WAIT,
+        mphant_client::import_bot(&mut hub, &file, choices, &mut |_, _| {}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(matches!(imported, mphant_client::Imported::Bot { name, .. } if name == "pal2"));
+    assert_eq!(
+        std::fs::read(home.0.join("bots/pal2/found.bin")).unwrap(),
+        found
+    );
+    assert_eq!(relay.with(|s| s.over_rate), 0);
+    // The same connection goes on.
+    assert!(notified(&client, "after").await);
 }
 
 /// Answers like herdr with one omp session, `omp1`, whose transcript is

@@ -6,16 +6,24 @@
 //! A [`Pipe`] is the stream TLS runs on. Its [`End`] is held by whatever
 //! moves frames to and from the relay's WebSocket: the device's single
 //! socket, or the hub's socket shared by every relayed device.
+//!
+//! A relay that limits each pipe's rate cuts off a pipe that goes over it.
+//! The hub's side of a pipe [paces](Pipe::pace) both directions to stay
+//! under: what it writes, and the credit it grants, which is all the
+//! device may send.
 
+use std::collections::VecDeque;
 use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use bytes::Bytes;
 use mphant_protocol::relay::{CREDIT, DATA, GRANT, MAX_DATA, WINDOW};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::mpsc;
+use tokio::time::{Instant, Sleep, sleep_until};
 
 /// What a pipe hands to its driver, by connection id.
 #[derive(Debug)]
@@ -51,6 +59,71 @@ impl Window {
     }
 }
 
+/// At most `budget` bytes in any `period`, in one direction of a pipe,
+/// counted as a relay counts them: each frame without its connection id.
+struct Pace {
+    budget: u64,
+    period: Duration,
+    /// What went, when, within the last period; and its sum.
+    spent: VecDeque<(Instant, u64)>,
+    total: u64,
+    /// Wakes whoever waits for room.
+    timer: Option<Pin<Box<Sleep>>>,
+}
+
+impl Pace {
+    fn new(budget: u64, period: Duration) -> Self {
+        Self {
+            budget,
+            period,
+            spent: VecDeque::new(),
+            total: 0,
+            timer: None,
+        }
+    }
+
+    /// How many bytes may go now, if at least `wanted` may. If not, `cx`
+    /// is woken once they may.
+    fn room(&mut self, cx: &mut Context<'_>, wanted: u64) -> Option<u64> {
+        loop {
+            let now = Instant::now();
+            while let Some(&(at, bytes)) = self.spent.front()
+                && at + self.period <= now
+            {
+                self.spent.pop_front();
+                self.total -= bytes;
+            }
+            let room = self.budget.saturating_sub(self.total);
+            if room >= wanted {
+                self.timer = None;
+                return Some(room);
+            }
+            // When enough of what went has aged out of the period.
+            let mut left = self.total;
+            let mut free_at = now;
+            for &(at, bytes) in &self.spent {
+                left -= bytes;
+                free_at = at + self.period;
+                if self.budget.saturating_sub(left) >= wanted {
+                    break;
+                }
+            }
+            let timer = self
+                .timer
+                .get_or_insert_with(|| Box::pin(sleep_until(free_at)));
+            timer.as_mut().reset(free_at);
+            if timer.as_mut().poll(cx).is_pending() {
+                return None;
+            }
+        }
+    }
+
+    fn spend(&mut self, bytes: u64) {
+        self.spent.push_back((Instant::now(), bytes));
+        self.total += bytes;
+    }
+}
+
 /// The byte stream. Reading takes what the peer sent and grants it more
 /// room as it goes; writing waits while the peer has given no room.
 pub struct Pipe {
@@ -64,6 +137,9 @@ pub struct Pipe {
     out: Outbox,
     window: Arc<Mutex<Window>>,
     closed: bool,
+    /// What this side may write, and grant, in a relay's period.
+    writing: Option<Pace>,
+    granting: Option<Pace>,
 }
 
 /// The driver's side of a pipe.
@@ -101,6 +177,8 @@ pub fn pipe(id: u32, tagged: bool, out: Outbox) -> (Pipe, End) {
         out,
         window: window.clone(),
         closed: false,
+        writing: None,
+        granting: None,
     };
     let end = End {
         inbound: Some(sender),
@@ -112,6 +190,40 @@ pub fn pipe(id: u32, tagged: bool, out: Outbox) -> (Pipe, End) {
 }
 
 impl Pipe {
+    /// Keeps the pipe under a relay's limit of `budget` bytes in any
+    /// `period` each way. The peer may send its first window without a
+    /// grant, so the grants leave room for it.
+    pub fn pace(&mut self, budget: u64, period: Duration) {
+        self.writing = Some(Pace::new(budget, period));
+        let granting = budget
+            .saturating_sub(WINDOW.into())
+            .max(2 * u64::from(GRANT));
+        self.granting = Some(Pace::new(granting, period));
+    }
+
+    /// Grants the peer the room read since the last grant, once there is
+    /// enough of it and the pace allows: all of it, or what the pace
+    /// allows when that is less.
+    fn grant(&mut self, cx: &mut Context<'_>) {
+        if self.consumed < GRANT {
+            return;
+        }
+        let mut grant = self.consumed;
+        if let Some(pace) = &mut self.granting {
+            let Some(room) = pace.room(cx, GRANT.into()) else {
+                return;
+            };
+            grant = grant.min(u32::try_from(room).unwrap_or(u32::MAX));
+            pace.spend(grant.into());
+        }
+        self.consumed -= grant;
+        let frame = self.frame(CREDIT, &grant.to_be_bytes());
+        if let Some(pace) = &mut self.writing {
+            pace.spend((frame.len() - self.header.len()) as u64);
+        }
+        let _ = self.out.send((self.id, Out::Credit(grant, frame)));
+    }
+
     fn frame(&self, kind: u8, payload: &[u8]) -> Vec<u8> {
         let mut frame = Vec::with_capacity(self.header.len() + 1 + payload.len());
         frame.extend_from_slice(&self.header);
@@ -206,6 +318,8 @@ impl AsyncRead for Pipe {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
+        // A grant the pace held back goes once it may, read or not.
+        self.grant(cx);
         while self.buffer.is_empty() {
             match self.inbound.poll_recv(cx) {
                 Poll::Ready(Some(bytes)) => self.buffer = bytes,
@@ -217,24 +331,28 @@ impl AsyncRead for Pipe {
         let taken = self.buffer.split_to(n);
         buf.put_slice(&taken);
         self.consumed += n as u32;
-        if self.consumed >= GRANT {
-            let grant = std::mem::take(&mut self.consumed);
-            let frame = self.frame(CREDIT, &grant.to_be_bytes());
-            let _ = self.out.send((self.id, Out::Credit(grant, frame)));
-        }
+        self.grant(cx);
         Poll::Ready(Ok(()))
     }
 }
 
 impl AsyncWrite for Pipe {
     fn poll_write(
-        self: Pin<&mut Self>,
+        mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         if buf.is_empty() {
             return Poll::Ready(Ok(0));
         }
+        // Each frame takes its type byte of the pace too.
+        let paced = match &mut self.writing {
+            Some(pace) => match pace.room(cx, 2) {
+                Some(room) => room - 1,
+                None => return Poll::Pending,
+            },
+            None => u64::MAX,
+        };
         let mut window = self.window.lock().expect("pipe window");
         if window.closed || self.closed {
             return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
@@ -246,13 +364,16 @@ impl AsyncWrite for Pipe {
             window.writer = Some(cx.waker().clone());
             return Poll::Pending;
         }
-        let n = buf.len().min(MAX_DATA).min(room as usize);
+        let n = buf.len().min(MAX_DATA).min(room.min(paced) as usize);
         // One write is one frame: nothing is held back to merge writes,
         // so call audio is not delayed.
         let frame = self.frame(DATA, &buf[..n]);
         window.available -= n as u64;
         window.unsent += frame.len() as u64;
         drop(window);
+        if let Some(pace) = &mut self.writing {
+            pace.spend(n as u64 + 1);
+        }
         self.out
             .send((self.id, Out::Frame(frame)))
             .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;

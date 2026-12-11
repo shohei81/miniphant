@@ -385,8 +385,34 @@ pub mod relay {
         pub pipes: u32,
         #[serde(default)]
         pub frame: u32,
+        /// Bytes a second each pipe may carry each way, averaged over
+        /// [`period`](Self::period); none when 0. More ends the pipe.
         #[serde(default)]
         pub rate: u32,
+        /// The period the rate is averaged over, in milliseconds;
+        /// [`RATE_PERIOD_MS`] when 0.
+        #[serde(default)]
+        pub period_ms: u32,
+    }
+
+    /// The period a relay that does not say averages its rate over.
+    pub const RATE_PERIOD_MS: u32 = 10_000;
+
+    impl Limits {
+        /// What a pipe may carry each way in any [`period`](Self::period),
+        /// if the relay limits it.
+        pub fn budget(&self) -> Option<u64> {
+            (self.rate > 0).then(|| u64::from(self.rate) * self.period().as_millis() as u64 / 1000)
+        }
+
+        pub fn period(&self) -> std::time::Duration {
+            let ms = if self.period_ms == 0 {
+                RATE_PERIOD_MS
+            } else {
+                self.period_ms
+            };
+            std::time::Duration::from_millis(ms.into())
+        }
     }
 
     /// Close codes the relay uses.
