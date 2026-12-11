@@ -49,10 +49,10 @@
     <string name="key_down">Down</string>
 
     <string name="pairing_title">Pair a machine</string>
-    <string name="pairing_intro">On the machine, run the command below, then scan the QR code it prints or paste the link.</string>
+    <string name="pairing_intro">In the Miniphant app on the machine, choose Pair a phone and scan the QR code it shows. Without the app, run the command below on the machine and scan the code it prints. Either way, pasting the link works too.</string>
     <string name="pairing_command" translatable="false">mphd pair &lt;device name&gt;</string>
     <string name="scan_qr">Scan QR code</string>
-    <string name="scan_hint">Point the camera at the QR code in the terminal.</string>
+    <string name="scan_hint">Point the camera at the QR code.</string>
     <string name="scan_not_pairing_code">That is not a Miniphant pairing code.</string>
     <string name="camera_denied">Camera access is off. Allow it in the system settings, or paste the link instead.</string>
     <string name="pairing_link">Pairing link</string>

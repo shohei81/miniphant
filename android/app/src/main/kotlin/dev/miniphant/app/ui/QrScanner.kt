@@ -20,12 +20,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.LuminanceSource
-import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.ReaderException
-import com.google.zxing.common.HybridBinarizer
-import com.google.zxing.qrcode.QRCodeReader
 import java.util.concurrent.Executors
 import kotlinx.coroutines.awaitCancellation
 
@@ -53,11 +47,11 @@ fun QrScanner(onCode: (String) -> Unit, modifier: Modifier = Modifier) {
             )
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
-        val decoder = QrDecoder()
+        val frames = Frames()
         val worker = Executors.newSingleThreadExecutor()
         val main = ContextCompat.getMainExecutor(context)
         analysis.setAnalyzer(worker) { image ->
-            val text = image.use(decoder::decode)
+            val text = image.use(frames::decode)
             if (text != null) main.execute { currentOnCode(text) }
         }
         // Some tablets and laptops only have a camera facing the user.
@@ -78,8 +72,9 @@ fun QrScanner(onCode: (String) -> Unit, modifier: Modifier = Modifier) {
     AndroidView(factory = { previewView }, modifier = modifier)
 }
 
-private class QrDecoder {
-    private val reader = QRCodeReader()
+/** Hands the grayscale image of each camera frame to a [QrDecoder], in a buffer kept between frames. */
+private class Frames {
+    private val decoder = QrDecoder()
     private var luminance = ByteArray(0)
 
     fun decode(image: ImageProxy): String? {
@@ -89,20 +84,6 @@ private class QrDecoder {
         val length = pixels.remaining()
         if (luminance.size < length) luminance = ByteArray(length)
         pixels.get(luminance, 0, length)
-        // Rows may be padded: the source is told the stride and crops to the width.
-        val source = PlanarYUVLuminanceSource(
-            luminance, plane.rowStride, image.height, 0, 0, image.width, image.height, false,
-        )
-        // The hub prints its code black on white, but it is made of text: a
-        // terminal that ignores the colors, or a copy pasted into a dark
-        // one, shows it light-on-dark, which the reader does not look for.
-        return read(source) ?: read(source.invert())
+        return decoder.decode(luminance, plane.rowStride, image.width, image.height)
     }
-
-    private fun read(source: LuminanceSource): String? =
-        try {
-            reader.decode(BinaryBitmap(HybridBinarizer(source))).text
-        } catch (_: ReaderException) {
-            null
-        }
 }

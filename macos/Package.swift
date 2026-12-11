@@ -13,6 +13,7 @@ let package = Package(
             name: "Miniphant",
             dependencies: [
                 "MphantFFI", "GhosttyKit", "NotificationRules", "ImportRules", "DeviceRules",
+                "CodeRules",
             ],
             path: "Sources/Miniphant",
             linkerSettings: [
@@ -47,6 +48,12 @@ let package = Package(
         .testTarget(
             name: "DeviceRulesTests", dependencies: ["DeviceRules"],
             path: "Tests/DeviceRulesTests"),
+        // The QR code the pairing sheet shows, so `swift test` can check that
+        // a scanner reads the exact pairing link back from it.
+        .target(name: "CodeRules", path: "Sources/CodeRules"),
+        .testTarget(
+            name: "CodeRulesTests", dependencies: ["CodeRules"],
+            path: "Tests/CodeRulesTests"),
         .target(
             name: "MphantFFI",
             dependencies: ["mphant_ffiFFI"],

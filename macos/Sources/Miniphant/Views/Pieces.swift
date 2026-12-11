@@ -1,4 +1,5 @@
 import AppKit
+import CodeRules
 import SwiftUI
 
 // The pieces every screen is built from. Each has one implementation here,
@@ -1358,7 +1359,7 @@ struct QRCode: View {
     private static let quiet = 4
 
     init(text: String) {
-        modules = Self.modules(of: text)
+        modules = qrModules(of: text)
     }
 
     var body: some View {
@@ -1379,27 +1380,6 @@ struct QRCode: View {
         .background(Theme.light.background)
         .frame(width: Size.code, height: Size.code)
         .accessibilityLabel("QR code")
-    }
-
-    /// The platform draws the code one pixel per module, with a margin of
-    /// its own that is cut off here.
-    private static func modules(of text: String) -> [[Bool]] {
-        guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return [] }
-        filter.setValue(Data(text.utf8), forKey: "inputMessage")
-        filter.setValue("M", forKey: "inputCorrectionLevel")
-        guard let image = filter.outputImage else { return [] }
-        let (width, height) = (Int(image.extent.width), Int(image.extent.height))
-        var pixels = [UInt8](repeating: 0, count: width * height)
-        CIContext().render(
-            image, toBitmap: &pixels, rowBytes: width, bounds: image.extent, format: .L8,
-            colorSpace: CGColorSpaceCreateDeviceGray())
-        let rows = (0..<height).map { y in (0..<width).map { x in pixels[y * width + x] < 128 } }
-        let used = rows.indices.filter { rows[$0].contains(true) }
-        guard let top = used.first, let bottom = used.last,
-            let left = rows.compactMap({ $0.firstIndex(of: true) }).min(),
-            let right = rows.compactMap({ $0.lastIndex(of: true) }).max()
-        else { return [] }
-        return rows[top...bottom].map { Array($0[left...right]) }
     }
 }
 
