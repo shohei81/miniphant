@@ -183,16 +183,20 @@ pub(crate) fn guess(said: &str) -> Option<ProblemKind> {
     let says = |words: &[&str]| words.iter().any(|word| message.contains(word));
     // In this order: a provider that is out of credit often says so in a
     // message about limits.
-    if says(&[
-        "quota",
-        "insufficient balance",
-        "billing",
-        "credit",
-        "recharge",
-        "payment required",
-        "usage limit",
-        "limit exhausted",
-    ]) {
+    // Claude says "You've hit your limit · resets 5pm".
+    let hit_limit = says(&["you've hit your", "you’ve hit your", "you have hit your"]) && says(&["limit"]);
+    if hit_limit
+        || says(&[
+            "quota",
+            "insufficient balance",
+            "billing",
+            "credit",
+            "recharge",
+            "payment required",
+            "usage limit",
+            "limit exhausted",
+        ])
+    {
         Some(ProblemKind::Quota)
     } else if says(&["overloaded", "server error", "unavailable", "network error"]) {
         Some(ProblemKind::Unavailable)
@@ -628,6 +632,9 @@ mod tests {
         assert_eq!(of_agent(None, "429 rate limit exceeded"), Some(ProblemKind::RateLimited));
         assert_eq!(of_agent(None, "request timed out"), Some(ProblemKind::Network));
         assert_eq!(of_agent(Some(-32603), "internal error"), None);
+        // Claude Code's subscription limit, as claude-agent-acp reports it.
+        let limit = "Internal error: You've hit your Fable limit · resets Dec 17 at 12am (Asia/Tokyo).";
+        assert_eq!(of_agent(Some(-32603), limit), Some(ProblemKind::Quota));
     }
 
     #[test]

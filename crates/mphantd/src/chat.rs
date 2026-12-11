@@ -201,6 +201,9 @@ pub(crate) struct Reply<'a> {
     speaking: Option<ChatMessage>,
     /// The action that failed, while the bot has said nothing since.
     failed: Option<String>,
+    /// What the bot was writing when its engine failed, if it only said
+    /// the error: the problem takes its place.
+    echo: Option<ChatMessage>,
 }
 
 impl<'a> Reply<'a> {
@@ -216,6 +219,7 @@ impl<'a> Reply<'a> {
             said: String::new(),
             speaking: None,
             failed: None,
+            echo: None,
         }
     }
 
@@ -336,13 +340,33 @@ impl<'a> Reply<'a> {
         }
     }
 
+    /// Takes back the message the bot is writing when it only repeats
+    /// `error`: some harnesses say their error as a message before they fail
+    /// the turn with it (claude-agent-acp on a usage limit). The problem
+    /// then takes that message's place instead of following it.
+    pub(crate) fn take_echo(&mut self, error: &str) {
+        let Some(message) = &self.text else {
+            return;
+        };
+        let text = message.text.trim();
+        if text.is_empty() || !error.contains(text) {
+            return;
+        }
+        if let Some(at) = self.said.rfind(text) {
+            self.said.truncate(at);
+        }
+        self.echo = self.text.take();
+        self.dirty = false;
+    }
+
     /// Says why the bot could not go on, in the sentence for that kind of
     /// trouble, and returns the sentence. `turn` is what failed, when the
     /// trouble ended a turn.
     pub(crate) fn problem(&mut self, trouble: &Trouble, subject: &Subject, turn: Option<Turn>) -> String {
         self.close_text();
         let (name, dir) = (&self.bot.name, &self.bot.dir);
-        self.hub.post_problem(name, dir, self.state, trouble, subject, turn)
+        let instead = self.echo.take();
+        self.hub.post_problem_as(name, dir, self.state, trouble, subject, turn, instead)
     }
 
     /// Ends everything still open, however the turn ended.
@@ -416,8 +440,33 @@ impl Hub {
         subject: &Subject,
         turn: Option<Turn>,
     ) -> String {
+        self.post_problem_as(bot, dir, state, trouble, subject, turn, None)
+    }
+
+    /// Like [`post_problem`](Self::post_problem), in the place of the
+    /// message `instead` when given: devices replace it, as a message with
+    /// a known `seq`.
+    #[allow(clippy::too_many_arguments)]
+    fn post_problem_as(
+        &self,
+        bot: &str,
+        dir: &Path,
+        state: &Mutex<State>,
+        trouble: &Trouble,
+        subject: &Subject,
+        turn: Option<Turn>,
+        instead: Option<ChatMessage>,
+    ) -> String {
         let (text, problem) = problem::describe(trouble.kind, subject);
-        let mut message = compose(state, Role::Problem, &text, true);
+        let mut message = match instead {
+            Some(mut message) => {
+                message.role = Role::Problem;
+                message.text = text.clone();
+                message.done = true;
+                message
+            }
+            None => compose(state, Role::Problem, &text, true),
+        };
         message.problem = Some(problem);
         let record = Record {
             seq: message.seq,
@@ -806,6 +855,9 @@ impl Hub {
             // Trying again gives the engine all of it once more.
             if let Some(heard) = heard {
                 text = format!("{heard}\n\n{text}");
+            }
+            if let Err(e) = &outcome {
+                reply.take_echo(&format!("{e:#}"));
             }
             reply.finish();
             let mut said = std::mem::take(&mut reply.said);

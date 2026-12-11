@@ -1160,6 +1160,12 @@ while True:
             update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "t2",
                              "status": "failed"})
             reply({"stopReason": "end_turn"})
+        elif "limit" in said:
+            # claude-agent-acp says a usage limit as a message, then fails.
+            words = "You've hit your limit · resets 5pm"
+            chunk(session, words)
+            send({"jsonrpc": "2.0", "id": message["id"],
+                  "error": {"code": -32603, "message": "Internal error: " + words}})
         elif "explode" in said:
             send({"jsonrpc": "2.0", "id": message["id"],
                   "error": {"code": -32603, "message": "internal error", "data": "token=abc123def456"}})
@@ -1500,6 +1506,30 @@ async fn harness_turns_that_end_badly_say_which_way() {
     // What an engine reports may carry a token; the details do not.
     let detail = details(&client, None).await;
     assert_eq!(detail, "internal error: token=[hidden]");
+
+    // An engine that says its error as a message too: the problem takes
+    // that message's place rather than following it.
+    client.call(say("over the limit")).await.unwrap();
+    let mut seqs = Vec::new();
+    loop {
+        match timeout(WAIT, seen.recv()).await.unwrap().unwrap() {
+            Seen::Chat(_, message) => {
+                assert!(message.role != Role::Bot || !message.done, "{message:?}");
+                seqs.push((message.seq, message.role));
+            }
+            Seen::Answered(_) => break,
+            _ => {}
+        }
+    }
+    let (message, problem) = last_problem(&client).await;
+    assert_eq!((problem.kind, problem.fix), (ProblemKind::Quota, Some(Fix::ChangeEngine)));
+    assert!(message.text.starts_with("Your fake account has run out of credit or reached its usage limit."));
+    // One message after the user's, whether or not its words were seen.
+    let (asked, _) = seqs[0];
+    assert!(seqs.iter().all(|(seq, _)| *seq <= asked + 1), "{seqs:?}");
+    assert_eq!(message.seq, asked + 1);
+    let earlier = history(&client).await;
+    assert!(earlier.iter().all(|m| !m.text.contains("You've hit")), "{earlier:?}");
 
     // A harness that wants the user to sign in says so with ACP's own code.
     point_at_fake_agent(&home.0, "locked");
