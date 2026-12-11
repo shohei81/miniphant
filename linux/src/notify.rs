@@ -3,10 +3,13 @@
 //! server otherwise. Each says what it is about, so that clicking it opens
 //! that; an approval's carries Allow and Deny.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::gio;
+use gtk::{gio, glib};
 
 use crate::app::{self, App};
 use crate::model::{BotRef, MachineId, SessionRef};
@@ -125,11 +128,49 @@ pub fn post(
             );
         }
     }
+    POSTED.with_borrow_mut(|posted| {
+        *posted.entry(id.to_owned()).or_default() += 1;
+    });
     app.app.send_notification(Some(id), &notification);
 }
 
+thread_local! {
+    /// How many times each notification was posted, for a withdrawal to
+    /// tell whether it was posted again since.
+    static POSTED: RefCell<HashMap<String, u64>> = RefCell::default();
+}
+
+/// How long the desktop may take to answer for a notification just posted.
+const SETTLING: Duration = Duration::from_secs(2);
+
+/// Takes a notification away. GLib's backend for the desktop's own
+/// notification server learns a notification's number there only when
+/// the server answers, and a withdrawal before that finds nothing to close:
+/// what another device saw at once, such as a reply in a chat open there,
+/// stayed. So it is withdrawn again once the server has had time to answer,
+/// unless it was posted again in between. The portal takes notifications by
+/// our id, and a second withdrawal there finds nothing.
 pub fn withdraw(app: &adw::Application, id: &str) {
     app.withdraw_notification(id);
+    let Some(posted) = POSTED.with_borrow(|posted| posted.get(id).copied()) else {
+        return;
+    };
+    let app = app.downgrade();
+    let id = id.to_owned();
+    glib::timeout_add_local_once(SETTLING, move || {
+        let current = POSTED.with_borrow_mut(|all| {
+            let current = all.get(&id).copied();
+            if current == Some(posted) {
+                all.remove(&id);
+            }
+            current
+        });
+        if let (Some(app), Some(current)) = (app.upgrade(), current)
+            && current == posted
+        {
+            app.withdraw_notification(&id);
+        }
+    });
 }
 
 #[cfg(test)]

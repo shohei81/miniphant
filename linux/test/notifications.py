@@ -5,8 +5,12 @@ standard output as one JSON line, and can press a notification's button:
 
     notifications.py serve            # run the server
     notifications.py press <id> <key> # as if the user clicked that button
+
+NOTIFY_DELAY=<ms> makes the server answer Notify that much later, as a busy
+desktop shell does.
 """
 import json
+import os
 import sys
 
 from gi.repository import Gio, GLib
@@ -42,7 +46,12 @@ def serve():
             number = replaces or counter[0]
             buttons = dict(zip(actions[::2], actions[1::2]))
             print(json.dumps({"id": number, "app": app, "summary": summary, "body": body, "actions": buttons}), flush=True)
-            invocation.return_value(GLib.Variant("(u)", (number,)))
+            reply = GLib.Variant("(u)", (number,))
+            delay = int(os.environ.get("NOTIFY_DELAY", "0"))
+            if delay:
+                GLib.timeout_add(delay, lambda: invocation.return_value(reply) and False)
+            else:
+                invocation.return_value(reply)
         elif method == "CloseNotification":
             print(json.dumps({"closed": params.unpack()[0]}), flush=True)
             invocation.return_value(None)
