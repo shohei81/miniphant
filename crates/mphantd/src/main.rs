@@ -65,14 +65,16 @@ fn relay_status(home: &std::path::Path) -> Result<()> {
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    // Asked for, the usage is the answer: on stdout, and not a failure.
-    if matches!(args[..], ["--help" | "-h" | "help"]) {
+    // Asked for, after any command, the usage is the answer: on stdout, not
+    // a failure, and before anything is read or written.
+    if args.first() == Some(&"help") || args.iter().any(|a| matches!(*a, "--help" | "-h")) {
         println!("{USAGE}");
         return Ok(());
     }
     let home = store::default_home()?;
     let listen = std::env::var("MPHANT_LISTEN").unwrap_or_else(|_| DEFAULT_ADDR.to_owned());
     let pair = |name: &str, options: &[&str]| -> Result<()> {
+        devices::check_name(name)?;
         if name.starts_with("bot:") {
             bail!("device names starting with `bot:` are reserved for bots");
         }

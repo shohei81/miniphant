@@ -62,8 +62,18 @@ fn lock(home: &Path) -> Result<fs::File> {
     Ok(file)
 }
 
+/// Refuses a device name that would read as an option on a command line,
+/// as `mphd pair --help` once paired a device called `--help`.
+pub fn check_name(name: &str) -> Result<()> {
+    if name.is_empty() || name.starts_with('-') {
+        bail!("a device name cannot be empty or start with `-`");
+    }
+    Ok(())
+}
+
 /// Registers a device and returns its secret, which cannot be shown again.
 pub fn pair(home: &Path, name: &str, control: bool) -> Result<String> {
+    check_name(name)?;
     let _held = lock(home)?;
     let mut devices = list(home)?;
     if devices.iter().any(|d| d.name == name) {
