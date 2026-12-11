@@ -85,7 +85,7 @@ interface CallLine {
 }
 
 /** How many messages of a conversation are loaded and kept. */
-private const val CHAT_LIMIT = 200
+const val CHAT_LIMIT = 200
 
 /** Keeps one live [Hub] per paired machine and publishes what they report. */
 class HubRepository(

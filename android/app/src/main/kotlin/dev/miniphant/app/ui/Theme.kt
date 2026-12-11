@@ -241,6 +241,9 @@ object Sizes {
     val sheet = 360.dp
     val quoteBar = 2.dp
     val amountField = 96.dp
+
+    /** The field that takes the place of a bar's title during a search. */
+    val searchField = 40.dp
 }
 
 /** Everything a screen may use to draw itself. Screens hold no colour, type size, radius or distance of their own. */

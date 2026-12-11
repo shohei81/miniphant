@@ -1,6 +1,7 @@
 package dev.miniphant.app.ui
 
 import androidx.annotation.StringRes
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,8 +17,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.BotKey
+import dev.miniphant.app.CHAT_LIMIT
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
@@ -55,11 +59,24 @@ fun BotScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var startingOver by rememberSaveable { mutableStateOf(false) }
     var removing by rememberSaveable { mutableStateOf(false) }
+    val search = rememberSearch()
+    BackHandler(enabled = search.open, onBack = search::close)
+    // Up to the newest messages are loaded; whether that is all of the conversation is said in the field.
+    val loaded = hubs.chats.collectAsStateWithLifecycle().value[key].orEmpty().size
 
     Page(
         top = {
             Column {
-                DetailBar(title, onBack, second = listOfNotNull(bot?.engine, bot?.model).joinToString(" · ")) {
+                if (search.open) {
+                    SearchBar(
+                        search,
+                        if (loaded < CHAT_LIMIT) {
+                            stringResource(R.string.search_conversation)
+                        } else {
+                            pluralStringResource(R.plurals.search_messages, CHAT_LIMIT, CHAT_LIMIT)
+                        },
+                    )
+                } else DetailBar(title, onBack, second = listOfNotNull(bot?.engine, bot?.model).joinToString(" · ")) {
                     CallButton(
                         machine,
                         commands,
@@ -75,6 +92,14 @@ fun BotScreen(
                             onClick = { menuOpen = true },
                         )
                         Menu(menuOpen, onDismiss = { menuOpen = false }) {
+                            MenuItem(
+                                stringResource(R.string.search),
+                                onClick = {
+                                    menuOpen = false
+                                    tab = BotTab.Chat
+                                    search.show()
+                                },
+                            )
                             MenuItem(
                                 stringResource(R.string.new_conversation),
                                 onClick = {
@@ -105,7 +130,11 @@ fun BotScreen(
                 Tabs(
                     BotTab.entries,
                     selected = tab,
-                    onSelect = { tab = it },
+                    onSelect = {
+                        tab = it
+                        // Only the chat is searched.
+                        if (it != BotTab.Chat) search.close()
+                    },
                     Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x8),
                 ) { stringResource(it.label) }
             }
@@ -119,7 +148,16 @@ fun BotScreen(
             // The hub has not listed its bots yet, e.g. right after the app was restored.
             bot == null -> Column(modifier) { MachineHeader(machine, named = false) }
             tab == BotTab.Routines -> Routines(hubs, machine, bot, commands, onAddRoutine, modifier)
-            else -> ChatPane(hubs, machine, bot, commands, onEdit = onEdit, onVoice = onVoice, modifier)
+            else -> ChatPane(
+                hubs,
+                machine,
+                bot,
+                commands,
+                onEdit = onEdit,
+                onVoice = onVoice,
+                search = search,
+                modifier = modifier,
+            )
         }
     }
 

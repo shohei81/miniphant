@@ -2,6 +2,7 @@ package dev.miniphant.app.ui
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,21 +15,28 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.node.Ref
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import kotlin.math.roundToInt
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
@@ -93,10 +101,15 @@ fun SessionScreen(
     val known = lastSeen.value
     val commands = rememberCommands()
     var menuOpen by remember { mutableStateOf(false) }
+    val search = rememberSearch()
+    BackHandler(enabled = search.open, onBack = search::close)
 
     Page(
         top = {
-            DetailBar(
+            if (search.open) {
+                val lines = SCREEN_LINES.toInt()
+                SearchBar(search, pluralStringResource(R.plurals.search_lines, lines, lines))
+            } else DetailBar(
                 title = known?.name ?: machine.name,
                 onBack = onBack,
                 second = known?.let { "${it.agent} · ${machine.name}" },
@@ -108,6 +121,13 @@ fun SessionScreen(
                         onClick = { menuOpen = true },
                     )
                     Menu(menuOpen, onDismiss = { menuOpen = false }) {
+                        MenuItem(
+                            stringResource(R.string.search),
+                            onClick = {
+                                menuOpen = false
+                                search.show()
+                            },
+                        )
                         MenuLabel(stringResource(R.string.keys))
                         for (quick in keys) {
                             MenuItem(
@@ -127,7 +147,7 @@ fun SessionScreen(
         // The whole page rather than its content, so that a refusal also stays above the keyboard.
         keyboard = true,
     ) { padding ->
-        SessionPane(hubs, machine, key, commands, Modifier.fillMaxSize().padding(padding))
+        SessionPane(hubs, machine, key, commands, search, Modifier.fillMaxSize().padding(padding))
     }
 }
 
@@ -188,6 +208,7 @@ private fun SessionPane(
     machine: MachineState,
     key: SessionKey,
     commands: Commands,
+    search: Search,
     modifier: Modifier = Modifier,
 ) {
     val session = machine.sessions.find { it.id == key.sessionId }
@@ -204,7 +225,7 @@ private fun SessionPane(
 
     Column(modifier) {
         Line()
-        Terminal(terminal.text, Modifier.weight(1f))
+        Terminal(terminal.text, search, Modifier.weight(1f))
         if (trouble != null) {
             Problem(trouble, rail = Theme.space.x16)
         } else if (machine.readOnly) {
@@ -237,27 +258,53 @@ private fun SessionPane(
     }
 }
 
-/** Terminal text as text: in ink on the background, whatever colours the terminal itself has. */
+/**
+ * Terminal text as text: in ink on the background, whatever colours the
+ * terminal itself has. While [search] looks for something, its matches are
+ * marked and the current one is scrolled into view.
+ */
 @Composable
-private fun Terminal(text: String, modifier: Modifier = Modifier) {
+private fun Terminal(text: String, search: Search, modifier: Modifier = Modifier) {
     val vertical = rememberScrollState()
+    val horizontal = rememberScrollState()
+    val query = search.looking
+    val found = remember(text, query) { query?.let { occurrences(text, it) }.orEmpty() }
+    SideEffect { search.total = found.size }
+    val current = if (query == null) -1 else search.current
+
     // New output is followed only from the bottom, so reading further up is
-    // not interrupted once a second.
+    // not interrupted once a second; nor is a search.
+    val searching by rememberUpdatedState(query != null)
     var followed by remember { mutableIntStateOf(0) }
     LaunchedEffect(vertical.maxValue) {
-        if (vertical.value >= followed) vertical.scrollTo(vertical.maxValue)
+        if (!searching && vertical.value >= followed) vertical.scrollTo(vertical.maxValue)
         followed = vertical.maxValue
     }
+
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val density = LocalDensity.current
+    val start = found.getOrNull(current)
+    LaunchedEffect(start, layout) {
+        val shown = layout ?: return@LaunchedEffect
+        if (start == null || start >= shown.layoutInput.text.length) return@LaunchedEffect
+        val (top, side) = with(density) { Theme.space.x12.toPx() to Theme.space.x16.toPx() }
+        // A third of the way in, so that what surrounds it shows as well.
+        val line = shown.getLineTop(shown.getLineForOffset(start))
+        vertical.scrollTo((line + top - vertical.viewportSize / 3f).roundToInt())
+        horizontal.scrollTo((shown.getHorizontalPosition(start, true) + side - horizontal.viewportSize / 3f).roundToInt())
+    }
+
     SelectionContainer(modifier.fillMaxWidth()) {
         Text(
-            text,
+            highlighted(AnnotatedString(text), query?.let { Highlight(it, current) }),
             Modifier
                 .fillMaxSize()
                 .verticalScroll(vertical)
-                .horizontalScroll(rememberScrollState())
+                .horizontalScroll(horizontal)
                 .padding(horizontal = Theme.space.x16, vertical = Theme.space.x12),
             style = Theme.type.terminal,
             softWrap = false,
+            onTextLayout = { layout = it },
         )
     }
 }

@@ -61,6 +61,7 @@ fun BotProblem(
     fixed: Boolean = false,
     busy: Boolean = false,
     onKeyStored: () -> Unit = {},
+    highlight: Highlight? = null,
 ) {
     // An older hub sends the words only: there is nothing to offer and no detail to ask for.
     val problem = message.problem
@@ -116,6 +117,7 @@ fun BotProblem(
         } else {
             null
         },
+        highlight = highlight,
     )
 
     if (addingKey && secret != null) {

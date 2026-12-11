@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
@@ -33,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,6 +63,7 @@ fun ChatPane(
     commands: Commands,
     onEdit: () -> Unit,
     onVoice: () -> Unit,
+    search: Search,
     modifier: Modifier = Modifier,
 ) {
     val key = BotKey(machine.id, bot.name)
@@ -88,14 +91,38 @@ fun ChatPane(
             if (!scrolling) following = !list.canScrollBackward
         }
     }
+    val query = search.looking
     LaunchedEffect(messages.lastOrNull(), approvals.size, bot.busy) {
-        if (following) list.scrollToItem(0)
+        if (following && query == null) list.scrollToItem(0)
     }
     var draft by rememberSaveable(key) { mutableStateOf("") }
     val standings = remember(messages) { standings(messages) }
     // For each key stored from here, the newest message there was then: the
     // problems up to it that asked for that key are dealt with.
     val keyed = rememberSaveable(key, saver = keyedSaver) { mutableStateMapOf() }
+
+    // How many matches each message has, oldest first, and so where the current one is.
+    val counts = remember(messages, query) { if (query == null) emptyList() else messages.map { it.matches(query) } }
+    val total = counts.sum()
+    SideEffect { search.total = total }
+    val current = if (query == null) -1 else search.current
+    // The message holding the current match, and how many matches come before it.
+    val (holder, before) = remember(counts, current) {
+        var skipped = 0
+        var at = -1
+        for ((index, count) in counts.withIndex()) {
+            if (current < skipped + count) {
+                at = index
+                break
+            }
+            skipped += count
+        }
+        at to skipped
+    }
+    LaunchedEffect(holder, current) {
+        // The list stands on its newest entry, after the approvals.
+        if (holder >= 0) list.scrollToItem(approvals.size + messages.lastIndex - holder)
+    }
 
     Column(modifier) {
         if (messages.isEmpty() && approvals.isEmpty()) {
@@ -119,7 +146,10 @@ fun ChatPane(
                     val earlier = newestFirst.getOrNull(index + 1)
                     val joined = message.isStep && earlier?.isStep == true
                     val gap = if (joined || earlier == null) Theme.size.none else Theme.space.x14
-                    Message(message, Modifier.padding(top = gap)) { modifier ->
+                    val highlight = query?.let {
+                        Highlight(it, if (messages.lastIndex - index == holder) current - before else -1)
+                    }
+                    Message(message, Modifier.padding(top = gap), highlight) { modifier ->
                         val standing = standings[message.seq]
                         val problem = message.problem
                         val secret = problem?.secret
@@ -139,6 +169,7 @@ fun ChatPane(
                             onKeyStored = {
                                 if (secret != null) keyed[secret] = messages.lastOrNull()?.seq?.toLong() ?: 0L
                             },
+                            highlight = highlight,
                         )
                     }
                 }
@@ -172,6 +203,10 @@ fun ChatPane(
 
 /** Something the bot did. A line saying that another engine answers from here on has the role, and is not one. */
 private val ChatMessage.isStep: Boolean get() = role == ChatRole.ACTION && !engineChanged
+
+/** How many times [query] is in what this message shows. */
+private fun ChatMessage.matches(query: String): Int =
+    if (role == ChatRole.BOT) markdownMatches(text, query) else occurrences(text, query).size
 
 /** How a problem stands in its conversation. */
 private class Standing(
@@ -212,24 +247,31 @@ private val keyedSaver = listSaver<SnapshotStateMap<String, Long>, String>(
     },
 )
 
-/** One entry of the conversation. A problem is drawn by [problem], which knows what can be done about it. */
+/**
+ * One entry of the conversation, with what is searched for in it
+ * [highlight]ed. A problem is drawn by [problem], which knows what can be
+ * done about it.
+ */
 @Composable
 private fun Message(
     message: ChatMessage,
     modifier: Modifier = Modifier,
+    highlight: Highlight? = null,
     problem: @Composable (Modifier) -> Unit,
 ) {
     when (message.role) {
-        ChatRole.USER -> Said(message.text, label = null, modifier)
+        ChatRole.USER -> Said(message.text, label = null, modifier, highlight)
 
-        ChatRole.ROUTINE -> Said(message.text, label = stringResource(R.string.chat_from_routine), modifier)
+        ChatRole.ROUTINE -> Said(message.text, stringResource(R.string.chat_from_routine), modifier, highlight)
 
         // Selectable: an answer is often something to copy.
-        ChatRole.BOT -> SelectionContainer(modifier) { MarkdownText(message.text, Modifier.fillMaxWidth()) }
+        ChatRole.BOT -> SelectionContainer(modifier) {
+            MarkdownText(message.text, Modifier.fillMaxWidth(), highlight = highlight)
+        }
 
         // Written by Miniphant, not done by the bot: the conversation goes on, so it only marks the place.
         ChatRole.ACTION if message.engineChanged -> Text(
-            message.text,
+            highlighted(AnnotatedString(message.text), highlight),
             modifier.fillMaxWidth(),
             style = Theme.type.label,
             color = Theme.colors.tertiary,
@@ -243,7 +285,12 @@ private fun Message(
         ) {
             if (!message.done) Spinner()
             Text(
-                if (message.failed) stringResource(R.string.chat_action_failed, message.text) else message.text,
+                highlighted(
+                    AnnotatedString(
+                        if (message.failed) stringResource(R.string.chat_action_failed, message.text) else message.text,
+                    ),
+                    highlight,
+                ),
                 style = Theme.type.second,
                 color = if (message.failed) Theme.colors.danger else Theme.colors.secondary,
                 maxLines = 1,
@@ -257,7 +304,7 @@ private fun Message(
 
 /** Something said to the bot, by the user or, with a [label], on their behalf. */
 @Composable
-private fun Said(text: String, label: String?, modifier: Modifier = Modifier) {
+private fun Said(text: String, label: String?, modifier: Modifier = Modifier, highlight: Highlight? = null) {
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Column(
             Modifier
@@ -268,7 +315,7 @@ private fun Said(text: String, label: String?, modifier: Modifier = Modifier) {
                 .padding(horizontal = Theme.space.x14, vertical = Theme.space.x8),
         ) {
             if (label != null) Text(label, style = Theme.type.label, color = Theme.colors.secondary)
-            Text(text, style = Theme.type.body)
+            Text(highlighted(AnnotatedString(text), highlight), style = Theme.type.body)
         }
     }
 }

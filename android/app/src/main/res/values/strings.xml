@@ -135,6 +135,21 @@
     </plurals>
     <string name="no_routines">No routines. A routine is work the bot starts by itself, at a time of day or on an interval.</string>
     <string name="add_routine">Add routine</string>
+    <string name="search">Search</string>
+    <string name="search_close">Close search</string>
+    <string name="search_previous">Previous match</string>
+    <string name="search_next">Next match</string>
+    <string name="search_none">No matches</string>
+    <string name="search_count">%1$d of %2$d</string>
+    <plurals name="search_lines">
+        <item quantity="one">Search the last %1$d line</item>
+        <item quantity="other">Search the last %1$d lines</item>
+    </plurals>
+    <plurals name="search_messages">
+        <item quantity="one">Search the last %1$d message</item>
+        <item quantity="other">Search the last %1$d messages</item>
+    </plurals>
+    <string name="search_conversation">Search this conversation</string>
     <string name="new_routine_for">New routine for %1$s</string>
     <string name="routine_until">%1$s · until %2$s</string>
     <string name="routine_reports">Reports only</string>

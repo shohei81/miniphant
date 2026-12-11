@@ -2,6 +2,18 @@ package dev.miniphant.app.ui
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -471,9 +483,10 @@ fun ProblemMessage(
     fix: String? = null,
     onFix: () -> Unit = {},
     onDetails: (() -> Unit)? = null,
+    highlight: Highlight? = null,
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
-        Text(text, style = style, color = Theme.colors.danger)
+        Text(highlighted(AnnotatedString(text), highlight), style = style, color = Theme.colors.danger)
         if (onRetry != null || fix != null || onDetails != null) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(Theme.space.x8),
@@ -1057,6 +1070,7 @@ fun Well(
     maxHeight: Dp = Dp.Unspecified,
     selectable: Boolean = true,
     wraps: Boolean = false,
+    highlight: Highlight? = null,
 ) {
     Box(
         modifier
@@ -1067,7 +1081,7 @@ fun Well(
     ) {
         val body = @Composable {
             Text(
-                text,
+                highlighted(AnnotatedString(text), highlight),
                 Modifier
                     .then(if (maxHeight != Dp.Unspecified) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                     .then(if (wraps) Modifier else Modifier.horizontalScroll(rememberScrollState()))
@@ -1242,4 +1256,199 @@ fun ConfirmDialog(
             PillButton(confirm, onConfirm, Modifier.weight(1f), kind = ButtonKind.Danger)
         },
     )
+}
+
+// ---------------------------------------------------------------- search
+
+/**
+ * A search in what a screen shows. Matches are counted back from the
+ * newest, so the first one shown is the latest and text added below does
+ * not move the current one. The content searched says how many matches
+ * there are in [total].
+ */
+@Stable
+class Search {
+    var open by mutableStateOf(false)
+        private set
+    var query by mutableStateOf("")
+        private set
+
+    /** How many matches the content has for [query]. Set by the content. */
+    var total by mutableIntStateOf(0)
+
+    /** The current match, counted back from the newest. */
+    private var back by mutableIntStateOf(0)
+
+    /** What to look for, while there is something. */
+    val looking: String? get() = query.takeIf { open && it.isNotEmpty() }
+
+    /** The current match, counted from the oldest; -1 while there is none. */
+    val current: Int get() = if (total == 0) -1 else total - 1 - back.coerceAtMost(total - 1)
+
+    fun show() {
+        open = true
+    }
+
+    fun close() {
+        open = false
+        query = ""
+        back = 0
+    }
+
+    fun find(text: String) {
+        query = text
+        back = 0
+    }
+
+    /** The match before the current one, further up. */
+    fun previous() {
+        if (total > 0) back = (back.coerceAtMost(total - 1) + 1) % total
+    }
+
+    fun next() {
+        if (total > 0) back = (back.coerceAtMost(total - 1) - 1 + total) % total
+    }
+
+    companion object {
+        /** Keeps a search open, with what it looks for, when the activity is made again. */
+        val Saver = listSaver<Search, Any>(
+            save = { listOf(it.open, it.query, it.back) },
+            restore = { saved ->
+                Search().apply {
+                    open = saved[0] as Boolean
+                    query = saved[1] as String
+                    back = saved[2] as Int
+                }
+            },
+        )
+    }
+}
+
+@Composable
+fun rememberSearch(): Search = rememberSaveable(saver = Search.Saver) { Search() }
+
+/** Where [query] starts in [text], case aside, one match after the other. */
+fun occurrences(text: String, query: String): List<Int> {
+    if (query.isEmpty()) return emptyList()
+    val found = ArrayList<Int>()
+    var at = text.indexOf(query, ignoreCase = true)
+    while (at >= 0) {
+        found += at
+        at = text.indexOf(query, at + query.length, ignoreCase = true)
+    }
+    return found
+}
+
+/**
+ * What is looked for in one piece of text, and which of its matches there,
+ * counted from the start of the piece, is the current one: -1 for none.
+ */
+@Immutable
+data class Highlight(val query: String, val current: Int = -1) {
+    /** The same, for the piece that follows [skipped] matches of this one. */
+    fun after(skipped: Int): Highlight = copy(current = current - skipped)
+}
+
+/** [text] with every match of [highlight] on the pressed fill, and the current one underlined as well. No colour. */
+@Composable
+fun highlighted(text: AnnotatedString, highlight: Highlight?): AnnotatedString {
+    val fill = Theme.colors.fillPressed
+    return remember(text, highlight, fill) {
+        val found = highlight?.let { occurrences(text.text, it.query) }.orEmpty()
+        if (highlight == null || found.isEmpty()) {
+            text
+        } else {
+            buildAnnotatedString {
+                append(text)
+                for ((index, start) in found.withIndex()) {
+                    val current = index == highlight.current
+                    addStyle(
+                        SpanStyle(background = fill, textDecoration = if (current) TextDecoration.Underline else null),
+                        start,
+                        start + highlight.query.length,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * What takes the place of a [DetailBar] while [search] is open: back closes
+ * it, a pill field with how many matches there are, and the ways to the
+ * previous and the next match. [placeholder] says how far back the text
+ * searched goes.
+ */
+@Composable
+fun SearchBar(search: Search, placeholder: String) {
+    val colors = Theme.colors
+    val state = rememberText(search.query, search::find)
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val total = search.total
+    Bar(
+        startPadding = Theme.space.x4,
+        actions = {
+            IconAction(
+                R.drawable.ic_chevron_up,
+                stringResource(R.string.search_previous),
+                search::previous,
+                enabled = total > 0,
+            )
+            IconAction(
+                R.drawable.ic_chevron_down,
+                stringResource(R.string.search_next),
+                search::next,
+                enabled = total > 0,
+            )
+        },
+    ) {
+        IconAction(R.drawable.ic_back, stringResource(R.string.search_close), search::close)
+        Row(
+            Modifier
+                .weight(1f)
+                .heightIn(min = Theme.size.searchField)
+                .border(Theme.size.line, colors.line, Pill)
+                .padding(horizontal = Theme.space.x14),
+            horizontalArrangement = Arrangement.spacedBy(Theme.space.x8),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicTextField(
+                state = state,
+                modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = placeholder },
+                textStyle = Theme.type.body.copy(color = colors.ink),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
+                // From the newest match, the keyboard's own button goes further back.
+                onKeyboardAction = { search.previous() },
+                lineLimits = TextFieldLineLimits.SingleLine,
+                cursorBrush = SolidColor(colors.ink),
+                decorator = TextFieldDecorator { inner ->
+                    Box {
+                        if (state.text.isEmpty()) {
+                            Text(
+                                placeholder,
+                                style = Theme.type.body,
+                                color = colors.tertiary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        inner()
+                    }
+                },
+            )
+            if (search.query.isNotEmpty()) {
+                Text(
+                    if (total == 0) {
+                        stringResource(R.string.search_none)
+                    } else {
+                        stringResource(R.string.search_count, search.current + 1, total)
+                    },
+                    style = Theme.type.second,
+                    color = colors.secondary,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
 }

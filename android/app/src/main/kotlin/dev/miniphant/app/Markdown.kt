@@ -305,7 +305,8 @@ object Markdown {
             Block.Rule -> ""
         }
 
-    private fun plain(inlines: List<Inline>): String =
+    /** What [inlines] show, as one string: what a paragraph or heading reads. */
+    fun plain(inlines: List<Inline>): String =
         inlines.joinToString("") {
             when (it) {
                 is Inline.Text -> it.text

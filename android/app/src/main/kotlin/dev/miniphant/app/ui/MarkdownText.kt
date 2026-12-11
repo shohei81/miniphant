@@ -34,36 +34,63 @@ import dev.miniphant.app.Markdown.Inline
  * underlined. Links open in the browser.
  */
 @Composable
-fun MarkdownText(text: String, modifier: Modifier = Modifier, style: TextStyle = Theme.type.body) {
+fun MarkdownText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = Theme.type.body,
+    highlight: Highlight? = null,
+) {
     val blocks = remember(text) { Markdown.parse(text) }
-    Blocks(blocks, style, modifier)
+    Blocks(blocks, style, modifier, highlight)
 }
 
+/** How many matches of [query] [MarkdownText] shows for [text]: what it shows, not how it is written. */
+fun markdownMatches(text: String, query: String): Int = matches(Markdown.parse(text), query)
+
+private fun matches(blocks: List<Block>, query: String): Int = blocks.sumOf { matches(it, query) }
+
+private fun matches(block: Block, query: String): Int =
+    when (block) {
+        is Block.Paragraph -> occurrences(Markdown.plain(block.text), query).size
+        is Block.Heading -> occurrences(Markdown.plain(block.text), query).size
+        is Block.Code -> occurrences(block.text, query).size
+        is Block.Items -> block.items.sumOf { matches(it, query) }
+        is Block.Quote -> matches(block.blocks, query)
+        Block.Rule -> 0
+    }
+
+/** [highlight] counts its current match from the start of [blocks]. */
 @Composable
-private fun Blocks(blocks: List<Block>, style: TextStyle, modifier: Modifier = Modifier) {
+private fun Blocks(blocks: List<Block>, style: TextStyle, modifier: Modifier = Modifier, highlight: Highlight? = null) {
     val code = Theme.colors.fill
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
+        var skipped = 0
         for (block in blocks) {
+            val here = highlight?.after(skipped)
+            if (highlight != null) skipped += matches(block, highlight.query)
             when (block) {
-                is Block.Paragraph -> Text(styled(block.text, code), style = style)
+                is Block.Paragraph -> Text(highlighted(styled(block.text, code), here), style = style)
 
                 is Block.Heading -> Text(
-                    styled(block.text, code),
+                    highlighted(styled(block.text, code), here),
                     style = if (block.level == 1) Theme.type.barTitle else style.copy(fontWeight = FontWeight.SemiBold),
                 )
 
                 // Inside the answer's own selection already.
-                is Block.Code -> Well(block.text, selectable = false)
+                is Block.Code -> Well(block.text, selectable = false, highlight = here)
 
                 is Block.Items -> Column(verticalArrangement = Arrangement.spacedBy(Theme.space.x4)) {
+                    var inItems = 0
                     for ((index, item) in block.items.withIndex()) {
+                        val itemHighlight = here?.after(inItems)
+                        if (here != null) inItems += matches(item, here.query)
                         Row {
                             Text(
                                 block.first?.let { "${it + index}." } ?: "•",
                                 Modifier.widthIn(min = Theme.space.x20).padding(end = Theme.space.x4),
                                 style = style,
                             )
-                            Blocks(item, style)
+                            Blocks(item, style, highlight = itemHighlight)
                         }
                     }
                 }
@@ -80,6 +107,7 @@ private fun Blocks(blocks: List<Block>, style: TextStyle, modifier: Modifier = M
                                 drawLine(bar, Offset(stroke / 2, 0f), Offset(stroke / 2, size.height), stroke)
                             }
                             .padding(start = Theme.space.x12),
+                        highlight = here,
                     )
                 }
 
