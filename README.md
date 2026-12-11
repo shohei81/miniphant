@@ -70,34 +70,38 @@ pinned, and a device can be revoked in one command.
 
 ### On a Mac, without a terminal
 
-1. Download the disk image from the
-   [Releases page](https://github.com/shohei81/miniphant/releases) (none is
-   published yet; until then, build the app as below). It is for Apple
-   silicon.
+1. Download `Miniphant-<version>.dmg` from the
+   [Releases page](https://github.com/shohei81/miniphant/releases). It is for
+   Apple silicon and macOS 14 or later. The releases so far are
+   pre-releases.
 2. Drag Miniphant to Applications and open it. The builds are not signed by
-   a known developer yet, so macOS refuses the first time: open it from
-   System Settings › Privacy & Security › Open Anyway.
+   a known developer yet, so macOS refuses the first time: open
+   System Settings › Privacy & Security, choose Open Anyway next to
+   Miniphant, and confirm.
 3. Choose **Run the hub**. The app starts the hub on this Mac, from then on
    at every login, and connects to it.
 4. Choose **New bot**, pick an engine you use, and say something.
 
-To use it from a phone, Settings › Devices › Pair a phone shows a code for
-the Android app; the same page says what the phone needs to reach this Mac.
+To use it from a phone, install the Android app (the `.apk` on the same
+page; your phone asks you to allow installing it from the browser), then
+Settings › Devices › Pair a phone shows a code for it; the same page says
+what the phone needs to reach this Mac.
 Settings › General can stop the hub, install the `mph` and `mphd` commands,
 or uninstall the hub. [docs/packaging.md](docs/packaging.md) has the details,
 including what an unsigned build means for updates.
 
 ### On Linux
 
-1. Install the hub for your user; it runs as a systemd user service:
+1. Install the hub for your user; it runs as a systemd user service. The
+   releases so far are pre-releases, which the installer has to be told:
 
    ```sh
-   curl -fsSL https://github.com/shohei81/miniphant/releases/latest/download/install.sh | sh
+   curl -fsSL https://github.com/shohei81/miniphant/releases/download/v0.1.0/install.sh | MPH_VERSION=v0.1.0 sh
    ```
 
-2. Install the app from the release's Flatpak (`…-linux-x86_64.flatpak` or
-   `…-linux-arm64.flatpak`; none is published yet). It runs on the GNOME
-   runtime, which comes from Flathub:
+2. Install the app from the release's Flatpak (`…-linux-arm64.flatpak`;
+   0.1.0 has none for x86_64). It runs on the GNOME runtime, which comes
+   from Flathub:
 
    ```sh
    flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -154,7 +158,8 @@ mph prompt w1:p2 run the tests
 
 ### The apps from source
 
-None of the apps is signed or published yet. Built from source, the Mac app
+The released apps are not signed by a known developer yet (the Mac app is
+ad-hoc signed, the APK debug-signed). Built from source, the Mac app
 carries the hub and `mph` like a downloaded one.
 
 ```sh
@@ -177,11 +182,18 @@ mphd pair phone --addr 100.64.0.7:4747
 ```
 
 Run a hub on every machine you want to see, and pair your devices with each.
-On a machine without the Mac app, a release has the hub on its own: a
-Homebrew formula (meant for `brew install shohei81/tap/miniphant` and
-`brew services start miniphant`, once it is in that tap), archives for
-macOS and Linux, and an `install.sh` that sets the hub up as a systemd user
-service on Linux.
+On a machine without the Mac app, install the hub on its own. On a Mac, with
+Homebrew, which builds it from the release's source:
+
+```sh
+brew trust --formula shohei81/tap/miniphant    # Homebrew loads other taps' formulae only once trusted
+brew install shohei81/tap/miniphant
+brew services start miniphant    # or run mphd yourself
+```
+
+On Linux, `install.sh` does the same with systemd ([On Linux](#on-linux)).
+Each release also has `mphd` and `mph` as archives for macOS (Apple
+silicon) and Linux (x86_64, arm64).
 
 ## Bots
 
@@ -538,9 +550,10 @@ Early. Nobody uses it day to day yet.
   show the design the apps are being moved to.
 - Voice calls have only run against a scripted provider, never a real one or
   a real microphone.
-- The apps are unsigned and unpublished; a tag builds a draft release
-  (`.github/workflows/release.yml`), which has not run yet. There is no iOS
-  app.
+- 0.1.0 is a pre-release. Its Mac app is ad-hoc signed and not notarized,
+  its APK debug-signed, and it has no x86_64 Flatpak. It was built on a Mac
+  by hand; the release workflow (`.github/workflows/release.yml`) has not
+  run on GitHub yet. There is no iOS app.
 
 ## Development
 

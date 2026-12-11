@@ -22,7 +22,11 @@ release with:
 The owner reads the draft and publishes it. `.github/workflows/ci.yml` runs
 `cargo clippy` and `cargo test` on every push, on macOS and Linux.
 
-The workflows have been checked with `actionlint` but not yet run on GitHub.
+The workflows have been checked with `actionlint` but not yet run on GitHub:
+when 0.1.0 was tagged, GitHub Actions would not start jobs for the account.
+0.1.0 was built by hand on an Apple silicon Mac instead, with the steps
+under [Building a release by hand](#building-a-release-by-hand), and
+published as a pre-release.
 
 ## The Mac app
 
@@ -99,7 +103,9 @@ on. Pair a phone (Settings › Devices) explains which one a phone can reach.
 
 The app asks GitHub for the newest release once a day (and when asked in
 Settings › General) and, when one is newer, offers to open its page. It
-downloads and installs nothing itself.
+downloads and installs nothing itself. GitHub's newest release leaves out
+pre-releases, so while every release is one (0.1.0 is), the app finds no
+update.
 
 What remains, for when releases are signed: installing updates in the app
 with [Sparkle](https://sparkle-project.org). Sparkle checks each download
@@ -114,23 +120,25 @@ On another Mac, `packaging/homebrew/miniphant.rb` builds `mphd` and `mph`
 from the tagged source, and `brew services` runs the hub:
 
 ```sh
+brew trust --formula shohei81/tap/miniphant   # Homebrew loads other taps' formulae only once trusted
 brew install shohei81/tap/miniphant
 brew services start miniphant
 ```
 
 Homebrew installs formulae from taps only, so each release's
-`miniphant.rb` (with the tag's address and checksum filled in) is to be
-copied into the owner's tap, `shohei81/homebrew-tap`; it is not there yet.
-The formula has passed `brew style` apart from the Sorbet and frozen
-string comments that apply only outside a tap. It has not been installed
-with `brew`, which would have needed a tap on this machine's Homebrew; the
-commands of its `install` and `test` blocks were run by hand instead.
+`miniphant.rb` (with the tag's address and checksum filled in) is copied
+into the owner's tap, `shohei81/homebrew-tap`, as `Formula/miniphant.rb`,
+in a commit named `miniphant <version>`. 0.1.0's passed
+`brew audit --strict --online`, built with `brew install --build-from-source`
+(Homebrew 7.0) and passed `brew test`, and its `mphd` and `mph` ran; the
+service was not started.
 
 On Linux, `install.sh` downloads the release's archive for the machine,
 checks it against `SHA256SUMS`, puts `mphd` and `mph` in `~/.local/bin` and
 runs the hub as a systemd user service (`~/.config/systemd/user/mphd.service`).
 `MPH_LISTEN` sets the address, `MPH_VAULT=secret-service` keeps app secrets
-in the desktop's keyring instead of a file.
+in the desktop's keyring instead of a file. GitHub's latest release leaves
+out pre-releases, so for one `MPH_VERSION` has to name it.
 
 `packaging/linux/test/try.sh <dir>` tries this in a Debian 13 container
 with systemd as init, from a directory with an archive and `SHA256SUMS`
@@ -145,6 +153,13 @@ arm64 for x86_64 and run by Docker's emulator, which cannot run `rustc`
 itself; two hub tests fail there and only there, because the emulator
 reports a missing program as one that started and exited 127. The
 service has not run on x86_64.
+
+0.1.0's archives, the files that were published, were tried: the arm64
+one through `try.sh` (the unit ran the archive's `mphd`, and the Mac's
+`mph` from the macOS archive paired with it and listed its bots and
+sessions), and both Linux ones by hand in Debian containers, x86_64 under
+emulation: the hub started, `mphd pair` paired `mph`, and `mph bots`
+answered.
 
 ## The Linux app
 
@@ -219,9 +234,42 @@ All are optional; each group turns one thing on.
 | `ANDROID_KEYSTORE` | The release keystore, base64-encoded. |
 | `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | Its password, the key's alias and the key's password. |
 
-## Building unsigned by hand
+## Building a release by hand
+
+What `release.yml` does, on an Apple silicon Mac, unsigned. Give each
+command the tag as `MPH_VERSION`, e.g. `v1.2.3`.
 
 ```sh
 packaging/macos/release.sh            # packaging/macos/out/Miniphant-<version>.dmg, ad-hoc
 cd android && ./build-rust.sh && ./gradlew assembleRelease   # debug-signed APK
 ```
+
+`build-rust.sh` expects Cargo's output in `target/`, so run it without
+`CARGO_TARGET_DIR`. `release.sh` leaves `mphd` and `mph` for the macOS
+archive in `target/release`.
+
+The Linux programs are cross-compiled with
+[cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild), which uses
+[Zig](https://ziglang.org) as the C compiler and linker, against glibc 2.28:
+
+```sh
+cargo install --locked cargo-zigbuild      # and zig on PATH
+rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
+cargo zigbuild --release --locked -p mphantd -p mphant --target x86_64-unknown-linux-gnu.2.28
+cargo zigbuild --release --locked -p mphantd -p mphant --target aarch64-unknown-linux-gnu.2.28
+```
+
+The arm64 Flatpak is built in a Docker container from
+`linux/test/Dockerfile`, privileged so that `flatpak-builder` can sandbox
+its builds, with the commands under [The Linux app](#the-linux-app). The
+Mac's Docker cannot build the x86_64 one in reasonable time, so 0.1.0
+has none.
+
+Each archive is a directory `miniphant-hub-<version>-<os>-<arch>` holding
+`mphd`, `mph`, `LICENSE` and `README.md`. Pack it with
+`COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs --uid 0 --gid 0 -czf …`,
+or macOS's tar adds `._` files to it. `SHA256SUMS` is
+`shasum -a 256 -- *` over all the files, and `miniphant.rb` is the formula
+with the tag's source address and its checksum filled in, as the workflow
+does. `gh release create <tag> --prerelease --verify-tag` publishes them,
+and the formula goes to the tap as above.
