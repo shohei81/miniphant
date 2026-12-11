@@ -97,7 +97,8 @@ fn pair(home: &Path, name: &str, control: bool) -> PairingCode {
 
 /// Answers like herdr with two agents in one workspace, and forwards every
 /// control request it receives. Starting an agent adds a third one in a new
-/// workspace, announced to event subscribers; the kind `nonsense` is refused.
+/// workspace, announced to event subscribers; the kind `nonsense` and the
+/// taken agent name `helper` are refused.
 /// The latest event subscription is kept in `subscription.json`.
 fn start_herdr(home: &Path) -> mpsc::UnboundedReceiver<Value> {
     let listener = UnixListener::bind(common::herdr_socket(home)).unwrap();
@@ -171,6 +172,9 @@ fn start_herdr(home: &Path) -> mpsc::UnboundedReceiver<Value> {
                         Ok(json!({ "root_pane": {
                             "pane_id": "w2:p1", "terminal_id": "term_bot", "workspace_id": "w2",
                         }}))
+                    }
+                    "agent.start" if request["params"]["name"] == "helper" => {
+                        Err(json!({ "code": "agent_name_taken", "message": "name used" }))
                     }
                     "agent.start" if request["params"]["kind"] == "nonsense" => {
                         Err(json!({ "code": "unknown_kind", "message": "no such agent kind" }))
@@ -605,6 +609,78 @@ async fn control_device_drives_the_session_by_pane() {
         panic!("unknown session did not fail");
     };
     assert_eq!(message, "no such session");
+}
+
+#[tokio::test]
+async fn a_new_session_opens_in_herdr_with_its_harness() {
+    let home = Home::new("new-session");
+    let mut herdr = start_herdr(&home.0);
+    let addr = start_hub(&home.0).await;
+    let folder = home.0.join("proj");
+    std::fs::create_dir_all(&folder).unwrap();
+    let cwd = folder.to_str().unwrap().to_owned();
+
+    // Watching is not opening.
+    let watcher = pair(&home.0, "tablet", false);
+    let mut watcher = Connection::connect(&addr, &watcher).await.unwrap();
+    let open = |harness: &str| Command::NewSession {
+        cwd: cwd.clone(),
+        harness: Some(harness.into()),
+    };
+    let ServerMessage::Failed { message, .. } = watcher.call(open("claude")).await.unwrap() else {
+        panic!("a read-only device opened a session");
+    };
+    assert_eq!(message, "this device is paired read-only");
+
+    let code = pair(&home.0, "laptop", true);
+    let mut hub = Connection::connect(&addr, &code).await.unwrap();
+    online_sessions(&mut hub).await;
+    let elsewhere = Command::NewSession {
+        cwd: "relative/proj".into(),
+        harness: None,
+    };
+    let ServerMessage::Failed { message, .. } = hub.call(elsewhere).await.unwrap() else {
+        panic!("a relative folder was opened");
+    };
+    assert_eq!(message, "`relative/proj` is not a folder on this machine");
+
+    // A harness herdr does not know leaves no workspace behind.
+    let ServerMessage::Failed { message, .. } = hub.call(open("nonsense")).await.unwrap() else {
+        panic!("an unknown harness was started");
+    };
+    assert!(message.contains("no such agent kind"), "{message}");
+    let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
+    assert_eq!(sent["method"], "workspace.create");
+    assert_eq!(
+        sent["params"],
+        json!({ "cwd": cwd, "label": "proj", "focus": true })
+    );
+    let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
+    assert_eq!(sent["method"], "workspace.close");
+    assert_eq!(sent["params"], json!({ "workspace_id": "w2" }));
+
+    // A live agent is already called `helper`, so the new one is not.
+    let ServerMessage::SessionOpened { session, .. } = hub.call(open("helper")).await.unwrap()
+    else {
+        panic!("the session did not open");
+    };
+    assert_eq!(session, "term_bot");
+    timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
+    let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
+    assert_eq!(sent["method"], "agent.start");
+    assert_eq!(
+        sent["params"],
+        json!({ "name": "helper-2", "kind": "helper", "pane_id": "w2:p1", "args": [] })
+    );
+    // And it is in the session list, for the device to select.
+    loop {
+        if let ServerMessage::Sessions { sessions, .. } =
+            timeout(WAIT, hub.recv()).await.unwrap().unwrap()
+            && sessions.iter().any(|s| s.id == session)
+        {
+            break;
+        }
+    }
 }
 
 #[tokio::test]

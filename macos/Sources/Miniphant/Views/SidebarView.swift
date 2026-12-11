@@ -26,12 +26,19 @@ struct SidebarView: View {
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 IconMenu(symbol: "plus", label: "New") {
-                    [
-                        .item("New bot…", enabled: !model.machinesForNewBot.isEmpty) {
-                            model.botSheet = .create
-                        },
-                        .item("Add machine…") { model.pairing = .add },
-                    ]
+                    // Only a machine that lets this Mac act opens sessions.
+                    (model.machines.contains(where: \.control)
+                        ? [
+                            .item("New session…", enabled: !model.machinesForNewSession.isEmpty) {
+                                model.newSession = true
+                            }
+                        ] : [])
+                        + [
+                            .item("New bot…", enabled: !model.machinesForNewBot.isEmpty) {
+                                model.botSheet = .create
+                            },
+                            .item("Add machine…") { model.pairing = .add },
+                        ]
                 }
             }
             .padding(.trailing, Space.x2)

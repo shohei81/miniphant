@@ -1039,6 +1039,28 @@ impl Hub {
         Ok(())
     }
 
+    /// Opens a session in herdr on the hub's machine, in `cwd`, running
+    /// `harness` (`claude`, `codex`, `opencode`, `omp`, ...) or a plain
+    /// shell without one, and returns its session id. Needs a hub of
+    /// protocol 10.
+    pub async fn new_session(
+        &self,
+        cwd: String,
+        harness: Option<String>,
+    ) -> Result<String, HubError> {
+        match self
+            .client
+            .call(Command::NewSession { cwd, harness })
+            .await?
+        {
+            ServerMessage::SessionOpened { session, .. } => Ok(session),
+            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
+            other => Err(HubError::Refused {
+                message: format!("unexpected answer: {other:?}"),
+            }),
+        }
+    }
+
     /// The last `lines` lines of the session's terminal.
     pub async fn read(&self, session: String, lines: u32) -> Result<String, HubError> {
         Ok(self

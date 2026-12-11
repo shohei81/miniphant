@@ -14,6 +14,7 @@ let package = Package(
             dependencies: [
                 "MphantFFI", "GhosttyKit", "NotificationRules", "ImportRules", "DeviceRules",
                 "CodeRules",
+                "SessionRules",
             ],
             path: "Sources/Miniphant",
             linkerSettings: [
@@ -54,6 +55,12 @@ let package = Package(
         .testTarget(
             name: "CodeRulesTests", dependencies: ["CodeRules"],
             path: "Tests/CodeRulesTests"),
+        // Which folders New session offers, so `swift test` can check their
+        // order.
+        .target(name: "SessionRules", path: "Sources/SessionRules"),
+        .testTarget(
+            name: "SessionRulesTests", dependencies: ["SessionRules"],
+            path: "Tests/SessionRulesTests"),
         .target(
             name: "MphantFFI",
             dependencies: ["mphant_ffiFFI"],

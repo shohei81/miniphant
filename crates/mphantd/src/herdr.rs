@@ -96,6 +96,19 @@ pub struct AgentSession {
 }
 
 #[derive(Deserialize)]
+struct WorkspaceCreated {
+    root_pane: Pane,
+}
+
+/// A terminal, with or without an agent in it.
+#[derive(Deserialize)]
+pub struct Pane {
+    pub pane_id: String,
+    pub terminal_id: String,
+    pub workspace_id: String,
+}
+
+#[derive(Deserialize)]
 struct ReadResult {
     read: Read,
 }
@@ -210,4 +223,27 @@ pub async fn read(socket: &Path, pane: &str, lines: u32) -> Result<String> {
         other => other?,
     };
     Ok(result.read.text)
+}
+
+/// Opens a workspace in `cwd` with one shell pane, brings it to the front
+/// of herdr, and returns that pane.
+pub async fn create_workspace(socket: &Path, cwd: &Path, label: &str) -> Result<Pane> {
+    let params = json!({ "cwd": cwd, "label": label, "focus": true });
+    let created: WorkspaceCreated = request(socket, "workspace.create", params).await?;
+    Ok(created.root_pane)
+}
+
+pub async fn close_workspace(socket: &Path, workspace: &str) -> Result<()> {
+    let params = json!({ "workspace_id": workspace });
+    request::<Value>(socket, "workspace.close", params).await?;
+    Ok(())
+}
+
+/// Launches the harness `kind` as the agent `name` in a pane that sits at
+/// its shell prompt. herdr answers once the agent is ready for input, or
+/// with `agent_not_ready` when it stopped on a question while starting.
+pub async fn start_agent(socket: &Path, pane: &str, name: &str, kind: &str) -> Result<()> {
+    let params = json!({ "name": name, "kind": kind, "pane_id": pane, "args": [] });
+    request::<Value>(socket, "agent.start", params).await?;
+    Ok(())
 }

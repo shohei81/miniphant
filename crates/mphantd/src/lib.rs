@@ -256,6 +256,7 @@ enum Outcome {
     Connectors(Vec<Connector>),
     Roles(Vec<BotRole>),
     BotCreated { bot: String, notes: Vec<String> },
+    SessionOpened(String),
     SignIn(oauth::Started),
 }
 
@@ -318,6 +319,10 @@ fn permit(device: &Device, command: &Command) -> Result<()> {
     }
     Ok(())
 }
+
+/// How many agents of one harness [`Command::NewSession`] names before it
+/// gives up on finding a free name.
+const MAX_AGENT_NAMES: u32 = 100;
 
 /// Refuses what only a person may do: a bot's own login cannot.
 fn no_bot(device: &Device, what: &str) -> Result<()> {
@@ -633,6 +638,53 @@ impl Hub {
             .get(session)
             .cloned()
             .context("no such session")
+    }
+
+    /// Opens a workspace in `cwd` and starts `harness` in it, as
+    /// [`Command::NewSession`] says, and returns its terminal.
+    async fn new_session(&self, cwd: &str, harness: Option<&str>) -> Result<String> {
+        let dir = Path::new(cwd);
+        if !dir.is_absolute() || !dir.is_dir() {
+            bail!("`{cwd}` is not a folder on this machine");
+        }
+        let socket = &self.config.herdr_socket;
+        let label = dir.file_name().map_or_else(
+            || cwd.to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let pane = herdr::create_workspace(socket, dir, &label).await?;
+        let Some(kind) = harness else {
+            return Ok(pane.terminal_id);
+        };
+        // herdr names every agent it starts, uniquely among the live ones:
+        // the harness's name, or the first of `<kind>-2`, `<kind>-3`, … free.
+        let refused = |e: &anyhow::Error, code: &str| {
+            e.downcast_ref::<herdr::Refused>()
+                .is_some_and(|r| r.code == code)
+        };
+        let mut started = Ok(());
+        for n in 1..=MAX_AGENT_NAMES {
+            let name = match n {
+                1 => kind.to_owned(),
+                n => format!("{kind}-{n}"),
+            };
+            started = herdr::start_agent(socket, &pane.pane_id, &name, kind).await;
+            match &started {
+                Err(e) if refused(e, "agent_name_taken") => continue,
+                _ => break,
+            }
+        }
+        match started {
+            Ok(()) => Ok(pane.terminal_id),
+            // It started and asks something first, such as whether to trust
+            // the folder: the user answers that in the session.
+            Err(e) if refused(&e, "agent_not_ready") => Ok(pane.terminal_id),
+            Err(e) => {
+                // Not left behind as a stray shell.
+                let _ = herdr::close_workspace(socket, &pane.workspace_id).await;
+                Err(e)
+            }
+        }
     }
 
     fn notify(&self, bot: Option<&str>, title: &str, body: &str) -> Result<()> {
@@ -1252,6 +1304,13 @@ impl Hub {
             Command::Keys { session, keys } => {
                 herdr::send_keys(socket, &self.pane(&session)?, &keys).await?;
             }
+            Command::NewSession { cwd, harness } => {
+                no_bot(device, "open sessions")?;
+                return self
+                    .new_session(&cwd, harness.as_deref())
+                    .await
+                    .map(Outcome::SessionOpened);
+            }
             Command::CreateBot {
                 name,
                 title,
@@ -1668,6 +1727,7 @@ impl Hub {
             Ok(Outcome::Connectors(connectors)) => ServerMessage::Connectors { id, connectors },
             Ok(Outcome::Roles(roles)) => ServerMessage::Roles { id, roles },
             Ok(Outcome::BotCreated { bot, notes }) => ServerMessage::BotCreated { id, bot, notes },
+            Ok(Outcome::SessionOpened(session)) => ServerMessage::SessionOpened { id, session },
             Ok(Outcome::SignIn(started)) => ServerMessage::SignIn {
                 id,
                 url: started.url,
@@ -1966,7 +2026,8 @@ impl Hub {
                                 holding.remove(&bot);
                                 serde_json::to_string(&ServerMessage::Done { id })?
                             }
-                            Command::AppCall { .. }
+                            Command::NewSession { .. }
+                            | Command::AppCall { .. }
                             | Command::BotTools
                             | Command::BotTool { .. }
                             | Command::SignIn { .. }

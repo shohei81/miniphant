@@ -3,6 +3,7 @@ import DeviceRules
 import MphantFFI
 import NotificationRules
 import Observation
+import SessionRules
 import UniformTypeIdentifiers
 
 /// The app's state: paired machines, what the sidebar shows, and the selection.
@@ -157,6 +158,8 @@ final class AppModel {
     /// True while the sheet for the relay of this Mac's hub is showing.
     var changingHubRelay = false
     var botSheet: BotSheetRequest?
+    /// True while the New session sheet shows.
+    var newSession = false
     /// The bot whose routines are on show.
     var routines: BotRef?
     /// The voice call under way; there is one microphone, so one call.
@@ -754,6 +757,39 @@ final class AppModel {
         .contains { $0.localizedCaseInsensitiveContains(query) }
     }
 
+    // MARK: - New sessions
+
+    /// Machines a session can be opened on: connected, with control access.
+    var machinesForNewSession: [MachineConnection] {
+        machines.filter { $0.state == .connected && $0.control }
+    }
+
+    /// The folders New session offers on `machine`: where sessions were
+    /// opened from this Mac, most recent first, then where its sessions work.
+    func sessionFolders(on machine: MachineConnection) -> [String] {
+        SessionRules.sessionFolders(
+            recent: recentFolders(on: machine), working: machine.sessions.map(\.cwd))
+    }
+
+    /// Opens a session in herdr on `machine` and selects it in the Sessions
+    /// tab. A plain shell is no agent, so it only opens in herdr.
+    func openSession(on machine: MachineConnection, in folder: String, harness: String?)
+        async throws
+    {
+        let session = try await machine.newSession(in: folder, harness: harness)
+        defaults.set(
+            rememberingFolder(folder, in: recentFolders(on: machine)),
+            forKey: DefaultsKey.sessionFolders(machine.id))
+        if harness != nil {
+            self.session = SessionRef(machine: machine.id, session: session)
+        }
+        show(.sessions)
+    }
+
+    private func recentFolders(on machine: MachineConnection) -> [String] {
+        defaults.stringArray(forKey: DefaultsKey.sessionFolders(machine.id)) ?? []
+    }
+
     // MARK: - Bots
 
     /// Machines a bot can be created on: connected, with control access.
@@ -1135,6 +1171,8 @@ final class AppModel {
         static let localMachine = "localMachine"
         /// The kinds of notification switched off on this device.
         static let notificationsOff = "notificationsOff"
+        /// The folders sessions were last opened in on a machine.
+        static func sessionFolders(_ machine: UUID) -> String { "sessionFolders.\(machine)" }
     }
 
     private func loadRecords() -> [MachineRecord] {

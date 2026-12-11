@@ -34,7 +34,8 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// - 9: a bot's browser: watching it ([`Command::WatchBrowser`]), taking
 ///   it over ([`Command::TakeOver`]) and forgetting it
 ///   ([`Command::ForgetBrowser`]).
-pub const PROTOCOL_VERSION: u32 = BROWSER_SINCE;
+/// - 10: opening a new session in herdr ([`Command::NewSession`]).
+pub const PROTOCOL_VERSION: u32 = NEW_SESSION_SINCE;
 
 /// The version that brought [`Command::Roles`] and
 /// [`Command::CreateBotFromRole`].
@@ -48,6 +49,9 @@ const RELAY_HOSTS_SINCE: u32 = 8;
 
 /// The version that brought the commands about a bot's browser.
 const BROWSER_SINCE: u32 = 9;
+
+/// The version that brought [`Command::NewSession`].
+const NEW_SESSION_SINCE: u32 = 10;
 
 /// Named in [`ServerMessage::Welcome`] by hubs that can be reached through
 /// a relay (`mphd relay`).
@@ -934,6 +938,18 @@ pub enum Command {
         session: String,
         keys: Vec<String>,
     },
+    /// Opens a session in herdr on the hub's machine: a workspace in `cwd`,
+    /// an existing absolute directory, in front of herdr, running
+    /// `harness`, a kind of agent herdr knows (`claude`, `codex`,
+    /// `opencode`, `omp`, ...), or a plain shell without one. Answered with
+    /// [`ServerMessage::SessionOpened`] once the harness is ready or waits
+    /// on a question. A plain shell is no agent and so not in the session
+    /// list.
+    NewSession {
+        cwd: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        harness: Option<String>,
+    },
     /// Reads the last `lines` lines of the agent's terminal.
     Read {
         session: String,
@@ -1361,6 +1377,7 @@ impl Command {
             | Self::BrowserInput { .. }
             | Self::HandBack { .. }
             | Self::ForgetBrowser { .. } => BROWSER_SINCE,
+            Self::NewSession { .. } => NEW_SESSION_SINCE,
             _ => 0,
         }
     }
@@ -1554,6 +1571,11 @@ pub enum ServerMessage {
         bot: String,
         notes: Vec<String>,
     },
+    /// Answers [`Command::NewSession`]: the [`Session::id`] of its terminal.
+    SessionOpened {
+        id: u64,
+        session: String,
+    },
     /// One picture of a bot's browser this connection watches
     /// ([`Command::WatchBrowser`]). The next binary message on the
     /// connection is the JPEG, `bytes` long.
@@ -1639,6 +1661,7 @@ impl ServerMessage {
             | Self::Connectors { id, .. }
             | Self::Roles { id, .. }
             | Self::BotCreated { id, .. }
+            | Self::SessionOpened { id, .. }
             | Self::SignIn { id, .. }
             | Self::Failed { id, .. } => Some(*id),
             Self::Welcome { .. }
@@ -2135,7 +2158,15 @@ mod tests {
         // None of the browser's commands goes to a hub before them.
         let take = Command::TakeOver { bot: "pal".into() };
         assert!(take.since() > Command::FollowRelay.since());
-        assert_eq!(take.since(), PROTOCOL_VERSION);
+        assert_eq!(take.since(), BROWSER_SINCE);
+        assert!(
+            Command::NewSession {
+                cwd: "/src".into(),
+                harness: None
+            }
+            .since()
+                > take.since()
+        );
     }
 
     #[test]

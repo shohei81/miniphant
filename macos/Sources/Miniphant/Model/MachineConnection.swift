@@ -302,6 +302,12 @@ final class MachineConnection: Identifiable {
         try await liveHub().instructions(bot: bot)
     }
 
+    /// Opens a session in herdr in `folder`, running `harness` or, without
+    /// one, a plain shell, and returns its id.
+    func newSession(in folder: String, harness: String?) async throws -> String {
+        try await liveHub().newSession(cwd: folder, harness: harness)
+    }
+
     func removeBot(_ name: String) async throws {
         try await liveHub().removeBot(bot: name)
     }

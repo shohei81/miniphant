@@ -90,6 +90,9 @@ private struct RootView: View {
         .sheet(item: $model.pairing) { request in
             PairingSheet(model: model, request: request)
         }
+        .sheet(isPresented: $model.newSession) {
+            NewSessionSheet(model: model)
+        }
         .sheet(item: $model.botSheet) { request in
             if case .edit = request {
                 BotSheet(model: model, request: request)
