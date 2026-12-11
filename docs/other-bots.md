@@ -1,0 +1,274 @@
+# Other companies' bots (#72)
+
+Can Miniphant manage and talk to the assistants other companies run: xAI's
+Grok and Grok Bot, OpenAI's dots, Meta's Muse and Meta AI? This memo records
+what each vendor offers, from their own documentation, API references and
+terms, as read on 2026-12-12. It proposes where each fits in the
+[engine contract](engines.md) and the smallest step that can be built now.
+Nothing here was tried against a live account.
+
+## In short
+
+Each vendor has two kinds of product. One is a developer surface: an API,
+or a CLI that speaks a protocol. The other is a consumer agent: an app with
+its own cloud computer, memory, routines and connectors. Developer surfaces
+are meant to be automated and fit the hub as engines. None of the consumer
+agents has an API that takes a message and returns the answer, and each
+vendor's terms forbid driving its app by script. So Miniphant can wrap the
+models and the coding agents, but not Grok Bot, dots, Muse or Meta AI.
+
+| Vendor | Product | Reachable through | Sign-in | Automation allowed | Fits as |
+| --- | --- | --- | --- | --- | --- |
+| xAI | Grok API | HTTP, OpenAI-compatible, `https://api.x.ai` | API key | yes, it is the API | provider; already `xai` in `PROVIDERS` |
+| xAI | Grok Build CLI (`grok`) | ACP: `grok agent stdio` | `grok login`, or `XAI_API_KEY` | yes; headless mode is documented "for scripts, bots" | harness; **new row** |
+| xAI | Grok Bot | its apps, X Chat, `@bot` on X, Slack, Teams; routine webhooks and a bot email address start runs | Grok Build account | no conversation API; webhooks are a documented entry for other services | not an engine |
+| xAI | Grok companions | Grok iOS app only | Grok account | no | nothing |
+| OpenAI | OpenAI API (Chat Completions, Responses) | HTTP | API key | yes | provider; already `openai` |
+| OpenAI | Codex | ACP via `codex-acp` | ChatGPT sign-in or API key | yes | harness; already `codex` |
+| OpenAI | Agents API (beta) | HTTP sessions run by OpenAI | API key with `api.agents.*` | yes | a new engine kind, later |
+| OpenAI | Assistants API | none: shut down on 2026-08-26 | — | — | nothing |
+| OpenAI | dots | ChatGPT apps, Slack, Teams, CarPlay, iMessage/RCS | ChatGPT account | no: "automatically or programmatically extract data or Output" is forbidden | not an engine |
+| Meta | Meta Model API (Muse Spark, Wonder, Ember) | HTTP, OpenAI-compatible, `https://api.meta.ai/v1` | API key (`MODEL_API_KEY`) | yes, but the key must not be shared or proxied | provider; **new row** |
+| Meta | Muse Code CLI (`muse`) | its own session protocol (`muse serve`), `muse exec --json`; no ACP documented | browser sign-in, or `META_API_KEY` | yes; headless runs are documented for CI | harness only through an adapter, later |
+| Meta | Muse (personal agent) | Muse app, WhatsApp | Meta account | no: automated access needs Meta's prior permission | not an engine |
+| Meta | Meta AI | Meta's apps | Meta account | no, as for Muse | not an engine |
+
+## What a Miniphant bot is, for comparison
+
+A Miniphant bot is a conversation the hub owns (`chat.jsonl`), instructions
+(`BOT.md`), memory (`remember`), routines (`routine_*`) and the connectors it
+may use (`<app>__<tool>`), answered by an engine: a harness over ACP or a
+provider over chat completions ([engines.md](engines.md#two-kinds)). The hub
+asks the user before anything that sends, deletes or pays.
+
+Through a **provider**, all of that maps: the hub keeps the conversation,
+memory and routines and runs the tool loop, and the model only answers.
+Through a **harness**, the conversation is the hub's and the hub's tools
+reach it over MCP; the harness also keeps a session of its own and may bring
+its own tools. A **consumer agent** keeps its own conversation, memory,
+routines and connectors on the vendor's servers. The hub could read none of
+it, and could not ask the user before it acts.
+
+## xAI
+
+The developer documentation is at [docs.grok.com](https://docs.grok.com)
+(its [index](https://docs.x.ai/llms.txt)). xAI now publishes as SpaceXSI and
+Grok Build is its coding product; the pages below use those names.
+
+**Grok API.** OpenAI-compatible HTTP at `https://api.x.ai`, with
+`/v1/chat/completions`, `/v1/responses`, `/v1/messages` and others
+([OpenAPI](https://docs.grok.com/openapi.json)), authenticated with an API
+key. It is governed by the
+[Enterprise Terms of Service](https://x.ai/legal/terms-of-service-enterprise).
+Miniphant already lists it as the provider `xai`.
+
+**Grok Build CLI.** The terminal agent `grok`, installed with
+`curl -fsSL https://x.ai/cli/unified/install.sh | bash`
+([install](https://docs.grok.com/build/overview.md)).
+
+- **Reach.** `grok agent stdio` "runs Grok as an ACP agent over JSON-RPC on
+  stdin/stdout"; `grok -p` is headless mode "for scripts, bots, or other
+  machine-friendly tasks". In scripts, `--no-auto-update` skips update
+  checks ([headless and scripting](https://docs.grok.com/build/cli/headless-scripting.md),
+  [CLI reference](https://docs.grok.com/build/cli/reference.md)).
+- **Sign-in.** `grok login` (`--device-auth` for headless machines), or
+  `XAI_API_KEY`; over ACP the agent offers the methods `xai.api_key` and
+  `cached_token`.
+- **Asking.** The permission modes are Ask, Auto (a classifier approves what
+  it considers safe) and Always-approve. Auto is the default in the terminal
+  UI, and the default can be set only in the user's own
+  `~/.grok/config.toml`, not in a project's
+  ([permissions](https://docs.grok.com/build/features/permissions.md)).
+  Allow and deny rules take `--allow` / `--deny` per invocation. Not
+  documented: which modes `session/new` offers over ACP, whether
+  `session/set_mode` selects Ask, whether `session/new` takes stdio MCP
+  servers, and whether `session/load` or `session/resume` is supported.
+- **Maps.** As a harness, the same as Codex or Claude Code: chat over ACP;
+  memory, routines and connectors through the hub's tools, if it takes the
+  MCP server.
+- **Cannot.** The hub cannot set Ask through the project directory, so until
+  ACP is shown to offer the mode it counts as "acts without asking".
+
+**Grok Bot.** Grok Bot is a separate app from the Grok chat app. It signs in
+with a Grok Build account and comes with the Premium, Super and Ultra plans
+of the X Subscription ([FAQ](https://docs.grok.com/grok-bot/faq.md)).
+
+- **Reach.** The desktop and phone apps, X Chat, tagging
+  [`@bot` on X](https://docs.grok.com/grok-bot/tag-on-x.md), and Slack and
+  Microsoft Teams for Team Bots. A routine can start from a webhook ("another
+  service sends a request to the routine's URL" with a bearer key) or from
+  mail to the bot's own address. A `200` means a run started, and the result
+  stays in the bot's chat
+  ([routine triggers](https://docs.grok.com/grok-bot/routine-triggers.md)).
+  A deep link, `grokbot://app/v1/prompt?id=<bot-id>&text=<message>`, opens
+  the bot's chat with the text in the message box, unsent
+  ([deep links](https://docs.grok.com/grok-bot/deep-links.md)).
+- **No API to converse.** The Grok API's
+  [OpenAPI](https://docs.grok.com/openapi.json) has no bot resource. The
+  [Admin API's Grok Bot endpoints](https://docs.grok.com/build/agents-window/account/teams/admin-api.md)
+  set team policy (enable, capabilities, auto-review, access, network, team
+  rules, setup scripts) and send no messages. A "Use Grok Bot" API-key
+  permission is named in the
+  [OAuth applications page](https://docs.grok.com/build/agents-window/security/oauth-applications.md) without saying
+  what it reaches; no endpoint documents it.
+- **Connectors.** Grok Bot takes MCP servers over Streamable HTTP, legacy
+  SSE, or stdio run on its cloud computer, with OAuth 2.1 or static tokens
+  ([MCP support](https://docs.grok.com/grok-bot/mcp.md)).
+- **Terms.** The [consumer terms](https://x.ai/legal/terms-of-service) take
+  in the [Acceptable Use Policy](https://x.ai/legal/acceptable-use-policy),
+  which forbids "accessing the Services through unauthorized automated or
+  non-human means, whether through a bot, script, or otherwise". The
+  documented webhook and email triggers are authorized entries; scripting
+  the app or X Chat is not.
+- **Maps.** Nothing as an engine: its memory ("stable preferences, role
+  context, and summaries of prior work"), routines and connectors live in
+  Grok Bot, on one cloud computer per user.
+
+**Grok companions.** [Grok Help](https://grok.com/help/products-and-models/are-companions-available-on-the-web-or-android)
+says companions are in the iOS app only. The developer documentation does
+not mention them. Reports that they were retired in September 2026 come from
+third parties and from posts by the `@grok` account, not from an xAI notice
+that could be opened, so this memo does not state it. Either way they are an
+in-app feature with no API.
+
+## OpenAI
+
+**OpenAI API.** Chat Completions and the
+[Responses API](https://developers.openai.com/api/docs/guides/migrate-to-responses),
+already the provider `openai`. The Assistants API "was officially sunset on
+August 26, 2026, and is no longer available"
+([migration guide](https://developers.openai.com/api/docs/assistants/migration));
+its threads became Conversations of the Responses API.
+
+**Codex.** Already the harness `codex` through `codex-acp`; see
+[engines.md](engines.md#asking-before-acting).
+
+**Agents API (beta).** "Gives your application access to the Codex harness
+through an OpenAI-managed API": OpenAI keeps the session, its context and an
+optional sandbox; the application sends input, follows progress by stream or
+webhook, and continues the same session
+([Agents API](https://developers.openai.com/api/docs/guides/agents-api.md),
+[quickstart](https://developers.openai.com/api/docs/guides/agents-api/quickstart.md)).
+It needs an API key with `api.agents.read`, `api.agents.write` and
+`api.responses.write`, and the `OpenAI-Beta: agents=v1` header. It is
+neither of the two engine kinds: the agent runs at OpenAI, not on the hub's
+machine, and it is not a bare model.
+
+**dots.** "Proactive assistants in ChatGPT", each with its own cloud
+computer and browser, on ChatGPT Plus, Pro, Business and Enterprise plans
+([introducing dots](https://openai.com/index/introducing-dots/),
+[more people](https://openai.com/index/bringing-dots-to-more-people-in-chatgpt)).
+
+- **Reach.** ChatGPT on desktop, web and phone; Slack and Teams; calls in
+  ChatGPT or Apple CarPlay; texts by iMessage or RCS for eligible Pro users;
+  an email address is announced. No API for dots appears in OpenAI's
+  developer documentation.
+- **Memory.** Shared with ChatGPT's memory
+  ([dots FAQ](https://help.openai.com/en/articles/20001529-dots-privacy-security-and-safety-faqs)).
+- **Connectors.** ChatGPT's plugins, which are MCP servers
+  ([building MCP servers](https://developers.openai.com/api/docs/mcp)), shared
+  across dots, ChatGPT and Codex. A plugin can also send events that wake
+  a dot: [MCP Events](https://developers.openai.com/plugins/build/mcp-events),
+  delivered by webhook to a callback URL ChatGPT supplies.
+- **Terms.** The [Terms of Use](https://openai.com/policies/row-terms-of-use/)
+  forbid users to "automatically or programmatically extract data or
+  Output". Messaging a dot from a script through Slack, iMessage or ChatGPT
+  would do that.
+- **Maps.** Nothing as an engine. The documented way in for software is the
+  other direction: a plugin, an MCP server that ChatGPT and dots call.
+
+## Meta
+
+**Meta Model API.** Meta's hosted models (Muse Wonder, Muse Spark, Muse
+Ember, and others) at `https://api.meta.ai/v1`, authenticated with
+`Authorization: Bearer $MODEL_API_KEY`
+([API reference](https://dev.meta.ai/docs/api-reference.md)). It is
+OpenAI-compatible: Chat Completions with
+[streaming](https://dev.meta.ai/docs/protocols/chat-completions.md) and
+[tool calling](https://dev.meta.ai/docs/tool-calling.md), plus Responses and
+an Anthropic-compatible Messages endpoint. The quickstart names
+`muse-spark-1.3` as the model
+([quickstart](https://dev.meta.ai/docs/quickstart.md)).
+
+- **Terms.** The [Model API Terms of Service](https://dev.meta.ai/legal/terms-of-service)
+  forbid using the service "on behalf of any third party", and granting the
+  key to one, including "through any model aggregator, API gateway, proxy, or
+  similar offering". A hub holding its owner's key for its owner's bots is
+  that owner's use; a hub shared with other people would hand them the key's
+  use. Where the models may be used is set by the
+  [geographic use policy](https://dev.meta.ai/legal/geographic-use-policy).
+  Models named `…-contributor` are cheaper in exchange for Meta training on
+  the prompts and answers
+  ([pricing](https://dev.meta.ai/docs/pricing-rate-limits.md)).
+- **Maps.** Everything, as for any provider.
+
+**Muse Code.** Meta's terminal coding agent, `muse`
+([Muse Code](https://dev.meta.ai/docs/muse-code.md)). It runs headless with
+`muse exec --json` (JSONL events), takes stdio and Streamable HTTP MCP servers
+in its settings file
+([extending](https://dev.meta.ai/docs/muse-code/extending.md)), and can be
+driven by "a stable, versioned session protocol", `muse serve`, with a
+TypeScript SDK. No ACP mode is documented, so it is not a harness without an
+adapter.
+
+**Muse.** Meta's personal agent, on a "Muse Secure VM" of its own, reached in
+the Muse app on phone and desktop or in WhatsApp
+([introducing Muse](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/),
+[muse.ai](https://muse.ai/)). It connects to apps such as email, calendar and
+Instagram, and keeps a memory the user can read and edit
+([security and privacy](https://muse.ai/security-and-privacy)). No API or
+custom MCP connector is documented. The
+[Muse terms](https://muse.ai/terms) bind the user to the
+[Meta Terms of Service](https://www.facebook.com/legal/terms), which say "you
+may not access or collect data from our Products using automated means
+(without our prior permission)".
+
+**Meta AI.** The assistant in Meta's apps, under the
+[Meta AI Terms](https://www.facebook.com/legal/ai-terms) and the same Meta
+Terms of Service. Its models are the ones on the Model API; the assistant
+itself has no API in Meta's developer documentation.
+
+## Where each fits
+
+No new engine kind is needed to start. Two products are one entry each in the
+tables `engines.md` describes, and the rest stay out:
+
+1. **Meta Model API as a provider** (#73; `PROVIDERS`: `meta`, "Meta",
+   `https://api.meta.ai/v1`, needs a key). Chat, memory, routines and
+   connectors all work as for any provider. This is the smallest step and can
+   be built now: one row, the provider conformance cases, and one turn with a
+   real key. Its terms stay with the user: the key is theirs, used by their
+   own bots.
+2. **Grok Build as a harness** (#74; `HARNESSES`: `grok`,
+   `grok --no-auto-update agent stdio`). Like Gemini CLI, it starts with
+   `asks: false` and `mcp: false`, until the live checks in
+   [engines.md](engines.md#asking-before-acting) show which modes `session/new`
+   offers, whether Ask can be selected, whether it takes the hub's MCP server,
+   and whether it loads a session. Then the real conformance run
+   (`MPH_CONFORMANCE=grok`).
+
+Later, and only if wanted:
+
+- **A third engine kind, a remote agent**: the vendor runs the agent and its
+  session, and the hub sends input and maps the stream to `Reply`. Of the
+  three vendors, only OpenAI's Agents API is documented for this, and it is
+  in beta. In `Capabilities` it would be `shell: false`, `files: false`,
+  `own_tools: true` and `resumes: true`. It asks before acting only if the
+  vendor hands approvals back to the application.
+- **Muse Code** through an ACP adapter over `muse serve`.
+- **The reverse direction for consumer agents.** Grok Bot and ChatGPT (and
+  so dots) call remote MCP servers. Miniphant offered as one would let them
+  use the hub's tools, but they reach servers over the internet with OAuth,
+  and the hub listens on no port for MCP (see
+  [Tools over MCP](engines.md#tools-over-mcp)). That is a design question for
+  the hub and the relay, not a wrapper.
+- **Grok Bot's webhook trigger**: a hub tool could start a Grok Bot routine
+  the user set up, one way, with the answer left in Grok Bot.
+
+What stays out: Grok Bot, dots, Muse and Meta AI as Miniphant bots.
+Without an API to converse, the only way would be to drive their apps or
+their Slack, X Chat, iMessage or WhatsApp presence by script. Each vendor's
+terms forbid that, and the hub could neither see nor approve what those
+agents do with their own computers and connectors. The apps can still offer
+a plain link to them, such as Grok Bot's `grokbot://` deep link, which fills
+in the message and leaves sending to the user.
