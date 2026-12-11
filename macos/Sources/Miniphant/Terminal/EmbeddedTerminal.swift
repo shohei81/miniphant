@@ -24,6 +24,28 @@ final class EmbeddedTerminal {
         surface.window?.makeFirstResponder(surface)
     }
 
+    /// Asked to act on the panes by a key bound in the engine's own
+    /// configuration; returns whether anything came of it.
+    var onPaneCommand: ((PaneCommand) -> Bool)? {
+        get { surface.onPaneCommand }
+        set { surface.onPaneCommand = newValue }
+    }
+
+    /// How much of its brightness a terminal keeps while its pane is not
+    /// focused, as the engine's `unfocused-split-opacity` says.
+    static var unfocusedOpacity: Double {
+        GhosttyRuntime.shared?.unfocusedSplitOpacity ?? 0.7
+    }
+
+    /// What a terminal is dimmed towards while its pane is not focused: the
+    /// engine's `unfocused-split-fill`, else the terminal's background.
+    static var unfocusedFill: Color? {
+        GhosttyRuntime.shared.map { runtime in
+            let fill = runtime.unfocusedSplitFill
+            return Color(.sRGB, red: fill.red, green: fill.green, blue: fill.blue)
+        }
+    }
+
     /// What the engine's search of the terminal has found so far.
     var search: TerminalSearch { surface.search }
 

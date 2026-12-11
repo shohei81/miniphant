@@ -8,6 +8,9 @@ import GhosttyKit
 final class GhosttySurfaceView: NSView {
     /// Called once when the command's process ends.
     var onExit: (() -> Void)?
+    /// Asked to act on the panes by a keybind the app did not take before
+    /// the terminal saw it; `false` when nothing came of it.
+    var onPaneCommand: ((PaneCommand) -> Bool)?
     /// What the search of this terminal's text has found.
     let search = TerminalSearch()
 
@@ -156,6 +159,7 @@ final class GhosttySurfaceView: NSView {
             search.showing(selected >= 0 ? selected : nil)
             return true
         default:
+            if let command = PaneCommand(action) { return onPaneCommand?(command) ?? false }
             return false
         }
     }

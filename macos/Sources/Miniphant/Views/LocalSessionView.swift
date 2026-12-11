@@ -14,13 +14,14 @@ struct LocalSessionView: View {
         Group {
             if let terminal = attachment.terminal {
                 VStack(spacing: 0) {
-                    if attachment.detached { detachedBar }
+                    if attachment.detached { detachedBar.dimmedUnlessFocused() }
                     TerminalPane(model: model, terminal: terminal)
                         // A search belongs to the terminal it was typed for.
                         .id(ObjectIdentifier(terminal))
                 }
             } else if let reason = attachment.failure {
                 RemoteSessionView(model: model, machine: machine, session: session, notice: reason)
+                    .dimmedUnlessFocused()
             } else {
                 Color.clear
             }
@@ -29,13 +30,14 @@ struct LocalSessionView: View {
         .onDisappear { attachment.close() }
         .onChange(of: session.paneId, attach)
         .onChange(of: machine.herdrSocket, attach)
-        .onChange(of: model.promptFocusRequests) { attachment.terminal?.focus() }
+        .onKeyboardRequest(model) { attachment.terminal?.focus() }
     }
 
     /// Attaches through the herdr server the machine's hub follows, which is
     /// not necessarily the one this app's own environment points at.
     private func attach() {
         attachment.attach(paneID: session.paneId, socket: machine.herdrSocket)
+        attachment.terminal?.onPaneCommand = { [model] in model.perform($0) }
     }
 
     /// The attach process ended; the terminal keeps its last output below.
@@ -61,9 +63,11 @@ private struct TerminalPane: View {
     @ViewState private var finding = false
     @ViewState private var needle = ""
     @ViewState private var focusRequests = 0
+    @Environment(\.pane) private var pane
 
     var body: some View {
         TerminalView(terminal: terminal)
+            .dimmedUnlessFocused(towards: EmbeddedTerminal.unfocusedFill)
             .overlay(alignment: .topTrailing) {
                 if finding {
                     SearchField(
@@ -76,6 +80,7 @@ private struct TerminalPane: View {
                 }
             }
             .onChange(of: model.findRequest) { _, request in
+                guard pane.focused else { return }
                 switch request.kind {
                 case .open: open()
                 case .next: finding ? terminal.findNext() : open()

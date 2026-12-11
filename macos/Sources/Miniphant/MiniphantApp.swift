@@ -7,7 +7,12 @@ struct MiniphantApp: App {
 
     /// Shows the main window again after it was closed; the scene keeps it.
     static func showWindow() {
-        NSApp.windows.first { $0.identifier?.rawValue == windowID }?.makeKeyAndOrderFront(nil)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// The main window, also while it is closed.
+    static var window: NSWindow? {
+        NSApp.windows.first { $0.identifier?.rawValue == windowID }
     }
 
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
@@ -53,6 +58,8 @@ struct MiniphantApp: App {
                     .keyboardShortcut(.upArrow, modifiers: [.command, .option])
                 Button("Next session") { model.selectSession(offset: 1) }
                     .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                Divider()
+                PaneMenuItems(model: model)
                 Divider()
                 SessionViewMenuItem(model: model)
                 Divider()
@@ -277,6 +284,41 @@ private struct NewBotMenuItem: View {
             .disabled(model.machinesForNewBot.isEmpty)
         Button("Import bot…") { model.importBot() }
             .disabled(model.machinesForNewBot.isEmpty)
+    }
+}
+
+/// Splitting, closing, focusing and resizing the panes of the Sessions tab,
+/// with the keys the user's terminal configuration binds to them.
+private struct PaneMenuItems: View {
+    let model: AppModel
+
+    var body: some View {
+        item("Split right", .split(.right))
+        item("Split down", .split(.down))
+        item("Close pane", .close)
+        Menu("Select pane") {
+            item("Previous pane", .focus(.previous))
+            item("Next pane", .focus(.next))
+            Divider()
+            item("Pane above", .focus(.toward(.up)))
+            item("Pane below", .focus(.toward(.down)))
+            item("Pane on the left", .focus(.toward(.left)))
+            item("Pane on the right", .focus(.toward(.right)))
+        }
+        Menu("Resize pane") {
+            item("Share space evenly", .equalize)
+            Divider()
+            item("Move line up", PaneKey.resize(.up))
+            item("Move line down", PaneKey.resize(.down))
+            item("Move line left", PaneKey.resize(.left))
+            item("Move line right", PaneKey.resize(.right))
+        }
+    }
+
+    private func item(_ title: String, _ command: PaneCommand) -> some View {
+        Button(title) { model.perform(command) }
+            .keyboardShortcut(PaneKey.shortcut(for: command))
+            .disabled(!model.canPerform(command))
     }
 }
 

@@ -21,11 +21,7 @@ struct DetailView: View {
         case .inbox:
             InboxView(model: model)
         case .sessions:
-            if let ref = model.session, let machine = model.machine(id: ref.machine) {
-                sessionDetail(ref, on: machine)
-            } else {
-                nothing("No session selected")
-            }
+            SessionPanesView(model: model)
         case .bots:
             // A machine without bots starts with what the user wants help
             // with, also where the bot last shown was removed.
@@ -41,30 +37,18 @@ struct DetailView: View {
             } else if let empty {
                 RolePickerView(model: model, machine: empty)
             } else {
-                nothing("No bot selected")
+                NothingSelected(model: model, text: "No bot selected")
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func sessionDetail(_ ref: SessionRef, on machine: MachineConnection) -> some View {
-        if machine.isStopped {
-            StoppedMachineView(model: model, machine: machine)
-        } else if let session = machine.session(id: ref.session) {
-            SessionContentView(model: model, machine: machine, session: session)
-                // A fresh view per session, so each gets its own terminal.
-                .id(ref)
-        } else if !machine.herdrOnline {
-            EmptyNote("herdr is not running on “\(machine.name)”")
-        } else if machine.state == .connected {
-            EmptyNote("This session has ended")
-        } else {
-            ConnectingView(machine: machine)
-        }
-    }
+/// Why a tab shows nothing: no machine yet, the first steps, or one line.
+struct NothingSelected: View {
+    let model: AppModel
+    let text: String
 
-    @ViewBuilder
-    private func nothing(_ text: String) -> some View {
+    var body: some View {
         if model.machines.isEmpty {
             if model.localHub.available {
                 FirstRunView(model: model)
@@ -90,6 +74,7 @@ struct PaneHeader<Trailing: View>: View {
     var detail = ""
     @ViewBuilder let trailing: Trailing
     @Environment(\.theme) private var theme
+    @Environment(\.pane) private var pane
 
     var body: some View {
         HStack(spacing: Space.x8) {
@@ -105,7 +90,10 @@ struct PaneHeader<Trailing: View>: View {
             trailing
         }
         // Without the sidebar the window's buttons sit over this strip.
-        .padding(.leading, model.sidebarHidden ? Size.windowButtons : Space.x20)
+        .padding(
+            .leading,
+            model.sidebarHidden && pane.underWindowButtons ? Size.windowButtons : Space.x20
+        )
         .padding(.trailing, Space.x12)
         .frame(height: Size.header)
     }
@@ -123,6 +111,7 @@ struct SessionContentView: View {
     let model: AppModel
     let machine: MachineConnection
     let session: Session
+    @Environment(\.pane) private var pane
 
     var body: some View {
         if session.chat {
@@ -141,8 +130,10 @@ struct SessionContentView: View {
                             TabItem(value: false, title: "Terminal"),
                         ])
                 }
+                .dimmedUnlessFocused()
                 if chat {
                     SessionChatView(model: model, machine: machine, session: session)
+                        .dimmedUnlessFocused()
                 } else {
                     terminal
                 }
@@ -150,16 +141,18 @@ struct SessionContentView: View {
         } else {
             terminal
                 // Without the sidebar the window's buttons would sit on the terminal.
-                .padding(.top, model.sidebarHidden ? Size.header : 0)
+                .padding(.top, model.sidebarHidden && pane.underWindowButtons ? Size.header : 0)
         }
     }
 
     @ViewBuilder
     private var terminal: some View {
         if machine.isLocal, machine.control {
+            // Dims the terminal towards its own background, the rest towards the app's.
             LocalSessionView(model: model, machine: machine, session: session)
         } else {
             RemoteSessionView(model: model, machine: machine, session: session, notice: nil)
+                .dimmedUnlessFocused()
         }
     }
 }

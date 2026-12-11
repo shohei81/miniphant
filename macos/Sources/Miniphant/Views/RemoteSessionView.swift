@@ -26,6 +26,9 @@ struct RemoteSessionView: View {
     @ViewState private var matchFrame: CGRect?
     @ViewState private var scrollRequests = 0
     @ViewState private var focusRequests = 0
+    /// Bumped when the keyboard is asked into this pane, for the composer.
+    @ViewState private var composerFocusRequests = 0
+    @Environment(\.pane) private var pane
 
     private static let lines: UInt32 = 200
 
@@ -67,7 +70,9 @@ struct RemoteSessionView: View {
         }
         // Reading restarts whenever the connection comes back.
         .task(id: machine.state == .connected) { await poll() }
+        .onKeyboardRequest(model) { composerFocusRequests += 1 }
         .onChange(of: model.findRequest) { _, request in
+            guard pane.focused else { return }
             switch request.kind {
             case .open: find()
             case .next: finding ? step(1) : find()
@@ -161,7 +166,7 @@ struct RemoteSessionView: View {
                 text: $draft,
                 placeholder: machine.control
                     ? "Message \(session.agent)" : "This device is paired read-only",
-                isEnabled: machine.control, focusRequests: model.promptFocusRequests,
+                isEnabled: machine.control, focusRequests: composerFocusRequests,
                 onSend: send)
             HStack(spacing: Space.x6) {
                 ForEach(SessionKey.all) { key in

@@ -14,6 +14,28 @@ final class GhosttyRuntime {
 
     private(set) var app: ghostty_app_t?
     private var config: ghostty_config_t
+    /// The configuration's keys for panes, looked up again when it is re-read.
+    private(set) lazy var paneKeys = PaneKey.keys(in: config)
+
+    /// How much of its brightness a terminal that is not focused keeps.
+    var unfocusedSplitOpacity: Double {
+        var opacity = 0.7
+        let key = "unfocused-split-opacity"
+        _ = ghostty_config_get(config, &opacity, key, UInt(key.utf8.count))
+        return opacity
+    }
+
+    /// What a terminal that is not focused is dimmed towards: the
+    /// configuration's `unfocused-split-fill`, else its background.
+    var unfocusedSplitFill: (red: Double, green: Double, blue: Double) {
+        var color = ghostty_config_color_s()
+        let key = "unfocused-split-fill"
+        if !ghostty_config_get(config, &color, key, UInt(key.utf8.count)) {
+            let background = "background"
+            _ = ghostty_config_get(config, &color, background, UInt(background.utf8.count))
+        }
+        return (Double(color.r) / 255, Double(color.g) / 255, Double(color.b) / 255)
+    }
     private var systemAppearance: NSKeyValueObservation?
 
     private init?() {
@@ -87,6 +109,7 @@ final class GhosttyRuntime {
         ghostty_app_update_config(app, fresh)
         ghostty_config_free(config)
         config = fresh
+        paneKeys = PaneKey.keys(in: fresh)
     }
 
     /// The runtime lives as long as the process, so these stay registered.

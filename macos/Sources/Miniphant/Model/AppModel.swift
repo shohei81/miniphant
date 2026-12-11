@@ -79,12 +79,26 @@ final class AppModel {
             paneChanged()
         }
     }
-    /// The session the Sessions tab shows.
+    /// The session the focused pane of the Sessions tab shows.
     var session: SessionRef? {
-        didSet {
-            save(session, as: DefaultsKey.session)
+        get { panes.session }
+        set {
+            panes.session = newValue
+            savePanes()
             paneChanged()
         }
+    }
+    /// How the Sessions tab is split into panes, kept across restarts.
+    private(set) var panes = PaneLayout()
+    /// The size the panes are laid out in, which keys move their lines in.
+    @ObservationIgnored var paneArea = CGSize.zero
+    /// The latest pane a menu command or a key sent the keyboard to.
+    private(set) var paneKeyboardRequest = PaneKeyboardRequest()
+
+    struct PaneKeyboardRequest: Equatable {
+        var pane: UUID?
+        /// Bumped with every request, so the same pane twice is two requests.
+        var count = 0
     }
     /// The bot the Bots tab shows.
     var bot: BotRef? {
@@ -268,7 +282,7 @@ final class AppModel {
             machine.onThisMac = machine.id == localMachine
             observe(machine)
         }
-        session = load(DefaultsKey.session)
+        panes = load(DefaultsKey.panes) ?? PaneLayout()
         bot = load(DefaultsKey.bot)
         let off = Set(defaults.stringArray(forKey: DefaultsKey.notificationsOff) ?? [])
         notified = Set(NotificationKind.allCases.filter { !off.contains($0.rawValue) })
@@ -363,7 +377,9 @@ final class AppModel {
         PairingStore.remove(for: machine.id)
         machines.removeAll { $0.id == machine.id }
         saveRecords()
-        if session?.machine == machine.id { session = nil }
+        panes.forget(machine: machine.id)
+        savePanes()
+        paneChanged()
         if bot?.machine == machine.id { bot = nil }
         if settingsMachine == machine.id { settingsMachine = nil }
         if localMachine == machine.id { localMachine = nil }
@@ -612,6 +628,73 @@ final class AppModel {
             }
         session = refs[next]
         show(.sessions)
+    }
+
+    // MARK: - Panes
+
+    /// Whether a pane command would do anything now.
+    func canPerform(_ command: PaneCommand) -> Bool {
+        guard tab == .sessions, settings == nil else { return false }
+        switch command {
+        case .split: return true
+        case .focus(let move): return panes.target(move) != nil
+        case .resize(let direction, _): return panes.canResize(toward: direction)
+        case .equalize, .close: return panes.count > 1
+        }
+    }
+
+    /// Does what a menu command or a key asks of the panes. False when it
+    /// could do nothing, so the key can go on to what has the focus.
+    @discardableResult
+    func perform(_ command: PaneCommand) -> Bool {
+        guard canPerform(command) else { return false }
+        switch command {
+        case .split(let direction):
+            panes.split(direction)
+        case .focus(let move):
+            if let target = panes.target(move) { panes.focus(target) }
+        case .resize(let direction, let points):
+            panes.resize(toward: direction, by: CGFloat(points), in: paneArea)
+        case .equalize:
+            panes.equalize()
+        case .close:
+            panes.close(panes.focused)
+        }
+        savePanes()
+        switch command {
+        case .split, .focus, .close:
+            // The keyboard follows the focus, away from the pane it was in.
+            MiniphantApp.window?.makeFirstResponder(nil)
+            paneKeyboardRequest = PaneKeyboardRequest(
+                pane: panes.focused, count: paneKeyboardRequest.count + 1)
+            paneChanged()
+        case .resize, .equalize:
+            break
+        }
+        return true
+    }
+
+    /// Focuses the pane the user clicked in; the click itself places the keyboard.
+    func focusPane(_ id: UUID) {
+        guard id != panes.focused else { return }
+        panes.focus(id)
+        savePanes()
+        paneChanged()
+    }
+
+    /// Moves a line between panes while it is dragged; `extent` is the size
+    /// of what the line divides, along the drag.
+    func setRatio(_ ratio: Double, of split: UUID, extent: CGFloat) {
+        panes.setRatio(ratio, of: split, extent: extent)
+    }
+
+    /// A line between panes was let go of where it now stays.
+    func paneResized() {
+        savePanes()
+    }
+
+    private func savePanes() {
+        save(panes, as: DefaultsKey.panes)
     }
 
     func focusPrompt() {
@@ -1011,7 +1094,8 @@ final class AppModel {
 
     private enum DefaultsKey {
         static let machines = "machines"
-        static let session = "selectedSession"
+        /// The panes of the Sessions tab of the window.
+        static let panes = "sessionPanes"
         static let bot = "selectedBot"
         static let tab = "tab"
         static let localMachine = "localMachine"

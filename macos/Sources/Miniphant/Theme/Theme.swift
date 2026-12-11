@@ -166,6 +166,8 @@ enum Radius {
 /// The fixed sizes of the pieces and the regions of the window.
 enum Size {
     static let line: CGFloat = 1
+    /// How wide the line between two panes is to grab.
+    static let dividerGrip: CGFloat = 8
     /// The strip at the top of the sidebar and of a pane.
     static let header: CGFloat = 52
     static let sidebar: CGFloat = 260

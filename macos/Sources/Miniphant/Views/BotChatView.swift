@@ -146,6 +146,7 @@ struct Conversation<Trailer: View>: View {
     /// The height of the conversation, to tell its growing from scrolling.
     @ViewState private var extent: CGFloat = 0
     @ViewState private var search = ChatSearch()
+    @Environment(\.pane) private var pane
 
     var body: some View {
         let found = search.on ? search.matches(in: chat.messages) : []
@@ -175,6 +176,7 @@ struct Conversation<Trailer: View>: View {
             }
         }
         .onChange(of: model.findRequest) { _, request in
+            guard pane.focused else { return }
             switch request.kind {
             case .open: search.open()
             case .next: search.on ? search.step(1, in: chat.messages) : search.open()

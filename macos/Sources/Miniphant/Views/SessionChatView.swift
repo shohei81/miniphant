@@ -15,6 +15,8 @@ struct SessionChatView: View {
     @ViewState private var actionError: String?
     @ViewState private var sending = false
     @ViewState private var atBottom = true
+    /// Bumped when the keyboard is asked into this pane, for the composer.
+    @ViewState private var composerFocusRequests = 0
 
     var body: some View {
         let chat = machine.sessionChat(for: session.id)
@@ -40,6 +42,7 @@ struct SessionChatView: View {
         .task { await machine.follow(session: session.id) }
         .onDisappear { machine.leave(session: session.id) }
         .onExitCommand(perform: stop)
+        .onKeyboardRequest(model) { composerFocusRequests += 1 }
     }
 
     private var dock: some View {
@@ -49,7 +52,7 @@ struct SessionChatView: View {
                 placeholder: machine.control
                     ? "Message \(session.agent)" : "This device is paired read-only",
                 isEnabled: machine.control, canStop: session.state == .working,
-                focusRequests: model.promptFocusRequests, onSend: send, onStop: stop)
+                focusRequests: composerFocusRequests, onSend: send, onStop: stop)
             if let actionError {
                 ErrorLine(message: actionError)
             }
