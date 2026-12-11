@@ -168,10 +168,11 @@ answered.
 
 `linux/dev.miniphant.Miniphant.yml` builds the Linux app as a Flatpak on
 the GNOME 51 runtime: VTE for GTK 4 from its release tarball (the runtime
-has none), then the app with the Rust SDK extension. Cargo fetches the
-crates in `linux/Cargo.lock` during the build, which a local or CI build
-allows and Flathub would not; for Flathub the crates would have to be
-listed as sources. The release workflow builds it on an x86_64 and an
+has none), then the app with the Rust SDK extension. The build needs no
+network, as Flathub requires: the crates of `linux/Cargo.lock` are listed
+as sources in `linux/cargo-sources.json`, which `flatpak-cargo-generator.py`
+(from `flatpak-builder-tools`) makes from the lock file and which must be
+made again whenever the lock file changes. The release workflow builds it on an x86_64 and an
 arm64 runner and attaches `flatpak build-bundle`'s file:
 
 ```sh

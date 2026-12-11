@@ -57,14 +57,14 @@ modules:
     buildsystem: simple
     build-options:
       append-path: /usr/lib/sdk/rust-stable/bin
-      # Cargo fetches the crates of linux/Cargo.lock while building. Flathub
-      # would want them listed here as sources instead.
-      build-args:
-        - --share=network
+      # The crates of linux/Cargo.lock come from cargo-sources.json, so the
+      # build needs no network. Regenerate it after changing Cargo.lock:
+      #   flatpak-cargo-generator.py linux/Cargo.lock -o linux/cargo-sources.json
+      # (github.com/flatpak/flatpak-builder-tools, cargo/).
       env:
         CARGO_HOME: /run/build/miniphant/cargo
     build-commands:
-      - cargo build --release --locked --manifest-path linux/Cargo.toml
+      - cargo --offline build --release --locked --manifest-path linux/Cargo.toml
       - install -Dm755 linux/target/release/miniphant -t /app/bin
       - install -Dm644 linux/data/dev.miniphant.Miniphant.desktop -t /app/share/applications
       - install -Dm644 linux/data/dev.miniphant.Miniphant.metainfo.xml -t /app/share/metainfo
@@ -82,3 +82,4 @@ modules:
           - site
           - design
           - docs
+      - cargo-sources.json
