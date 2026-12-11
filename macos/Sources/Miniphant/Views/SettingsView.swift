@@ -1,5 +1,6 @@
 import AppKit
 import MphantFFI
+import NotificationRules
 import SwiftUI
 
 /// The app's settings, over the whole window: the pages at the left, the
@@ -44,6 +45,7 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: Space.x24) {
                             switch page {
                             case .general: GeneralPage(model: model)
+                            case .notifications: NotificationsPage(model: model)
                             case .connectors: ConnectorsPage(model: model)
                             case .voice: VoicePage(model: model)
                             case .aboutYou: AboutYouPage(model: model)
@@ -109,6 +111,68 @@ private struct GeneralPage: View {
         case .rejected, .linkMissing: return "\(place) · must be paired again"
         case .untrusted: return "\(place) · not the hub it was paired with"
         }
+    }
+}
+
+// MARK: - Notifications
+
+/// A switch per kind of notification, kept on this Mac only, and what to
+/// do when macOS does not let the app notify.
+private struct NotificationsPage: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        switch model.notificationPermission {
+        case .notAsked:
+            SettingsSection(label: "This Mac") {
+                SettingsRow(
+                    label: "Miniphant may not notify you yet",
+                    detail: "macOS asks you once."
+                ) {
+                    Button("Allow") { model.askNotificationPermission() }
+                        .buttonStyle(.pill(height: Size.smallButton))
+                }
+            }
+        case .denied:
+            SettingsSection(label: "This Mac") {
+                SettingsRow(
+                    label: "Notifications are off for Miniphant",
+                    detail: "Turn them on in System Settings, under Notifications."
+                ) {
+                    Button("Open System Settings") { NSWorkspace.shared.open(Self.systemSettings) }
+                        .buttonStyle(.pill(height: Size.smallButton))
+                }
+            }
+        case .allowed, nil:
+            EmptyView()
+        }
+        SettingsSection(label: "Tell me about") {
+            ForEach(NotificationKind.allCases, id: \.self) { kind in
+                SettingsRow(label: kind.title, detail: kind.detail) {
+                    Switch(
+                        label: kind.title,
+                        isOn: Binding(
+                            get: { model.notified.contains(kind) },
+                            set: { model.setNotifies(kind, $0) }))
+                }
+            }
+        }
+        DetailText("These switches are for this Mac; your other devices keep their own.")
+            .padding(.horizontal, Space.x4)
+            .task { await model.refreshNotificationPermission() }
+            .onReceive(
+                NotificationCenter.default.publisher(
+                    for: NSApplication.didBecomeActiveNotification)
+            ) { _ in
+                Task { await model.refreshNotificationPermission() }
+            }
+    }
+
+    /// Miniphant's own page of the Notifications settings.
+    private static var systemSettings: URL {
+        let page = "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+        guard let id = Bundle.main.bundleIdentifier else { return URL(string: page)! }
+        return URL(string: "\(page)?id=\(id)")!
     }
 }
 

@@ -11,7 +11,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "Miniphant",
-            dependencies: ["MphantFFI", "GhosttyKit"],
+            dependencies: ["MphantFFI", "GhosttyKit", "NotificationRules"],
             path: "Sources/Miniphant",
             linkerSettings: [
                 // What libghostty needs from the system.
@@ -27,6 +27,12 @@ let package = Package(
                 .linkedLibrary("c++"),
             ]
         ),
+        // What the app notifies about and withdraws, apart from showing it,
+        // so `swift test` can check it without the client core or banners.
+        .target(name: "NotificationRules", path: "Sources/NotificationRules"),
+        .testTarget(
+            name: "NotificationRulesTests", dependencies: ["NotificationRules"],
+            path: "Tests/NotificationRulesTests"),
         .target(
             name: "MphantFFI",
             dependencies: ["mphant_ffiFFI"],

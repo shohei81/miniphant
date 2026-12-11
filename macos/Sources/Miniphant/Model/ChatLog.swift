@@ -21,9 +21,9 @@ final class ChatLog {
     /// work now, whatever the hub said when it wrote them.
     private(set) var fixed: Set<UInt64> = []
 
-    /// The newest thing the bot itself said.
+    /// The newest thing the bot itself said, or why it could not answer.
     var lastReply: ChatMessage? {
-        messages.last { $0.role == .bot }
+        messages.last { $0.role == .bot || $0.role == .problem }
     }
 
     /// A live message: new, or replacing the one with the same `seq`.

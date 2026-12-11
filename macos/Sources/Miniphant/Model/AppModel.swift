@@ -1,5 +1,6 @@
 import AppKit
 import MphantFFI
+import NotificationRules
 import Observation
 import UniformTypeIdentifiers
 
@@ -57,12 +58,13 @@ final class AppModel {
     private(set) var machines: [MachineConnection] = []
     /// The pages of the settings.
     enum SettingsPage: String, CaseIterable, Identifiable {
-        case general, connectors, voice, aboutYou, devices
+        case general, notifications, connectors, voice, aboutYou, devices
 
         var id: String { rawValue }
         var title: String {
             switch self {
             case .general: "General"
+            case .notifications: "Notifications"
             case .connectors: "Connectors"
             case .voice: "Voice"
             case .aboutYou: "About you"
@@ -93,7 +95,9 @@ final class AppModel {
         }
     }
     /// The bot whose page is on show instead of its conversation.
-    var botPage: BotRef?
+    var botPage: BotRef? {
+        didSet { frontChanged() }
+    }
     /// What the pane beside the sidebar shows: the chosen tab's selection.
     var selection: SidebarSelection? {
         switch tab {
@@ -113,7 +117,9 @@ final class AppModel {
         didSet { themeChoice.apply() }
     }
     /// The settings page on show; `nil` while the settings are closed.
-    var settings: SettingsPage?
+    var settings: SettingsPage? {
+        didSet { frontChanged() }
+    }
     /// The machine the pages of the settings that belong to one machine
     /// are about: Voice, About you.
     var settingsMachine: UUID?
@@ -207,6 +213,7 @@ final class AppModel {
     var windowOpen = true {
         didSet {
             if !windowOpen { endCall() }
+            frontChanged()
         }
     }
     /// Bumped by menu commands; the views that own the fields move focus.
@@ -229,10 +236,20 @@ final class AppModel {
         var count = 0
     }
 
+    /// The kinds of notification switched on, on this device.
+    private(set) var notified = Set(NotificationKind.allCases)
+    /// Whether the user let the app notify them, as last looked at; `nil`
+    /// before that, and outside an app bundle.
+    private(set) var notificationPermission: NotificationPermission?
+
+    enum NotificationPermission {
+        case notAsked, allowed, denied
+    }
+
     @ObservationIgnored private let notifier = UserNotifier()
-    /// The message each bot's reply notification is about, by notification
-    /// id, so it goes once its conversation was seen that far anywhere.
-    @ObservationIgnored private var notifiedReplies: [String: UInt64] = [:]
+    /// What to notify about and withdraw, from what the hubs report.
+    @ObservationIgnored private var planner = NotificationPlanner()
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var reconnectTriggers: ReconnectTriggers?
     @ObservationIgnored private var started = false
@@ -253,10 +270,25 @@ final class AppModel {
         }
         session = load(DefaultsKey.session)
         bot = load(DefaultsKey.bot)
-        notifier.onOpen = { [weak self] target, id in self?.open(target, notification: id) }
-        notifier.onDecide = { [weak self] ref, allow in self?.decide(ref, allow: allow) }
+        let off = Set(defaults.stringArray(forKey: DefaultsKey.notificationsOff) ?? [])
+        notified = Set(NotificationKind.allCases.filter { !off.contains($0.rawValue) })
+        planner = NotificationPlanner(enabled: notified)
+        notifier.onRespond = { [weak self] id, target, response in
+            self?.respond(to: id, about: target, with: response)
+        }
         notifier.isInFront = { [weak self] target in self?.isInFront(target) ?? false }
-        if !machines.isEmpty { notifier.requestAuthorization() }
+        if !machines.isEmpty { askNotificationPermission() }
+        // What the user has in front of them changes with the app's and
+        // the window's focus too.
+        observers = [
+            NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
+            NSWindow.didBecomeKeyNotification,
+        ].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated { self?.frontChanged() }
+            }
+        }
         reconnectTriggers = ReconnectTriggers { [weak self] in
             self?.machines.forEach { $0.reconnect() }
         }
@@ -300,7 +332,7 @@ final class AppModel {
         observe(machine)
         machines.append(machine)
         saveRecords()
-        notifier.requestAuthorization()
+        askNotificationPermission()
         return machine
     }
 
@@ -325,11 +357,8 @@ final class AppModel {
     }
 
     func remove(_ machine: MachineConnection) {
-        notifier.withdraw(
-            ids: machine.sessions.map { blockedID(machine, session: $0.id) }
-                + machine.approvals.map { approvalID(machine, approval: $0.id) }
-                + machine.bots.map { replyID(machine, bot: $0.name) })
         machine.disconnect()
+        plan { $0.machineGone(machine.id) }
         if call?.machine === machine { endCall() }
         PairingStore.remove(for: machine.id)
         machines.removeAll { $0.id == machine.id }
@@ -342,11 +371,19 @@ final class AppModel {
     }
 
     private func observe(_ machine: MachineConnection) {
-        machine.onChange = { [weak self, weak machine] change in
+        machine.onChange = { [weak self, weak machine] in
             guard let self, let machine else { return }
-            self.announce(change, on: machine)
             self.updateBadge()
             self.endCallIfLost(on: machine)
+        }
+        machine.onSessions = { [weak self, weak machine] sessions in
+            guard let self, let machine else { return }
+            let snapshot = self.snapshot(of: machine)
+            self.plan { $0.sessions(sessions.map(Self.snapshot(of:)), on: snapshot) }
+        }
+        machine.onReset = { [weak self, weak machine] in
+            guard let self, let machine else { return }
+            self.plan { $0.machineGone(machine.id) }
         }
         machine.onCallEnded = { [weak self, weak machine] reason in
             guard let call = self?.call, call.machine === machine else { return }
@@ -356,27 +393,35 @@ final class AppModel {
             guard let self, let machine else { return }
             self.announce(notice, from: machine)
         }
-        machine.onApprovals = { [weak self, weak machine] added, removed in
+        machine.onApprovals = { [weak self, weak machine] approvals in
             guard let self, let machine else { return }
-            self.announce(added, removed: removed, on: machine)
+            let list = approvals.map { approval in
+                ApprovalSnapshot(
+                    id: approval.id, title: approval.title, detail: approval.detail,
+                    bot: approval.bot,
+                    asker: PendingApproval(machine: machine, approval: approval).asker)
+            }
+            let snapshot = self.snapshot(of: machine)
+            self.plan { $0.approvals(list, on: snapshot) }
             self.updateBadge()
         }
-        machine.onAnswered = { [weak self, weak machine] bot in
+        machine.onAnswered = { [weak self, weak machine] bot, seq in
             guard let self, let machine else { return }
             // On a call with the bot the user hears what comes of it.
             if let call = self.call, call.machine === machine, call.ref.bot == bot { return }
-            self.announceReply(of: bot, on: machine)
+            self.announceReply(of: bot, to: seq, on: machine)
+        }
+        machine.onChatCleared = { [weak self, weak machine] bot in
+            guard let self, let machine else { return }
+            self.planner.chatCleared(bot: bot, machine: machine.id)
         }
         machine.onChatSeen = { [weak self, weak machine] bot, seq in
             guard let self, let machine else { return }
-            let id = self.replyID(machine, bot: bot)
-            guard let notified = self.notifiedReplies[id], notified <= seq else { return }
-            self.notifiedReplies[id] = nil
-            self.notifier.withdraw(ids: [id])
+            self.plan { $0.chatSeen(bot: bot, upTo: seq, machine: machine.id) }
         }
         machine.onNoticesSeen = { [weak self, weak machine] ids in
             guard let self, let machine else { return }
-            self.notifier.withdraw(ids: ids.map { self.noticeID(machine, notice: $0) })
+            self.plan { $0.noticesSeen(ids, machine: machine.id) }
         }
     }
 
@@ -549,6 +594,7 @@ final class AppModel {
     /// chat is no longer what the pane shows.
     private func paneChanged() {
         if let call, selection != .bot(call.ref) { endCall() }
+        frontChanged()
     }
 
     /// Moves the selection through the sessions in sidebar order.
@@ -755,123 +801,190 @@ final class AppModel {
 
     // MARK: - Notifications
 
-    private func announce(_ change: MachineConnection.BlockedChange, on machine: MachineConnection)
-    {
-        notifier.withdraw(ids: change.ended.map { blockedID(machine, session: $0) })
-        for session in change.began {
-            notifier.post(
-                id: blockedID(machine, session: session.id),
-                title: "\(session.agent) is waiting for you",
-                subtitle: "\(machine.name) · \(session.workspace)",
-                body: session.displayTitle,
-                target: .session(SessionRef(machine: machine.id, session: session.id)))
+    /// Switches a kind of notification on or off on this device.
+    func setNotifies(_ kind: NotificationKind, _ on: Bool) {
+        if on { notified.insert(kind) } else { notified.remove(kind) }
+        defaults.set(
+            NotificationKind.allCases.filter { !notified.contains($0) }.map(\.rawValue),
+            forKey: DefaultsKey.notificationsOff)
+        plan { $0.setEnabled(kind, on) }
+    }
+
+    /// Looks again at whether the user lets the app notify them.
+    func refreshNotificationPermission() async {
+        notificationPermission =
+            switch await notifier.authorization() {
+            case .notDetermined: .notAsked
+            case .denied: .denied
+            case .authorized, .provisional, .ephemeral: .allowed
+            case nil: nil
+            @unknown default: .allowed
+            }
+    }
+
+    /// Asks the user to let the app notify them, the first time.
+    func askNotificationPermission() {
+        Task {
+            await notifier.requestAuthorization()
+            await refreshNotificationPermission()
         }
     }
 
-    /// One notification per approval not seen before; it goes away with the
-    /// approval, whoever answered it.
-    private func announce(_ added: [Approval], removed: [UInt64], on machine: MachineConnection) {
-        notifier.withdraw(ids: removed.map { approvalID(machine, approval: $0) })
-        for approval in added {
-            let pending = PendingApproval(machine: machine, approval: approval)
-            notifier.post(
-                id: approvalID(machine, approval: approval.id),
-                title: "\(pending.asker) asks: \(approval.title)",
-                subtitle: machine.name,
-                body: approval.detail,
-                target: .approval(pending.ref),
-                // A read-only device can look but not answer.
-                decidable: machine.control)
+    /// What the user has in front of them in the app, if it is in front.
+    private var inFront: InFront? {
+        guard windowOpen, settings == nil, NSApp.isActive, NSApp.keyWindow != nil else {
+            return nil
+        }
+        return switch selection {
+        case .session(let ref): .session(machine: ref.machine, session: ref.session)
+        // The bot's page hides its conversation.
+        case .bot(let ref): botPage == ref ? nil : .bot(machine: ref.machine, bot: ref.bot)
+        case .inbox: .inbox
+        case nil: nil
         }
     }
 
-    /// Tells the user a bot answered, unless they are looking at its chat.
-    private func announceReply(of bot: String, on machine: MachineConnection) {
-        let ref = BotRef(machine: machine.id, bot: bot)
-        guard !isInFront(.bot(ref)), let reply = machine.chat(for: bot).lastReply else { return }
-        let id = replyID(machine, bot: bot)
-        notifier.post(
-            id: id,
-            title: machine.bot(named: bot)?.title ?? bot,
-            subtitle: machine.name,
-            body: Markdown.plainText(reply.text, limit: 240),
-            target: .bot(ref))
-        notifiedReplies[id] = reply.seq
+    /// Whether the user is looking at what a notification is about.
+    private func isInFront(_ target: NotificationTarget) -> Bool {
+        switch (target, inFront) {
+        case (.session(let machine, let session), .session(let front, let shown)):
+            machine == front && session == shown
+        case (.bot(let machine, let bot), .bot(let front, let shown)):
+            machine == front && bot == shown
+        case (.approval, .inbox): true
+        default: false
+        }
+    }
+
+    /// What was notified about what is now in front goes.
+    private func frontChanged() {
+        plan()
+    }
+
+    /// Hands an event to the planner, with what is in front now, and does
+    /// what it decides.
+    private func plan(
+        _ event: (inout NotificationPlanner) -> [NotificationEffect] = { _ in [] }
+    ) {
+        var effects = planner.setInFront(inFront)
+        effects += event(&planner)
+        for effect in effects {
+            switch effect {
+            case .post(let note): notifier.post(note)
+            case .withdraw(let ids): notifier.withdraw(ids)
+            case .readQuestion(let machine, let session): readQuestion(of: session, on: machine)
+            case .seenNotice(let machine, let notice): self.machine(id: machine)?.seenNotice(notice)
+            }
+        }
+    }
+
+    /// Reads what a waiting session asks, for its notification, which is
+    /// up already and not held back for this.
+    private func readQuestion(of session: String, on id: UUID) {
+        guard let machine = machine(id: id) else { return }
+        Task {
+            guard
+                let text = try? await machine.read(
+                    session: session, lines: NotificationPlanner.questionLines)
+            else { return }
+            plan { $0.question(text, session: session, machine: id) }
+        }
+    }
+
+    private func snapshot(of machine: MachineConnection) -> MachineSnapshot {
+        MachineSnapshot(id: machine.id, name: machine.name, control: machine.control)
+    }
+
+    private static func snapshot(of session: Session) -> SessionSnapshot {
+        let status: SessionSnapshot.Status =
+            switch session.state {
+            case .blocked: .blocked
+            case .done: .done
+            case .working, .idle, .unknown: .other
+            }
+        return SessionSnapshot(
+            id: session.id, agent: session.agent, title: session.displayTitle,
+            workspace: session.workspace, status: status)
+    }
+
+    /// Tells the user a bot answered: the user, or one of its routines.
+    private func announceReply(of bot: String, to seq: UInt64, on machine: MachineConnection) {
+        let chat = machine.chat(for: bot)
+        guard let reply = chat.lastReply else { return }
+        let routine = chat.messages.first { $0.seq == seq && $0.role == .routine }
+        let snapshot = ReplySnapshot(
+            seq: reply.seq,
+            text: reply.role == .bot ? Markdown.plainText(reply.text, limit: 240) : reply.text,
+            routine: routine.map { Markdown.plainText($0.text, limit: 60) })
+        let title = machine.bot(named: bot)?.title ?? bot
+        let machineSnapshot = self.snapshot(of: machine)
+        plan { $0.answered(snapshot, bot: bot, title: title, on: machineSnapshot) }
     }
 
     /// Something a bot or another device wants the user to see now.
     private func announce(_ notice: Notice, from machine: MachineConnection) {
-        notifier.post(
-            id: noticeID(machine, notice: notice.id),
-            title: notice.title,
-            subtitle: notice.bot.map { machine.bot(named: $0)?.title ?? $0 } ?? machine.name,
-            body: notice.body,
-            target: notice.bot.map { .bot(BotRef(machine: machine.id, bot: $0)) })
+        let snapshot = NoticeSnapshot(
+            id: notice.id, title: notice.title, body: notice.body, bot: notice.bot,
+            botTitle: notice.bot.flatMap { machine.bot(named: $0)?.title })
+        let machineSnapshot = self.snapshot(of: machine)
+        plan { $0.notice(snapshot, on: machineSnapshot) }
         // Its banner is shown to the user at the app.
         if NSApp.isActive, windowOpen { machine.seenNotice(notice.id) }
-    }
-
-    /// Notices never replace one another. One from a hub too old to number
-    /// them gets a number of its own.
-    private func noticeID(_ machine: MachineConnection, notice: UInt64) -> String {
-        "notice/\(machine.id.uuidString)/\(notice == 0 ? UUID().uuidString : String(notice))"
     }
 
     /// Says that the user is looking at the end of the bot's conversation,
     /// when they are: what was notified about it is withdrawn everywhere.
     func chatSeen(_ ref: BotRef) {
-        guard isInFront(.bot(ref)), let machine = machine(id: ref.machine),
+        guard isInFront(.bot(machine: ref.machine, bot: ref.bot)),
+            let machine = machine(id: ref.machine),
             let last = machine.chat(for: ref.bot).messages.last
         else { return }
         machine.seen(ref.bot, upTo: last.seq)
     }
 
-    /// One notification per waiting session: a repeat replaces the earlier one.
-    private func blockedID(_ machine: MachineConnection, session: String) -> String {
-        "blocked/\(machine.id.uuidString)/\(session)"
-    }
-
-    private func approvalID(_ machine: MachineConnection, approval: UInt64) -> String {
-        "approval/\(machine.id.uuidString)/\(approval)"
-    }
-
-    /// One notification per bot: a newer reply replaces the earlier one.
-    private func replyID(_ machine: MachineConnection, bot: String) -> String {
-        "reply/\(machine.id.uuidString)/\(bot)"
-    }
-
-    /// Whether the user is looking at what a notification is about.
-    private func isInFront(_ target: UserNotifier.Target) -> Bool {
-        guard windowOpen, settings == nil, NSApp.isActive, NSApp.keyWindow != nil else {
-            return false
-        }
-        return switch target {
-        case .session(let ref): selection == .session(ref)
-        case .bot(let ref): selection == .bot(ref)
-        case .approval: selection == .inbox
+    private func respond(
+        to id: String, about target: NotificationTarget?, with response: UserNotifier.Response
+    ) {
+        switch response {
+        case .open:
+            plan { $0.opened(id) }
+            open(target)
+        case .decide(let allow):
+            guard case .approval(let machine, let approval) = target else { return }
+            decide(ApprovalRef(machine: machine, id: approval), allow: allow)
+        case .answer(let key):
+            guard case .session(let machine, let session) = target else { return }
+            answer(key, to: session, on: machine)
         }
     }
 
-    private func open(_ target: UserNotifier.Target?, notification: String) {
-        // A notice's notification was opened: it is seen.
-        let parts = notification.split(separator: "/")
-        if parts.count == 3, parts[0] == "notice", let notice = UInt64(parts[2]),
-            let machine = UUID(uuidString: String(parts[1])).flatMap(machine(id:))
-        {
-            machine.seenNotice(notice)
+    /// Answers a waiting session from its notification, without the app
+    /// coming forward; if the answer does not arrive, the notification
+    /// says why.
+    private func answer(_ key: String, to session: String, on id: UUID) {
+        guard let machine = machine(id: id) else { return }
+        Task {
+            do {
+                try await machine.press([key], session: session)
+            } catch {
+                plan { $0.unanswered(session: session, machine: id, problem: error.userMessage) }
+            }
         }
+    }
+
+    /// Brings up what a clicked notification is about.
+    private func open(_ target: NotificationTarget?) {
         switch target {
-        case .session(let ref):
-            session = ref
+        case .session(let machine, let session):
+            self.session = SessionRef(machine: machine, session: session)
             show(.sessions)
-        case .bot(let ref):
-            bot = ref
+        case .bot(let machine, let bot):
+            self.bot = BotRef(machine: machine, bot: bot)
+            botPage = nil
             show(.bots)
-            notifier.withdraw(
-                ids: machine(id: ref.machine).map { [replyID($0, bot: ref.bot)] } ?? [])
-        case .approval(let ref):
+        case .approval(let machine, let id):
             // Approvals from every machine are answered in the inbox.
-            inboxFocus = .approval(ref)
+            inboxFocus = .approval(ApprovalRef(machine: machine, id: id))
             show(.inbox)
         case nil:
             break
@@ -902,6 +1015,8 @@ final class AppModel {
         static let bot = "selectedBot"
         static let tab = "tab"
         static let localMachine = "localMachine"
+        /// The kinds of notification switched off on this device.
+        static let notificationsOff = "notificationsOff"
     }
 
     private func loadRecords() -> [MachineRecord] {

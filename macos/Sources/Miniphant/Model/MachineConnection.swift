@@ -19,12 +19,6 @@ final class MachineConnection: Identifiable {
         case linkMissing
     }
 
-    /// Sessions that changed their need for the user in one hub update.
-    struct BlockedChange {
-        var began: [Session] = []
-        var ended: [String] = []
-    }
-
     let id: UUID
     /// The name the user gave this machine; the hub's own name otherwise.
     var customName: String?
@@ -53,14 +47,21 @@ final class MachineConnection: Identifiable {
     /// The roles a new bot can start from, from `loadRoles()`.
     private(set) var roles: [BotRole]?
 
-    /// Runs after every change to `state` or `sessions`.
-    @ObservationIgnored var onChange: ((BlockedChange) -> Void)?
+    /// Runs after every hub event.
+    @ObservationIgnored var onChange: (() -> Void)?
+    /// Runs with the sessions of every hub update while the hub can see
+    /// herdr; while it cannot, it reports none, which says nothing.
+    @ObservationIgnored var onSessions: (([Session]) -> Void)?
+    /// Runs when what the hub reported is gone: the connection was replaced
+    /// or ended for good.
+    @ObservationIgnored var onReset: (() -> Void)?
     @ObservationIgnored var onNotice: ((Notice) -> Void)?
-    /// Runs when the list of approvals changes, with the ones that are new
-    /// and the ids that are gone.
-    @ObservationIgnored var onApprovals: (([Approval], [UInt64]) -> Void)?
-    /// Runs when a bot, by name, finished answering.
-    @ObservationIgnored var onAnswered: ((String) -> Void)?
+    /// Runs when the list of approvals changes, with the new list.
+    @ObservationIgnored var onApprovals: (([Approval]) -> Void)?
+    /// Runs when a bot, by name, finished answering the message `seq`.
+    @ObservationIgnored var onAnswered: ((String, UInt64) -> Void)?
+    /// Runs when a bot's conversation started over.
+    @ObservationIgnored var onChatCleared: ((String) -> Void)?
     /// Runs when the hub ended the voice call, with its reason if it gave one.
     @ObservationIgnored var onCallEnded: ((String?) -> Void)?
     /// Runs when a bot's conversation was seen, on any device, down to a
@@ -80,8 +81,6 @@ final class MachineConnection: Identifiable {
     @ObservationIgnored private var hub: Hub?
     /// Identifies the current hub so late events of a replaced one are dropped.
     @ObservationIgnored private var generation = 0
-    /// Statuses in the last update with herdr online; `nil` until the first.
-    @ObservationIgnored private var knownStatuses: [String: SessionStatus]?
 
     /// `link` is `nil` when the keychain no longer holds one for this machine.
     init(id: UUID, customName: String?, link: String?, relay: String? = nil) {
@@ -217,8 +216,8 @@ final class MachineConnection: Identifiable {
         chats = [:]
         sessionChats = [:]
         herdrOnline = true
-        knownStatuses = nil
         seenSaid = [:]
+        onReset?()
     }
 
     /// Drops the connection; the client core stops when its hub is released.
@@ -530,7 +529,6 @@ final class MachineConnection: Identifiable {
     // MARK: - Hub events
 
     private func handle(_ event: HubEvents.Event) {
-        var change = BlockedChange()
         switch event {
         case .status(.connecting):
             state = .connecting
@@ -540,11 +538,11 @@ final class MachineConnection: Identifiable {
         case .status(.retrying(let reason)):
             state = .retrying(reason: reason)
         case .status(.rejected):
-            change = stop(.rejected)
+            stop(.rejected)
         case .status(.untrusted(let reason)):
-            change = stop(.untrusted(reason: reason))
+            stop(.untrusted(reason: reason))
         case .machine(let machine):
-            change = apply(machine)
+            apply(machine)
         case .bots(let bots):
             if self.bots != bots { self.bots = bots }
             // A removed bot's conversation is gone with it.
@@ -555,14 +553,15 @@ final class MachineConnection: Identifiable {
             onNotice?(notice)
         case .chatMessage(let bot, let message):
             chat(for: bot).apply(message)
-        case .chatAnswered(let bot):
-            onAnswered?(bot)
+        case .chatAnswered(let bot, let seq):
+            onAnswered?(bot, seq)
         case .callEnded(let reason):
             onCallEnded?(reason)
         case .chatCleared(let bot):
             chat(for: bot).clear()
             // The conversation starts over, and its numbers with it.
             seenSaid[bot] = nil
+            onChatCleared?(bot)
         case .chatSeen(let bot, let seq):
             onChatSeen?(bot, seq)
         case .noticesSeen(let ids):
@@ -572,27 +571,25 @@ final class MachineConnection: Identifiable {
             try? PairingStore.save(link, for: id)
             hubRelay = try? pairingLinkRelay(link: link)
         }
-        onChange?(change)
+        onChange?()
     }
 
     /// The client core has given up for good, so what it reported is gone.
-    private func stop(_ state: State) -> BlockedChange {
+    private func stop(_ state: State) {
         self.state = state
         hub = nil
-        let ended = sessions.filter { $0.state == .blocked }.map(\.id)
         sessions = []
         bots = []
         chats = [:]
         sessionChats = [:]
         apply([])
-        return BlockedChange(ended: ended)
+        onReset?()
     }
 
     private func apply(_ approvals: [Approval]) {
-        let added = approvals.filter { new in !self.approvals.contains { $0.id == new.id } }
-        let removed = self.approvals.map(\.id).filter { id in !approvals.contains { $0.id == id } }
-        if self.approvals != approvals { self.approvals = approvals }
-        if !added.isEmpty || !removed.isEmpty { onApprovals?(added, removed) }
+        guard self.approvals != approvals else { return }
+        self.approvals = approvals
+        onApprovals?(approvals)
     }
 
     /// What was said while the connection was down is only in the history;
@@ -606,7 +603,7 @@ final class MachineConnection: Identifiable {
         }
     }
 
-    private func apply(_ machine: Machine) -> BlockedChange {
+    private func apply(_ machine: Machine) {
         // Assigning notifies observers even when nothing changed, and hubs
         // repeat snapshots; only real changes should redraw the sidebar.
         if hubName != machine.name { hubName = machine.name }
@@ -614,24 +611,7 @@ final class MachineConnection: Identifiable {
         if control != machine.control { control = machine.control }
         if herdrSocket != machine.herdrSocket { herdrSocket = machine.herdrSocket }
         if sessions != machine.sessions { sessions = machine.sessions }
-        // While herdr is down the hub reports no sessions. Keeping the last
-        // statuses avoids announcing every blocked session again when it
-        // comes back.
-        guard machine.online else { return BlockedChange() }
-
-        let statuses = Dictionary(
-            machine.sessions.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
-        defer { knownStatuses = statuses }
-        // The first update is the baseline: what is already blocked shows in
-        // the inbox without a notification.
-        guard let knownStatuses else { return BlockedChange() }
-        return BlockedChange(
-            began: machine.sessions.filter {
-                $0.state == .blocked && knownStatuses[$0.id] != .blocked
-            },
-            ended: knownStatuses.compactMap { id, status in
-                status == .blocked && statuses[id] != .blocked ? id : nil
-            })
+        if machine.online { onSessions?(machine.sessions) }
     }
 }
 
@@ -645,7 +625,7 @@ private final class HubEvents: HubObserver {
         case approvals([Approval])
         case notice(Notice)
         case chatMessage(String, ChatMessage)
-        case chatAnswered(String)
+        case chatAnswered(String, UInt64)
         case callEnded(String?)
         case chatCleared(String)
         case chatSeen(String, UInt64)
@@ -687,7 +667,7 @@ private final class HubEvents: HubObserver {
     }
 
     func chatAnswered(bot: String, seq: UInt64) {
-        post(.chatAnswered(bot))
+        post(.chatAnswered(bot, seq))
     }
 
     func chatCleared(bot: String) {
