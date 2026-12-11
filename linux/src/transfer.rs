@@ -4,12 +4,13 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use mphant_client::{Client, ImportChoices, Imported, TransferError};
+use mphant_client::{Answer, Client, ImportChoices, Imported, TransferError, Transport};
 use mphant_protocol::{Command, ServerMessage};
+use tokio::sync::Notify;
 
 use crate::app::App;
 use crate::hub;
@@ -43,28 +44,137 @@ fn megabytes(bytes: u64) -> String {
     }
 }
 
+/// Where a transfer is: moving bytes, which the user may stop; having the
+/// hub make the bot from an upload, which cannot be taken back; or stopped.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    #[default]
+    Moving,
+    Committing,
+    Stopped,
+}
+
+/// The user's Cancel, as the transfer sees it.
+#[derive(Default)]
+struct Stop {
+    phase: Mutex<Phase>,
+    asked: Notify,
+}
+
+impl Stop {
+    /// Stops the transfer, unless the hub is already making the bot.
+    /// Returns whether it stopped.
+    fn stop(&self) -> bool {
+        let mut phase = self.phase.lock().expect("transfer phase");
+        if *phase == Phase::Committing {
+            return false;
+        }
+        *phase = Phase::Stopped;
+        self.asked.notify_waiters();
+        true
+    }
+
+    fn stopped(&self) -> bool {
+        *self.phase.lock().expect("transfer phase") == Phase::Stopped
+    }
+}
+
+/// The hub, for a transfer the user may stop: once stopped, the piece on
+/// the way is given up and no more is sent, nor is the import asked for;
+/// only the end of the transfer, which frees what the hub holds for it.
+struct Stoppable<T> {
+    hub: T,
+    stop: Arc<Stop>,
+}
+
+impl<T: Transport> Transport for Stoppable<T> {
+    async fn exchange(
+        &mut self,
+        command: Command,
+        data: Option<Vec<u8>>,
+    ) -> mphant_client::Result<Answer> {
+        let stopped = || mphant_client::Error::Closed("the transfer was cancelled".into());
+        let asked = self.stop.asked.notified();
+        tokio::pin!(asked);
+        asked.as_mut().enable();
+        let stoppable = {
+            let mut phase = self.stop.phase.lock().expect("transfer phase");
+            match (&command, *phase) {
+                (Command::EndTransfer { .. }, _) => false,
+                (_, Phase::Stopped) => return Err(stopped()),
+                (Command::ImportBot { .. }, _) => {
+                    *phase = Phase::Committing;
+                    false
+                }
+                (_, Phase::Committing) => false,
+                (_, Phase::Moving) => true,
+            }
+        };
+        if !stoppable {
+            return self.hub.exchange(command, data).await;
+        }
+        tokio::select! {
+            answer = self.hub.exchange(command, data) => answer,
+            () = asked => Err(stopped()),
+        }
+    }
+}
+
 /// Runs a transfer on the hub's runtime; `progress` hears how many of how
 /// many bytes have moved, on the main loop, until the transfer is done.
+/// Closing `sheet`, with its Cancel or otherwise, stops the transfer; while
+/// the hub makes a bot from an upload the sheet stays, and `done` hears
+/// how that ended. A stopped transfer leaves nothing behind: a download's
+/// file goes, and an upload never becomes a bot.
 fn run_transfer<T: Send + 'static>(
     app: &Rc<App>,
+    sheet: &Sheet,
     work: impl FnOnce(
-        Arc<Client>,
+        Stoppable<Arc<Client>>,
         async_channel::Sender<(u64, u64)>,
     ) -> std::pin::Pin<Box<dyn Future<Output = T> + Send>>,
     client: Arc<Client>,
     progress: impl Fn(u64, u64) + 'static,
     done: impl FnOnce(T) + 'static,
 ) {
+    let stop = Arc::new(Stop::default());
+    let dialog = sheet.dialog.clone();
+    dialog.set_can_close(false);
+    let asked = stop.clone();
+    let attempt = dialog.connect_close_attempt(move |dialog| {
+        if asked.stop() {
+            dialog.force_close();
+        }
+    });
     let (moved, heard) = async_channel::unbounded();
-    let task = app.rt.spawn(work(client, moved));
+    let hub = Stoppable {
+        hub: client,
+        stop: stop.clone(),
+    };
+    let task = app.rt.spawn(work(hub, moved));
     glib::spawn_future_local(async move {
         while let Ok((done, total)) = heard.recv().await {
             progress(done, total);
         }
-        if let Ok(result) = task.await {
+        let result = task.await;
+        dialog.disconnect(attempt);
+        dialog.set_can_close(true);
+        if let Ok(result) = result
+            && !stop.stopped()
+        {
             done(result);
         }
     });
+}
+
+impl Stoppable<Arc<Client>> {
+    /// The transport over the client this owns.
+    fn borrowed(&self) -> Stoppable<&Client> {
+        Stoppable {
+            hub: &self.hub,
+            stop: self.stop.clone(),
+        }
+    }
 }
 
 // MARK: - Export
@@ -115,9 +225,10 @@ fn export_to(app: &Rc<App>, bot: BotRef, title: String, path: PathBuf) {
     let finished = sheet.clone();
     run_transfer(
         app,
-        move |client, moved| {
+        &sheet,
+        move |owned, moved| {
             Box::pin(async move {
-                let mut hub: &Client = &client;
+                let mut hub = owned.borrowed();
                 mphant_client::export_bot(&mut hub, &name, &to, &mut |done, total| {
                     let _ = moved.try_send((done, total));
                 })
@@ -270,13 +381,14 @@ fn send(app: &Rc<App>, machine: String, path: PathBuf, choices: ImportChoices, p
     parts.bar.set_fraction(0.0);
     parts.words.set_text("Sending");
     let (from, sent) = (path.clone(), choices.clone());
-    let (bar, words) = (parts.bar.clone(), parts.words.clone());
+    let (bar, words, cancel) = (parts.bar.clone(), parts.words.clone(), parts.close.clone());
     let weak = Rc::downgrade(app);
     run_transfer(
         app,
-        move |client, moved| {
+        &parts.sheet.clone(),
+        move |owned, moved| {
             Box::pin(async move {
-                let mut hub: &Client = &client;
+                let mut hub = owned.borrowed();
                 mphant_client::import_bot(&mut hub, &from, sent, &mut |done, total| {
                     let _ = moved.try_send((done, total));
                 })
@@ -286,14 +398,17 @@ fn send(app: &Rc<App>, machine: String, path: PathBuf, choices: ImportChoices, p
         client,
         move |done, total| {
             bar.set_fraction(done as f64 / total.max(1) as f64);
-            words.set_text(&if done < total {
-                format!("{} of {}", megabytes(done), megabytes(total))
+            if done < total {
+                words.set_text(&format!("{} of {}", megabytes(done), megabytes(total)));
             } else {
-                "Checking the archive on the hub".to_owned()
-            });
+                // The hub makes the bot now, which cannot be cancelled.
+                words.set_text("Checking the archive on the hub");
+                cancel.set_sensitive(false);
+            }
         },
         move |result| {
             let Some(app) = weak.upgrade() else { return };
+            parts.close.set_sensitive(true);
             match result {
                 Ok(Imported::Bot { name, notes }) => {
                     imported(&app, &machine, &name, &notes, &parts)
@@ -507,4 +622,146 @@ pub fn user_notes(app: &Rc<App>, machine: &str) {
         Command::UserNotes,
         |text| Command::SetUserNotes { text },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A hub that keeps what it was asked, and lets the test stop the
+    /// transfer when it is asked for the piece `stop_at`.
+    struct Hub {
+        asked: Vec<&'static str>,
+        stop: Arc<Stop>,
+        stop_at: usize,
+        /// Whether stopping was refused, by the time it was tried.
+        refused: Option<bool>,
+    }
+
+    impl Transport for &mut Hub {
+        async fn exchange(
+            &mut self,
+            command: Command,
+            _: Option<Vec<u8>>,
+        ) -> mphant_client::Result<Answer> {
+            let id = 1;
+            let (name, answer, data) = match command {
+                Command::Upload { bytes } => (
+                    "upload",
+                    ServerMessage::Transfer {
+                        id,
+                        transfer: 7,
+                        bytes,
+                    },
+                    Vec::new(),
+                ),
+                Command::ExportBot { .. } => (
+                    "export",
+                    ServerMessage::Transfer {
+                        id,
+                        transfer: 7,
+                        bytes: 3 * 1000,
+                    },
+                    Vec::new(),
+                ),
+                Command::Push { .. } => ("push", ServerMessage::Done { id }, Vec::new()),
+                Command::Pull { .. } => (
+                    "pull",
+                    ServerMessage::Chunk { id, bytes: 1000 },
+                    vec![1; 1000],
+                ),
+                Command::ImportBot { .. } => (
+                    "import",
+                    ServerMessage::Imported {
+                        id,
+                        bot: "pal".into(),
+                        notes: Vec::new(),
+                    },
+                    Vec::new(),
+                ),
+                Command::EndTransfer { .. } => ("end", ServerMessage::Done { id }, Vec::new()),
+                other => panic!("{other:?}"),
+            };
+            self.asked.push(name);
+            if self.asked.len() == self.stop_at {
+                self.refused = Some(!self.stop.stop());
+                if !self.refused.unwrap() {
+                    // The answer is on the way when the user cancels.
+                    std::future::pending::<()>().await;
+                }
+            }
+            Ok((answer, data))
+        }
+    }
+
+    fn fake_hub(stop_at: usize) -> (Hub, Arc<Stop>) {
+        let stop = Arc::new(Stop::default());
+        let hub = Hub {
+            asked: Vec::new(),
+            stop: stop.clone(),
+            stop_at,
+            refused: None,
+        };
+        (hub, stop)
+    }
+
+    fn scratch(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mphant-linux-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_upload_never_becomes_a_bot() {
+        let dir = scratch("upload");
+        let archive = dir.join("pal.zip");
+        std::fs::write(&archive, vec![0; 3 * mphant_protocol::TRANSFER_CHUNK_BYTES]).unwrap();
+        // Cancelled while the second piece is on the way.
+        let (mut fake, stop) = fake_hub(3);
+        let mut hub = Stoppable {
+            hub: &mut fake,
+            stop,
+        };
+        let imported =
+            mphant_client::import_bot(&mut hub, &archive, ImportChoices::default(), &mut |_, _| {})
+                .await;
+        assert!(imported.is_err());
+        assert_eq!(fake.asked, ["upload", "push", "push", "end"]);
+        assert_eq!(fake.refused, Some(false));
+
+        // Once the hub makes the bot, Cancel cannot stop it.
+        let (mut fake, stop) = fake_hub(5);
+        let mut hub = Stoppable {
+            hub: &mut fake,
+            stop: stop.clone(),
+        };
+        let imported =
+            mphant_client::import_bot(&mut hub, &archive, ImportChoices::default(), &mut |_, _| {})
+                .await;
+        assert!(matches!(imported, Ok(Imported::Bot { .. })));
+        assert_eq!(
+            fake.asked,
+            ["upload", "push", "push", "push", "import", "end"]
+        );
+        assert_eq!(fake.refused, Some(true));
+        assert!(!stop.stopped());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_download_leaves_no_file() {
+        let dir = scratch("download");
+        let to = dir.join("pal.zip");
+        let (mut fake, stop) = fake_hub(3);
+        let mut hub = Stoppable {
+            hub: &mut fake,
+            stop,
+        };
+        let exported = mphant_client::export_bot(&mut hub, "pal", &to, &mut |_, _| {}).await;
+        assert!(exported.is_err());
+        assert_eq!(fake.asked, ["export", "pull", "pull", "end"]);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
