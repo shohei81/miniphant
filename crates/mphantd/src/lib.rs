@@ -21,6 +21,7 @@ mod browser;
 mod cdp;
 mod chat;
 mod family;
+mod git;
 mod handover;
 mod problem;
 mod provider;
@@ -482,8 +483,11 @@ impl Hub {
     }
 
     /// Publishes herdr's current state and returns the panes that hold agents.
-    async fn publish_snapshot(&self) -> Result<BTreeSet<String>> {
+    async fn publish_snapshot(&self, places: &mut git::Places) -> Result<BTreeSet<String>> {
         let snapshot = herdr::snapshot(&self.config.herdr_socket).await?;
+        places
+            .refresh(snapshot.agents.iter().filter_map(|a| a.cwd.as_deref()))
+            .await;
         let mut sessions = Vec::with_capacity(snapshot.agents.len());
         let mut panes = HashMap::with_capacity(snapshot.agents.len());
         let mut chats = HashMap::new();
@@ -502,6 +506,7 @@ impl Hub {
                     };
                     chats.insert(a.terminal_id.clone(), reference);
                 }
+                let place = a.cwd.as_deref().and_then(|cwd| places.get(cwd));
                 sessions.push(Session {
                     id: a.terminal_id.clone(),
                     pane_id: a.pane_id.clone(),
@@ -515,6 +520,8 @@ impl Hub {
                     title: a.terminal_title_stripped.clone(),
                     cwd: a.cwd.clone(),
                     chat: chat.is_some(),
+                    repo: place.map(|p| p.repo.clone()),
+                    branch: place.and_then(|p| p.branch.clone()),
                 });
             }
         }
@@ -529,8 +536,9 @@ impl Hub {
         // Subscribe before the first snapshot so no change falls in between.
         let mut watched = BTreeSet::new();
         let mut events = herdr::subscribe(socket, &watched).await?;
+        let mut places = git::Places::default();
         loop {
-            let agent_panes = self.publish_snapshot().await?;
+            let agent_panes = self.publish_snapshot(&mut places).await?;
             if agent_panes != watched {
                 // Status changes are only reported for panes named in the
                 // subscription. Open the new one, then look again for what

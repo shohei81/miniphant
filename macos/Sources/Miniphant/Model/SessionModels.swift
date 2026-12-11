@@ -40,6 +40,13 @@ extension Session {
         guard let cwd, !cwd.isEmpty else { return agent }
         return "\(agent) · \(cwd.replacing(/^\/(Users|home)\/[^\/]+/, with: "~"))"
     }
+
+    /// A header's second line: the agent and the repository and branch it
+    /// works on, as the hub reads them; outside a repository, the row's.
+    var headerDetail: String {
+        guard let repo else { return detail }
+        return "\(agent) · \(repo)" + (branch.map { " on \($0)" } ?? "")
+    }
 }
 
 /// A session on one of the paired machines.

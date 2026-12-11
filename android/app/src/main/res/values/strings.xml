@@ -46,6 +46,11 @@
     <string name="send">Send</string>
     <string name="keys">Keys</string>
     <string name="open_herdr_pane">Open a new herdr pane</string>
+    <string name="turn_model">Model</string>
+    <string name="turn_effort">Effort</string>
+    <string name="turn_model_in_terminal">%1$s picks its model in its terminal</string>
+    <string name="turn_fixed">Provider and harness stay for this session</string>
+    <string name="repo_on_branch">%1$s on %2$s</string>
     <string name="key_up">Up</string>
     <string name="key_down">Down</string>
 

@@ -462,6 +462,14 @@ pub struct Session {
     /// do not say.
     #[serde(default)]
     pub chat: bool,
+    /// The name of the git repository `cwd` is in, as `git` reads it on the
+    /// hub: the main checkout's folder, also for a linked worktree. Absent
+    /// outside a repository, and from hubs that do not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    /// The branch checked out there; absent on a detached head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// A named assistant on a machine. A bot keeps its instructions, memory and

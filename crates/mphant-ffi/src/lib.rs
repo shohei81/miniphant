@@ -4,6 +4,10 @@
 //! background runtime and reports to a [`HubObserver`] implemented in the
 //! app's own language.
 
+mod turn;
+
+pub use turn::{TurnChoices, effort_command, model_command, turn_choices};
+
 use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
@@ -40,6 +44,10 @@ pub struct Session {
     /// Whether [`Hub::follow_session`] shows this session's conversation as
     /// messages. When false, show its terminal (`read`, `keys`).
     pub chat: bool,
+    /// The git repository the session works in, by name, and its branch,
+    /// as the hub reads them; absent outside a repository.
+    pub repo: Option<String>,
+    pub branch: Option<String>,
 }
 
 /// A named assistant that keeps its instructions, memory and conversation
@@ -803,6 +811,8 @@ impl Observer for Bridge {
                     title: s.title,
                     cwd: s.cwd,
                     chat: s.chat,
+                    repo: s.repo,
+                    branch: s.branch,
                 })
                 .collect(),
         });

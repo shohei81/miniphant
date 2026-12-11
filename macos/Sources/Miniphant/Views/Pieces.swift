@@ -464,6 +464,24 @@ struct IconMenu: View {
     }
 }
 
+/// A plain button, its text in secondary, that opens a menu under itself.
+struct TextMenu: View {
+    let title: String
+    /// Says what the menu chooses, to VoiceOver and as its tooltip.
+    let label: String
+    let entries: () -> [MenuEntry]
+    @ViewState private var anchor = MenuAnchor()
+
+    var body: some View {
+        Button(title) { anchor.show(entries()) }
+            .buttonStyle(PillButtonStyle(kind: .plain))
+            .help(label)
+            .accessibilityLabel(label)
+            .accessibilityValue(title)
+            .background(MenuAnchorView(anchor: anchor))
+    }
+}
+
 private struct IconButtonStyle: ButtonStyle {
     let on: Bool
 

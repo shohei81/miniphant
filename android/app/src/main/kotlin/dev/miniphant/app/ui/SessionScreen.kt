@@ -55,6 +55,9 @@ import dev.miniphant.app.name
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.ChatRole
+import uniffi.mphant_ffi.effortCommand
+import uniffi.mphant_ffi.modelCommand
+import uniffi.mphant_ffi.turnChoices
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.Status
@@ -102,6 +105,7 @@ fun SessionScreen(
     machine: MachineState?,
     key: SessionKey,
     onBack: () -> Unit,
+    onNewSession: (machineId: String) -> Unit,
 ) {
     if (machine == null) {
         // The machine was removed, e.g. before a notification about it was tapped.
@@ -144,7 +148,7 @@ fun SessionScreen(
                 } else DetailBar(
                     title = known?.name ?: machine.name,
                     onBack = onBack,
-                    second = known?.let { "${it.agent} · ${machine.name}" },
+                    second = known?.let { listOfNotNull(it.agent, place(it), machine.name).joinToString(" · ") },
                 ) {
                     Box {
                         IconAction(
@@ -202,7 +206,9 @@ fun SessionScreen(
     ) { padding ->
         val modifier = Modifier.fillMaxSize().padding(padding)
         when (view) {
-            SessionView.Chat -> SessionChatPane(hubs, machine, key, commands, search, prompt, { prompt = it }, modifier)
+            SessionView.Chat -> SessionChatPane(
+                hubs, machine, key, commands, search, prompt, { prompt = it }, { onNewSession(machine.id) }, modifier,
+            )
             SessionView.Terminal -> SessionPane(hubs, machine, key, commands, search, prompt, { prompt = it }, modifier)
         }
     }
@@ -270,6 +276,7 @@ private fun SessionChatPane(
     search: Search,
     prompt: String,
     onPrompt: (String) -> Unit,
+    onNewSession: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val session = machine.sessions.find { it.id == key.sessionId }
@@ -359,6 +366,9 @@ private fun SessionChatPane(
         } else if (machine.readOnly) {
             ReadOnlyLine(rail = Theme.space.x16)
         }
+        if (!machine.readOnly) {
+            TurnControls(hubs, key, session?.agent.orEmpty(), commands, enabled = usable, onNewSession)
+        }
         Composer(
             value = prompt,
             onValueChange = onPrompt,
@@ -377,6 +387,85 @@ private fun SessionChatPane(
             onStop = { commands.send { hubs.keys(key, listOf(escape.key)) } }.takeIf { status == SessionStatus.Working },
             maxLines = 4,
         )
+    }
+}
+
+/** The repository a session works in and its branch, as the hub reads them. */
+@Composable
+private fun place(session: Session): String? {
+    val repo = session.repo ?: return null
+    return session.branch?.let { stringResource(R.string.repo_on_branch, repo, it) } ?: repo
+}
+
+/**
+ * The model and effort of a session's next turn, where its harness takes them as slash commands;
+ * the model's menu also says that provider and harness only change in a new session.
+ */
+@Composable
+private fun TurnControls(
+    hubs: HubRepository,
+    key: SessionKey,
+    harness: String,
+    commands: Commands,
+    enabled: Boolean,
+    onNewSession: () -> Unit,
+) {
+    val choices = remember(harness) { turnChoices(harness) }
+    var model by rememberSaveable(key) { mutableStateOf<String?>(null) }
+    var effort by rememberSaveable(key) { mutableStateOf<String?>(null) }
+    var choosingModel by remember { mutableStateOf(false) }
+    var choosingEffort by remember { mutableStateOf(false) }
+    Row(Modifier.padding(horizontal = Theme.space.x16), horizontalArrangement = Arrangement.spacedBy(Theme.space.x16)) {
+        Box {
+            PillButton(
+                model ?: stringResource(R.string.turn_model),
+                onClick = { choosingModel = true },
+                kind = ButtonKind.Plain,
+                small = true,
+                enabled = enabled,
+            )
+            Menu(choosingModel, onDismiss = { choosingModel = false }) {
+                for (choice in choices.models) {
+                    MenuItem(choice.label, onClick = {
+                        choosingModel = false
+                        val command = modelCommand(harness, choice.value) ?: return@MenuItem
+                        commands.send {
+                            hubs.prompt(key, command)
+                            model = choice.label
+                        }
+                    })
+                }
+                if (choices.models.isEmpty()) MenuLabel(stringResource(R.string.turn_model_in_terminal, harness))
+                MenuLabel(stringResource(R.string.turn_fixed))
+                MenuItem(stringResource(R.string.new_session), onClick = {
+                    choosingModel = false
+                    onNewSession()
+                })
+            }
+        }
+        if (choices.efforts.isNotEmpty()) {
+            Box {
+                PillButton(
+                    effort ?: stringResource(R.string.turn_effort),
+                    onClick = { choosingEffort = true },
+                    kind = ButtonKind.Plain,
+                    small = true,
+                    enabled = enabled,
+                )
+                Menu(choosingEffort, onDismiss = { choosingEffort = false }) {
+                    for (choice in choices.efforts) {
+                        MenuItem(choice.label, onClick = {
+                            choosingEffort = false
+                            val command = effortCommand(harness, choice.value) ?: return@MenuItem
+                            commands.send {
+                                hubs.prompt(key, command)
+                                effort = choice.label
+                            }
+                        })
+                    }
+                }
+            }
+        }
     }
 }
 

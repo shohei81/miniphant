@@ -232,6 +232,7 @@ fun App(
                 machine = machines.find { it.id == screen.key.machineId },
                 key = screen.key,
                 onBack = ::back,
+                onNewSession = { backStack += Screen.NewSession(it) },
             )
 
             is Screen.Bot -> BotScreen(

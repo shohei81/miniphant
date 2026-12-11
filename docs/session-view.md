@@ -249,3 +249,29 @@ asked for, stopping when none does.
 2. (Merged into 1.)
 3. Apps, as listed above.
 4. pi once its transcript is observed; Codex's older layout if it matters.
+
+## Model and effort of the next turn (#69)
+
+A session's chat sends what the user types to the harness as a prompt
+(`agent.prompt` through herdr), so a slash command typed in the composer is
+the harness's own. The composer's Model and Effort menus send exactly such a
+command, for the harnesses whose command takes the choice as an argument.
+The table is `crates/mphant-ffi/src/turn.rs`; it was read from the
+harnesses' own command definitions (Claude Code 2.1.345, omp 19.5.0, codex-cli
+0.174.0, opencode 1.19.6), not from a live session.
+
+| Harness | Model | Effort |
+| --- | --- | --- |
+| Claude Code | `/model <alias>`: default, opus, sonnet, haiku | `/effort <level>`: low, medium, high, xhigh, max |
+| omp | `/model <name>` takes any model omp knows; no list to offer, so the menu says so and the user types it | `/effort <level>`: off, minimal, low, medium, high, xhigh, max, auto (omp refuses a level its model lacks) |
+| Codex | `/model` opens a picker for model and reasoning effort in its terminal and takes no name: not offered | (in the same picker) |
+| opencode | `/models` opens a picker in its terminal: not offered | none |
+| others | nothing known: not offered | none |
+
+The provider and the harness are fixed for a running session. The Model menu
+says so and leads to New session.
+
+The session's header names the repository and branch it works on: the hub
+runs `git rev-parse --git-common-dir --abbrev-ref HEAD` in the session's
+folder when herdr reports a change, at most every 3 s per folder, and names
+a linked worktree after its main repository.

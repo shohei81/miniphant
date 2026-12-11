@@ -17,6 +17,9 @@ struct SessionChatView: View {
     @ViewState private var atBottom = true
     /// Bumped when the keyboard is asked into this pane, for the composer.
     @ViewState private var composerFocusRequests = 0
+    /// What the next turn was last set to from here, by its label.
+    @ViewState private var chosenModel: String?
+    @ViewState private var chosenEffort: String?
 
     var body: some View {
         let chat = machine.sessionChat(for: session.id)
@@ -53,11 +56,68 @@ struct SessionChatView: View {
                     ? "Message \(session.agent)" : "This device is paired read-only",
                 isEnabled: machine.control, canStop: session.state == .working,
                 focusRequests: composerFocusRequests, onSend: send, onStop: stop)
+            if machine.control {
+                turnControls
+            }
             if let actionError {
                 ErrorLine(message: actionError)
             }
         }
         .dock()
+    }
+
+    /// The model and effort of the next turn, where the harness takes them
+    /// as slash commands; what can only change in a new session is said in
+    /// the model's menu.
+    private var turnControls: some View {
+        let choices = turnChoices(harness: session.agent)
+        return HStack(spacing: Space.x8) {
+            TextMenu(title: chosenModel ?? "Model", label: "Model of the next turn") {
+                var entries: [MenuEntry] = choices.models.map { choice in
+                    .item(choice.label, on: chosenModel == choice.label) {
+                        set(modelCommand(harness: session.agent, model: choice.value)) {
+                            chosenModel = choice.label
+                        }
+                    }
+                }
+                if choices.models.isEmpty {
+                    entries.append(.header("\(session.agent) picks its model in its terminal"))
+                }
+                entries += [
+                    .separator,
+                    .header("Provider and harness stay for this session"),
+                    .item("New session…", enabled: !model.machinesForNewSession.isEmpty) {
+                        model.newSession = true
+                    },
+                ]
+                return entries
+            }
+            if !choices.efforts.isEmpty {
+                TextMenu(title: chosenEffort ?? "Effort", label: "Effort of the next turn") {
+                    choices.efforts.map { choice in
+                        .item(choice.label, on: chosenEffort == choice.label) {
+                            set(effortCommand(harness: session.agent, effort: choice.value)) {
+                                chosenEffort = choice.label
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sends the slash command that changes the next turn.
+    private func set(_ command: String?, then done: @escaping () -> Void) {
+        guard let command else { return }
+        Task {
+            do {
+                try await machine.prompt(command, session: session.id)
+                done()
+                actionError = nil
+            } catch {
+                actionError = error.userMessage
+            }
+        }
     }
 
     private func send() {
