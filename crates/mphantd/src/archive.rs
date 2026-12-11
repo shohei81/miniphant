@@ -49,8 +49,11 @@ pub(crate) const MAX_UNPACKED_BYTES: u64 = 1 << 30;
 const MAX_DEFINITION_BYTES: usize = 64 * 1024;
 /// One conversation of an archive. The hub reads a conversation whole.
 const MAX_CHAT_BYTES: u64 = 32 << 20;
+/// An entry's name, and how deep it goes.
 const MAX_PATH_BYTES: usize = 512;
 const MAX_DEPTH: usize = 32;
+/// One part of an entry's name.
+const MAX_PART_BYTES: usize = 255;
 
 /// The layout described at the top of this file.
 const FORMAT: u32 = 1;
@@ -206,6 +209,13 @@ impl<W: Write + Seek> Write for Packer<'_, W> {
 
 impl<W: Write + Seek> Packer<'_, W> {
     fn start(&mut self, name: &str, modified: NaiveDateTime) -> Result<()> {
+        ensure!(
+            allowed(name),
+            "`{}` keeps `{}`, which an archive cannot hold: a path in one has at most \
+             {MAX_PATH_BYTES} bytes, {MAX_DEPTH} parts and {MAX_PART_BYTES} bytes a part",
+            self.bot,
+            name.escape_debug()
+        );
         self.entries += 1;
         ensure!(
             self.entries <= MAX_ENTRIES,
@@ -236,9 +246,16 @@ impl<W: Write + Seek> Packer<'_, W> {
 
     /// Packs a conversation twice: as the hub keeps it, and to read.
     fn conversation(&mut self, stem: &str, path: &Path, title: &str) -> Result<()> {
+        let before = self.unpacked;
         if !self.file(&format!("{stem}.jsonl"), path)? {
             return Ok(());
         }
+        ensure!(
+            self.unpacked - before <= MAX_CHAT_BYTES,
+            "a conversation of `{}` has more than {} MiB, and an archive takes one that size at most",
+            self.bot,
+            mebibytes(MAX_CHAT_BYTES)
+        );
         let Some(file) = store::open_regular(path)? else {
             return Ok(());
         };
@@ -401,18 +418,25 @@ impl std::fmt::Display for NameTaken {
 
 impl std::error::Error for NameTaken {}
 
+/// Whether an archive may hold an entry named `name`: a place inside the
+/// bot. Import refuses any other, so export never packs one.
+fn allowed(name: &str) -> bool {
+    let path = name.strip_suffix('/').unwrap_or(name);
+    let part = |part: &str| !matches!(part, "" | "." | "..") && part.len() <= MAX_PART_BYTES;
+    name.len() <= MAX_PATH_BYTES
+        && !path.contains(|c: char| c == '\\' || c.is_control())
+        && path.split('/').count() <= MAX_DEPTH
+        && path.split('/').all(part)
+}
+
 /// The path of an archive's entry, if it names a place inside the bot.
 fn inside(name: &str) -> Result<&str> {
-    let path = name.strip_suffix('/').unwrap_or(name);
-    let part = |part: &str| !matches!(part, "" | "." | "..") && part.len() <= 255;
     ensure!(
-        !path.contains(|c: char| c == '\\' || c.is_control())
-            && path.split('/').count() <= MAX_DEPTH
-            && path.split('/').all(part),
+        allowed(name),
         "the archive holds `{}`, which is not a path inside a bot",
         name.escape_debug()
     );
-    Ok(path)
+    Ok(name.strip_suffix('/').unwrap_or(name))
 }
 
 /// Text for the user, without anything that would steer a terminal.
@@ -758,6 +782,60 @@ Summarize my inbox.
 
 ";
         assert_eq!(String::from_utf8(out).unwrap(), expected);
+    }
+
+    /// Packs the bot `mail` of `scratch`, whose directory `fill` filled.
+    fn try_pack(scratch: &Scratch, fill: impl FnOnce(&Path)) -> Result<Vec<u8>> {
+        let dir = scratch.0.join("bots/mail");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("bot.toml"), MODEL_BOT).unwrap();
+        fill(&dir);
+        let bot = bots::load(&scratch.0, "mail").unwrap();
+        let mut out = Cursor::new(Vec::new());
+        pack(&bot, "desk", Local::now(), &mut out)?;
+        Ok(out.into_inner())
+    }
+
+    #[test]
+    fn export_refuses_what_import_would() {
+        let scratch = Scratch::new("export-limits");
+        let deep = |levels: usize| {
+            move |dir: &Path| {
+                let mut at = dir.to_owned();
+                for _ in 0..levels {
+                    at.push("d".repeat(180));
+                }
+                fs::create_dir_all(&at).unwrap();
+                fs::write(at.join("note.txt"), "hi").unwrap();
+            }
+        };
+        // Two levels fit, and come back in under another name.
+        let bytes = try_pack(&scratch, deep(2)).unwrap();
+        let fresh = Choices {
+            name: Some("pal".into()),
+            ..careful()
+        };
+        assert!(matches!(
+            try_unpack(&scratch, bytes, &fresh).unwrap(),
+            Unpacked::Staged(_)
+        ));
+        fs::remove_dir_all(scratch.0.join("bots")).unwrap();
+        // Three make a name longer than import takes.
+        let refused = format!("{:#}", try_pack(&scratch, deep(3)).unwrap_err());
+        assert!(
+            refused.contains("cannot hold") && refused.contains("note.txt"),
+            "{refused}"
+        );
+        fs::remove_dir_all(scratch.0.join("bots")).unwrap();
+        let refused = try_pack(&scratch, |dir| {
+            let chat = File::create(dir.join("chat.jsonl")).unwrap();
+            chat.set_len(MAX_CHAT_BYTES + 1).unwrap();
+        })
+        .unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("conversation"),
+            "{refused:#}"
+        );
     }
 
     #[test]
