@@ -26,7 +26,7 @@ docker build -q -t "$name" "$here" >/dev/null
 docker run -d --name "$name" --hostname "${MPH_TRY_HOST:-debian}" --privileged --cgroupns=private \
     --tmpfs /run --tmpfs /run/lock -p "127.0.0.1:$port:4747" \
     -v "$dir:/srv/fake/releases/download/v$version:ro" \
-    -v "$here/../install.sh:/opt/install.sh:ro" "$name" >/dev/null
+    -v "$here/../../install.sh:/opt/install.sh:ro" "$name" >/dev/null
 until docker exec "$name" test -S /run/user/1000/bus 2>/dev/null; do sleep 1; done
 
 as_ann() {
@@ -47,7 +47,7 @@ base_url = "http://127.0.0.1:8090/v1"
 key = "scripted"
 EOF'
 as_ann "sed 's#^repo=.*#repo=http://127.0.0.1:8000/fake#' /opt/install.sh >/tmp/install.sh &&
-    MPH_VERSION=v$version MPH_LISTEN=0.0.0.0:4747 MPH_VAULT=secret-service sh /tmp/install.sh"
+    MINIPHANT_VERSION=v$version MINIPHANT_LISTEN=0.0.0.0:4747 MINIPHANT_VAULT=secret-service sh /tmp/install.sh"
 
 # herdr, with one workspace running a stand-in for Claude Code.
 # shellcheck disable=SC2016 # expanded by the stand-in, not here

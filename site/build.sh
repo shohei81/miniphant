@@ -1,6 +1,7 @@
 #!/bin/sh
 # Assembles the landing page into one directory: `site/build.sh <out>`.
-# Needs ImageMagick (`magick`). The result is what the gh-pages branch holds.
+# Needs ImageMagick (`magick`). The result is what the gh-pages branch holds,
+# with the installer beside the page.
 #
 # The pictures are the README's, in docs/images. Those carry a drop shadow cut
 # off at the picture's edge, which shows as a grey box on a page; here each
@@ -14,6 +15,8 @@ root=$(dirname "$here")
 mkdir -p "$out/images"
 cp "$here/index.html" "$here/style.css" "$here/og.png" "$out/"
 cp "$root/design/icon/rounded.png" "$out/icon.png"
+# The installer, at https://shohei81.github.io/miniphant/install.sh.
+cp "$root/packaging/install.sh" "$out/install.sh"
 : >"$out/.nojekyll"
 
 # cut <name> <crop geometry> <rounded rectangle>…: keeps what lies inside the

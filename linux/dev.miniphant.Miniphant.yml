@@ -5,7 +5,7 @@
 #   flatpak build-bundle repo Miniphant.flatpak dev.miniphant.Miniphant
 #
 # The hub and `mph` are not in it: the hub runs coding agents and harnesses
-# of the machine it is on, as a service of its own (packaging/linux/install.sh).
+# of the machine it is on, as a service of its own (packaging/install.sh).
 # The app reaches the hub and herdr of this computer outside the sandbox,
 # through `flatpak-spawn --host`.
 id: dev.miniphant.Miniphant

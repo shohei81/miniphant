@@ -22,7 +22,7 @@ NOTE = """## Release notes
 The hub now runs on **Linux** as well. Install it for your user with:
 
 ```
-curl -fsSL https://github.com/shohei81/miniphant/releases/latest/download/install.sh | sh
+curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh
 ```
 
 Keys can stay in the *desktop's keyring* instead of a file."""
