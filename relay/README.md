@@ -78,7 +78,9 @@ a relay is closed for now.
    deploying.
 4. On each of those machines: `mphd relay <host>` (in the Mac app: Settings ›
    This Mac › Relay › Change), then `mphd relay status` until it says the
-   hub is registered.
+   hub is registered. The hub stores the host as a URL names it, in lower
+   case and without the default port: `relay.example:443` is kept, and
+   signed for, as `relay.example`.
 5. Links from `mphd pair <device>` now name the relay. A device paired before
    learns it the next time it connects to the hub at its address, if its app
    is from this version or later; otherwise pair it again.
@@ -103,7 +105,8 @@ Worker as a
 [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
 and move the hubs to it as above. If the relay is reached under a name
 other than the one in its URL (behind another proxy), set `RELAY_HOST` to
-the name hubs use; registrations are signed for that name.
+the name hubs use; registrations are signed for that name, in lower case
+and without the default port, as hubs store it.
 
 Durable Objects that are busy keep their code for up to an hour after a
 deploy (`code_update_strategy`), so deploying does not cut a call shorter
