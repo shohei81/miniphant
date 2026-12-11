@@ -125,10 +125,12 @@ fun BotFormScreen(
                     keyboardOptions = literal,
                 )
             }
-            EngineField(
+            EngineSelect(
                 engine,
                 engines.orEmpty(),
                 machine.name,
+                label = stringResource(R.string.bot_engine),
+                hint = null,
                 expanded = enginesShown,
                 onExpanded = { enginesShown = it },
                 onChoose = { engine = it },
@@ -217,10 +219,12 @@ fun BotFormScreen(
  * cannot answer yet may still be chosen; the field says what it lacks.
  */
 @Composable
-private fun EngineField(
-    engine: String,
+internal fun EngineSelect(
+    engine: String?,
     engines: List<EngineChoice>,
     machine: String,
+    label: String,
+    hint: String?,
     expanded: Boolean,
     onExpanded: (Boolean) -> Unit,
     onChoose: (String) -> Unit,
@@ -235,10 +239,10 @@ private fun EngineField(
 
     val chosen = engines.find { it.name == engine }
     Labelled(
-        stringResource(R.string.bot_engine),
-        hint = chosen?.let { lacking(it) } ?: stringResource(R.string.bot_engine_hint),
+        label,
+        hint = chosen?.let { lacking(it) } ?: hint ?: stringResource(R.string.bot_engine_hint),
     ) {
-        Select(engine, expanded = expanded, onExpanded = onExpanded, wide = true) {
+        Select(engine.orEmpty(), expanded = expanded, onExpanded = onExpanded, wide = true) {
             for ((group, provider) in listOf(R.string.engines_harnesses to false, R.string.engines_providers to true)) {
                 MenuLabel(stringResource(group))
                 for (choice in engines.filter { it.provider == provider }) {

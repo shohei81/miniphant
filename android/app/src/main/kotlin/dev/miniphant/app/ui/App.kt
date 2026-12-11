@@ -45,6 +45,12 @@ private sealed interface Screen {
 
     data class NewRoutine(val bot: BotKey) : Screen
 
+    /** A new bot from a role; Blank leads on to [BotForm]. */
+    data class NewBot(val machineId: String) : Screen
+
+    /** What the bot knows, does by itself and may touch. */
+    data class BotPage(val bot: BotKey) : Screen
+
     /** [replaces] is the machine being paired again, if any. */
     data class Pairing(val replaces: String?) : Screen
 
@@ -73,6 +79,8 @@ private sealed interface Screen {
             is Connectors -> "connectors|$machineId"
             is Connector -> "connector|$machineId|$name"
             is NewRoutine -> "new-routine|${bot.machineId}|${bot.name}"
+            is NewBot -> "new-bot|$machineId"
+            is BotPage -> "bot-page|${bot.machineId}|${bot.name}"
             is Session -> "session|${key.machineId}|${key.sessionId}"
         }
 
@@ -91,6 +99,8 @@ private sealed interface Screen {
                 "connectors" -> Connectors(parts[1])
                 "connector" -> Connector(parts[1], parts[2])
                 "new-routine" -> NewRoutine(BotKey(parts[1], parts[2]))
+                "new-bot" -> NewBot(parts[1])
+                "bot-page" -> BotPage(BotKey(parts[1], parts[2]))
                 else -> Session(SessionKey(parts[1], parts[2]))
             }
         }
@@ -193,7 +203,7 @@ fun App(
                 onTab = { tab = it },
                 onOpenSession = { backStack += Screen.Session(it) },
                 onOpenBot = { backStack += Screen.Bot(it) },
-                onNewBot = { backStack += Screen.BotForm(it, bot = null) },
+                onNewBot = { backStack += Screen.NewBot(it) },
                 onImport = { machineId, uri ->
                     archives.import(machineId, uri, machines.find { it.id == machineId }?.name.orEmpty())
                 },
@@ -212,12 +222,38 @@ fun App(
                 hubs = hubs,
                 machine = machines.find { it.id == screen.key.machineId },
                 name = screen.key.name,
-                onAddRoutine = { backStack += Screen.NewRoutine(screen.key) },
+                onPage = { backStack += Screen.BotPage(screen.key) },
                 onEdit = { backStack += Screen.BotForm(screen.key.machineId, screen.key.name) },
                 onCall = { backStack += Screen.Call(screen.key) },
                 onVoice = { backStack += Screen.Voice(screen.key.machineId) },
-                onMemory = { backStack += Screen.Notes(screen.key.machineId, screen.key.name) },
-                onExport = { title -> archives.export(screen.key, title) },
+                onBack = ::back,
+            )
+
+            is Screen.BotPage -> BotPageScreen(
+                hubs = hubs,
+                machine = machines.find { it.id == screen.bot.machineId },
+                name = screen.bot.name,
+                onAboutYou = { backStack += Screen.Notes(screen.bot.machineId, bot = null) },
+                onMemory = { backStack += Screen.Notes(screen.bot.machineId, screen.bot.name) },
+                onAddRoutine = { backStack += Screen.NewRoutine(screen.bot) },
+                onConnector = { backStack += Screen.Connector(screen.bot.machineId, it) },
+                onEdit = { backStack += Screen.BotForm(screen.bot.machineId, screen.bot.name) },
+                onExport = { title -> archives.export(screen.bot, title) },
+                onBack = ::back,
+            )
+
+            is Screen.NewBot -> NewBotScreen(
+                hubs = hubs,
+                machine = machines.find { it.id == screen.machineId },
+                onConnector = { backStack += Screen.Connector(screen.machineId, it) },
+                onBlank = {
+                    back()
+                    backStack += Screen.BotForm(screen.machineId, bot = null)
+                },
+                onCreated = { bot ->
+                    back()
+                    backStack += Screen.Bot(bot)
+                },
                 onBack = ::back,
             )
 

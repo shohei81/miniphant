@@ -215,11 +215,17 @@ fun DetailBar(
     title: String,
     onBack: () -> Unit,
     second: String? = null,
+    onTitle: Pair<String, () -> Unit>? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Bar(startPadding = Theme.space.x4, actions = actions) {
         IconAction(R.drawable.ic_back, stringResource(R.string.back), onBack)
-        Column(Modifier.weight(1f)) {
+        // With [onTitle], the title leads on: its label says where.
+        Column(
+            Modifier.weight(1f).then(
+                if (onTitle == null) Modifier else Modifier.clickable(onClickLabel = onTitle.first, onClick = onTitle.second),
+            ),
+        ) {
             Text(
                 title,
                 Modifier.semantics { heading() },
@@ -1191,6 +1197,7 @@ fun SettingsRow(
     modifier: Modifier = Modifier,
     second: String? = null,
     problem: String? = null,
+    secondLines: Int = Int.MAX_VALUE,
     control: @Composable () -> Unit = {},
 ) {
     Row(
@@ -1203,7 +1210,15 @@ fun SettingsRow(
     ) {
         Column(Modifier.weight(1f)) {
             Text(label, style = Theme.type.body)
-            if (second != null) Text(second, style = Theme.type.label, color = Theme.colors.secondary)
+            if (second != null) {
+                Text(
+                    second,
+                    style = Theme.type.label,
+                    color = Theme.colors.secondary,
+                    maxLines = secondLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (problem != null) Text(problem, style = Theme.type.label, color = Theme.colors.danger)
         }
         control()

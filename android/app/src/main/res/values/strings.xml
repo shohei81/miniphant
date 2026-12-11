@@ -119,7 +119,6 @@
     <string name="bot_instructions_hint">The bot\'s role, read at every start.</string>
     <string name="create">Create</string>
     <string name="bot_chat">Chat</string>
-    <string name="bot_routines">Routines</string>
     <string name="chat_empty">Nothing said yet. %1$s keeps this conversation on the machine.</string>
     <string name="chat_hint">Message %1$s</string>
     <string name="stop">Stop</string>
@@ -231,11 +230,6 @@
     <string name="notes_discard_title">Discard your changes?</string>
     <string name="notes_discard_body">What you typed has not been saved.</string>
 
-    <plurals name="routines">
-        <item quantity="one">%1$d routine</item>
-        <item quantity="other">%1$d routines</item>
-    </plurals>
-    <string name="no_routines">No routines. A routine is work the bot starts by itself, at a time of day or on an interval.</string>
     <string name="add_routine">Add routine</string>
     <string name="search">Search</string>
     <string name="search_close">Close search</string>
@@ -344,4 +338,47 @@
         <item quantity="one">Connected to %1$d of %2$d machine</item>
         <item quantity="other">Connected to %1$d of %2$d machines</item>
     </plurals>
+    <!-- New bot from a role -->
+    <string name="new_bot_help">What do you want help with?</string>
+    <string name="new_bot_else">Something else</string>
+    <string name="new_bot_else_second">Say in a few words what it should help with</string>
+    <string name="new_bot_about">In a few words, what should it help with?</string>
+    <string name="new_bot_blank">Blank</string>
+    <string name="new_bot_blank_second">Write its instructions yourself</string>
+    <string name="new_bot_no_roles">%1$s offers no roles. Update Miniphant there to start from one.</string>
+    <string name="new_bot_works_with">%1$s works best with</string>
+    <string name="new_bot_connect_hint">Nothing here is needed now. It can be added later on the bot\'s page.</string>
+    <string name="new_bot_by_itself">It will also do this by itself</string>
+    <string name="new_bot_by_itself_none">It does nothing by itself until you add a routine on its page.</string>
+    <string name="new_bot_choose_engine">Choose what answers</string>
+    <string name="new_bot_choose_engine_hint">Nothing on %1$s can answer yet. Choose one and do what it needs.</string>
+    <string name="new_bot_starting">Starting…</string>
+    <string name="added">Added</string>
+    <string name="skip">Skip</string>
+    <string name="start">Start</string>
+    <string name="ok">OK</string>
+    <!-- Schedules -->
+    <string name="schedule_daily">Every day at %1$s</string>
+    <string name="schedule_weekdays">Weekdays at %1$s</string>
+    <string name="schedule_weekends">Weekends at %1$s</string>
+    <string name="schedule_days">%1$s at %2$s</string>
+    <string name="schedule_every">Every %1$s</string>
+    <!-- The bot page -->
+    <string name="bot_page">About this bot</string>
+    <string name="bot_page_open">Open the bot\'s page</string>
+    <string name="bot_knows">What it knows about you</string>
+    <string name="bot_about_you_second">Shared by every bot on %1$s</string>
+    <string name="bot_remembers">What it remembers</string>
+    <string name="bot_remembers_second">It writes this itself</string>
+    <string name="bot_by_itself">What it does by itself</string>
+    <string name="nothing_yet">Nothing yet</string>
+    <string name="add">Add</string>
+    <string name="bot_may_touch">What it may touch</string>
+    <string name="bot_touch_everything">Everything connected on this machine</string>
+    <string name="bot_touch_others">Others</string>
+    <string name="bot_touch_none">Nothing is connected on %1$s yet.</string>
+    <string name="bot_more">More</string>
+    <string name="bot_answered_by">Answered by</string>
+    <string name="bot_working_folder">Working folder</string>
+    <string name="bot_working_folder_own">Its own</string>
 </resources>

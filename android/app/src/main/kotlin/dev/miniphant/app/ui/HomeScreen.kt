@@ -91,7 +91,7 @@ fun HomeScreen(
                 PillButton(stringResource(R.string.pair_machine), onClick = { onPair(null) })
             }
             tab == HomeTab.Sessions -> SessionsTab(machines, named, onOpenSession, onPair, padding)
-            tab == HomeTab.Bots -> BotsTab(calls, machines, named, onOpenBot, onPair, padding)
+            tab == HomeTab.Bots -> BotsTab(calls, machines, named, onOpenBot, onPair, onNewBot, padding)
             else -> InboxTab(hubs, machines, commands, onOpenSession, onOpenBot, padding)
         }
     }

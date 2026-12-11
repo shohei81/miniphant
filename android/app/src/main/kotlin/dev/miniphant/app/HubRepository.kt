@@ -16,7 +16,9 @@ import kotlinx.coroutines.sync.withLock
 import uniffi.mphant_ffi.Approval
 import uniffi.mphant_ffi.ArchiveException
 import uniffi.mphant_ffi.Bot
+import uniffi.mphant_ffi.BotRole
 import uniffi.mphant_ffi.ChatMessage
+import uniffi.mphant_ffi.CreatedBot
 import uniffi.mphant_ffi.Connector
 import uniffi.mphant_ffi.EngineChoice
 import uniffi.mphant_ffi.Hub
@@ -390,6 +392,25 @@ class HubRepository(
     @Throws(HubException::class)
     suspend fun setSecret(machineId: String, name: String, secret: String) =
         hub(machineId).setSecret(name, secret)
+
+    /** The roles a new bot on the machine can start from, in the hub's order. */
+    @Throws(HubException::class)
+    suspend fun roles(machineId: String): List<BotRole> = hub(machineId).roles()
+
+    /**
+     * Makes a bot from [role]; the hub names and titles it and chooses what
+     * answers, unless [engine] says. [routines] are those of the role left
+     * on; with [start] the bot does the role's first thing at once.
+     */
+    @Throws(HubException::class)
+    suspend fun createBotFromRole(
+        machineId: String,
+        role: String,
+        engine: String?,
+        about: String?,
+        routines: List<String>,
+        start: Boolean,
+    ): CreatedBot = hub(machineId).createBotFromRole(role, null, null, engine, null, about, routines, start)
 
     @Throws(HubException::class)
     suspend fun createBot(

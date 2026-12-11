@@ -46,7 +46,7 @@ import uniffi.mphant_ffi.Status
  * after each change made here. Null until the first answer.
  */
 @Composable
-private fun rememberConnectors(hubs: HubRepository, machine: MachineState, commands: Commands): Pair<List<Connector>?, () -> Unit> {
+internal fun rememberConnectors(hubs: HubRepository, machine: MachineState, commands: Commands): Pair<List<Connector>?, () -> Unit> {
     var connectors by remember { mutableStateOf<List<Connector>?>(null) }
     var asked by remember { mutableIntStateOf(0) }
     val connected = machine.status is Status.Connected
@@ -65,7 +65,7 @@ private val Connector.keyed: Boolean get() = secrets.all { it.set || it.optional
 
 /** What a row says under a connector's name: what it is, unless something about it needs the user. */
 @Composable
-private fun Connector.standing(machine: String): String =
+internal fun Connector.standing(machine: String): String =
     when {
         custom -> stringResource(R.string.connector_custom, machine)
         state == ConnectorState.NEEDS_SIGN_IN && !keyed -> stringResource(R.string.connector_needs_key)
