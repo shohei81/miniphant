@@ -9,9 +9,9 @@ use gtk::glib;
 use mphant_protocol::{Command, EngineChoice, EngineKind, PairingLink, Routine, ServerMessage};
 
 use crate::app::App;
-use crate::localhub;
 use crate::model::BotRef;
 use crate::widgets::{self, Pill, Sheet};
+use crate::{connectors, localhub};
 
 /// A hub's refusal or failure, in its own words, for an action that has no
 /// form to show it in.
@@ -447,6 +447,9 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
     sheet
         .content
         .append(&widgets::field("Instructions", &instructions_box, None));
+    let connectors_field =
+        connectors::BotField::new(edited.as_ref().and_then(|b| b.connectors.clone()));
+    sheet.content.append(&connectors_field.root);
     let spinner = widgets::spinner();
     sheet.actions.append(&spinner);
     sheet.cancel("Cancel");
@@ -541,10 +544,15 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
             instructions.clone(),
             edited.as_ref().map(|b| b.engine.clone()),
         );
-        let (machine_id, editing) = (machine_id.clone(), editing.clone());
+        let (machine_id, editing, connectors_field) = (
+            machine_id.clone(),
+            editing.clone(),
+            connectors_field.clone(),
+        );
         move || {
             let Some(app) = app.upgrade() else { return };
             let Some(machine) = machine_id() else { return };
+            connectors_field.load(&app, &machine);
             spinner.set_visible(true);
             let instructions_sheet = sheet.clone();
             let (sheet, engines, names, engine, refresh, spinner, edited_engine) = (
@@ -683,10 +691,14 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
             machine: machine.clone(),
             bot: name_text,
         };
+        let connectors_choice = connectors_field.change(editing.is_none());
         let make = move |app: &Rc<App>| {
-            let target = machine.clone();
+            let (target, hub) = (machine.clone(), machine.clone());
             app.call(&target, command, move |app, answer| match answer {
                 Ok(_) => {
+                    let bot = editing
+                        .as_ref()
+                        .map_or_else(|| created.bot.clone(), |b| b.bot.clone());
                     match &editing {
                         // The bot was given another engine or model: what
                         // failed for want of one can be tried again.
@@ -698,7 +710,25 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
                         }
                         None => app.select_bot(created.clone()),
                     }
-                    sheet.dialog.close();
+                    // What it may use, where the hub offers that choice.
+                    match connectors_choice.clone() {
+                        Some(connectors) => {
+                            let (sheet, button) = (sheet.clone(), button.clone());
+                            let command = Command::SetBotConnectors { bot, connectors };
+                            app.call(&hub, command, move |_, answer| match answer {
+                                Ok(_) => {
+                                    sheet.dialog.close();
+                                }
+                                Err(why) => {
+                                    sheet.fail(&why);
+                                    button.set_sensitive(true);
+                                }
+                            });
+                        }
+                        None => {
+                            sheet.dialog.close();
+                        }
+                    }
                 }
                 Err(why) => {
                     sheet.fail(&why);

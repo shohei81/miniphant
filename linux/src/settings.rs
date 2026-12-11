@@ -11,7 +11,7 @@ use mphant_protocol::{Command, EngineChoice, EngineKind, ServerMessage, VoiceSet
 use crate::app::{App, SettingsPage};
 use crate::model::{ConnState, MachineId, Theme};
 use crate::widgets::{self, Pill};
-use crate::{localhub, sheets};
+use crate::{connectors, localhub, sheets};
 
 pub struct Settings {
     pub root: gtk::Box,
@@ -20,6 +20,11 @@ pub struct Settings {
     content: gtk::Box,
     shown: Cell<Option<SettingsPage>>,
     voice: RefCell<Option<(MachineId, Rc<VoiceForm>)>>,
+    /// The machine whose connectors are shown, and its page.
+    connectors: RefCell<Option<Rc<connectors::Page>>>,
+    connectors_machine: Rc<RefCell<Option<MachineId>>>,
+    /// The machines the page was drawn with, as its choice lists them.
+    connectors_drawn: RefCell<Vec<(MachineId, String)>>,
 }
 
 impl Settings {
@@ -95,6 +100,9 @@ impl Settings {
             content,
             shown: Cell::new(None),
             voice: RefCell::new(None),
+            connectors: RefCell::new(None),
+            connectors_machine: Rc::default(),
+            connectors_drawn: RefCell::new(Vec::new()),
         })
     }
 
@@ -121,6 +129,7 @@ impl Settings {
                 self.devices(app);
             }
             SettingsPage::Voice => self.voice_page(app, switched),
+            SettingsPage::Connectors => self.connectors_page(app, switched),
         }
     }
 
@@ -311,6 +320,68 @@ impl Settings {
         let form = VoiceForm::new(app, &id, for_call);
         self.content.append(&form.root);
         *self.voice.borrow_mut() = Some((id, form));
+    }
+}
+
+impl Settings {
+    /// The connectors of one machine: the one chosen here, else the one in
+    /// front of the user, else the first.
+    fn connectors_page(&self, app: &Rc<App>, switched: bool) {
+        let state = app.state.borrow();
+        let chosen = self.connectors_machine.borrow().clone();
+        let machine = chosen
+            .as_deref()
+            .and_then(|id| state.machine(id))
+            .or_else(|| state.selected_machine())
+            .or_else(|| state.machines.first());
+        let Some(machine) = machine else {
+            drop(state);
+            widgets::clear(&self.content);
+            self.content
+                .append(&widgets::label("No machines yet", &["detail"]));
+            *self.connectors.borrow_mut() = None;
+            return;
+        };
+        let id = machine.id.clone();
+        let machines: Vec<(String, String)> = state
+            .machines
+            .iter()
+            .map(|m| (m.id.clone(), m.name()))
+            .collect();
+        drop(state);
+        let same_machines = *self.connectors_drawn.borrow() == machines;
+        let shown = self.connectors.borrow().clone();
+        if let Some(page) = shown.filter(|p| p.machine == id && !switched && same_machines) {
+            page.update(app);
+            return;
+        }
+        *self.connectors_drawn.borrow_mut() = machines.clone();
+        widgets::clear(&self.content);
+        if machines.len() > 1 {
+            let names: Vec<String> = machines.iter().map(|(_, n)| n.clone()).collect();
+            let index = machines.iter().position(|(m, _)| *m == id).unwrap_or(0);
+            let select = widgets::select(&names, index);
+            let (weak, chosen) = (Rc::downgrade(app), self.connectors_machine.clone());
+            select.connect_selected_notify(move |dropdown| {
+                if let Some(app) = weak.upgrade()
+                    && let Some((machine, _)) = machines.get(dropdown.selected() as usize)
+                {
+                    *chosen.borrow_mut() = Some(machine.clone());
+                    app.open_settings(SettingsPage::Connectors);
+                }
+            });
+            self.content.append(&widgets::settings_section(
+                "Machine",
+                &[widgets::settings_row(
+                    "Connectors on",
+                    "",
+                    Some(select.upcast_ref()),
+                )],
+            ));
+        }
+        let page = connectors::Page::new(app, &id);
+        self.content.append(&page.root);
+        *self.connectors.borrow_mut() = Some(page);
     }
 }
 
