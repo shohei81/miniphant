@@ -1151,6 +1151,7 @@ for line in sys.stdin:
         with open(sys.argv[1], "a") as log:
             log.write(params["name"] + " " + json.dumps(params["arguments"], sort_keys=True) + "\n")
         text = params["name"] + " ok token=" + os.environ.get("MAIL_TOKEN", "")
+        text += "\u00e9" * params["arguments"].get("pad", 0)
         result = {"content": [{"type": "text", "text": text}]}
     else:
         result = {}
@@ -2580,6 +2581,8 @@ class Handler(BaseHTTPRequestHandler):
         elif "taboo" in said:
             deltas = [{"content": "I"}]
             finish = "content_filter"
+        elif "bulky" in said:
+            deltas = call("mail__read_note", '{"id": 7, "pad": 40000}')
         elif "note" in said:
             deltas = call("mail__read_note", '{"id": 7}')
         elif "send" in said:
@@ -5308,5 +5311,46 @@ async fn a_bot_from_a_role_gets_the_engine_the_others_have_and_starts_at_once() 
         messages.last().unwrap()["content"],
         "Ask me where I am going next and when, then give me a short checklist for that \
          trip: documents, bookings to make, what to pack."
+    );
+}
+
+#[tokio::test]
+async fn model_is_handed_a_tool_result_cut_to_size() {
+    let home = Home::new("model-cut");
+    install_app(&home.0);
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    let _provider = create_model_bot(&client, &home.0).await;
+    let handed = |home: &Path| {
+        let request = provider_log(home).pop().unwrap();
+        let last = request["body"]["messages"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone();
+        assert_eq!(last["role"], "tool");
+        last["content"].as_str().unwrap().to_owned()
+    };
+
+    // A small result goes as it is.
+    client.call(say("read the note")).await.unwrap();
+    bot_says(&mut seen).await;
+    assert_eq!(handed(&home.0), "read_note ok token=[hidden]");
+
+    // 80 000 bytes of two-byte characters after the prefix are cut at 64 KiB.
+    client.call(say("bulky")).await.unwrap();
+    bot_says(&mut seen).await;
+    let content = handed(&home.0);
+    let prefix = "read_note ok token=[hidden]";
+    let total = prefix.len() + 80_000;
+    let (kept, note) = content.split_once("\n\n").unwrap();
+    assert!(kept.starts_with(prefix), "{}", &kept[..40]);
+    assert!(kept.len() <= 64 * 1024 && kept.len() > 64 * 1024 - 2);
+    assert_eq!(
+        note,
+        format!(
+            "[The result was cut here: {} more bytes were left out.]",
+            total - kept.len()
+        )
     );
 }

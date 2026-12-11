@@ -523,7 +523,7 @@ pub(crate) async fn call(
                 };
                 let item = json!({
                     "type": "conversation.item.create",
-                    "item": {"type": "function_call_output", "call_id": id, "output": output},
+                    "item": {"type": "function_call_output", "call_id": id, "output": provider::for_model(output)},
                 });
                 sink.send(Message::text(item.to_string())).await?;
                 owed -= 1;

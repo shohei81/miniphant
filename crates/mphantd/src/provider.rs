@@ -34,6 +34,23 @@ const MAX_PARALLEL_CALLS: usize = 32;
 const MAX_FACT_CHARS: usize = 500;
 /// Characters of a provider's refusal kept for the details.
 const MAX_ERROR_CHARS: usize = 1000;
+/// Bytes of one tool result handed to a model; the rest is left out.
+const MAX_TOOL_RESULT: usize = 64 * 1024;
+
+/// Cuts a tool result to what a model is handed, on a character boundary,
+/// saying how much was left out.
+pub(crate) fn for_model(mut result: String) -> String {
+    if result.len() <= MAX_TOOL_RESULT {
+        return result;
+    }
+    let cut = result.floor_char_boundary(MAX_TOOL_RESULT);
+    let left = result.len() - cut;
+    result.truncate(cut);
+    result.push_str(&format!(
+        "\n\n[The result was cut here: {left} more bytes were left out.]"
+    ));
+    result
+}
 
 /// A tool call as the model streamed it.
 #[derive(Default)]
@@ -312,7 +329,9 @@ impl Model {
                         format!("error: {e:#}")
                     }
                 };
-                context.push(json!({"role": "tool", "tool_call_id": call.id, "content": result}));
+                context.push(
+                    json!({"role": "tool", "tool_call_id": call.id, "content": for_model(result)}),
+                );
             }
         }
         Err(failure(
