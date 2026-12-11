@@ -271,9 +271,13 @@ struct ImportSheet: View {
                     phase = .imported(bot: bot, notes: notes)
                 case .needsTrust(let reasons):
                     phase = .trust(reasons)
+                case .nameTaken(let name):
+                    replacing = false
+                    phase = .taken(name)
                 }
             } catch {
-                // The hub says so in words only; its sentence names the bot.
+                // A hub before protocol 6 says a taken name in words only;
+                // its sentence names the bot.
                 if case ArchiveError.Refused(let message) = error,
                     let taken = message.firstMatch(of: #/^a bot named `([^`]+)` already exists/#)
                 {

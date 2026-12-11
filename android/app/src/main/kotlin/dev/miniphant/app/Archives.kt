@@ -29,8 +29,8 @@ sealed interface ArchiveTask {
     /** Nothing was imported: the archive asks for what [reasons] say, which only the user can vouch for. */
     data class NeedsTrust(val machineId: String, val reasons: List<String>, val choice: ImportChoice) : ArchiveTask
 
-    /** The machine already has a bot named [name]; [refusal] is how the hub says so. */
-    data class NameTaken(val machineId: String, val name: String, val refusal: String, val choice: ImportChoice) : ArchiveTask
+    /** The machine already has a bot named [name]. */
+    data class NameTaken(val machineId: String, val name: String, val choice: ImportChoice) : ArchiveTask
 
     data class Imported(val bot: BotKey, val notes: List<String>) : ArchiveTask
 
@@ -90,9 +90,10 @@ class Archives(context: Context, private val hubs: HubRepository, private val sc
                 moving(export = false, title, done, total)
             }
         } catch (e: ArchiveException.Refused) {
+            // A hub before protocol 6 says a taken name only in its sentence.
             val taken = TAKEN.find(e.message.orEmpty())
             if (taken != null && !choice.replace) {
-                state.value = ArchiveTask.NameTaken(machineId, taken.groupValues[1], e.message.orEmpty(), choice)
+                state.value = ArchiveTask.NameTaken(machineId, taken.groupValues[1], choice)
                 return
             }
             throw e
@@ -103,6 +104,7 @@ class Archives(context: Context, private val hubs: HubRepository, private val sc
                 ArchiveTask.Imported(BotKey(machineId, outcome.bot), outcome.notes)
             }
             is ImportOutcome.NeedsTrust -> ArchiveTask.NeedsTrust(machineId, outcome.reasons, choice)
+            is ImportOutcome.NameTaken -> ArchiveTask.NameTaken(machineId, outcome.name, choice)
         }
     }
 
@@ -158,7 +160,7 @@ class Archives(context: Context, private val hubs: HubRepository, private val sc
         const val BUFFER = 256 * 1024
         const val MAX_ARCHIVE_BYTES = 256L * 1024 * 1024
 
-        /** How the hub refuses an archive whose bot has the name of one it has. */
+        /** How a hub before protocol 6 refuses an archive whose bot has the name of one it has. */
         val TAKEN = Regex("a bot named `([a-z0-9-]+)` already exists")
     }
 }
