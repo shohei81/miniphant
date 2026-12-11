@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the Mac app and puts it into a disk image: Miniphant-<version>.dmg,
-# with the app and a link to /Applications.
+# a window with the app, an arrow and a link to /Applications to drag it to
+# (the layout is in dmg/, made by dmg/layout.py).
 #
 # Signed with a Developer ID when MPH_SIGN_IDENTITY names one, then
 # notarized and stapled when MPH_NOTARY_PROFILE names a notarytool keychain
@@ -65,6 +66,8 @@ fi
 mkdir -p "$out" "$work/image"
 cp -R "$app" "$work/image/"
 ln -s /Applications "$work/image/Applications"
+cp "$here/dmg/DS_Store" "$work/image/.DS_Store"
+cp "$here/dmg/background.tiff" "$work/image/.background.tiff"
 rm -f "$dmg"
 hdiutil create -quiet -volname Miniphant -srcfolder "$work/image" -fs HFS+ \
     -format UDZO -ov "$dmg"
