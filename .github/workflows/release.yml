@@ -190,7 +190,7 @@ jobs:
           path: assets
           merge-multiple: true
 
-      - name: Fill in the Homebrew formula
+      - name: Fill in the Homebrew formula and cask
         run: |
           curl -fsSL -o source.tar.gz \
             "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${VERSION}.tar.gz"
@@ -198,7 +198,11 @@ jobs:
           sed -e "s|/tags/v[^/]*\.tar\.gz|/tags/${VERSION}.tar.gz|" \
             -e "s|sha256 \"[0-9a-f]*\"|sha256 \"${sha}\"|" \
             packaging/homebrew/miniphant.rb >assets/miniphant.rb
-          cp packaging/linux/install.sh assets/
+          dmg=$(sha256sum "assets/Miniphant-${VERSION#v}.dmg" | cut -d' ' -f1)
+          sed -e "s|^  version \".*\"|  version \"${VERSION#v}\"|" \
+            -e "s|^  sha256 \".*\"|  sha256 \"${dmg}\"|" \
+            packaging/homebrew/miniphant-app.rb >assets/miniphant-app.rb
+          cp packaging/install.sh assets/
 
       - name: Checksums
         working-directory: assets

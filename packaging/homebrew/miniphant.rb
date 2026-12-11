@@ -1,6 +1,7 @@
 # The hub (mphd) and the command line (mph), for a machine without the Mac
 # app: a server, a second Mac. Built from the tagged source.
 #
+#   brew trust --tap shohei81/tap
 #   brew install shohei81/tap/miniphant
 #   brew services start miniphant
 #
