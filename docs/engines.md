@@ -3,7 +3,7 @@
 An engine is what answers for a bot. A new harness or model should be one
 entry in a table or one `bot.toml`, never a change in the apps. This is the
 contract as the code stands, the capability declaration that replaces
-guessing by kind or name, and the plan for a conformance suite.
+guessing by kind or name, and the conformance suite that checks it.
 
 ## Two kinds
 
@@ -224,28 +224,46 @@ Voice is not an engine capability: calls use the hub's voice model
 No engine is special-cased by its name in the hub. The apps should show
 capabilities instead of describing engines by kind.
 
-## Conformance suite (plan)
+## Conformance suite
 
-`crates/mphantd/tests/hub.rs` already runs a real hub against a scripted
-ACP harness (`create_fake_bot`, the agent log) and a scripted provider.
-The suite turns those into one table of cases run against every engine
-kind:
+`crates/mphantd/tests/hub/conformance.rs` (part of the `hub` test) runs a
+real hub against each kind of engine through one table of cases. Each case
+is written once against the `Script` trait; a script says what the user
+says to make its engine do each thing, and how to look inside it. Each
+case runs as a test of its own per script, e.g.
+`conformance::provider::stops_cleanly`.
 
-1. answers in text, streamed, ends `done`;
-2. a tool step shows as one `Action`, failed steps marked `failed`;
-3. a permission request waits for the user and the answer reaches the
-   engine; a refusal does too; a harness that can be made to ask is in its
-   asking mode before the first prompt, and one that refuses it gets none;
-4. stop mid-turn leaves no half message and the next turn works;
-5. errors classify into the right `ProblemKind` (sign-in, key, network,
-   cut short);
-6. a second turn resumes (harness `session/load`/`resume` called with the
-   saved id; provider sent the prior context);
-7. changing engine hands over the transcript;
-8. the declared capabilities hold: an engine without `shell` is offered no
-   shell, a harness is offered no client file system or terminal.
+| # | Case | Checked |
+| --- | --- | --- |
+| 1 | `answers_in_words` | the answer is the bot's words, every message ends `done` |
+| 2 | `steps_show_as_actions` | one `Action` per step, not failed; a failing step is marked `failed` |
+| 3 | `asks_before_acting` | an approval waits; denied, nothing happens and the chat shows the user's decision (`Mark::Denied`, no problem); allowed, it happens. A harness the hub can make ask is in its asking mode before its first prompt, and one that refuses the mode is given nothing |
+| 4 | `stops_cleanly` | the bot is seen writing; stopped, the turn ends in a `Stopped` problem with no half message, and the next turn works |
+| 5 | `troubles_are_told_by_kind` | each way the engine can be made to fail gives its own `ProblemKind`: harness sign-in, network, cut short, quota; provider key, network, cut short, quota |
+| 6 | `later_turns_continue` | after a restart a harness is `session/load`ed with the saved id and given only the new message; a provider is sent the earlier exchange |
+| 7 | `another_engine_is_handed_the_conversation` | after a change of engine (harness to harness, model to model) the next engine is told what was said and answered, in front of the message |
+| 8 | `capabilities_hold` | what `Engines` declares holds: a harness is offered no client file system or terminal; a provider, no shell, files or tools beyond the hub's and the apps' |
 
-Each case is written once against a small trait the two scripts implement,
-so a new engine kind adds one script, and a real harness can be run through
-the same cases by hand (`MPH_CONFORMANCE=opencode`) on a machine where it
-is signed in.
+The scripts are `Harness` (`FAKE_AGENT`, an ACP harness in Python),
+`Provider` (`FAKE_PROVIDER`, OpenAI's streaming chat completions in
+Python, with the app `mail` for tools) and `Real`. A new kind of engine
+adds one script and one line to the `conformance!` table.
+
+The suite found one gap, now fixed: a provider's words were shown only when
+more words came, so a model that paused after its first words looked silent
+until it went on (`provider.rs` now shows them after `FLUSH` like a
+harness's).
+
+`Real` takes a harness installed and signed in on the machine running the
+tests, and speaks to it in plain words. Its cases are ignored unless asked
+for:
+
+```sh
+MPH_CONFORMANCE=opencode cargo test -p mphantd --test hub conformance::real -- --ignored
+```
+
+It costs the harness's account a few turns, creates `conformance.txt` in a
+throwaway directory once allowed, and leaves out case 5, since a real
+harness cannot be made to fail on purpose; case 7 hands its conversation to
+the scripted harness, so what it said is checked as the next engine got it.
+Not yet run against a real harness.

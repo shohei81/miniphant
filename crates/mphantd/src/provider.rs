@@ -16,10 +16,10 @@ use anyhow::{Context, Result, bail};
 use chrono::Local;
 use mphant_protocol::{ProblemKind, Routine, ServerMessage};
 use serde_json::{Value, json};
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 use crate::bots::{self, Definition, Engine};
-use crate::chat::Reply;
+use crate::chat::{FLUSH, Reply};
 use crate::problem::{self, Kind, Trouble, failure};
 use crate::{Denied, Hub, MAX_READ_LINES, Verdict, apps, herdr, routines, store};
 
@@ -360,8 +360,15 @@ impl Model {
         let mut answer = Answer::default();
         let mut buffer: Vec<u8> = Vec::new();
         loop {
-            let chunk = timeout(SILENCE, response.chunk())
-                .await
+            // Words that came are shown while the provider takes its time
+            // with the next ones.
+            let waited = loop {
+                tokio::select! {
+                    chunk = timeout(SILENCE, response.chunk()) => break chunk,
+                    () = sleep(FLUSH), if reply.dirty() => reply.flush(),
+                }
+            };
+            let chunk = waited
                 .context("the provider stopped sending")
                 .kind(ProblemKind::Network)?
                 .context("the connection to the provider broke")

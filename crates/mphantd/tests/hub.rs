@@ -24,6 +24,9 @@ use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::timeout;
 
+#[path = "hub/conformance.rs"]
+mod conformance;
+
 const WAIT: Duration = Duration::from_secs(5);
 
 /// A private directory removed when the test ends.
@@ -1414,6 +1417,9 @@ while True:
     def reply(result):
         send({"jsonrpc": "2.0", "id": message["id"], "result": result})
     if method == "initialize":
+        # What it was offered, apart from the requests, for the conformance suite.
+        with open(sys.argv[1] + ".init", "w") as offered:
+            json.dump(params.get("clientCapabilities"), offered)
         reply({"protocolVersion": 1, "agentCapabilities": {"loadSession": not forgetful}})
     elif method in ("session/new", "session/load") and sys.argv[2:] == ["locked"]:
         send({"jsonrpc": "2.0", "id": message["id"],
@@ -1443,6 +1449,12 @@ while True:
             reply({"stopReason": "cancelled"})
         elif "refuse" in said:
             reply({"stopReason": "refusal"})
+        elif "signin" in said:
+            send({"jsonrpc": "2.0", "id": message["id"],
+                  "error": {"code": -32000, "message": "Authentication required"}})
+        elif "offline" in said:
+            send({"jsonrpc": "2.0", "id": message["id"],
+                  "error": {"code": -32603, "message": "Internal error: network unreachable"}})
         elif "tiny" in said:
             chunk(session, "Once upon")
             reply({"stopReason": "max_tokens"})
@@ -1479,6 +1491,8 @@ while True:
                                  {"optionId": "no", "name": "Reject", "kind": "reject_once"}]}})
             outcome = read()["result"]["outcome"]
             allowed = outcome.get("optionId") == "yes"
+            if allowed:
+                open("danger.done", "w").close()
             if not allowed and "give up" in said:
                 # Codex ends the turn on a denial.
                 reply({"stopReason": "cancelled"})
@@ -2470,8 +2484,8 @@ async fn failed_routine_says_why_and_can_be_run_again() {
 /// Other words make it fail the ways providers do; "flaky" and "wobbly" fail
 /// only the first time they are said.
 const FAKE_PROVIDER: &str = r#"
-import json, sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import json, sys, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 def call(name, arguments):
     half = len(arguments) // 2
@@ -2521,6 +2535,26 @@ class Handler(BaseHTTPRequestHandler):
         elif "busy" in said:
             return self.refuse(429, {"code": "rate_limit_exceeded",
                                      "message": "Rate limit reached. See your billing page."})
+        elif "timeout" in said:
+            return self.refuse(408, {"message": "Request timed out"})
+        elif "slow" in said:
+            # Starts, then takes its time until the hub hangs up.
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            event = {"choices": [{"index": 0, "delta": {"content": "starting"}}]}
+            self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
+            self.wfile.flush()
+            for _ in range(300):
+                time.sleep(0.1)
+                try:
+                    self.wfile.write(b": still thinking\n\n")
+                    self.wfile.flush()
+                except OSError:
+                    return
+            return
+        elif "fumble" in said:
+            deltas = call("routine_remove", '{"name": "no-such-routine"}')
         elif "nomodel" in said:
             return self.refuse(404, {"message": "The model `test-model` does not exist"})
         elif "flaky" in said or "wobbly" in said:
@@ -2556,7 +2590,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(("data: " + json.dumps(last) + "\n\n").encode())
         self.wfile.write(b"data: [DONE]\n\n")
 
-server = HTTPServer(("127.0.0.1", 0), Handler)
+server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+server.daemon_threads = True
 print(server.server_address[1], flush=True)
 server.serve_forever()
 "#;

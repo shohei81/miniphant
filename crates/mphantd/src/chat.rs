@@ -28,7 +28,7 @@ use crate::{Hub, Verdict, handover, provider, seen, store};
 /// continues when the next message starts it again.
 const IDLE: Duration = Duration::from_secs(15 * 60);
 /// A message that is still being written is shown again at most this often.
-const FLUSH: Duration = Duration::from_millis(100);
+pub(crate) const FLUSH: Duration = Duration::from_millis(100);
 /// How long an engine has to wind down after being told to stop.
 const STOP_GRACE: Duration = Duration::from_secs(10);
 const MAX_SAY_CHARS: usize = 20_000;
