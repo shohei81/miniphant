@@ -1,6 +1,8 @@
 //! End-to-end tests: a real hub on a loopback port, a real client, and a
 //! scripted stand-in for herdr.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,7 +52,7 @@ impl Drop for Home {
 fn config(home: &Path) -> Config {
     Config {
         home: home.to_owned(),
-        herdr_socket: home.join("herdr.sock"),
+        herdr_socket: common::herdr_socket(home),
         machine: "testbox".into(),
         cli: "/opt/mphant/bin/mph".into(),
         routine_tick: Duration::from_millis(100),
@@ -94,7 +96,7 @@ fn pair(home: &Path, name: &str, control: bool) -> PairingCode {
 /// workspace, announced to event subscribers; the kind `nonsense` is refused.
 /// The latest event subscription is kept in `subscription.json`.
 fn start_herdr(home: &Path) -> mpsc::UnboundedReceiver<Value> {
-    let listener = UnixListener::bind(home.join("herdr.sock")).unwrap();
+    let listener = UnixListener::bind(common::herdr_socket(home)).unwrap();
     let subscription = home.join("subscription.json");
     let (seen, requests) = mpsc::unbounded_channel();
     let started = Arc::new(AtomicBool::new(false));
@@ -204,7 +206,7 @@ fn start_herdr(home: &Path) -> mpsc::UnboundedReceiver<Value> {
 /// Answers like herdr with the agents in `agents`, and tells event
 /// subscribers whenever `changed` fires.
 fn start_herdr_with(home: &Path, agents: Arc<std::sync::Mutex<Value>>) -> broadcast::Sender<()> {
-    let listener = UnixListener::bind(home.join("herdr.sock")).unwrap();
+    let listener = UnixListener::bind(common::herdr_socket(home)).unwrap();
     let (changes, _) = broadcast::channel::<()>(8);
     let changed = changes.clone();
     tokio::spawn(async move {
@@ -752,7 +754,7 @@ async fn client_connects_once_the_hub_appears() {
 
     wait_for(&mut seen, |s| matches!(s, Seen::Status(Status::Connected))).await;
     // The machine says what this device may do and which herdr it follows.
-    let herdr_socket = home.0.join("herdr.sock");
+    let herdr_socket = common::herdr_socket(&home.0);
     wait_for(&mut seen, |s| {
         matches!(s, Seen::Machine(m) if m.name == "testbox"
             && m.control

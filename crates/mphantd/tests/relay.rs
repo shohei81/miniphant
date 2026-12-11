@@ -5,6 +5,8 @@
 //! session works, or it fails visibly; the relay never learns a secret and
 //! never makes the device trust another hub.
 
+mod common;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -57,7 +59,7 @@ fn config(home: &Path) -> Config {
         home: home.to_owned(),
         // Nothing answers there: the hub reports its machine offline,
         // which is all these tests need.
-        herdr_socket: home.join("herdr.sock"),
+        herdr_socket: common::herdr_socket(home),
         machine: "testbox".into(),
         cli: "/opt/mphant/bin/mph".into(),
         routine_tick: Duration::from_secs(60),
