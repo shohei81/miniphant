@@ -210,6 +210,8 @@ enum Size {
     static let settingsField: CGFloat = 260
     /// A field that holds a small number.
     static let numberField: CGFloat = 64
+    /// The words typed into a search field.
+    static let searchText: CGFloat = 180
     /// How tall the fields of a sheet grow before they scroll.
     static let sheetFields: CGFloat = 600
     static let window = CGSize(width: 1180, height: 760)

@@ -24,9 +24,75 @@ final class EmbeddedTerminal {
         surface.window?.makeFirstResponder(surface)
     }
 
+    /// What the engine's search of the terminal has found so far.
+    var search: TerminalSearch { surface.search }
+
+    /// Searches the terminal's text, scrollback included, for `needle`. The
+    /// engine marks what it finds in its own way, shows the newest match,
+    /// and reports to `search`. An empty needle finds nothing.
+    func find(_ needle: String) {
+        surface.bindingAction("search:\(needle)")
+    }
+
+    /// Goes on to the match before the one shown, towards older text.
+    func findNext() {
+        surface.bindingAction("navigate_search:next")
+    }
+
+    func findPrevious() {
+        surface.bindingAction("navigate_search:previous")
+    }
+
+    /// Ends the search and takes its marks off the terminal.
+    func endFind() {
+        surface.bindingAction("end_search")
+        search.reset()
+    }
+
     /// Ends the command's process and stops rendering.
     func close() {
         surface.close()
+    }
+}
+
+/// A search of a terminal's text as far as the engine has got with it, and
+/// what the terminal asks of the search field through keys the user bound
+/// in the engine's own configuration.
+@MainActor
+@Observable
+final class TerminalSearch {
+    /// How many places the words stand in; `nil` until they are counted.
+    private(set) var total: Int?
+    /// The match the terminal shows, counted from 0 at the newest.
+    private(set) var selected: Int?
+    /// Bumped when the terminal asks for the search field.
+    private(set) var requests = 0
+    /// The words the terminal asks to search for, if it named any.
+    private(set) var requested = ""
+    /// Bumped when the terminal ended the search itself.
+    private(set) var ends = 0
+
+    func found(total: Int?) {
+        self.total = total
+    }
+
+    func showing(_ selected: Int?) {
+        self.selected = selected
+    }
+
+    func asked(for needle: String) {
+        requested = needle
+        requests += 1
+    }
+
+    func ended() {
+        reset()
+        ends += 1
+    }
+
+    func reset() {
+        total = nil
+        selected = nil
     }
 }
 

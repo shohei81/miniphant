@@ -678,11 +678,13 @@ struct Well: View {
     /// For prose a machine wrote, such as an error: its lines wrap at the
     /// well's width instead of scrolling sideways.
     var wraps = false
+    /// Which part this is of a text shown in several, for a search's marks.
+    var part = 0
     @Environment(\.theme) private var theme
 
     var body: some View {
         ScrollView(wraps ? .vertical : maxLines == nil ? .horizontal : [.horizontal, .vertical]) {
-            Text(text)
+            MarkedText(text, part: part)
                 .text(.mono)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: !wraps, vertical: true)
@@ -1065,7 +1067,7 @@ struct QuietLine: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Text(text)
+        MarkedText(text)
             .text(.detail)
             .foregroundStyle(theme.tertiary)
             .lineLimit(1)
@@ -1081,7 +1083,7 @@ struct ErrorLine: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Text(message)
+        MarkedText(message)
             .text(style)
             .foregroundStyle(theme.danger)
             .textSelection(.enabled)
@@ -1099,6 +1101,169 @@ struct Line: View {
             .fill(theme.line)
             .frame(width: vertical ? Size.line : nil, height: vertical ? nil : Size.line)
             .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Search
+
+/// What a search marks in the text it is shown over: every place its words
+/// stand and, when the search is at one of them, which.
+struct SearchMarks: Equatable {
+    let needle: String
+    /// The match the search is at, if it is in this text.
+    var current: Place?
+
+    /// A match in a text shown in several parts, such as the paragraphs of
+    /// a message: the part, and the match's place among that part's.
+    struct Place: Equatable {
+        var part = 0
+        let match: Int
+    }
+
+    /// Where `needle` stands in `text`, whatever its case and accents.
+    static func ranges(of needle: String, in text: String) -> [Range<String.Index>] {
+        var found: [Range<String.Index>] = []
+        var rest = text.startIndex..<text.endIndex
+        while !needle.isEmpty,
+            let range = text.range(
+                of: needle, options: [.caseInsensitive, .diacriticInsensitive], range: rest),
+            !range.isEmpty
+        {
+            found.append(range)
+            rest = range.upperBound..<text.endIndex
+        }
+        return found
+    }
+}
+
+private struct SearchMarksKey: EnvironmentKey {
+    static let defaultValue: SearchMarks? = nil
+}
+
+extension EnvironmentValues {
+    /// What the search of the pane marks in the text below here; `nil`
+    /// while nothing is searched for.
+    var searchMarks: SearchMarks? {
+        get { self[SearchMarksKey.self] }
+        set { self[SearchMarksKey.self] = newValue }
+    }
+}
+
+/// Text that shows what a search found in it: every match on the pressed
+/// fill, and the one the search is at in ink, as a primary button is drawn.
+/// No colour.
+struct MarkedText: View {
+    let text: AttributedString
+    let part: Int
+    @Environment(\.theme) private var theme
+    @Environment(\.searchMarks) private var marks
+
+    init(_ text: AttributedString, part: Int = 0) {
+        self.text = text
+        self.part = part
+    }
+
+    init(_ text: String, part: Int = 0) {
+        self.init(AttributedString(text), part: part)
+    }
+
+    var body: some View {
+        Text(marks.map(marked) ?? text)
+    }
+
+    private func marked(_ marks: SearchMarks) -> AttributedString {
+        let plain = String(text.characters)
+        // Every place is found in the text as it is, then marked in a copy.
+        var places: [Range<AttributedString.Index>] = []
+        var index = text.startIndex
+        var from = plain.startIndex
+        for range in SearchMarks.ranges(of: marks.needle, in: plain) {
+            let start = text.index(
+                index, offsetByCharacters: plain.distance(from: from, to: range.lowerBound))
+            index = text.index(start, offsetByCharacters: plain[range].count)
+            from = range.upperBound
+            places.append(start..<index)
+        }
+        var marked = text
+        for (match, place) in places.enumerated() {
+            if marks.current == SearchMarks.Place(part: part, match: match) {
+                marked[place].backgroundColor = theme.ink
+                marked[place].foregroundColor = theme.background
+            } else {
+                marked[place].backgroundColor = theme.fillPressed
+            }
+        }
+        return marked
+    }
+}
+
+/// The field a search of what a pane shows is typed into: a pill holding the
+/// words, how much was found, and the two ways through it. A search starts
+/// at the newest match, the one furthest down. Return and the upward button
+/// go on to the one before it, Shift-Return and the downward button come
+/// back, and Esc ends the search.
+struct SearchField: View {
+    @Binding var text: String
+    /// How many places the words stand in; `nil` while that is not known.
+    let total: Int?
+    /// The match the search is at, counted from 0 at the newest.
+    let current: Int?
+    /// Bumped to give the field the keyboard.
+    let focusRequests: Int
+    let onNext: () -> Void
+    let onPrevious: () -> Void
+    let onClose: () -> Void
+    @Environment(\.theme) private var theme
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: Space.x2) {
+            TextField("Find", text: $text, prompt: Text("Find").foregroundStyle(theme.tertiary))
+                .textFieldStyle(.plain)
+                .font(TextStyle.body.font())
+                .focused($focused)
+                .onSubmit(onNext)
+                .onKeyPress(.return, phases: .down) { press in
+                    guard press.modifiers.contains(.shift) else { return .ignored }
+                    onPrevious()
+                    return .handled
+                }
+                .onExitCommand(perform: onClose)
+                .frame(width: Size.searchText)
+            // The widest count keeps the place, so the buttons stay where
+            // they are while the count changes.
+            Text("0000 of 0000")
+                .hidden()
+                .overlay(alignment: .trailing) { Text(count).fixedSize() }
+                .font(TextStyle.detail.font())
+                .monospacedDigit()
+                .foregroundStyle(theme.secondary)
+                .padding(.horizontal, Space.x6)
+                .accessibilityElement()
+                .accessibilityLabel(count)
+            Group {
+                IconButton(symbol: "chevron.up", label: "Next match", action: onNext)
+                IconButton(symbol: "chevron.down", label: "Previous match", action: onPrevious)
+            }
+            .disabled((total ?? 0) == 0)
+        }
+        .padding(.leading, Space.x14)
+        .padding(.trailing, Space.x2)
+        .padding(.vertical, Space.x2)
+        .background(theme.background, in: Capsule())
+        .overlay(Capsule().strokeBorder(theme.line, lineWidth: Size.line))
+        .onAppear { focused = true }
+        .onChange(of: focusRequests) { focused = true }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Find")
+    }
+
+    /// What was found, in a few words; nothing before anything was typed.
+    private var count: String {
+        guard !text.isEmpty, let total else { return "" }
+        if total == 0 { return "No matches" }
+        if let current { return "\(current + 1) of \(total)" }
+        return total == 1 ? "1 match" : "\(total) matches"
     }
 }
 

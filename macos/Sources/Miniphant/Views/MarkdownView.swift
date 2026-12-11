@@ -13,6 +13,18 @@ enum Markdown {
         case item(marker: String, depth: Int, text: String)
         case quote(String)
         case rule
+
+        /// The block's text as it is shown, its markup gone: what a search
+        /// of the conversation looks through.
+        var shown: String {
+            switch self {
+            case .paragraph(let text), .heading(let text), .quote(let text),
+                .item(_, _, let text):
+                String(Markdown.inline(text).characters)
+            case .code(let code): code
+            case .rule: ""
+            }
+        }
     }
 
     static func blocks(_ source: String) -> [Block] {
@@ -104,40 +116,44 @@ enum Markdown {
 /// heading by its weight alone, code in a well.
 struct MarkdownView: View {
     let source: String
+    /// The message this is, by its place in the conversation. With the
+    /// number of a block it names that block, for a search to scroll to.
+    let message: UInt64
     @Environment(\.theme) private var theme
 
     var body: some View {
         let blocks = Markdown.blocks(source)
         VStack(alignment: .leading, spacing: Space.x8) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                view(for: block)
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                view(for: block, part: index)
+                    .id(MessagePart(seq: message, part: index))
             }
         }
         .textSelection(.enabled)
     }
 
     @ViewBuilder
-    private func view(for block: Markdown.Block) -> some View {
+    private func view(for block: Markdown.Block, part: Int) -> some View {
         switch block {
         case .paragraph(let text):
-            Text(Markdown.inline(text))
+            MarkedText(Markdown.inline(text), part: part)
                 .text(.chat)
         case .heading(let text):
-            Text(Markdown.inline(text))
+            MarkedText(Markdown.inline(text), part: part)
                 .text(.chat, .semibold)
         case .code(let code):
-            Well(text: code, maxLines: nil)
+            Well(text: code, maxLines: nil, part: part)
         case .item(let marker, let depth, let text):
             HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
                 Text(marker)
                     .foregroundStyle(theme.secondary)
                     .monospacedDigit()
-                Text(Markdown.inline(text))
+                MarkedText(Markdown.inline(text), part: part)
             }
             .text(.chat)
             .padding(.leading, CGFloat(depth) * Space.x16)
         case .quote(let text):
-            Text(Markdown.inline(text))
+            MarkedText(Markdown.inline(text), part: part)
                 .text(.chat)
                 .foregroundStyle(theme.secondary)
                 .padding(.leading, Space.x12)

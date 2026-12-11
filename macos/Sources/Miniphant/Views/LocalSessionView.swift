@@ -15,7 +15,9 @@ struct LocalSessionView: View {
             if let terminal = attachment.terminal {
                 VStack(spacing: 0) {
                     if attachment.detached { detachedBar }
-                    TerminalView(terminal: terminal)
+                    TerminalPane(model: model, terminal: terminal)
+                        // A search belongs to the terminal it was typed for.
+                        .id(ObjectIdentifier(terminal))
                 }
             } else if let reason = attachment.failure {
                 RemoteSessionView(model: model, machine: machine, session: session, notice: reason)
@@ -47,6 +49,69 @@ struct LocalSessionView: View {
         .padding(.leading, Space.x20)
         .padding(.trailing, Space.x12)
         .frame(height: Size.header)
+    }
+}
+
+/// The terminal and, over its top right corner while its text is searched,
+/// the search field. The search is the terminal engine's own: it covers the
+/// scrollback, and marks and shows what it finds itself.
+private struct TerminalPane: View {
+    let model: AppModel
+    let terminal: EmbeddedTerminal
+    @ViewState private var finding = false
+    @ViewState private var needle = ""
+    @ViewState private var focusRequests = 0
+
+    var body: some View {
+        TerminalView(terminal: terminal)
+            .overlay(alignment: .topTrailing) {
+                if finding {
+                    SearchField(
+                        text: $needle, total: terminal.search.total,
+                        current: terminal.search.selected, focusRequests: focusRequests,
+                        onNext: terminal.findNext, onPrevious: terminal.findPrevious,
+                        onClose: close
+                    )
+                    .padding(Space.x12)
+                }
+            }
+            .onChange(of: model.findRequest) { _, request in
+                switch request.kind {
+                case .open: open()
+                case .next: finding ? terminal.findNext() : open()
+                case .previous: finding ? terminal.findPrevious() : open()
+                }
+            }
+            // The engine searches while the words are typed. One or two
+            // letters stand in so many places that it waits for more first.
+            .task(id: finding ? needle : nil) {
+                guard finding else { return }
+                if (1...2).contains(needle.count) {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    if Task.isCancelled { return }
+                }
+                terminal.find(needle)
+            }
+            // A key bound in the terminal's own configuration asks for the
+            // search, with the selected text if that is what it is for.
+            .onChange(of: terminal.search.requests) {
+                if !terminal.search.requested.isEmpty { needle = terminal.search.requested }
+                open()
+            }
+            // Esc in the terminal ends its search; the field goes with it.
+            .onChange(of: terminal.search.ends) { finding = false }
+    }
+
+    private func open() {
+        finding = true
+        focusRequests += 1
+    }
+
+    /// Ends the search and gives the keyboard back to the terminal.
+    private func close() {
+        finding = false
+        terminal.endFind()
+        terminal.focus()
     }
 }
 

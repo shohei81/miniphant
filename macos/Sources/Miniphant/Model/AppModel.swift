@@ -152,6 +152,22 @@ final class AppModel {
     /// Bumped by menu commands; the views that own the fields move focus.
     private(set) var promptFocusRequests = 0
     private(set) var searchFocusRequests = 0
+    /// The latest Find command of the Edit menu; the pane on show acts on it.
+    private(set) var findRequest = FindRequest()
+
+    /// A command to the search of what the pane shows: a session's text or
+    /// a conversation.
+    struct FindRequest: Equatable {
+        enum Kind {
+            /// Shows the search field and gives it the keyboard.
+            case open
+            case next, previous
+        }
+
+        var kind = Kind.open
+        /// Bumped with every command, so the same one twice is two requests.
+        var count = 0
+    }
 
     @ObservationIgnored private let notifier = UserNotifier()
     @ObservationIgnored private let defaults = UserDefaults.standard
@@ -333,6 +349,21 @@ final class AppModel {
     func endSearch() {
         searchText = ""
         searching = false
+    }
+
+    /// Whether the pane shows something to search in: a session's text or
+    /// a bot's conversation.
+    var canFind: Bool {
+        guard settings == nil else { return false }
+        switch selection {
+        case .session(let ref): return machine(id: ref.machine)?.session(id: ref.session) != nil
+        case .bot(let ref): return machine(id: ref.machine)?.bot(named: ref.bot) != nil
+        case .inbox, nil: return false
+        }
+    }
+
+    func find(_ kind: FindRequest.Kind) {
+        findRequest = FindRequest(kind: kind, count: findRequest.count + 1)
     }
 
     private func matchesSearch(_ session: Session, on machine: MachineConnection) -> Bool {

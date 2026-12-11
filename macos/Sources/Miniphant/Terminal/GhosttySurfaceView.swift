@@ -8,6 +8,8 @@ import GhosttyKit
 final class GhosttySurfaceView: NSView {
     /// Called once when the command's process ends.
     var onExit: (() -> Void)?
+    /// What the search of this terminal's text has found.
+    let search = TerminalSearch()
 
     private let runtime: GhosttyRuntime
     private let command: String
@@ -138,6 +140,20 @@ final class GhosttySurfaceView: NSView {
             return true
         case GHOSTTY_ACTION_RING_BELL:
             NSSound.beep()
+            return true
+        case GHOSTTY_ACTION_START_SEARCH:
+            search.asked(for: action.action.start_search.needle.map { String(cString: $0) } ?? "")
+            return true
+        case GHOSTTY_ACTION_END_SEARCH:
+            search.ended()
+            return true
+        case GHOSTTY_ACTION_SEARCH_TOTAL:
+            let total = action.action.search_total.total
+            search.found(total: total >= 0 ? total : nil)
+            return true
+        case GHOSTTY_ACTION_SEARCH_SELECTED:
+            let selected = action.action.search_selected.selected
+            search.showing(selected >= 0 ? selected : nil)
             return true
         default:
             return false
@@ -664,7 +680,8 @@ final class GhosttySurfaceView: NSView {
     @IBAction func paste(_ sender: Any?) { bindingAction("paste_from_clipboard") }
     @IBAction override func selectAll(_ sender: Any?) { bindingAction("select_all") }
 
-    private func bindingAction(_ name: String) {
+    /// Performs one of libghostty's keybind actions, by its name there.
+    func bindingAction(_ name: String) {
         guard let surface else { return }
         _ = name.withCString { ghostty_surface_binding_action(surface, $0, UInt(name.utf8.count)) }
     }

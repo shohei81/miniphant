@@ -18,6 +18,7 @@ struct BotChatView: View {
     @ViewState private var viewport: CGFloat = 0
     /// The height of the conversation, to tell its growing from scrolling.
     @ViewState private var extent: CGFloat = 0
+    @ViewState private var search = ChatSearch()
 
     private static let bottom = "bottom"
     /// Read where the conversation is measured, which is off the main actor.
@@ -28,28 +29,63 @@ struct BotChatView: View {
     var body: some View {
         let chat = machine.chat(for: bot.name)
         let approvals = machine.approvals.filter { $0.bot == bot.name }
+        let found = search.on ? search.matches(in: chat.messages) : []
+        // Matches are counted from the newest, the last in the conversation.
+        let current = found.isEmpty ? nil : min(search.at, found.count - 1)
+        let marks =
+            found.isEmpty
+            ? nil
+            : ChatMarks(needle: search.needle, match: current.map { found[found.count - 1 - $0] })
         VStack(spacing: 0) {
             if chat.loaded, chat.messages.isEmpty, approvals.isEmpty, chat.failure == nil {
                 EmptyNote("Say something to \(bot.title)")
             } else {
-                conversation(chat, approvals: approvals)
+                conversation(chat, approvals: approvals, marks: marks)
             }
             dock
+        }
+        .overlay(alignment: .topTrailing) {
+            if search.on {
+                SearchField(
+                    text: $search.needle, total: found.count, current: current,
+                    focusRequests: search.focusRequests,
+                    onNext: { search.step(1, in: chat.messages) },
+                    onPrevious: { search.step(-1, in: chat.messages) }, onClose: endFind
+                )
+                .padding(Space.x12)
+            }
         }
         // Again whenever the bot behind this view changes; reconnects reload
         // through the machine.
         .task(id: ref) { await machine.loadHistory(for: bot.name) }
         .onExitCommand(perform: stop)
+        .onChange(of: model.findRequest) { _, request in
+            switch request.kind {
+            case .open: search.open()
+            case .next: search.on ? search.step(1, in: chat.messages) : search.open()
+            case .previous: search.on ? search.step(-1, in: chat.messages) : search.open()
+            }
+        }
+        // A search starts at the newest match.
+        .onChange(of: search.needle) { search.show(0) }
+    }
+
+    /// Ends the search and gives the keyboard back to the composer.
+    private func endFind() {
+        search.on = false
+        model.focusPrompt()
     }
 
     // MARK: - Conversation
 
-    private func conversation(_ chat: ChatLog, approvals: [Approval]) -> some View {
+    private func conversation(
+        _ chat: ChatLog, approvals: [Approval], marks: ChatMarks?
+    ) -> some View {
         GeometryReader { pane in
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
-                        column(chat, approvals: approvals)
+                        column(chat, approvals: approvals, marks: marks)
                         Color.clear
                             .frame(height: Size.line)
                             .id(Self.bottom)
@@ -92,18 +128,39 @@ struct BotChatView: View {
                 .onAppear {
                     proxy.scrollTo(Self.bottom, anchor: .bottom)
                 }
+                .onChange(of: search.scrollRequests) {
+                    guard let match = search.current(in: chat.messages),
+                        let entry = Entry.grouping(chat.messages).first(where: {
+                            $0.contains(match.seq)
+                        })
+                    else { return }
+                    // Whoever searches is looking elsewhere than at the end.
+                    atBottom = false
+                    // The list only builds the rows near what is in view:
+                    // first to the row, then to the place inside it.
+                    proxy.scrollTo(entry.id, anchor: .center)
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(50))
+                        proxy.scrollTo(
+                            MessagePart(seq: match.seq, part: match.part), anchor: .center)
+                    }
+                }
             }
         }
     }
 
-    private func column(_ chat: ChatLog, approvals: [Approval]) -> some View {
+    private func column(
+        _ chat: ChatLog, approvals: [Approval], marks: ChatMarks?
+    ) -> some View {
         VStack(alignment: .leading, spacing: Space.x14) {
             if let failure = chat.failure {
                 ErrorLine(message: failure, style: .chat)
             }
             LazyVStack(alignment: .leading, spacing: Space.x14) {
                 ForEach(Entry.grouping(chat.messages)) { entry in
-                    EntryView(model: model, machine: machine, bot: bot, entry: entry) {
+                    EntryView(
+                        model: model, machine: machine, bot: bot, entry: entry, marks: marks
+                    ) {
                         // The answer comes at the end of the conversation.
                         atBottom = true
                     }
@@ -226,6 +283,13 @@ private enum Entry: Identifiable {
         }
     }
 
+    func contains(_ seq: UInt64) -> Bool {
+        switch self {
+        case .message(let message): message.seq == seq
+        case .steps(let steps): steps.contains { $0.seq == seq }
+        }
+    }
+
     static func grouping(_ messages: [ChatMessage]) -> [Entry] {
         var entries: [Entry] = []
         for message in messages {
@@ -240,11 +304,110 @@ private enum Entry: Identifiable {
     }
 }
 
+/// A piece of a message as the conversation shows it: a paragraph of an
+/// answer, one step of several. It names the place a search scrolls to.
+struct MessagePart: Hashable {
+    let seq: UInt64
+    let part: Int
+}
+
+/// What a search of the conversation marks in it: its words, and the match
+/// it is at.
+private struct ChatMarks {
+    let needle: String
+    let match: ChatSearch.Match?
+
+    func marks(for message: ChatMessage) -> SearchMarks {
+        SearchMarks(
+            needle: needle,
+            current: match.flatMap {
+                $0.seq == message.seq ? .init(part: $0.part, match: $0.match) : nil
+            })
+    }
+}
+
+/// The search of a conversation: its words, where they stand in what is
+/// loaded of it, and the match the search is at.
+@MainActor
+@Observable
+private final class ChatSearch {
+    /// A match: the message, the part of it as shown, and its place among
+    /// that part's matches.
+    struct Match: Equatable {
+        let seq: UInt64
+        let part: Int
+        let match: Int
+    }
+
+    /// True while the search field is on show.
+    var on = false
+    var needle = ""
+    /// The match the search is at, counted from 0 at the newest one.
+    private(set) var at = 0
+    /// Bumped to give the search field the keyboard.
+    private(set) var focusRequests = 0
+    /// Bumped to bring the match the search is at into view.
+    private(set) var scrollRequests = 0
+    /// Messages as the texts they are shown in. Kept, because a conversation
+    /// is searched again with every letter typed and every word that arrives.
+    @ObservationIgnored private var shown: [UInt64: (text: String, parts: [String])] = [:]
+
+    func open() {
+        on = true
+        focusRequests += 1
+        scrollRequests += 1
+    }
+
+    /// Makes the match `position` from the newest the one the search is at.
+    func show(_ position: Int) {
+        at = position
+        scrollRequests += 1
+    }
+
+    /// Goes on by `offset` matches towards older messages, and round again.
+    func step(_ offset: Int, in messages: [ChatMessage]) {
+        let found = matches(in: messages).count
+        guard found > 0 else { return }
+        show((min(at, found - 1) + offset + found) % found)
+    }
+
+    func current(in messages: [ChatMessage]) -> Match? {
+        let found = matches(in: messages)
+        return found.isEmpty ? nil : found[found.count - 1 - min(at, found.count - 1)]
+    }
+
+    /// Every place the words stand in the conversation, oldest first.
+    func matches(in messages: [ChatMessage]) -> [Match] {
+        guard !needle.isEmpty else { return [] }
+        var found: [Match] = []
+        for message in messages {
+            for (part, text) in parts(of: message).enumerated() {
+                for match in SearchMarks.ranges(of: needle, in: text).indices {
+                    found.append(Match(seq: message.seq, part: part, match: match))
+                }
+            }
+        }
+        return found
+    }
+
+    /// The texts a message is shown in: the blocks of an answer, with their
+    /// markup gone, or the message itself.
+    private func parts(of message: ChatMessage) -> [String] {
+        guard message.role == .bot else { return [message.text] }
+        if let known = shown[message.seq], known.text == message.text { return known.parts }
+        let parts = Markdown.blocks(message.text).map(\.shown)
+        shown[message.seq] = (message.text, parts)
+        return parts
+    }
+}
+
 private struct EntryView: View {
     let model: AppModel
     let machine: MachineConnection
     let bot: Bot
     let entry: Entry
+    /// What a search of the conversation marks; `nil` while there is none.
+    let marks: ChatMarks?
     /// Runs when the bot was asked to answer a failed message again.
     let onRetry: () -> Void
     @Environment(\.theme) private var theme
@@ -256,11 +419,14 @@ private struct EntryView: View {
                 ForEach(steps, id: \.seq) { step in
                     StepLine(message: step)
                         .help(time(of: step))
+                        .environment(\.searchMarks, marks?.marks(for: step))
+                        .id(MessagePart(seq: step.seq, part: 0))
                 }
             }
         case .message(let message):
             content(message)
                 .help(time(of: message))
+                .environment(\.searchMarks, marks?.marks(for: message))
         }
     }
 
@@ -278,7 +444,7 @@ private struct EntryView: View {
             if message.text.isEmpty, !message.done {
                 Spinner()
             } else {
-                MarkdownView(source: message.text)
+                MarkdownView(source: message.text, message: message.seq)
             }
         case .action:
             if message.engineChanged {
@@ -294,7 +460,7 @@ private struct EntryView: View {
 
     /// Your message: a fill bubble at the right.
     private func bubble(_ text: String) -> some View {
-        Text(text)
+        MarkedText(text)
             .text(.chat)
             .textSelection(.enabled)
             .padding(.horizontal, Space.x14)
@@ -322,7 +488,7 @@ private struct StepLine: View {
                 Spinner()
                     .accessibilityHidden(true)
             }
-            Text(message.text)
+            MarkedText(message.text)
                 .text(.step)
                 .foregroundStyle(message.failed ? theme.danger : theme.secondary)
                 .lineLimit(1)

@@ -41,8 +41,7 @@ struct MiniphantApp: App {
                 Divider()
             }
             CommandGroup(after: .textEditing) {
-                Button("Find session…") { model.focusSearch() }
-                    .keyboardShortcut("f")
+                FindMenuItems(model: model)
             }
             // There is no help book; an empty Help menu would only show a dead item.
             CommandGroup(replacing: .help) {}
@@ -231,6 +230,27 @@ private struct NewBotMenuItem: View {
         Button("New bot…") { model.botSheet = .create }
             .keyboardShortcut("n", modifiers: [.command, .shift])
             .disabled(model.machinesForNewBot.isEmpty)
+    }
+}
+
+/// Find searches what the pane shows, a session's text or a conversation;
+/// finding a session by its name is a search of the sidebar.
+private struct FindMenuItems: View {
+    let model: AppModel
+
+    var body: some View {
+        Group {
+            Button("Find…") { model.find(.open) }
+                .keyboardShortcut("f")
+            Button("Find next") { model.find(.next) }
+                .keyboardShortcut("g")
+            Button("Find previous") { model.find(.previous) }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+        }
+        .disabled(!model.canFind)
+        Divider()
+        Button("Find session…") { model.focusSearch() }
+            .keyboardShortcut("f", modifiers: [.command, .shift])
     }
 }
 

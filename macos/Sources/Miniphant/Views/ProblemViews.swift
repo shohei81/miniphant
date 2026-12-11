@@ -28,6 +28,8 @@ struct ProblemLine: View {
             }
             if let failure {
                 ErrorLine(message: failure)
+                    // Not part of the conversation a search looks through.
+                    .environment(\.searchMarks, nil)
             }
         }
     }
