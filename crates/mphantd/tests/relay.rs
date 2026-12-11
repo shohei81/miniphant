@@ -158,6 +158,8 @@ struct State {
     device_frames: usize,
     flipped: bool,
     device_connects: usize,
+    /// When the last device came through.
+    device_connected: Option<tokio::time::Instant>,
     refused: Vec<u16>,
     /// Connections the hub said were over.
     hub_closed: Vec<u32>,
@@ -185,6 +187,7 @@ impl Relay {
                 device_frames: 0,
                 flipped: false,
                 device_connects: 0,
+                device_connected: None,
                 refused: Vec::new(),
                 hub_closed: Vec::new(),
                 stalled_from_hub: 0,
@@ -271,6 +274,7 @@ impl Relay {
                         return refuse(status);
                     }
                     state.device_connects += 1;
+                    state.device_connected = Some(tokio::time::Instant::now());
                     role = Some(Role::Device(target.unwrap(), verifier));
                     Ok(response)
                 }
@@ -903,15 +907,21 @@ async fn direct_comes_first_and_the_relay_takes_over_when_it_fails() {
     let addr = start_hub(&home.0, &relay).await;
     let phone = pair_relayed(&home.0, &relay, "phone").await;
 
-    // Reachable: direct wins and the relay never hears of the device.
+    // Reachable: direct wins. The relay is tried only once the direct
+    // address has not answered for `RELAY_DELAY`, which a loaded machine
+    // may take, so it never hears of the device when direct was sooner.
+    let started = tokio::time::Instant::now();
     let hub = Connection::open(&link(&addr, &relay, &phone))
         .await
         .unwrap();
     assert_eq!(hub.route(), Route::Direct);
-    assert_eq!(relay.with(|s| s.device_connects), 0);
+    if started.elapsed() < mphant_client::RELAY_DELAY {
+        assert_eq!(relay.with(|s| s.device_connects), 0);
+    }
     drop(hub);
 
-    // An address nothing answers at: the relay at once.
+    // An address nothing answers at: the relay at once, without waiting
+    // out `RELAY_DELAY`, by when the relay heard of the device.
     let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let away = closed.local_addr().unwrap().to_string();
     drop(closed);
@@ -920,10 +930,12 @@ async fn direct_comes_first_and_the_relay_takes_over_when_it_fails() {
         .await
         .unwrap();
     assert_eq!(hub.route(), Route::Relay);
-    assert!(started.elapsed() < mphant_client::RELAY_DELAY);
+    let heard = relay.with(|s| s.device_connected).unwrap();
+    assert!(heard - started < mphant_client::RELAY_DELAY);
     drop(hub);
 
-    // The device comes home: on `reconnect` it moves to the direct path.
+    // The device comes home: on `reconnect` it moves to the direct path,
+    // however soon after connecting it is asked to.
     let (events, mut seen) = mpsc::unbounded_channel();
     let client = Client::start(link(&away, &relay, &phone), Arc::new(Recorder(events)));
     timeout(WAIT, async {
@@ -932,16 +944,25 @@ async fn direct_comes_first_and_the_relay_takes_over_when_it_fails() {
     .await
     .unwrap();
     assert_eq!(client.route(), Some(Route::Relay));
-    let listener = TcpListener::bind(&away).await.unwrap();
-    tokio::spawn(forward(listener, addr));
-    client.reconnect();
-    timeout(WAIT, async {
-        while client.route() != Some(Route::Direct) {
-            sleep(Duration::from_millis(20)).await;
+    // The port may be some other connection's for a moment meanwhile.
+    let listener = timeout(WAIT, async {
+        loop {
+            match TcpListener::bind(&away).await {
+                Ok(listener) => break listener,
+                Err(_) => sleep(Duration::from_millis(50)).await,
+            }
         }
     })
     .await
     .unwrap();
+    tokio::spawn(forward(listener, addr));
+    client.reconnect();
+    timeout(WAIT, async {
+        while !matches!(seen.recv().await, Some(Seen::Status(Status::Connected))) {}
+    })
+    .await
+    .unwrap();
+    assert_eq!(client.route(), Some(Route::Direct));
     assert!(matches!(
         client
             .call(Command::Notify {

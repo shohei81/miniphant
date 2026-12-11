@@ -198,9 +198,11 @@ impl Client {
     /// Ends the wait before the next connection attempt, e.g. when the
     /// device's network came back. While connected through the relay, tries
     /// the direct address instead and moves over when it answers, unless a
-    /// call is on or a command is waiting for its answer.
+    /// call is on or a command is waiting for its answer. Asked while the
+    /// client is between those, as just after connecting, it is kept for
+    /// the next of them rather than lost.
     pub fn reconnect(&self) {
-        self.shared.retry_now.notify_waiters();
+        self.shared.retry_now.notify_one();
     }
 
     /// Reaches the hub through the relay `host` from the next connection
