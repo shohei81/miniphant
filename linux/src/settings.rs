@@ -1,5 +1,6 @@
 //! The settings, over the whole window: the pages at the left, the chosen
-//! page in one column at the right.
+//! page in one column at the right. Back in the header and Esc lead back to
+//! the window as it was.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -15,6 +16,7 @@ use crate::{connectors, localhub, sheets};
 
 pub struct Settings {
     pub root: gtk::Box,
+    back: gtk::Button,
     nav: Vec<(SettingsPage, gtk::Button)>,
     title: gtk::Label,
     content: gtk::Box,
@@ -56,9 +58,13 @@ impl Settings {
 
         let right = widgets::vbox(0);
         right.set_hexpand(true);
-        let close = widgets::icon_button("mph-close-symbolic", "Close settings");
-        close.set_action_name(Some("win.close-settings"));
-        let header = widgets::pane_header("", "", &[close.upcast()]);
+        let back = widgets::pill("Back", Pill::Normal);
+        back.set_tooltip_text(Some("Back to the chat"));
+        back.set_action_name(Some("win.close-settings"));
+        let header = widgets::pane_header("", "", &[]);
+        if let Some(strip) = header.child().and_downcast::<gtk::Box>() {
+            strip.prepend(&back);
+        }
         right.append(&header);
         let column = widgets::vbox(20);
         column.set_margin_start(48);
@@ -80,7 +86,7 @@ impl Settings {
         scroller.set_child(Some(&clamp));
         right.append(&scroller);
         root.append(&right);
-        // Esc closes the settings.
+        // Esc closes the settings, wherever in them the keyboard is.
         let keys = gtk::EventControllerKey::new();
         let weak = Rc::downgrade(app);
         keys.connect_key_pressed(move |_, key, _, _| {
@@ -92,9 +98,11 @@ impl Settings {
             }
             glib::Propagation::Proceed
         });
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         root.add_controller(keys);
         Rc::new(Self {
             root,
+            back,
             nav,
             title,
             content,
@@ -104,6 +112,10 @@ impl Settings {
             connectors_machine: Rc::default(),
             connectors_drawn: RefCell::new(Vec::new()),
         })
+    }
+
+    pub fn focus_back(&self) {
+        self.back.grab_focus();
     }
 
     pub fn update(&self, app: &Rc<App>) {

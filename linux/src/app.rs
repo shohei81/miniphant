@@ -696,6 +696,9 @@ impl App {
         };
         if let Some(settings) = built {
             settings.update(self);
+            // The keyboard comes along, so Esc reaches the settings; what had
+            // it under them is hidden now.
+            settings.focus_back();
         }
     }
 
