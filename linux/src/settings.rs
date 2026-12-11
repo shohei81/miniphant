@@ -183,6 +183,31 @@ impl Settings {
         ));
         self.content
             .append(&widgets::settings_section("Machines", &rows));
+
+        // USER.md: what every bot on a hub is told about the user.
+        let notes: Vec<gtk::Widget> = state
+            .machines
+            .iter()
+            .filter(|m| m.connected())
+            .map(|machine| {
+                let edit = widgets::small_pill("Edit", Pill::Normal);
+                edit.set_action_name(Some("win.user-notes"));
+                edit.set_action_target_value(Some(&machine.id.to_variant()));
+                edit.update_property(&[gtk::accessible::Property::Label(&format!(
+                    "Edit what the bots on {} know about you",
+                    machine.name()
+                ))]);
+                widgets::settings_row(
+                    &machine.name(),
+                    "What every bot there is told about you",
+                    Some(edit.upcast_ref()),
+                )
+            })
+            .collect();
+        if !notes.is_empty() {
+            self.content
+                .append(&widgets::settings_section("About you", &notes));
+        }
     }
 
     fn devices(&self, app: &Rc<App>) {

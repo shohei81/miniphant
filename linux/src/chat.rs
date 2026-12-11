@@ -101,6 +101,8 @@ impl ChatPage {
         routines.set_action_target_value(Some(&target.to_variant()));
         let menu = gio::Menu::new();
         app::menu_item(&menu, "Edit bot…", "win.edit-bot", &target);
+        app::menu_item(&menu, "Memory…", "win.bot-memory", &target);
+        app::menu_item(&menu, "Export…", "win.export-bot", &target);
         app::menu_item(&menu, "New conversation…", "win.new-conversation", &target);
         let removal = gio::Menu::new();
         app::menu_item(&removal, "Remove bot…", "win.remove-bot", &target);

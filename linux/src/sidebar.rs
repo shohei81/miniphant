@@ -35,6 +35,7 @@ impl Sidebar {
         strip.append(&widgets::spacer());
         let menu = gio::Menu::new();
         menu.append(Some("New bot…"), Some("win.new-bot"));
+        menu.append(Some("Import bot…"), Some("win.import-bot"));
         menu.append(Some("Add machine…"), Some("win.add-machine"));
         let plus = widgets::icon_menu("mph-plus-symbolic", "New", &menu);
         plus.set_margin_end(2);
@@ -246,6 +247,8 @@ impl Sidebar {
                     let target = app::target(&[&machine.id, &bot.name]);
                     let menu = gio::Menu::new();
                     app::menu_item(&menu, "Edit…", "win.edit-bot", &target);
+                    app::menu_item(&menu, "Memory…", "win.bot-memory", &target);
+                    app::menu_item(&menu, "Export…", "win.export-bot", &target);
                     app::menu_item(&menu, "New conversation…", "win.new-conversation", &target);
                     app::menu_item(&menu, "Remove…", "win.remove-bot", &target);
                     app::context_menu(&row, &menu);

@@ -97,6 +97,22 @@ pub fn install(app: &Rc<App>) {
             sheets::new_conversation(app, bot);
         }
     });
+    action(app, window, "import-bot", |app| {
+        crate::transfer::import(app)
+    });
+    action_with(app, window, "export-bot", |app, bot| {
+        if let Some(bot) = bot_ref(&bot) {
+            crate::transfer::export(app, bot);
+        }
+    });
+    action_with(app, window, "bot-memory", |app, bot| {
+        if let Some(bot) = bot_ref(&bot) {
+            crate::transfer::memory(app, bot);
+        }
+    });
+    action_with(app, window, "user-notes", |app, machine| {
+        crate::transfer::user_notes(app, &machine)
+    });
     action_with(app, window, "remove-bot", |app, bot| {
         if let Some(bot) = bot_ref(&bot) {
             sheets::remove_bot(app, bot);

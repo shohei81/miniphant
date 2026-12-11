@@ -539,3 +539,17 @@ scrollbar slider {
   border-radius: 2px;
   min-width: 3px;
 }
+
+/* How far a transfer is: ink on a fill. */
+
+progressbar trough {
+  background: var(--fill);
+  border-radius: 2px;
+  min-height: 4px;
+}
+
+progressbar progress {
+  background: var(--ink);
+  border-radius: 2px;
+  min-height: 4px;
+}

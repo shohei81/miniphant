@@ -19,6 +19,7 @@ mod settings;
 mod sheets;
 mod sidebar;
 mod store;
+mod transfer;
 mod widgets;
 
 use std::cell::RefCell;

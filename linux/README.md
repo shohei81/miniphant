@@ -41,6 +41,12 @@ As the Mac app (`macos/`, `design/app/mac.html`):
   with Try again, Add key, Change engine and Details (#8), approvals as
   cards with Deny and Allow, and the composer, whose round button sends or
   stops. Ctrl+F searches the conversation (#13).
+- **Export, import, memory** (#21): a bot's `…` menu has Memory (its
+  `MEMORY.md`, read and saved whole) and Export (a save dialog, then the
+  archive in pieces with a progress bar); `+` has Import bot (an open
+  dialog, the machine, an optional new name, Replace, and the hub's trust
+  question with Trust and import); Settings › General › About you edits
+  each hub's `USER.md`.
 - **Inbox**: approvals and sessions waiting for an answer, as cards.
 - **Settings**: General (theme: follow the system, light or dark;
   machines), Voice (the speech-to-speech model of a machine), Devices (what
@@ -79,6 +85,9 @@ a change of engine and a scripted voice model. Tried that way:
   terminal's question and the keys, the answer by a key, a prompt from the
   composer, the spinner while the session works and the reply as it is
   written;
+- Memory and About you read and saved, a bot exported to a file, and an
+  archive whose engine is an outside address imported after the trust
+  question (#21);
 - the real terminal of a local session (VTE attached through
   `herdr agent attach`; it takes the keyboard when it comes on screen,
   and typing reaches the agent), and the hub's view of a remote session;
