@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -338,6 +339,15 @@ fun Spinner(modifier: Modifier = Modifier) {
             size = Size(size.width - stroke, size.height - stroke),
             style = Stroke(stroke, cap = StrokeCap.Round),
         )
+    }
+}
+
+/** How much of something long is done, as a share of a track. */
+@Composable
+fun ProgressBar(fraction: Float, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(Theme.radius.PILL)
+    Box(modifier.fillMaxWidth().height(Theme.size.progress).clip(shape).background(Theme.colors.fillPressed)) {
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().clip(shape).background(Theme.colors.ink))
     }
 }
 

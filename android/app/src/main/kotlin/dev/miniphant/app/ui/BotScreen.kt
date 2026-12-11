@@ -44,6 +44,8 @@ fun BotScreen(
     onEdit: () -> Unit,
     onCall: () -> Unit,
     onVoice: () -> Unit,
+    onMemory: () -> Unit,
+    onExport: (title: String) -> Unit,
     onBack: () -> Unit,
 ) {
     val bot = machine?.bots?.find { it.name == name }
@@ -107,6 +109,22 @@ fun BotScreen(
                                     startingOver = true
                                 },
                                 enabled = machine.controllable,
+                            )
+                            MenuItem(
+                                stringResource(R.string.memory),
+                                onClick = {
+                                    menuOpen = false
+                                    onMemory()
+                                },
+                            )
+                            // A read-only phone may take a copy; the archive leaves through the share sheet.
+                            MenuItem(
+                                stringResource(R.string.export),
+                                onClick = {
+                                    menuOpen = false
+                                    onExport(title)
+                                },
+                                enabled = machine.status is Status.Connected,
                             )
                             MenuItem(
                                 stringResource(R.string.edit),

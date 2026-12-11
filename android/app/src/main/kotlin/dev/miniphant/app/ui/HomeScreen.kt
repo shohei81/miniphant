@@ -1,5 +1,8 @@
 package dev.miniphant.app.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -27,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +68,7 @@ fun HomeScreen(
     onOpenSession: (SessionKey) -> Unit,
     onOpenBot: (BotKey) -> Unit,
     onNewBot: (machineId: String) -> Unit,
+    onImport: (machineId: String, archive: Uri) -> Unit,
     onPair: (replaces: String?) -> Unit,
     onSettings: () -> Unit,
 ) {
@@ -71,7 +76,7 @@ fun HomeScreen(
     Page(
         top = {
             TopBar(stringResource(tab.label)) {
-                if (tab == HomeTab.Bots) NewBotAction(machines, onNewBot)
+                if (tab == HomeTab.Bots) AddBotAction(machines, onNewBot, onImport)
                 if (tab != HomeTab.Inbox) {
                     IconAction(R.drawable.ic_sliders, stringResource(R.string.settings), onSettings)
                 }
@@ -92,31 +97,59 @@ fun HomeScreen(
     }
 }
 
-/** Defines a bot. With more than one machine that could have it, asks on which. */
+/**
+ * Defines a bot, or imports one from an archive the system's file picker
+ * finds. With more than one machine that could have it, each says on which.
+ */
 @Composable
-private fun NewBotAction(machines: List<MachineState>, onNewBot: (machineId: String) -> Unit) {
+private fun AddBotAction(
+    machines: List<MachineState>,
+    onNewBot: (machineId: String) -> Unit,
+    onImport: (machineId: String, archive: Uri) -> Unit,
+) {
     val able = machines.filter { it.controllable }
     var choosing by remember { mutableStateOf(false) }
+    // Where the archive being picked goes; kept while the picker is in front.
+    var importTo by rememberSaveable { mutableStateOf<String?>(null) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { archive ->
+        val machine = importTo
+        importTo = null
+        if (archive != null && machine != null) onImport(machine, archive)
+    }
+    val one = able.size == 1
     Box {
         IconAction(
             R.drawable.ic_plus,
-            stringResource(R.string.new_bot),
-            onClick = { if (able.size == 1) onNewBot(able.single().id) else choosing = true },
+            stringResource(R.string.add_bot),
+            onClick = { choosing = true },
             enabled = able.isNotEmpty(),
         )
         Menu(choosing, onDismiss = { choosing = false }) {
             for (machine in able) {
                 MenuItem(
-                    stringResource(R.string.new_bot_on, machine.name),
+                    if (one) stringResource(R.string.new_bot) else stringResource(R.string.new_bot_on, machine.name),
                     onClick = {
                         choosing = false
                         onNewBot(machine.id)
                     },
                 )
             }
+            for (machine in able) {
+                MenuItem(
+                    if (one) stringResource(R.string.import_bot_file) else stringResource(R.string.import_bot_to, machine.name),
+                    onClick = {
+                        choosing = false
+                        importTo = machine.id
+                        pick.launch(ARCHIVE_TYPES)
+                    },
+                )
+            }
         }
     }
 }
+
+/** What a bot archive may be labelled as: some apps that hand files on know it only as bytes. */
+private val ARCHIVE_TYPES = arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
 
 /**
  * The bottom bar. The chosen destination is in ink and heavier, the others

@@ -66,6 +66,18 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice|microphone" />
 
+        <!-- Hands an exported bot archive to the app the user shares it
+             with, for the moment it reads it. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.archives"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/archive_paths" />
+        </provider>
+
         <service
             android:name=".CatchUpJob"
             android:exported="false"

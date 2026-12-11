@@ -44,6 +44,7 @@ fun SettingsScreen(
     onRemove: (id: String) -> Unit,
     onPair: (replaces: String?) -> Unit,
     onVoice: (id: String) -> Unit,
+    onAboutYou: (id: String) -> Unit,
     onBack: () -> Unit,
 ) {
     // Dialogs are kept by machine id so they survive a rotation and close by
@@ -84,6 +85,23 @@ fun SettingsScreen(
                                     onClick = { onVoice(machine.id) },
                                     small = true,
                                     spoken = stringResource(R.string.voice_on, machine.name),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (machines.isNotEmpty()) {
+                SettingsGroup(stringResource(R.string.about_you)) {
+                    for (machine in machines) {
+                        row {
+                            SettingsRow(machine.name, second = stringResource(R.string.about_you_row)) {
+                                PillButton(
+                                    // A read-only phone reads it.
+                                    stringResource(if (machine.readOnly) R.string.open else R.string.edit),
+                                    onClick = { onAboutYou(machine.id) },
+                                    small = true,
+                                    spoken = stringResource(R.string.about_you_on, machine.name),
                                 )
                             }
                         }

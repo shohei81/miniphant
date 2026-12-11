@@ -27,6 +27,8 @@ class MiniphantApp : Application() {
         private set
     lateinit var appearance: Appearance
         private set
+    lateinit var archives: Archives
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -34,6 +36,7 @@ class MiniphantApp : Application() {
         hubs = HubRepository(MachineStore(this), scope)
         notifier = Notifier(this, hubs, scope)
         calls = Calls(this, hubs)
+        archives = Archives(this, hubs, scope)
         scope.launch { hubs.machines.collect(notifier::machinesChanged) }
         scope.launch {
             hubs.events.collect { event ->

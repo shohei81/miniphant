@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.Appearance
+import dev.miniphant.app.Archives
 import dev.miniphant.app.BotKey
 import dev.miniphant.app.Destination
 import dev.miniphant.app.HubRepository
@@ -50,6 +51,9 @@ private sealed interface Screen {
 
     data class Voice(val machineId: String) : Screen
 
+    /** What [bot] remembers; without a bot, what the machine's bots are told about the user. */
+    data class Notes(val machineId: String, val bot: String?) : Screen
+
     /** Also the screen's key for saved state. The session id comes last because it is the hub's to choose. */
     fun encode(): String =
         when (this) {
@@ -60,6 +64,7 @@ private sealed interface Screen {
             is Bot -> "bot|${key.machineId}|${key.name}"
             is Call -> "call|${bot.machineId}|${bot.name}"
             is Voice -> "voice|$machineId"
+            is Notes -> "notes|$machineId|${bot.orEmpty()}"
             is NewRoutine -> "new-routine|${bot.machineId}|${bot.name}"
             is Session -> "session|${key.machineId}|${key.sessionId}"
         }
@@ -75,6 +80,7 @@ private sealed interface Screen {
                 "bot" -> Bot(BotKey(parts[1], parts[2]))
                 "call" -> Call(BotKey(parts[1], parts[2]))
                 "voice" -> Voice(parts[1])
+                "notes" -> Notes(parts[1], parts[2].ifEmpty { null })
                 "new-routine" -> NewRoutine(BotKey(parts[1], parts[2]))
                 else -> Session(SessionKey(parts[1], parts[2]))
             }
@@ -92,6 +98,7 @@ private val backStackSaver = listSaver<SnapshotStateList<Screen>, String>(
 fun App(
     hubs: HubRepository,
     calls: Calls,
+    archives: Archives,
     notifier: Notifier,
     appearance: Appearance,
     requested: Destination?,
@@ -173,6 +180,9 @@ fun App(
                 onOpenSession = { backStack += Screen.Session(it) },
                 onOpenBot = { backStack += Screen.Bot(it) },
                 onNewBot = { backStack += Screen.BotForm(it, bot = null) },
+                onImport = { machineId, uri ->
+                    archives.import(machineId, uri, machines.find { it.id == machineId }?.name.orEmpty())
+                },
                 onPair = { replaces -> backStack += Screen.Pairing(replaces) },
                 onSettings = { backStack += Screen.Settings },
             )
@@ -192,6 +202,8 @@ fun App(
                 onEdit = { backStack += Screen.BotForm(screen.key.machineId, screen.key.name) },
                 onCall = { backStack += Screen.Call(screen.key) },
                 onVoice = { backStack += Screen.Voice(screen.key.machineId) },
+                onMemory = { backStack += Screen.Notes(screen.key.machineId, screen.key.name) },
+                onExport = { title -> archives.export(screen.key, title) },
                 onBack = ::back,
             )
 
@@ -250,6 +262,7 @@ fun App(
                 onRemove = hubs::remove,
                 onPair = { replaces -> backStack += Screen.Pairing(replaces) },
                 onVoice = { backStack += Screen.Voice(it) },
+                onAboutYou = { backStack += Screen.Notes(it, bot = null) },
                 onBack = ::back,
             )
 
@@ -258,6 +271,17 @@ fun App(
                 machine = machines.find { it.id == screen.machineId },
                 onBack = ::back,
             )
+
+            is Screen.Notes -> NotesScreen(
+                hubs = hubs,
+                machine = machines.find { it.id == screen.machineId },
+                bot = screen.bot,
+                onBack = ::back,
+            )
         }
     }
+    ArchiveSheets(archives, machines, onOpenBot = { bot ->
+        back(to = 1)
+        backStack += Screen.Bot(bot)
+    })
 }

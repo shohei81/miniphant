@@ -1,5 +1,6 @@
 package dev.miniphant.app
 
+import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,18 +14,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import uniffi.mphant_ffi.Approval
+import uniffi.mphant_ffi.ArchiveException
 import uniffi.mphant_ffi.Bot
 import uniffi.mphant_ffi.ChatMessage
 import uniffi.mphant_ffi.EngineChoice
 import uniffi.mphant_ffi.Hub
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.HubObserver
+import uniffi.mphant_ffi.ImportOutcome
 import uniffi.mphant_ffi.Machine
 import uniffi.mphant_ffi.Notice
 import uniffi.mphant_ffi.Routine
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.SessionChatListener
 import uniffi.mphant_ffi.Status
+import uniffi.mphant_ffi.TransferObserver
 import uniffi.mphant_ffi.VoiceSettings
 import uniffi.mphant_ffi.pairingLinkAddress
 
@@ -297,6 +301,44 @@ class HubRepository(
 
     @Throws(HubException::class)
     suspend fun engines(machineId: String): List<EngineChoice> = hub(machineId).engines()
+
+    /** What [bot] remembers, its `MEMORY.md`. */
+    @Throws(HubException::class)
+    suspend fun memory(bot: BotKey): String = hub(bot.machineId).memory(bot.name)
+
+    /** Replaces what [bot] remembers. */
+    @Throws(HubException::class)
+    suspend fun setMemory(bot: BotKey, text: String) = hub(bot.machineId).setMemory(bot.name, text)
+
+    /** What every bot on the machine is told about the user, its `USER.md`. */
+    @Throws(HubException::class)
+    suspend fun userNotes(machineId: String): String = hub(machineId).userNotes()
+
+    @Throws(HubException::class)
+    suspend fun setUserNotes(machineId: String, text: String) = hub(machineId).setUserNotes(text)
+
+    /**
+     * Has the hub pack [bot] into an archive written to [to] on this phone.
+     * [progress] hears how many of how many bytes arrived. Returns the size.
+     */
+    @Throws(HubException::class, ArchiveException::class)
+    suspend fun exportBot(bot: BotKey, to: File, progress: (done: Long, total: Long) -> Unit): Long =
+        hub(bot.machineId).exportBot(bot.name, to.path, Progress(progress)).toLong()
+
+    /** Sends the archive [from] to the machine to make a bot of it; see [Hub.importBot]. */
+    @Throws(HubException::class, ArchiveException::class)
+    suspend fun importBot(
+        machineId: String,
+        from: File,
+        name: String?,
+        replace: Boolean,
+        trust: Boolean,
+        progress: (done: Long, total: Long) -> Unit,
+    ): ImportOutcome = hub(machineId).importBot(from.path, name, replace, trust, Progress(progress))
+
+    private class Progress(private val report: (Long, Long) -> Unit) : TransferObserver {
+        override fun progress(done: ULong, total: ULong) = report(done.toLong(), total.toLong())
+    }
 
     /** Puts a secret, e.g. a model provider's API key, into the hub's vault. It cannot be read back. */
     @Throws(HubException::class)

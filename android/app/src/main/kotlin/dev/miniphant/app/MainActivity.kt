@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
                 App(
                     app.hubs,
                     app.calls,
+                    app.archives,
                     app.notifier,
                     app.appearance,
                     requested,

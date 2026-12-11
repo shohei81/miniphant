@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Only the folder exports are written to. -->
+    <cache-path
+        name="archives"
+        path="archives/" />
+</paths>

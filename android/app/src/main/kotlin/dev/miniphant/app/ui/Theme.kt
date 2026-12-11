@@ -242,6 +242,9 @@ object Sizes {
     val quoteBar = 2.dp
     val amountField = 96.dp
 
+    /** The track of a transfer's progress. */
+    val progress = 4.dp
+
     /** The field that takes the place of a bar's title during a search. */
     val searchField = 40.dp
 }
