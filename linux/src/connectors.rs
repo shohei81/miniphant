@@ -24,6 +24,9 @@ enum Listed {
     Got(Vec<Connector>),
 }
 
+/// What runs when a connector's sheet closes.
+type Closed = Box<dyn Fn()>;
+
 /// Settings › Connectors for one machine.
 pub struct Page {
     pub root: gtk::Box,
@@ -34,20 +37,28 @@ pub struct Page {
     drawn: Cell<Option<(u64, bool, bool)>>,
     /// The connector's sheet that is open, refilled with every answer.
     detail: RefCell<Weak<Detail>>,
+    /// A connector whose sheet opens once the list is in, and what to do
+    /// when that sheet closes.
+    opening: RefCell<Option<(String, Closed)>>,
 }
 
 impl Page {
     pub fn new(app: &Rc<App>, machine: &str) -> Rc<Self> {
-        let page = Rc::new(Self {
+        let page = Self::new_unloaded(machine);
+        page.load(app);
+        page
+    }
+
+    fn new_unloaded(machine: &str) -> Rc<Self> {
+        Rc::new(Self {
             root: widgets::vbox(24),
             machine: machine.to_owned(),
             listed: RefCell::new(Listed::Loading),
             version: Cell::new(0),
             drawn: Cell::new(None),
             detail: RefCell::new(Weak::new()),
-        });
-        page.load(app);
-        page
+            opening: RefCell::new(None),
+        })
     }
 
     /// Asks the hub again, and shows what it says here and in the sheet.
@@ -62,8 +73,13 @@ impl Page {
             return;
         }
         let weak = Rc::downgrade(self);
+        // A page that only opens a connector's sheet lives in that sheet,
+        // and until then in this call.
+        let opening = self.opening.borrow().is_some().then(|| self.clone());
         app.call(&self.machine, Command::Connectors, move |app, answer| {
-            let Some(page) = weak.upgrade() else { return };
+            let Some(page) = weak.upgrade().or(opening) else {
+                return;
+            };
             *page.listed.borrow_mut() = match answer {
                 Ok(ServerMessage::Connectors { connectors, .. }) => Listed::Got(connectors),
                 Ok(_) => Listed::Failed("The hub answered with something else.".to_owned()),
@@ -71,6 +87,13 @@ impl Page {
             };
             page.version.set(page.version.get() + 1);
             page.update(app);
+            let opening = page.opening.borrow_mut().take();
+            if let Some((name, closed)) = opening {
+                if let Some(detail) = Detail::open(app, &page, &name) {
+                    detail.sheet.dialog.connect_closed(move |_| closed());
+                }
+                return;
+            }
             let open = page.detail.borrow().upgrade();
             if let Some(detail) = open
                 && let Listed::Got(list) = &*page.listed.borrow()
@@ -188,6 +211,14 @@ impl Page {
     }
 }
 
+/// Opens a connector's sheet away from Settings, e.g. from the first run
+/// of a bot or its page; `closed` runs when the sheet closes.
+pub fn open(app: &Rc<App>, machine: &str, name: &str, closed: impl Fn() + 'static) {
+    let page = Page::new_unloaded(machine);
+    *page.opening.borrow_mut() = Some((name.to_owned(), Box::new(closed)));
+    page.load(app);
+}
+
 /// Where a connector stands, in a few words; nothing more for one that is
 /// simply ready, as the default state is not drawn.
 fn standing(connector: &Connector) -> String {
@@ -205,7 +236,7 @@ fn standing(connector: &Connector) -> String {
     }
 }
 
-fn missing_keys(connector: &Connector) -> bool {
+pub fn missing_keys(connector: &Connector) -> bool {
     connector.secrets.iter().any(|s| !s.set && !s.optional)
 }
 
@@ -221,7 +252,7 @@ enum Check {
 /// A connector's sheet: what it is, and what can be done with it.
 struct Detail {
     sheet: Sheet,
-    page: Weak<Page>,
+    page: Rc<Page>,
     machine: MachineId,
     name: String,
     check: RefCell<Check>,
@@ -229,14 +260,12 @@ struct Detail {
 }
 
 impl Detail {
-    fn open(app: &Rc<App>, page: &Rc<Page>, name: &str) {
-        let Some(connector) = page.listed(name) else {
-            return;
-        };
+    fn open(app: &Rc<App>, page: &Rc<Page>, name: &str) -> Option<Rc<Self>> {
+        let connector = page.listed(name)?;
         let sheet = Sheet::new(&connector.title, &connector.description, 520);
         let detail = Rc::new(Self {
             sheet,
-            page: Rc::downgrade(page),
+            page: page.clone(),
             machine: page.machine.clone(),
             name: name.to_owned(),
             check: RefCell::new(Check::Idle),
@@ -251,12 +280,11 @@ impl Detail {
             held.borrow_mut().take();
         });
         detail.sheet.present(&app.window);
+        Some(detail)
     }
 
     fn reload(&self, app: &Rc<App>) {
-        if let Some(page) = self.page.upgrade() {
-            page.load(app);
-        }
+        self.page.load(app);
     }
 
     fn fill(self: &Rc<Self>, app: &Rc<App>, connector: &Connector) {
@@ -522,7 +550,7 @@ impl Detail {
 
     /// Fills the sheet again with what was last heard of the connector.
     fn refill(self: &Rc<Self>, app: &Rc<App>) {
-        if let Some(connector) = self.page.upgrade().and_then(|p| p.listed(&self.name)) {
+        if let Some(connector) = self.page.listed(&self.name) {
             self.fill(app, &connector);
         }
     }
@@ -624,8 +652,10 @@ impl Detail {
 
 /// A sheet whose content changes while it is open: a dialog keeps the
 /// height it opened with unless it follows what it holds.
-fn growing(sheet: &Sheet, width: i32) {
+pub fn growing(sheet: &Sheet, width: i32) {
     sheet.dialog.set_follows_content_size(true);
+    // A sentence of the hub's would otherwise widen it to its own length.
+    sheet.failure.set_max_width_chars(width / 10);
     if let Some(body) = sheet.dialog.child() {
         body.set_width_request(width);
     }

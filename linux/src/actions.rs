@@ -56,7 +56,7 @@ fn bot_ref(value: &str) -> Option<BotRef> {
 
 pub fn install(app: &Rc<App>) {
     let window = &app.window;
-    action(app, window, "new-bot", |app| sheets::bot_sheet(app, None));
+    action(app, window, "new-bot", crate::assistant::new_bot);
     action(app, window, "add-machine", |app| {
         sheets::pairing(app, None, None)
     });
@@ -118,9 +118,9 @@ pub fn install(app: &Rc<App>) {
             sheets::remove_bot(app, bot);
         }
     });
-    action_with(app, window, "routines", |app, bot| {
+    action_with(app, window, "bot-page", |app, bot| {
         if let Some(bot) = bot_ref(&bot) {
-            sheets::routines(app, bot);
+            crate::assistant::bot_page(app, bot);
         }
     });
 

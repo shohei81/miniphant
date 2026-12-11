@@ -99,12 +99,11 @@ impl ChatPage {
         let target = app::target(&[&bot.machine, &bot.bot]);
 
         let call_button = widgets::icon_button("mph-waveform-symbolic", "Call");
-        let routines = widgets::icon_button("mph-clock-symbolic", "Routines");
-        routines.set_action_name(Some("win.routines"));
-        routines.set_action_target_value(Some(&target.to_variant()));
+        let about = widgets::icon_button("mph-sliders-symbolic", "About this bot");
+        about.set_action_name(Some("win.bot-page"));
+        about.set_action_target_value(Some(&target.to_variant()));
         let menu = gio::Menu::new();
-        app::menu_item(&menu, "Edit bot…", "win.edit-bot", &target);
-        app::menu_item(&menu, "Memory…", "win.bot-memory", &target);
+        app::menu_item(&menu, "About this bot…", "win.bot-page", &target);
         app::menu_item(&menu, "Export…", "win.export-bot", &target);
         app::menu_item(&menu, "New conversation…", "win.new-conversation", &target);
         let removal = gio::Menu::new();
@@ -114,11 +113,7 @@ impl ChatPage {
         let header = widgets::pane_header(
             "",
             "",
-            &[
-                call_button.clone().upcast(),
-                routines.upcast(),
-                more.upcast(),
-            ],
+            &[call_button.clone().upcast(), about.upcast(), more.upcast()],
         );
         let strip = header.child().and_downcast::<gtk::Box>().expect("a strip");
         let name = strip
@@ -336,7 +331,7 @@ impl ChatPage {
             return;
         };
         self.name.set_text(&bot.title);
-        self.detail.set_text(&model::engine_label(bot));
+        self.detail.set_text(&crate::assistant::next_by_itself(bot));
         let call = state.call.as_ref().filter(|c| c.bot == self.bot);
         let on_call = call.is_some_and(|c| c.is_up());
         self.call_button

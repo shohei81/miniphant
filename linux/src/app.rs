@@ -136,12 +136,17 @@ impl State {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaneKey {
     Inbox,
-    Session { session: SessionRef, local: bool },
+    Session {
+        session: SessionRef,
+        local: bool,
+    },
     Bot(BotRef),
     Stopped(MachineId),
     Connecting(MachineId),
     NoMachines,
     New,
+    /// A machine this device may make bots on has none yet.
+    NoBots,
     Note(String),
 }
 
@@ -363,6 +368,13 @@ impl App {
             }
             Tab::Bots => {
                 let Some(r) = &state.bot else {
+                    let none = state
+                        .machines
+                        .iter()
+                        .any(|m| m.connected() && m.control && m.bots.is_empty());
+                    if none && !state.is_new() {
+                        return PaneKey::NoBots;
+                    }
                     return nothing("No bot selected");
                 };
                 let Some(machine) = state.machine(&r.machine) else {
@@ -491,6 +503,15 @@ impl App {
                 new.set_action_name(Some("win.new-bot"));
                 let note = widgets::empty_note(
                     "Nothing here yet. Make a bot to talk to, or start a coding agent in herdr on a paired machine and it shows under Sessions.",
+                    Some(new),
+                );
+                (self.note_page(note), Page::Other)
+            }
+            PaneKey::NoBots => {
+                let new = widgets::pill("New bot", widgets::Pill::Primary);
+                new.set_action_name(Some("win.new-bot"));
+                let note = widgets::empty_note(
+                    "No bots yet. A bot helps with mail, the calendar, errands or research, and does some of it by itself.",
                     Some(new),
                 );
                 (self.note_page(note), Page::Other)

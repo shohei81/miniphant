@@ -3,6 +3,7 @@
 
 mod actions;
 mod app;
+mod assistant;
 mod audio;
 mod call;
 mod chat;

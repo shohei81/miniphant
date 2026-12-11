@@ -432,6 +432,33 @@ button.send:disabled {
   padding: 0 16px;
 }
 
+/* A settings row pressed as a whole, such as a role to start from. */
+
+button.choice {
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+  font-weight: normal;
+}
+
+button.choice:hover {
+  background: var(--fill);
+}
+
+button.choice:active {
+  background: var(--fill-pressed);
+}
+
+.group>button.choice:first-child {
+  border-top-left-radius: 13px;
+  border-top-right-radius: 13px;
+}
+
+.group>button.choice:last-child {
+  border-bottom-left-radius: 13px;
+  border-bottom-right-radius: 13px;
+}
+
 /* Fields: a hairline box, the prompt in tertiary. */
 
 entry,

@@ -155,23 +155,6 @@ fn shorten_home(path: &str) -> String {
     path.to_owned()
 }
 
-/// What answers for the bot: the engine, with the model when one is set.
-pub fn engine_label(bot: &Bot) -> String {
-    match &bot.model {
-        Some(model) => format!("{} · {model}", bot.engine),
-        None => bot.engine.clone(),
-    }
-}
-
-/// A row's second line: what answers, and how many routines it has.
-pub fn bot_detail(bot: &Bot) -> String {
-    match bot.routines.len() {
-        0 => engine_label(bot),
-        1 => format!("{} · 1 routine", engine_label(bot)),
-        n => format!("{} · {n} routines", engine_label(bot)),
-    }
-}
-
 pub fn is_engine_change(message: &ChatMessage) -> bool {
     message.mark == Some(mphant_protocol::Mark::EngineChanged)
 }

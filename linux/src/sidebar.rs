@@ -234,7 +234,7 @@ impl Sidebar {
                 let detail = if on_call {
                     "On a call".to_owned()
                 } else {
-                    model::bot_detail(bot)
+                    crate::assistant::next_by_itself(bot)
                 };
                 let row = widgets::row(
                     &bot.title,
@@ -246,8 +246,7 @@ impl Sidebar {
                 if machine.control {
                     let target = app::target(&[&machine.id, &bot.name]);
                     let menu = gio::Menu::new();
-                    app::menu_item(&menu, "Edit…", "win.edit-bot", &target);
-                    app::menu_item(&menu, "Memory…", "win.bot-memory", &target);
+                    app::menu_item(&menu, "About this bot…", "win.bot-page", &target);
                     app::menu_item(&menu, "Export…", "win.export-bot", &target);
                     app::menu_item(&menu, "New conversation…", "win.new-conversation", &target);
                     app::menu_item(&menu, "Remove…", "win.remove-bot", &target);

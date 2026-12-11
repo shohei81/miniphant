@@ -34,14 +34,32 @@ As the Mac app (`macos/`, `design/app/mac.html`):
   drawn as a bot's chat is (Terminal first, as on the Mac). While the agent
   waits for an answer, the end of its terminal and the answer keys stand
   over the composer (#28).
-- **Bot**: the header with the title, engine and model, Call, Routines and
-  the menu (Edit, New conversation, Remove). The conversation in one
+- **New bot** (#35): what do you want help with (the hub's roles, then
+  Something else in a few words, and Blank last for the form), the role's
+  connectors with Add, what it will do by itself with a switch each, and
+  Start: the hub makes the bot, chooses what answers and has it do its
+  first thing, and its chat opens on it. Only where nothing on the machine
+  can answer does it list the engines and what each needs.
+- **Bot**: the header with the title and what it does next by itself,
+  Call, the bot's page and the menu (New conversation, Export, Remove);
+  neither the row nor the header names an engine. The page says what it
+  knows about you, what it does by itself, what it may touch (a switch per
+  connector, Add for one the machine lacks), its instructions, and under
+  More what answers, its folder, Export and Remove. The conversation in one
   column: your message in a fill bubble, the bot's Markdown, tool steps as
   quiet lines, "Now answered by …" as a centred quiet line (#12), a problem
   with Try again, Add key, Change engine and Details (#8), approvals as
   cards with Deny and Allow, and the composer, whose round button sends or
   stops. Ctrl+F searches the conversation (#13).
-- **Export, import, memory** (#21): a bot's `…` menu has Memory (its
+- **Connectors** (#17): Settings › Connectors per machine, those in use
+  first with what each still needs, then the rest of the catalogue. A
+  connector's sheet adds it, stores its keys in the machine's vault, signs
+  in (the browser opens here; for a machine elsewhere the app takes the
+  browser's way back on the same port and hands it to the hub, or the
+  address is pasted), checks it and removes it, optionally forgetting its
+  keys and sign-in. The bot form chooses what a bot may use. A read-only
+  device sees the list only.
+- **Export, import, memory** (#21): a bot's page has What it remembers (its
   `MEMORY.md`, read and saved whole) and Export (a save dialog, then the
   archive in pieces with a progress bar); `+` has Import bot (an open
   dialog, the machine, an optional new name, Replace, and the hub's trust
