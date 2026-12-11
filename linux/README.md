@@ -1,0 +1,82 @@
+# Miniphant for Linux
+
+The desktop app for Linux: the same screens and behaviour as the Mac app,
+in the same black-and-white design, on GTK. This file is the design; what
+was built and tried is at the end.
+
+## Decisions
+
+| Area | Decision | Why, and what else was weighed |
+| --- | --- | --- |
+| Toolkit | GTK 4 with libadwaita, through gtk4-rs (`gtk4` 0.11, `libadwaita` 0.9, built against GTK 4.18 and libadwaita 1.7 as in Debian 13). | The app is Rust like the hub, so it uses `crates/mphant-client` directly: no UniFFI layer, the same `Client` and `Observer` the FFI wraps. GTK is the toolkit of GNOME and works on every other desktop; libadwaita brings the adaptive dialogs, the colour scheme switch and a CSS variable for every colour it draws, which this app sets to its own two inks. Qt has no maintained Rust binding of the same depth; a web view would leave the terminal without a native widget. |
+| Look | One stylesheet (`src/style.css`) over every piece, and two short ones for the colours of each theme (`light.css`, `dark.css`). The pieces are the Mac app's: rows, tabs on a fill pill, pill buttons (one primary per view), cards, wells, the composer pill, the attention dot, the spinner. | Black on white or white on black; orange only as the attention dot, red only for what failed or what ends something. libadwaita's accent, selection, focus and card colours are set to the ink and its fills, so no blue appears anywhere. The font is the desktop's (`gtk-font-name`); the sizes and line heights are the Mac app's. |
+| Terminal | VTE 2.91 for GTK 4 (`vte4` 0.10, VTE 0.80), running `herdr agent attach <pane>` for a session on this machine, with herdr's socket from the hub. Its own search covers the scrollback. | libghostty is what the Mac app embeds, but on Linux it is not a widget today: `libghostty-vt` 1.0 (November 2026) is the terminal engine without a renderer, and Ghostty's GTK surface is part of the Ghostty application, not a library. A widget on top of `libghostty-vt` would mean writing the rendering, input, selection and accessibility that VTE has. Revisit when a GTK widget built on it exists. |
+| Sessions elsewhere | The hub's view, as on the Mac: the terminal's text read once a second, a composer and the answer keys. | The same as the Mac app does for a machine that is not this one. |
+| Notifications | `GNotification` through `GApplication`: GIO sends it through the notification portal in a Flatpak, and to the desktop's notification server otherwise. An approval's notification carries Allow and Deny. | One API for both; no libnotify. A notification that names something on screen in the focused window is not sent. |
+| Keyring | Pairing links (credentials) go to the Secret Service through `oo7`, which uses the secret portal inside a Flatpak and GNOME Keyring or KWallet over D-Bus outside one. The list of machines and the settings are a JSON file in `$XDG_CONFIG_HOME/miniphant`. | The Mac app keeps links in the Keychain for the same reason. `oo7` is pure Rust, which keeps libsecret out of the build. |
+| Calls | PulseAudio's simple API (`libpulse-simple`): one stream records and one plays raw audio at 24 kHz, mono, 16-bit little-endian, the hub's format, so neither side resamples; the sound server does it. PipeWire serves that API through `pipewire-pulse`, which every current desktop runs. | A sound server converts rates and devices itself. ALSA directly would need resampling here; the PipeWire API would tie the app to PipeWire. |
+| Packaging | A Flatpak (`dev.miniphant.Miniphant.yml`, GNOME 49 runtime, VTE built in the manifest). Inside the sandbox herdr runs on the host through `flatpak-spawn --host`, so the terminal of a local session is the host's. | Flatpak is how GTK apps reach every distribution, with the portals for notifications and secrets. An AppImage would have to carry GTK, libadwaita and VTE and still depend on the host's GLib. |
+
+## Layout and behaviour
+
+As the Mac app (`macos/`, `design/app/mac.html`):
+
+- **Sidebar**: the `+` menu (New bot, Add machine), the tabs Sessions, Bots
+  and Inbox (with the dot when something waits), the chosen tab's list
+  grouped by machine when there are several, and Settings at the bottom.
+  A row has a name, a second line and one mark: the spinner while working,
+  the dot while waiting for you, a dot in ink for a finished session not
+  yet seen.
+- **Session**: the real terminal for a session on this machine; the hub's
+  view, a composer and the answer keys for any other. Ctrl+F searches.
+- **Bot**: the header with the title, engine and model, Call, Routines and
+  the menu (Edit, New conversation, Remove). The conversation in one
+  column: your message in a fill bubble, the bot's Markdown, tool steps as
+  quiet lines, "Now answered by …" as a centred quiet line (#12), a problem
+  with Try again, Add key, Change engine and Details (#8), approvals as
+  cards with Deny and Allow, and the composer, whose round button sends or
+  stops. Ctrl+F searches the conversation (#13).
+- **Inbox**: approvals and sessions waiting for an answer, as cards.
+- **Settings**: General (theme: follow the system, light or dark;
+  machines), Voice (the speech-to-speech model of a machine), Devices (what
+  this computer is paired with, and pairing a phone with a hub on this
+  computer).
+- **Pairing**: a `mphant://` link pasted into the Add machine dialog, or
+  opened with the app (`miniphant mphant://…`).
+
+## Building and trying
+
+```sh
+cd linux
+cargo build --release            # needs GTK 4.18, libadwaita 1.7, VTE 0.80 (gtk4), libpulse
+target/release/miniphant
+```
+
+Debian and Ubuntu: `libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev
+libpulse-dev`.
+
+## Tried, and not yet
+
+Built and run in Debian 13 containers on arm64 (`test/Dockerfile`), under
+Xvfb at twice the window's size: `test/session.sh` makes the desktop
+session (session bus, unlocked GNOME Keyring, accessibility bus,
+`test/notifications.py` as the notification server), `test/drive.py`
+presses controls through AT-SPI, and `test/scene.sh` fills a hub started by
+`packaging/linux/test/try.sh` with sessions, bots, an approval, problems and
+a change of engine. Tried that way: pairing with the hub on this computer
+from the first screen, the real terminal of a local session (VTE attached
+through `herdr agent attach`, typing reaches the agent), the hub's view of a
+remote session, a bot's chat with Markdown, tool steps and an approval card,
+the inbox, the settings pages, the dialogs, light and dark.
+
+Not done yet:
+
+- **Packaging.** The Flatpak manifest described above is not written, and
+  no artifact has been built; nor is the app in the release workflow.
+- **Calls** are built (PulseAudio streams, the call bar) but have not been
+  placed against a hub with a voice model.
+- Menu items of the `+` and `…` menus have no accessible names in GTK's
+  popover menus, so a screen reader cannot name them; the tests activate
+  those actions over D-Bus instead.
+- Pasting a link into Add machine was tried by typing; submitting it in the
+  container did not add the machine and is unexplained.

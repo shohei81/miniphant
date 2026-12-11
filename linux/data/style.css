@@ -1,0 +1,541 @@
+/* Miniphant: black on white, or white on black. Every fill and line is the
+   ink at a low opacity. Two colours exist and both are signals: attention
+   (it waits for you, only ever a dot) and danger (it failed, or it ends
+   something). The dark theme's values are in style-dark.css, which
+   libadwaita loads over this one while the app is dark. */
+
+:root {
+  --bg: #ffffff;
+  --ink: #0d0d0d;
+  --secondary: rgb(13 13 13 / 0.56);
+  --tertiary: rgb(13 13 13 / 0.36);
+  --fill: rgb(13 13 13 / 0.05);
+  --fill-pressed: rgb(13 13 13 / 0.09);
+  --line: rgb(13 13 13 / 0.10);
+  --attention: #ff9500;
+  --danger: #ff3b30;
+  --on-danger: #ffffff;
+
+  /* libadwaita draws with these; they are the two inks here too. */
+  --accent-color: var(--ink);
+  --accent-bg-color: var(--ink);
+  --accent-fg-color: var(--bg);
+  --destructive-color: var(--danger);
+  --destructive-bg-color: var(--danger);
+  --destructive-fg-color: var(--on-danger);
+  --error-color: var(--danger);
+  --error-bg-color: var(--danger);
+  --error-fg-color: var(--on-danger);
+  --warning-color: var(--ink);
+  --success-color: var(--ink);
+  --window-bg-color: var(--bg);
+  --window-fg-color: var(--ink);
+  --view-bg-color: var(--bg);
+  --view-fg-color: var(--ink);
+  --headerbar-bg-color: var(--bg);
+  --headerbar-fg-color: var(--ink);
+  --headerbar-border-color: var(--line);
+  --headerbar-backdrop-color: var(--bg);
+  --sidebar-bg-color: var(--bg);
+  --sidebar-fg-color: var(--ink);
+  --sidebar-backdrop-color: var(--bg);
+  --sidebar-border-color: var(--line);
+  --card-bg-color: var(--bg);
+  --card-fg-color: var(--ink);
+  --dialog-bg-color: var(--bg);
+  --dialog-fg-color: var(--ink);
+  --popover-bg-color: var(--bg);
+  --popover-fg-color: var(--ink);
+  --border-color: var(--line);
+}
+
+window.background,
+dialog-host>dialog,
+popover>contents {
+  background-color: var(--bg);
+  color: var(--ink);
+}
+
+popover>contents {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+}
+
+popover modelbutton {
+  border-radius: 6px;
+  min-height: 28px;
+  font-size: 13px;
+}
+
+popover modelbutton:hover {
+  background: var(--fill);
+}
+
+selection,
+text selection,
+label selection {
+  background-color: var(--fill-pressed);
+  color: var(--ink);
+}
+
+*:focus-visible {
+  outline-color: var(--line);
+}
+
+/* The regions of the window. */
+
+.sidebar {
+  border-right: 1px solid var(--line);
+}
+
+.strip {
+  min-height: 52px;
+}
+
+.pane-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.pane-detail {
+  font-size: 13px;
+  color: var(--secondary);
+}
+
+/* The text levels. Hierarchy comes from weight and colour, not size. */
+
+.name {
+  font-size: 13.5px;
+}
+
+.detail {
+  font-size: 12px;
+  color: var(--secondary);
+}
+
+.label {
+  font-size: 12px;
+  color: var(--secondary);
+}
+
+.body {
+  font-size: 13px;
+}
+
+.chat {
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.step {
+  font-size: 13px;
+  color: var(--secondary);
+}
+
+.step.failed,
+.error {
+  color: var(--danger);
+}
+
+.error {
+  font-size: 12px;
+}
+
+.error.chat {
+  font-size: 14px;
+}
+
+.title {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.mono,
+.well,
+terminal-text {
+  font-family: monospace;
+  font-size: 12px;
+}
+
+.quiet {
+  font-size: 12px;
+  color: var(--tertiary);
+}
+
+.heading {
+  font-weight: 600;
+}
+
+.dimmed {
+  opacity: 0.5;
+}
+
+/* Rows: a name, a second line, one mark. */
+
+button.row {
+  background: none;
+  border-radius: 10px;
+  padding: 7px 10px;
+  min-height: 0;
+  box-shadow: none;
+  font-weight: normal;
+}
+
+button.row:hover {
+  background: var(--fill);
+}
+
+button.row:active,
+button.row.selected {
+  background: var(--fill);
+}
+
+button.row:active {
+  background: var(--fill-pressed);
+}
+
+.list-note {
+  padding: 6px 10px;
+}
+
+.section-header {
+  font-size: 12px;
+  color: var(--secondary);
+  padding: 6px 10px 4px 10px;
+}
+
+/* Tabs: text, the selected one on a fill pill. */
+
+button.tab {
+  background: none;
+  border-radius: 14px;
+  min-height: 28px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: normal;
+  color: var(--secondary);
+  box-shadow: none;
+}
+
+button.tab:hover {
+  color: var(--ink);
+}
+
+button.tab.selected {
+  background: var(--fill);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.dot {
+  min-width: 8px;
+  min-height: 8px;
+  border-radius: 4px;
+  background: var(--attention);
+}
+
+.dot.unseen {
+  background: var(--ink);
+}
+
+.mark {
+  min-width: 14px;
+  min-height: 14px;
+}
+
+spinner {
+  color: var(--secondary);
+  min-width: 13px;
+  min-height: 13px;
+}
+
+/* Buttons: pills. One primary per view. */
+
+button.pill {
+  background: var(--fill);
+  color: var(--ink);
+  border-radius: 999px;
+  min-height: 30px;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: none;
+}
+
+button.pill:hover,
+button.pill:active {
+  background: var(--fill-pressed);
+}
+
+button.pill.small {
+  min-height: 28px;
+  padding: 0 12px;
+}
+
+button.pill.primary {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+button.pill.primary:active {
+  background: rgb(from var(--ink) r g b / 0.8);
+}
+
+button.pill.danger {
+  background: var(--danger);
+  color: var(--on-danger);
+}
+
+button.pill.plain {
+  background: none;
+  color: var(--secondary);
+  padding: 0 4px;
+}
+
+button.pill.plain:hover {
+  color: var(--ink);
+}
+
+button.pill:disabled {
+  opacity: 0.5;
+}
+
+button.icon {
+  background: none;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 15px;
+  color: var(--secondary);
+  box-shadow: none;
+}
+
+button.icon:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+button.icon.on {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+button.icon:disabled {
+  opacity: 0.5;
+}
+
+button.send {
+  background: var(--ink);
+  color: var(--bg);
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 16px;
+  box-shadow: none;
+}
+
+button.send:disabled {
+  background: var(--fill);
+  color: var(--tertiary);
+  opacity: 1;
+}
+
+/* Cards and wells. */
+
+.card {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px 18px;
+  background: var(--bg);
+  box-shadow: none;
+}
+
+.card-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.card-detail {
+  font-size: 12px;
+  color: var(--secondary);
+}
+
+.well {
+  background: var(--fill);
+  border-radius: 10px;
+  padding: 12px 14px;
+  line-height: 1.35;
+}
+
+.bubble {
+  background: var(--fill);
+  border-radius: 18px;
+  padding: 8px 14px;
+}
+
+.code {
+  background: var(--fill);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+
+.quote {
+  border-left: 2px solid var(--line);
+  padding-left: 12px;
+  color: var(--secondary);
+}
+
+.rule {
+  min-height: 1px;
+  background: var(--line);
+}
+
+/* The composer and a call's bar: one pill at the bottom. */
+
+.composer {
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  padding: 6px 6px 6px 16px;
+  min-height: 32px;
+}
+
+.composer textview,
+.composer textview text {
+  background: none;
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.placeholder {
+  color: var(--tertiary);
+}
+
+/* Settings: hairline groups of rows. */
+
+.settings-list {
+  padding: 52px 10px 10px 10px;
+  border-right: 1px solid var(--line);
+}
+
+.group {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.group>.settings-row:not(:first-child) {
+  border-top: 1px solid var(--line);
+}
+
+.settings-row {
+  min-height: 52px;
+  padding: 0 16px;
+}
+
+/* Fields: a hairline box, the prompt in tertiary. */
+
+entry,
+passwordentry,
+spinbutton,
+.field {
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-height: 30px;
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 13px;
+  outline: none;
+}
+
+entry:focus-within,
+passwordentry:focus-within,
+.field:focus-within {
+  border-color: var(--secondary);
+}
+
+entry text placeholder,
+textview text placeholder {
+  color: var(--tertiary);
+}
+
+.field textview,
+.field textview text {
+  background: none;
+  font-size: 13px;
+}
+
+dropdown>button,
+menubutton.select>button {
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-height: 28px;
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: normal;
+  padding: 0 10px;
+}
+
+switch {
+  background: var(--fill-pressed);
+  border: none;
+}
+
+switch:checked {
+  background: var(--ink);
+}
+
+switch slider {
+  background: var(--bg);
+  box-shadow: none;
+  border: none;
+}
+
+/* A search of a pane: a pill over its top right corner. */
+
+.search {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 2px 4px 2px 12px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.08);
+}
+
+.search entry {
+  border: none;
+  min-height: 26px;
+  padding: 0;
+}
+
+/* Dialogs ("sheets"). */
+
+.sheet {
+  padding: 24px;
+}
+
+.sheet-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+terminal-box {
+  background: var(--bg);
+}
+
+scrollbar {
+  background: none;
+  border: none;
+}
+
+scrollbar slider {
+  background: var(--fill-pressed);
+  min-width: 6px;
+}
+
+/* How loud a call is: six bars, the newest last. */
+.level {
+  background: var(--ink);
+  border-radius: 2px;
+  min-width: 3px;
+}

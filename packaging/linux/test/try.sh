@@ -10,6 +10,7 @@
 # and SHA256SUMS, as the release workflow makes them; install.sh fetches
 # them from there instead of GitHub. Prints a pairing link for a device on
 # this machine. Remove the container with `docker rm -f mph-try-systemd`.
+# MPH_TRY_NAME and MPH_TRY_HOST name the container and its host.
 set -eu
 
 dir=$(cd "$1" && pwd)
@@ -22,7 +23,7 @@ version=${version%%-linux-*}
 
 docker build -q -t "$name" "$here" >/dev/null
 # Privileged, so systemd can be the container's init.
-docker run -d --name "$name" --privileged --cgroupns=private \
+docker run -d --name "$name" --hostname "${MPH_TRY_HOST:-debian}" --privileged --cgroupns=private \
     --tmpfs /run --tmpfs /run/lock -p "127.0.0.1:$port:4747" \
     -v "$dir:/srv/fake/releases/download/v$version:ro" \
     -v "$here/../install.sh:/opt/install.sh:ro" "$name" >/dev/null

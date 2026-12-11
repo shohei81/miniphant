@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/dev/miniphant/Miniphant">
+    <file>style.css</file>
+    <file>style-dark.css</file>
+    <file alias="icons/scalable/actions/mph-chevron-symbolic.svg">icons/mph-chevron-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mph-clock-symbolic.svg">icons/mph-clock-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mph-close-symbolic.svg">icons/mph-close-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mph-down-symbolic.svg">icons/mph-down-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mph-more-symbolic.svg">icons/mph-more-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mph-plus-symbolic.svg">icons/mph-plus-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mph-send-symbolic.svg">icons/mph-send-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mph-sliders-symbolic.svg">icons/mph-sliders-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mph-stop-symbolic.svg">icons/mph-stop-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mph-up-symbolic.svg">icons/mph-up-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mph-waveform-symbolic.svg">icons/mph-waveform-symbolic.svg</file>
+  </gresource>
+</gresources>

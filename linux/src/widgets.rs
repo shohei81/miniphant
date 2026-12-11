@@ -1,0 +1,705 @@
+//! The app's pieces, shared by every screen. Their look is in style.css;
+//! here they are put together.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::glib;
+
+use crate::model::Mark;
+
+pub fn label(text: &str, classes: &[&str]) -> gtk::Label {
+    let label = gtk::Label::new(Some(text));
+    label.set_xalign(0.0);
+    for class in classes {
+        label.add_css_class(class);
+    }
+    label
+}
+
+/// Text that wraps, can be selected and copied.
+pub fn text(text: &str, classes: &[&str]) -> gtk::Label {
+    let label = label(text, classes);
+    label.set_wrap(true);
+    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    label.set_selectable(true);
+    label.set_focusable(false);
+    label
+}
+
+pub fn hbox(spacing: i32) -> gtk::Box {
+    gtk::Box::new(gtk::Orientation::Horizontal, spacing)
+}
+
+pub fn vbox(spacing: i32) -> gtk::Box {
+    gtk::Box::new(gtk::Orientation::Vertical, spacing)
+}
+
+pub fn spacer() -> gtk::Box {
+    let spacer = hbox(0);
+    spacer.set_hexpand(true);
+    spacer
+}
+
+pub fn clear(container: &gtk::Box) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+}
+
+pub fn spinner() -> gtk::Spinner {
+    let spinner = gtk::Spinner::new();
+    spinner.set_spinning(true);
+    spinner.set_size_request(13, 13);
+    spinner.set_valign(gtk::Align::Center);
+    spinner
+}
+
+/// The attention dot by itself.
+pub fn dot() -> gtk::Box {
+    let dot = hbox(0);
+    dot.add_css_class("dot");
+    dot.set_valign(gtk::Align::Center);
+    dot.set_halign(gtk::Align::Center);
+    dot.set_size_request(8, 8);
+    dot
+}
+
+/// A mark in the slot reserved for it, which keeps its size whatever it
+/// holds, so a change of state never moves what is beside it.
+pub fn mark(mark: Mark) -> gtk::Box {
+    let slot = hbox(0);
+    slot.add_css_class("mark");
+    slot.set_size_request(14, 14);
+    slot.set_valign(gtk::Align::Center);
+    // What it holds is centred in it; the slot itself never grows.
+    slot.set_hexpand(false);
+    match mark {
+        Mark::None => {}
+        Mark::Working => {
+            let spinner = spinner();
+            spinner.set_hexpand(true);
+            slot.append(&spinner);
+            slot.update_property(&[gtk::accessible::Property::Description("working")]);
+        }
+        Mark::Attention | Mark::Unseen => {
+            let dot = dot();
+            dot.set_hexpand(true);
+            if mark == Mark::Unseen {
+                dot.add_css_class("unseen");
+            }
+            slot.append(&dot);
+            let says = if mark == Mark::Attention { "waits for you" } else { "finished" };
+            slot.update_property(&[gtk::accessible::Property::Description(says)]);
+        }
+    }
+    slot
+}
+
+/// A row of a list: a name, a second line, and one trailing mark. The same
+/// height in every state.
+pub fn row(name: &str, detail: &str, mark_of: Mark, selected: bool, dimmed: bool) -> gtk::Button {
+    let button = gtk::Button::new();
+    button.add_css_class("row");
+    if selected {
+        button.add_css_class("selected");
+    }
+    let content = hbox(10);
+    let lines = vbox(0);
+    lines.set_hexpand(true);
+    let name_label = label(name, &["name"]);
+    name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    let detail_label = label(if detail.is_empty() { " " } else { detail }, &["detail"]);
+    detail_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    lines.append(&name_label);
+    lines.append(&detail_label);
+    content.append(&lines);
+    content.append(&mark(mark_of));
+    if dimmed {
+        content.add_css_class("dimmed");
+    }
+    button.set_child(Some(&content));
+    button.update_property(&[gtk::accessible::Property::Label(&if detail.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name}, {detail}")
+    })]);
+    if selected {
+        button.update_state(&[gtk::accessible::State::Selected(Some(true))]);
+    }
+    button
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Pill {
+    /// The usual button, on a fill.
+    Normal,
+    /// The one thing a view is for, in ink. At most one per view.
+    Primary,
+    /// Ends a call, or confirms something destructive.
+    Danger,
+    /// Text only, for what leads elsewhere.
+    Plain,
+}
+
+pub fn pill(text: &str, kind: Pill) -> gtk::Button {
+    let button = gtk::Button::with_label(text);
+    button.add_css_class("pill");
+    match kind {
+        Pill::Normal => {}
+        Pill::Primary => button.add_css_class("primary"),
+        Pill::Danger => button.add_css_class("danger"),
+        Pill::Plain => button.add_css_class("plain"),
+    }
+    button.set_valign(gtk::Align::Center);
+    button
+}
+
+pub fn small_pill(text: &str, kind: Pill) -> gtk::Button {
+    let button = pill(text, kind);
+    button.add_css_class("small");
+    button
+}
+
+/// A round button that is only an icon; `tooltip` says what it does.
+pub fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
+    let button = gtk::Button::from_icon_name(icon);
+    button.add_css_class("icon");
+    button.set_tooltip_text(Some(tooltip));
+    button.update_property(&[gtk::accessible::Property::Label(tooltip)]);
+    button.set_valign(gtk::Align::Center);
+    button
+}
+
+/// An icon button that opens a menu under itself.
+pub fn icon_menu(icon: &str, tooltip: &str, menu: &gtk::gio::Menu) -> gtk::MenuButton {
+    let button = gtk::MenuButton::new();
+    button.set_icon_name(icon);
+    button.add_css_class("icon");
+    button.set_tooltip_text(Some(tooltip));
+    button.update_property(&[gtk::accessible::Property::Label(tooltip)]);
+    button.set_menu_model(Some(menu));
+    button.set_valign(gtk::Align::Center);
+    if let Some(inner) = button.first_child() {
+        inner.add_css_class("icon");
+    }
+    button
+}
+
+/// A hairline box around something that asks for a decision.
+pub fn card() -> gtk::Box {
+    let card = vbox(12);
+    card.add_css_class("card");
+    card
+}
+
+/// The top of a card: what it is about, and who asks.
+pub fn card_title(title: &str, detail: &str) -> gtk::Box {
+    let top = vbox(2);
+    let title = text(title, &["card-title"]);
+    top.append(&title);
+    if !detail.is_empty() {
+        top.append(&text(detail, &["card-detail"]));
+    }
+    top
+}
+
+/// The patch that machine text sits in: code, JSON, a terminal's last lines.
+/// It scrolls sideways rather than wrap what a machine laid out.
+pub fn well(content: &str) -> gtk::ScrolledWindow {
+    let label = label(content, &["mono"]);
+    label.set_selectable(true);
+    label.set_focusable(false);
+    label.set_valign(gtk::Align::Start);
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
+    scroller.set_child(Some(&label));
+    scroller.add_css_class("well");
+    scroller.set_propagate_natural_height(true);
+    scroller
+}
+
+/// A well whose text wraps, for prose a machine wrote.
+pub fn wrapping_well(content: &str) -> gtk::Label {
+    let label = text(content, &["mono", "well"]);
+    label.set_valign(gtk::Align::Start);
+    label
+}
+
+/// Where there is nothing to show: one short line, optionally one button.
+pub fn empty_note(text_of: &str, action: Option<gtk::Button>) -> gtk::Box {
+    let note = vbox(12);
+    note.set_valign(gtk::Align::Center);
+    note.set_halign(gtk::Align::Center);
+    note.set_vexpand(true);
+    note.set_hexpand(true);
+    let line = text(text_of, &["body"]);
+    line.add_css_class("detail");
+    line.set_justify(gtk::Justification::Center);
+    line.set_xalign(0.5);
+    line.set_max_width_chars(60);
+    note.append(&line);
+    if let Some(action) = action {
+        action.set_halign(gtk::Align::Center);
+        note.append(&action);
+    }
+    note
+}
+
+/// One direct sentence about what failed, under the thing that failed.
+pub fn error_line(message: &str) -> gtk::Label {
+    text(message, &["error"])
+}
+
+/// Something is being fetched: a spinner leading the line it belongs to.
+pub fn loading_line(what: &str) -> gtk::Box {
+    let line = hbox(8);
+    line.append(&spinner());
+    line.append(&label(what, &["detail"]));
+    line
+}
+
+/// Something Miniphant notes between two turns of a conversation: one small
+/// centred line, drawn as lightly as text gets.
+pub fn quiet_line(what: &str) -> gtk::Label {
+    let line = text(what, &["quiet"]);
+    line.set_xalign(0.5);
+    line.set_justify(gtk::Justification::Center);
+    line.set_halign(gtk::Align::Center);
+    line
+}
+
+/// The strip at the top of a pane: a name in semibold, a secondary line
+/// beside it, the pane's buttons, and the window's own at the end. It also
+/// moves the window.
+pub fn pane_header(name: &str, detail: &str, trailing: &[gtk::Widget]) -> gtk::WindowHandle {
+    let strip = hbox(8);
+    strip.add_css_class("strip");
+    strip.set_margin_start(20);
+    strip.set_margin_end(12);
+    let name_label = label(name, &["pane-name"]);
+    name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    name_label.set_accessible_role(gtk::AccessibleRole::Heading);
+    strip.append(&name_label);
+    let detail_label = label(detail, &["pane-detail"]);
+    detail_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    detail_label.set_hexpand(true);
+    strip.append(&detail_label);
+    for widget in trailing {
+        strip.append(widget);
+    }
+    strip.append(&gtk::WindowControls::new(gtk::PackType::End));
+    let handle = gtk::WindowHandle::new();
+    handle.set_child(Some(&strip));
+    handle
+}
+
+/// A section of a settings page: a label above a hairline group of rows.
+pub fn settings_section(title: &str, rows: &[gtk::Widget]) -> gtk::Box {
+    let section = vbox(8);
+    let heading = label(title, &["label"]);
+    heading.set_margin_start(4);
+    section.append(&heading);
+    let group = vbox(0);
+    group.add_css_class("group");
+    for row in rows {
+        group.append(row);
+    }
+    section.append(&group);
+    section
+}
+
+/// A row of a settings group: a label, optionally a second line, and one
+/// control at the right.
+pub fn settings_row(title: &str, detail: &str, control: Option<&gtk::Widget>) -> gtk::Widget {
+    let row = hbox(12);
+    row.add_css_class("settings-row");
+    let lines = vbox(2);
+    lines.set_valign(gtk::Align::Center);
+    lines.set_hexpand(true);
+    lines.set_margin_top(8);
+    lines.set_margin_bottom(8);
+    lines.append(&text(title, &["body"]));
+    if !detail.is_empty() {
+        lines.append(&text(detail, &["detail"]));
+    }
+    row.append(&lines);
+    if let Some(control) = control {
+        control.set_valign(gtk::Align::Center);
+        row.append(control);
+    }
+    row.upcast()
+}
+
+/// A control with its label above it and, optionally, a note below.
+pub fn field(title: &str, control: &impl IsA<gtk::Widget>, note: Option<&str>) -> gtk::Box {
+    let field = vbox(6);
+    field.append(&label(title, &["label"]));
+    field.append(control);
+    if let Some(note) = note {
+        field.append(&text(note, &["detail"]));
+    }
+    field
+}
+
+pub fn entry(placeholder: &str) -> gtk::Entry {
+    let entry = gtk::Entry::new();
+    entry.set_placeholder_text(Some(placeholder));
+    entry
+}
+
+/// A text field of several lines, in a hairline box.
+pub fn text_area(initial: &str, height: i32) -> (gtk::ScrolledWindow, gtk::TextView) {
+    let view = gtk::TextView::new();
+    view.buffer().set_text(initial);
+    view.set_wrap_mode(gtk::WrapMode::WordChar);
+    view.set_left_margin(8);
+    view.set_right_margin(8);
+    view.set_top_margin(6);
+    view.set_bottom_margin(6);
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroller.set_min_content_height(height);
+    scroller.set_child(Some(&view));
+    scroller.add_css_class("field");
+    (scroller, view)
+}
+
+pub fn text_of(view: &gtk::TextView) -> String {
+    let buffer = view.buffer();
+    buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()
+}
+
+/// A choice among a few options; returns the control and its index.
+pub fn select(options: &[String], chosen: usize) -> gtk::DropDown {
+    let strings: Vec<&str> = options.iter().map(String::as_str).collect();
+    let dropdown = gtk::DropDown::from_strings(&strings);
+    dropdown.set_selected(chosen as u32);
+    dropdown.set_valign(gtk::Align::Center);
+    dropdown
+}
+
+/// A dialog over the window: a title, what it is for, its content, and the
+/// buttons at the bottom right. Esc cancels.
+pub struct Sheet {
+    pub dialog: adw::Dialog,
+    pub content: gtk::Box,
+    pub actions: gtk::Box,
+    pub failure: gtk::Label,
+}
+
+impl Sheet {
+    pub fn new(title: &str, message: &str, width: i32) -> Self {
+        let dialog = adw::Dialog::new();
+        dialog.set_title(title);
+        dialog.set_content_width(width);
+        let body = vbox(16);
+        body.add_css_class("sheet");
+        let heading = label(title, &["sheet-title"]);
+        heading.set_accessible_role(gtk::AccessibleRole::Heading);
+        body.append(&heading);
+        if !message.is_empty() {
+            body.append(&text(message, &["body", "detail"]));
+        }
+        let content = vbox(14);
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroller.set_propagate_natural_height(true);
+        scroller.set_max_content_height(560);
+        scroller.set_child(Some(&content));
+        body.append(&scroller);
+        let failure = error_line("");
+        failure.set_visible(false);
+        body.append(&failure);
+        let actions = hbox(8);
+        actions.set_halign(gtk::Align::End);
+        body.append(&actions);
+        dialog.set_child(Some(&body));
+        Self { dialog, content, actions, failure }
+    }
+
+    pub fn fail(&self, message: &str) {
+        self.failure.set_text(message);
+        self.failure.set_visible(!message.is_empty());
+    }
+
+    /// A Cancel button that closes the sheet.
+    pub fn cancel(&self, text_of: &str) -> gtk::Button {
+        let cancel = pill(text_of, Pill::Normal);
+        let dialog = self.dialog.clone();
+        cancel.connect_clicked(move |_| {
+            dialog.close();
+        });
+        self.actions.append(&cancel);
+        cancel
+    }
+
+    pub fn present(&self, parent: &impl IsA<gtk::Widget>) {
+        self.dialog.present(Some(parent));
+    }
+}
+
+/// The pill at the bottom of a conversation: a field that grows with what
+/// is typed, and the round button that sends, or stops a running turn.
+pub struct Composer {
+    pub root: gtk::Box,
+    pub view: gtk::TextView,
+    pub button: gtk::Button,
+    placeholder: gtk::Label,
+    /// Whether the button stops instead of sending while nothing is typed.
+    can_stop: Cell<bool>,
+    enabled: Cell<bool>,
+    on_send: RefCell<Option<Rc<dyn Fn(String)>>>,
+    on_stop: RefCell<Option<Rc<dyn Fn()>>>,
+}
+
+impl Composer {
+    pub fn new(placeholder: &str) -> Rc<Self> {
+        let root = hbox(8);
+        root.add_css_class("composer");
+        let view = gtk::TextView::new();
+        view.set_wrap_mode(gtk::WrapMode::WordChar);
+        view.set_accepts_tab(false);
+        view.set_valign(gtk::Align::Center);
+        view.update_property(&[gtk::accessible::Property::Label(placeholder)]);
+        let scroller = gtk::ScrolledWindow::new();
+        // No scrollbar: one would give the field its own minimum height.
+        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::External);
+        scroller.set_propagate_natural_height(true);
+        scroller.set_max_content_height(180);
+        scroller.set_hexpand(true);
+        scroller.set_valign(gtk::Align::Center);
+        scroller.set_child(Some(&view));
+        let placeholder_label = label(placeholder, &["placeholder", "chat"]);
+        placeholder_label.set_can_target(false);
+        placeholder_label.set_valign(gtk::Align::Center);
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&scroller));
+        overlay.add_overlay(&placeholder_label);
+        overlay.set_hexpand(true);
+        root.append(&overlay);
+        let button = gtk::Button::from_icon_name("mph-send-symbolic");
+        button.add_css_class("send");
+        button.set_valign(gtk::Align::End);
+        root.append(&button);
+        let composer = Rc::new(Self {
+            root,
+            view,
+            button,
+            placeholder: placeholder_label,
+            can_stop: Cell::new(false),
+            enabled: Cell::new(true),
+            on_send: RefCell::new(None),
+            on_stop: RefCell::new(None),
+        });
+        let weak = Rc::downgrade(&composer);
+        composer.view.buffer().connect_changed(move |_| {
+            if let Some(composer) = weak.upgrade() {
+                composer.sync();
+            }
+        });
+        let weak = Rc::downgrade(&composer);
+        composer.button.connect_clicked(move |_| {
+            if let Some(composer) = weak.upgrade() {
+                composer.press();
+            }
+        });
+        // Return sends; Shift+Return starts a new line.
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(&composer);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let Some(composer) = weak.upgrade() else { return glib::Propagation::Proceed };
+            let enter = matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter);
+            if enter && !state.contains(gtk::gdk::ModifierType::SHIFT_MASK) {
+                composer.send();
+                return glib::Propagation::Stop;
+            }
+            if key == gtk::gdk::Key::Escape && composer.can_stop.get() {
+                composer.stop();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        composer.view.add_controller(keys);
+        composer.sync();
+        composer
+    }
+
+    pub fn on_send(&self, action: impl Fn(String) + 'static) {
+        *self.on_send.borrow_mut() = Some(Rc::new(action));
+    }
+
+    pub fn on_stop(&self, action: impl Fn() + 'static) {
+        *self.on_stop.borrow_mut() = Some(Rc::new(action));
+    }
+
+    pub fn draft(&self) -> String {
+        text_of(&self.view)
+    }
+
+    pub fn set_draft(&self, draft: &str) {
+        self.view.buffer().set_text(draft);
+    }
+
+    pub fn set_placeholder(&self, placeholder: &str) {
+        self.placeholder.set_text(placeholder);
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled.set(enabled);
+        self.view.set_editable(enabled);
+        self.view.set_cursor_visible(enabled);
+        self.sync();
+    }
+
+    pub fn set_can_stop(&self, can_stop: bool) {
+        if self.can_stop.replace(can_stop) != can_stop {
+            self.sync();
+        }
+    }
+
+    pub fn focus(&self) {
+        self.view.grab_focus();
+    }
+
+    fn sync(&self) {
+        let typed = !self.draft().trim().is_empty();
+        self.placeholder.set_visible(self.draft().is_empty());
+        let stop = self.can_stop.get() && !typed;
+        self.button.set_icon_name(if stop { "mph-stop-symbolic" } else { "mph-send-symbolic" });
+        let says = if stop { "Stop" } else { "Send" };
+        self.button.set_tooltip_text(Some(says));
+        self.button.update_property(&[gtk::accessible::Property::Label(says)]);
+        self.button.set_sensitive(self.enabled.get() && (typed || stop));
+    }
+
+    fn press(&self) {
+        if self.can_stop.get() && self.draft().trim().is_empty() {
+            self.stop();
+        } else {
+            self.send();
+        }
+    }
+
+    fn send(&self) {
+        let text = self.draft().trim().to_owned();
+        if text.is_empty() || !self.enabled.get() {
+            return;
+        }
+        let action = self.on_send.borrow().clone();
+        if let Some(action) = action {
+            self.set_draft("");
+            action(text);
+        }
+    }
+
+    fn stop(&self) {
+        let action = self.on_stop.borrow().clone();
+        if let Some(action) = action {
+            action();
+        }
+    }
+}
+
+/// The field a search of what a pane shows is typed into: a pill with the
+/// words, how much was found, and the two ways through it. Return and the
+/// upward button go to the match before, Shift+Return and the downward one
+/// come back, and Esc ends the search.
+pub struct SearchField {
+    pub root: gtk::Box,
+    pub entry: gtk::Entry,
+    count: gtk::Label,
+}
+
+impl SearchField {
+    pub fn new(
+        on_change: impl Fn(String) + 'static,
+        on_step: impl Fn(i32) + 'static,
+        on_close: impl Fn() + 'static,
+    ) -> Self {
+        let root = hbox(2);
+        root.add_css_class("search");
+        root.set_halign(gtk::Align::End);
+        root.set_valign(gtk::Align::Start);
+        root.set_margin_top(12);
+        root.set_margin_end(12);
+        let entry = entry("Search");
+        entry.set_width_chars(20);
+        entry.update_property(&[gtk::accessible::Property::Label("Search")]);
+        let count = label("", &["detail"]);
+        count.set_margin_end(4);
+        let previous = icon_button("mph-up-symbolic", "Previous match");
+        let next = icon_button("mph-down-symbolic", "Next match");
+        let close = icon_button("mph-close-symbolic", "End the search");
+        root.append(&entry);
+        root.append(&count);
+        root.append(&previous);
+        root.append(&next);
+        root.append(&close);
+        let on_step = Rc::new(on_step);
+        let on_close = Rc::new(on_close);
+        entry.connect_changed(move |entry| on_change(entry.text().to_string()));
+        let step = on_step.clone();
+        previous.connect_clicked(move |_| step(1));
+        let step = on_step.clone();
+        next.connect_clicked(move |_| step(-1));
+        let closing = on_close.clone();
+        close.connect_clicked(move |_| closing());
+        let keys = gtk::EventControllerKey::new();
+        let step = on_step.clone();
+        let closing = on_close.clone();
+        keys.connect_key_pressed(move |_, key, _, state| match key {
+            gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter => {
+                step(if state.contains(gtk::gdk::ModifierType::SHIFT_MASK) { -1 } else { 1 });
+                glib::Propagation::Stop
+            }
+            gtk::gdk::Key::Escape => {
+                closing();
+                glib::Propagation::Stop
+            }
+            _ => glib::Propagation::Proceed,
+        });
+        entry.add_controller(keys);
+        Self { root, entry, count }
+    }
+
+    /// Shows how many places were found, and which one the search is at,
+    /// counted from the newest.
+    pub fn show_count(&self, total: usize, current: Option<usize>) {
+        let text = match (total, current) {
+            (0, _) if self.entry.text().is_empty() => String::new(),
+            (0, _) => "None".to_owned(),
+            (total, Some(at)) => format!("{} of {total}", at + 1),
+            (total, None) => total.to_string(),
+        };
+        self.count.set_text(&text);
+    }
+}
+
+/// Every place `needle` stands in `haystack`, ignoring case, as byte ranges.
+pub fn find_all(haystack: &str, needle: &str) -> Vec<(usize, usize)> {
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let hay = haystack.to_lowercase();
+    let needle = needle.to_lowercase();
+    // Lowercasing can change byte lengths; only then is the text searched
+    // as it is.
+    if hay.len() != haystack.len() {
+        return haystack.match_indices(&needle).map(|(at, m)| (at, at + m.len())).collect();
+    }
+    hay.match_indices(&needle).map(|(at, m)| (at, at + m.len())).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_ignores_case() {
+        assert_eq!(find_all("Mail mail MAIL", "mail"), [(0, 4), (5, 9), (10, 14)]);
+        assert_eq!(find_all("abc", ""), []);
+    }
+}

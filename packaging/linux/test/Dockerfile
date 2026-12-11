@@ -1,7 +1,8 @@
 # A Linux machine with systemd as its init, for trying install.sh and the
 # hub as a systemd user service: a user with lingering on, so their
 # service manager runs without a login, GNOME Keyring for the Secret
-# Service vault, and herdr for sessions.
+# Service vault, herdr for sessions, and a scripted model provider with
+# a stand-in mail app for bots.
 FROM debian:trixie
 ARG TARGETARCH
 ARG HERDR=v0.9.5
@@ -19,5 +20,6 @@ RUN useradd --create-home --shell /bin/bash ann \
 # emulation of other architectures would be gone for every container.
 RUN systemctl mask systemd-binfmt.service proc-sys-fs-binfmt_misc.automount proc-sys-fs-binfmt_misc.mount
 COPY --chmod=755 provider.py /usr/local/bin/scripted-provider
+COPY --chmod=755 mail-mcp.py /usr/local/bin/mail-mcp
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]

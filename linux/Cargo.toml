@@ -1,0 +1,35 @@
+[package]
+name = "miniphant-linux"
+version = "0.0.1"
+edition = "2024"
+license = "Apache-2.0"
+description = "The Miniphant desktop app for Linux"
+publish = false
+
+# Not a member of the repository's workspace: GTK is not on every machine
+# that builds the hub.
+[workspace]
+
+[[bin]]
+name = "miniphant"
+path = "src/main.rs"
+
+[dependencies]
+mphant-client = { path = "../crates/mphant-client" }
+mphant-protocol = { path = "../crates/mphant-protocol" }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_18"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
+vte = { package = "vte4", version = "0.10" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "time", "sync", "macros"] }
+async-channel = "2.5.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+oo7 = { version = "0.7", default-features = false, features = ["tokio", "native_crypto"] }
+libpulse-binding = "2.30"
+libpulse-simple-binding = "2.29"
+pulldown-cmark = { version = "0.13", default-features = false }
+qrcode = { version = "0.15", default-features = false }
+getrandom = "0.4"
+
+[build-dependencies]
+glib-build-tools = "0.22"
