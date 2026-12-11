@@ -1068,6 +1068,69 @@ impl App {
         );
     }
 
+    /// Reads a session's conversation and follows it on this connection,
+    /// now and after every reconnect, until [`leave_session`](Self::leave_session).
+    pub fn follow_session(self: &Rc<Self>, machine: &str, session: &str) {
+        let mut state = self.state.borrow_mut();
+        let Some(m) = state.machine_mut(machine) else {
+            return;
+        };
+        let connected = m.connected();
+        let chat = m.session_chats.entry(session.to_owned()).or_default();
+        chat.followed = true;
+        if !connected {
+            return;
+        }
+        chat.begin_loading();
+        drop(state);
+        let (id, name) = (machine.to_owned(), session.to_owned());
+        self.call(
+            machine,
+            Command::SessionChat {
+                session: session.to_owned(),
+                limit: 200,
+            },
+            move |app, answer| {
+                if let Some(chat) = app
+                    .state
+                    .borrow_mut()
+                    .machine_mut(&id)
+                    .and_then(|m| m.session_chats.get_mut(&name))
+                {
+                    match answer {
+                        Ok(ServerMessage::SessionHistory { messages, .. }) => {
+                            chat.finish_loading(messages)
+                        }
+                        Ok(_) => chat.finish_loading(Vec::new()),
+                        Err(why) => chat.fail_loading(why),
+                    }
+                }
+                app.pane_changed();
+            },
+        );
+    }
+
+    /// Stops following a session's conversation and forgets it.
+    pub fn leave_session(self: &Rc<Self>, machine: &str, session: &str) {
+        let connected = {
+            let mut state = self.state.borrow_mut();
+            let Some(m) = state.machine_mut(machine) else {
+                return;
+            };
+            if m.session_chats.remove(session).is_none() {
+                return;
+            }
+            m.connected()
+        };
+        if connected {
+            let command = Command::LeaveSessionChat {
+                session: session.to_owned(),
+            };
+            // Following also ends with the connection; nothing to tell.
+            self.call(machine, command, |_, _| {});
+        }
+    }
+
     pub fn decide(self: &Rc<Self>, machine: &str, approval: u64, allow: bool) {
         let key = (machine.to_owned(), approval);
         if !self.state.borrow_mut().deciding.insert(key.clone()) {
@@ -1194,9 +1257,19 @@ impl App {
                     .filter(|(_, c)| c.followed)
                     .map(|(b, _)| b.clone())
                     .collect();
+                // The hub forgets what a connection followed when it ends.
+                let sessions: Vec<String> = machine
+                    .session_chats
+                    .iter()
+                    .filter(|(_, c)| c.followed)
+                    .map(|(s, _)| s.clone())
+                    .collect();
                 drop(state);
                 for bot in followed {
                     self.load_history(&id, &bot);
+                }
+                for session in sessions {
+                    self.follow_session(&id, &session);
                 }
                 self.changed();
                 return;
@@ -1285,6 +1358,18 @@ impl App {
             }
             Event::Cleared(bot) => {
                 machine.chat(&bot).clear();
+                redraw = PANE;
+            }
+            Event::SessionChat(session, message) => {
+                if let Some(chat) = machine.session_chats.get_mut(&session) {
+                    chat.apply(message);
+                }
+                redraw = PANE;
+            }
+            Event::SessionCleared(session) => {
+                if let Some(chat) = machine.session_chats.get_mut(&session) {
+                    chat.clear();
+                }
                 redraw = PANE;
             }
             Event::CallEnded(reason) => {

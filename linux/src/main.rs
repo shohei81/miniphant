@@ -14,6 +14,7 @@ mod markdown;
 mod model;
 mod notify;
 mod session;
+mod sessionchat;
 mod settings;
 mod sheets;
 mod sidebar;

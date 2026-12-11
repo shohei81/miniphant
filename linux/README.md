@@ -29,6 +29,11 @@ As the Mac app (`macos/`, `design/app/mac.html`):
   yet seen.
 - **Session**: the real terminal for a session on this machine; the hub's
   view, a composer and the answer keys for any other. Ctrl+F searches.
+  When the hub reads the session's conversation (`Session.chat`, protocol
+  2), Chat and Terminal switch between that view and the conversation,
+  drawn as a bot's chat is (Terminal first, as on the Mac). While the agent
+  waits for an answer, the end of its terminal and the answer keys stand
+  over the composer (#28).
 - **Bot**: the header with the title, engine and model, Call, Routines and
   the menu (Edit, New conversation, Remove). The conversation in one
   column: your message in a fill bubble, the bot's Markdown, tool steps as
@@ -69,6 +74,11 @@ a change of engine and a scripted voice model. Tried that way:
 - pairing with the hub on this computer from the first screen, and with a
   hub elsewhere through Add machine, submitted with Return or the Add
   button;
+- a session's conversation under Chat (#28), against a stand-in herdr
+  serving a recorded omp transcript: the history, a blocked step with the
+  terminal's question and the keys, the answer by a key, a prompt from the
+  composer, the spinner while the session works and the reply as it is
+  written;
 - the real terminal of a local session (VTE attached through
   `herdr agent attach`; it takes the keyboard when it comes on screen,
   and typing reaches the agent), and the hub's view of a remote session;

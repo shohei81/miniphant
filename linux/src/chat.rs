@@ -20,13 +20,13 @@ use crate::{markdown, sheets};
 /// One thing in the column: a message, or the steps a bot took in a row,
 /// which sit together as one block. A line Miniphant wrote itself, saying
 /// that another engine answers from here on, is not one of the steps.
-enum Entry<'a> {
+pub(crate) enum Entry<'a> {
     Message(&'a ChatMessage),
     Steps(Vec<&'a ChatMessage>),
 }
 
 impl Entry<'_> {
-    fn first(&self) -> u64 {
+    pub(crate) fn first(&self) -> u64 {
         match self {
             Entry::Message(m) => m.seq,
             Entry::Steps(steps) => steps[0].seq,
@@ -34,7 +34,7 @@ impl Entry<'_> {
     }
 }
 
-fn grouping(messages: &[ChatMessage]) -> Vec<Entry<'_>> {
+pub(crate) fn grouping(messages: &[ChatMessage]) -> Vec<Entry<'_>> {
     let mut entries: Vec<Entry> = Vec::new();
     for message in messages {
         let step = message.role == Role::Action && !model::is_engine_change(message);
@@ -559,43 +559,7 @@ impl ChatPage {
         let at = self.search.borrow().at.min(total.saturating_sub(1));
         let current = (total > 0).then(|| total - 1 - at);
         self.search_field.show_count(total, current.map(|_| at));
-        let dark = adw::StyleManager::default().is_dark();
-        let (ink, fill) = if dark {
-            ((0xf5f5, 0xf5f5, 0xf5f5), (0x3a3a, 0x3a3a, 0x3a3a))
-        } else {
-            ((0x0d0d, 0x0d0d, 0x0d0d), (0xe8e8, 0xe8e8, 0xe8e8))
-        };
-        let (paper,) = if dark {
-            ((0, 0, 0),)
-        } else {
-            ((0xffff, 0xffff, 0xffff),)
-        };
-        let mut lists: Vec<(gtk::Label, pango::AttrList)> = Vec::new();
-        for (index, (label, (start, end))) in found.iter().enumerate() {
-            let list = match lists.iter().position(|(l, _)| l == label) {
-                Some(i) => lists[i].1.clone(),
-                None => {
-                    let list = pango::AttrList::new();
-                    lists.push((label.clone(), list.clone()));
-                    list
-                }
-            };
-            let on = Some(index) == current;
-            let (r, g, b) = if on { ink } else { fill };
-            let mut background = pango::AttrColor::new_background(r, g, b);
-            background.set_start_index(*start as u32);
-            background.set_end_index(*end as u32);
-            list.insert(background);
-            if on {
-                let mut foreground = pango::AttrColor::new_foreground(paper.0, paper.1, paper.2);
-                foreground.set_start_index(*start as u32);
-                foreground.set_end_index(*end as u32);
-                list.insert(foreground);
-            }
-        }
-        for (label, list) in &lists {
-            label.set_attributes(Some(list));
-        }
+        paint(&found, current);
         if scroll && let Some(index) = current {
             let label = found[index].0.clone();
             let scroller = self.scroller.clone();
@@ -615,7 +579,49 @@ impl ChatPage {
     }
 }
 
-fn hash(value: &impl Hash) -> u64 {
+/// Marks every match on the pressed fill and the one at `current` in ink,
+/// as a primary button is drawn.
+pub(crate) fn paint(found: &[(gtk::Label, (usize, usize))], current: Option<usize>) {
+    let dark = adw::StyleManager::default().is_dark();
+    let (ink, fill) = if dark {
+        ((0xf5f5, 0xf5f5, 0xf5f5), (0x3a3a, 0x3a3a, 0x3a3a))
+    } else {
+        ((0x0d0d, 0x0d0d, 0x0d0d), (0xe8e8, 0xe8e8, 0xe8e8))
+    };
+    let (paper,) = if dark {
+        ((0, 0, 0),)
+    } else {
+        ((0xffff, 0xffff, 0xffff),)
+    };
+    let mut lists: Vec<(gtk::Label, pango::AttrList)> = Vec::new();
+    for (index, (label, (start, end))) in found.iter().enumerate() {
+        let list = match lists.iter().position(|(l, _)| l == label) {
+            Some(i) => lists[i].1.clone(),
+            None => {
+                let list = pango::AttrList::new();
+                lists.push((label.clone(), list.clone()));
+                list
+            }
+        };
+        let on = Some(index) == current;
+        let (r, g, b) = if on { ink } else { fill };
+        let mut background = pango::AttrColor::new_background(r, g, b);
+        background.set_start_index(*start as u32);
+        background.set_end_index(*end as u32);
+        list.insert(background);
+        if on {
+            let mut foreground = pango::AttrColor::new_foreground(paper.0, paper.1, paper.2);
+            foreground.set_start_index(*start as u32);
+            foreground.set_end_index(*end as u32);
+            list.insert(foreground);
+        }
+    }
+    for (label, list) in &lists {
+        label.set_attributes(Some(list));
+    }
+}
+
+pub(crate) fn hash(value: &impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);
     hasher.finish()
@@ -645,7 +651,7 @@ fn signature(
     ))
 }
 
-fn time_of(message: &ChatMessage) -> String {
+pub(crate) fn time_of(message: &ChatMessage) -> String {
     glib::DateTime::from_unix_local(message.at)
         .and_then(|t| t.format("%e %b %Y, %H:%M"))
         .map(|t| t.trim().to_owned())
@@ -659,6 +665,17 @@ fn draw(
     entry: &Entry,
     fixed: bool,
 ) -> (gtk::Widget, Vec<gtk::Label>) {
+    match entry {
+        Entry::Message(message) if message.role == Role::Problem => {
+            problem_line(app, machine, bot, message, fixed)
+        }
+        _ => draw_plain(entry),
+    }
+}
+
+/// An entry drawn without what only a bot's chat offers: a problem is its
+/// sentence alone.
+pub(crate) fn draw_plain(entry: &Entry) -> (gtk::Widget, Vec<gtk::Label>) {
     match entry {
         Entry::Steps(steps) => {
             let block = widgets::vbox(0);
@@ -707,7 +724,11 @@ fn draw(
                 let (line, label) = step_line(message);
                 (line.upcast(), vec![label])
             }
-            Role::Problem => problem_line(app, machine, bot, message, fixed),
+            Role::Problem => {
+                let line = widgets::error_line(&message.text);
+                line.add_css_class("chat");
+                (line.clone().upcast(), vec![line])
+            }
         },
     }
 }

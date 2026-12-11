@@ -20,6 +20,8 @@ pub enum Event {
     Chat(String, ChatMessage),
     Answered(String),
     Cleared(String),
+    SessionChat(String, ChatMessage),
+    SessionCleared(String),
     CallEnded(Option<String>),
 }
 
@@ -75,12 +77,13 @@ impl Observer for Forward {
         self.post(Event::Cleared(bot));
     }
 
-    // The conversation of a session comes only to a connection that
-    // follows it (`Command::SessionChat`); this app shows a session's
-    // terminal instead and follows none.
-    fn session_chat_message(&self, _session: String, _message: ChatMessage) {}
+    fn session_chat_message(&self, session: String, message: ChatMessage) {
+        self.post(Event::SessionChat(session, message));
+    }
 
-    fn session_chat_cleared(&self, _session: String) {}
+    fn session_chat_cleared(&self, session: String) {
+        self.post(Event::SessionCleared(session));
+    }
 
     fn call_audio(&self, audio: Vec<u8>) {
         if let Some(player) = self.player.lock().unwrap().as_ref() {

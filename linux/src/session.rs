@@ -15,10 +15,11 @@ use vte::prelude::*;
 use crate::app::App;
 use crate::host;
 use crate::model::{self, SessionRef};
+use crate::sessionchat::SessionChat;
 use crate::widgets::{self, Pill, SearchField};
 
 /// The keys the hub can press in a session, as its protocol names them.
-const KEYS: [(&str, &str); 10] = [
+pub const KEYS: [(&str, &str); 10] = [
     ("enter", "Enter"),
     ("esc", "Esc"),
     ("tab", "Tab"),
@@ -37,6 +38,11 @@ pub struct SessionPage {
     name: gtk::Label,
     detail: gtk::Label,
     view: View,
+    /// Chat and Terminal, for a session whose conversation the hub reads.
+    tabs: gtk::Box,
+    stack: gtk::Stack,
+    /// Made when Chat is first chosen; following the conversation ends with it.
+    chat: RefCell<Option<Rc<SessionChat>>>,
 }
 
 enum View {
@@ -58,6 +64,14 @@ impl SessionPage {
             .and_downcast::<gtk::Label>()
             .expect("a detail");
         root.append(&header);
+        let tabs = widgets::hbox(2);
+        tabs.set_margin_start(20);
+        tabs.set_margin_bottom(6);
+        tabs.set_visible(false);
+        root.append(&tabs);
+        let stack = gtk::Stack::new();
+        stack.set_vexpand(true);
+        root.append(&stack);
         let (pane, socket) = {
             let state = app.state.borrow();
             let machine = state
@@ -71,7 +85,7 @@ impl SessionPage {
         let view = match (local, host::find("herdr")) {
             (true, Some(herdr)) => {
                 let terminal = Terminal::new(app, session, herdr, pane, socket);
-                root.append(&terminal.root);
+                stack.add_named(&terminal.root, Some("terminal"));
                 View::Terminal(terminal)
             }
             (true, None) => {
@@ -82,12 +96,12 @@ impl SessionPage {
                         "herdr was not found on this computer, so this shows the hub's view of the terminal.",
                     ),
                 );
-                root.append(&remote.root);
+                stack.add_named(&remote.root, Some("terminal"));
                 View::Remote(remote)
             }
             (false, _) => {
                 let remote = Remote::new(app, session, None);
-                root.append(&remote.root);
+                stack.add_named(&remote.root, Some("terminal"));
                 View::Remote(remote)
             }
         };
@@ -97,12 +111,61 @@ impl SessionPage {
             name,
             detail,
             view,
+            tabs,
+            stack,
+            chat: RefCell::new(None),
         });
+        for (title, chat) in [("Chat", true), ("Terminal", false)] {
+            let button = gtk::Button::with_label(title);
+            button.add_css_class("tab");
+            let (weak, back) = (Rc::downgrade(app), Rc::downgrade(&page));
+            button.connect_clicked(move |_| {
+                if let (Some(app), Some(page)) = (weak.upgrade(), back.upgrade()) {
+                    page.show_chat(&app, chat);
+                }
+            });
+            page.tabs.append(&button);
+        }
+        // The terminal first, as on the Mac: on a desktop it is the real one.
+        page.show_chat(app, false);
         page.update(app);
         page
     }
 
-    pub fn update(&self, app: &Rc<App>) {
+    fn showing_chat(&self) -> bool {
+        self.stack.visible_child_name().as_deref() == Some("chat")
+    }
+
+    fn show_chat(self: &Rc<Self>, app: &Rc<App>, chat: bool) {
+        if chat && self.chat.borrow().is_none() {
+            let view = SessionChat::new(app, &self.session);
+            self.stack.add_named(&view.root, Some("chat"));
+            *self.chat.borrow_mut() = Some(view);
+        }
+        self.stack
+            .set_visible_child_name(if chat { "chat" } else { "terminal" });
+        let mut child = self.tabs.first_child();
+        let mut is_chat = true;
+        while let Some(button) = child {
+            let selected = is_chat == chat;
+            if selected {
+                button.add_css_class("selected");
+            } else {
+                button.remove_css_class("selected");
+            }
+            button.update_state(&[gtk::accessible::State::Selected(Some(selected))]);
+            is_chat = false;
+            child = button.next_sibling();
+        }
+        if let Some(view) = self.chat.borrow().as_ref().filter(|_| chat) {
+            view.update(app);
+            view.focus();
+        } else if let View::Terminal(terminal) = &self.view {
+            terminal.vte.grab_focus();
+        }
+    }
+
+    pub fn update(self: &Rc<Self>, app: &Rc<App>) {
         let state = app.state.borrow();
         let Some(machine) = state.machine(&self.session.machine) else {
             return;
@@ -112,12 +175,28 @@ impl SessionPage {
         };
         self.name.set_text(&model::session_name(session));
         self.detail.set_text(&model::session_detail(session));
+        self.tabs.set_visible(session.chat);
+        let lost_chat = !session.chat && self.showing_chat();
         if let View::Remote(remote) = &self.view {
             remote.update(machine, session);
+        }
+        drop(state);
+        if lost_chat {
+            self.show_chat(app, false);
+        }
+        if let Some(chat) = self.chat.borrow().as_ref()
+            && self.showing_chat()
+        {
+            chat.update(app);
         }
     }
 
     pub fn find(&self, step: i32) {
+        if let Some(chat) = self.chat.borrow().as_ref()
+            && self.showing_chat()
+        {
+            return chat.find(step);
+        }
         match &self.view {
             View::Terminal(terminal) => terminal.find(step),
             View::Remote(remote) => remote.find(step),

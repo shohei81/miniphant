@@ -299,6 +299,8 @@ pub struct Machine {
     pub bots: Vec<Bot>,
     pub approvals: Vec<Approval>,
     pub chats: HashMap<String, ChatLog>,
+    /// The conversations of the sessions shown as a chat, by session id.
+    pub session_chats: HashMap<String, ChatLog>,
     /// Statuses in the last update with herdr online; `None` until the first.
     known_statuses: Option<HashMap<String, String>>,
     /// Where a call's audio from this hub is played, while there is a call.
@@ -322,6 +324,7 @@ impl Machine {
             bots: Vec::new(),
             approvals: Vec::new(),
             chats: HashMap::new(),
+            session_chats: HashMap::new(),
             known_statuses: None,
             player: Arc::new(Mutex::new(None)),
         }
@@ -393,6 +396,7 @@ impl Machine {
         self.bots.clear();
         self.approvals.clear();
         self.chats.clear();
+        self.session_chats.clear();
         self.herdr_online = true;
         self.known_statuses = None;
     }
@@ -410,6 +414,7 @@ impl Machine {
         self.sessions.clear();
         self.bots.clear();
         self.chats.clear();
+        self.session_chats.clear();
         self.approvals.clear();
         BlockedChange {
             began: Vec::new(),
