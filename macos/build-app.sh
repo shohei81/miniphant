@@ -8,11 +8,15 @@
 #                      which is valid on this Mac and unknown to Gatekeeper.
 #                      A "Developer ID Application: ..." identity gives a
 #                      bundle that can be notarized (packaging/macos/release.sh).
+#   MPH_KEYCHAIN       a keychain to find that identity in, besides the
+#                      user's own, e.g. one a CI job made for it.
 #   MPH_BUNDLE_ID      the bundle identifier. Default dev.miniphant.app. A copy
 #                      with another identifier has its own settings, Keychain
 #                      items, launch agent and hub files, so it can run beside
 #                      the installed app.
 #   MPH_APP            where the bundle is written. Default build/Miniphant.app.
+#   MPH_VERSION        the app's version, e.g. from a release tag (v1.2.3).
+#                      Default: the version in Cargo.toml.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -89,13 +93,17 @@ build_rust() {
 sign() {
     if [ "$identity" = - ]; then
         codesign --force --sign - --options runtime --timestamp=none "$@"
+    elif [ -n "${MPH_KEYCHAIN:-}" ]; then
+        codesign --force --sign "$identity" --options runtime --timestamp \
+            --keychain "$MPH_KEYCHAIN" "$@"
     else
         codesign --force --sign "$identity" --options runtime --timestamp "$@"
     fi
 }
 
 assemble_app() {
-    version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/Cargo.toml" | head -1)
+    version=${MPH_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/Cargo.toml" | head -1)}
+    version=${version#v}
     rm -rf "$app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources/ghostty"
     cp "$here/.build/release/Miniphant" "$app/Contents/MacOS/"
@@ -104,7 +112,7 @@ assemble_app() {
     cp "$target_dir/release/mphd" "$target_dir/release/mph" "$app/Contents/Helpers/"
     cp "$here/Resources/Info.plist" "$app/Contents/"
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" \
-        -c "Set :CFBundleVersion $version" \
+        -c "Set :CFBundleVersion ${version%%-*}" \
         -c "Set :CFBundleIdentifier $bundle_id" "$app/Contents/Info.plist"
     cp "$here/Resources/THIRD_PARTY_NOTICES.txt" "$app/Contents/Resources/"
     cp "$here/Resources/Miniphant.icns" "$app/Contents/Resources/"

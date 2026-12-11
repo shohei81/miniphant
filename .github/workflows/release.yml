@@ -1,0 +1,180 @@
+name: Release
+
+# A tag v1.2.3 builds everything a release has and leaves it as a draft
+# release for the owner to read and publish. Signing secrets are optional:
+# without them the Mac app is ad-hoc signed and the APK debug-signed, and
+# the files say so in their names. docs/packaging.md lists the secrets.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ github.ref_name }}
+
+jobs:
+  mac:
+    name: Mac app and hub (arm64)
+    runs-on: macos-15
+    env:
+      MAC_CERTIFICATE_P12: ${{ secrets.MAC_CERTIFICATE_P12 }}
+      MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+      MAC_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Import the Developer ID certificate
+        if: env.MAC_CERTIFICATE_P12 != ''
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 16)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$MAC_CERTIFICATE_P12" | base64 --decode >"$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$MAC_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          # codesign searches the keychains on this list; the paths have no spaces.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          {
+            echo "MPH_KEYCHAIN=$keychain"
+            echo "MPH_SIGN_IDENTITY=$MAC_SIGN_IDENTITY"
+          } >>"$GITHUB_ENV"
+
+      - name: Store the notary credentials
+        if: env.MAC_CERTIFICATE_P12 != '' && env.APPLE_ID != ''
+        run: |
+          xcrun notarytool store-credentials miniphant --keychain "$MPH_KEYCHAIN" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+          echo "MPH_NOTARY_PROFILE=miniphant" >>"$GITHUB_ENV"
+
+      - name: Build the disk image
+        env:
+          MPH_VERSION: ${{ env.VERSION }}
+          MPH_OUT: ${{ runner.temp }}/out
+        run: packaging/macos/release.sh
+
+      - name: Pack the hub
+        run: |
+          name="miniphant-hub-${VERSION#v}-macos-arm64"
+          mkdir -p "$RUNNER_TEMP/$name"
+          cp target/release/mphd target/release/mph LICENSE README.md "$RUNNER_TEMP/$name/"
+          tar -czf "$RUNNER_TEMP/out/$name.tar.gz" -C "$RUNNER_TEMP" "$name"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: ${{ runner.temp }}/out/*
+
+  hub-linux:
+    name: Hub (Linux ${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p mphantd -p mphant
+      - name: Pack the hub
+        run: |
+          name="miniphant-hub-${VERSION#v}-linux-${{ matrix.arch }}"
+          mkdir -p "out/$name"
+          cp target/release/mphd target/release/mph LICENSE README.md "out/$name/"
+          tar -czf "out/$name.tar.gz" -C out "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hub-linux-${{ matrix.arch }}
+          path: out/*.tar.gz
+
+  android:
+    name: Android APK
+    runs-on: ubuntu-24.04
+    env:
+      ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+      MPH_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      MPH_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      MPH_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      MPH_VERSION: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-ndk
+        run: cargo install --locked cargo-ndk
+      - name: Build the client core
+        run: android/build-rust.sh
+
+      - name: Write the release key
+        if: env.ANDROID_KEYSTORE != ''
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE" | base64 --decode >"$RUNNER_TEMP/release.jks"
+          echo "MPH_ANDROID_KEYSTORE=$RUNNER_TEMP/release.jks" >>"$GITHUB_ENV"
+
+      - name: Build the APK
+        working-directory: android
+        run: ./gradlew assembleRelease
+
+      - name: Name the APK
+        run: |
+          suffix=""
+          [ -n "$ANDROID_KEYSTORE" ] || suffix="-debug-signed"
+          mkdir out
+          cp android/app/build/outputs/apk/release/app-release.apk \
+            "out/Miniphant-${VERSION#v}${suffix}.apk"
+          rm -f "$RUNNER_TEMP/release.jks"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: out/*.apk
+
+  release:
+    name: Draft release
+    needs: [mac, hub-linux, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Fill in the Homebrew formula
+        run: |
+          curl -fsSL -o source.tar.gz \
+            "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${VERSION}.tar.gz"
+          sha=$(sha256sum source.tar.gz | cut -d' ' -f1)
+          sed -e "s|/tags/v[^/]*\.tar\.gz|/tags/${VERSION}.tar.gz|" \
+            -e "s|sha256 \"[0-9a-f]*\"|sha256 \"${sha}\"|" \
+            packaging/homebrew/miniphant.rb >assets/miniphant.rb
+          cp packaging/linux/install.sh assets/
+
+      - name: Checksums
+        working-directory: assets
+        run: sha256sum -- * >SHA256SUMS
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$VERSION" --draft --verify-tag --title "Miniphant ${VERSION#v}" \
+            --generate-notes assets/*
