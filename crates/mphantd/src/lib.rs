@@ -35,8 +35,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
-    Approval, Bot, ChatMessage, Command, EngineChoice, MAX_ARCHIVE_BYTES, MAX_MESSAGE_BYTES, PROTOCOL_VERSION,
-    PairingCode, PairingLink, Request, Role, ServerMessage, Session, VoiceSettings,
+    Approval, Bot, ChatMessage, Command, EngineChoice, MAX_ARCHIVE_BYTES, MAX_MESSAGE_BYTES,
+    PROTOCOL_VERSION, PairingCode, PairingLink, Request, Role, ServerMessage, Session,
+    VoiceSettings,
 };
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast::error::RecvError;
@@ -47,11 +48,13 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::error::ProtocolError;
-use tokio_tungstenite::tungstenite::{Error as WsError, Message};
-use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request as Upgrade, Response};
+use tokio_tungstenite::tungstenite::handshake::server::{
+    ErrorResponse, Request as Upgrade, Response,
+};
 use tokio_tungstenite::tungstenite::http::{StatusCode, header::AUTHORIZATION};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use apps::{App, Rule, Server};
 use archive::Unpacked;
@@ -479,7 +482,11 @@ impl Hub {
         &self,
         stream: TcpStream,
     ) -> Result<(WebSocketStream<TlsStream<TcpStream>>, Device)> {
-        let tls = self.acceptor.accept(stream).await.context("TLS handshake")?;
+        let tls = self
+            .acceptor
+            .accept(stream)
+            .await
+            .context("TLS handshake")?;
         let mut device = None;
         let limits = WebSocketConfig::default()
             .max_message_size(Some(MAX_MESSAGE_BYTES))
@@ -490,21 +497,21 @@ impl Hub {
                 .get(AUTHORIZATION)
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.strip_prefix("Bearer "));
-            let (status, reason) =
-                match secret.map(|s| devices::authenticate(&self.config.home, s)) {
-                    Some(Ok(Some(found))) => {
-                        device = Some(found);
-                        return Ok(response);
-                    }
-                    Some(Err(e)) => {
-                        eprintln!("mphd: {e:#}");
-                        (
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            "device registry unreadable",
-                        )
-                    }
-                    _ => (StatusCode::UNAUTHORIZED, "unknown or missing token"),
-                };
+            let (status, reason) = match secret.map(|s| devices::authenticate(&self.config.home, s))
+            {
+                Some(Ok(Some(found))) => {
+                    device = Some(found);
+                    return Ok(response);
+                }
+                Some(Err(e)) => {
+                    eprintln!("mphd: {e:#}");
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "device registry unreadable",
+                    )
+                }
+                _ => (StatusCode::UNAUTHORIZED, "unknown or missing token"),
+            };
             let mut refusal = ErrorResponse::new(Some(reason.to_owned()));
             *refusal.status_mut() = status;
             Err(refusal)
@@ -580,7 +587,11 @@ impl Hub {
 
     /// The app's server, started now if it is not running, has exited, or
     /// was started from a configuration that has since changed.
-    async fn server<'a>(&self, app: &App, running: &'a mut Option<Running>) -> Result<&'a mut Server> {
+    async fn server<'a>(
+        &self,
+        app: &App,
+        running: &'a mut Option<Running>,
+    ) -> Result<&'a mut Server> {
         if running
             .as_ref()
             .is_none_or(|r| r.app != *app || r.server.exited)
@@ -596,7 +607,10 @@ impl Hub {
                 server,
             });
         }
-        Ok(&mut running.as_mut().expect("the server was just started").server)
+        Ok(&mut running
+            .as_mut()
+            .expect("the server was just started")
+            .server)
     }
 
     async fn app_tool_list(&self, name: &str) -> Result<Vec<apps::Tool>> {
@@ -608,7 +622,12 @@ impl Hub {
 
     /// Puts a request in front of the user and waits for the answer.
     /// Abandoning the wait withdraws the request.
-    async fn ask(self: &Arc<Self>, bot: Option<&str>, title: String, mut detail: String) -> Verdict {
+    async fn ask(
+        self: &Arc<Self>,
+        bot: Option<&str>,
+        title: String,
+        mut detail: String,
+    ) -> Verdict {
         let id = self.next_approval.fetch_add(1, Ordering::Relaxed);
         if let Some((cut, _)) = detail.char_indices().nth(MAX_APPROVAL_DETAIL) {
             detail.truncate(cut);
@@ -657,7 +676,9 @@ impl Hub {
                 .tools
                 .iter()
                 .find(|t| t.name == tool)
-                .with_context(|| format!("`{name}` has no tool `{tool}`; see `mph app tools {name}`"))?;
+                .with_context(|| {
+                    format!("`{name}` has no tool `{tool}`; see `mph app tools {name}`")
+                })?;
             app.rule(tool, known.destructive())
         };
         match rule {
@@ -865,7 +886,10 @@ impl Hub {
             }
             Command::Upload { bytes } => {
                 if bytes == 0 || bytes > MAX_ARCHIVE_BYTES {
-                    bail!("a bot's archive has at most {} MiB", MAX_ARCHIVE_BYTES >> 20);
+                    bail!(
+                        "a bot's archive has at most {} MiB",
+                        MAX_ARCHIVE_BYTES >> 20
+                    );
                 }
                 let transfer = self.next_transfer.fetch_add(1, Ordering::Relaxed);
                 *slot = Some(Transfer::incoming(home, transfer, bytes)?);
@@ -978,11 +1002,7 @@ impl Hub {
         }
     }
 
-    async fn execute(
-        self: &Arc<Self>,
-        device: &Device,
-        command: Command,
-    ) -> Result<Outcome> {
+    async fn execute(self: &Arc<Self>, device: &Device, command: Command) -> Result<Outcome> {
         permit(device, &command)?;
         let home = &self.config.home;
         let socket = &self.config.herdr_socket;
@@ -1157,10 +1177,11 @@ impl Hub {
         let hub = self.clone();
         let task = tokio::spawn(async move {
             let subject = line.subject().clone();
-            let reason = match voice::call(hub.clone(), bot.clone(), line, heard, said.clone()).await {
-                Ok(reason) => reason,
-                Err(e) => hub.call_problem(&bot, &subject, &e),
-            };
+            let reason =
+                match voice::call(hub.clone(), bot.clone(), line, heard, said.clone()).await {
+                    Ok(reason) => reason,
+                    Err(e) => hub.call_problem(&bot, &subject, &e),
+                };
             let reason = Some(reason).filter(|reason| !reason.is_empty());
             let _ = said.send(CallOut::Ended(reason)).await;
         });
@@ -1203,23 +1224,27 @@ impl Hub {
         let hub = self.clone();
         let session: Arc<str> = session.into();
         let polled = tokio::task::spawn_blocking(move || {
-            follower.poll(reference.as_ref(), &hub.config.transcripts, |rev, update| {
-                let message = match update {
-                    transcript::Update::Message(message) => ServerMessage::SessionChat {
-                        session: session.to_string(),
-                        message,
-                    },
-                    transcript::Update::Cleared => ServerMessage::SessionCleared {
-                        session: session.to_string(),
-                    },
-                };
-                let json = serde_json::to_string(&message).expect("session updates serialize");
-                let _ = hub.session_events.send(SessionEvent {
-                    session: session.clone(),
-                    rev,
-                    json: json.into(),
-                });
-            });
+            follower.poll(
+                reference.as_ref(),
+                &hub.config.transcripts,
+                |rev, update| {
+                    let message = match update {
+                        transcript::Update::Message(message) => ServerMessage::SessionChat {
+                            session: session.to_string(),
+                            message,
+                        },
+                        transcript::Update::Cleared => ServerMessage::SessionCleared {
+                            session: session.to_string(),
+                        },
+                    };
+                    let json = serde_json::to_string(&message).expect("session updates serialize");
+                    let _ = hub.session_events.send(SessionEvent {
+                        session: session.clone(),
+                        rev,
+                        json: json.into(),
+                    });
+                },
+            );
         });
         if let Err(e) = polled.await {
             eprintln!("mphd: following a session failed: {e}");
@@ -1299,7 +1324,8 @@ impl Hub {
             herdr_socket: self.config.herdr_socket.display().to_string(),
             protocol: PROTOCOL_VERSION,
         };
-        sink.send(Message::text(serde_json::to_string(&welcome)?)).await?;
+        sink.send(Message::text(serde_json::to_string(&welcome)?))
+            .await?;
         // Then a new connection always hears the sessions, the bots, and
         // what waits for approval, in that order.
         let sessions = state.borrow_and_update().json.clone();

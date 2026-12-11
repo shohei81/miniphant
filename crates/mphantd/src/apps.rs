@@ -44,7 +44,12 @@ const PAYING: &[&str] = &["*pay*", "*purchase*", "*buy*", "*checkout*", "*transf
 /// Tool names that send something out or destroy something. Those calls
 /// wait for the user unless the app's configuration says otherwise.
 const OUTWARD: &[&str] = &[
-    "*send*", "*share*", "*post*", "*publish*", "*delete*", "*remove*",
+    "*send*",
+    "*share*",
+    "*post*",
+    "*publish*",
+    "*delete*",
+    "*remove*",
 ];
 
 #[derive(Default, Deserialize)]
@@ -144,7 +149,10 @@ pub fn load(home: &Path) -> Result<Vec<App>> {
         .app;
     for app in &apps {
         if !valid_name(&app.name) {
-            bail!("app names are 1 to 32 of a-z, 0-9 and `-`, not `{}`", app.name);
+            bail!(
+                "app names are 1 to 32 of a-z, 0-9 and `-`, not `{}`",
+                app.name
+            );
         }
         if app.command.is_empty() {
             bail!("app `{}` has no command", app.name);
@@ -206,8 +214,16 @@ impl Server {
         }
         let mut family = Family::spawn(&mut command)
             .with_context(|| format!("cannot start `{}`", app.command[0]))?;
-        let stdin = family.child.stdin.take().context("the server has no stdin")?;
-        let stdout = family.child.stdout.take().context("the server has no stdout")?;
+        let stdin = family
+            .child
+            .stdin
+            .take()
+            .context("the server has no stdin")?;
+        let stdout = family
+            .child
+            .stdout
+            .take()
+            .context("the server has no stdout")?;
         let mut server = Self {
             _family: family,
             stdin,
@@ -323,7 +339,9 @@ impl Server {
                 Some(text) => text.to_owned(),
                 None => format!(
                     "[{}]",
-                    item.get("type").and_then(Value::as_str).unwrap_or("content")
+                    item.get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("content")
                 ),
             })
             .collect::<Vec<_>>()
@@ -369,7 +387,13 @@ mod tests {
         let plain = app(&[], &[], &[]);
         assert_eq!(plain.rule("list_messages", None), Rule::Allow);
         assert_eq!(plain.rule("create_draft", Some(false)), Rule::Allow);
-        for tool in ["send_mail", "share_file", "post_message", "delete_event", "removeLabel"] {
+        for tool in [
+            "send_mail",
+            "share_file",
+            "post_message",
+            "delete_event",
+            "removeLabel",
+        ] {
             assert_eq!(plain.rule(tool, None), Rule::Ask, "{tool}");
         }
         assert_eq!(plain.rule("archive_thread", Some(true)), Rule::Ask);
@@ -377,7 +401,11 @@ mod tests {
 
     #[test]
     fn app_lists_override_defaults_and_the_strictest_wins() {
-        let tuned = app(&["send_read_receipt", "archive_*"], &["archive_*"], &["empty_trash"]);
+        let tuned = app(
+            &["send_read_receipt", "archive_*"],
+            &["archive_*"],
+            &["empty_trash"],
+        );
         assert_eq!(tuned.rule("send_read_receipt", None), Rule::Allow);
         assert_eq!(tuned.rule("send_mail", None), Rule::Ask);
         assert_eq!(tuned.rule("archive_thread", None), Rule::Ask);
@@ -387,7 +415,12 @@ mod tests {
     #[test]
     fn paying_is_refused_whatever_the_app_allows() {
         let generous = app(&["*"], &[], &[]);
-        for tool in ["pay_invoice", "create_purchase", "buy_now", "transfer_funds"] {
+        for tool in [
+            "pay_invoice",
+            "create_purchase",
+            "buy_now",
+            "transfer_funds",
+        ] {
             assert_eq!(generous.rule(tool, None), Rule::Refuse, "{tool}");
         }
         assert_eq!(generous.rule("delete_everything", Some(true)), Rule::Allow);

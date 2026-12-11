@@ -37,7 +37,10 @@ fn write_temp(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
         .mode(0o700)
         .create(dir)?;
     let (tmp, mut file) = loop {
-        let mut name = path.file_name().context("path has no file name")?.to_owned();
+        let mut name = path
+            .file_name()
+            .context("path has no file name")?
+            .to_owned();
         let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
         name.push(format!(".tmp.{}.{n}", std::process::id()));
         let tmp = dir.join(name);

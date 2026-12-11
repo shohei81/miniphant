@@ -154,11 +154,7 @@ impl Agent {
     /// The next message. Safe to abandon while it waits.
     pub async fn read(&mut self) -> Result<Incoming> {
         loop {
-            let line = self
-                .lines
-                .next_line()
-                .await?
-                .context("the agent exited")?;
+            let line = self.lines.next_line().await?.context("the agent exited")?;
             // Some harnesses print other things on the same stream.
             let Ok(mut message) = serde_json::from_str::<Value>(&line) else {
                 continue;
@@ -273,7 +269,9 @@ pub fn mode_of(update: &Value) -> Option<&str> {
 /// An error the agent answered a request with, marked with its kind where
 /// the agent's code or words give one.
 fn reported(error: &Value) -> anyhow::Error {
-    let message = error["message"].as_str().unwrap_or("the agent reported an error");
+    let message = error["message"]
+        .as_str()
+        .unwrap_or("the agent reported an error");
     let failure = match error["data"].as_str().filter(|data| !data.is_empty()) {
         Some(data) => anyhow!("{message}: {data}"),
         None => anyhow!("{message}"),

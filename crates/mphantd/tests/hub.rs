@@ -7,12 +7,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use mphant_client::{
-    Client, Connection, Error, ImportChoices, Imported, Machine, Notice, Observer, Status, TransferError,
+    Client, Connection, Error, ImportChoices, Imported, Machine, Notice, Observer, Status,
+    TransferError,
 };
 use mphant_protocol::{
-    Approval, Bot, ChatMessage, Command, Fix, MAX_ARCHIVE_BYTES, MAX_NOTES_BYTES, Mark, PairingCode, PairingLink,
-    Problem, ProblemKind, Role,
-    Routine, ServerMessage, Session,
+    Approval, Bot, ChatMessage, Command, Fix, MAX_ARCHIVE_BYTES, MAX_NOTES_BYTES, Mark,
+    PairingCode, PairingLink, Problem, ProblemKind, Role, Routine, ServerMessage, Session,
 };
 use mphantd::transcript::Roots;
 use mphantd::vault::{Backend, Vault};
@@ -136,7 +136,9 @@ fn start_herdr(home: &Path) -> mpsc::UnboundedReceiver<Value> {
                         if request["params"]["target"] == "w1:p3"
                             && request["params"]["source"] == "recent" =>
                     {
-                        Err(json!({ "code": "agent_not_idle", "message": "cannot read while busy" }))
+                        Err(
+                            json!({ "code": "agent_not_idle", "message": "cannot read while busy" }),
+                        )
                     }
                     "agent.read" if request["params"]["target"] == "w1:p3" => {
                         Ok(json!({ "read": { "text": "what is on screen\n" } }))
@@ -211,7 +213,10 @@ fn start_herdr_with(home: &Path, agents: Arc<std::sync::Mutex<Value>>) -> broadc
                 };
                 let reply = json!({ "id": request["id"], "result": result });
                 let stream = stream.get_mut();
-                stream.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+                stream
+                    .write_all(format!("{reply}\n").as_bytes())
+                    .await
+                    .unwrap();
                 if request["method"] == "events.subscribe" {
                     while events.recv().await.is_ok() {
                         let _ = stream.write_all(b"{\"event\":\"pane_updated\"}\n").await;
@@ -224,7 +229,9 @@ fn start_herdr_with(home: &Path, agents: Arc<std::sync::Mutex<Value>>) -> broadc
 }
 
 fn fixture(name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sessions").join(name);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/sessions")
+        .join(name);
     std::fs::read_to_string(path).unwrap()
 }
 
@@ -264,7 +271,9 @@ async fn next_session_chat(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Seen {
 #[tokio::test]
 async fn a_session_reads_as_a_chat_that_follows_its_transcript() {
     let home = Home::new("session-chat");
-    let omp_file = home.0.join("user/.omp/agent/sessions/-work-proj/2026_s1.jsonl");
+    let omp_file = home
+        .0
+        .join("user/.omp/agent/sessions/-work-proj/2026_s1.jsonl");
     let omp = fixture("omp.jsonl");
     let (asked, answered) = split_after(&omp, r#""name":"ask""#);
     write_file(&omp_file, asked);
@@ -276,8 +285,18 @@ async fn a_session_reads_as_a_chat_that_follows_its_transcript() {
 
     let reference = |agent: &str, kind: &str, value: &str| json!({ "agent": agent, "kind": kind, "value": value });
     let agents = Arc::new(std::sync::Mutex::new(json!([
-        agent("omp1", "omp", "blocked", reference("omp", "path", omp_file.to_str().unwrap())),
-        agent("claude1", "claude", "idle", reference("claude", "id", "first")),
+        agent(
+            "omp1",
+            "omp",
+            "blocked",
+            reference("omp", "path", omp_file.to_str().unwrap())
+        ),
+        agent(
+            "claude1",
+            "claude",
+            "idle",
+            reference("claude", "id", "first")
+        ),
         agent("gemini1", "gemini", "idle", Value::Null),
     ])));
     let changed = start_herdr_with(&home.0, agents.clone());
@@ -291,20 +310,40 @@ async fn a_session_reads_as_a_chat_that_follows_its_transcript() {
         }
     };
     let chats: Vec<_> = sessions.iter().map(|s| (s.id.as_str(), s.chat)).collect();
-    assert_eq!(chats, [("omp1", true), ("claude1", true), ("gemini1", false)]);
+    assert_eq!(
+        chats,
+        [("omp1", true), ("claude1", true), ("gemini1", false)]
+    );
 
     // The latest messages; the question the agent waits on is still open.
-    let open = Command::SessionChat { session: "omp1".into(), limit: 3 };
-    let ServerMessage::SessionHistory { session, messages, .. } = client.call(open).await.unwrap() else {
+    let open = Command::SessionChat {
+        session: "omp1".into(),
+        limit: 3,
+    };
+    let ServerMessage::SessionHistory {
+        session, messages, ..
+    } = client.call(open).await.unwrap()
+    else {
         panic!("no history");
     };
     assert_eq!(session, "omp1");
-    let shown: Vec<_> = messages.iter().map(|m| (m.role, m.text.as_str(), m.done)).collect();
+    let shown: Vec<_> = messages
+        .iter()
+        .map(|m| (m.role, m.text.as_str(), m.done))
+        .collect();
     assert_eq!(
         shown,
         [
-            (Role::Bot, "The first line of `notes.txt` is:\n\n`alpha line one`", true),
-            (Role::User, "Use your ask tool to ask me whether to create out.txt (options: yes, no). If I say yes, create out.txt containing the word done.", true),
+            (
+                Role::Bot,
+                "The first line of `notes.txt` is:\n\n`alpha line one`",
+                true
+            ),
+            (
+                Role::User,
+                "Use your ask tool to ask me whether to create out.txt (options: yes, no). If I say yes, create out.txt containing the word done.",
+                true
+            ),
             (Role::Action, "ask", false),
         ]
     );
@@ -316,20 +355,34 @@ async fn a_session_reads_as_a_chat_that_follows_its_transcript() {
     let Seen::SessionChat(session, closed) = next_session_chat(&mut seen).await else {
         panic!("cleared instead of updated");
     };
-    assert_eq!((session.as_str(), closed.seq, closed.done), ("omp1", question, true));
+    assert_eq!(
+        (session.as_str(), closed.seq, closed.done),
+        ("omp1", question, true)
+    );
     let Seen::SessionChat(_, step) = next_session_chat(&mut seen).await else {
         panic!("cleared instead of updated");
     };
-    assert_eq!((step.role, step.text.as_str(), step.seq), (Role::Action, "write: out.txt", question + 1));
+    assert_eq!(
+        (step.role, step.text.as_str(), step.seq),
+        (Role::Action, "write: out.txt", question + 1)
+    );
 
     // A second session on the same connection; then its terminal starts
     // another conversation.
-    let open = Command::SessionChat { session: "claude1".into(), limit: 500 };
+    let open = Command::SessionChat {
+        session: "claude1".into(),
+        limit: 500,
+    };
     let ServerMessage::SessionHistory { messages, .. } = client.call(open).await.unwrap() else {
         panic!("no history");
     };
     assert_eq!(messages.len(), 12);
-    agents.lock().unwrap()[1] = agent("claude1", "claude", "idle", reference("claude", "id", "second"));
+    agents.lock().unwrap()[1] = agent(
+        "claude1",
+        "claude",
+        "idle",
+        reference("claude", "id", "second"),
+    );
     changed.send(()).unwrap();
     loop {
         match next_session_chat(&mut seen).await {
@@ -341,24 +394,38 @@ async fn a_session_reads_as_a_chat_that_follows_its_transcript() {
         if let Seen::SessionChat(session, message) = next_session_chat(&mut seen).await
             && session == "claude1"
         {
-            assert_eq!((message.seq, message.text.as_str()), (1, "Reply with exactly: hello"));
+            assert_eq!(
+                (message.seq, message.text.as_str()),
+                (1, "Reply with exactly: hello")
+            );
             break;
         }
     }
 
     // Sessions whose transcript the hub cannot read stay terminals.
     for (session, refusal) in [
-        ("gemini1", "this session's conversation cannot be read; read its terminal instead"),
+        (
+            "gemini1",
+            "this session's conversation cannot be read; read its terminal instead",
+        ),
         ("term_gone", "no such session"),
     ] {
-        let open = Command::SessionChat { session: session.into(), limit: 10 };
+        let open = Command::SessionChat {
+            session: session.into(),
+            limit: 10,
+        };
         let ServerMessage::Failed { message, .. } = client.call(open).await.unwrap() else {
             panic!("{session} has a chat");
         };
         assert_eq!(message, refusal);
     }
-    let leave = Command::LeaveSessionChat { session: "omp1".into() };
-    assert!(matches!(client.call(leave).await.unwrap(), ServerMessage::Done { .. }));
+    let leave = Command::LeaveSessionChat {
+        session: "omp1".into(),
+    };
+    assert!(matches!(
+        client.call(leave).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
 }
 
 async fn online_sessions(hub: &mut Connection) -> Vec<Session> {
@@ -436,15 +503,15 @@ async fn hub_with_another_certificate_is_not_trusted() {
     let impostor = Home::new("impostor");
     let code = pair(&home.0, "phone", true);
     // The impostor accepts the same secret but holds a different identity.
-    std::fs::copy(
-        home.0.join("devices.json"),
-        impostor.0.join("devices.json"),
-    )
-    .unwrap();
+    std::fs::copy(home.0.join("devices.json"), impostor.0.join("devices.json")).unwrap();
     let addr = start_hub(&impostor.0).await;
 
     let result = Connection::connect(&addr, &code).await;
-    assert!(matches!(result, Err(Error::Untrusted(_))), "{:?}", result.err());
+    assert!(
+        matches!(result, Err(Error::Untrusted(_))),
+        "{:?}",
+        result.err()
+    );
 }
 
 #[tokio::test]
@@ -488,7 +555,10 @@ async fn control_device_drives_the_session_by_pane() {
     ));
     let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
     assert_eq!(sent["method"], "agent.send_keys");
-    assert_eq!(sent["params"], json!({ "target": "w1:p2", "keys": ["1", "enter"] }));
+    assert_eq!(
+        sent["params"],
+        json!({ "target": "w1:p2", "keys": ["1", "enter"] })
+    );
 
     let prompt = Command::Prompt {
         session: session.clone(),
@@ -690,7 +760,11 @@ async fn client_stops_for_good_once_revoked() {
     assert!(matches!(client.call(read).await, Err(Error::Closed(_))));
 }
 
-async fn observed(home: &Path, device: &str, control: bool) -> (Client, mpsc::UnboundedReceiver<Seen>) {
+async fn observed(
+    home: &Path,
+    device: &str,
+    control: bool,
+) -> (Client, mpsc::UnboundedReceiver<Seen>) {
     let addr = start_hub(home).await;
     let code = pair(home, device, control);
     let (events, seen) = mpsc::unbounded_channel();
@@ -734,15 +808,28 @@ async fn bot_definitions_are_validated() {
     assert_eq!(modelless, "the engine `openai` needs a model");
     assert!(!home.0.join("bots/mail").exists());
 
-    let first = client.call(create_bot("mail", "codex", None)).await.unwrap();
+    let first = client
+        .call(create_bot("mail", "codex", None))
+        .await
+        .unwrap();
     assert!(matches!(first, ServerMessage::Done { .. }), "{first:?}");
     let duplicate = refusal(&client, create_bot("mail", "codex", None)).await;
     assert!(duplicate.contains("already exists"), "{duplicate}");
 
-    let say = Command::Say { bot: "ghost".into(), text: "hi".into() };
+    let say = Command::Say {
+        bot: "ghost".into(),
+        text: "hi".into(),
+    };
     assert_eq!(refusal(&client, say).await, "no bot named `ghost`");
-    let empty = Command::Say { bot: "mail".into(), text: "  ".into() };
-    assert!(refusal(&client, empty).await.starts_with("a message has 1 to"));
+    let empty = Command::Say {
+        bot: "mail".into(),
+        text: "  ".into(),
+    };
+    assert!(
+        refusal(&client, empty)
+            .await
+            .starts_with("a message has 1 to")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -757,7 +844,10 @@ async fn bots_created_at_the_same_moment_are_all_made() {
         let client = Client::start(addr.clone(), code, Arc::new(Recorder(events)));
         // Connected before the bots are asked for, so they are asked at once.
         let engines = client.call(Command::Engines).await.unwrap();
-        assert!(matches!(engines, ServerMessage::Engines { .. }), "{engines:?}");
+        assert!(
+            matches!(engines, ServerMessage::Engines { .. }),
+            "{engines:?}"
+        );
         clients.push(client);
     }
     let created = futures_util::future::join_all(
@@ -768,8 +858,14 @@ async fn bots_created_at_the_same_moment_are_all_made() {
     )
     .await;
     for (n, reply) in created.into_iter().enumerate() {
-        assert!(matches!(reply.unwrap(), ServerMessage::Done { .. }), "bot{n}");
-        assert!(home.0.join(format!("bots/bot{n}/bot.toml")).is_file(), "bot{n}");
+        assert!(
+            matches!(reply.unwrap(), ServerMessage::Done { .. }),
+            "bot{n}"
+        );
+        assert!(
+            home.0.join(format!("bots/bot{n}/bot.toml")).is_file(),
+            "bot{n}"
+        );
     }
     let left: Vec<_> = std::fs::read_dir(&home.0)
         .unwrap()
@@ -820,16 +916,28 @@ async fn read_only_device_can_read_a_chat_but_not_take_part() {
     for command in [
         create_bot("mail", "codex", None),
         Command::RemoveBot { bot: "mail".into() },
-        Command::Say { bot: "mail".into(), text: "hi".into() },
+        Command::Say {
+            bot: "mail".into(),
+            text: "hi".into(),
+        },
         Command::Stop { bot: "mail".into() },
         Command::NewChat { bot: "mail".into() },
-        Command::Notify { title: "hi".into(), body: String::new() },
+        Command::Notify {
+            title: "hi".into(),
+            body: String::new(),
+        },
     ] {
-        assert_eq!(refusal(&client, command).await, "this device is paired read-only");
+        assert_eq!(
+            refusal(&client, command).await,
+            "this device is paired read-only"
+        );
     }
     assert!(!home.0.join("bots").exists());
     // Reading is allowed; there is just no such bot.
-    let history = Command::History { bot: "mail".into(), limit: 10 };
+    let history = Command::History {
+        bot: "mail".into(),
+        limit: 10,
+    };
     assert_eq!(refusal(&client, history).await, "no bot named `mail`");
 }
 
@@ -863,10 +971,14 @@ async fn due_routine_is_said_in_the_bots_conversation_once() {
         bot: "pal".into(),
         routine: every_minute("brief"),
     };
-    assert!(matches!(client.call(set).await.unwrap(), ServerMessage::Done { .. }));
-    wait_for(&mut seen, |s| {
-        matches!(s, Seen::Bots(bots) if schedules(bots) == ["every 1m"])
-    })
+    assert!(matches!(
+        client.call(set).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
+    wait_for(
+        &mut seen,
+        |s| matches!(s, Seen::Bots(bots) if schedules(bots) == ["every 1m"]),
+    )
     .await;
     // Nothing is due yet, so the bot stays quiet.
     tokio::time::sleep(Duration::from_millis(400)).await;
@@ -881,9 +993,15 @@ async fn due_routine_is_said_in_the_bots_conversation_once() {
 
     // The chat shows the user's words; the bot is told a routine asks.
     let said = next_chat(&mut seen).await;
-    assert_eq!((said.role, said.text.as_str()), (Role::Routine, "Summarize my inbox."));
+    assert_eq!(
+        (said.role, said.text.as_str()),
+        (Role::Routine, "Summarize my inbox.")
+    );
     let answer = bot_says(&mut seen).await;
-    assert_eq!(answer.last().unwrap(), "You said: Routine `brief`: Summarize my inbox.");
+    assert_eq!(
+        answer.last().unwrap(),
+        "You said: Routine `brief`: Summarize my inbox."
+    );
 
     // It ran; it is not said again on the following ticks.
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -898,14 +1016,23 @@ async fn due_routine_is_said_in_the_bots_conversation_once() {
 async fn routines_are_validated_and_removable() {
     let home = Home::new("routinecheck");
     let (client, mut seen) = observed(&home.0, "laptop", true).await;
-    client.call(create_bot("mail", "codex", None)).await.unwrap();
+    client
+        .call(create_bot("mail", "codex", None))
+        .await
+        .unwrap();
 
     let mut both = every_minute("brief");
     both.at = Some("08:00".into());
-    let set = |routine| Command::SetRoutine { bot: "mail".into(), routine };
+    let set = |routine| Command::SetRoutine {
+        bot: "mail".into(),
+        routine,
+    };
     let refused = refusal(&client, set(both)).await;
     assert_eq!(refused, "a routine has either a time of day or an interval");
-    let orphan = Command::SetRoutine { bot: "ghost".into(), routine: every_minute("brief") };
+    let orphan = Command::SetRoutine {
+        bot: "ghost".into(),
+        routine: every_minute("brief"),
+    };
     assert_eq!(refusal(&client, orphan).await, "no bot named `ghost`");
 
     client.call(set(every_minute("brief"))).await.unwrap();
@@ -915,16 +1042,24 @@ async fn routines_are_validated_and_removable() {
     daily.days = vec!["mon".into(), "fri".into()];
     client.call(set(daily)).await.unwrap();
     // Setting a routine with an existing name replaces it.
-    wait_for(&mut seen, |s| {
-        matches!(s, Seen::Bots(bots) if schedules(bots) == ["08:00 mon,fri"])
-    })
+    wait_for(
+        &mut seen,
+        |s| matches!(s, Seen::Bots(bots) if schedules(bots) == ["08:00 mon,fri"]),
+    )
     .await;
 
-    let remove = || Command::RemoveRoutine { bot: "mail".into(), routine: "brief".into() };
-    assert!(matches!(client.call(remove()).await.unwrap(), ServerMessage::Done { .. }));
-    wait_for(&mut seen, |s| {
-        matches!(s, Seen::Bots(bots) if bots.len() == 1 && schedules(bots).is_empty())
-    })
+    let remove = || Command::RemoveRoutine {
+        bot: "mail".into(),
+        routine: "brief".into(),
+    };
+    assert!(matches!(
+        client.call(remove()).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
+    wait_for(
+        &mut seen,
+        |s| matches!(s, Seen::Bots(bots) if bots.len() == 1 && schedules(bots).is_empty()),
+    )
     .await;
     assert_eq!(refusal(&client, remove()).await, "no routine named `brief`");
 }
@@ -955,7 +1090,11 @@ async fn status_changes_are_watched_for_every_agent_pane() {
     };
     let deadline = tokio::time::Instant::now() + WAIT;
     while watched() != ["w1:p2", "w1:p3"] {
-        assert!(tokio::time::Instant::now() < deadline, "watched {:?}", watched());
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "watched {:?}",
+            watched()
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
@@ -1043,7 +1182,10 @@ async fn harmless_app_call_runs_at_once_with_the_vault_secret() {
     };
     assert_eq!(text, "mail");
 
-    let read = client.call(app_call("read_note", r#"{"id": 7}"#)).await.unwrap();
+    let read = client
+        .call(app_call("read_note", r#"{"id": 7}"#))
+        .await
+        .unwrap();
     let ServerMessage::Text { text, .. } = read else {
         panic!("the call did not run: {read:?}");
     };
@@ -1054,14 +1196,23 @@ async fn harmless_app_call_runs_at_once_with_the_vault_secret() {
     let ServerMessage::Text { text, .. } = client.call(tools).await.unwrap() else {
         panic!("tools were not described");
     };
-    assert!(text.contains("\"send_mail\"") && text.contains("inputSchema"), "{text}");
+    assert!(
+        text.contains("\"send_mail\"") && text.contains("inputSchema"),
+        "{text}"
+    );
 
     let unknown = refusal(&client, app_call("fax", "{}")).await;
     assert!(unknown.contains("has no tool `fax`"), "{unknown}");
     let malformed = refusal(&client, app_call("read_note", "[1]")).await;
     assert_eq!(malformed, "the arguments must be a JSON object");
-    let missing = Command::AppTools { app: "calendar".into() };
-    assert!(refusal(&client, missing).await.contains("no app named `calendar`"));
+    let missing = Command::AppTools {
+        app: "calendar".into(),
+    };
+    assert!(
+        refusal(&client, missing)
+            .await
+            .contains("no app named `calendar`")
+    );
 }
 
 #[tokio::test]
@@ -1080,31 +1231,54 @@ async fn outward_app_call_waits_until_the_user_allows_it() {
     let approval = waiting_approval(&mut seen).await;
     assert_eq!(approval.bot.as_deref(), Some("mail"));
     assert_eq!(approval.title, "mail: send_mail");
-    assert!(approval.detail.contains("boss@example.com"), "{}", approval.detail);
+    assert!(
+        approval.detail.contains("boss@example.com"),
+        "{}",
+        approval.detail
+    );
     // Nothing has been sent while the user has not answered.
     assert_eq!(app_calls(&home.0), "");
 
     // The bot cannot approve its own request.
     let mut same_bot = Connection::connect(&addr, &bot_code).await.unwrap();
-    let own = Command::Decide { approval: approval.id, allow: true };
+    let own = Command::Decide {
+        approval: approval.id,
+        allow: true,
+    };
     let ServerMessage::Failed { message, .. } = same_bot.call(own).await.unwrap() else {
         panic!("a bot answered an approval");
     };
     assert_eq!(message, "bots cannot answer approvals");
     assert_eq!(app_calls(&home.0), "");
 
-    let allow = Command::Decide { approval: approval.id, allow: true };
-    assert!(matches!(user.call(allow).await.unwrap(), ServerMessage::Done { .. }));
+    let allow = Command::Decide {
+        approval: approval.id,
+        allow: true,
+    };
+    assert!(matches!(
+        user.call(allow).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
     let sent = timeout(WAIT, sending).await.unwrap().unwrap().unwrap();
     let ServerMessage::Text { text, .. } = sent else {
         panic!("the allowed call did not run: {sent:?}");
     };
     assert_eq!(text, "send_mail ok token=s3cret");
-    assert_eq!(app_calls(&home.0), "send_mail {\"to\": \"boss@example.com\"}\n");
-    wait_for(&mut seen, |s| matches!(s, Seen::Approvals(a) if a.is_empty())).await;
+    assert_eq!(
+        app_calls(&home.0),
+        "send_mail {\"to\": \"boss@example.com\"}\n"
+    );
+    wait_for(
+        &mut seen,
+        |s| matches!(s, Seen::Approvals(a) if a.is_empty()),
+    )
+    .await;
 
     // Answering twice is refused.
-    let again = Command::Decide { approval: approval.id, allow: true };
+    let again = Command::Decide {
+        approval: approval.id,
+        allow: true,
+    };
     assert!(refusal(&user, again).await.contains("no such approval"));
 }
 
@@ -1122,7 +1296,10 @@ async fn denied_and_abandoned_app_calls_never_run() {
     let wiping = tokio::spawn(async move { bot.call(app_call("wipe", "{}")).await });
     let approval = waiting_approval(&mut seen).await;
     assert_eq!(approval.title, "mail: wipe");
-    let deny = Command::Decide { approval: approval.id, allow: false };
+    let deny = Command::Decide {
+        approval: approval.id,
+        allow: false,
+    };
     user.call(deny).await.unwrap();
     let denied = timeout(WAIT, wiping).await.unwrap().unwrap().unwrap();
     let ServerMessage::Failed { message, .. } = denied else {
@@ -1135,7 +1312,11 @@ async fn denied_and_abandoned_app_calls_never_run() {
     bot.send(app_call("send_mail", "{}")).await.unwrap();
     waiting_approval(&mut seen).await;
     drop(bot);
-    wait_for(&mut seen, |s| matches!(s, Seen::Approvals(a) if a.is_empty())).await;
+    wait_for(
+        &mut seen,
+        |s| matches!(s, Seen::Approvals(a) if a.is_empty()),
+    )
+    .await;
 
     assert_eq!(app_calls(&home.0), "");
 }
@@ -1147,11 +1328,17 @@ async fn paying_is_refused_without_asking() {
     let (client, mut seen) = observed(&home.0, "laptop", true).await;
 
     let message = refusal(&client, app_call("pay_invoice", r#"{"amount": 100}"#)).await;
-    assert_eq!(message, "`pay_invoice` is never done for a bot; ask the user to do it themselves");
+    assert_eq!(
+        message,
+        "`pay_invoice` is never done for a bot; ask the user to do it themselves"
+    );
     assert_eq!(app_calls(&home.0), "");
     // The user was not bothered either.
     while let Ok(event) = seen.try_recv() {
-        assert!(!matches!(&event, Seen::Approvals(a) if !a.is_empty()), "{event:?}");
+        assert!(
+            !matches!(&event, Seen::Approvals(a) if !a.is_empty()),
+            "{event:?}"
+        );
     }
 }
 
@@ -1297,7 +1484,10 @@ while True:
 
 /// Creates the bot `pal`, answered by the fake harness.
 async fn create_fake_bot(client: &Client, home: &Path) {
-    let created = client.call(create_bot("pal", "opencode", None)).await.unwrap();
+    let created = client
+        .call(create_bot("pal", "opencode", None))
+        .await
+        .unwrap();
     assert!(matches!(created, ServerMessage::Done { .. }), "{created:?}");
     std::fs::write(home.join("fake_agent.py"), FAKE_AGENT).unwrap();
     point_at_fake_agent(home, "");
@@ -1374,11 +1564,13 @@ async fn bot_says(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Vec<String> {
     let mut said = Vec::new();
     loop {
         match timeout(WAIT, seen.recv()).await.unwrap().unwrap() {
-            Seen::Chat(bot, message) if bot == "pal" && message.done => said.push(match message.role {
-                Role::Bot => message.text,
-                role if message.failed => format!("{role:?}: {} (failed)", message.text),
-                role => format!("{role:?}: {}", message.text),
-            }),
+            Seen::Chat(bot, message) if bot == "pal" && message.done => {
+                said.push(match message.role {
+                    Role::Bot => message.text,
+                    role if message.failed => format!("{role:?}: {} (failed)", message.text),
+                    role => format!("{role:?}: {}", message.text),
+                })
+            }
             Seen::Answered(bot) if bot == "pal" => return said,
             _ => {}
         }
@@ -1395,7 +1587,10 @@ async fn last_problem(client: &Client) -> (ChatMessage, Problem) {
 }
 
 async fn details(client: &Client, problem: Option<u64>) -> String {
-    let ask = Command::ProblemDetail { bot: "pal".into(), problem };
+    let ask = Command::ProblemDetail {
+        bot: "pal".into(),
+        problem,
+    };
     match client.call(ask).await.unwrap() {
         ServerMessage::Text { text, .. } => text,
         other => panic!("expected the details, got {other:?}"),
@@ -1405,7 +1600,10 @@ async fn details(client: &Client, problem: Option<u64>) -> String {
 /// Asks for the turn behind `problem` to be answered again and returns the
 /// message the bot is answering.
 async fn retry(client: &Client, problem: Option<u64>) -> u64 {
-    let again = Command::Retry { bot: "pal".into(), problem };
+    let again = Command::Retry {
+        bot: "pal".into(),
+        problem,
+    };
     match client.call(again).await.unwrap() {
         ServerMessage::Retrying { seq, .. } => seq,
         other => panic!("expected a retry, got {other:?}"),
@@ -1413,7 +1611,10 @@ async fn retry(client: &Client, problem: Option<u64>) -> u64 {
 }
 
 async fn history(client: &Client) -> Vec<ChatMessage> {
-    let history = Command::History { bot: "pal".into(), limit: 100 };
+    let history = Command::History {
+        bot: "pal".into(),
+        limit: 100,
+    };
     match client.call(history).await.unwrap() {
         ServerMessage::History { messages, .. } => messages,
         other => panic!("expected the conversation, got {other:?}"),
@@ -1426,9 +1627,20 @@ async fn harness_bot_answers_in_a_conversation_the_hub_keeps() {
     let (client, mut seen) = observed(&home.0, "laptop", true).await;
     create_fake_bot(&client, &home.0).await;
 
-    assert!(matches!(client.call(say("hi")).await.unwrap(), ServerMessage::Done { .. }));
+    assert!(matches!(
+        client.call(say("hi")).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
     let said = bot_says(&mut seen).await;
-    assert_eq!(said, ["User: hi", "Hello there", "Action: look around", "You said: hi"]);
+    assert_eq!(
+        said,
+        [
+            "User: hi",
+            "Hello there",
+            "Action: look around",
+            "You said: hi"
+        ]
+    );
 
     // The first prompt of a session tells the harness who the bot is and how
     // to reach the hub; the session is remembered for later.
@@ -1436,22 +1648,42 @@ async fn harness_bot_answers_in_a_conversation_the_hub_keeps() {
     let bot_dir = home.0.join("bots/pal");
     assert_eq!(log[0], ["new", bot_dir.to_str().unwrap()]);
     assert_eq!(log[1].len(), 3, "{:?}", log[1]);
-    assert!(log[1][1].contains("# Pal") && log[1][1].contains("Sort my inbox."), "{}", log[1][1]);
-    assert!(log[1][1].contains("/opt/mphant/bin/mph notify"), "{}", log[1][1]);
+    assert!(
+        log[1][1].contains("# Pal") && log[1][1].contains("Sort my inbox."),
+        "{}",
+        log[1][1]
+    );
+    assert!(
+        log[1][1].contains("/opt/mphant/bin/mph notify"),
+        "{}",
+        log[1][1]
+    );
     assert_eq!(log[1][2], "hi");
-    assert_eq!(std::fs::read_to_string(bot_dir.join("session")).unwrap(), "first-session");
+    assert_eq!(
+        std::fs::read_to_string(bot_dir.join("session")).unwrap(),
+        "first-session"
+    );
 
     // Later prompts carry only what was said.
     client.call(say("and again")).await.unwrap();
-    assert_eq!(bot_says(&mut seen).await.last().unwrap(), "You said: and again");
+    assert_eq!(
+        bot_says(&mut seen).await.last().unwrap(),
+        "You said: and again"
+    );
     assert_eq!(agent_log(&home.0)[2], ["prompt", "and again"]);
 
     // Any device can read the whole conversation, in order.
     let kept = history(&client).await;
     let texts: Vec<&str> = kept.iter().map(|m| m.text.as_str()).collect();
     let expected = [
-        "hi", "Hello there", "look around", "You said: hi",
-        "and again", "Hello there", "look around", "You said: and again",
+        "hi",
+        "Hello there",
+        "look around",
+        "You said: hi",
+        "and again",
+        "Hello there",
+        "look around",
+        "You said: and again",
     ];
     assert_eq!(texts, expected);
     assert!(kept.windows(2).all(|pair| pair[0].seq < pair[1].seq));
@@ -1463,10 +1695,21 @@ async fn harness_bot_answers_in_a_conversation_the_hub_keeps() {
     client.call(say("still there?")).await.unwrap();
     assert_eq!(
         bot_says(&mut seen).await,
-        ["User: still there?", "Hello there", "Action: look around", "You said: still there?"]
+        [
+            "User: still there?",
+            "Hello there",
+            "Action: look around",
+            "You said: still there?"
+        ]
     );
     let log = agent_log(&home.0);
-    assert_eq!(log[3..], [vec!["load", "first-session"], vec!["prompt", "still there?"]]);
+    assert_eq!(
+        log[3..],
+        [
+            vec!["load", "first-session"],
+            vec!["prompt", "still there?"]
+        ]
+    );
 
     // The harness reaches the hub as the bot, with a link of its own, and
     // loses it when the bot is removed.
@@ -1475,15 +1718,29 @@ async fn harness_bot_answers_in_a_conversation_the_hub_keeps() {
         .parse()
         .unwrap();
     let mut bot = Connection::connect(&link.addr, &link.code).await.unwrap();
-    let notify = Command::Notify { title: "Done".into(), body: "Inbox sorted".into() };
-    assert!(matches!(bot.call(notify).await.unwrap(), ServerMessage::Done { .. }));
-    wait_for(&mut seen, |s| {
-        matches!(s, Seen::Notice(n) if n.bot.as_deref() == Some("pal") && n.title == "Done")
-    })
+    let notify = Command::Notify {
+        title: "Done".into(),
+        body: "Inbox sorted".into(),
+    };
+    assert!(matches!(
+        bot.call(notify).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
+    wait_for(
+        &mut seen,
+        |s| matches!(s, Seen::Notice(n) if n.bot.as_deref() == Some("pal") && n.title == "Done"),
+    )
     .await;
     let remove = Command::RemoveBot { bot: "pal".into() };
-    assert!(matches!(client.call(remove).await.unwrap(), ServerMessage::Done { .. }));
-    wait_for(&mut seen, |s| matches!(s, Seen::Bots(bots) if bots.is_empty())).await;
+    assert!(matches!(
+        client.call(remove).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
+    wait_for(
+        &mut seen,
+        |s| matches!(s, Seen::Bots(bots) if bots.is_empty()),
+    )
+    .await;
     assert!(!bot_dir.exists());
     let again = Connection::connect(&link.addr, &link.code).await;
     assert!(matches!(again, Err(Error::Rejected)), "{:?}", again.err());
@@ -1495,14 +1752,27 @@ async fn harness_permission_request_is_decided_by_the_user() {
     let (client, mut seen) = observed(&home.0, "laptop", true).await;
     create_fake_bot(&client, &home.0).await;
 
-    for (allow, outcome) in [(false, ["Action: You denied rm -rf build", "kept"]), (true, ["Action: rm -rf build", "deleted"])] {
+    for (allow, outcome) in [
+        (false, ["Action: You denied rm -rf build", "kept"]),
+        (true, ["Action: rm -rf build", "deleted"]),
+    ] {
         client.call(say("do the danger thing")).await.unwrap();
         let approval = waiting_approval(&mut seen).await;
         assert_eq!(approval.bot.as_deref(), Some("pal"));
         assert_eq!(approval.title, "rm -rf build");
-        assert!(approval.detail.contains("rm -rf build"), "{}", approval.detail);
-        let decide = Command::Decide { approval: approval.id, allow };
-        assert!(matches!(client.call(decide).await.unwrap(), ServerMessage::Done { .. }));
+        assert!(
+            approval.detail.contains("rm -rf build"),
+            "{}",
+            approval.detail
+        );
+        let decide = Command::Decide {
+            approval: approval.id,
+            allow,
+        };
+        assert!(matches!(
+            client.call(decide).await.unwrap(),
+            ServerMessage::Done { .. }
+        ));
         let said = bot_says(&mut seen).await;
         assert_eq!(said[said.len() - 2..], outcome);
     }
@@ -1512,19 +1782,39 @@ async fn harness_permission_request_is_decided_by_the_user() {
     for asked in ["danger, then give up", "danger, then fail"] {
         client.call(say(asked)).await.unwrap();
         let approval = waiting_approval(&mut seen).await;
-        let decide = Command::Decide { approval: approval.id, allow: false };
+        let decide = Command::Decide {
+            approval: approval.id,
+            allow: false,
+        };
         client.call(decide).await.unwrap();
-        assert_eq!(bot_says(&mut seen).await, ["Action: You denied rm -rf build"], "{asked}");
+        assert_eq!(
+            bot_says(&mut seen).await,
+            ["Action: You denied rm -rf build"],
+            "{asked}"
+        );
     }
     // Marked, so an engine taking over reads it as the user's decision.
-    let denials = history(&client).await.into_iter().filter(|m| m.text.starts_with("You denied"));
+    let denials = history(&client)
+        .await
+        .into_iter()
+        .filter(|m| m.text.starts_with("You denied"));
     assert!(denials.clone().count() == 3 && denials.clone().all(|m| m.mark == Some(Mark::Denied)));
-    let problems: Vec<_> = history(&client).await.into_iter().filter(|m| m.role == Role::Problem).collect();
+    let problems: Vec<_> = history(&client)
+        .await
+        .into_iter()
+        .filter(|m| m.role == Role::Problem)
+        .collect();
     assert!(problems.is_empty(), "{problems:?}");
     // The conversation goes on with the same harness.
     client.call(say("hi")).await.unwrap();
     assert_eq!(bot_says(&mut seen).await.last().unwrap(), "You said: hi");
-    assert_eq!(agent_log(&home.0).iter().filter(|entry| entry[0] == "new").count(), 1);
+    assert_eq!(
+        agent_log(&home.0)
+            .iter()
+            .filter(|entry| entry[0] == "new")
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -1546,12 +1836,21 @@ async fn harness_is_put_in_the_mode_in_which_it_asks_on_every_session() {
     client.call(say("still there?")).await.unwrap();
     bot_says(&mut seen).await;
     let log = agent_log(&home.0);
-    assert_eq!(log[3..5], [vec!["load", "first-session"], vec!["mode", "first-session", "careful"]]);
+    assert_eq!(
+        log[3..5],
+        [
+            vec!["load", "first-session"],
+            vec!["mode", "first-session", "careful"]
+        ]
+    );
 
     // One that leaves it in the middle of a turn is put back at once.
     client.call(say("drift away")).await.unwrap();
     assert_eq!(bot_says(&mut seen).await.last().unwrap(), "still here");
-    assert_eq!(agent_log(&home.0).last().unwrap(), &["mode", "first-session", "careful"]);
+    assert_eq!(
+        agent_log(&home.0).last().unwrap(),
+        &["mode", "first-session", "careful"]
+    );
 }
 
 #[tokio::test]
@@ -1564,12 +1863,18 @@ async fn harness_that_will_not_ask_is_given_nothing_to_do() {
     client.call(say("delete everything")).await.unwrap();
     let said = bot_says(&mut seen).await;
     assert_eq!(said.len(), 2, "{said:?}");
-    assert!(said[1].starts_with("Problem: Something went wrong"), "{said:?}");
+    assert!(
+        said[1].starts_with("Problem: Something went wrong"),
+        "{said:?}"
+    );
     let log = agent_log(&home.0);
     assert!(log.iter().all(|entry| entry[0] != "prompt"), "{log:?}");
     assert_eq!(log.last().unwrap(), &["mode", "first-session", "careful"]);
     let why = details(&client, None).await;
-    assert!(why.contains("would not switch to its mode `careful`"), "{why}");
+    assert!(
+        why.contains("would not switch to its mode `careful`"),
+        "{why}"
+    );
     // The session is not kept, so the next one is told who the bot is.
     assert!(!home.0.join("bots/pal/session").exists());
 
@@ -1588,10 +1893,18 @@ async fn harness_that_will_not_ask_is_given_nothing_to_do() {
 async fn an_engine_that_cannot_be_made_to_ask_says_so() {
     let home = Home::new("unasked");
     let (client, _seen) = observed(&home.0, "laptop", true).await;
-    let ServerMessage::Engines { engines, .. } = client.call(Command::Engines).await.unwrap() else {
+    let ServerMessage::Engines { engines, .. } = client.call(Command::Engines).await.unwrap()
+    else {
         panic!("expected the engines");
     };
-    let asks = |name: &str| engines.iter().find(|e| e.name == name).unwrap().capabilities.asks_before_acting;
+    let asks = |name: &str| {
+        engines
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap()
+            .capabilities
+            .asks_before_acting
+    };
     for name in ["opencode", "codex", "claude", "omp", "openai"] {
         assert!(asks(name), "{name}");
     }
@@ -1599,8 +1912,14 @@ async fn an_engine_that_cannot_be_made_to_ask_says_so() {
 
     let warning = "Gemini CLI does not ask before it acts: what this bot runs, changes, sends or \
                    deletes will not wait for your approval.";
-    let created = client.call(create_bot("mail", "gemini", None)).await.unwrap();
-    assert!(matches!(&created, ServerMessage::Text { text, .. } if text == warning), "{created:?}");
+    let created = client
+        .call(create_bot("mail", "gemini", None))
+        .await
+        .unwrap();
+    assert!(
+        matches!(&created, ServerMessage::Text { text, .. } if text == warning),
+        "{created:?}"
+    );
     let edit = |engine: &str| Command::EditBot {
         bot: "mail".into(),
         title: "Mail bot".into(),
@@ -1626,30 +1945,60 @@ async fn bot_can_be_stopped_and_its_conversation_started_over() {
 
     client.call(say("be slow")).await.unwrap();
     // The bot is seen writing before it is done, and is busy meanwhile.
-    wait_for(&mut seen, |s| {
-        matches!(s, Seen::Chat(bot, m) if bot == "pal" && m.text == "starting" && !m.done)
-    })
+    wait_for(
+        &mut seen,
+        |s| matches!(s, Seen::Chat(bot, m) if bot == "pal" && m.text == "starting" && !m.done),
+    )
     .await;
     let unfinished = history(&client).await;
-    assert_eq!(unfinished.last().map(|m| (m.text.as_str(), m.done)), Some(("starting", false)));
+    assert_eq!(
+        unfinished.last().map(|m| (m.text.as_str(), m.done)),
+        Some(("starting", false))
+    );
 
     let stop = Command::Stop { bot: "pal".into() };
-    assert!(matches!(client.call(stop).await.unwrap(), ServerMessage::Done { .. }));
+    assert!(matches!(
+        client.call(stop).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
     // The chat says how the turn ended, and the same turn can be had again.
-    assert_eq!(bot_says(&mut seen).await, ["starting", "Problem: The bot was stopped before it finished."]);
+    assert_eq!(
+        bot_says(&mut seen).await,
+        [
+            "starting",
+            "Problem: The bot was stopped before it finished."
+        ]
+    );
     assert!(agent_log(&home.0).contains(&vec!["cancelled".to_owned()]));
-    wait_for(&mut seen, |s| matches!(s, Seen::Bots(bots) if !bots[0].busy)).await;
+    wait_for(
+        &mut seen,
+        |s| matches!(s, Seen::Bots(bots) if !bots[0].busy),
+    )
+    .await;
     let (_, stopped) = last_problem(&client).await;
-    assert_eq!((stopped.kind, stopped.retry, stopped.fix), (ProblemKind::Stopped, true, None));
+    assert_eq!(
+        (stopped.kind, stopped.retry, stopped.fix),
+        (ProblemKind::Stopped, true, None)
+    );
 
     // Starting over empties the conversation and the harness's session; the
     // bot is told who it is again.
     let over = Command::NewChat { bot: "pal".into() };
-    assert!(matches!(client.call(over).await.unwrap(), ServerMessage::Done { .. }));
-    wait_for(&mut seen, |s| matches!(s, Seen::Cleared(bot) if bot == "pal")).await;
+    assert!(matches!(
+        client.call(over).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
+    wait_for(
+        &mut seen,
+        |s| matches!(s, Seen::Cleared(bot) if bot == "pal"),
+    )
+    .await;
     assert_eq!(history(&client).await, []);
     client.call(say("hello again")).await.unwrap();
-    assert_eq!(bot_says(&mut seen).await.last().unwrap(), "You said: hello again");
+    assert_eq!(
+        bot_says(&mut seen).await.last().unwrap(),
+        "You said: hello again"
+    );
     let log = agent_log(&home.0);
     let fresh = &log[log.len() - 2..];
     assert_eq!(fresh[0][0], "new");
@@ -1671,7 +2020,10 @@ async fn missing_harness_is_told_plainly_and_the_turn_can_be_had_again() {
     let said = bot_says(&mut seen).await;
     let sentence = "Codex is not installed on the computer this bot runs on. \
                     Install it there, or choose another engine for this bot.";
-    assert_eq!(said, ["User: hi".to_owned(), format!("Problem: {sentence}")]);
+    assert_eq!(
+        said,
+        ["User: hi".to_owned(), format!("Problem: {sentence}")]
+    );
     let (message, problem) = last_problem(&client).await;
     assert_eq!(
         problem,
@@ -1687,21 +2039,42 @@ async fn missing_harness_is_told_plainly_and_the_turn_can_be_had_again() {
     // What the hub saw is kept behind the message, for whoever asks.
     for which in [None, Some(message.seq)] {
         let detail = details(&client, which).await;
-        assert!(detail.contains("cannot run `/nonexistent/harness`"), "{detail}");
+        assert!(
+            detail.contains("cannot run `/nonexistent/harness`"),
+            "{detail}"
+        );
         assert!(detail.contains("No such file"), "{detail}");
     }
-    let other = Command::ProblemDetail { bot: "pal".into(), problem: Some(1) };
-    assert_eq!(refusal(&client, other).await, "no details were kept for that message");
+    let other = Command::ProblemDetail {
+        bot: "pal".into(),
+        problem: Some(1),
+    };
+    assert_eq!(
+        refusal(&client, other).await,
+        "no details were kept for that message"
+    );
 
     // Once the harness is there, the same message is answered without being
     // said again: no second line from the user.
     point_at_fake_agent_as(&home.0, "codex", "");
     let asked = history(&client).await[0].seq;
     assert_eq!(retry(&client, None).await, asked);
-    assert_eq!(bot_says(&mut seen).await, ["Hello there", "Action: look around", "You said: hi"]);
+    assert_eq!(
+        bot_says(&mut seen).await,
+        ["Hello there", "Action: look around", "You said: hi"]
+    );
     assert_eq!(agent_log(&home.0)[1].last().unwrap(), "hi");
     let roles: Vec<Role> = history(&client).await.iter().map(|m| m.role).collect();
-    assert_eq!(roles, [Role::User, Role::Problem, Role::Bot, Role::Action, Role::Bot]);
+    assert_eq!(
+        roles,
+        [
+            Role::User,
+            Role::Problem,
+            Role::Bot,
+            Role::Action,
+            Role::Bot
+        ]
+    );
 }
 
 #[tokio::test]
@@ -1711,15 +2084,39 @@ async fn harness_turns_that_end_badly_say_which_way() {
     create_fake_bot(&client, &home.0).await;
 
     for (said, kind, retry, starts) in [
-        ("refuse this", ProblemKind::Refused, false, "fake declined to answer this."),
-        ("a tiny reply", ProblemKind::CutShort, false, "The reply was cut short"),
-        ("fumble it", ProblemKind::Tool, true, "Something the bot tried to do failed"),
-        ("explode", ProblemKind::Unknown, true, "Something went wrong and the bot could not answer."),
+        (
+            "refuse this",
+            ProblemKind::Refused,
+            false,
+            "fake declined to answer this.",
+        ),
+        (
+            "a tiny reply",
+            ProblemKind::CutShort,
+            false,
+            "The reply was cut short",
+        ),
+        (
+            "fumble it",
+            ProblemKind::Tool,
+            true,
+            "Something the bot tried to do failed",
+        ),
+        (
+            "explode",
+            ProblemKind::Unknown,
+            true,
+            "Something went wrong and the bot could not answer.",
+        ),
     ] {
         client.call(say(said)).await.unwrap();
         bot_says(&mut seen).await;
         let (message, problem) = last_problem(&client).await;
-        assert_eq!((problem.kind, problem.retry, problem.fix), (kind, retry, None), "{said}");
+        assert_eq!(
+            (problem.kind, problem.retry, problem.fix),
+            (kind, retry, None),
+            "{said}"
+        );
         assert!(message.text.starts_with(starts), "{}", message.text);
     }
     // What an engine reports may carry a token; the details do not.
@@ -1741,23 +2138,44 @@ async fn harness_turns_that_end_badly_say_which_way() {
         }
     }
     let (message, problem) = last_problem(&client).await;
-    assert_eq!((problem.kind, problem.fix), (ProblemKind::Quota, Some(Fix::ChangeEngine)));
-    assert!(message.text.starts_with("Your fake account has run out of credit or reached its usage limit."));
+    assert_eq!(
+        (problem.kind, problem.fix),
+        (ProblemKind::Quota, Some(Fix::ChangeEngine))
+    );
+    assert!(
+        message
+            .text
+            .starts_with("Your fake account has run out of credit or reached its usage limit.")
+    );
     // One message after the user's, whether or not its words were seen.
     let (asked, _) = seqs[0];
     assert!(seqs.iter().all(|(seq, _)| *seq <= asked + 1), "{seqs:?}");
     assert_eq!(message.seq, asked + 1);
     let earlier = history(&client).await;
-    assert!(earlier.iter().all(|m| !m.text.contains("You've hit")), "{earlier:?}");
+    assert!(
+        earlier.iter().all(|m| !m.text.contains("You've hit")),
+        "{earlier:?}"
+    );
 
     // A harness that wants the user to sign in says so with ACP's own code.
     point_at_fake_agent(&home.0, "locked");
     client.call(say("hi")).await.unwrap();
     bot_says(&mut seen).await;
     let (message, problem) = last_problem(&client).await;
-    assert_eq!((problem.kind, problem.retry, problem.fix), (ProblemKind::SignIn, false, Some(Fix::SignIn)));
-    assert!(message.text.starts_with("fake needs you to sign in."), "{}", message.text);
-    assert!(details(&client, None).await.contains("Authentication required"));
+    assert_eq!(
+        (problem.kind, problem.retry, problem.fix),
+        (ProblemKind::SignIn, false, Some(Fix::SignIn))
+    );
+    assert!(
+        message.text.starts_with("fake needs you to sign in."),
+        "{}",
+        message.text
+    );
+    assert!(
+        details(&client, None)
+            .await
+            .contains("Authentication required")
+    );
 }
 
 #[tokio::test]
@@ -1767,7 +2185,10 @@ async fn failed_routine_says_why_and_can_be_run_again() {
     create_fake_bot(&client, &home.0).await;
     let manifest = "title = \"Pal\"\nengine = \"opencode\"\ncommand = [\"/nonexistent/harness\"]\n";
     std::fs::write(home.0.join("bots/pal/bot.toml"), manifest).unwrap();
-    let set = Command::SetRoutine { bot: "pal".into(), routine: every_minute("brief") };
+    let set = Command::SetRoutine {
+        bot: "pal".into(),
+        routine: every_minute("brief"),
+    };
     client.call(set).await.unwrap();
     std::fs::write(
         home.0.join("bots/pal/routines.state.json"),
@@ -1777,7 +2198,11 @@ async fn failed_routine_says_why_and_can_be_run_again() {
 
     let said = bot_says(&mut seen).await;
     assert_eq!(said[0], "Routine: Summarize my inbox.");
-    assert!(said[1].starts_with("Problem: OpenCode is not installed"), "{}", said[1]);
+    assert!(
+        said[1].starts_with("Problem: OpenCode is not installed"),
+        "{}",
+        said[1]
+    );
     let (_, problem) = last_problem(&client).await;
     assert_eq!(problem.kind, ProblemKind::NotInstalled);
 
@@ -1901,9 +2326,15 @@ async fn create_model_bot(client: &Client, home: &Path) -> tokio::process::Child
         .unwrap();
     let mut port = String::new();
     let mut stdout = BufReader::new(provider.stdout.take().unwrap());
-    timeout(WAIT, stdout.read_line(&mut port)).await.unwrap().unwrap();
+    timeout(WAIT, stdout.read_line(&mut port))
+        .await
+        .unwrap()
+        .unwrap();
 
-    let created = client.call(create_bot("pal", "opencode", None)).await.unwrap();
+    let created = client
+        .call(create_bot("pal", "opencode", None))
+        .await
+        .unwrap();
     assert!(matches!(created, ServerMessage::Done { .. }), "{created:?}");
     let manifest = format!(
         "title = \"Pal\"\nengine = \"mine\"\nmodel = \"test-model\"\nkey = \"llm\"\nbase_url = \"http://127.0.0.1:{}/v1\"\n",
@@ -1941,7 +2372,10 @@ async fn model_bot_answers_with_the_tools_the_hub_gives_it() {
     assert_eq!(request["auth"], "Bearer sk-test");
     assert_eq!(request["body"]["model"], "test-model");
     let system = request["body"]["messages"][0]["content"].as_str().unwrap();
-    assert!(system.contains("# Pal") && system.contains("Sort my inbox."), "{system}");
+    assert!(
+        system.contains("# Pal") && system.contains("Sort my inbox."),
+        "{system}"
+    );
     // It is offered its own tools and the app's, and nothing like a shell.
     let offered: Vec<&str> = request["body"]["tools"]
         .as_array()
@@ -1950,9 +2384,18 @@ async fn model_bot_answers_with_the_tools_the_hub_gives_it() {
         .map(|tool| tool["function"]["name"].as_str().unwrap())
         .collect();
     let expected = [
-        "remember", "notify", "routine_set", "routine_remove", "routine_list", "session_list",
-        "session_read", "session_prompt", "mail__read_note", "mail__send_mail",
-        "mail__pay_invoice", "mail__wipe",
+        "remember",
+        "notify",
+        "routine_set",
+        "routine_remove",
+        "routine_list",
+        "session_list",
+        "session_read",
+        "session_prompt",
+        "mail__read_note",
+        "mail__send_mail",
+        "mail__pay_invoice",
+        "mail__wipe",
     ];
     assert_eq!(offered, expected);
 
@@ -1960,7 +2403,11 @@ async fn model_bot_answers_with_the_tools_the_hub_gives_it() {
     client.call(say("read the note")).await.unwrap();
     assert_eq!(
         bot_says(&mut seen).await,
-        ["User: read the note", "Action: mail: read_note", "Result: read_note ok token=s3cret"]
+        [
+            "User: read the note",
+            "Action: mail: read_note",
+            "Result: read_note ok token=s3cret"
+        ]
     );
     assert_eq!(app_calls(&home.0), "read_note {\"id\": 7}\n");
     // The model saw the earlier exchange again.
@@ -1976,13 +2423,18 @@ async fn model_bot_answers_with_the_tools_the_hub_gives_it() {
 
     // What it remembers is in its instructions from then on.
     client.call(say("remember my tea")).await.unwrap();
-    assert_eq!(bot_says(&mut seen).await[1..], ["Action: Remember a fact", "Result: Remembered."]);
+    assert_eq!(
+        bot_says(&mut seen).await[1..],
+        ["Action: Remember a fact", "Result: Remembered."]
+    );
     let memory = std::fs::read_to_string(home.0.join("bots/pal/MEMORY.md")).unwrap();
     assert_eq!(memory, "- likes hojicha\n");
     client.call(say("hello")).await.unwrap();
     bot_says(&mut seen).await;
     let log = provider_log(&home.0);
-    let system = log.last().unwrap()["body"]["messages"][0]["content"].as_str().unwrap();
+    let system = log.last().unwrap()["body"]["messages"][0]["content"]
+        .as_str()
+        .unwrap();
     assert!(system.contains("- likes hojicha"), "{system}");
 }
 
@@ -1993,7 +2445,9 @@ async fn reasoning_sent_apart_stays_out_of_the_chat_and_goes_back_to_the_model()
     let (client, mut seen) = observed(&home.0, "laptop", true).await;
     let _provider = create_model_bot(&client, &home.0).await;
     let manifest = home.0.join("bots/pal/bot.toml");
-    let thinking = std::fs::read_to_string(&manifest).unwrap().replace("test-model", "thinker");
+    let thinking = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("test-model", "thinker");
     std::fs::write(&manifest, thinking).unwrap();
 
     // The model reasons before the tool call and again before its answer.
@@ -2002,11 +2456,20 @@ async fn reasoning_sent_apart_stays_out_of_the_chat_and_goes_back_to_the_model()
     client.call(say("read the note")).await.unwrap();
     assert_eq!(
         bot_says(&mut seen).await,
-        ["User: read the note", "Action: mail: read_note", "Result: read_note ok token=s3cret"]
+        [
+            "User: read the note",
+            "Action: mail: read_note",
+            "Result: read_note ok token=s3cret"
+        ]
     );
     client.call(say("hello")).await.unwrap();
     assert_eq!(bot_says(&mut seen).await, ["User: hello", "Hi there"]);
-    assert!(history(&client).await.iter().all(|m| !m.text.contains("THOUGHT")));
+    assert!(
+        history(&client)
+            .await
+            .iter()
+            .all(|m| !m.text.contains("THOUGHT"))
+    );
 
     // Every message of the model went back with the reasoning that led to it.
     let log = provider_log(&home.0);
@@ -2015,10 +2478,21 @@ async fn reasoning_sent_apart_stays_out_of_the_chat_and_goes_back_to_the_model()
         .unwrap()
         .iter()
         .filter(|m| m["role"] == "assistant")
-        .map(|m| (m["content"].as_str().unwrap_or("(a tool call)"), m["reasoning_content"].as_str().unwrap()))
+        .map(|m| {
+            (
+                m["content"].as_str().unwrap_or("(a tool call)"),
+                m["reasoning_content"].as_str().unwrap(),
+            )
+        })
         .collect();
     let thought = "SECRET THOUGHT: what do they want?";
-    assert_eq!(returned, [("(a tool call)", thought), ("Result: read_note ok token=s3cret", thought)]);
+    assert_eq!(
+        returned,
+        [
+            ("(a tool call)", thought),
+            ("Result: read_note ok token=s3cret", thought)
+        ]
+    );
 }
 
 #[tokio::test]
@@ -2030,19 +2504,35 @@ async fn model_bot_cannot_send_without_the_user() {
 
     client.call(say("send it")).await.unwrap();
     let approval = waiting_approval(&mut seen).await;
-    assert_eq!((approval.bot.as_deref(), approval.title.as_str()), (Some("pal"), "mail: send_mail"));
-    assert!(approval.detail.contains("boss@example.com"), "{}", approval.detail);
-    let deny = Command::Decide { approval: approval.id, allow: false };
+    assert_eq!(
+        (approval.bot.as_deref(), approval.title.as_str()),
+        (Some("pal"), "mail: send_mail")
+    );
+    assert!(
+        approval.detail.contains("boss@example.com"),
+        "{}",
+        approval.detail
+    );
+    let deny = Command::Decide {
+        approval: approval.id,
+        allow: false,
+    };
     client.call(deny).await.unwrap();
     // The model is told, and nothing was sent. The line is the user's
     // decision, as with a harness bot, not a failed action or a problem.
     assert_eq!(
         bot_says(&mut seen).await,
-        ["Action: You denied mail: send_mail", "Result: error: the user denied this call"]
+        [
+            "Action: You denied mail: send_mail",
+            "Result: error: the user denied this call"
+        ]
     );
     assert_eq!(app_calls(&home.0), "");
     let kept = history(&client).await;
-    assert!(kept.iter().all(|m| !m.failed && m.role != Role::Problem), "{kept:?}");
+    assert!(
+        kept.iter().all(|m| !m.failed && m.role != Role::Problem),
+        "{kept:?}"
+    );
 }
 
 #[tokio::test]
@@ -2054,7 +2544,10 @@ async fn provider_failure_is_told_plainly_and_forgotten() {
     client.call(say("broken")).await.unwrap();
     let said = bot_says(&mut seen).await;
     let sentence = "mine did not accept the key. Check it or add a new one, then try again.";
-    assert_eq!(said, ["User: broken".to_owned(), format!("Problem: {sentence}")]);
+    assert_eq!(
+        said,
+        ["User: broken".to_owned(), format!("Problem: {sentence}")]
+    );
     let (_, problem) = last_problem(&client).await;
     let add_key = Problem {
         kind: ProblemKind::KeyRefused,
@@ -2072,7 +2565,10 @@ async fn provider_failure_is_told_plainly_and_forgotten() {
          {\"error\": {\"message\": \"bad key: Bearer [hidden]\"}}"
     );
     let on_disk = std::fs::read_to_string(home.0.join("bots/pal/problems.jsonl")).unwrap();
-    assert!(!on_disk.contains("sk-test") && !said.concat().contains("sk-test"), "{on_disk}");
+    assert!(
+        !on_disk.contains("sk-test") && !said.concat().contains("sk-test"),
+        "{on_disk}"
+    );
 
     // The failed turn is not part of what the model is shown next.
     client.call(say("hello")).await.unwrap();
@@ -2082,22 +2578,54 @@ async fn provider_failure_is_told_plainly_and_forgotten() {
 
     // Each way a provider fails has its own words and its own way out.
     for (said, kind, retry, fix, starts) in [
-        ("empty", ProblemKind::Quota, false, Some(Fix::ChangeEngine), "Your mine account has run out of credit"),
-        ("busy", ProblemKind::RateLimited, true, None, "mine is getting too many requests right now."),
-        ("nomodel", ProblemKind::UnknownModel, false, Some(Fix::ChangeEngine), "mine does not know the model"),
-        ("taboo", ProblemKind::Refused, false, None, "mine declined to answer this."),
+        (
+            "empty",
+            ProblemKind::Quota,
+            false,
+            Some(Fix::ChangeEngine),
+            "Your mine account has run out of credit",
+        ),
+        (
+            "busy",
+            ProblemKind::RateLimited,
+            true,
+            None,
+            "mine is getting too many requests right now.",
+        ),
+        (
+            "nomodel",
+            ProblemKind::UnknownModel,
+            false,
+            Some(Fix::ChangeEngine),
+            "mine does not know the model",
+        ),
+        (
+            "taboo",
+            ProblemKind::Refused,
+            false,
+            None,
+            "mine declined to answer this.",
+        ),
     ] {
         client.call(say(said)).await.unwrap();
         bot_says(&mut seen).await;
         let (message, problem) = last_problem(&client).await;
-        assert_eq!((problem.kind, problem.retry, problem.fix), (kind, retry, fix), "{said}");
+        assert_eq!(
+            (problem.kind, problem.retry, problem.fix),
+            (kind, retry, fix),
+            "{said}"
+        );
         assert!(message.text.starts_with(starts), "{}", message.text);
     }
     // A reply that ran into the length limit is still what the model said.
     client.call(say("essay")).await.unwrap();
     let cut = bot_says(&mut seen).await;
     assert_eq!(cut[1], "It was a dark and");
-    assert!(cut[2].starts_with("Problem: The reply was cut short"), "{}", cut[2]);
+    assert!(
+        cut[2].starts_with("Problem: The reply was cut short"),
+        "{}",
+        cut[2]
+    );
     client.call(say("hello")).await.unwrap();
     bot_says(&mut seen).await;
     let log = provider_log(&home.0);
@@ -2107,27 +2635,49 @@ async fn provider_failure_is_told_plainly_and_forgotten() {
         .iter()
         .filter_map(|m| m["content"].as_str())
         .collect();
-    assert!(shown.contains(&"It was a dark and") && !shown.contains(&"taboo"), "{shown:?}");
+    assert!(
+        shown.contains(&"It was a dark and") && !shown.contains(&"taboo"),
+        "{shown:?}"
+    );
 
     // A provider nobody answers at is a matter of the network.
     let manifest = home.0.join("bots/pal/bot.toml");
     let reachable = std::fs::read_to_string(&manifest).unwrap();
-    let port = reachable.split("127.0.0.1:").nth(1).unwrap().split('/').next().unwrap();
+    let port = reachable
+        .split("127.0.0.1:")
+        .nth(1)
+        .unwrap()
+        .split('/')
+        .next()
+        .unwrap();
     std::fs::write(&manifest, reachable.replace(port, "1")).unwrap();
     client.call(say("hello")).await.unwrap();
     bot_says(&mut seen).await;
     let (message, problem) = last_problem(&client).await;
     assert_eq!((problem.kind, problem.retry), (ProblemKind::Network, true));
-    assert!(message.text.starts_with("mine could not be reached."), "{}", message.text);
+    assert!(
+        message.text.starts_with("mine could not be reached."),
+        "{}",
+        message.text
+    );
     std::fs::write(&manifest, reachable).unwrap();
 
     // Without its key the bot says which key to add.
     std::fs::remove_file(home.0.join("vault-secrets.json")).unwrap();
     client.call(say("hello")).await.unwrap();
     let said = bot_says(&mut seen).await;
-    assert_eq!(said[1], "Problem: There is no key for mine yet. Add your mine key, then try again.");
+    assert_eq!(
+        said[1],
+        "Problem: There is no key for mine yet. Add your mine key, then try again."
+    );
     let (_, problem) = last_problem(&client).await;
-    assert_eq!(problem, Problem { kind: ProblemKind::KeyMissing, ..add_key });
+    assert_eq!(
+        problem,
+        Problem {
+            kind: ProblemKind::KeyMissing,
+            ..add_key
+        }
+    );
 }
 
 #[tokio::test]
@@ -2141,7 +2691,10 @@ async fn trying_again_answers_the_failed_message_where_it_belongs() {
     client.call(say("flaky")).await.unwrap();
     bot_says(&mut seen).await;
     let (_, problem) = last_problem(&client).await;
-    assert_eq!((problem.kind, problem.retry), (ProblemKind::Unavailable, true));
+    assert_eq!(
+        (problem.kind, problem.retry),
+        (ProblemKind::Unavailable, true)
+    );
     let asked = history(&client).await[0].seq;
     assert_eq!(retry(&client, None).await, asked);
     assert_eq!(bot_says(&mut seen).await, ["Better now"]);
@@ -2157,25 +2710,45 @@ async fn trying_again_answers_the_failed_message_where_it_belongs() {
     assert_eq!(bot_says(&mut seen).await, ["User: wobbly", "Better now"]);
     let kept = history(&client).await;
     let texts: Vec<&str> = kept.iter().map(|m| m.text.as_str()).collect();
-    assert_eq!(texts[texts.len() - 4..], ["hello", "Hi there", "wobbly", "Better now"]);
+    assert_eq!(
+        texts[texts.len() - 4..],
+        ["hello", "Hi there", "wobbly", "Better now"]
+    );
     assert_eq!(kept[kept.len() - 2].seq, repeated);
     // The model was asked the same thing both times, and nothing else.
     let asked: Vec<&str> = provider_log(&home.0)
         .iter()
-        .map(|request| request["body"]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_owned())
+        .map(|request| {
+            request["body"]["messages"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()["content"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
         .map(|said| if said == "wobbly" { "wobbly" } else { "other" })
         .collect();
     assert_eq!(asked.iter().filter(|said| **said == "wobbly").count(), 2);
 
     // Reading the details is reading; trying again is taking part.
     let addr = std::fs::read_to_string(home.0.join("listen")).unwrap();
-    let mut tablet = Connection::connect(&addr, &pair(&home.0, "tablet", false)).await.unwrap();
-    let detail = Command::ProblemDetail { bot: "pal".into(), problem: Some(failed.seq) };
+    let mut tablet = Connection::connect(&addr, &pair(&home.0, "tablet", false))
+        .await
+        .unwrap();
+    let detail = Command::ProblemDetail {
+        bot: "pal".into(),
+        problem: Some(failed.seq),
+    };
     let ServerMessage::Text { text, .. } = tablet.call(detail).await.unwrap() else {
         panic!("a read-only device could not read the details");
     };
     assert!(text.contains("the provider answered 500"), "{text}");
-    let again = Command::Retry { bot: "pal".into(), problem: None };
+    let again = Command::Retry {
+        bot: "pal".into(),
+        problem: None,
+    };
     let ServerMessage::Failed { message, .. } = tablet.call(again).await.unwrap() else {
         panic!("a read-only device had the bot try again");
     };
@@ -2184,9 +2757,19 @@ async fn trying_again_answers_the_failed_message_where_it_belongs() {
     // A new conversation has no problems to look back at.
     let over = Command::NewChat { bot: "pal".into() };
     client.call(over).await.unwrap();
-    wait_for(&mut seen, |s| matches!(s, Seen::Cleared(bot) if bot == "pal")).await;
-    let none = Command::Retry { bot: "pal".into(), problem: None };
-    assert_eq!(refusal(&client, none).await, "this bot has had no problem in this conversation");
+    wait_for(
+        &mut seen,
+        |s| matches!(s, Seen::Cleared(bot) if bot == "pal"),
+    )
+    .await;
+    let none = Command::Retry {
+        bot: "pal".into(),
+        problem: None,
+    };
+    assert_eq!(
+        refusal(&client, none).await,
+        "this bot has had no problem in this conversation"
+    );
 }
 
 /// What the model provider was last asked: the model, and its messages.
@@ -2196,9 +2779,17 @@ fn last_request(home: &Path) -> (String, Vec<(String, String)>) {
         .as_array()
         .unwrap()
         .iter()
-        .map(|m| (m["role"].as_str().unwrap().to_owned(), m["content"].as_str().unwrap().to_owned()))
+        .map(|m| {
+            (
+                m["role"].as_str().unwrap().to_owned(),
+                m["content"].as_str().unwrap().to_owned(),
+            )
+        })
         .collect();
-    (request["body"]["model"].as_str().unwrap().to_owned(), messages)
+    (
+        request["body"]["model"].as_str().unwrap().to_owned(),
+        messages,
+    )
 }
 
 #[tokio::test]
@@ -2220,16 +2811,32 @@ async fn a_bot_stays_the_same_bot_when_its_engine_or_model_changes() {
     // handed the conversation: not the old model's context, but what was
     // said, in front of the message it is to answer.
     std::fs::write(&manifest, on_provider.replace("test-model", "other-model")).unwrap();
-    assert_eq!(now_answered_by(&mut seen).await, "Now answered by mine (other-model).");
+    assert_eq!(
+        now_answered_by(&mut seen).await,
+        "Now answered by mine (other-model)."
+    );
     client.call(say("and you are?")).await.unwrap();
-    assert_eq!(bot_says(&mut seen).await, ["User: and you are?", "Hi there"]);
+    assert_eq!(
+        bot_says(&mut seen).await,
+        ["User: and you are?", "Hi there"]
+    );
     let (model, messages) = last_request(&home.0);
     assert_eq!((model.as_str(), messages.len()), ("other-model", 2));
     // Instructions and memory were never the engine's to keep.
-    assert!(messages[0].1.contains("# Pal") && messages[0].1.contains("- likes hojicha"), "{}", messages[0].1);
+    assert!(
+        messages[0].1.contains("# Pal") && messages[0].1.contains("- likes hojicha"),
+        "{}",
+        messages[0].1
+    );
     let told = &messages[1].1;
-    assert!(told.starts_with("(You are the same bot as before"), "{told}");
-    assert!(told.ends_with(&format!("{so_far}\n)\n\nand you are?")), "{told}");
+    assert!(
+        told.starts_with("(You are the same bot as before"),
+        "{told}"
+    );
+    assert!(
+        told.ends_with(&format!("{so_far}\n)\n\nand you are?")),
+        "{told}"
+    );
     // The second message to the same model is just the message.
     client.call(say("hello")).await.unwrap();
     bot_says(&mut seen).await;
@@ -2243,11 +2850,22 @@ async fn a_bot_stays_the_same_bot_when_its_engine_or_model_changes() {
     point_at_fake_agent(&home.0, "");
     assert_eq!(now_answered_by(&mut seen).await, "Now answered by fake.");
     client.call(say("still you?")).await.unwrap();
-    assert_eq!(bot_says(&mut seen).await.last().unwrap(), "You said: still you?");
+    assert_eq!(
+        bot_says(&mut seen).await.last().unwrap(),
+        "You said: still you?"
+    );
     let log = agent_log(&home.0);
     assert_eq!((log.len(), log[0][0].as_str(), log[1].len()), (2, "new", 3));
-    assert!(log[1][1].contains("# Pal") && log[1][1].contains("- likes hojicha"), "{}", log[1][1]);
-    assert!(log[1][2].ends_with(&format!("{so_far}\n)\n\nstill you?")), "{}", log[1][2]);
+    assert!(
+        log[1][1].contains("# Pal") && log[1][1].contains("- likes hojicha"),
+        "{}",
+        log[1][1]
+    );
+    assert!(
+        log[1][2].ends_with(&format!("{so_far}\n)\n\nstill you?")),
+        "{}",
+        log[1][2]
+    );
     let so_far = format!(
         "{so_far}\nUser: still you?\nYou: Hello there\nYou did: look around\nYou: You said: still you?"
     );
@@ -2257,21 +2875,34 @@ async fn a_bot_stays_the_same_bot_when_its_engine_or_model_changes() {
     point_at_fake_agent_as(&home.0, "other", "");
     assert_eq!(now_answered_by(&mut seen).await, "Now answered by other.");
     client.call(say("and now?")).await.unwrap();
-    assert_eq!(bot_says(&mut seen).await.last().unwrap(), "You said: and now?");
+    assert_eq!(
+        bot_says(&mut seen).await.last().unwrap(),
+        "You said: and now?"
+    );
     let log = agent_log(&home.0);
     assert_eq!((log.len(), log[2][0].as_str(), log[3].len()), (4, "new", 3));
-    assert!(log[3][2].ends_with(&format!("{so_far}\n)\n\nand now?")), "{}", log[3][2]);
+    assert!(
+        log[3][2].ends_with(&format!("{so_far}\n)\n\nand now?")),
+        "{}",
+        log[3][2]
+    );
 
     // Harness to provider, the one from the beginning. What it knew then is
     // out of date and is not what it is shown: it gets the transcript too.
     std::fs::write(&manifest, &on_provider).unwrap();
-    assert_eq!(now_answered_by(&mut seen).await, "Now answered by mine (test-model).");
+    assert_eq!(
+        now_answered_by(&mut seen).await,
+        "Now answered by mine (test-model)."
+    );
     client.call(say("back again")).await.unwrap();
     assert_eq!(bot_says(&mut seen).await, ["User: back again", "Hi there"]);
     let (model, messages) = last_request(&home.0);
     assert_eq!((model.as_str(), messages.len()), ("test-model", 2));
     let told = &messages[1].1;
-    assert!(told.contains("User: still you?\nYou: Hello there"), "{told}");
+    assert!(
+        told.contains("User: still you?\nYou: Hello there"),
+        "{told}"
+    );
     assert!(told.ends_with("User: and now?\nYou: Hello there\nYou did: look around\nYou: You said: and now?\n)\n\nback again"), "{told}");
 
     // An edit from an app says so at once, before anything is said.
@@ -2283,16 +2914,28 @@ async fn a_bot_stays_the_same_bot_when_its_engine_or_model_changes() {
         cwd: None,
         instructions: "Sort my inbox.".into(),
     };
-    assert!(matches!(client.call(edit).await.unwrap(), ServerMessage::Done { .. }));
-    assert_eq!(now_answered_by(&mut seen).await, "Now answered by Ollama (llama3).");
+    assert!(matches!(
+        client.call(edit).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
+    assert_eq!(
+        now_answered_by(&mut seen).await,
+        "Now answered by Ollama (llama3)."
+    );
 
     // It was one conversation all along, with a quiet line at each change.
     let kept = history(&client).await;
-    let changes = kept.iter().filter(|m| m.mark == Some(Mark::EngineChanged)).count();
+    let changes = kept
+        .iter()
+        .filter(|m| m.mark == Some(Mark::EngineChanged))
+        .count();
     assert_eq!(changes, 5);
     assert_eq!(kept[0].text, "remember my tea");
     assert!(kept.windows(2).all(|pair| pair[0].seq < pair[1].seq));
-    assert!(!home.0.join("bots/pal/chats").exists(), "the conversation was never started over");
+    assert!(
+        !home.0.join("bots/pal/chats").exists(),
+        "the conversation was never started over"
+    );
 }
 
 #[tokio::test]
@@ -2308,7 +2951,10 @@ async fn a_harness_that_lost_its_session_is_told_the_conversation_again() {
     client.call(say("explode")).await.unwrap();
     bot_says(&mut seen).await;
     client.call(say("who is my cat?")).await.unwrap();
-    assert_eq!(bot_says(&mut seen).await.last().unwrap(), "You said: who is my cat?");
+    assert_eq!(
+        bot_says(&mut seen).await.last().unwrap(),
+        "You said: who is my cat?"
+    );
 
     // Same engine, so the chat has no line about a change; but the new
     // session starts from what was said. The turn that failed is not in it.
@@ -2326,7 +2972,10 @@ async fn a_harness_that_lost_its_session_is_told_the_conversation_again() {
 async fn bot_engine_can_be_changed_once_its_key_is_stored() {
     let home = Home::new("edit");
     let (client, mut seen) = observed(&home.0, "laptop", true).await;
-    client.call(create_bot("mail", "codex", None)).await.unwrap();
+    client
+        .call(create_bot("mail", "codex", None))
+        .await
+        .unwrap();
 
     let engines = || async {
         match client.call(Command::Engines).await.unwrap() {
@@ -2345,17 +2994,28 @@ async fn bot_engine_can_be_changed_once_its_key_is_stored() {
     // both of their platforms, and Kimi's command line as a harness.
     for provider in ["deepseek", "zhipu", "zhipu-cn", "moonshot", "moonshot-cn"] {
         let listed = before.iter().find(|e| e.name == provider).unwrap();
-        assert_eq!((listed.kind, listed.ready), (mphant_protocol::EngineKind::Provider, false));
+        assert_eq!(
+            (listed.kind, listed.ready),
+            (mphant_protocol::EngineKind::Provider, false)
+        );
     }
     let kimi = before.iter().find(|e| e.name == "kimi").unwrap();
     assert_eq!(kimi.kind, mphant_protocol::EngineKind::Harness);
     // What each can do is said, not left to the apps to guess by name.
     assert!(kimi.capabilities.shell && kimi.capabilities.resumes);
     let openai = before.iter().find(|e| e.name == "openai").unwrap();
-    assert!(!openai.capabilities.shell && !openai.capabilities.files && !openai.capabilities.resumes);
+    assert!(
+        !openai.capabilities.shell && !openai.capabilities.files && !openai.capabilities.resumes
+    );
 
-    let secret = Command::SetSecret { name: "openai".into(), secret: "sk-live".into() };
-    assert!(matches!(client.call(secret).await.unwrap(), ServerMessage::Done { .. }));
+    let secret = Command::SetSecret {
+        name: "openai".into(),
+        secret: "sk-live".into(),
+    };
+    assert!(matches!(
+        client.call(secret).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
     assert_eq!(ready(&engines().await, "openai"), Some(true));
 
     let edit = |engine: &str, model: Option<&str>| Command::EditBot {
@@ -2366,7 +3026,10 @@ async fn bot_engine_can_be_changed_once_its_key_is_stored() {
         cwd: None,
         instructions: "Answer letters.".into(),
     };
-    assert_eq!(refusal(&client, edit("openai", None)).await, "the engine `openai` needs a model");
+    assert_eq!(
+        refusal(&client, edit("openai", None)).await,
+        "the engine `openai` needs a model"
+    );
     let edited = client.call(edit("openai", Some("gpt-5"))).await.unwrap();
     assert!(matches!(edited, ServerMessage::Done { .. }), "{edited:?}");
     wait_for(&mut seen, |s| {
@@ -2383,13 +3046,21 @@ async fn bot_engine_can_be_changed_once_its_key_is_stored() {
 
     // A bot cannot replace a key, and nothing reads one back.
     let addr = std::fs::read_to_string(home.0.join("listen")).unwrap();
-    let mut bot = Connection::connect(&addr, &pair(&home.0, "bot:mail", true)).await.unwrap();
-    let steal = Command::SetSecret { name: "openai".into(), secret: "sk-other".into() };
+    let mut bot = Connection::connect(&addr, &pair(&home.0, "bot:mail", true))
+        .await
+        .unwrap();
+    let steal = Command::SetSecret {
+        name: "openai".into(),
+        secret: "sk-other".into(),
+    };
     let ServerMessage::Failed { message, .. } = bot.call(steal).await.unwrap() else {
         panic!("a bot changed a secret");
     };
     assert_eq!(message, "bots cannot change secrets");
-    let vault = Vault { home: home.0.clone(), backend: Backend::File };
+    let vault = Vault {
+        home: home.0.clone(),
+        backend: Backend::File,
+    };
     assert_eq!(vault.get("openai").unwrap(), "sk-live");
 }
 
@@ -2413,11 +3084,16 @@ async fn start_voice_provider(log: Arc<std::sync::Mutex<Vec<Value>>>) -> u16 {
             tokio::spawn(async move {
                 let note = |entry: Value| log.lock().unwrap().push(entry);
                 let dialled = |request: &Request, response: Response| {
-                    let key = request.headers().get("authorization").and_then(|v| v.to_str().ok());
+                    let key = request
+                        .headers()
+                        .get("authorization")
+                        .and_then(|v| v.to_str().ok());
                     note(json!({"dialled": request.uri().to_string(), "auth": key}));
                     Ok(response)
                 };
-                let mut socket = tokio_tungstenite::accept_hdr_async(stream, dialled).await.unwrap();
+                let mut socket = tokio_tungstenite::accept_hdr_async(stream, dialled)
+                    .await
+                    .unwrap();
                 let event = |body: Value| Message::text(body.to_string());
                 let speech = |bytes: &str| BASE64.encode(bytes);
                 while let Some(Ok(Message::Text(text))) = socket.next().await {
@@ -2503,19 +3179,40 @@ async fn voice_call_connects_the_device_to_a_speech_model_that_acts_as_the_bot()
 
     // No model, no call; and only providers with such a model can be chosen.
     let unset = refusal(&client, start()).await;
-    assert!(unset.starts_with("no voice model is chosen for this machine"), "{unset}");
-    let wrong = refusal(&client, Command::SetVoice { voice: Some(voice("groq")) }).await;
-    assert!(wrong.starts_with("`groq` has no voice model known here"), "{wrong}");
-    let chosen = client.call(Command::SetVoice { voice: Some(voice("openai")) }).await.unwrap();
+    assert!(
+        unset.starts_with("no voice model is chosen for this machine"),
+        "{unset}"
+    );
+    let wrong = refusal(
+        &client,
+        Command::SetVoice {
+            voice: Some(voice("groq")),
+        },
+    )
+    .await;
+    assert!(
+        wrong.starts_with("`groq` has no voice model known here"),
+        "{wrong}"
+    );
+    let chosen = client
+        .call(Command::SetVoice {
+            voice: Some(voice("openai")),
+        })
+        .await
+        .unwrap();
     assert!(matches!(chosen, ServerMessage::Done { .. }), "{chosen:?}");
-    let ServerMessage::Voice { voice: saved, .. } = client.call(Command::Voice).await.unwrap() else {
+    let ServerMessage::Voice { voice: saved, .. } = client.call(Command::Voice).await.unwrap()
+    else {
         panic!("the voice settings were not returned");
     };
     assert_eq!(saved, Some(voice("openai")));
     // Without the provider's key nothing is dialled. The caller is told in
     // plain words, and the chat has the same with the key to add.
     let keyless = refusal(&client, start()).await;
-    assert_eq!(keyless, "There is no key for OpenAI yet. Add your OpenAI key, then try again.");
+    assert_eq!(
+        keyless,
+        "There is no key for OpenAI yet. Add your OpenAI key, then try again."
+    );
     let (message, problem) = last_problem(&client).await;
     assert_eq!(message.text, keyless);
     let add_key = Problem {
@@ -2527,9 +3224,15 @@ async fn voice_call_connects_the_device_to_a_speech_model_that_acts_as_the_bot()
     };
     assert_eq!(problem, add_key);
     // A call ended no message, so there is nothing to send again.
-    let again = Command::Retry { bot: "pal".into(), problem: None };
+    let again = Command::Retry {
+        bot: "pal".into(),
+        problem: None,
+    };
     let nothing = refusal(&client, again).await;
-    assert!(nothing.starts_with("that problem did not end a message"), "{nothing}");
+    assert!(
+        nothing.starts_with("that problem did not end a message"),
+        "{nothing}"
+    );
 
     // A provider of the user's own, as `voice.toml` allows.
     let log = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -2539,20 +3242,34 @@ async fn voice_call_connects_the_device_to_a_speech_model_that_acts_as_the_bot()
          base_url = \"http://127.0.0.1:{port}/v1\"\nkey = \"voice-key\"\n"
     );
     std::fs::write(home.0.join("voice.toml"), config).unwrap();
-    let vault = Vault { home: home.0.clone(), backend: Backend::File };
+    let vault = Vault {
+        home: home.0.clone(),
+        backend: Backend::File,
+    };
     vault.set("voice-key", "sk-voice").unwrap();
 
     // The bot's engine has its own memory of the chat before the call.
     client.call(say("hi")).await.unwrap();
     bot_says(&mut seen).await;
-    assert!(matches!(client.call(start()).await.unwrap(), ServerMessage::Done { .. }));
+    assert!(matches!(
+        client.call(start()).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
     client.send_audio(b"hello".to_vec());
 
     // The user cut in, was written down, and the model answered in its own
     // voice, using one of the bot's tools on the way.
     wait_for(&mut seen, |s| matches!(s, Seen::CallInterrupted)).await;
-    wait_for(&mut seen, |s| matches!(s, Seen::CallAudio(audio) if audio == b"VOICE1")).await;
-    wait_for(&mut seen, |s| matches!(s, Seen::CallAudio(audio) if audio == b"VOICE2")).await;
+    wait_for(
+        &mut seen,
+        |s| matches!(s, Seen::CallAudio(audio) if audio == b"VOICE1"),
+    )
+    .await;
+    wait_for(
+        &mut seen,
+        |s| matches!(s, Seen::CallAudio(audio) if audio == b"VOICE2"),
+    )
+    .await;
     let memory = std::fs::read_to_string(home.0.join("bots/pal/MEMORY.md")).unwrap();
     assert_eq!(memory, "- likes hojicha\n");
     let kept: Vec<String> = history(&client)
@@ -2563,19 +3280,39 @@ async fn voice_call_connects_the_device_to_a_speech_model_that_acts_as_the_bot()
             role => format!("{role:?}: {}", m.text),
         })
         .collect();
-    assert_eq!(kept[kept.len() - 4..], ["User: what do I like", "You like ", "Action: Remember a fact", "tea."]);
+    assert_eq!(
+        kept[kept.len() - 4..],
+        [
+            "User: what do I like",
+            "You like ",
+            "Action: Remember a fact",
+            "tea."
+        ]
+    );
 
     // The session was set up as the bot, with its tools and one that reaches
     // its engine, and the key went only to the provider.
     {
         let log = log.lock().unwrap();
-        assert_eq!(log[0], json!({"dialled": "/v1/realtime?model=voice-model", "auth": "Bearer sk-voice"}));
+        assert_eq!(
+            log[0],
+            json!({"dialled": "/v1/realtime?model=voice-model", "auth": "Bearer sk-voice"})
+        );
         let session = &log[1]["session"];
-        assert_eq!((&log[1]["type"], &session["type"]), (&json!("session.update"), &json!("realtime")));
+        assert_eq!(
+            (&log[1]["type"], &session["type"]),
+            (&json!("session.update"), &json!("realtime"))
+        );
         let told = session["instructions"].as_str().unwrap();
-        assert!(told.contains("# Pal") && told.contains("This is a voice call"), "{told}");
+        assert!(
+            told.contains("# Pal") && told.contains("This is a voice call"),
+            "{told}"
+        );
         assert_eq!(session["audio"]["output"]["voice"], "marin");
-        assert_eq!(session["audio"]["input"]["format"], json!({"type": "audio/pcm", "rate": 24000}));
+        assert_eq!(
+            session["audio"]["input"]["format"],
+            json!({"type": "audio/pcm", "rate": 24000})
+        );
         let offered: Vec<&str> = session["tools"]
             .as_array()
             .unwrap()
@@ -2585,9 +3322,16 @@ async fn voice_call_connects_the_device_to_a_speech_model_that_acts_as_the_bot()
                 tool["name"].as_str().unwrap()
             })
             .collect();
-        assert!(offered.contains(&"remember") && offered.last() == Some(&"work"), "{offered:?}");
-        assert_eq!(log[2]["session"]["audio"]["input"]["transcription"]["model"], "stt-test");
-        let result = json!({"type": "function_call_output", "call_id": "c1", "output": "Remembered."});
+        assert!(
+            offered.contains(&"remember") && offered.last() == Some(&"work"),
+            "{offered:?}"
+        );
+        assert_eq!(
+            log[2]["session"]["audio"]["input"]["transcription"]["model"],
+            "stt-test"
+        );
+        let result =
+            json!({"type": "function_call_output", "call_id": "c1", "output": "Remembered."});
         assert_eq!(log[3]["item"], result);
         assert_eq!(log[4]["type"], "response.create");
     }
@@ -2598,18 +3342,34 @@ async fn voice_call_connects_the_device_to_a_speech_model_that_acts_as_the_bot()
     let worked = chat_lines(&mut seen, 4).await;
     assert_eq!(
         worked,
-        ["Action: From the call: say hi", "Hello there", "Action: look around", "You said: say hi"]
-            .map(|line| line.replace("You said: say hi", &worked[3]))
+        [
+            "Action: From the call: say hi",
+            "Hello there",
+            "Action: look around",
+            "You said: say hi"
+        ]
+        .map(|line| line.replace("You said: say hi", &worked[3]))
     );
     let prompt = agent_log(&home.0).pop().unwrap().pop().unwrap();
-    assert!(prompt.contains("User: what do I like\nYou: You like tea."), "{prompt}");
+    assert!(
+        prompt.contains("User: what do I like\nYou: You like tea."),
+        "{prompt}"
+    );
     assert!(prompt.ends_with("\n\nsay hi"), "{prompt}");
     let deadline = tokio::time::Instant::now() + WAIT;
     let handed_back = loop {
-        let found = log.lock().unwrap().iter().find(|e| e["item"]["call_id"] == "c2").cloned();
+        let found = log
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| e["item"]["call_id"] == "c2")
+            .cloned();
         match found {
             Some(entry) => break entry,
-            None => assert!(tokio::time::Instant::now() < deadline, "the result never went back"),
+            None => assert!(
+                tokio::time::Instant::now() < deadline,
+                "the result never went back"
+            ),
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
@@ -2619,12 +3379,25 @@ async fn voice_call_connects_the_device_to_a_speech_model_that_acts_as_the_bot()
     // What the provider reports during a call is told the same plain way,
     // without the key it may quote.
     client.send_audio(b"oops".to_vec());
-    wait_for(&mut seen, |s| matches!(s, Seen::Chat(_, m) if m.role == Role::Problem)).await;
+    wait_for(
+        &mut seen,
+        |s| matches!(s, Seen::Chat(_, m) if m.role == Role::Problem),
+    )
+    .await;
     let (message, problem) = last_problem(&client).await;
-    assert_eq!(message.text, "mine is getting too many requests right now. Wait a moment and try again.");
-    assert_eq!((problem.kind, problem.retry), (ProblemKind::RateLimited, false));
+    assert_eq!(
+        message.text,
+        "mine is getting too many requests right now. Wait a moment and try again."
+    );
+    assert_eq!(
+        (problem.kind, problem.retry),
+        (ProblemKind::RateLimited, false)
+    );
     let detail = details(&client, None).await;
-    assert!(detail.contains("slow down, [hidden]") && !detail.contains("sk-voice"), "{detail}");
+    assert!(
+        detail.contains("slow down, [hidden]") && !detail.contains("sk-voice"),
+        "{detail}"
+    );
 
     // When the provider hangs up, the device is told why.
     client.send_audio(b"bye".to_vec());
@@ -2639,13 +3412,17 @@ async fn voice_call_connects_the_device_to_a_speech_model_that_acts_as_the_bot()
         ("bot:caller", true, "bots cannot place calls"),
         ("tablet", false, "this device is paired read-only"),
     ] {
-        let mut other = Connection::connect(&addr, &pair(&home.0, device, control)).await.unwrap();
+        let mut other = Connection::connect(&addr, &pair(&home.0, device, control))
+            .await
+            .unwrap();
         let ServerMessage::Failed { message, .. } = other.call(start()).await.unwrap() else {
             panic!("{device} placed a call");
         };
         assert_eq!(message, refused);
     }
-    let mut bot = Connection::connect(&addr, &pair(&home.0, "bot:x", true)).await.unwrap();
+    let mut bot = Connection::connect(&addr, &pair(&home.0, "bot:x", true))
+        .await
+        .unwrap();
     let ServerMessage::Failed { message, .. } =
         bot.call(Command::SetVoice { voice: None }).await.unwrap()
     else {
@@ -2669,25 +3446,40 @@ async fn hanging_up_ends_the_call_at_the_provider() {
     std::fs::write(home.0.join("voice.toml"), config).unwrap();
 
     let start = Command::StartCall { bot: "pal".into() };
-    assert!(matches!(client.call(start).await.unwrap(), ServerMessage::Done { .. }));
+    assert!(matches!(
+        client.call(start).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
     client.send_audio(b"hello".to_vec());
     wait_for(&mut seen, |s| matches!(s, Seen::CallAudio(_))).await;
     {
         let log = log.lock().unwrap();
-        assert_eq!(log[0], json!({"dialled": "/v1/realtime?model=grok%20voice", "auth": null}));
+        assert_eq!(
+            log[0],
+            json!({"dialled": "/v1/realtime?model=grok%20voice", "auth": null})
+        );
         let session = &log[1]["session"];
-        assert_eq!((&session["voice"], &session["turn_detection"]["type"]), (&json!("eve"), &json!("server_vad")));
+        assert_eq!(
+            (&session["voice"], &session["turn_detection"]["type"]),
+            (&json!("eve"), &json!("server_vad"))
+        );
         assert!(session.get("type").is_none(), "{session}");
     }
 
     // After hanging up nothing more is played, and the device is not told
     // about an end it asked for itself.
-    assert!(matches!(client.call(Command::EndCall).await.unwrap(), ServerMessage::Done { .. }));
+    assert!(matches!(
+        client.call(Command::EndCall).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
     while seen.try_recv().is_ok() {}
     client.send_audio(b"hello".to_vec());
     tokio::time::sleep(Duration::from_millis(300)).await;
     while let Ok(event) = seen.try_recv() {
-        assert!(!matches!(event, Seen::CallAudio(_) | Seen::CallEnded(_)), "{event:?}");
+        assert!(
+            !matches!(event, Seen::CallAudio(_) | Seen::CallEnded(_)),
+            "{event:?}"
+        );
     }
     // What was being written when the call was cut is finished, not left open.
     assert!(history(&client).await.iter().all(|m| m.done));
@@ -2705,46 +3497,92 @@ async fn memory_is_read_and_replaced_from_a_device() {
     let home = Home::new("memory");
     let addr = start_hub(&home.0).await;
     let (events, mut seen) = mpsc::unbounded_channel();
-    let client = Client::start(addr.clone(), pair(&home.0, "laptop", true), Arc::new(Recorder(events)));
+    let client = Client::start(
+        addr.clone(),
+        pair(&home.0, "laptop", true),
+        Arc::new(Recorder(events)),
+    );
     create_fake_bot(&client, &home.0).await;
     let memory_file = home.0.join("bots/pal/MEMORY.md");
     let memory = || Command::Memory { bot: "pal".into() };
-    let remember = |text: &str| Command::SetMemory { bot: "pal".into(), text: text.into() };
+    let remember = |text: &str| Command::SetMemory {
+        bot: "pal".into(),
+        text: text.into(),
+    };
 
     assert_eq!(text(client.call(memory()).await.unwrap()), "");
-    let set = client.call(remember("- Calls the user Sho.")).await.unwrap();
+    let set = client
+        .call(remember("- Calls the user Sho."))
+        .await
+        .unwrap();
     assert!(matches!(set, ServerMessage::Done { .. }), "{set:?}");
     // Ended with a line break, so the line the bot appends next is its own.
-    assert_eq!(std::fs::read_to_string(&memory_file).unwrap(), "- Calls the user Sho.\n");
-    assert_eq!(text(client.call(memory()).await.unwrap()), "- Calls the user Sho.\n");
+    assert_eq!(
+        std::fs::read_to_string(&memory_file).unwrap(),
+        "- Calls the user Sho.\n"
+    );
+    assert_eq!(
+        text(client.call(memory()).await.unwrap()),
+        "- Calls the user Sho.\n"
+    );
 
-    let about = Command::SetUserNotes { text: "The user lives in Kyoto.".into() };
-    assert!(matches!(client.call(about).await.unwrap(), ServerMessage::Done { .. }));
-    assert_eq!(text(client.call(Command::UserNotes).await.unwrap()), "The user lives in Kyoto.\n");
+    let about = Command::SetUserNotes {
+        text: "The user lives in Kyoto.".into(),
+    };
+    assert!(matches!(
+        client.call(about).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
+    assert_eq!(
+        text(client.call(Command::UserNotes).await.unwrap()),
+        "The user lives in Kyoto.\n"
+    );
 
     let long = "a".repeat(MAX_NOTES_BYTES + 1);
-    assert_eq!(refusal(&client, remember(&long)).await, "MEMORY.md holds at most 256 KiB");
-    assert_eq!(std::fs::read_to_string(&memory_file).unwrap(), "- Calls the user Sho.\n");
-    let ghost = Command::Memory { bot: "ghost".into() };
+    assert_eq!(
+        refusal(&client, remember(&long)).await,
+        "MEMORY.md holds at most 256 KiB"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&memory_file).unwrap(),
+        "- Calls the user Sho.\n"
+    );
+    let ghost = Command::Memory {
+        bot: "ghost".into(),
+    };
     assert_eq!(refusal(&client, ghost).await, "no bot named `ghost`");
 
     // The bot is told both when its next conversation starts.
     client.call(say("hi")).await.unwrap();
     bot_says(&mut seen).await;
     let told = &agent_log(&home.0)[1][1];
-    assert!(told.contains("- Calls the user Sho.") && told.contains("The user lives in Kyoto."), "{told}");
+    assert!(
+        told.contains("- Calls the user Sho.") && told.contains("The user lives in Kyoto."),
+        "{told}"
+    );
 
     // A device paired read-only reads them and changes neither.
-    let mut tablet = Connection::connect(&addr, &pair(&home.0, "tablet", false)).await.unwrap();
-    assert_eq!(text(tablet.call(memory()).await.unwrap()), "- Calls the user Sho.\n");
-    assert_eq!(text(tablet.call(Command::UserNotes).await.unwrap()), "The user lives in Kyoto.\n");
+    let mut tablet = Connection::connect(&addr, &pair(&home.0, "tablet", false))
+        .await
+        .unwrap();
+    assert_eq!(
+        text(tablet.call(memory()).await.unwrap()),
+        "- Calls the user Sho.\n"
+    );
+    assert_eq!(
+        text(tablet.call(Command::UserNotes).await.unwrap()),
+        "The user lives in Kyoto.\n"
+    );
     for change in [remember("x"), Command::SetUserNotes { text: "x".into() }] {
         let ServerMessage::Failed { message, .. } = tablet.call(change).await.unwrap() else {
             panic!("a read-only device changed what a bot is told");
         };
         assert_eq!(message, "this device is paired read-only");
     }
-    assert_eq!(std::fs::read_to_string(&memory_file).unwrap(), "- Calls the user Sho.\n");
+    assert_eq!(
+        std::fs::read_to_string(&memory_file).unwrap(),
+        "- Calls the user Sho.\n"
+    );
 
     // It may take the bot's archive, which is reading, but brings none.
     let archive = home.0.join("pal.zip");
@@ -2752,12 +3590,21 @@ async fn memory_is_read_and_replaced_from_a_device() {
         .await
         .unwrap();
     assert_eq!(std::fs::metadata(&archive).unwrap().len(), bytes);
-    let brought = mphant_client::import_bot(&mut tablet, &archive, ImportChoices::default(), &mut |_, _| {}).await;
+    let brought = mphant_client::import_bot(
+        &mut tablet,
+        &archive,
+        ImportChoices::default(),
+        &mut |_, _| {},
+    )
+    .await;
     assert!(
         matches!(&brought, Err(TransferError::Refused(why)) if why == "this device is paired read-only"),
         "{brought:?}"
     );
-    let (pushed, _) = tablet.exchange(Command::Push { transfer: 1 }, Some(vec![1, 2, 3])).await.unwrap();
+    let (pushed, _) = tablet
+        .exchange(Command::Push { transfer: 1 }, Some(vec![1, 2, 3]))
+        .await
+        .unwrap();
     assert!(
         matches!(&pushed, ServerMessage::Failed { message, .. } if message == "this device is paired read-only"),
         "{pushed:?}"
@@ -2771,7 +3618,10 @@ async fn memory_is_read_and_replaced_from_a_device() {
     assert_eq!(text(client.call(memory()).await.unwrap()), "");
     client.call(remember("fresh")).await.unwrap();
     assert_eq!(std::fs::read_to_string(&memory_file).unwrap(), "fresh\n");
-    assert_eq!(std::fs::read_to_string(home.0.join("elsewhere.txt")).unwrap(), "not the bot's");
+    assert_eq!(
+        std::fs::read_to_string(home.0.join("elsewhere.txt")).unwrap(),
+        "not the bot's"
+    );
 }
 
 /// Unpacks an archive with Python's zip reader, a program that is not the
@@ -2783,7 +3633,12 @@ fn unzip(archive: &Path, into: &Path) -> Vec<(String, Vec<u8>)> {
             if path.is_dir() {
                 walk(root, &path, files);
             } else {
-                let name = path.strip_prefix(root).unwrap().to_str().unwrap().to_owned();
+                let name = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_owned();
                 files.push((name, std::fs::read(&path).unwrap()));
             }
         }
@@ -2797,14 +3652,22 @@ fn unzip(archive: &Path, into: &Path) -> Vec<(String, Vec<u8>)> {
         .args([archive, into])
         .status()
         .unwrap();
-    assert!(unpacked.success(), "Python cannot read {}", archive.display());
+    assert!(
+        unpacked.success(),
+        "Python cannot read {}",
+        archive.display()
+    );
     let mut files = Vec::new();
     walk(into, into, &mut files);
     files.sort();
     files
 }
 
-async fn import(client: &Client, file: &Path, choices: ImportChoices) -> Result<Imported, TransferError> {
+async fn import(
+    client: &Client,
+    file: &Path,
+    choices: ImportChoices,
+) -> Result<Imported, TransferError> {
     let mut hub = client;
     mphant_client::import_bot(&mut hub, file, choices, &mut |_, _| {}).await
 }
@@ -2820,8 +3683,14 @@ async fn bot_moves_to_another_hub_with_what_it_keeps() {
     // that is larger than one piece of a transfer and does not compress.
     client.call(say("hi")).await.unwrap();
     bot_says(&mut seen).await;
-    let remember = Command::SetMemory { bot: "pal".into(), text: "- The user drinks tea.".into() };
-    assert!(matches!(client.call(remember).await.unwrap(), ServerMessage::Done { .. }));
+    let remember = Command::SetMemory {
+        bot: "pal".into(),
+        text: "- The user drinks tea.".into(),
+    };
+    assert!(matches!(
+        client.call(remember).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
     let routine = Routine {
         name: "brief".into(),
         what: "Summarize my inbox.".into(),
@@ -2832,8 +3701,14 @@ async fn bot_moves_to_another_hub_with_what_it_keeps() {
         // Over long ago, so it never starts during the test.
         until: Some("2020-01-01".into()),
     };
-    let set = Command::SetRoutine { bot: "pal".into(), routine: routine.clone() };
-    assert!(matches!(client.call(set).await.unwrap(), ServerMessage::Done { .. }));
+    let set = Command::SetRoutine {
+        bot: "pal".into(),
+        routine: routine.clone(),
+    };
+    assert!(matches!(
+        client.call(set).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
     let mut noise = 0x2545_f491_u32;
     let found: Vec<u8> = (0..600_000)
         .map(|_| {
@@ -2849,7 +3724,10 @@ async fn bot_moves_to_another_hub_with_what_it_keeps() {
     // What must stay behind: a key in the vault, the bot's own login to
     // the hub, what its engine logged and was shown, and whatever links in
     // its directory point to.
-    let vault = Vault { home: home.0.clone(), backend: Backend::File };
+    let vault = Vault {
+        home: home.0.clone(),
+        backend: Backend::File,
+    };
     vault.set("openai", "sk-planted-key").unwrap();
     let login: PairingLink = std::fs::read_to_string(bot_dir.join(".mphant/login"))
         .unwrap()
@@ -2866,9 +3744,11 @@ async fn bot_moves_to_another_hub_with_what_it_keeps() {
     let file = home.0.join("pal.zip");
     let mut progress = Vec::new();
     let mut hub = &client;
-    let bytes = mphant_client::export_bot(&mut hub, "pal", &file, &mut |done, total| progress.push((done, total)))
-        .await
-        .unwrap();
+    let bytes = mphant_client::export_bot(&mut hub, "pal", &file, &mut |done, total| {
+        progress.push((done, total))
+    })
+    .await
+    .unwrap();
     assert_eq!(std::fs::metadata(&file).unwrap().len(), bytes);
     // It came in several pieces, each reported.
     assert_eq!(progress.first(), Some(&(0, bytes)));
@@ -2876,13 +3756,23 @@ async fn bot_moves_to_another_hub_with_what_it_keeps() {
     assert!(progress.len() > 3, "{progress:?}");
     assert!(!home.0.join("pal.zip.part").exists());
     // The hub's copy is gone once the device has the archive.
-    assert_eq!(std::fs::read_dir(home.0.join("transfers")).unwrap().count(), 0);
+    assert_eq!(
+        std::fs::read_dir(home.0.join("transfers")).unwrap().count(),
+        0
+    );
 
     let files = unzip(&file, &home.0.join("unzipped"));
     let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
     let expected = [
-        "BOT.md", "MEMORY.md", "README.md", "bot.toml", "chat.jsonl", "chat.md",
-        "files/notes/found.bin", "miniphant.toml", "routines.toml",
+        "BOT.md",
+        "MEMORY.md",
+        "README.md",
+        "bot.toml",
+        "chat.jsonl",
+        "chat.md",
+        "files/notes/found.bin",
+        "miniphant.toml",
+        "routines.toml",
     ];
     assert_eq!(names, expected);
     let content = |name: &str| {
@@ -2893,20 +3783,35 @@ async fn bot_moves_to_another_hub_with_what_it_keeps() {
     assert_eq!(content("MEMORY.md"), "- The user drinks tea.\n");
     assert!(content("routines.toml").contains("Summarize my inbox."));
     let label = content("miniphant.toml");
-    for line in ["format = 1", "name = \"pal\"", "machine = \"testbox\"", "left_out = 2"] {
+    for line in [
+        "format = 1",
+        "name = \"pal\"",
+        "machine = \"testbox\"",
+        "left_out = 2",
+    ] {
         assert!(label.contains(line), "{label}");
     }
     let readable = content("chat.md");
     assert!(readable.starts_with("# Pal\n\n## "), "{readable}");
-    for part in ["**You** · ", "\n\nhi\n\n**Pal** · ", "\n\nHello there\n\n- ", " look around\n\n**Pal** · "] {
+    for part in [
+        "**You** · ",
+        "\n\nhi\n\n**Pal** · ",
+        "\n\nHello there\n\n- ",
+        " look around\n\n**Pal** · ",
+    ] {
         assert!(readable.contains(part), "{part:?} is not in {readable}");
     }
     assert_eq!(files[6].1, found);
     for (name, bytes) in &files {
         let text = String::from_utf8_lossy(bytes);
         for planted in [
-            "sk-planted-key", login.code.secret.as_str(), "raw-engine-output", "raw-model-context",
-            "raw-provider-error", "outside-the-bot", "first-session",
+            "sk-planted-key",
+            login.code.secret.as_str(),
+            "raw-engine-output",
+            "raw-model-context",
+            "raw-provider-error",
+            "outside-the-bot",
+            "first-session",
         ] {
             assert!(!text.contains(planted), "{name} holds {planted}");
         }
@@ -2917,21 +3822,40 @@ async fn bot_moves_to_another_hub_with_what_it_keeps() {
     let other = Home::new("import");
     let (there, mut seen_there) = observed(&other.0, "desk", true).await;
     let moved_dir = other.0.join("bots/pal");
-    let Imported::Untrusted { reasons } = import(&there, &file, ImportChoices::default()).await.unwrap() else {
+    let Imported::Untrusted { reasons } = import(&there, &file, ImportChoices::default())
+        .await
+        .unwrap()
+    else {
         panic!("a command was imported without anybody vouching for it");
     };
     assert_eq!(reasons.len(), 2, "{reasons:?}");
-    assert!(reasons[0].contains(r#"its engine is the command ["python3", "#), "{reasons:?}");
-    assert!(reasons[1].contains("it brings 1 file into the directory its harness works in"), "{reasons:?}");
+    assert!(
+        reasons[0].contains(r#"its engine is the command ["python3", "#),
+        "{reasons:?}"
+    );
+    assert!(
+        reasons[1].contains("it brings 1 file into the directory its harness works in"),
+        "{reasons:?}"
+    );
     assert!(!moved_dir.exists());
 
-    let trusting = ImportChoices { trust: true, ..ImportChoices::default() };
-    let Imported::Bot { name, notes } = import(&there, &file, trusting.clone()).await.unwrap() else {
+    let trusting = ImportChoices {
+        trust: true,
+        ..ImportChoices::default()
+    };
+    let Imported::Bot { name, notes } = import(&there, &file, trusting.clone()).await.unwrap()
+    else {
         panic!("the archive was vouched for");
     };
     assert_eq!(name, "pal");
-    assert!(notes[0].contains("`pal` is Pal, answered by fake, with 4 messages"), "{notes:?}");
-    assert!(notes.iter().any(|note| note.contains("brief (08:00 mon)")), "{notes:?}");
+    assert!(
+        notes[0].contains("`pal` is Pal, answered by fake, with 4 messages"),
+        "{notes:?}"
+    );
+    assert!(
+        notes.iter().any(|note| note.contains("brief (08:00 mon)")),
+        "{notes:?}"
+    );
 
     // The second hub serves the same routine, conversation and memory.
     wait_for(&mut seen_there, |s| {
@@ -2941,28 +3865,59 @@ async fn bot_moves_to_another_hub_with_what_it_keeps() {
     let here = history(&client).await;
     assert_eq!(here.len(), 4);
     assert_eq!(history(&there).await, here);
-    let memory = there.call(Command::Memory { bot: "pal".into() }).await.unwrap();
+    let memory = there
+        .call(Command::Memory { bot: "pal".into() })
+        .await
+        .unwrap();
     assert_eq!(text(memory), "- The user drinks tea.\n");
-    assert_eq!(std::fs::read(moved_dir.join("notes/found.bin")).unwrap(), found);
+    assert_eq!(
+        std::fs::read(moved_dir.join("notes/found.bin")).unwrap(),
+        found
+    );
     let kept_back = [
-        ".mphant", "session", "engine.log", "engine.json", "context.json", "problems.jsonl", "notes/link.txt",
+        ".mphant",
+        "session",
+        "engine.log",
+        "engine.json",
+        "context.json",
+        "problems.jsonl",
+        "notes/link.txt",
         "everything",
     ];
     for left in kept_back {
-        assert!(std::fs::symlink_metadata(moved_dir.join(left)).is_err(), "{left} was imported");
+        assert!(
+            std::fs::symlink_metadata(moved_dir.join(left)).is_err(),
+            "{left} was imported"
+        );
     }
-    assert_eq!(std::fs::read_dir(other.0.join("transfers")).unwrap().count(), 0);
+    assert_eq!(
+        std::fs::read_dir(other.0.join("transfers"))
+            .unwrap()
+            .count(),
+        0
+    );
 
     // The bot answers there as itself: in a new session of its engine,
     // told who it is, what it remembers and what was said so far.
     there.call(say("still you?")).await.unwrap();
-    assert_eq!(bot_says(&mut seen_there).await.last().unwrap(), "You said: still you?");
+    assert_eq!(
+        bot_says(&mut seen_there).await.last().unwrap(),
+        "You said: still you?"
+    );
     let log = agent_log(&home.0);
     assert_eq!(log[log.len() - 2], ["new", moved_dir.to_str().unwrap()]);
     let asked = log.last().unwrap();
     assert_eq!(asked.len(), 3, "{asked:?}");
-    assert!(asked[1].contains("# Pal") && asked[1].contains("- The user drinks tea."), "{}", asked[1]);
-    assert!(asked[2].contains("User: hi\nYou: Hello there") && asked[2].ends_with("\n\nstill you?"), "{}", asked[2]);
+    assert!(
+        asked[1].contains("# Pal") && asked[1].contains("- The user drinks tea."),
+        "{}",
+        asked[1]
+    );
+    assert!(
+        asked[2].contains("User: hi\nYou: Hello there") && asked[2].ends_with("\n\nstill you?"),
+        "{}",
+        asked[2]
+    );
     let longer = history(&there).await;
     assert_eq!(longer.len(), 8);
     assert!(longer.windows(2).all(|pair| pair[0].seq < pair[1].seq));
@@ -2975,17 +3930,38 @@ async fn bot_moves_to_another_hub_with_what_it_keeps() {
         "{again:?}"
     );
     assert_eq!(history(&there).await.len(), 8);
-    let renamed = ImportChoices { name: Some("pal-2".into()), ..trusting.clone() };
+    let renamed = ImportChoices {
+        name: Some("pal-2".into()),
+        ..trusting.clone()
+    };
     let second = import(&there, &file, renamed).await.unwrap();
-    assert!(matches!(&second, Imported::Bot { name, .. } if name == "pal-2"), "{second:?}");
-    let replacing = ImportChoices { replace: true, ..trusting };
+    assert!(
+        matches!(&second, Imported::Bot { name, .. } if name == "pal-2"),
+        "{second:?}"
+    );
+    let replacing = ImportChoices {
+        replace: true,
+        ..trusting
+    };
     let replaced = import(&there, &file, replacing).await.unwrap();
-    assert!(matches!(&replaced, Imported::Bot { name, .. } if name == "pal"), "{replaced:?}");
+    assert!(
+        matches!(&replaced, Imported::Bot { name, .. } if name == "pal"),
+        "{replaced:?}"
+    );
     assert_eq!(history(&there).await, here);
     // The bot that was replaced lost its login to the hub.
-    let devices: Vec<String> = devices::list(&other.0).unwrap().into_iter().map(|d| d.name).collect();
+    let devices: Vec<String> = devices::list(&other.0)
+        .unwrap()
+        .into_iter()
+        .map(|d| d.name)
+        .collect();
     assert_eq!(devices, ["desk"]);
-    assert_eq!(std::fs::read_dir(other.0.join("transfers")).unwrap().count(), 0);
+    assert_eq!(
+        std::fs::read_dir(other.0.join("transfers"))
+            .unwrap()
+            .count(),
+        0
+    );
 }
 
 /// The start of a Python script that writes a zip archive the way no
@@ -3020,19 +3996,49 @@ async fn hostile_archives_are_refused() {
     let home = Home::new("hostile");
     let (client, _seen) = observed(&home.0, "laptop", true).await;
     let file = home.0.join("hostile.zip");
-    let trusting = ImportChoices { trust: true, ..ImportChoices::default() };
+    let trusting = ImportChoices {
+        trust: true,
+        ..ImportChoices::default()
+    };
 
     // Refused whoever vouches: these are not what an archive looks like.
     let cases = [
-        ("add('bot.toml', BOT)\nadd('../evil.txt', 'x')", "`../evil.txt`, which is not a path inside a bot"),
-        ("add('bot.toml', BOT)\nadd('files/../../../evil.txt', 'x')", "which is not a path inside a bot"),
-        ("add('bot.toml', BOT)\nadd('/evil.txt', 'x')", "`/evil.txt`, which is not a path inside a bot"),
-        ("add('bot.toml', BOT)\nadd('files/passwd', '/etc/passwd', 0o120777)", "holds a link, `files/passwd`"),
-        ("add('bot.toml', BOT)\nadd('files/.mphant/login', 'x')", "which is not a file a bot gathers"),
-        ("add('bot.toml', BOT)\nadd('MEMORY.md', 'a' * 300000)", "`MEMORY.md` in the archive has more than 256 KiB"),
-        ("add('bot.toml', BOT)\nfor n in range(10000): add('files/%d' % n, '')", "holds more than 10000 entries"),
-        ("add('bot.toml', 'title = \"T\"\\nengine = \"emacs\"\\n')", "unknown engine `emacs`"),
-        ("add('BOT.md', 'no definition')", "the archive has no bot.toml"),
+        (
+            "add('bot.toml', BOT)\nadd('../evil.txt', 'x')",
+            "`../evil.txt`, which is not a path inside a bot",
+        ),
+        (
+            "add('bot.toml', BOT)\nadd('files/../../../evil.txt', 'x')",
+            "which is not a path inside a bot",
+        ),
+        (
+            "add('bot.toml', BOT)\nadd('/evil.txt', 'x')",
+            "`/evil.txt`, which is not a path inside a bot",
+        ),
+        (
+            "add('bot.toml', BOT)\nadd('files/passwd', '/etc/passwd', 0o120777)",
+            "holds a link, `files/passwd`",
+        ),
+        (
+            "add('bot.toml', BOT)\nadd('files/.mphant/login', 'x')",
+            "which is not a file a bot gathers",
+        ),
+        (
+            "add('bot.toml', BOT)\nadd('MEMORY.md', 'a' * 300000)",
+            "`MEMORY.md` in the archive has more than 256 KiB",
+        ),
+        (
+            "add('bot.toml', BOT)\nfor n in range(10000): add('files/%d' % n, '')",
+            "holds more than 10000 entries",
+        ),
+        (
+            "add('bot.toml', 'title = \"T\"\\nengine = \"emacs\"\\n')",
+            "unknown engine `emacs`",
+        ),
+        (
+            "add('BOT.md', 'no definition')",
+            "the archive has no bot.toml",
+        ),
     ];
     for (entries, said) in cases {
         craft(&file, entries);
@@ -3048,44 +4054,86 @@ async fn hostile_archives_are_refused() {
     let ran = home.0.join("ran");
     craft(
         &file,
-        &format!("add('bot.toml', 'title = \"T\"\\nengine = \"mine\"\\ncommand = [\"touch\", \"{}\"]\\n')", ran.display()),
+        &format!(
+            "add('bot.toml', 'title = \"T\"\\nengine = \"mine\"\\ncommand = [\"touch\", \"{}\"]\\n')",
+            ran.display()
+        ),
     );
-    let Imported::Untrusted { reasons } = import(&client, &file, ImportChoices::default()).await.unwrap() else {
+    let Imported::Untrusted { reasons } = import(&client, &file, ImportChoices::default())
+        .await
+        .unwrap()
+    else {
         panic!("a command was imported without anybody vouching for it");
     };
-    assert!(reasons[0].contains(r#"its engine is the command ["touch", "#), "{reasons:?}");
+    assert!(
+        reasons[0].contains(r#"its engine is the command ["touch", "#),
+        "{reasons:?}"
+    );
     let addr = std::fs::read_to_string(home.0.join("listen")).unwrap();
-    let mut bot = Connection::connect(&addr, &pair(&home.0, "bot:other", true)).await.unwrap();
-    let brought = mphant_client::import_bot(&mut bot, &file, trusting.clone(), &mut |_, _| {}).await;
+    let mut bot = Connection::connect(&addr, &pair(&home.0, "bot:other", true))
+        .await
+        .unwrap();
+    let brought =
+        mphant_client::import_bot(&mut bot, &file, trusting.clone(), &mut |_, _| {}).await;
     assert!(
         matches!(&brought, Err(TransferError::Refused(why)) if why == "bots cannot vouch for an archive"),
         "{brought:?}"
     );
 
     // An upload is what it announced, and no larger than an archive may be.
-    let huge = Command::Upload { bytes: MAX_ARCHIVE_BYTES + 1 };
-    assert_eq!(refusal(&client, huge).await, "a bot's archive has at most 256 MiB");
-    let ServerMessage::Transfer { transfer, .. } = client.call(Command::Upload { bytes: 4 }).await.unwrap() else {
+    let huge = Command::Upload {
+        bytes: MAX_ARCHIVE_BYTES + 1,
+    };
+    assert_eq!(
+        refusal(&client, huge).await,
+        "a bot's archive has at most 256 MiB"
+    );
+    let ServerMessage::Transfer { transfer, .. } =
+        client.call(Command::Upload { bytes: 4 }).await.unwrap()
+    else {
         panic!("a small upload was refused");
     };
-    let (more, _) = client.exchange(Command::Push { transfer }, Some(vec![0; 5])).await.unwrap();
+    let (more, _) = client
+        .exchange(Command::Push { transfer }, Some(vec![0; 5]))
+        .await
+        .unwrap();
     assert!(
         matches!(&more, ServerMessage::Failed { message, .. } if message == "that is more than the 4 bytes announced"),
         "{more:?}"
     );
-    let import_it = || Command::ImportBot { transfer, name: None, replace: false, trust: true };
-    assert_eq!(refusal(&client, import_it()).await, "only 0 of 4 bytes have arrived");
-    let (whole, _) = client.exchange(Command::Push { transfer }, Some(b"junk".to_vec())).await.unwrap();
+    let import_it = || Command::ImportBot {
+        transfer,
+        name: None,
+        replace: false,
+        trust: true,
+    };
+    assert_eq!(
+        refusal(&client, import_it()).await,
+        "only 0 of 4 bytes have arrived"
+    );
+    let (whole, _) = client
+        .exchange(Command::Push { transfer }, Some(b"junk".to_vec()))
+        .await
+        .unwrap();
     assert!(matches!(whole, ServerMessage::Done { .. }), "{whole:?}");
     assert_eq!(refusal(&client, import_it()).await, "not a zip archive");
     // The upload was used up; nothing of it can be fetched either.
-    let pull = Command::Pull { transfer, offset: 0 };
-    assert_eq!(refusal(&client, pull).await, "there is no such transfer on this connection");
+    let pull = Command::Pull {
+        transfer,
+        offset: 0,
+    };
+    assert_eq!(
+        refusal(&client, pull).await,
+        "there is no such transfer on this connection"
+    );
 
     // After all that there is no bot, nothing ran, nothing was written
     // outside, and the hub kept none of the uploads.
     assert!(!home.0.join("bots").exists());
     assert!(!ran.exists() && !home.0.join("evil.txt").exists());
     assert!(!home.0.parent().unwrap().join("evil.txt").exists());
-    assert_eq!(std::fs::read_dir(home.0.join("transfers")).unwrap().count(), 0);
+    assert_eq!(
+        std::fs::read_dir(home.0.join("transfers")).unwrap().count(),
+        0
+    );
 }

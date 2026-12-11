@@ -51,8 +51,13 @@ async fn main() -> Result<()> {
         // process was configured with.
         let running = std::fs::read_to_string(home.join("listen")).ok();
         let addr = addr.or(running.as_deref()).unwrap_or(&listen);
-        if addr.parse::<SocketAddr>().is_ok_and(|a| a.ip().is_unspecified()) {
-            bail!("the hub listens on every interface; say which address the device should use with --addr host:port");
+        if addr
+            .parse::<SocketAddr>()
+            .is_ok_and(|a| a.ip().is_unspecified())
+        {
+            bail!(
+                "the hub listens on every interface; say which address the device should use with --addr host:port"
+            );
         }
         let link = PairingLink {
             addr: addr.to_owned(),
@@ -91,7 +96,11 @@ async fn main() -> Result<()> {
         ["revoke", name] => return devices::revoke(&home, name),
         ["devices"] => {
             for device in devices::list(&home)? {
-                let access = if device.control { "control" } else { "read-only" };
+                let access = if device.control {
+                    "control"
+                } else {
+                    "read-only"
+                };
                 println!("{}\t{access}", device.name);
             }
             return Ok(());
@@ -128,7 +137,9 @@ async fn main() -> Result<()> {
             .with_file_name("mph"),
         routine_tick: Duration::from_secs(15),
         vault: vault.backend,
-        transcripts: mphantd::transcript::Roots::of(std::path::Path::new(&std::env::var_os("HOME").context("HOME is not set")?)),
+        transcripts: mphantd::transcript::Roots::of(std::path::Path::new(
+            &std::env::var_os("HOME").context("HOME is not set")?,
+        )),
     };
     let listener = TcpListener::bind(&listen)
         .await

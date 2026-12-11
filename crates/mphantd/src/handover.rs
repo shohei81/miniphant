@@ -53,9 +53,19 @@ fn shortened(text: &str, keep: usize) -> String {
         return text.to_owned();
     }
     let half = (keep - GAP.chars().count()) / 2;
-    let head = text.char_indices().nth(half).map_or(text.len(), |(at, _)| at);
-    let tail = text.char_indices().nth(length - half).map_or(text.len(), |(at, _)| at);
-    format!("{}{GAP}{}", text[..head].trim_end(), text[tail..].trim_start())
+    let head = text
+        .char_indices()
+        .nth(half)
+        .map_or(text.len(), |(at, _)| at);
+    let tail = text
+        .char_indices()
+        .nth(length - half)
+        .map_or(text.len(), |(at, _)| at);
+    format!(
+        "{}{GAP}{}",
+        text[..head].trim_end(),
+        text[tail..].trim_start()
+    )
 }
 
 /// The lines worth handing over, oldest first. A message that got no word
@@ -137,7 +147,11 @@ pub(crate) fn compose(messages: &[ChatMessage]) -> Option<String> {
     let mut used = 0;
     let mut left_out = 0;
     for line in lines[..older].iter().rev().filter(|line| line.said) {
-        let text = format!("{}: {}", line.who, opening(&line.text.replace('\n', " "), OPENING_CHARS));
+        let text = format!(
+            "{}: {}",
+            line.who,
+            opening(&line.text.replace('\n', " "), OPENING_CHARS)
+        );
         let size = text.chars().count() + 1;
         if left_out > 0 || used + size > DIGEST_CHARS {
             left_out += 1;
@@ -156,7 +170,9 @@ pub(crate) fn compose(messages: &[ChatMessage]) -> Option<String> {
     if !digest.is_empty() {
         text.push_str("\nThe earlier part, in short:\n");
         if left_out > 0 {
-            text.push_str(&format!("[{left_out} still earlier messages are left out.]\n"));
+            text.push_str(&format!(
+                "[{left_out} still earlier messages are left out.]\n"
+            ));
         }
         text.push_str(&digest.join("\n"));
         text.push('\n');
@@ -230,9 +246,19 @@ mod tests {
             said.push(message(2 * turn + 2, Role::Bot, &answered));
         }
         let text = compose(&said).unwrap();
-        let (digest, recent) = text.split_once("\nThe latest messages, word for word:\n").unwrap();
-        assert!(recent.chars().count() <= RECENT_CHARS + 2, "{}", recent.chars().count());
-        assert!(digest.chars().count() <= DIGEST_CHARS + 400, "{}", digest.chars().count());
+        let (digest, recent) = text
+            .split_once("\nThe latest messages, word for word:\n")
+            .unwrap();
+        assert!(
+            recent.chars().count() <= RECENT_CHARS + 2,
+            "{}",
+            recent.chars().count()
+        );
+        assert!(
+            digest.chars().count() <= DIGEST_CHARS + 400,
+            "{}",
+            digest.chars().count()
+        );
 
         // The end of the conversation is there in full, the part before it
         // by its openings, and the rest is said to be missing.
@@ -240,22 +266,47 @@ mod tests {
         assert!(recent.contains(&last), "{recent}");
         let first_whole: u64 = recent
             .lines()
-            .find_map(|line| line.strip_prefix("User: Question ")?.split(':').next()?.parse().ok())
+            .find_map(|line| {
+                line.strip_prefix("User: Question ")?
+                    .split(':')
+                    .next()?
+                    .parse()
+                    .ok()
+            })
             .unwrap();
         let before = format!("You: Answer {}: because because", first_whole - 2);
-        let in_short = digest.lines().find(|line| line.starts_with(&before)).unwrap();
-        assert!(in_short.ends_with('…') && in_short.chars().count() < 200, "{in_short}");
-        assert!(digest.contains("still earlier messages are left out.]"), "{digest}");
+        let in_short = digest
+            .lines()
+            .find(|line| line.starts_with(&before))
+            .unwrap();
+        assert!(
+            in_short.ends_with('…') && in_short.chars().count() < 200,
+            "{in_short}"
+        );
+        assert!(
+            digest.contains("still earlier messages are left out.]"),
+            "{digest}"
+        );
         assert!(!text.contains("Question 0:"), "the oldest part is dropped");
     }
 
     #[test]
     fn one_huge_message_keeps_its_beginning_and_end() {
         let huge = format!("START {} END", "x".repeat(50_000));
-        let said = [message(1, Role::User, "Write a lot."), message(2, Role::Bot, &huge)];
+        let said = [
+            message(1, Role::User, "Write a lot."),
+            message(2, Role::Bot, &huge),
+        ];
         let text = compose(&said).unwrap();
-        assert!(text.chars().count() < RECENT_CHARS, "{}", text.chars().count());
-        assert!(text.contains("You: START xxx") && text.contains("xxx END\n)"), "{text}");
+        assert!(
+            text.chars().count() < RECENT_CHARS,
+            "{}",
+            text.chars().count()
+        );
+        assert!(
+            text.contains("You: START xxx") && text.contains("xxx END\n)"),
+            "{text}"
+        );
         assert!(text.contains(GAP));
         // Characters, not bytes: text in any script is cut between them.
         let wide = "猫".repeat(5_000);

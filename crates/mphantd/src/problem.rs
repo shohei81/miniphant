@@ -152,11 +152,19 @@ pub(crate) fn guess(said: &str) -> Option<ProblemKind> {
         _ => String::new(),
     };
     let (code, kind) = (field("code"), field("type"));
-    let named = |names: &[&str]| names.iter().any(|name| code.contains(name) || kind.contains(name));
+    let named = |names: &[&str]| {
+        names
+            .iter()
+            .any(|name| code.contains(name) || kind.contains(name))
+    };
     // Zhipu numbers its errors; the others name them.
     let number = code.parse::<u32>().ok();
-    if named(&["insufficient_quota", "exceeded_current_quota", "insufficient_balance", "billing"])
-        || matches!(number, Some(1113 | 1308..=1310 | 1314 | 1316..=1321))
+    if named(&[
+        "insufficient_quota",
+        "exceeded_current_quota",
+        "insufficient_balance",
+        "billing",
+    ]) || matches!(number, Some(1113 | 1308..=1310 | 1314 | 1316..=1321))
     {
         return Some(ProblemKind::Quota);
     }
@@ -184,7 +192,8 @@ pub(crate) fn guess(said: &str) -> Option<ProblemKind> {
     // In this order: a provider that is out of credit often says so in a
     // message about limits.
     // Claude says "You've hit your limit · resets 5pm".
-    let hit_limit = says(&["you've hit your", "you’ve hit your", "you have hit your"]) && says(&["limit"]);
+    let hit_limit =
+        says(&["you've hit your", "you’ve hit your", "you have hit your"]) && says(&["limit"]);
     if hit_limit
         || says(&[
             "quota",
@@ -202,7 +211,9 @@ pub(crate) fn guess(said: &str) -> Option<ProblemKind> {
         Some(ProblemKind::Unavailable)
     } else if says(&["rate limit", "too many requests", "concurrency limit"]) {
         Some(ProblemKind::RateLimited)
-    } else if says(&["model"]) && says(&["not found", "not exist", "unknown model", "no such model"]) {
+    } else if says(&["model"])
+        && says(&["not found", "not exist", "unknown model", "no such model"])
+    {
         Some(ProblemKind::UnknownModel)
     } else if says(&["content filter", "high risk", "unsafe or sensitive"]) {
         Some(ProblemKind::Refused)
@@ -226,7 +237,9 @@ pub(crate) fn of_status(status: u16, body: &str) -> ProblemKind {
         },
         500..=599 => ProblemKind::Unavailable,
         _ => match said {
-            Some(ProblemKind::RateLimited | ProblemKind::Unavailable) | None => ProblemKind::Unknown,
+            Some(ProblemKind::RateLimited | ProblemKind::Unavailable) | None => {
+                ProblemKind::Unknown
+            }
             Some(kind) => kind,
         },
     }
@@ -254,7 +267,14 @@ pub(crate) fn of_agent(code: Option<i64>, message: &str) -> Option<ProblemKind> 
     ]) {
         return Some(ProblemKind::SignIn);
     }
-    if says(&["timed out", "timeout", "network", "connection", "unreachable", "dns"]) {
+    if says(&[
+        "timed out",
+        "timeout",
+        "network",
+        "connection",
+        "unreachable",
+        "dns",
+    ]) {
         return Some(ProblemKind::Network);
     }
     guess(message)
@@ -366,7 +386,11 @@ pub(crate) fn describe(kind: ProblemKind, subject: &Subject) -> (String, Problem
             true,
             None,
         ),
-        ProblemKind::Stopped => ("The bot was stopped before it finished.".to_owned(), true, None),
+        ProblemKind::Stopped => (
+            "The bot was stopped before it finished.".to_owned(),
+            true,
+            None,
+        ),
         ProblemKind::Unknown if subject.voice => (
             "Something went wrong on the call. If it keeps happening, the details say more."
                 .to_owned(),
@@ -387,13 +411,31 @@ pub(crate) fn describe(kind: ProblemKind, subject: &Subject) -> (String, Problem
     };
     // A call ended no message, so there is nothing to send again.
     let retry = retry && !subject.voice;
-    (text, Problem { kind, retry, fix, secret, voice: subject.voice })
+    (
+        text,
+        Problem {
+            kind,
+            retry,
+            fix,
+            secret,
+            voice: subject.voice,
+        },
+    )
 }
 
 /// Whether `word` looks like a key or token rather than something to read.
 fn secretive(word: &str, after: &str) -> bool {
     const PREFIXES: [&str; 10] = [
-        "sk-", "sk_", "xai-", "gsk_", "AIza", "ghp_", "github_pat_", "xoxb-", "xoxp-", "mph1.",
+        "sk-",
+        "sk_",
+        "xai-",
+        "gsk_",
+        "AIza",
+        "ghp_",
+        "github_pat_",
+        "xoxb-",
+        "xoxp-",
+        "mph1.",
     ];
     let has = |test: fn(&char) -> bool| word.chars().any(|c| test(&c));
     let mixed = has(char::is_ascii_digit) && has(char::is_ascii_alphabetic);
@@ -416,7 +458,8 @@ pub(crate) fn redact(text: &str, secret: Option<&str>) -> String {
         Some(secret) => Cow::Owned(text.replace(secret, HIDDEN)),
         None => Cow::Borrowed(text),
     };
-    let part_of_word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+' | '~');
+    let part_of_word =
+        |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+' | '~');
     let mut out = String::with_capacity(text.len());
     let mut previous = "";
     let mut rest = &*text;
@@ -429,7 +472,11 @@ pub(crate) fn redact(text: &str, secret: Option<&str>) -> String {
             continue;
         }
         let word = &rest[..end];
-        out.push_str(if secretive(word, previous) { HIDDEN } else { word });
+        out.push_str(if secretive(word, previous) {
+            HIDDEN
+        } else {
+            word
+        });
         previous = word;
         rest = &rest[end..];
     }
@@ -512,7 +559,9 @@ pub(crate) fn find(bot_dir: &Path, seq: Option<u64>) -> Result<Record> {
             .rev()
             .find(|record| record.seq == seq)
             .context("no details were kept for that message"),
-        None => kept.pop().context("this bot has had no problem in this conversation"),
+        None => kept
+            .pop()
+            .context("this bot has had no problem in this conversation"),
     }
 }
 
@@ -563,10 +612,20 @@ mod tests {
                 for technical in ['`', '{', '/', '_', '\n'] {
                     assert!(!text.contains(technical), "{kind:?}: {text}");
                 }
-                assert!(!text.chars().any(|c| c.is_ascii_digit()), "{kind:?}: {text}");
+                assert!(
+                    !text.chars().any(|c| c.is_ascii_digit()),
+                    "{kind:?}: {text}"
+                );
                 // The key to add is named only where adding one is the fix.
-                assert_eq!(problem.secret.is_some(), problem.fix == Some(Fix::AddKey), "{kind:?}");
-                assert!(!(voice && problem.retry), "a call has no message to send again");
+                assert_eq!(
+                    problem.secret.is_some(),
+                    problem.fix == Some(Fix::AddKey),
+                    "{kind:?}"
+                );
+                assert!(
+                    !(voice && problem.retry),
+                    "a call has no message to send again"
+                );
                 assert_eq!(problem.voice, voice, "{kind:?}");
             }
         }
@@ -596,28 +655,92 @@ mod tests {
     #[test]
     fn provider_refusals_are_told_apart_by_status_and_words() {
         for (status, body, kind) in [
-            (401, r#"{"error":{"message":"Incorrect API key provided"}}"#, ProblemKind::KeyRefused),
+            (
+                401,
+                r#"{"error":{"message":"Incorrect API key provided"}}"#,
+                ProblemKind::KeyRefused,
+            ),
             (403, "", ProblemKind::KeyRefused),
-            (402, r#"{"error":{"message":"Insufficient Balance"}}"#, ProblemKind::Quota),
-            (404, r#"{"error":{"type":"resource_not_found_error"}}"#, ProblemKind::UnknownModel),
+            (
+                402,
+                r#"{"error":{"message":"Insufficient Balance"}}"#,
+                ProblemKind::Quota,
+            ),
+            (
+                404,
+                r#"{"error":{"type":"resource_not_found_error"}}"#,
+                ProblemKind::UnknownModel,
+            ),
             // 429 means an empty account at some providers and a busy minute
             // at others; the body says which.
-            (429, r#"{"error":{"message":"Rate limit reached for requests"}}"#, ProblemKind::RateLimited),
+            (
+                429,
+                r#"{"error":{"message":"Rate limit reached for requests"}}"#,
+                ProblemKind::RateLimited,
+            ),
             (429, "", ProblemKind::RateLimited),
             // The code is exact where the message wanders: this is no empty account.
-            (429, r#"{"error":{"code":"rate_limit_exceeded","message":"Rate limit reached. Add a payment method under billing to raise it."}}"#, ProblemKind::RateLimited),
-            (429, r#"{"error":{"code":"1302","message":"Rate limit reached for requests"}}"#, ProblemKind::RateLimited),
-            (429, r#"{"error":{"code":"1308","message":"Usage limit reached for 5 hours."}}"#, ProblemKind::Quota),
-            (429, r#"{"error":{"code":"insufficient_quota"}}"#, ProblemKind::Quota),
-            (429, r#"{"error":{"type":"exceeded_current_quota_error"}}"#, ProblemKind::Quota),
-            (429, r#"{"error":{"code":"1113","message":"Insufficient balance or no resource package. Please recharge."}}"#, ProblemKind::Quota),
-            (429, r#"{"error":{"type":"engine_overloaded_error"}}"#, ProblemKind::Unavailable),
-            (400, r#"{"error":{"code":"1211","message":"Unknown Model, please check the model code."}}"#, ProblemKind::UnknownModel),
-            (400, r#"{"error":{"message":"Model Not Exist"}}"#, ProblemKind::UnknownModel),
-            (400, r#"{"error":{"type":"content_filter"}}"#, ProblemKind::Refused),
-            (400, r#"{"error":{"message":"Parameter `x` is invalid."}}"#, ProblemKind::Unknown),
+            (
+                429,
+                r#"{"error":{"code":"rate_limit_exceeded","message":"Rate limit reached. Add a payment method under billing to raise it."}}"#,
+                ProblemKind::RateLimited,
+            ),
+            (
+                429,
+                r#"{"error":{"code":"1302","message":"Rate limit reached for requests"}}"#,
+                ProblemKind::RateLimited,
+            ),
+            (
+                429,
+                r#"{"error":{"code":"1308","message":"Usage limit reached for 5 hours."}}"#,
+                ProblemKind::Quota,
+            ),
+            (
+                429,
+                r#"{"error":{"code":"insufficient_quota"}}"#,
+                ProblemKind::Quota,
+            ),
+            (
+                429,
+                r#"{"error":{"type":"exceeded_current_quota_error"}}"#,
+                ProblemKind::Quota,
+            ),
+            (
+                429,
+                r#"{"error":{"code":"1113","message":"Insufficient balance or no resource package. Please recharge."}}"#,
+                ProblemKind::Quota,
+            ),
+            (
+                429,
+                r#"{"error":{"type":"engine_overloaded_error"}}"#,
+                ProblemKind::Unavailable,
+            ),
+            (
+                400,
+                r#"{"error":{"code":"1211","message":"Unknown Model, please check the model code."}}"#,
+                ProblemKind::UnknownModel,
+            ),
+            (
+                400,
+                r#"{"error":{"message":"Model Not Exist"}}"#,
+                ProblemKind::UnknownModel,
+            ),
+            (
+                400,
+                r#"{"error":{"type":"content_filter"}}"#,
+                ProblemKind::Refused,
+            ),
+            (
+                400,
+                r#"{"error":{"message":"Parameter `x` is invalid."}}"#,
+                ProblemKind::Unknown,
+            ),
             (500, "", ProblemKind::Unavailable),
-            (503, r#"{"error":{"message":"Server Overloaded"}}"#, ProblemKind::Unavailable),
+            (
+                503,
+                r#"{"error":{"message":"Server Overloaded"}}"#,
+                ProblemKind::Unavailable,
+            ),
             (529, "", ProblemKind::Unavailable),
         ] {
             assert_eq!(of_status(status, body), kind, "{status} {body}");
@@ -627,13 +750,26 @@ mod tests {
     #[test]
     fn harness_errors_about_credentials_mean_signing_in() {
         assert_eq!(of_agent(Some(-32000), "x"), Some(ProblemKind::SignIn));
-        assert_eq!(of_agent(Some(-32603), "Authentication required"), Some(ProblemKind::SignIn));
-        assert_eq!(of_agent(None, "Please run `codex login` first"), Some(ProblemKind::SignIn));
-        assert_eq!(of_agent(None, "429 rate limit exceeded"), Some(ProblemKind::RateLimited));
-        assert_eq!(of_agent(None, "request timed out"), Some(ProblemKind::Network));
+        assert_eq!(
+            of_agent(Some(-32603), "Authentication required"),
+            Some(ProblemKind::SignIn)
+        );
+        assert_eq!(
+            of_agent(None, "Please run `codex login` first"),
+            Some(ProblemKind::SignIn)
+        );
+        assert_eq!(
+            of_agent(None, "429 rate limit exceeded"),
+            Some(ProblemKind::RateLimited)
+        );
+        assert_eq!(
+            of_agent(None, "request timed out"),
+            Some(ProblemKind::Network)
+        );
         assert_eq!(of_agent(Some(-32603), "internal error"), None);
         // Claude Code's subscription limit, as claude-agent-acp reports it.
-        let limit = "Internal error: You've hit your Fable limit · resets Dec 17 at 12am (Asia/Tokyo).";
+        let limit =
+            "Internal error: You've hit your Fable limit · resets Dec 17 at 12am (Asia/Tokyo).";
         assert_eq!(of_agent(Some(-32603), limit), Some(ProblemKind::Quota));
     }
 
@@ -645,24 +781,43 @@ mod tests {
             .context("starting the engine");
         let trouble = Trouble::of(&spawn.unwrap_err());
         assert_eq!(trouble.kind, ProblemKind::NotInstalled);
-        assert!(trouble.detail.contains("cannot run `codex`"), "{}", trouble.detail);
+        assert!(
+            trouble.detail.contains("cannot run `codex`"),
+            "{}",
+            trouble.detail
+        );
 
         let refused: Result<()> = Err(std::io::Error::from(ErrorKind::ConnectionRefused))
             .context("cannot reach the provider");
-        assert_eq!(Trouble::of(&refused.unwrap_err()).kind, ProblemKind::Network);
-        assert_eq!(Trouble::of(&anyhow::anyhow!("odd")).kind, ProblemKind::Unknown);
+        assert_eq!(
+            Trouble::of(&refused.unwrap_err()).kind,
+            ProblemKind::Network
+        );
+        assert_eq!(
+            Trouble::of(&anyhow::anyhow!("odd")).kind,
+            ProblemKind::Unknown
+        );
     }
 
     #[test]
     fn keys_and_tokens_are_removed_from_details() {
         let pairing = format!("mph1.{}.{}", "ab".repeat(32), "cd".repeat(32));
         for (text, hidden) in [
-            ("Incorrect API key provided: sk-proj-abc123DEF456ghi789", "sk-proj-abc123DEF456ghi789"),
+            (
+                "Incorrect API key provided: sk-proj-abc123DEF456ghi789",
+                "sk-proj-abc123DEF456ghi789",
+            ),
             ("header Authorization: Bearer abcd1234efgh", "abcd1234efgh"),
             (r#"{"api_key": "k9f8e7d6c5"}"#, "k9f8e7d6c5"),
-            ("GET https://x.example/v1?token=zz11yy22xx33 failed", "zz11yy22xx33"),
+            (
+                "GET https://x.example/v1?token=zz11yy22xx33 failed",
+                "zz11yy22xx33",
+            ),
             ("the vault said hunter2hunter2 was wrong", "hunter2hunter2"),
-            ("blob 0123456789abcdef0123456789abcdefXYZ", "0123456789abcdef0123456789abcdefXYZ"),
+            (
+                "blob 0123456789abcdef0123456789abcdefXYZ",
+                "0123456789abcdef0123456789abcdefXYZ",
+            ),
             (pairing.as_str(), pairing.as_str()),
         ] {
             let exact = (hidden == "hunter2hunter2").then_some(hidden);
@@ -693,13 +848,25 @@ mod tests {
                 at: 0,
                 kind: ProblemKind::KeyRefused,
                 detail: format!("refused sk-live-{seq:04}-abcdefghijkl "),
-                turn: (seq % 2 == 0).then(|| Turn { seq: seq - 1, prompt: "hi".into() }),
+                turn: (seq % 2 == 0).then(|| Turn {
+                    seq: seq - 1,
+                    prompt: "hi".into(),
+                }),
             };
             keep(&dir, record).unwrap();
         }
         let latest = find(&dir, None).unwrap();
-        assert_eq!((latest.seq, latest.detail.as_str()), (103, "refused [hidden]"));
-        assert_eq!(find(&dir, Some(102)).unwrap().turn, Some(Turn { seq: 101, prompt: "hi".into() }));
+        assert_eq!(
+            (latest.seq, latest.detail.as_str()),
+            (103, "refused [hidden]")
+        );
+        assert_eq!(
+            find(&dir, Some(102)).unwrap().turn,
+            Some(Turn {
+                seq: 101,
+                prompt: "hi".into()
+            })
+        );
         // Old ones were dropped rather than kept for ever.
         assert!(find(&dir, Some(1)).is_err());
         assert!(records(&dir).unwrap().len() <= 2 * KEPT);

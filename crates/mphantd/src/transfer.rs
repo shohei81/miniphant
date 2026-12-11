@@ -85,7 +85,11 @@ impl Transfer {
     /// The piece of a download that starts at `offset`.
     pub(crate) fn piece(&mut self, offset: u64) -> Result<Vec<u8>> {
         ensure!(self.arrived.is_none(), "an upload cannot be read back");
-        ensure!(offset < self.bytes, "the archive ends at {} bytes", self.bytes);
+        ensure!(
+            offset < self.bytes,
+            "the archive ends at {} bytes",
+            self.bytes
+        );
         let len = (self.bytes - offset).min(TRANSFER_CHUNK_BYTES as u64) as usize;
         let mut piece = vec![0; len];
         self.file.seek(SeekFrom::Start(offset))?;

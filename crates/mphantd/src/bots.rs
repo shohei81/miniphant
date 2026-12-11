@@ -63,13 +63,62 @@ const OPENCODE_ASKS: &str = r#"{"*":"ask","read":{"*":"allow","*.env":"ask","*.e
 /// - omp: `--approval-mode always-ask`, over its settings.
 /// - Gemini CLI, Hermes and Kimi Code are not made to ask: not checked.
 const HARNESSES: &[Harness] = &[
-    Harness { name: "opencode", title: "OpenCode", command: &["opencode", "acp"], asks: true, modes: &[], env: &[("OPENCODE_PERMISSION", OPENCODE_ASKS)] },
-    Harness { name: "codex", title: "Codex", command: &["npx", "-y", "@agentclientprotocol/codex-acp"], asks: true, modes: &["read-only"], env: &[("INITIAL_AGENT_MODE", "read-only")] },
-    Harness { name: "claude", title: "Claude Code", command: &["npx", "-y", "@agentclientprotocol/claude-agent-acp"], asks: true, modes: &["default", "plan"], env: &[] },
-    Harness { name: "gemini", title: "Gemini CLI", command: &["gemini", "--acp"], asks: false, modes: &[], env: &[] },
-    Harness { name: "omp", title: "omp", command: &["omp", "acp", "--approval-mode", "always-ask"], asks: true, modes: &[], env: &[] },
-    Harness { name: "hermes", title: "Hermes", command: &["hermes", "acp"], asks: false, modes: &[], env: &[] },
-    Harness { name: "kimi", title: "Kimi Code", command: &["kimi", "acp"], asks: false, modes: &[], env: &[] },
+    Harness {
+        name: "opencode",
+        title: "OpenCode",
+        command: &["opencode", "acp"],
+        asks: true,
+        modes: &[],
+        env: &[("OPENCODE_PERMISSION", OPENCODE_ASKS)],
+    },
+    Harness {
+        name: "codex",
+        title: "Codex",
+        command: &["npx", "-y", "@agentclientprotocol/codex-acp"],
+        asks: true,
+        modes: &["read-only"],
+        env: &[("INITIAL_AGENT_MODE", "read-only")],
+    },
+    Harness {
+        name: "claude",
+        title: "Claude Code",
+        command: &["npx", "-y", "@agentclientprotocol/claude-agent-acp"],
+        asks: true,
+        modes: &["default", "plan"],
+        env: &[],
+    },
+    Harness {
+        name: "gemini",
+        title: "Gemini CLI",
+        command: &["gemini", "--acp"],
+        asks: false,
+        modes: &[],
+        env: &[],
+    },
+    Harness {
+        name: "omp",
+        title: "omp",
+        command: &["omp", "acp", "--approval-mode", "always-ask"],
+        asks: true,
+        modes: &[],
+        env: &[],
+    },
+    Harness {
+        name: "hermes",
+        title: "Hermes",
+        command: &["hermes", "acp"],
+        asks: false,
+        modes: &[],
+        env: &[],
+    },
+    Harness {
+        name: "kimi",
+        title: "Kimi Code",
+        command: &["kimi", "acp"],
+        asks: false,
+        modes: &[],
+        env: &[],
+    },
 ];
 
 struct Provider {
@@ -88,18 +137,78 @@ struct Provider {
 /// one for everywhere else, with separate accounts and keys; the `-cn` names
 /// are the mainland ones. DeepSeek has a single address.
 const PROVIDERS: &[Provider] = &[
-    Provider { name: "openai", title: "OpenAI", base_url: "https://api.openai.com/v1", needs_key: true },
-    Provider { name: "anthropic", title: "Anthropic", base_url: "https://api.anthropic.com/v1", needs_key: true },
-    Provider { name: "google", title: "Google Gemini", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", needs_key: true },
-    Provider { name: "xai", title: "xAI", base_url: "https://api.x.ai/v1", needs_key: true },
-    Provider { name: "openrouter", title: "OpenRouter", base_url: "https://openrouter.ai/api/v1", needs_key: true },
-    Provider { name: "groq", title: "Groq", base_url: "https://api.groq.com/openai/v1", needs_key: true },
-    Provider { name: "deepseek", title: "DeepSeek", base_url: "https://api.deepseek.com", needs_key: true },
-    Provider { name: "zhipu", title: "GLM", base_url: "https://api.z.ai/api/paas/v4", needs_key: true },
-    Provider { name: "zhipu-cn", title: "GLM", base_url: "https://open.bigmodel.cn/api/paas/v4", needs_key: true },
-    Provider { name: "moonshot", title: "Kimi", base_url: "https://api.moonshot.ai/v1", needs_key: true },
-    Provider { name: "moonshot-cn", title: "Kimi", base_url: "https://api.moonshot.cn/v1", needs_key: true },
-    Provider { name: "ollama", title: "Ollama", base_url: "http://127.0.0.1:11434/v1", needs_key: false },
+    Provider {
+        name: "openai",
+        title: "OpenAI",
+        base_url: "https://api.openai.com/v1",
+        needs_key: true,
+    },
+    Provider {
+        name: "anthropic",
+        title: "Anthropic",
+        base_url: "https://api.anthropic.com/v1",
+        needs_key: true,
+    },
+    Provider {
+        name: "google",
+        title: "Google Gemini",
+        base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+        needs_key: true,
+    },
+    Provider {
+        name: "xai",
+        title: "xAI",
+        base_url: "https://api.x.ai/v1",
+        needs_key: true,
+    },
+    Provider {
+        name: "openrouter",
+        title: "OpenRouter",
+        base_url: "https://openrouter.ai/api/v1",
+        needs_key: true,
+    },
+    Provider {
+        name: "groq",
+        title: "Groq",
+        base_url: "https://api.groq.com/openai/v1",
+        needs_key: true,
+    },
+    Provider {
+        name: "deepseek",
+        title: "DeepSeek",
+        base_url: "https://api.deepseek.com",
+        needs_key: true,
+    },
+    Provider {
+        name: "zhipu",
+        title: "GLM",
+        base_url: "https://api.z.ai/api/paas/v4",
+        needs_key: true,
+    },
+    Provider {
+        name: "zhipu-cn",
+        title: "GLM",
+        base_url: "https://open.bigmodel.cn/api/paas/v4",
+        needs_key: true,
+    },
+    Provider {
+        name: "moonshot",
+        title: "Kimi",
+        base_url: "https://api.moonshot.ai/v1",
+        needs_key: true,
+    },
+    Provider {
+        name: "moonshot-cn",
+        title: "Kimi",
+        base_url: "https://api.moonshot.cn/v1",
+        needs_key: true,
+    },
+    Provider {
+        name: "ollama",
+        title: "Ollama",
+        base_url: "http://127.0.0.1:11434/v1",
+        needs_key: false,
+    },
 ];
 
 /// The engine `name` as people call it, e.g. `DeepSeek` for `deepseek`. An
@@ -329,7 +438,8 @@ fn engine(manifest: &Manifest) -> Result<Engine> {
             asking,
         });
     }
-    let Some((base_url, key)) = provider(name, manifest.base_url.as_deref(), manifest.key.as_deref())?
+    let Some((base_url, key)) =
+        provider(name, manifest.base_url.as_deref(), manifest.key.as_deref())?
     else {
         let known: Vec<&str> = HARNESSES
             .iter()
@@ -440,7 +550,10 @@ pub fn create(
 ) -> Result<Definition> {
     let dir = dir(home, name)?;
     let manifest = manifest(title, engine_name, model, cwd, None)?;
-    if !store::create_private(&dir.join("bot.toml"), toml::to_string(&manifest)?.as_bytes())? {
+    if !store::create_private(
+        &dir.join("bot.toml"),
+        toml::to_string(&manifest)?.as_bytes(),
+    )? {
         bail!("a bot named `{name}` already exists");
     }
     write_instructions(&dir, &manifest.title, instructions)?;
@@ -646,8 +759,12 @@ pub fn missing(bot: &Definition, vault: &Vault) -> Option<String> {
         Engine::Harness { command, .. } if !installed(&command[0]) => {
             Some(format!("`{}` is not installed on this machine", command[0]))
         }
-        Engine::Provider { key: Some(key), .. } if !vault.names().unwrap_or_default().contains(key) => {
-            Some(format!("the key `{key}` is not in this hub's vault; store it with `mphd vault set {key}`"))
+        Engine::Provider { key: Some(key), .. }
+            if !vault.names().unwrap_or_default().contains(key) =>
+        {
+            Some(format!(
+                "the key `{key}` is not in this hub's vault; store it with `mphd vault set {key}`"
+            ))
         }
         _ => None,
     }
@@ -724,7 +841,10 @@ pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result
     if memory.trim().is_empty() {
         text.push_str("You have not remembered anything yet.\n");
     } else {
-        text.push_str(&format!("What you remembered so far:\n\n{}\n", memory.trim()));
+        text.push_str(&format!(
+            "What you remembered so far:\n\n{}\n",
+            memory.trim()
+        ));
     }
     text.push_str(&format!(
         "\n## Miniphant\n\n\
@@ -805,7 +925,17 @@ mod tests {
         for good in ["a", "mail-bot", "x2", &"a".repeat(32)] {
             assert!(valid_name(good), "{good}");
         }
-        for bad in ["", "..", "../x", "a/b", "A", "-x", "a b", "a.b", &"a".repeat(33)] {
+        for bad in [
+            "",
+            "..",
+            "../x",
+            "a/b",
+            "A",
+            "-x",
+            "a b",
+            "a.b",
+            &"a".repeat(33),
+        ] {
             assert!(!valid_name(bad), "{bad}");
         }
     }
@@ -843,7 +973,10 @@ mod tests {
         };
         assert_eq!(key, None);
 
-        assert!(engine(&manifest("openai", None)).is_err(), "a provider needs a model");
+        assert!(
+            engine(&manifest("openai", None)).is_err(),
+            "a provider needs a model"
+        );
         assert!(engine(&manifest("emacs", None)).is_err());
     }
 
@@ -855,7 +988,10 @@ mod tests {
         };
         let codex = asking("codex").expect("Codex can be made to ask");
         assert_eq!(codex.modes, ["read-only"]);
-        assert_eq!(codex.env, [("INITIAL_AGENT_MODE".to_owned(), "read-only".to_owned())]);
+        assert_eq!(
+            codex.env,
+            [("INITIAL_AGENT_MODE".to_owned(), "read-only".to_owned())]
+        );
         assert_eq!(asking("claude").unwrap().modes, ["default", "plan"]);
         assert!(asking("gemini").is_none());
         let Engine::Harness { command, .. } = engine(&manifest("omp", None)).unwrap() else {
@@ -871,8 +1007,16 @@ mod tests {
         assert!(engine(&own).unwrap().capabilities().asks_before_acting);
         let mut stray = manifest("codex", None);
         stray.asking_mode = Some("agent-full-access".into());
-        assert!(engine(&stray).is_err(), "a known harness's mode is the hub's choice");
-        assert!(engine(&manifest("openai", Some("m"))).unwrap().capabilities().asks_before_acting);
+        assert!(
+            engine(&stray).is_err(),
+            "a known harness's mode is the hub's choice"
+        );
+        assert!(
+            engine(&manifest("openai", Some("m")))
+                .unwrap()
+                .capabilities()
+                .asks_before_acting
+        );
     }
 
     #[test]
@@ -898,8 +1042,15 @@ mod tests {
                 key: Some(name.into()),
                 model: "m".into(),
             };
-            assert_eq!(engine(&manifest(name, Some("m"))).unwrap(), expected, "{name}");
-            assert!(valid_name(name), "`{name}` must be usable as a vault secret's name");
+            assert_eq!(
+                engine(&manifest(name, Some("m"))).unwrap(),
+                expected,
+                "{name}"
+            );
+            assert!(
+                valid_name(name),
+                "`{name}` must be usable as a vault secret's name"
+            );
         }
         // The address can still be replaced by hand, keeping the name's key.
         let mut moved = manifest("zhipu", Some("glm-5.4"));

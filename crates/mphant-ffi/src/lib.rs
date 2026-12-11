@@ -4,9 +4,9 @@
 //! background runtime and reports to a [`HubObserver`] implemented in the
 //! app's own language.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
-use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use mphant_client::{Client, ImportChoices, Imported, Observer, TransferError};
@@ -397,14 +397,18 @@ pub enum Status {
     Connected,
     /// The connection failed and is being retried; `reason` says why.
     /// [`Hub::reconnect`] retries at once.
-    Retrying { reason: String },
+    Retrying {
+        reason: String,
+    },
     /// The hub no longer knows this device, e.g. after a revoke. It must be
     /// paired again.
     Rejected,
     /// The hub's certificate is not the one from the pairing link: its
     /// identity was reset, or something sits in between. Pair again only
     /// after checking the hub.
-    Untrusted { reason: String },
+    Untrusted {
+        reason: String,
+    },
 }
 
 /// Implemented by the app. Called on a background thread; hop to the UI
@@ -463,7 +467,11 @@ struct Bridge {
 
 impl Bridge {
     fn listener(&self, session: &str) -> Option<Arc<dyn SessionChatListener>> {
-        self.listeners.lock().expect("listeners lock").get(session).cloned()
+        self.listeners
+            .lock()
+            .expect("listeners lock")
+            .get(session)
+            .cloned()
     }
 }
 
@@ -745,9 +753,18 @@ impl Hub {
             .lock()
             .expect("listeners lock")
             .insert(session.clone(), listener);
-        let answer = self.client.call(Command::SessionChat { session: session.clone(), limit }).await;
+        let answer = self
+            .client
+            .call(Command::SessionChat {
+                session: session.clone(),
+                limit,
+            })
+            .await;
         let refused = |message| {
-            self.listeners.lock().expect("listeners lock").remove(&session);
+            self.listeners
+                .lock()
+                .expect("listeners lock")
+                .remove(&session);
             Err(HubError::Refused { message })
         };
         match answer {
@@ -757,7 +774,10 @@ impl Hub {
             Ok(ServerMessage::Failed { message, .. }) => refused(message),
             Ok(_) => refused("unexpected answer".into()),
             Err(e) => {
-                self.listeners.lock().expect("listeners lock").remove(&session);
+                self.listeners
+                    .lock()
+                    .expect("listeners lock")
+                    .remove(&session);
                 Err(e.into())
             }
         }
@@ -765,7 +785,10 @@ impl Hub {
 
     /// Stops following a session's conversation.
     pub async fn leave_session(&self, session: String) -> Result<(), HubError> {
-        self.listeners.lock().expect("listeners lock").remove(&session);
+        self.listeners
+            .lock()
+            .expect("listeners lock")
+            .remove(&session);
         self.call(Command::LeaveSessionChat { session }).await?;
         Ok(())
     }
@@ -805,7 +828,11 @@ impl Hub {
     /// "Details" view: the error as the hub saw it, with keys and tokens
     /// removed. `problem` is the message's `seq`, or absent for the latest.
     /// Never shown by default; a hub that kept nothing refuses.
-    pub async fn problem_detail(&self, bot: String, problem: Option<u64>) -> Result<String, HubError> {
+    pub async fn problem_detail(
+        &self,
+        bot: String,
+        problem: Option<u64>,
+    ) -> Result<String, HubError> {
         Ok(self
             .call(Command::ProblemDetail { bot, problem })
             .await?
@@ -960,7 +987,10 @@ impl Hub {
     /// the user may read and correct. A device paired read-only can read
     /// it.
     pub async fn memory(&self, bot: String) -> Result<String, HubError> {
-        Ok(self.call(Command::Memory { bot }).await?.unwrap_or_default())
+        Ok(self
+            .call(Command::Memory { bot })
+            .await?
+            .unwrap_or_default())
     }
 
     /// Replaces what the bot remembers; at most `max_notes_bytes()` of
@@ -1033,7 +1063,8 @@ impl Hub {
             replace,
             trust,
         };
-        let imported = mphant_client::import_bot(&mut hub, Path::new(&path), choices, &mut progress).await?;
+        let imported =
+            mphant_client::import_bot(&mut hub, Path::new(&path), choices, &mut progress).await?;
         Ok(match imported {
             Imported::Bot { name, notes } => ImportOutcome::Imported { bot: name, notes },
             Imported::Untrusted { reasons } => ImportOutcome::NeedsTrust { reasons },

@@ -28,7 +28,10 @@ struct File {
 #[derive(Debug, PartialEq)]
 enum Schedule {
     /// Once a day at `time`, on `days` (every day when empty).
-    At { time: NaiveTime, days: Vec<Weekday> },
+    At {
+        time: NaiveTime,
+        days: Vec<Weekday>,
+    },
     Every(TimeDelta),
 }
 

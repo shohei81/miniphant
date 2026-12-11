@@ -234,7 +234,11 @@ fn secret_tool(args: &[std::ffi::OsString], input: Option<&[u8]>) -> Result<Vec<
         })?;
     if let Some(input) = input {
         // Dropped at the end of the statement, which ends the input.
-        child.stdin.take().context("no input to secret-tool")?.write_all(input)?;
+        child
+            .stdin
+            .take()
+            .context("no input to secret-tool")?
+            .write_all(input)?;
     }
     let output = child.wait_with_output()?;
     if !output.status.success() {
@@ -254,7 +258,10 @@ mod tests {
     #[ignore]
     fn secret_service_keeps_secrets_apart_per_hub() {
         let base = std::env::temp_dir().join(format!("mphantd-vault-{}", std::process::id()));
-        let vault = |hub: &str| Vault { home: base.join(hub), backend: Backend::SecretService };
+        let vault = |hub: &str| Vault {
+            home: base.join(hub),
+            backend: Backend::SecretService,
+        };
         let (one, two) = (vault("one"), vault("two"));
         for vault in [&one, &two] {
             fs::create_dir_all(&vault.home).unwrap();

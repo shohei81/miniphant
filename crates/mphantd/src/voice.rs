@@ -185,7 +185,8 @@ pub fn set(home: &Path, voice: Option<VoiceSettings>) -> Result<()> {
 }
 
 fn chosen(home: &Path) -> Result<File> {
-    load(home)?.context("no voice model is chosen for this machine; choose one in the voice settings")
+    load(home)?
+        .context("no voice model is chosen for this machine; choose one in the voice settings")
 }
 
 /// The provider calls go to, as a problem message names it. Fails with what
@@ -243,10 +244,17 @@ fn undialled(error: WsError, key: Option<&str>) -> anyhow::Error {
     match error {
         WsError::Http(response) => {
             let status = response.status();
-            let body = response.body().as_deref().map(String::from_utf8_lossy).unwrap_or_default();
+            let body = response
+                .body()
+                .as_deref()
+                .map(String::from_utf8_lossy)
+                .unwrap_or_default();
             let kind = problem::of_status(status.as_u16(), &body);
             let said = problem::redact(&body, key);
-            failure(kind, format!("the voice provider answered {status}: {said}"))
+            failure(
+                kind,
+                format!("the voice provider answered {status}: {said}"),
+            )
         }
         other => anyhow::Error::new(other)
             .context("cannot reach the voice provider")

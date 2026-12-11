@@ -173,9 +173,12 @@ pub async fn export_bot(
     let export = Command::ExportBot {
         bot: bot.to_owned(),
     };
-    let (ServerMessage::Transfer {
-        transfer, bytes, ..
-    }, _) = ask(hub, export, None).await?
+    let (
+        ServerMessage::Transfer {
+            transfer, bytes, ..
+        },
+        _,
+    ) = ask(hub, export, None).await?
     else {
         return Err(unexpected());
     };
@@ -228,7 +231,8 @@ pub async fn import_bot(
             MAX_ARCHIVE_BYTES >> 20
         )));
     }
-    let (ServerMessage::Transfer { transfer, .. }, _) = ask(hub, Command::Upload { bytes }, None).await?
+    let (ServerMessage::Transfer { transfer, .. }, _) =
+        ask(hub, Command::Upload { bytes }, None).await?
     else {
         return Err(unexpected());
     };

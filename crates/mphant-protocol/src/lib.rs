@@ -440,11 +440,20 @@ pub struct Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
     /// Submits a prompt to the agent.
-    Prompt { session: String, text: String },
+    Prompt {
+        session: String,
+        text: String,
+    },
     /// Presses keys in the agent's terminal, e.g. `enter`, `esc`, `1`.
-    Keys { session: String, keys: Vec<String> },
+    Keys {
+        session: String,
+        keys: Vec<String>,
+    },
     /// Reads the last `lines` lines of the agent's terminal.
-    Read { session: String, lines: u32 },
+    Read {
+        session: String,
+        lines: u32,
+    },
     /// Defines a bot. `engine` names a harness (`opencode`, `codex`, ...) or
     /// a model provider (`openai`, `ollama`, ...); a provider needs `model`.
     /// `cwd` must be an existing absolute directory. Answered with
@@ -459,16 +468,28 @@ pub enum Command {
         instructions: String,
     },
     /// Deletes a bot's definition, memory and conversation.
-    RemoveBot { bot: String },
+    RemoveBot {
+        bot: String,
+    },
     /// Says something to a bot. The reply arrives as [`ServerMessage::Chat`]
     /// messages; a bot that is busy takes it up afterwards.
-    Say { bot: String, text: String },
+    Say {
+        bot: String,
+        text: String,
+    },
     /// Asks for the last `limit` messages of a bot's conversation.
-    History { bot: String, limit: u32 },
+    History {
+        bot: String,
+        limit: u32,
+    },
     /// Interrupts what the bot is doing right now.
-    Stop { bot: String },
+    Stop {
+        bot: String,
+    },
     /// Starts the bot's conversation over. Its memory file stays.
-    NewChat { bot: String },
+    NewChat {
+        bot: String,
+    },
     /// Has the bot answer again the message that ended in a problem, without
     /// the user saying it again. `problem` is the `seq` of the
     /// [`Role::Problem`] message, or absent for the latest one. While that
@@ -504,32 +525,52 @@ pub enum Command {
         instructions: String,
     },
     /// Reads a bot's instructions.
-    Instructions { bot: String },
+    Instructions {
+        bot: String,
+    },
     /// Lists the engines a bot on this hub can have.
     Engines,
     /// Stores a secret in the hub's vault, e.g. the API key of the provider
     /// with that name. Secrets cannot be read back. Bots cannot do this.
-    SetSecret { name: String, secret: String },
+    SetSecret {
+        name: String,
+        secret: String,
+    },
     /// Which speech-to-speech model this hub uses for calls.
     Voice,
     /// Chooses the voice model, or none. Bots cannot do this.
-    SetVoice { voice: Option<VoiceSettings> },
+    SetVoice {
+        voice: Option<VoiceSettings>,
+    },
     /// Starts a voice call with a bot on this connection, which carries one
     /// call at a time. From then on the client sends what the microphone
     /// hears and receives what the bot says as binary messages of raw audio
     /// ([`CALL_SAMPLE_RATE`], mono, 16-bit little-endian), until
     /// [`Command::EndCall`] or [`ServerMessage::CallEnded`].
-    StartCall { bot: String },
+    StartCall {
+        bot: String,
+    },
     EndCall,
     /// Shows a notice on every connected device.
-    Notify { title: String, body: String },
+    Notify {
+        title: String,
+        body: String,
+    },
     /// Adds a routine to a bot, replacing the one with the same name.
-    SetRoutine { bot: String, routine: Routine },
-    RemoveRoutine { bot: String, routine: String },
+    SetRoutine {
+        bot: String,
+        routine: Routine,
+    },
+    RemoveRoutine {
+        bot: String,
+        routine: String,
+    },
     /// Lists the apps configured on the hub, one name per line.
     Apps,
     /// Describes an app's tools as JSON: name, description, input schema.
-    AppTools { app: String },
+    AppTools {
+        app: String,
+    },
     /// Calls a tool of an app. `arguments` is a JSON object. Depending on
     /// the app's rules the call runs at once, waits for the user to decide
     /// (see [`ServerMessage::Approvals`]), or is refused.
@@ -539,36 +580,55 @@ pub enum Command {
         arguments: String,
     },
     /// Answers a pending approval. Bots cannot decide.
-    Decide { approval: u64, allow: bool },
+    Decide {
+        approval: u64,
+        allow: bool,
+    },
     /// Reads what a bot remembers, its `MEMORY.md`.
-    Memory { bot: String },
+    Memory {
+        bot: String,
+    },
     /// Replaces what a bot remembers, at most [`MAX_NOTES_BYTES`]. A
     /// harness is told at the start of its next conversation, a provider's
     /// model with the next message.
-    SetMemory { bot: String, text: String },
+    SetMemory {
+        bot: String,
+        text: String,
+    },
     /// Reads the facts about the user that every bot on the hub is told,
     /// its `USER.md`.
     UserNotes,
     /// Replaces them, at most [`MAX_NOTES_BYTES`].
-    SetUserNotes { text: String },
+    SetUserNotes {
+        text: String,
+    },
     /// Packs a bot into one archive on the hub and offers it for download:
     /// the answer is a [`ServerMessage::Transfer`], read with
     /// [`Command::Pull`]. A connection holds one transfer at a time; a new
     /// one replaces it.
-    ExportBot { bot: String },
+    ExportBot {
+        bot: String,
+    },
     /// Asks for the piece of a download that starts at `offset`. The answer
     /// is a [`ServerMessage::Chunk`] and, right after it, one binary message
     /// with that piece: at most [`TRANSFER_CHUNK_BYTES`], less only at the
     /// end of the archive.
-    Pull { transfer: u64, offset: u64 },
+    Pull {
+        transfer: u64,
+        offset: u64,
+    },
     /// Announces an archive of `bytes` bytes, at most
     /// [`MAX_ARCHIVE_BYTES`], that this device will send with
     /// [`Command::Push`]. The answer is a [`ServerMessage::Transfer`].
-    Upload { bytes: u64 },
+    Upload {
+        bytes: u64,
+    },
     /// The next piece of an upload. Its bytes follow this request as one
     /// binary message of at most [`TRANSFER_CHUNK_BYTES`], with nothing in
     /// between.
-    Push { transfer: u64 },
+    Push {
+        transfer: u64,
+    },
     /// Makes a bot from a completely uploaded archive. The answer is a
     /// [`ServerMessage::Imported`], or a [`ServerMessage::Untrusted`] when
     /// the archive asks for more than was vouched for. The upload is used
@@ -589,7 +649,9 @@ pub enum Command {
     },
     /// Drops a transfer and what the hub holds for it. Transfers also end
     /// with their connection.
-    EndTransfer { transfer: u64 },
+    EndTransfer {
+        transfer: u64,
+    },
     /// Reads the last `limit` messages of a session's conversation, as its
     /// harness wrote them into its transcript, and follows it on this
     /// connection: changes arrive as [`ServerMessage::SessionChat`] and
@@ -599,9 +661,14 @@ pub enum Command {
     /// held for the session: message numbers start over with each reading.
     /// Only for a session whose [`Session::chat`] is true; read-only
     /// devices may ask.
-    SessionChat { session: String, limit: u32 },
+    SessionChat {
+        session: String,
+        limit: u32,
+    },
     /// Stops following a session's conversation on this connection.
-    LeaveSessionChat { session: String },
+    LeaveSessionChat {
+        session: String,
+    },
 }
 
 impl Command {
@@ -814,11 +881,18 @@ mod tests {
 
     #[test]
     fn engines_from_hubs_before_capabilities_can_do_nothing() {
-        let old: EngineChoice = serde_json::from_str(r#"{"name":"codex","kind":"harness","ready":true}"#).unwrap();
+        let old: EngineChoice =
+            serde_json::from_str(r#"{"name":"codex","kind":"harness","ready":true}"#).unwrap();
         assert_eq!(old.capabilities, Capabilities::default());
         // A field added later is left out by the hub that knows none of it.
         let partial: Capabilities = serde_json::from_str(r#"{"shell":true}"#).unwrap();
-        assert_eq!(partial, Capabilities { shell: true, ..Capabilities::default() });
+        assert_eq!(
+            partial,
+            Capabilities {
+                shell: true,
+                ..Capabilities::default()
+            }
+        );
     }
 
     #[test]
@@ -902,13 +976,25 @@ mod tests {
         // and a mark from a newer hub is still a mark.
         let line = r#"{"seq":4,"at":0,"role":"action","text":"Now answered by X.","done":true,"mark":"engine_changed"}"#;
         let message: ChatMessage = serde_json::from_str(line).unwrap();
-        assert_eq!((message.role, message.mark), (Role::Action, Some(Mark::EngineChanged)));
+        assert_eq!(
+            (message.role, message.mark),
+            (Role::Action, Some(Mark::EngineChanged))
+        );
         let newer = line.replace("engine_changed", "moved_house");
-        assert_eq!(serde_json::from_str::<ChatMessage>(&newer).unwrap().mark, Some(Mark::Other));
+        assert_eq!(
+            serde_json::from_str::<ChatMessage>(&newer).unwrap().mark,
+            Some(Mark::Other)
+        );
 
         let retry = r#"{"id":1,"type":"retry","bot":"pal"}"#;
         let request: Request = serde_json::from_str(retry).unwrap();
-        assert_eq!(request.command, Command::Retry { bot: "pal".into(), problem: None });
+        assert_eq!(
+            request.command,
+            Command::Retry {
+                bot: "pal".into(),
+                problem: None
+            }
+        );
     }
 
     #[test]
@@ -937,22 +1023,40 @@ mod tests {
         };
         assert_eq!(protocol, 0);
         // Its commands are sent to it as before; the new ones are not.
-        let read = Command::Read { session: "s".into(), lines: 1 };
+        let read = Command::Read {
+            session: "s".into(),
+            lines: 1,
+        };
         assert_eq!(read.since(), 0);
         assert!(Command::ExportBot { bot: "b".into() }.since() > protocol);
 
         // A client that leaves out the choices added to a command later
         // makes the careful one.
-        let import: Command = serde_json::from_str(r#"{"type":"import_bot","transfer":3}"#).unwrap();
-        let careful = Command::ImportBot { transfer: 3, name: None, replace: false, trust: false };
+        let import: Command =
+            serde_json::from_str(r#"{"type":"import_bot","transfer":3}"#).unwrap();
+        let careful = Command::ImportBot {
+            transfer: 3,
+            name: None,
+            replace: false,
+            trust: false,
+        };
         assert_eq!(import, careful);
 
         // A session from a hub that reads no transcripts has no chat, and
         // a hub of version 1 is not asked for one.
         let session = r#"{"id":"t","pane_id":"w1:p1","workspace":"w","agent":"codex","status":"idle","title":null,"cwd":null}"#;
         assert!(!serde_json::from_str::<Session>(session).unwrap().chat);
-        let chat = Command::SessionChat { session: "t".into(), limit: 50 };
+        let chat = Command::SessionChat {
+            session: "t".into(),
+            limit: 50,
+        };
         assert_eq!(chat.since(), 2);
-        assert_eq!(Command::LeaveSessionChat { session: "t".into() }.since(), 2);
+        assert_eq!(
+            Command::LeaveSessionChat {
+                session: "t".into()
+            }
+            .since(),
+            2
+        );
     }
 }

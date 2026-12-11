@@ -87,8 +87,13 @@ impl<W: Write + Seek> Writer<W> {
     /// Begins the entry `name`; what is written next is its content.
     pub(crate) fn start(&mut self, name: &str, modified: NaiveDateTime) -> Result<()> {
         self.end_entry()?;
-        ensure!(self.written.len() < usize::from(u16::MAX) - 1, "too many files for a zip archive");
-        let name_bytes = u16::try_from(name.len()).ok().context("a name is too long for a zip archive")?;
+        ensure!(
+            self.written.len() < usize::from(u16::MAX) - 1,
+            "too many files for a zip archive"
+        );
+        let name_bytes = u16::try_from(name.len())
+            .ok()
+            .context("a name is too long for a zip archive")?;
         let mut out = self.out.take().context("the archive is broken")?;
         let offset = out.stream_position()?;
         let time = dos_time(modified);
@@ -232,7 +237,9 @@ fn u32_at(bytes: &[u8], at: usize) -> u32 {
 }
 
 fn zip64() -> anyhow::Error {
-    anyhow::anyhow!("the archive uses the extension for archives over 4 GiB, which a bot archive never needs")
+    anyhow::anyhow!(
+        "the archive uses the extension for archives over 4 GiB, which a bot archive never needs"
+    )
 }
 
 impl<R: Read + Seek> Reader<R> {
@@ -267,9 +274,15 @@ impl<R: Read + Seek> Reader<R> {
         {
             return Err(zip64());
         }
-        ensure!(disk == 0 && directory_disk == 0 && here == count, "the archive comes in several parts");
+        ensure!(
+            disk == 0 && directory_disk == 0 && here == count,
+            "the archive comes in several parts"
+        );
         let count = usize::from(count);
-        ensure!(count <= max_entries, "the archive holds more than {max_entries} entries");
+        ensure!(
+            count <= max_entries,
+            "the archive holds more than {max_entries} entries"
+        );
         let end_at = len - tail_len + at as u64;
         let (directory_at, directory_bytes) = (u64::from(directory_at), u64::from(directory_bytes));
         ensure!(directory_at + directory_bytes <= end_at, not_zip);
@@ -289,14 +302,19 @@ impl<R: Read + Seek> Reader<R> {
             if compressed == u32::MAX || size == u32::MAX || offset == u32::MAX {
                 return Err(zip64());
             }
-            ensure!(u16_at(&header, 34) == 0, "the archive comes in several parts");
+            ensure!(
+                u16_at(&header, 34) == 0,
+                "the archive comes in several parts"
+            );
             ensure!(
                 (1..=max_name).contains(&name_bytes),
                 "a name in the archive is empty or longer than {max_name} bytes"
             );
             let mut name = vec![0; name_bytes];
             directory.read_exact(&mut name).context(not_zip)?;
-            let name = String::from_utf8(name).ok().context("a name in the archive is not UTF-8")?;
+            let name = String::from_utf8(name)
+                .ok()
+                .context("a name in the archive is not UTF-8")?;
             let passed = io::copy(&mut directory.by_ref().take(skipped), &mut io::sink())?;
             ensure!(passed == skipped, not_zip);
             ensure!(flags & ENCRYPTED == 0, "`{name}` is encrypted");
@@ -305,7 +323,10 @@ impl<R: Read + Seek> Reader<R> {
                 "`{name}` is compressed in a way that is not read here"
             );
             let (compressed, offset) = (u64::from(compressed), u64::from(offset));
-            ensure!(offset + LOCAL_HEADER_BYTES + compressed <= directory_at, not_zip);
+            ensure!(
+                offset + LOCAL_HEADER_BYTES + compressed <= directory_at,
+                not_zip
+            );
             // Unix keeps the kind of file in the upper half; other systems
             // leave it empty and mark directories in the lower.
             let kind = match attributes >> 16 & 0o170000 {
@@ -365,7 +386,10 @@ impl<R: Read + Seek> Reader<R> {
             crc.update(&piece[..read]);
             out.write_all(&piece[..read])?;
         }
-        ensure!(size == entry.size && crc.sum() == entry.crc, "`{name}` is damaged");
+        ensure!(
+            size == entry.size && crc.sum() == entry.crc,
+            "`{name}` is damaged"
+        );
         Ok(())
     }
 }
@@ -435,7 +459,10 @@ pub(crate) mod tests {
 
         let mut zip = open(bytes).unwrap();
         let names: Vec<&str> = zip.entries().iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["empty", "notes/ünïcode.md", "long.txt", "noise.bin"]);
+        assert_eq!(
+            names,
+            ["empty", "notes/ünïcode.md", "long.txt", "noise.bin"]
+        );
         for (index, (_, expected)) in entries.iter().enumerate() {
             assert_eq!(zip.entries()[index].kind, Kind::File);
             assert_eq!(zip.entries()[index].size, expected.len() as u64);
@@ -459,13 +486,18 @@ pub(crate) mod tests {
     #[test]
     fn more_entries_or_longer_names_than_allowed_are_refused() {
         let bytes = archive(&[("a", b""), ("b", b""), ("c", b"")]);
-        let refused = Reader::open(Cursor::new(bytes.clone()), 2, 200).err().unwrap();
+        let refused = Reader::open(Cursor::new(bytes.clone()), 2, 200)
+            .err()
+            .unwrap();
         assert_eq!(refused.to_string(), "the archive holds more than 2 entries");
         assert!(Reader::open(Cursor::new(bytes), 3, 200).is_ok());
 
         let named = archive(&[("a-rather-long-name", b"")]);
         let refused = Reader::open(Cursor::new(named), 3, 10).err().unwrap();
-        assert!(refused.to_string().contains("longer than 10 bytes"), "{refused}");
+        assert!(
+            refused.to_string().contains("longer than 10 bytes"),
+            "{refused}"
+        );
     }
 
     #[test]
@@ -495,13 +527,21 @@ pub(crate) mod tests {
 
     #[test]
     fn links_and_other_special_files_are_told_apart() {
-        let mut bytes = archive(&[("link", b"/etc/passwd"), ("dir/", b""), ("pipe", b""), ("file", b"x")]);
+        let mut bytes = archive(&[
+            ("link", b"/etc/passwd"),
+            ("dir/", b""),
+            ("pipe", b""),
+            ("file", b"x"),
+        ]);
         set_mode(&mut bytes, 0, 0o120777);
         set_mode(&mut bytes, 2, 0o010644);
         set_mode(&mut bytes, 3, 0o100755);
         let zip = open(bytes).unwrap();
         let kinds: Vec<Kind> = zip.entries().iter().map(|e| e.kind).collect();
-        assert_eq!(kinds, [Kind::Link, Kind::Directory, Kind::Special, Kind::File]);
+        assert_eq!(
+            kinds,
+            [Kind::Link, Kind::Directory, Kind::Special, Kind::File]
+        );
     }
 
     #[test]
@@ -511,7 +551,10 @@ pub(crate) mod tests {
 
         let mut encrypted = plain.clone();
         encrypted[at + 8] |= 1;
-        assert_eq!(open(encrypted).err().unwrap().to_string(), "`a` is encrypted");
+        assert_eq!(
+            open(encrypted).err().unwrap().to_string(),
+            "`a` is encrypted"
+        );
 
         // A count of 65535 says the real one is in the zip64 records.
         let mut huge = plain.clone();

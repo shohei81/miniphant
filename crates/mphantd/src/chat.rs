@@ -267,7 +267,8 @@ impl<'a> Reply<'a> {
     }
 
     fn show(&self, message: &ChatMessage) {
-        self.hub.show(&self.bot.name, &self.bot.dir, self.state, message);
+        self.hub
+            .show(&self.bot.name, &self.bot.dir, self.state, message);
     }
 
     /// Whether text arrived that clients have not seen.
@@ -392,11 +393,17 @@ impl<'a> Reply<'a> {
     /// Says why the bot could not go on, in the sentence for that kind of
     /// trouble, and returns the sentence. `turn` is what failed, when the
     /// trouble ended a turn.
-    pub(crate) fn problem(&mut self, trouble: &Trouble, subject: &Subject, turn: Option<Turn>) -> String {
+    pub(crate) fn problem(
+        &mut self,
+        trouble: &Trouble,
+        subject: &Subject,
+        turn: Option<Turn>,
+    ) -> String {
         self.close_text();
         let (name, dir) = (&self.bot.name, &self.bot.dir);
         let instead = self.echo.take();
-        self.hub.post_problem_as(name, dir, self.state, trouble, subject, turn, instead)
+        self.hub
+            .post_problem_as(name, dir, self.state, trouble, subject, turn, instead)
     }
 
     /// Ends everything still open, however the turn ended.
@@ -638,7 +645,11 @@ impl Hub {
 
     /// Hands a task from a voice call to the bot's engine and waits for
     /// what it answers. The work shows in the chat like any other turn.
-    pub(crate) async fn hand_over(self: &Arc<Self>, bot: &Definition, task: &str) -> Result<String> {
+    pub(crate) async fn hand_over(
+        self: &Arc<Self>,
+        bot: &Definition,
+        task: &str,
+    ) -> Result<String> {
         let task = task.trim();
         if task.is_empty() || task.chars().count() > MAX_SAY_CHARS {
             bail!("a task has 1 to {MAX_SAY_CHARS} characters");
@@ -657,11 +668,16 @@ impl Hub {
             .ok()
             .context("the bot was removed")?;
         match timeout(HAND_OVER_WAIT, answered).await {
-            Ok(Ok(said)) if said.trim().is_empty() => Ok("Done; there was nothing to report.".to_owned()),
+            Ok(Ok(said)) if said.trim().is_empty() => {
+                Ok("Done; there was nothing to report.".to_owned())
+            }
             Ok(Ok(said)) => Ok(said),
             Ok(Err(_)) => bail!("the bot was removed"),
             // The work goes on; only the caller stops waiting.
-            Err(_) => Ok("This is taking long. It keeps running and the result will be in the chat.".to_owned()),
+            Err(_) => Ok(
+                "This is taking long. It keeps running and the result will be in the chat."
+                    .to_owned(),
+            ),
         }
     }
 
@@ -734,7 +750,9 @@ impl Hub {
     ) -> String {
         let trouble = Trouble::of(error);
         match self.chat(bot) {
-            Ok(chat) => self.post_problem(&bot.name, &bot.dir, &chat.state, &trouble, subject, None),
+            Ok(chat) => {
+                self.post_problem(&bot.name, &bot.dir, &chat.state, &trouble, subject, None)
+            }
             Err(_) => problem::describe(trouble.kind, subject).0,
         }
     }
@@ -755,7 +773,10 @@ impl Hub {
         let bot = bots::load(&self.config.home, bot)?;
         let chat = self.chat(&bot)?;
         chat.stop.notify_waiters();
-        chat.jobs.send(Job::Reset).ok().context("the bot was removed")
+        chat.jobs
+            .send(Job::Reset)
+            .ok()
+            .context("the bot was removed")
     }
 
     /// Ends the bot's worker and engine. For a bot that is being removed.
@@ -880,7 +901,15 @@ impl Hub {
             // From here on a stop request reaches this turn.
             stopped.as_mut().enable();
             let outcome = self
-                .turn(&bot, &mut running, seq, heard.as_deref(), &text, stopped, &mut reply)
+                .turn(
+                    &bot,
+                    &mut running,
+                    seq,
+                    heard.as_deref(),
+                    &text,
+                    stopped,
+                    &mut reply,
+                )
                 .await;
             // Trying again gives the engine all of it once more.
             if let Some(heard) = heard {
@@ -894,7 +923,8 @@ impl Hub {
             let trouble = match outcome {
                 Ok(Some(trouble)) => Some(trouble),
                 Ok(None) => reply.failed.take().map(|action| {
-                    let detail = format!("`{action}` failed and the engine ended the turn without a reply");
+                    let detail =
+                        format!("`{action}` failed and the engine ended the turn without a reply");
                     Trouble::new(ProblemKind::Tool, detail)
                 }),
                 Err(e) => {
@@ -906,11 +936,14 @@ impl Hub {
             };
             // A stop that belongs to removing the bot or to starting its
             // conversation over is not news.
-            let silent = trouble.as_ref().is_some_and(|t| t.kind == ProblemKind::Stopped) && {
-                next = queue.try_recv().ok();
-                matches!(next, Some(Job::Reset))
-                    || !self.chats.lock().expect("chats lock").contains_key(&name)
-            };
+            let silent = trouble
+                .as_ref()
+                .is_some_and(|t| t.kind == ProblemKind::Stopped)
+                && {
+                    next = queue.try_recv().ok();
+                    matches!(next, Some(Job::Reset))
+                        || !self.chats.lock().expect("chats lock").contains_key(&name)
+                };
             if let Some(trouble) = trouble.filter(|_| !silent) {
                 let turn = Turn { seq, prompt: text };
                 let sentence = reply.problem(&trouble, &bot.subject(), Some(turn));
@@ -922,7 +955,10 @@ impl Hub {
             // Whoever handed this over is told what the user denied when
             // the bot said nothing else.
             if said.trim().is_empty() && reply.denied() {
-                let denied = reply.denied.iter().map(|(_, title)| format!("The user denied {title}."));
+                let denied = reply
+                    .denied
+                    .iter()
+                    .map(|(_, title)| format!("The user denied {title}."));
                 said = denied.collect::<Vec<_>>().join("\n");
             }
             if let Some(answer) = answer {
@@ -1047,7 +1083,12 @@ impl Hub {
             ("MPHANT_BOT", bot.name.as_str()),
         ];
         if let Some(asking) = asking {
-            env.extend(asking.env.iter().map(|(key, value)| (key.as_str(), value.as_str())));
+            env.extend(
+                asking
+                    .env
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str())),
+            );
         }
         let log = bot.dir.join("engine.log");
         let mut agent = acp::Agent::start(command, bot.workdir(), &env, &log).await?;
@@ -1081,7 +1122,10 @@ impl Hub {
     ) -> Result<Option<Trouble>> {
         let cancel = json!({"sessionId": session});
         let sent = agent
-            .send("session/prompt", json!({"sessionId": session, "prompt": prompt}))
+            .send(
+                "session/prompt",
+                json!({"sessionId": session, "prompt": prompt}),
+            )
             .await?;
         // Set once the agent was told to stop: when it must have done so.
         let mut deadline: Option<Instant> = None;
@@ -1092,7 +1136,10 @@ impl Hub {
         // The modes in which the harness asks before acting, and the request
         // that puts it back in one after it left them.
         let modes = match &bot.engine {
-            Engine::Harness { asking: Some(asking), .. } => asking.modes.as_slice(),
+            Engine::Harness {
+                asking: Some(asking),
+                ..
+            } => asking.modes.as_slice(),
             _ => &[],
         };
         let mut restoring: Option<u64> = None;
@@ -1154,7 +1201,8 @@ impl Hub {
                         "cancelled" => ProblemKind::Stopped,
                         _ => return Ok(None),
                     };
-                    let detail = format!("the engine ended the turn with the stop reason `{reason}`");
+                    let detail =
+                        format!("the engine ended the turn with the stop reason `{reason}`");
                     return Ok(Some(Trouble::new(kind, detail)));
                 }
                 Incoming::Update(update) => match update["sessionUpdate"].as_str() {
@@ -1184,7 +1232,9 @@ impl Hub {
                         continue;
                     }
                     reply.close_text();
-                    let call = params["toolCall"]["toolCallId"].as_str().unwrap_or_default();
+                    let call = params["toolCall"]["toolCallId"]
+                        .as_str()
+                        .unwrap_or_default();
                     let (title, detail) = describe(&params, reply, &inputs);
                     let verdict = tokio::select! {
                         verdict = self.ask(Some(&bot.name), title.clone(), detail) => Some(verdict),

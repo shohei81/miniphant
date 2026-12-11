@@ -7,8 +7,8 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use mphant_client::{Connection, ImportChoices, Imported, Received};
 use mphant_protocol::{
-    Bot, CALL_SAMPLE_RATE, ChatMessage, Command, EngineKind, Fix, MAX_NOTES_BYTES, PairingLink, Role,
-    Routine, ServerMessage, Session, VoiceSettings,
+    Bot, CALL_SAMPLE_RATE, ChatMessage, Command, EngineKind, Fix, MAX_NOTES_BYTES, PairingLink,
+    Role, Routine, ServerMessage, Session, VoiceSettings,
 };
 
 const USAGE: &str = "usage: mph <command>
@@ -177,7 +177,11 @@ fn progress() -> impl FnMut(u64, u64) + Send {
     let watched = std::io::stderr().is_terminal();
     move |done, total| {
         if watched && total > 0 {
-            eprint!("\r{:>3}% of {} KiB", done * 100 / total, total.div_ceil(1024));
+            eprint!(
+                "\r{:>3}% of {} KiB",
+                done * 100 / total,
+                total.div_ceil(1024)
+            );
             if done == total {
                 eprintln!();
             }
@@ -190,7 +194,10 @@ fn progress() -> impl FnMut(u64, u64) + Send {
 async fn export(bot: &str, file: Option<&str>) -> Result<()> {
     let file = match file {
         Some(file) => PathBuf::from(file),
-        None => PathBuf::from(format!("{bot}-{}.zip", chrono::Local::now().format("%Y-%m-%d"))),
+        None => PathBuf::from(format!(
+            "{bot}-{}.zip",
+            chrono::Local::now().format("%Y-%m-%d")
+        )),
     };
     let mut hub = connect().await?;
     mphant_client::export_bot(&mut hub, bot, &file, &mut progress()).await?;
@@ -213,11 +220,14 @@ async fn import(file: &str, options: &[&str]) -> Result<()> {
         }
     }
     let mut hub = connect().await?;
-    let imported = mphant_client::import_bot(&mut hub, Path::new(file), choices, &mut progress()).await?;
+    let imported =
+        mphant_client::import_bot(&mut hub, Path::new(file), choices, &mut progress()).await?;
     match imported {
         Imported::Bot { notes, .. } => notes.iter().for_each(|note| println!("{note}")),
         Imported::Untrusted { reasons } => {
-            let mut refusal = String::from("nothing was imported. Only you can vouch for what this archive asks:");
+            let mut refusal = String::from(
+                "nothing was imported. Only you can vouch for what this archive asks:",
+            );
             for reason in reasons {
                 refusal.push_str(&format!("\n  - {reason}"));
             }
@@ -270,7 +280,9 @@ fn edit(text: &str) -> Result<String> {
 /// every bot is told about the user.
 async fn notes(bot: Option<&str>, options: &[&str]) -> Result<()> {
     let read = || match bot {
-        Some(bot) => Command::Memory { bot: bot.to_owned() },
+        Some(bot) => Command::Memory {
+            bot: bot.to_owned(),
+        },
         None => Command::UserNotes,
     };
     let replace = |text: String| match bot {
@@ -282,7 +294,9 @@ async fn notes(bot: Option<&str>, options: &[&str]) -> Result<()> {
     };
     match *options {
         [] => {
-            let text = call(&mut connect().await?, read()).await?.unwrap_or_default();
+            let text = call(&mut connect().await?, read())
+                .await?
+                .unwrap_or_default();
             print!("{text}");
             if !text.is_empty() && !text.ends_with('\n') {
                 println!();
@@ -296,13 +310,18 @@ async fn notes(bot: Option<&str>, options: &[&str]) -> Result<()> {
             call(&mut connect().await?, replace(text)).await?;
         }
         ["--edit"] => {
-            let old = call(&mut connect().await?, read()).await?.unwrap_or_default();
+            let old = call(&mut connect().await?, read())
+                .await?
+                .unwrap_or_default();
             // No connection is held while the editor is open.
             let new = edit(&old)?;
             if new == old {
                 eprintln!("Nothing was changed.");
             } else if new.len() > MAX_NOTES_BYTES {
-                bail!("that is more than {} KiB; nothing was changed", MAX_NOTES_BYTES / 1024);
+                bail!(
+                    "that is more than {} KiB; nothing was changed",
+                    MAX_NOTES_BYTES / 1024
+                );
             } else {
                 call(&mut connect().await?, replace(new)).await?;
             }
@@ -383,8 +402,8 @@ async fn new_bot(name: &str, engine: &str, options: &[&str]) -> Result<()> {
             "--model" => model = Some(value.to_owned()),
             "--cwd" => cwd = Some(value.to_owned()),
             "--instructions" => {
-                instructions = fs::read_to_string(value)
-                    .with_context(|| format!("cannot read {value}"))?;
+                instructions =
+                    fs::read_to_string(value).with_context(|| format!("cannot read {value}"))?;
             }
             other => bail!("unknown option `{other}`"),
         }
@@ -416,7 +435,9 @@ async fn switch_engine(name: &str, engine: &str, options: &[&str]) -> Result<()>
         .into_iter()
         .find(|bot| bot.name == name)
         .with_context(|| format!("no bot named `{name}`"))?;
-    let instructions = Command::Instructions { bot: name.to_owned() };
+    let instructions = Command::Instructions {
+        bot: name.to_owned(),
+    };
     let instructions = call(&mut hub, instructions).await?.unwrap_or_default();
     // Everything but the engine stays as it is.
     let edit = Command::EditBot {
@@ -505,7 +526,13 @@ async fn voice_call(bot: &str) -> Result<()> {
     const LINGER: std::time::Duration = std::time::Duration::from_secs(8);
 
     let mut hub = connect().await?;
-    call(&mut hub, Command::StartCall { bot: bot.to_owned() }).await?;
+    call(
+        &mut hub,
+        Command::StartCall {
+            bot: bot.to_owned(),
+        },
+    )
+    .await?;
     let (mut input, mut output) = (tokio::io::stdin(), tokio::io::stdout());
     let mut piece = vec![0; PIECE];
     let mut pace = tokio::time::interval(std::time::Duration::from_millis(50));
@@ -780,7 +807,13 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             for bot in bots(&mut connect().await?).await? {
                 for r in &bot.routines {
                     let mode = if r.report { "report" } else { "act" };
-                    println!("{}\t{}\t{}\t{mode}\t{}", bot.name, r.name, r.schedule(), r.what);
+                    println!(
+                        "{}\t{}\t{}\t{mode}\t{}",
+                        bot.name,
+                        r.name,
+                        r.schedule(),
+                        r.what
+                    );
                 }
             }
         }
@@ -836,7 +869,10 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         }
         [verdict @ ("approve" | "deny"), id] => {
             let decide = Command::Decide {
-                approval: id.trim_start_matches('#').parse().context("not an approval number")?,
+                approval: id
+                    .trim_start_matches('#')
+                    .parse()
+                    .context("not an approval number")?,
                 allow: verdict == "approve",
             };
             call(&mut connect().await?, decide).await?;

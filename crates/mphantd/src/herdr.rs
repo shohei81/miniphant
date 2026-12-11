@@ -201,7 +201,10 @@ pub async fn read(socket: &Path, pane: &str, lines: u32) -> Result<String> {
         request::<ReadResult>(socket, "agent.read", params)
     };
     let result = match read("recent").await {
-        Err(e) if e.downcast_ref::<Refused>().is_some_and(|r| r.code == "agent_not_idle") => {
+        Err(e)
+            if e.downcast_ref::<Refused>()
+                .is_some_and(|r| r.code == "agent_not_idle") =>
+        {
             read("visible").await?
         }
         other => other?,

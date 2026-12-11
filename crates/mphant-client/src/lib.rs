@@ -137,7 +137,10 @@ pub enum Received {
     Audio(Vec<u8>),
     /// A piece of an archive: the answer to the [`Command::Pull`] with
     /// this id.
-    Chunk { id: u64, data: Vec<u8> },
+    Chunk {
+        id: u64,
+        data: Vec<u8>,
+    },
 }
 
 /// What a command was answered with, and the bytes that came with the
@@ -268,7 +271,9 @@ impl Connection {
                 }
                 Some(Ok(Message::Text(text))) => {
                     if self.announced.is_some() {
-                        return Err(Error::Protocol("a piece of an archive did not follow".into()));
+                        return Err(Error::Protocol(
+                            "a piece of an archive did not follow".into(),
+                        ));
                     }
                     match serde_json::from_str(&text).map_err(|e| Error::Protocol(e.to_string()))? {
                         // Kept here rather than awaited, so a caller that
@@ -279,10 +284,15 @@ impl Connection {
                 }
                 Some(Ok(Message::Binary(data))) => match self.announced.take() {
                     Some((id, bytes)) if data.len() == bytes as usize => {
-                        return Ok(Received::Chunk { id, data: data.into() });
+                        return Ok(Received::Chunk {
+                            id,
+                            data: data.into(),
+                        });
                     }
                     Some(_) => {
-                        return Err(Error::Protocol("a piece of an archive has the wrong size".into()));
+                        return Err(Error::Protocol(
+                            "a piece of an archive has the wrong size".into(),
+                        ));
                     }
                     None => return Ok(Received::Audio(data.into())),
                 },
@@ -325,7 +335,10 @@ impl Connection {
         let closed = |e: WsError| Error::Closed(e.to_string());
         self.sink.send(Message::text(json)).await.map_err(closed)?;
         if let Some(data) = data {
-            self.sink.send(Message::binary(data)).await.map_err(closed)?;
+            self.sink
+                .send(Message::binary(data))
+                .await
+                .map_err(closed)?;
         }
         Ok(id)
     }

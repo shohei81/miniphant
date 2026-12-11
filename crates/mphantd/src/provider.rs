@@ -142,7 +142,11 @@ fn own_tools() -> Vec<Value> {
             "Stop one of your routines.",
             object(json!({"name": text}), &["name"]),
         ),
-        function("routine_list", "List your routines.", object(json!({}), &[])),
+        function(
+            "routine_list",
+            "List your routines.",
+            object(json!({}), &[]),
+        ),
         function(
             "session_list",
             "List the coding agents running on this machine.",
@@ -245,7 +249,8 @@ impl Model {
         context.push(json!({"role": "user", "content": text}));
         for step in 0..MAX_STEPS {
             let messages: Vec<&Value> = std::iter::once(&system).chain(&context).collect();
-            let body = json!({"model": model, "messages": messages, "tools": tools, "stream": true});
+            let body =
+                json!({"model": model, "messages": messages, "tools": tools, "stream": true});
             let mut answer = self.complete(&url, key.as_deref(), &body, reply).await?;
             reply.close_text();
             let finish = answer.finish.take().unwrap_or_default();
@@ -347,7 +352,10 @@ impl Model {
             // A provider may quote the key it refused.
             let said: String = body.chars().take(MAX_ERROR_CHARS).collect();
             let said = problem::redact(&said, key);
-            return Err(failure(kind, format!("the provider answered {status}: {said}")));
+            return Err(failure(
+                kind,
+                format!("the provider answered {status}: {said}"),
+            ));
         }
         let mut answer = Answer::default();
         let mut buffer: Vec<u8> = Vec::new();
@@ -447,7 +455,11 @@ impl Hub {
                     Value::Object(schema) => Value::Object(schema),
                     _ => object(json!({}), &[]),
                 };
-                tools.push(function(&name, tool.description.as_deref().unwrap_or(""), schema));
+                tools.push(function(
+                    &name,
+                    tool.description.as_deref().unwrap_or(""),
+                    schema,
+                ));
             }
         }
         tools
@@ -547,7 +559,10 @@ impl Hub {
                 })
             }
             "session_read" => {
-                let lines = args["lines"].as_u64().unwrap_or(40).min(MAX_READ_LINES.into());
+                let lines = args["lines"]
+                    .as_u64()
+                    .unwrap_or(40)
+                    .min(MAX_READ_LINES.into());
                 herdr::read(socket, &self.pane(text("session")?)?, lines as u32).await
             }
             "session_prompt" => {
@@ -556,7 +571,10 @@ impl Hub {
                 // Typing into a coding agent is as good as a shell, which
                 // this bot does not have. The user decides each time.
                 let asked = format!("Instruct the coding agent in {pane}");
-                match self.ask(Some(&bot.name), asked, instruction.to_owned()).await {
+                match self
+                    .ask(Some(&bot.name), asked, instruction.to_owned())
+                    .await
+                {
                     Verdict::Allowed => {}
                     Verdict::Denied => return Err(Denied.into()),
                     Verdict::Unanswered => bail!("the user did not answer in time"),

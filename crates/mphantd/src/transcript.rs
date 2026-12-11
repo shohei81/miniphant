@@ -56,7 +56,11 @@ impl Roots {
     /// Where the harnesses keep them for the user whose home is `home`,
     /// with the environment variables they honour themselves.
     pub fn of(home: &Path) -> Self {
-        let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+        let var = |name: &str| {
+            std::env::var_os(name)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
         Self {
             claude: var("CLAUDE_CONFIG_DIR")
                 .unwrap_or_else(|| home.join(".claude"))
@@ -84,12 +88,19 @@ pub(crate) enum Format {
 pub(crate) enum Source {
     File(Format, PathBuf),
     /// opencode keeps its sessions in one SQLite database.
-    Opencode { db: PathBuf, session: String },
+    Opencode {
+        db: PathBuf,
+        session: String,
+    },
 }
 
 /// A harness session id as harnesses make them: letters, digits, `-`, `_`.
 fn plain_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// Whether herdr's reference names a transcript of a kind the hub reads.
@@ -131,9 +142,11 @@ fn claude_path(root: &Path, id: &str, cwd: Option<&str>) -> Option<PathBuf> {
             .collect();
         root.join(dir).join(&name)
     });
-    guess
-        .and_then(|path| inside(root, &path))
-        .or_else(|| newest_first(root).iter().find_map(|dir| inside(root, &dir.join(&name))))
+    guess.and_then(|path| inside(root, &path)).or_else(|| {
+        newest_first(root)
+            .iter()
+            .find_map(|dir| inside(root, &dir.join(&name)))
+    })
 }
 
 /// Codex keeps `<sessions>/YYYY/MM/DD/rollout-<time>-<id>.jsonl`.
@@ -143,7 +156,10 @@ fn codex_path(root: &Path, id: &str) -> Option<PathBuf> {
         for month in newest_first(&year) {
             for day in newest_first(&month) {
                 for file in newest_first(&day) {
-                    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+                    let name = file
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or_default();
                     if name.starts_with("rollout-") && name.ends_with(&suffix) {
                         return inside(root, &file);
                     }
@@ -163,7 +179,9 @@ pub(crate) fn locate(roots: &Roots, session: &AgentSession, cwd: Option<&str>) -
     let value = session.value.as_str();
     match session.agent.as_str() {
         "omp" => inside(&roots.omp, Path::new(value)).map(|path| Source::File(Format::Omp, path)),
-        "claude" => claude_path(&roots.claude, value, cwd).map(|path| Source::File(Format::Claude, path)),
+        "claude" => {
+            claude_path(&roots.claude, value, cwd).map(|path| Source::File(Format::Claude, path))
+        }
         "codex" => codex_path(&roots.codex, value).map(|path| Source::File(Format::Codex, path)),
         "opencode" => roots.opencode.is_file().then(|| Source::Opencode {
             db: roots.opencode.clone(),
@@ -287,7 +305,11 @@ pub(crate) fn title(tool: &str, input: &Value) -> String {
             .unwrap_or_default(),
         _ => String::new(),
     };
-    let detail = detail.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+    let detail = detail
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim();
     let tool = if tool.is_empty() { "tool" } else { tool };
     if detail.is_empty() {
         shorten(tool, MAX_TITLE)
@@ -341,7 +363,10 @@ fn omp(line: &[u8], events: &mut Vec<Event>) {
             }
         }
         Some("assistant") => {
-            let parts = message["content"].as_array().map(Vec::as_slice).unwrap_or_default();
+            let parts = message["content"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
             let mut said = String::new();
             let mut from = 0;
             for (i, part) in parts.iter().enumerate() {
@@ -356,11 +381,18 @@ fn omp(line: &[u8], events: &mut Vec<Event>) {
                     }
                     Some("toolCall") => {
                         if !said.trim().is_empty() {
-                            events.push(put(format!("{id}:{from}"), at, Role::Bot, std::mem::take(&mut said)));
+                            events.push(put(
+                                format!("{id}:{from}"),
+                                at,
+                                Role::Bot,
+                                std::mem::take(&mut said),
+                            ));
                         }
                         said.clear();
                         let name = part["name"].as_str().unwrap_or_default();
-                        let key = part["id"].as_str().map_or_else(|| format!("{id}:{i}"), str::to_owned);
+                        let key = part["id"]
+                            .as_str()
+                            .map_or_else(|| format!("{id}:{i}"), str::to_owned);
                         events.push(put(key, at, Role::Action, title(name, &part["arguments"])));
                     }
                     _ => {}
@@ -372,7 +404,9 @@ fn omp(line: &[u8], events: &mut Vec<Event>) {
             match message["stopReason"].as_str() {
                 Some("aborted") => events.push(stopped(format!("{id}:end"), at)),
                 Some("error") => {
-                    let said = message["errorMessage"].as_str().unwrap_or("The agent failed.");
+                    let said = message["errorMessage"]
+                        .as_str()
+                        .unwrap_or("The agent failed.");
                     events.push(failure(format!("{id}:end"), at, said));
                 }
                 _ => {}
@@ -427,7 +461,11 @@ fn slash_command(text: &str) -> Option<String> {
     };
     let name = between("<command-name>", "</command-name>")?;
     let args = between("<command-args>", "</command-args>").unwrap_or_default();
-    Some(if args.is_empty() { name } else { format!("{name} {args}") })
+    Some(if args.is_empty() {
+        name
+    } else {
+        format!("{name} {args}")
+    })
 }
 
 /// Claude Code: `{"type":"user"|"assistant","uuid":…,"message":{…}}`, one
@@ -458,7 +496,11 @@ fn claude(line: &[u8], events: &mut Vec<Event>) {
         ("user", Value::Array(parts)) => {
             for (i, part) in parts.iter().enumerate() {
                 match part["type"].as_str() {
-                    Some("text") => user_text(format!("{id}:{i}"), part["text"].as_str().unwrap_or_default(), events),
+                    Some("text") => user_text(
+                        format!("{id}:{i}"),
+                        part["text"].as_str().unwrap_or_default(),
+                        events,
+                    ),
                     Some("tool_result") => {
                         if let Some(call) = part["tool_use_id"].as_str() {
                             events.push(Event::Finish {
@@ -536,7 +578,10 @@ fn codex(line: &[u8], events: &mut Vec<Event>) {
     let at = time(entry.timestamp.as_deref());
     let payload = &entry.payload;
     let field = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    match (entry.kind.as_str(), payload["type"].as_str().unwrap_or_default()) {
+    match (
+        entry.kind.as_str(),
+        payload["type"].as_str().unwrap_or_default(),
+    ) {
         ("event_msg", "item_completed") => {
             let item = &payload["item"];
             let key = item["id"].as_str().unwrap_or_default().to_owned();
@@ -550,19 +595,38 @@ fn codex(line: &[u8], events: &mut Vec<Event>) {
                 events.push(put(key, at, role, text));
             }
         }
-        ("event_msg", "turn_aborted") => events.push(stopped(format!("aborted:{}", field("turn_id")), at)),
-        ("event_msg", "error") => events.push(failure(format!("error:{at}"), at, &field("message"))),
+        ("event_msg", "turn_aborted") => {
+            events.push(stopped(format!("aborted:{}", field("turn_id")), at))
+        }
+        ("event_msg", "error") => {
+            events.push(failure(format!("error:{at}"), at, &field("message")))
+        }
         ("response_item", "function_call") => {
             let arguments = serde_json::from_str(&field("arguments")).unwrap_or(Value::Null);
-            events.push(put(field("call_id"), at, Role::Action, title(&field("name"), &arguments)));
+            events.push(put(
+                field("call_id"),
+                at,
+                Role::Action,
+                title(&field("name"), &arguments),
+            ));
         }
         ("response_item", "custom_tool_call") => {
             let input = Value::String(field("input"));
-            events.push(put(field("call_id"), at, Role::Action, title(&field("name"), &input)));
+            events.push(put(
+                field("call_id"),
+                at,
+                Role::Action,
+                title(&field("name"), &input),
+            ));
         }
         ("response_item", "local_shell_call") => {
             let action = &payload["action"];
-            events.push(put(field("call_id"), at, Role::Action, title("shell", action)));
+            events.push(put(
+                field("call_id"),
+                at,
+                Role::Action,
+                title("shell", action),
+            ));
         }
         ("response_item", "function_call_output" | "custom_tool_call_output") => {
             events.push(Event::Finish {
@@ -579,8 +643,18 @@ fn opencode_part(id: &str, created: i64, role: &str, data: &str) -> Option<Event
     let part: Value = serde_json::from_str(data).ok()?;
     let at = created / 1000;
     match (part["type"].as_str()?, role) {
-        ("text", _) if part["synthetic"].as_bool() == Some(true) || part["ignored"].as_bool() == Some(true) => None,
-        ("text", "user") => Some(put(id.to_owned(), at, Role::User, part["text"].as_str()?.to_owned())),
+        ("text", _)
+            if part["synthetic"].as_bool() == Some(true)
+                || part["ignored"].as_bool() == Some(true) =>
+        {
+            None
+        }
+        ("text", "user") => Some(put(
+            id.to_owned(),
+            at,
+            Role::User,
+            part["text"].as_str()?.to_owned(),
+        )),
         // A reply shows once it has words; the row exists before them.
         ("text", "assistant") if part["text"].as_str().is_none_or(|t| t.trim().is_empty()) => None,
         ("text", "assistant") => Some(Event::Put {
@@ -711,7 +785,11 @@ impl Transcript {
     /// The last `limit` messages, oldest first.
     pub(crate) fn last(&self, limit: usize) -> Vec<ChatMessage> {
         let skip = self.messages.len().saturating_sub(limit);
-        self.messages.iter().skip(skip).map(|(_, m)| m.clone()).collect()
+        self.messages
+            .iter()
+            .skip(skip)
+            .map(|(_, m)| m.clone())
+            .collect()
     }
 }
 
@@ -802,7 +880,8 @@ impl Follow {
                     skipping,
                 },
             ) => {
-                let mut file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+                let mut file =
+                    File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
                 let len = file.metadata()?.len();
                 let (from, most) = match *offset {
                     Some(at) if len < at => return Ok(None),
@@ -909,7 +988,8 @@ impl Follow {
                 let mut read: Vec<(String, i64)> = Vec::with_capacity(rows.len());
                 for (id, created, updated, role, data) in rows {
                     if parts.fresh(&id, updated)
-                        && let Some(message) = opencode_part(&id, created, &role, &data).and_then(|e| transcript.apply(e))
+                        && let Some(message) = opencode_part(&id, created, &role, &data)
+                            .and_then(|e| transcript.apply(e))
                     {
                         note(&mut changed, message);
                     }
@@ -923,7 +1003,8 @@ impl Follow {
                 parts.since = parts.since.max(1);
                 for (id, created, updated, data) in failures {
                     if errors.fresh(&id, updated)
-                        && let Some(message) = opencode_error(&id, created, &data).and_then(|e| transcript.apply(e))
+                        && let Some(message) =
+                            opencode_error(&id, created, &data).and_then(|e| transcript.apply(e))
                     {
                         note(&mut changed, message);
                     }
@@ -972,7 +1053,12 @@ pub(crate) struct Follower {
 impl Follower {
     /// Reads what is new, and hands each update with its number to
     /// `publish` while no one can take the history in between.
-    pub(crate) fn poll(&self, reference: Option<&Reference>, roots: &Roots, mut publish: impl FnMut(u64, Update)) {
+    pub(crate) fn poll(
+        &self,
+        reference: Option<&Reference>,
+        roots: &Roots,
+        mut publish: impl FnMut(u64, Update),
+    ) {
         let mut inner = self.inner.lock().expect("follower lock");
         let inner = &mut *inner;
         if let Some(reference) = reference
@@ -1041,7 +1127,9 @@ mod tests {
     use super::*;
 
     fn fixture(name: &str) -> String {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sessions").join(name);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/sessions")
+            .join(name);
         fs::read_to_string(path).unwrap()
     }
 
@@ -1080,15 +1168,28 @@ mod tests {
                 line(Role::User, "Read notes.txt and tell me its first line."),
                 line(Role::Action, "Read: /work/proj/notes.txt"),
                 line(Role::Bot, "notes.txt の最初の行は `alpha line one` です。"),
-                line(Role::User, "Create a file named out.txt containing the word "),
+                line(
+                    Role::User,
+                    "Create a file named out.txt containing the word "
+                ),
                 line(Role::Action, "Write: /work/proj/out.txt"),
-                line(Role::Bot, "`/work/proj/out.txt` を作成し、中身として `done` を書き込みました。"),
-                line(Role::User, "In English, list the numbers one to sixty as wor"),
+                line(
+                    Role::Bot,
+                    "`/work/proj/out.txt` を作成し、中身として `done` を書き込みました。"
+                ),
+                line(
+                    Role::User,
+                    "In English, list the numbers one to sixty as wor"
+                ),
             ]
         );
         let long = &messages[9];
         assert_eq!((long.role, long.done), (Role::Bot, true));
-        assert!(long.text.starts_with("One\nTwo\n") && long.text.ends_with("Sixty"), "{}", long.text);
+        assert!(
+            long.text.starts_with("One\nTwo\n") && long.text.ends_with("Sixty"),
+            "{}",
+            long.text
+        );
         // Thinking is not shown; the story after it is.
         assert_eq!(messages.len(), 12);
         assert!(messages.iter().all(|m| !m.text.contains("(thinking)")));
@@ -1107,19 +1208,38 @@ mod tests {
                 line(Role::Bot, "I’ll read the first line of `notes.txt`."),
                 line(Role::Action, "exec: head -n 1 notes.txt"),
                 line(Role::Bot, "alpha line one"),
-                line(Role::User, "Create a file named out.txt containing the word "),
-                line(Role::Bot, "I’ll write `done` to `out.txt` and verify the co"),
+                line(
+                    Role::User,
+                    "Create a file named out.txt containing the word "
+                ),
+                line(
+                    Role::Bot,
+                    "I’ll write `done` to `out.txt` and verify the co"
+                ),
                 line(Role::Action, "exec: printf '%s\\n' done > out.txt"),
                 line(Role::Action, "exec: cat out.txt"),
-                line(Role::Bot, "Created [out.txt](/work/proj/out.txt) and verifi"),
-                line(Role::User, "In English, list the numbers one to sixty as wor"),
+                line(
+                    Role::Bot,
+                    "Created [out.txt](/work/proj/out.txt) and verifi"
+                ),
+                line(
+                    Role::User,
+                    "In English, list the numbers one to sixty as wor"
+                ),
             ]
         );
         // The environment Codex adds to the first turn is not the user's.
-        assert!(messages.iter().all(|m| !m.text.contains("environment_context")));
+        assert!(
+            messages
+                .iter()
+                .all(|m| !m.text.contains("environment_context"))
+        );
         // The interrupted story ends the chat as stopped.
         let last = messages.last().unwrap();
-        assert_eq!((last.role, last.problem.as_ref().map(|p| p.kind)), (Role::Problem, Some(ProblemKind::Stopped)));
+        assert_eq!(
+            (last.role, last.problem.as_ref().map(|p| p.kind)),
+            (Role::Problem, Some(ProblemKind::Stopped))
+        );
     }
 
     #[test]
@@ -1132,12 +1252,24 @@ mod tests {
                 line(Role::Bot, "hello"),
                 line(Role::User, "Read notes.txt and tell me its first line."),
                 line(Role::Action, "read: notes.txt:1"),
-                line(Role::Bot, "The first line of `notes.txt` is:\n\n`alpha line o"),
-                line(Role::User, "Use your ask tool to ask me whether to create ou"),
+                line(
+                    Role::Bot,
+                    "The first line of `notes.txt` is:\n\n`alpha line o"
+                ),
+                line(
+                    Role::User,
+                    "Use your ask tool to ask me whether to create ou"
+                ),
                 line(Role::Action, "ask"),
                 line(Role::Action, "write: out.txt"),
-                line(Role::Bot, "You answered yes, so I created `out.txt` with th"),
-                line(Role::User, "In English, list the numbers one to sixty as wor"),
+                line(
+                    Role::Bot,
+                    "You answered yes, so I created `out.txt` with th"
+                ),
+                line(
+                    Role::User,
+                    "In English, list the numbers one to sixty as wor"
+                ),
             ]
         );
         assert_eq!(messages.len(), 13);
@@ -1148,7 +1280,8 @@ mod tests {
         let text = fixture(name);
         let cut = text.find(waiting_on).unwrap();
         let cut = text[cut..].find('\n').unwrap() + cut + 1;
-        let dir = std::env::temp_dir().join(format!("mphantd-transcript-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("mphantd-transcript-{name}-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
         fs::write(&path, &text[..cut]).unwrap();
@@ -1157,7 +1290,11 @@ mod tests {
         let mut transcript = Transcript::default();
         let before = follow.read(&mut transcript).unwrap().unwrap();
         let pending = before.last().unwrap();
-        assert_eq!((pending.role, pending.done), (Role::Action, false), "{name}: {pending:?}");
+        assert_eq!(
+            (pending.role, pending.done),
+            (Role::Action, false),
+            "{name}: {pending:?}"
+        );
 
         // Nothing new, nothing changed.
         assert_eq!(follow.read(&mut transcript).unwrap().unwrap(), []);
@@ -1171,11 +1308,17 @@ mod tests {
         after.extend(follow.read(&mut transcript).unwrap().unwrap());
         let answered = after.iter().find(|m| m.seq == pending.seq).unwrap();
         assert!(answered.done && !answered.failed, "{name}: {answered:?}");
-        assert_eq!(transcript.last(KEPT), read_all(match format {
-            Format::Claude => claude,
-            Format::Codex => codex,
-            Format::Omp => omp,
-        }, &text));
+        assert_eq!(
+            transcript.last(KEPT),
+            read_all(
+                match format {
+                    Format::Claude => claude,
+                    Format::Codex => codex,
+                    Format::Omp => omp,
+                },
+                &text
+            )
+        );
 
         // Cut short: read again from the start.
         fs::write(&path, "").unwrap();
@@ -1210,13 +1353,26 @@ mod tests {
         if table == "message" {
             db.execute(
                 "INSERT OR REPLACE INTO message VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![row["id"].as_str(), row["session_id"].as_str(), row["time_created"].as_i64(), row["time_updated"].as_i64(), data],
+                params![
+                    row["id"].as_str(),
+                    row["session_id"].as_str(),
+                    row["time_created"].as_i64(),
+                    row["time_updated"].as_i64(),
+                    data
+                ],
             )
             .unwrap();
         } else {
             db.execute(
                 "INSERT OR REPLACE INTO part VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![row["id"].as_str(), row["message_id"].as_str(), row["session_id"].as_str(), row["time_created"].as_i64(), row["time_updated"].as_i64(), data],
+                params![
+                    row["id"].as_str(),
+                    row["message_id"].as_str(),
+                    row["session_id"].as_str(),
+                    row["time_created"].as_i64(),
+                    row["time_updated"].as_i64(),
+                    data
+                ],
             )
             .unwrap();
         }
@@ -1234,7 +1390,10 @@ mod tests {
             insert(&db, "message", message);
         }
         // The permission prompt: the outside read was still running.
-        let outside = parts.iter().position(|p| p["data"]["state"]["input"]["filePath"] == "/work/outside.txt").unwrap();
+        let outside = parts
+            .iter()
+            .position(|p| p["data"]["state"]["input"]["filePath"] == "/work/outside.txt")
+            .unwrap();
         for part in &parts[..outside] {
             insert(&db, "part", part);
         }
@@ -1243,7 +1402,10 @@ mod tests {
         running["time_updated"] = running["time_created"].clone();
         insert(&db, "part", &running);
 
-        let mut follow = Follow::new(Source::Opencode { db: path.clone(), session });
+        let mut follow = Follow::new(Source::Opencode {
+            db: path.clone(),
+            session,
+        });
         let mut transcript = Transcript::default();
         let before = follow.read(&mut transcript).unwrap().unwrap();
         assert_eq!(
@@ -1254,7 +1416,10 @@ mod tests {
                 line(Role::User, "Read notes.txt and tell me its first line."),
                 line(Role::Action, "read: /work/proj/notes.txt"),
                 line(Role::Bot, "alpha line one"),
-                line(Role::User, "Read the file /work/outside.txt and tell me what"),
+                line(
+                    Role::User,
+                    "Read the file /work/outside.txt and tell me what"
+                ),
                 (Role::Action, "read: /work/outside.txt".into(), false, false),
             ]
         );
@@ -1270,8 +1435,14 @@ mod tests {
             shown(&after[1..]),
             [
                 line(Role::Bot, "outside file"),
-                line(Role::User, "In English, list the numbers one to sixty as wor"),
-                line(Role::Bot, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten"),
+                line(
+                    Role::User,
+                    "In English, list the numbers one to sixty as wor"
+                ),
+                line(
+                    Role::Bot,
+                    "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten"
+                ),
             ]
         );
         assert_eq!(follow.read(&mut transcript).unwrap().unwrap(), []);
@@ -1289,7 +1460,10 @@ mod tests {
         streaming["data"] = serde_json::json!({ "type": "text", "text": "Once upon a time", "time": { "start": 1796951099000i64, "end": 1796951099500i64 } });
         insert(&db, "part", &streaming);
         let grown = follow.read(&mut transcript).unwrap().unwrap();
-        assert_eq!((grown[0].seq, grown[0].text.as_str(), grown[0].done), (first[0].seq, "Once upon a time", true));
+        assert_eq!(
+            (grown[0].seq, grown[0].text.as_str(), grown[0].done),
+            (first[0].seq, "Once upon a time", true)
+        );
 
         drop(db);
         fs::remove_dir_all(dir).unwrap();
@@ -1306,7 +1480,9 @@ mod tests {
             opencode: home.join("opencode.db"),
         };
         let claude_file = roots.claude.join("-work-proj/d8282b37-d2b0.jsonl");
-        let codex_file = roots.codex.join("2026/12/11/rollout-2026-12-11T10-01-37-01a2629e-b23c.jsonl");
+        let codex_file = roots
+            .codex
+            .join("2026/12/11/rollout-2026-12-11T10-01-37-01a2629e-b23c.jsonl");
         let omp_file = roots.omp.join("-work-proj/2026_01a262a1.jsonl");
         let elsewhere = home.join("secret.jsonl");
         for file in [&claude_file, &codex_file, &omp_file, &elsewhere] {
@@ -1321,23 +1497,40 @@ mod tests {
         let file = |format, path: &Path| Some(Source::File(format, path.canonicalize().unwrap()));
 
         let claude = reference("claude", "id", "d8282b37-d2b0");
-        assert_eq!(locate(&roots, &claude, Some("/work/proj")), file(Format::Claude, &claude_file));
+        assert_eq!(
+            locate(&roots, &claude, Some("/work/proj")),
+            file(Format::Claude, &claude_file)
+        );
         // Found even when the session moved away from where it started.
-        assert_eq!(locate(&roots, &claude, Some("/elsewhere")), file(Format::Claude, &claude_file));
+        assert_eq!(
+            locate(&roots, &claude, Some("/elsewhere")),
+            file(Format::Claude, &claude_file)
+        );
         let codex = reference("codex", "id", "01a2629e-b23c");
-        assert_eq!(locate(&roots, &codex, None), file(Format::Codex, &codex_file));
+        assert_eq!(
+            locate(&roots, &codex, None),
+            file(Format::Codex, &codex_file)
+        );
         let omp = reference("omp", "path", omp_file.to_str().unwrap());
         assert_eq!(locate(&roots, &omp, None), file(Format::Omp, &omp_file));
 
         for refused in [
             reference("omp", "path", elsewhere.to_str().unwrap()),
-            reference("omp", "path", &format!("{}/../../secret.jsonl", roots.omp.display())),
+            reference(
+                "omp",
+                "path",
+                &format!("{}/../../secret.jsonl", roots.omp.display()),
+            ),
             reference("claude", "id", "../../secret"),
             reference("codex", "id", "nothing-like-it"),
             reference("opencode", "id", "ses_1"),
             reference("gemini", "id", "abc"),
         ] {
-            assert_eq!(locate(&roots, &refused, Some("/work/proj")), None, "{refused:?}");
+            assert_eq!(
+                locate(&roots, &refused, Some("/work/proj")),
+                None,
+                "{refused:?}"
+            );
         }
         assert!(!readable(&reference("claude", "id", "a/b")));
         fs::remove_dir_all(home).unwrap();
@@ -1345,10 +1538,33 @@ mod tests {
 
     #[test]
     fn titles_name_the_tool_and_what_it_works_on() {
-        assert_eq!(title("Bash", &serde_json::json!({ "command": "ls -la\nrm x", "description": "list" })), "Bash: ls -la");
-        assert_eq!(title("shell", &serde_json::json!({ "command": ["bash", "-lc", "make"] })), "shell: bash -lc make");
-        assert_eq!(title("exec", &Value::String("text(await tools.exec_command({cmd:\"echo \\\"hi\\\"\"}))".into())), "exec: echo \"hi\"");
+        assert_eq!(
+            title(
+                "Bash",
+                &serde_json::json!({ "command": "ls -la\nrm x", "description": "list" })
+            ),
+            "Bash: ls -la"
+        );
+        assert_eq!(
+            title(
+                "shell",
+                &serde_json::json!({ "command": ["bash", "-lc", "make"] })
+            ),
+            "shell: bash -lc make"
+        );
+        assert_eq!(
+            title(
+                "exec",
+                &Value::String("text(await tools.exec_command({cmd:\"echo \\\"hi\\\"\"}))".into())
+            ),
+            "exec: echo \"hi\""
+        );
         assert_eq!(title("todo", &serde_json::json!({ "items": [] })), "todo");
-        assert_eq!(title("Read", &serde_json::json!({ "file_path": "x".repeat(400) })).chars().count(), MAX_TITLE + 1);
+        assert_eq!(
+            title("Read", &serde_json::json!({ "file_path": "x".repeat(400) }))
+                .chars()
+                .count(),
+            MAX_TITLE + 1
+        );
     }
 }
