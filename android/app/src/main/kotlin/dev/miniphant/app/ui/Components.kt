@@ -86,6 +86,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -441,14 +442,53 @@ fun Problem(text: String, modifier: Modifier = Modifier, rail: Dp = Theme.space.
 
 /** A line that is being waited for, with the spinner leading it. */
 @Composable
-fun Loading(text: String, modifier: Modifier = Modifier) {
+fun Loading(text: String, modifier: Modifier = Modifier, rail: Dp = Theme.space.x20) {
     Row(
-        modifier.fillMaxWidth().padding(horizontal = Theme.space.x20, vertical = Theme.space.x8),
+        modifier.fillMaxWidth().padding(horizontal = rail, vertical = Theme.space.x8),
         horizontalArrangement = Arrangement.spacedBy(Theme.space.x8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Spinner()
         Text(text, style = Theme.type.second, color = Theme.colors.secondary)
+    }
+}
+
+/**
+ * Why something could not be done, in the sentence written for it, and
+ * beneath it what can be done about it: having it done again, the one
+ * [fix] the sentence names, and the technical detail for whoever wants it.
+ * None of them is the primary button: a problem is not what the user came
+ * for. [waiting] says that it is being done again right now.
+ */
+@Composable
+fun ProblemMessage(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = Theme.type.body,
+    enabled: Boolean = true,
+    waiting: Boolean = false,
+    onRetry: (() -> Unit)? = null,
+    fix: String? = null,
+    onFix: () -> Unit = {},
+    onDetails: (() -> Unit)? = null,
+) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
+        Text(text, style = style, color = Theme.colors.danger)
+        if (onRetry != null || fix != null || onDetails != null) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Theme.space.x8),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onRetry != null) {
+                    PillButton(stringResource(R.string.try_again), onRetry, enabled = enabled, small = true)
+                }
+                if (fix != null) PillButton(fix, onFix, enabled = enabled, small = true)
+                if (onDetails != null) {
+                    PillButton(stringResource(R.string.details), onDetails, kind = ButtonKind.Plain, small = true)
+                }
+                if (waiting) Spinner()
+            }
+        }
     }
 }
 
@@ -487,6 +527,9 @@ enum class ButtonKind {
 
     /** It ends or deletes something. Only ever the confirm button of a confirmation, or the end of a call. */
     Danger,
+
+    /** Something lesser that can also be done: the label alone, in the colour of second lines. */
+    Plain,
 }
 
 /**
@@ -509,6 +552,7 @@ fun PillButton(
         ButtonKind.Default -> colors.fill to colors.ink
         ButtonKind.Primary -> colors.ink to colors.background
         ButtonKind.Danger -> colors.danger to colors.onDanger
+        ButtonKind.Plain -> Color.Transparent to colors.secondary
     }
     Box(
         modifier
@@ -523,7 +567,7 @@ fun PillButton(
                 role = Role.Button,
                 onClick = onClick,
             )
-            .padding(horizontal = Theme.space.x12)
+            .padding(horizontal = if (kind == ButtonKind.Plain) Theme.size.none else Theme.space.x12)
             .then(if (spoken != null) Modifier.semantics { contentDescription = spoken } else Modifier),
         contentAlignment = Alignment.Center,
     ) {
@@ -1003,7 +1047,8 @@ fun CardHeader(title: String, second: String, onOpen: (() -> Unit)? = null) {
 
 /**
  * Text that is to be read exactly as it is: code, JSON, a command, a piece
- * of a terminal. Lines are not wrapped; with [maxHeight] it scrolls both ways.
+ * of a terminal. Lines are not wrapped, unless it is prose that [wraps];
+ * with [maxHeight] it scrolls.
  */
 @Composable
 fun Well(
@@ -1011,6 +1056,7 @@ fun Well(
     modifier: Modifier = Modifier,
     maxHeight: Dp = Dp.Unspecified,
     selectable: Boolean = true,
+    wraps: Boolean = false,
 ) {
     Box(
         modifier
@@ -1024,10 +1070,10 @@ fun Well(
                 text,
                 Modifier
                     .then(if (maxHeight != Dp.Unspecified) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                    .horizontalScroll(rememberScrollState())
+                    .then(if (wraps) Modifier else Modifier.horizontalScroll(rememberScrollState()))
                     .padding(horizontal = Theme.space.x12, vertical = Theme.space.x10),
                 style = Theme.type.code,
-                softWrap = false,
+                softWrap = wraps,
             )
         }
         if (selectable) SelectionContainer(content = body) else body()

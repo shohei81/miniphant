@@ -61,6 +61,8 @@ data class CallState(
     val reply: String,
     /** What went wrong last, or why the call is over. */
     val problem: String?,
+    /** The message the machine wrote into the chat for [problem] once the call is over, when it wrote one. */
+    val trouble: ChatMessage?,
     /** When the call was connected, on the clock that counts since the phone started; null until it is. */
     val since: Long?,
 )
@@ -112,7 +114,7 @@ class Calls(private val context: Context, private val hubs: HubRepository) : Cal
             earlier?.cancelAndJoin()
             val reason = call.run()
             // Only a call that ended by itself has something left to say.
-            state.value = call.shown().copy(phase = CallPhase.Ended, problem = reason)
+            state.value = call.shown().copy(phase = CallPhase.Ended, problem = reason, trouble = call.written(reason))
         }
     }
 
@@ -201,9 +203,20 @@ class Calls(private val context: Context, private val hubs: HubRepository) : Cal
         fun shown(): CallState {
             val now = signals.value
             return CallState(
-                bot, now.phase, now.muted, now.speaker, now.quietChoice, now.heard, now.reply, now.problem, now.since,
+                bot, now.phase, now.muted, now.speaker, now.quietChoice, now.heard, now.reply, now.problem, null,
+                now.since,
             )
         }
+
+        /**
+         * The problem message whose sentence [reason] is. A call the machine
+         * refuses or gives up is explained in the bot's chat in the same
+         * words, and that message says what helps.
+         */
+        fun written(reason: String): ChatMessage? =
+            hubs.chats.value[bot]?.lastOrNull {
+                it.role == ChatRole.PROBLEM && it.seq.toLong() > from && it.text == reason
+            }
 
         fun setMuted(muted: Boolean) = change { it.copy(muted = muted) }
 

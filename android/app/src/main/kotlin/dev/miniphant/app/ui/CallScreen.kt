@@ -90,6 +90,8 @@ fun CallScreen(
     calls: Calls,
     machine: MachineState?,
     name: String,
+    onEdit: () -> Unit,
+    onVoice: () -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -132,7 +134,7 @@ fun CallScreen(
     Page(top = { DetailBar(title = "", onBack = leave) }, commands = commands) { padding ->
         val modifier = Modifier.fillMaxSize().padding(padding)
         if (call != null && machine != null) {
-            Call(hubs, calls, machine, title, call, commands, modifier)
+            Call(hubs, calls, machine, title, call, commands, onEdit, onVoice, modifier)
         } else if (machine != null) {
             val allow = { ask.launch(Manifest.permission.RECORD_AUDIO) }
             Microphone(title, machine.name, refused, onAllow = allow, modifier)
@@ -192,8 +194,12 @@ private fun Call(
     title: String,
     call: CallState,
     commands: Commands,
+    onEdit: () -> Unit,
+    onVoice: () -> Unit,
     modifier: Modifier,
 ) {
+    // The key a call lacked was stored from here; the call can be placed again.
+    var keyed by rememberSaveable { mutableStateOf(false) }
     val approvals = machine.approvals.filter { it.bot == call.bot.name }
     val sides = Modifier.padding(horizontal = Theme.space.x24)
     Column(modifier) {
@@ -236,7 +242,24 @@ private fun Call(
                         Text(call.heard, style = Theme.type.callSecond, color = Theme.colors.secondary)
                     }
                     if (call.reply.isNotEmpty()) MarkdownText(call.reply, style = Theme.type.callReply)
-                    call.problem?.let { Text(it, style = Theme.type.callSecond, color = Theme.colors.danger) }
+                    val trouble = call.trouble
+                    if (trouble != null) {
+                        // Why the machine refused the call or gave it up, with what helps.
+                        BotProblem(
+                            hubs,
+                            machine,
+                            call.bot,
+                            trouble,
+                            commands,
+                            onChangeEngine = onEdit,
+                            onVoice = onVoice,
+                            style = Theme.type.callSecond,
+                            fixed = keyed,
+                            onKeyStored = { keyed = true },
+                        )
+                    } else {
+                        call.problem?.let { Text(it, style = Theme.type.callSecond, color = Theme.colors.danger) }
+                    }
                     for (approval in approvals) ApprovalCard(hubs, machine, approval, commands)
                 }
             }

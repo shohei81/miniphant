@@ -200,6 +200,8 @@ fun App(
                 calls = calls,
                 machine = machines.find { it.id == screen.bot.machineId },
                 name = screen.bot.name,
+                onEdit = { backStack += Screen.BotForm(screen.bot.machineId, screen.bot.name) },
+                onVoice = { backStack += Screen.Voice(screen.bot.machineId) },
                 onBack = ::back,
             )
 

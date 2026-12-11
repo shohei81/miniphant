@@ -272,6 +272,21 @@ class HubRepository(
     @Throws(HubException::class)
     suspend fun stop(bot: BotKey) = hub(bot.machineId).stop(bot.name)
 
+    /**
+     * Has [bot] answer again the message that ended in the problem message
+     * numbered [problem], without the user saying it again. Returns once the
+     * hub has taken it; the answer arrives in [chats].
+     */
+    @Throws(HubException::class)
+    suspend fun retry(bot: BotKey, problem: ULong) {
+        hub(bot.machineId).retry(bot.name, problem)
+    }
+
+    /** What the hub kept about the problem message numbered [problem]: the error as it saw it, without keys. */
+    @Throws(HubException::class)
+    suspend fun problemDetail(bot: BotKey, problem: ULong): String =
+        hub(bot.machineId).problemDetail(bot.name, problem)
+
     /** Starts [bot]'s conversation over. The bot keeps what it remembered. */
     @Throws(HubException::class)
     suspend fun newChat(bot: BotKey) = hub(bot.machineId).newChat(bot.name)

@@ -119,7 +119,7 @@ fun BotScreen(
             // The hub has not listed its bots yet, e.g. right after the app was restored.
             bot == null -> Column(modifier) { MachineHeader(machine, named = false) }
             tab == BotTab.Routines -> Routines(hubs, machine, bot, commands, onAddRoutine, modifier)
-            else -> ChatPane(hubs, machine, bot, commands, modifier)
+            else -> ChatPane(hubs, machine, bot, commands, onEdit = onEdit, onVoice = onVoice, modifier)
         }
     }
 

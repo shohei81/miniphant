@@ -38,7 +38,7 @@ class HubService : Service() {
         // Only the call's bot and phase show in the notification; what was
         // heard changes with every word and must not post it again.
         val calls = app.calls.current
-            .map { call -> call?.takeIf { it.phase != CallPhase.Ended }?.copy(heard = "", reply = "", problem = null) }
+            .map { call -> call?.takeIf { it.phase != CallPhase.Ended }?.copy(heard = "", reply = "", problem = null, trouble = null) }
             .distinctUntilChanged()
         try {
             show(app.hubs.machines.value, app.calls.current.value, starting = true)

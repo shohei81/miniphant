@@ -19,12 +19,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,7 +49,9 @@ import uniffi.mphant_ffi.Status
 
 /**
  * The conversation with a bot: what was said, what the bot did, what it may
- * only do once allowed, and a field to say more.
+ * only do once allowed, and a field to say more. A turn that failed says
+ * why, with what helps beneath it: [onEdit] leads to the bot's engine and
+ * [onVoice] to the voice model its calls use.
  */
 @Composable
 fun ChatPane(
@@ -54,6 +59,8 @@ fun ChatPane(
     machine: MachineState,
     bot: Bot,
     commands: Commands,
+    onEdit: () -> Unit,
+    onVoice: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val key = BotKey(machine.id, bot.name)
@@ -85,6 +92,10 @@ fun ChatPane(
         if (following) list.scrollToItem(0)
     }
     var draft by rememberSaveable(key) { mutableStateOf("") }
+    val standings = remember(messages) { standings(messages) }
+    // For each key stored from here, the newest message there was then: the
+    // problems up to it that asked for that key are dealt with.
+    val keyed = rememberSaveable(key, saver = keyedSaver) { mutableStateMapOf() }
 
     Column(modifier) {
         if (messages.isEmpty() && approvals.isEmpty()) {
@@ -108,7 +119,28 @@ fun ChatPane(
                     val earlier = newestFirst.getOrNull(index + 1)
                     val joined = message.isStep && earlier?.isStep == true
                     val gap = if (joined || earlier == null) Theme.size.none else Theme.space.x14
-                    Message(message, Modifier.padding(top = gap))
+                    Message(message, Modifier.padding(top = gap)) { modifier ->
+                        val standing = standings[message.seq]
+                        val problem = message.problem
+                        val secret = problem?.secret
+                        BotProblem(
+                            hubs,
+                            machine,
+                            key,
+                            message,
+                            commands,
+                            onChangeEngine = onEdit,
+                            onVoice = onVoice,
+                            modifier,
+                            open = standing?.open == true,
+                            fixed = (standing?.engineChanged == true && problem?.voice != true) ||
+                                (secret != null && message.seq.toLong() <= (keyed[secret] ?: -1L)),
+                            busy = bot.busy,
+                            onKeyStored = {
+                                if (secret != null) keyed[secret] = messages.lastOrNull()?.seq?.toLong() ?: 0L
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -141,8 +173,52 @@ fun ChatPane(
 /** Something the bot did. A line saying that another engine answers from here on has the role, and is not one. */
 private val ChatMessage.isStep: Boolean get() = role == ChatRole.ACTION && !engineChanged
 
+/** How a problem stands in its conversation. */
+private class Standing(
+    /** Nothing answered it: the next thing said, if any, is the user's. */
+    val open: Boolean,
+    /** Another engine or model answers since. */
+    val engineChanged: Boolean,
+)
+
+/** The standing of every problem message in [messages], by its number. */
+private fun standings(messages: List<ChatMessage>): Map<ULong, Standing> {
+    val standings = HashMap<ULong, Standing>()
+    var engineChanged = false
+    // What was said next, leaving out what the bot did on the way.
+    var next: ChatRole? = null
+    for (message in messages.asReversed()) {
+        when {
+            message.engineChanged -> engineChanged = true
+            message.role == ChatRole.ACTION -> {}
+            else -> {
+                if (message.role == ChatRole.PROBLEM) {
+                    val open = next == null || next == ChatRole.USER || next == ChatRole.ROUTINE
+                    standings[message.seq] = Standing(open, engineChanged)
+                }
+                next = message.role
+            }
+        }
+    }
+    return standings
+}
+
+private val keyedSaver = listSaver<SnapshotStateMap<String, Long>, String>(
+    save = { keyed -> keyed.map { (secret, seq) -> "$seq|$secret" } },
+    restore = { saved ->
+        SnapshotStateMap<String, Long>().apply {
+            for (entry in saved) put(entry.substringAfter('|'), entry.substringBefore('|').toLong())
+        }
+    },
+)
+
+/** One entry of the conversation. A problem is drawn by [problem], which knows what can be done about it. */
 @Composable
-private fun Message(message: ChatMessage, modifier: Modifier = Modifier) {
+private fun Message(
+    message: ChatMessage,
+    modifier: Modifier = Modifier,
+    problem: @Composable (Modifier) -> Unit,
+) {
     when (message.role) {
         ChatRole.USER -> Said(message.text, label = null, modifier)
 
@@ -175,12 +251,7 @@ private fun Message(message: ChatMessage, modifier: Modifier = Modifier) {
             )
         }
 
-        ChatRole.PROBLEM -> Text(
-            message.text,
-            modifier.fillMaxWidth(),
-            style = Theme.type.body,
-            color = Theme.colors.danger,
-        )
+        ChatRole.PROBLEM -> problem(modifier)
     }
 }
 
