@@ -28,7 +28,8 @@ struct SidebarView: View {
             .frame(height: Size.header)
 
             Tabs(
-                selection: $model.tab,
+                // A tab chosen while the settings are open leaves them.
+                selection: Binding(get: { model.tab }, set: { model.show($0) }),
                 items: SidebarTab.allCases.map { tab in
                     TabItem(
                         value: tab, title: tab.title,
@@ -61,8 +62,9 @@ struct SidebarView: View {
             .focused($focus, equals: .list)
             .onMoveCommand(perform: move)
 
-            IconButton(symbol: "slider.horizontal.3", label: "Settings") {
-                model.settings = .general
+            IconButton(symbol: "slider.horizontal.3", label: "Settings", on: model.settings != nil)
+            {
+                model.settings = model.settings == nil ? .general : nil
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Space.x2)
@@ -108,6 +110,7 @@ struct SidebarView: View {
                         name: session.name, detail: session.detail, mark: session.state.mark,
                         selected: model.session == ref, dimmed: machine.state != .connected
                     ) {
+                        model.settings = nil
                         model.session = ref
                         focus = .list
                     }
@@ -149,6 +152,7 @@ struct SidebarView: View {
                     mark: mark(of: bot, on: machine),
                     selected: model.bot == ref, dimmed: machine.state != .connected
                 ) {
+                    model.settings = nil
                     model.bot = ref
                     focus = .list
                 }
@@ -187,6 +191,7 @@ struct SidebarView: View {
                 name: pending.asker, detail: pending.approval.title,
                 selected: model.inboxFocus == item
             ) {
+                model.settings = nil
                 model.inboxFocus = item
                 focus = .list
             }
@@ -199,6 +204,7 @@ struct SidebarView: View {
                 detail: "\(entry.session.agent) · \(entry.machine.name)",
                 selected: model.inboxFocus == item
             ) {
+                model.settings = nil
                 model.inboxFocus = item
                 focus = .list
             }
@@ -248,11 +254,13 @@ struct SidebarView: View {
             let refs = model.machines.flatMap { machine in
                 machine.bots.map { BotRef(machine: machine.id, bot: $0.name) }
             }
+            model.settings = nil
             model.bot = stepped(model.bot, in: refs, by: offset)
         case .inbox:
             let items =
                 model.approvals.map { InboxItem.approval($0.ref) }
                 + model.waiting.map { InboxItem.session($0.ref) }
+            model.settings = nil
             model.inboxFocus = stepped(model.inboxFocus, in: items, by: offset)
         }
     }

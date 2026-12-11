@@ -77,7 +77,8 @@ struct MiniphantApp: App {
 }
 
 /// The window: the sidebar and, beside it, the pane of the chosen tab, all
-/// on the theme's one background. The settings lie over both while open.
+/// on the theme's one background. The settings take the pane's place while
+/// open, and the sidebar stays: choosing anything in it leaves them.
 private struct RootView: View {
     @Bindable var model: AppModel
 
@@ -220,23 +221,23 @@ private struct Shell: View {
 
     var body: some View {
         let covered = model.settings != nil
-        ZStack {
-            HStack(spacing: 0) {
-                if !model.sidebarHidden {
-                    SidebarView(model: model)
-                        .frame(width: Size.sidebar)
-                    Line(vertical: true)
-                }
+        HStack(spacing: 0) {
+            if !model.sidebarHidden {
+                SidebarView(model: model)
+                    .frame(width: Size.sidebar)
+                Line(vertical: true)
+            }
+            ZStack {
+                // What lies under the settings keeps its state, and is out of
+                // reach of the pointer, the keyboard and VoiceOver meanwhile.
                 DetailView(model: model)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .disabled(covered)
+                    .accessibilityHidden(covered)
+                if covered {
+                    SettingsView(model: model)
+                }
             }
-            // What lies under the settings keeps its state, and is out of
-            // reach of the pointer, the keyboard and VoiceOver meanwhile.
-            .disabled(covered)
-            .accessibilityHidden(covered)
-            if covered {
-                SettingsView(model: model)
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(theme.background)
         .ignoresSafeArea()

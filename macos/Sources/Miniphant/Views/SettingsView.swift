@@ -3,8 +3,10 @@ import MphantFFI
 import NotificationRules
 import SwiftUI
 
-/// The app's settings, over the whole window: the pages at the left, the
-/// chosen page in one column at the right.
+/// The app's settings, in the place of the pane beside the sidebar: the
+/// pages at the left, the chosen page in one column at the right. Back, Esc
+/// and Cmd-W lead back to what was on show, as anything chosen in the
+/// sidebar does.
 struct SettingsView: View {
     @Bindable var model: AppModel
     @Environment(\.theme) private var theme
@@ -13,6 +15,18 @@ struct SettingsView: View {
         let page = model.settings ?? .general
         HStack(spacing: 0) {
             VStack(spacing: Space.x2) {
+                // Below the strip of the window's title bar, which takes the
+                // clicks on it.
+                Button {
+                    model.settings = nil
+                } label: {
+                    Label("Back", systemImage: "chevron.backward")
+                }
+                .buttonStyle(.pill)
+                .keyboardShortcut(.cancelAction)
+                .help("Back to \(model.tab.title)")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, Space.x10)
                 ForEach(AppModel.SettingsPage.allCases) { item in
                     NavRow(title: item.title, selected: item == page) {
                         model.settings = item
@@ -27,15 +41,7 @@ struct SettingsView: View {
             .frame(width: Size.settingsList)
             Line(vertical: true)
             VStack(spacing: 0) {
-                HStack {
-                    Spacer()
-                    IconButton(symbol: "xmark", label: "Close settings") {
-                        model.settings = nil
-                    }
-                    .keyboardShortcut(.cancelAction)
-                }
-                .padding(.trailing, Space.x12)
-                .frame(height: Size.header)
+                Color.clear.frame(height: Size.header)
                 ScrollView {
                     VStack(alignment: .leading, spacing: Space.x20) {
                         Text(page.title)
@@ -63,6 +69,14 @@ struct SettingsView: View {
             }
         }
         .background(theme.background)
+        // Cmd-W closes the settings rather than the window. A shortcut in
+        // the window comes before the menu's.
+        .background {
+            Button("Close settings") { model.settings = nil }
+                .keyboardShortcut("w")
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
         // Whatever had the keyboard under the settings lets go of it.
         .onAppear { NSApp.keyWindow?.makeFirstResponder(nil) }
     }
