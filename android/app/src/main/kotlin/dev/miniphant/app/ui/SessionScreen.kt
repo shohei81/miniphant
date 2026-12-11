@@ -11,17 +11,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -35,8 +38,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.roundToInt
+import dev.miniphant.app.CHAT_LIMIT
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
@@ -46,12 +51,18 @@ import dev.miniphant.app.describeStatus
 import dev.miniphant.app.kind
 import dev.miniphant.app.name
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import uniffi.mphant_ffi.ChatRole
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.Status
 
 private const val SCREEN_LINES = 200u
 private const val REFRESH_MILLIS = 1000L
+
+/** How much of the terminal is read while an agent waits in the chat, and how much of it is shown. */
+private const val QUESTION_LINES = 40u
+private const val QUESTION_SHOWN = 10
 
 /**
  * A key herdr understands and the cap its button shows. Key caps are not
@@ -81,6 +92,12 @@ private val keys = listOf(
     QuickKey("down", "↓", R.string.key_down),
 ) + digits + listOf(QuickKey("y", "y"), QuickKey("n", "n"))
 
+/** How a session is shown: as its conversation, or as its terminal. */
+private enum class SessionView(@param:StringRes val label: Int) {
+    Chat(R.string.bot_chat),
+    Terminal(R.string.session_terminal),
+}
+
 /** One session on a screen of its own. */
 @Composable
 fun SessionScreen(
@@ -103,43 +120,73 @@ fun SessionScreen(
     var menuOpen by remember { mutableStateOf(false) }
     val search = rememberSearch()
     BackHandler(enabled = search.open, onBack = search::close)
+    // The conversation is the way in wherever the hub can read it; the terminal stays one tap away.
+    var chosen by rememberSaveable { mutableStateOf(SessionView.Chat) }
+    val chat = known?.chat == true
+    val view = if (chat) chosen else SessionView.Terminal
+    val loaded = hubs.sessionChats.collectAsStateWithLifecycle().value[key].orEmpty().size
+    // One draft for both views, so switching between them keeps what was typed.
+    var prompt by rememberSaveable(key) { mutableStateOf("") }
 
     Page(
         top = {
-            if (search.open) {
-                val lines = SCREEN_LINES.toInt()
-                SearchBar(search, pluralStringResource(R.plurals.search_lines, lines, lines))
-            } else DetailBar(
-                title = known?.name ?: machine.name,
-                onBack = onBack,
-                second = known?.let { "${it.agent} · ${machine.name}" },
-            ) {
-                Box {
-                    IconAction(
-                        R.drawable.ic_more,
-                        stringResource(R.string.actions_for, known?.name ?: machine.name),
-                        onClick = { menuOpen = true },
+            Column {
+                if (search.open) {
+                    SearchBar(
+                        search,
+                        when {
+                            view == SessionView.Terminal -> {
+                                val lines = SCREEN_LINES.toInt()
+                                pluralStringResource(R.plurals.search_lines, lines, lines)
+                            }
+                            loaded < CHAT_LIMIT -> stringResource(R.string.search_conversation)
+                            else -> pluralStringResource(R.plurals.search_messages, CHAT_LIMIT, CHAT_LIMIT)
+                        },
                     )
-                    Menu(menuOpen, onDismiss = { menuOpen = false }) {
-                        MenuItem(
-                            stringResource(R.string.search),
-                            onClick = {
-                                menuOpen = false
-                                search.show()
-                            },
+                } else DetailBar(
+                    title = known?.name ?: machine.name,
+                    onBack = onBack,
+                    second = known?.let { "${it.agent} · ${machine.name}" },
+                ) {
+                    Box {
+                        IconAction(
+                            R.drawable.ic_more,
+                            stringResource(R.string.actions_for, known?.name ?: machine.name),
+                            onClick = { menuOpen = true },
                         )
-                        MenuLabel(stringResource(R.string.keys))
-                        for (quick in keys) {
+                        Menu(menuOpen, onDismiss = { menuOpen = false }) {
                             MenuItem(
-                                quick.spoken?.let { stringResource(it) } ?: quick.cap,
+                                stringResource(R.string.search),
                                 onClick = {
                                     menuOpen = false
-                                    commands.send { hubs.keys(key, listOf(quick.key)) }
+                                    search.show()
                                 },
-                                enabled = current != null && machine.controllable,
                             )
+                            MenuLabel(stringResource(R.string.keys))
+                            for (quick in keys) {
+                                MenuItem(
+                                    quick.spoken?.let { stringResource(it) } ?: quick.cap,
+                                    onClick = {
+                                        menuOpen = false
+                                        commands.send { hubs.keys(key, listOf(quick.key)) }
+                                    },
+                                    enabled = current != null && machine.controllable,
+                                )
+                            }
                         }
                     }
+                }
+                if (chat) {
+                    Tabs(
+                        SessionView.entries,
+                        selected = view,
+                        onSelect = {
+                            chosen = it
+                            // What is searched is what is shown; a search in the other one is over.
+                            search.close()
+                        },
+                        Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x8),
+                    ) { stringResource(it.label) }
                 }
             }
         },
@@ -147,7 +194,11 @@ fun SessionScreen(
         // The whole page rather than its content, so that a refusal also stays above the keyboard.
         keyboard = true,
     ) { padding ->
-        SessionPane(hubs, machine, key, commands, search, Modifier.fillMaxSize().padding(padding))
+        val modifier = Modifier.fillMaxSize().padding(padding)
+        when (view) {
+            SessionView.Chat -> SessionChatPane(hubs, machine, key, commands, search, prompt, { prompt = it }, modifier)
+            SessionView.Terminal -> SessionPane(hubs, machine, key, commands, search, prompt, { prompt = it }, modifier)
+        }
     }
 }
 
@@ -199,6 +250,131 @@ fun AnswerKeys(
 }
 
 /**
+ * A session's conversation as its harness wrote it down, with a field to
+ * type to its agent. While the agent waits, the open step stands at the end
+ * with what the terminal shows and the keys that answer it; while it works,
+ * the button in the field interrupts it.
+ */
+@Composable
+private fun SessionChatPane(
+    hubs: HubRepository,
+    machine: MachineState,
+    key: SessionKey,
+    commands: Commands,
+    search: Search,
+    prompt: String,
+    onPrompt: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val session = machine.sessions.find { it.id == key.sessionId }
+    val live = session != null
+    val connected = machine.status is Status.Connected
+    val chats by hubs.sessionChats.collectAsStateWithLifecycle()
+    val messages = chats[key]
+    var failed by remember(key) { mutableStateOf<String?>(null) }
+
+    DisposableEffect(key) {
+        hubs.watchSession(key)
+        onDispose { hubs.unwatchSession(key) }
+    }
+    // The hub follows a session for one connection, so every new one asks again.
+    LaunchedEffect(key, connected, live) {
+        if (connected && live) {
+            failed = try {
+                hubs.followSession(key)
+                null
+            } catch (e: HubException) {
+                e.message
+            }
+        }
+    }
+
+    val status = session?.kind
+    val blocked = status == SessionStatus.Blocked
+    // The open step is the one the agent waits on; the harnesses write replies whole, so until
+    // one arrives the session's own status is what says that it works.
+    val open = messages?.lastOrNull { it.role == ChatRole.ACTION && !it.done && !it.engineChanged }
+    val working = status == SessionStatus.Working && messages?.lastOrNull()?.let { it.role == ChatRole.ACTION && !it.done } != true
+    val screen = rememberTerminal(hubs, key, live = blocked, QUESTION_LINES)
+    val usable = live && machine.controllable
+    val scope = rememberCoroutineScope()
+    val list = rememberLazyListState()
+    val agent = session?.agent ?: machine.name
+
+    val trouble = when {
+        !connected -> machine.describeStatus(LocalResources.current)
+        !live && machine.snapshot != null -> stringResource(R.string.session_ended)
+        else -> failed
+    }
+
+    Column(modifier) {
+        if (messages == null && trouble == null) {
+            Box(Modifier.weight(1f)) { Loading(stringResource(R.string.session_chat_loading), rail = Theme.space.x16) }
+        } else {
+            Conversation(
+                // The step the agent waits on stands in the question at the end instead.
+                if (blocked && open != null) messages.orEmpty() - open else messages.orEmpty(),
+                search,
+                list,
+                empty = stringResource(R.string.session_chat_empty),
+                Modifier.weight(1f),
+                below = if (blocked || working) 1 else 0,
+                moved = status,
+                newest = {
+                    if (blocked) {
+                        item(key = "question") {
+                            Card(Modifier.padding(top = Theme.space.x14)) {
+                                CardHeader(
+                                    open?.text ?: stringResource(R.string.session_question),
+                                    stringResource(R.string.session_waits, agent, machine.name),
+                                )
+                                if (screen.text.isNotEmpty()) Well(screen.text.lines().takeLast(QUESTION_SHOWN).joinToString("\n"))
+                                if (machine.readOnly) {
+                                    Text(stringResource(R.string.read_only), style = Theme.type.label, color = Theme.colors.secondary)
+                                } else {
+                                    AnswerKeys(hubs, key, commands, enabled = usable)
+                                }
+                            }
+                        }
+                    } else if (working) {
+                        item(key = "working") {
+                            Loading(
+                                stringResource(R.string.session_working, agent),
+                                Modifier.padding(top = Theme.space.x8),
+                                rail = Theme.size.none,
+                            )
+                        }
+                    }
+                },
+            ) { message, modifier, highlight -> ProblemMessage(message.text, modifier, highlight = highlight) }
+        }
+        if (trouble != null) {
+            Problem(trouble, rail = Theme.space.x16)
+        } else if (machine.readOnly) {
+            ReadOnlyLine(rail = Theme.space.x16)
+        }
+        Composer(
+            value = prompt,
+            onValueChange = onPrompt,
+            placeholder = stringResource(R.string.prompt_hint, agent),
+            onSend = {
+                val text = prompt
+                commands.send {
+                    hubs.prompt(key, text)
+                    // Only a delivered prompt leaves the field; a refused one stays to be sent again.
+                    if (prompt == text) onPrompt("")
+                    scope.launch { list.scrollToItem(0) }
+                }
+            },
+            enabled = usable,
+            // What interrupts every harness the hub reads.
+            onStop = { commands.send { hubs.keys(key, listOf(escape.key)) } }.takeIf { status == SessionStatus.Working },
+            maxLines = 4,
+        )
+    }
+}
+
+/**
  * A session's terminal with a field to type to its agent and, while the
  * agent waits, the keys that answer it.
  */
@@ -209,6 +385,8 @@ private fun SessionPane(
     key: SessionKey,
     commands: Commands,
     search: Search,
+    prompt: String,
+    onPrompt: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val session = machine.sessions.find { it.id == key.sessionId }
@@ -221,7 +399,6 @@ private fun SessionPane(
         else -> terminal.problem
     }
     val usable = live && machine.controllable
-    var prompt by rememberSaveable(key) { mutableStateOf("") }
 
     Column(modifier) {
         Line()
@@ -242,14 +419,14 @@ private fun SessionPane(
         }
         Composer(
             value = prompt,
-            onValueChange = { prompt = it },
+            onValueChange = onPrompt,
             placeholder = stringResource(R.string.prompt_hint, session?.agent ?: machine.name),
             onSend = {
                 val text = prompt
                 commands.send {
                     hubs.prompt(key, text)
                     // Only a delivered prompt leaves the field; a refused one stays to be sent again.
-                    if (prompt == text) prompt = ""
+                    if (prompt == text) onPrompt("")
                 }
             },
             enabled = usable,

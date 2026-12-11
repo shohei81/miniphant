@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -80,100 +82,48 @@ fun ChatPane(
 
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
-    // The list keeps showing the entry the user is at, which is the newest
-    // one only until something is added below it. So while they follow the
-    // conversation the list is moved along, and further up it is left alone.
-    // Which of the two it is, is settled when a scroll ends: afterwards,
-    // added entries look the same as having scrolled away from them.
-    var following by remember { mutableStateOf(true) }
-    LaunchedEffect(list) {
-        snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
-            if (!scrolling) following = !list.canScrollBackward
-        }
-    }
-    val query = search.looking
-    LaunchedEffect(messages.lastOrNull(), approvals.size, bot.busy) {
-        if (following && query == null) list.scrollToItem(0)
-    }
     var draft by rememberSaveable(key) { mutableStateOf("") }
     val standings = remember(messages) { standings(messages) }
     // For each key stored from here, the newest message there was then: the
     // problems up to it that asked for that key are dealt with.
     val keyed = rememberSaveable(key, saver = keyedSaver) { mutableStateMapOf() }
 
-    // How many matches each message has, oldest first, and so where the current one is.
-    val counts = remember(messages, query) { if (query == null) emptyList() else messages.map { it.matches(query) } }
-    val total = counts.sum()
-    SideEffect { search.total = total }
-    val current = if (query == null) -1 else search.current
-    // The message holding the current match, and how many matches come before it.
-    val (holder, before) = remember(counts, current) {
-        var skipped = 0
-        var at = -1
-        for ((index, count) in counts.withIndex()) {
-            if (current < skipped + count) {
-                at = index
-                break
-            }
-            skipped += count
-        }
-        at to skipped
-    }
-    LaunchedEffect(holder, current) {
-        // The list stands on its newest entry, after the approvals.
-        if (holder >= 0) list.scrollToItem(approvals.size + messages.lastIndex - holder)
-    }
-
     Column(modifier) {
-        if (messages.isEmpty() && approvals.isEmpty()) {
-            EmptyState(stringResource(R.string.chat_empty, bot.title), Modifier.weight(1f))
-        } else {
-            // Laid out from the bottom, so a reply that is still being
-            // written grows upwards and its last line stays in view.
-            val newestFirst = messages.asReversed()
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(),
-                state = list,
-                contentPadding = PaddingValues(horizontal = Theme.space.x16, vertical = Theme.space.x12),
-                reverseLayout = true,
-                verticalArrangement = Arrangement.Bottom,
-            ) {
+        Conversation(
+            messages,
+            search,
+            list,
+            empty = stringResource(R.string.chat_empty, bot.title),
+            Modifier.weight(1f),
+            below = approvals.size,
+            moved = bot.busy,
+            newest = {
                 items(approvals.asReversed(), key = { "approval/${it.id}" }) { approval ->
                     ApprovalCard(hubs, machine, approval, commands, Modifier.padding(top = Theme.space.x14))
                 }
-                itemsIndexed(newestFirst, key = { _, message -> message.seq.toLong() }) { index, message ->
-                    // The steps of one run stand together as lines of one paragraph.
-                    val earlier = newestFirst.getOrNull(index + 1)
-                    val joined = message.isStep && earlier?.isStep == true
-                    val gap = if (joined || earlier == null) Theme.size.none else Theme.space.x14
-                    val highlight = query?.let {
-                        Highlight(it, if (messages.lastIndex - index == holder) current - before else -1)
-                    }
-                    Message(message, Modifier.padding(top = gap), highlight) { modifier ->
-                        val standing = standings[message.seq]
-                        val problem = message.problem
-                        val secret = problem?.secret
-                        BotProblem(
-                            hubs,
-                            machine,
-                            key,
-                            message,
-                            commands,
-                            onChangeEngine = onEdit,
-                            onVoice = onVoice,
-                            modifier,
-                            open = standing?.open == true,
-                            fixed = (standing?.engineChanged == true && problem?.voice != true) ||
-                                (secret != null && message.seq.toLong() <= (keyed[secret] ?: -1L)),
-                            busy = bot.busy,
-                            onKeyStored = {
-                                if (secret != null) keyed[secret] = messages.lastOrNull()?.seq?.toLong() ?: 0L
-                            },
-                            highlight = highlight,
-                        )
-                    }
-                }
-            }
+            },
+        ) { message, modifier, highlight ->
+            val standing = standings[message.seq]
+            val problem = message.problem
+            val secret = problem?.secret
+            BotProblem(
+                hubs,
+                machine,
+                key,
+                message,
+                commands,
+                onChangeEngine = onEdit,
+                onVoice = onVoice,
+                modifier,
+                open = standing?.open == true,
+                fixed = (standing?.engineChanged == true && problem?.voice != true) ||
+                    (secret != null && message.seq.toLong() <= (keyed[secret] ?: -1L)),
+                busy = bot.busy,
+                onKeyStored = {
+                    if (secret != null) keyed[secret] = messages.lastOrNull()?.seq?.toLong() ?: 0L
+                },
+                highlight = highlight,
+            )
         }
 
         if (!connected) {
@@ -198,6 +148,93 @@ fun ChatPane(
             enabled = machine.controllable,
             onStop = stop.takeIf { bot.busy },
         )
+    }
+}
+
+/**
+ * A conversation, newest at the bottom: what was said, what was done, and
+ * below the newest message the [below] entries [newest] adds, such as what
+ * waits for an answer. While the user follows it, it moves along with what
+ * is added and with [moved]; further up it is left alone. [search] looks
+ * through the messages. A problem is drawn by [problem], which knows what
+ * can be done about it.
+ */
+@Composable
+fun Conversation(
+    messages: List<ChatMessage>,
+    search: Search,
+    list: LazyListState,
+    empty: String,
+    modifier: Modifier = Modifier,
+    below: Int = 0,
+    moved: Any? = null,
+    newest: LazyListScope.() -> Unit = {},
+    problem: @Composable (message: ChatMessage, modifier: Modifier, highlight: Highlight?) -> Unit,
+) {
+    // The list keeps showing the entry the user is at, which is the newest
+    // one only until something is added below it. So while they follow the
+    // conversation the list is moved along, and further up it is left alone.
+    // Which of the two it is, is settled when a scroll ends: afterwards,
+    // added entries look the same as having scrolled away from them.
+    var following by remember { mutableStateOf(true) }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling) following = !list.canScrollBackward
+        }
+    }
+    val query = search.looking
+    LaunchedEffect(messages.lastOrNull(), below, moved) {
+        if (following && query == null) list.scrollToItem(0)
+    }
+
+    // How many matches each message has, oldest first, and so where the current one is.
+    val counts = remember(messages, query) { if (query == null) emptyList() else messages.map { it.matches(query) } }
+    val total = counts.sum()
+    SideEffect { search.total = total }
+    val current = if (query == null) -1 else search.current
+    // The message holding the current match, and how many matches come before it.
+    val (holder, before) = remember(counts, current) {
+        var skipped = 0
+        var at = -1
+        for ((index, count) in counts.withIndex()) {
+            if (current < skipped + count) {
+                at = index
+                break
+            }
+            skipped += count
+        }
+        at to skipped
+    }
+    LaunchedEffect(holder, current) {
+        // The list stands on its newest entry, after what is below the messages.
+        if (holder >= 0) list.scrollToItem(below + messages.lastIndex - holder)
+    }
+
+    if (messages.isEmpty() && below == 0) {
+        EmptyState(empty, modifier)
+        return
+    }
+    // Laid out from the bottom, so a reply that is still being
+    // written grows upwards and its last line stays in view.
+    val newestFirst = messages.asReversed()
+    LazyColumn(
+        modifier.fillMaxWidth(),
+        state = list,
+        contentPadding = PaddingValues(horizontal = Theme.space.x16, vertical = Theme.space.x12),
+        reverseLayout = true,
+        verticalArrangement = Arrangement.Bottom,
+    ) {
+        newest()
+        itemsIndexed(newestFirst, key = { _, message -> message.seq.toLong() }) { index, message ->
+            // The steps of one run stand together as lines of one paragraph.
+            val earlier = newestFirst.getOrNull(index + 1)
+            val joined = message.isStep && earlier?.isStep == true
+            val gap = if (joined || earlier == null) Theme.size.none else Theme.space.x14
+            val highlight = query?.let {
+                Highlight(it, if (messages.lastIndex - index == holder) current - before else -1)
+            }
+            Message(message, Modifier.padding(top = gap), highlight) { modifier -> problem(message, modifier, highlight) }
+        }
     }
 }
 

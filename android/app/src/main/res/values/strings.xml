@@ -38,6 +38,11 @@
 
     <string name="session_ended">This session has ended.</string>
     <string name="prompt_hint">Send to %1$s</string>
+    <string name="session_terminal">Terminal</string>
+    <string name="session_chat_loading">Reading the conversation…</string>
+    <string name="session_chat_empty">Nothing said in this session yet</string>
+    <string name="session_question">A question in the terminal</string>
+    <string name="session_working">%1$s is working</string>
     <string name="send">Send</string>
     <string name="keys">Keys</string>
     <string name="key_up">Up</string>

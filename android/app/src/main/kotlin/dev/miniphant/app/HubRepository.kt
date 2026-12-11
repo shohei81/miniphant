@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import uniffi.mphant_ffi.Approval
 import uniffi.mphant_ffi.Bot
 import uniffi.mphant_ffi.ChatMessage
@@ -21,6 +23,7 @@ import uniffi.mphant_ffi.Machine
 import uniffi.mphant_ffi.Notice
 import uniffi.mphant_ffi.Routine
 import uniffi.mphant_ffi.Session
+import uniffi.mphant_ffi.SessionChatListener
 import uniffi.mphant_ffi.Status
 import uniffi.mphant_ffi.VoiceSettings
 import uniffi.mphant_ffi.pairingLinkAddress
@@ -101,6 +104,17 @@ class HubRepository(
 
     private val conversations = MutableStateFlow(emptyMap<BotKey, List<ChatMessage>>())
 
+    private val sessionConversations = MutableStateFlow(emptyMap<SessionKey, List<ChatMessage>>())
+
+    /** How many views show each session's conversation. Guarded by [lock]. */
+    private val watched = HashMap<SessionKey, Int>()
+
+    /** Who hears each followed session's conversation; a replaced one is not listened to. Guarded by [lock]. */
+    private val followers = HashMap<SessionKey, SessionFollower>()
+
+    /** Following and leaving a session take turns, so a late leave cannot undo a follow. */
+    private val sessionTurns = Mutex()
+
     // The hub reports these once, so a few are buffered rather than lost
     // while the collector is busy with an earlier one.
     private val incoming = MutableSharedFlow<HubEvent>(extraBufferCapacity = 16)
@@ -115,6 +129,12 @@ class HubRepository(
      * and every message the hub sent since, oldest first.
      */
     val chats: StateFlow<Map<BotKey, List<ChatMessage>>> = conversations.asStateFlow()
+
+    /**
+     * The conversation of each session a view [watchSession]es, as far as
+     * [followSession] fetched it and the hub sent since, oldest first.
+     */
+    val sessionChats: StateFlow<Map<SessionKey, List<ChatMessage>>> = sessionConversations.asStateFlow()
     val events: SharedFlow<HubEvent> = incoming.asSharedFlow()
 
     /** Where a call's sound and its end are delivered. Audio is too frequent and too urgent for a flow. */
@@ -211,6 +231,69 @@ class HubRepository(
     @Throws(HubException::class)
     suspend fun keys(session: SessionKey, keys: List<String>) =
         hub(session.machineId).keys(session.sessionId, keys)
+
+    /** A view shows [session]'s conversation from now on; pair with [unwatchSession]. */
+    fun watchSession(session: SessionKey) {
+        synchronized(lock) { watched[session] = (watched[session] ?: 0) + 1 }
+    }
+
+    /** A view stopped showing [session]'s conversation; once none shows it, the hub stops sending it. */
+    fun unwatchSession(session: SessionKey) {
+        synchronized(lock) {
+            val views = (watched[session] ?: return) - 1
+            if (views > 0) {
+                watched[session] = views
+                return
+            }
+            watched.remove(session)
+        }
+        scope.launch {
+            sessionTurns.withLock {
+                val hub = synchronized(lock) {
+                    // Watched again in the meantime, e.g. after a rotation.
+                    if (session in watched) return@withLock
+                    followers.remove(session)
+                    sessionConversations.value -= session
+                    connections[session.machineId]?.hub
+                } ?: return@withLock
+                try {
+                    hub.leaveSession(session.sessionId)
+                } catch (_: HubException) {
+                    // Gone with the connection, which ends the following as well.
+                }
+            }
+        }
+    }
+
+    /**
+     * Fetches the end of [session]'s conversation into [sessionChats] and has
+     * the hub send what changes from then on, for as long as the connection
+     * lasts: call it again after every reconnect. The history replaces what
+     * was known, as the hub numbers messages anew with every call.
+     */
+    @Throws(HubException::class)
+    suspend fun followSession(session: SessionKey) {
+        sessionTurns.withLock {
+            val follower = SessionFollower(session)
+            synchronized(lock) {
+                if (session !in watched) return
+                followers[session] = follower
+            }
+            val history = try {
+                hub(session.machineId).followSession(session.sessionId, CHAT_LIMIT.toUInt(), follower)
+            } catch (e: HubException) {
+                synchronized(lock) { if (followers[session] === follower) followers.remove(session) }
+                throw e
+            }
+            synchronized(lock) {
+                if (followers[session] !== follower) return
+                var messages = if (follower.clearedEarly) emptyList() else history
+                for (message in follower.early.orEmpty()) messages = messages.with(message)
+                follower.early = null
+                sessionConversations.value += session to messages.takeLast(CHAT_LIMIT)
+            }
+        }
+    }
 
     @Throws(HubException::class)
     suspend fun engines(machineId: String): List<EngineChoice> = hub(machineId).engines()
@@ -345,6 +428,50 @@ class HubRepository(
 
     private fun forgetChats(machineId: String) {
         conversations.value = conversations.value.filterKeys { it.machineId != machineId }
+        sessionConversations.value = sessionConversations.value.filterKeys { it.machineId != machineId }
+        followers.keys.removeAll { it.machineId == machineId }
+    }
+
+    /** The conversation with [message] in it: added in its place, or replacing the one with its number. */
+    private fun List<ChatMessage>.with(message: ChatMessage): List<ChatMessage> {
+        val updated = toMutableList()
+        val at = updated.indexOfLast { it.seq <= message.seq }
+        if (at >= 0 && updated[at].seq == message.seq) updated[at] = message else updated.add(at + 1, message)
+        return updated.takeLast(CHAT_LIMIT)
+    }
+
+    /** Hears one session's conversation for [followSession]. Called on the client core's threads. */
+    private inner class SessionFollower(private val session: SessionKey) : SessionChatListener {
+        /** What arrived before the history it goes on from; null once the history is in. Guarded by [lock]. */
+        var early: MutableList<ChatMessage>? = mutableListOf()
+
+        /** The conversation was started over before the history arrived, so the history is out of date. */
+        var clearedEarly = false
+
+        override fun message(message: ChatMessage) {
+            synchronized(lock) {
+                if (followers[session] !== this) return
+                val waiting = early
+                if (waiting != null) {
+                    waiting += message
+                } else {
+                    sessionConversations.value += session to sessionConversations.value[session].orEmpty().with(message)
+                }
+            }
+        }
+
+        override fun cleared() {
+            synchronized(lock) {
+                if (followers[session] !== this) return
+                val waiting = early
+                if (waiting != null) {
+                    waiting.clear()
+                    clearedEarly = true
+                } else {
+                    sessionConversations.value += session to emptyList()
+                }
+            }
+        }
     }
 
     /**
@@ -425,10 +552,7 @@ class HubRepository(
             synchronized(lock) {
                 if (!active) return
                 val key = BotKey(id, bot)
-                val updated = conversations.value[key].orEmpty().toMutableList()
-                val at = updated.indexOfLast { it.seq <= message.seq }
-                if (at >= 0 && updated[at].seq == message.seq) updated[at] = message else updated.add(at + 1, message)
-                conversations.value += key to updated.takeLast(CHAT_LIMIT)
+                conversations.value += key to conversations.value[key].orEmpty().with(message)
             }
         }
 
