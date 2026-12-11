@@ -16,7 +16,7 @@ cask "miniphant-app" do
   homepage "https://shohei81.github.io/miniphant/"
 
   depends_on arch: :arm64
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "Miniphant.app"
 
