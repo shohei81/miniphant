@@ -17,7 +17,7 @@ use mphant_protocol::{
 use crate::app::App;
 use crate::model::{BotRef, MachineId};
 use crate::widgets::{self, Pill, Sheet};
-use crate::{connectors, sheets, transfer};
+use crate::{browser, connectors, sheets, transfer};
 
 const WEEK: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
@@ -881,6 +881,45 @@ impl BotPage {
         }
         content.append(&widgets::settings_section("What it does by itself", &rows));
 
+        // Its browser, when it may use one.
+        if self.uses_browser(&bot) {
+            let mut rows: Vec<gtk::Widget> = Vec::new();
+            let (at, dialog) = (self.bot.clone(), self.sheet.dialog.clone());
+            if let Some(open) = button(
+                "Open",
+                "Sign in to a site for this bot",
+                Box::new(move |app| {
+                    dialog.close();
+                    app.select_bot(at.clone());
+                    browser::take_over(app, &at);
+                }),
+            ) {
+                rows.push(widgets::settings_row(
+                    "Sign in to a site for this bot",
+                    "Use its browser yourself; it waits until you hand it back",
+                    Some(&open),
+                ));
+            }
+            let (at, dialog) = (self.bot.clone(), self.sheet.dialog.clone());
+            if let Some(forget) = button(
+                "Forget",
+                "Forget this browser",
+                Box::new(move |app| {
+                    dialog.close();
+                    sheets::forget_browser(app, at.clone());
+                }),
+            ) {
+                rows.push(widgets::settings_row(
+                    "Forget this browser",
+                    "Every site it is signed in to forgets it",
+                    Some(&forget),
+                ));
+            }
+            if !rows.is_empty() {
+                content.append(&widgets::settings_section("Browser", &rows));
+            }
+        }
+
         // What it may touch.
         content.append(&self.touch_section(app, &bot, control, &machine_name));
 
@@ -961,6 +1000,26 @@ impl BotPage {
             ));
         }
         self.sheet.cancel("Close");
+    }
+
+    /// Whether the bot has a browser: it is open, or the machine has the
+    /// browser connector and the bot may use it.
+    fn uses_browser(&self, bot: &Bot) -> bool {
+        if bot.browser {
+            return true;
+        }
+        let added = self.connectors.borrow().as_ref().is_some_and(|listed| {
+            listed.as_ref().is_ok_and(|all| {
+                all.iter()
+                    .any(|c| c.name == "browser" && c.state != ConnectorState::NotAdded)
+            })
+        });
+        let chosen = self
+            .chosen
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| bot.connectors.clone());
+        added && chosen.is_none_or(|names| names.iter().any(|n| n == "browser"))
     }
 
     /// The connectors it may use, a switch each; the others of the

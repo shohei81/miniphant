@@ -1,6 +1,7 @@
 //! One bot: its header, and its conversation in one centred column — what
 //! was said, what the bot did, what waits for the user's decision — with
-//! the composer at the bottom, or the bar of a call in its place.
+//! the composer at the bottom, or the bar of a call in its place. While
+//! the bot's browser is watched, it stands above the conversation.
 
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;
@@ -12,6 +13,7 @@ use gtk::{gio, glib, pango};
 use mphant_protocol::{ChatMessage, Command, Fix, Role, ServerMessage};
 
 use crate::app::{self, App};
+use crate::browser::{self, BrowserView};
 use crate::call::{CallBar, Phase};
 use crate::model::{self, BotRef, Machine};
 use crate::widgets::{self, Pill, SearchField};
@@ -70,6 +72,9 @@ pub struct ChatPage {
     name: gtk::Label,
     detail: gtk::Label,
     call_button: gtk::Button,
+    watch_button: gtk::Button,
+    paned: gtk::Paned,
+    browser: Rc<BrowserView>,
     scroller: gtk::ScrolledWindow,
     failure: gtk::Label,
     entries: gtk::Box,
@@ -99,6 +104,8 @@ impl ChatPage {
         let target = app::target(&[&bot.machine, &bot.bot]);
 
         let call_button = widgets::icon_button("mph-waveform-symbolic", "Call");
+        let watch_button = widgets::icon_button("mph-globe-symbolic", "Watch the browser");
+        watch_button.set_visible(false);
         let about = widgets::icon_button("mph-sliders-symbolic", "About this bot");
         about.set_action_name(Some("win.bot-page"));
         about.set_action_target_value(Some(&target.to_variant()));
@@ -113,7 +120,12 @@ impl ChatPage {
         let header = widgets::pane_header(
             "",
             "",
-            &[call_button.clone().upcast(), about.upcast(), more.upcast()],
+            &[
+                watch_button.clone().upcast(),
+                call_button.clone().upcast(),
+                about.upcast(),
+                more.upcast(),
+            ],
         );
         let strip = header.child().and_downcast::<gtk::Box>().expect("a strip");
         let name = strip
@@ -161,7 +173,8 @@ impl ChatPage {
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(&middle));
         overlay.set_vexpand(true);
-        root.append(&overlay);
+        let conversation = widgets::vbox(0);
+        conversation.append(&overlay);
 
         let composer = widgets::Composer::new("Message");
         let dock = widgets::vbox(8);
@@ -177,7 +190,17 @@ impl ChatPage {
         dock_clamp.set_maximum_size(728);
         dock_clamp.set_tightening_threshold(728);
         dock_clamp.set_child(Some(&dock_column));
-        root.append(&dock_clamp);
+        conversation.append(&dock_clamp);
+        let browser = BrowserView::new(app, bot);
+        browser.root.set_visible(false);
+        let paned = gtk::Paned::new(gtk::Orientation::Vertical);
+        paned.add_css_class("browser-split");
+        paned.set_vexpand(true);
+        paned.set_start_child(Some(&browser.root));
+        paned.set_end_child(Some(&conversation));
+        paned.set_shrink_start_child(false);
+        paned.set_shrink_end_child(false);
+        root.append(&paned);
 
         let page = Rc::new_cyclic(|weak: &std::rc::Weak<ChatPage>| {
             let (changed, stepped, closed) = (weak.clone(), weak.clone(), weak.clone());
@@ -211,6 +234,9 @@ impl ChatPage {
                 name,
                 detail,
                 call_button: call_button.clone(),
+                watch_button: watch_button.clone(),
+                paned,
+                browser,
                 scroller: scroller.clone(),
                 failure,
                 entries,
@@ -272,6 +298,22 @@ impl ChatPage {
                 app.end_call()
             } else {
                 app.start_call(wanted.clone())
+            }
+        });
+        let weak = Rc::downgrade(app);
+        let wanted = bot.clone();
+        watch_button.connect_clicked(move |_| {
+            let Some(app) = weak.upgrade() else { return };
+            let watching = app
+                .state
+                .borrow()
+                .browser
+                .as_ref()
+                .is_some_and(|w| w.bot == wanted);
+            if watching {
+                browser::leave(&app);
+            } else {
+                browser::watch(&app, &wanted);
             }
         });
         let weak = Rc::downgrade(app);
@@ -343,6 +385,18 @@ impl ChatPage {
             self.call_button.remove_css_class("on");
             self.call_button.set_tooltip_text(Some("Call"));
         }
+        let watching = state.browser.as_ref().is_some_and(|w| w.bot == self.bot);
+        self.watch_button.set_visible(bot.browser || watching);
+        let says = if watching {
+            self.watch_button.add_css_class("on");
+            "Stop watching the browser"
+        } else {
+            self.watch_button.remove_css_class("on");
+            "Watch the browser"
+        };
+        self.watch_button.set_tooltip_text(Some(says));
+        self.watch_button
+            .update_property(&[gtk::accessible::Property::Label(says)]);
 
         let empty_chat = machine.chats.get(&self.bot.bot);
         let messages: &[ChatMessage] = empty_chat.map_or(&[], |c| &c.messages);
@@ -374,6 +428,8 @@ impl ChatPage {
                 .iter()
                 .map(|a| state.deciding.contains(&(machine.id.clone(), a.id)))
                 .collect::<Vec<_>>(),
+            bot.browser,
+            watching,
         ));
         if self.approvals_drawn.replace(signature) != signature {
             widgets::clear(&self.approvals);
@@ -449,6 +505,33 @@ impl ChatPage {
                 }
             }
         }
+        drop(call_bar);
+        drop(state);
+        self.update_browser(app);
+    }
+
+    /// Draws the bot's browser while it is watched; true when it is.
+    pub fn update_browser(&self, app: &Rc<App>) -> bool {
+        let state = app.state.borrow();
+        let Some(watch) = state.browser.as_ref().filter(|w| w.bot == self.bot) else {
+            if self.browser.root.is_visible() {
+                self.browser.root.set_visible(false);
+                self.browser.reset();
+            }
+            return false;
+        };
+        let machine = state.machine(&self.bot.machine);
+        let control = machine.is_some_and(|m| m.control);
+        let connected = machine.is_some_and(Machine::connected);
+        if !self.browser.root.is_visible() {
+            self.browser.root.set_visible(true);
+            // Half the pane, with the conversation under it.
+            let height = self.paned.height();
+            self.paned
+                .set_position(if height > 0 { height / 2 } else { 360 });
+        }
+        self.browser.update(app, watch, control, connected);
+        true
     }
 
     /// The conversation is seen down to its last message while it is on
@@ -936,8 +1019,14 @@ pub fn approval_card(
         &approval.title,
         &format!("{asker} asks before it does this"),
     ));
-    if !approval.detail.is_empty() {
-        card.append(&widgets::well(&approval.detail));
+    let from_browser = browser::is_browser_approval(&approval.title);
+    match from_browser
+        .then(|| browser::asked(&approval.detail))
+        .flatten()
+    {
+        Some(asked) => card.append(&asked_well(&asked)),
+        None if !approval.detail.is_empty() => card.append(&widgets::well(&approval.detail)),
+        None => {}
     }
     let actions = widgets::hbox(8);
     if opens_chat && let Some(bot) = &approval.bot {
@@ -955,6 +1044,28 @@ pub fn approval_card(
             }
         });
         actions.append(&open);
+    }
+    // The page the bot is on, while its browser is open.
+    if let Some(bot) = approval.bot.as_ref().filter(|_| from_browser)
+        && machine.bot(bot).is_some_and(|b| b.browser)
+    {
+        let to = BotRef {
+            machine: machine.id.clone(),
+            bot: bot.clone(),
+        };
+        let watching = state.browser.as_ref().is_some_and(|w| w.bot == to);
+        if !watching {
+            let watch = widgets::pill("Watch", Pill::Plain);
+            watch.update_property(&[gtk::accessible::Property::Label("Watch the browser")]);
+            let weak = Rc::downgrade(app);
+            watch.connect_clicked(move |_| {
+                if let Some(app) = weak.upgrade() {
+                    app.select_bot(to.clone());
+                    browser::watch(&app, &to);
+                }
+            });
+            actions.append(&watch);
+        }
     }
     if !machine.control {
         actions.append(&widgets::label(
@@ -988,4 +1099,33 @@ pub fn approval_card(
         approval.title
     ))]);
     card
+}
+
+/// What a browser approval is about, laid out: the page, the element acted
+/// on, and below them what the form holds, each named.
+fn asked_well(asked: &browser::Asked) -> gtk::Grid {
+    let grid = gtk::Grid::new();
+    grid.add_css_class("well");
+    grid.set_column_spacing(16);
+    grid.set_row_spacing(4);
+    let mut rows: Vec<(&str, &str, bool)> = vec![("Page", &asked.page, false)];
+    if let Some(element) = &asked.element {
+        rows.push(("Element", element, false));
+    }
+    for (index, (label, value)) in asked.fields.iter().enumerate() {
+        rows.push((label, value, index == 0));
+    }
+    for (row, (name, value, first_field)) in rows.into_iter().enumerate() {
+        let name = widgets::label(name, &["detail"]);
+        name.set_valign(gtk::Align::Start);
+        let value = widgets::text(value, &["mono"]);
+        value.set_hexpand(true);
+        if first_field {
+            name.set_margin_top(8);
+            value.set_margin_top(8);
+        }
+        grid.attach(&name, 0, row as i32, 1, 1);
+        grid.attach(&value, 1, row as i32, 1, 1);
+    }
+    grid
 }

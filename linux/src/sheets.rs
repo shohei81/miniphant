@@ -305,6 +305,29 @@ pub fn remove_bot(app: &Rc<App>, bot: BotRef) {
     );
 }
 
+pub fn forget_browser(app: &Rc<App>, bot: BotRef) {
+    let title = app
+        .state
+        .borrow()
+        .machine(&bot.machine)
+        .and_then(|m| m.bot(&bot.bot))
+        .map(|b| b.title.clone())
+        .unwrap_or_default();
+    confirm(
+        app,
+        &format!("Forget the browser of “{title}”?"),
+        "It closes, and its profile is deleted: every site it is signed in to forgets it.",
+        "Forget",
+        true,
+        move |app| {
+            let command = Command::ForgetBrowser {
+                bot: bot.bot.clone(),
+            };
+            app.report(&bot.machine, command);
+        },
+    );
+}
+
 pub fn revoke_device(app: &Rc<App>, name: &str) {
     let device = name.to_owned();
     confirm(

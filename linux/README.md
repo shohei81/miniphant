@@ -69,6 +69,16 @@ As the Mac app (`macos/`, `design/app/mac.html`):
   in front tells the hub (`Seen`), an opened notice or one shown in its
   bot's chat too (`SeenNotice`); what other devices saw withdraws the
   reply and notice notifications here.
+- **A bot's browser** (#44): while it is open (`Bot.browser`), the bot's
+  header has Watch, which puts the browser's pictures above the
+  conversation, each confirmed once painted; leaving the chat stops them.
+  Take over (control devices) gives the picture the pointer, the wheel and
+  the keyboard (text through the input method, Ctrl+V types the
+  clipboard) in the picture's pixels, and an address field; Hand back, or
+  leaving, gives it back. The bot's page has Sign in to a site for this
+  bot (a take-over that opens the browser) and Forget this browser.
+  Browser approvals show the page, the element and the form's values, with
+  Watch. A hub too old for it refuses, and the view says so.
 - **Inbox**: approvals and sessions waiting for an answer, as cards.
 - **Settings**: General (theme: follow the system, light or dark;
   machines), Voice (the speech-to-speech model of a machine), Devices (what

@@ -391,6 +391,25 @@ button.send:disabled {
   background: var(--line);
 }
 
+/* A bot's browser above its conversation: the page on a well, and a
+   hairline between the two that can be dragged. */
+
+.browser .stage {
+  background: var(--fill);
+  border-radius: 10px;
+}
+
+.browser .stage picture:focus-visible {
+  outline: none;
+}
+
+paned.browser-split>separator {
+  min-height: 1px;
+  background: var(--line);
+  background-image: none;
+  box-shadow: none;
+}
+
 /* The composer and a call's bar: one pill at the bottom. */
 
 .composer {

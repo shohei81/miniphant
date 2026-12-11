@@ -1,12 +1,14 @@
 //! The bridge between a hub connection, which reports on Tokio's threads,
 //! and the app, which lives on GTK's: events go through a channel and are
 //! applied in order on the main loop. Call audio goes straight to the
-//! player instead, so that it never waits for the interface.
+//! player instead, so that it never waits for the interface, and a
+//! browser's pictures are decoded before they get there.
 
 use std::sync::{Arc, Mutex};
 
+use gtk::{gdk, glib};
 use mphant_client::{Machine, Notice, Observer, Status};
-use mphant_protocol::{Approval, Bot, ChatMessage, PairingLink};
+use mphant_protocol::{Approval, Bot, BrowserFrame, ChatMessage, PairingLink};
 
 use crate::audio::Player;
 use crate::model::MachineId;
@@ -29,6 +31,11 @@ pub enum Event {
     /// The hub moved to the relay this link names.
     RelayChanged(PairingLink),
     CallEnded(Option<String>),
+    /// A picture of the browser this connection watches, decoded; `None`
+    /// when it could not be.
+    BrowserFrame(BrowserFrame, Option<gdk::Texture>),
+    /// No more pictures come from this bot's browser.
+    BrowserClosed(String),
 }
 
 /// An event, the machine it is about, and the connection that reported it.
@@ -117,6 +124,15 @@ impl Observer for Forward {
 
     fn call_ended(&self, reason: Option<String>) {
         self.post(Event::CallEnded(reason));
+    }
+
+    fn browser_frame(&self, frame: BrowserFrame, jpeg: Vec<u8>) {
+        let texture = gdk::Texture::from_bytes(&glib::Bytes::from_owned(jpeg)).ok();
+        self.post(Event::BrowserFrame(frame, texture));
+    }
+
+    fn browser_closed(&self, bot: String) {
+        self.post(Event::BrowserClosed(bot));
     }
 }
 

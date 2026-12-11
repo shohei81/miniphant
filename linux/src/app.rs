@@ -16,7 +16,7 @@ use crate::call::Call;
 use crate::hub::{self, Envelope, Event, Forward};
 use crate::model::{BotRef, ConnState, InboxItem, Machine, MachineId, SessionRef, Tab, Theme};
 use crate::notify::{self, Target};
-use crate::{chat, inbox, localhub, session, settings, sheets, sidebar, store, widgets};
+use crate::{browser, chat, inbox, localhub, session, settings, sheets, sidebar, store, widgets};
 
 /// The pages of the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +65,8 @@ pub struct State {
     pub voice_machine: Option<MachineId>,
     /// True when a call the hub has no voice model for led to the Voice page.
     pub voice_for_call: bool,
+    /// The bot's browser on show, in its chat.
+    pub browser: Option<browser::Watch>,
 }
 
 impl State {
@@ -221,6 +223,7 @@ impl App {
                 settings: None,
                 voice_machine: None,
                 voice_for_call: false,
+                browser: None,
             }),
             ui: RefCell::new(None),
             dirty: Cell::new(0),
@@ -449,6 +452,11 @@ impl App {
     }
 
     fn replace_page(self: &Rc<Self>, key: PaneKey) {
+        // A browser is shown in its bot's chat only.
+        let watched = self.state.borrow().browser.as_ref().map(|w| w.bot.clone());
+        if watched.is_some_and(|bot| key != PaneKey::Bot(bot)) {
+            browser::leave(self);
+        }
         let (widget, page): (gtk::Widget, Page) = match &key {
             PaneKey::Inbox => {
                 let page = inbox::InboxPage::new(self);
@@ -528,6 +536,16 @@ impl App {
         ui.pane.append(&widget);
         ui.key = Some(key);
         ui.page = page;
+    }
+
+    /// Draws the newest picture of the browser in the chat that shows it;
+    /// false when no chat on screen does.
+    pub fn show_browser_frame(self: &Rc<Self>) -> bool {
+        let page = match &self.ui.borrow().as_ref().expect("built").page {
+            Page::Bot(page) => page.clone(),
+            _ => return false,
+        };
+        page.update_browser(self)
     }
 
     /// A pane with nothing but a note under an empty strip, which carries
@@ -1364,7 +1382,15 @@ impl App {
                     _ => ConnState::Rejected,
                 };
                 let change = machine.stop(stopped);
+                let watched = state
+                    .browser
+                    .as_ref()
+                    .filter(|w| w.bot.machine == id)
+                    .map(|w| w.bot.bot.clone());
                 drop(state);
+                if let Some(bot) = watched {
+                    browser::closed(self, &id, &bot);
+                }
                 for session in change.ended {
                     notify::withdraw(&self.app, &notify::blocked_id(&id, &session));
                 }
@@ -1393,6 +1419,7 @@ impl App {
                     self.end_call();
                 }
                 self.changed();
+                browser::bots_changed(self, &id);
                 return;
             }
             Event::Approvals(approvals) => {
@@ -1489,6 +1516,16 @@ impl App {
                 if ours {
                     crate::call::finish_from_hub(self, reason);
                 }
+                return;
+            }
+            Event::BrowserFrame(frame, texture) => {
+                drop(state);
+                browser::frame(self, &id, frame, texture);
+                return;
+            }
+            Event::BrowserClosed(bot) => {
+                drop(state);
+                browser::closed(self, &id, &bot);
                 return;
             }
         }

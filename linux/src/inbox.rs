@@ -145,6 +145,15 @@ impl InboxPage {
                     machine.name(),
                 )
                     .hash(&mut hasher);
+                // Whether a browser approval offers to watch.
+                let bot = approval.bot.as_deref();
+                (
+                    bot.and_then(|b| machine.bot(b)).is_some_and(|b| b.browser),
+                    state.browser.as_ref().is_some_and(|w| {
+                        w.bot.machine == machine.id && Some(w.bot.bot.as_str()) == bot
+                    }),
+                )
+                    .hash(&mut hasher);
                 state
                     .deciding
                     .contains(&(machine.id.clone(), approval.id))

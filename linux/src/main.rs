@@ -5,6 +5,7 @@ mod actions;
 mod app;
 mod assistant;
 mod audio;
+mod browser;
 mod call;
 mod chat;
 mod connectors;
