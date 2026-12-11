@@ -855,6 +855,21 @@ impl Hub {
         Ok(())
     }
 
+    /// The bot whose own login `device` is.
+    fn own_bot(&self, device: &Device) -> Result<Definition> {
+        let name = device
+            .name
+            .strip_prefix("bot:")
+            .context("only a bot's own login has a bot's tools")?;
+        self.bots
+            .lock()
+            .expect("bots lock")
+            .iter()
+            .find(|b| b.name == name)
+            .cloned()
+            .with_context(|| format!("no bot named `{name}`"))
+    }
+
     /// Makes sure the bot's pairing link exists and is still accepted, so
     /// `mph` run by the bot connects as the device `bot:<name>`.
     fn ensure_login(&self, bot: &Definition) -> Result<()> {
@@ -1279,6 +1294,18 @@ impl Hub {
                 let bot = device.name.strip_prefix("bot:");
                 return self
                     .app_call(bot, &app, &tool, &arguments)
+                    .await
+                    .map(Outcome::Text);
+            }
+            Command::BotTools => {
+                let bot = self.own_bot(device)?;
+                let tools = self.tools_for_mcp(&bot).await;
+                return Ok(Outcome::Text(serde_json::to_string(&tools)?));
+            }
+            Command::BotTool { name, arguments } => {
+                let bot = self.own_bot(device)?;
+                return self
+                    .bot_tool(&bot, &name, &arguments)
                     .await
                     .map(Outcome::Text);
             }
@@ -1738,13 +1765,16 @@ impl Hub {
                                 serde_json::to_string(&ServerMessage::Done { id })?
                             }
                             Command::AppCall { .. }
+                            | Command::BotTools
+                            | Command::BotTool { .. }
                             | Command::SignIn { .. }
                             | Command::FinishSignIn { .. }
                             | Command::AwaitSignIn { .. }
                             | Command::CheckConnector { .. } => {
-                                // An app call may wait minutes for the user. It
-                                // runs beside the connection so everything else
-                                // keeps flowing, and ends with the connection.
+                                // An app call may wait minutes for the user,
+                                // and listing a bot's tools starts its apps.
+                                // They run beside the connection so everything
+                                // else keeps flowing, and end with the connection.
                                 let hub = self.clone();
                                 let device = device.clone();
                                 let answers = answers.clone();

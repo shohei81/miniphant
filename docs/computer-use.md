@@ -204,12 +204,11 @@ screen actions, the watch and takeover protocol, and the isolation rules.
   [session setup](https://agentclientprotocol.com/protocol/session-setup)).
   `mph mcp`, run as the bot's device, serves the tools of the connectors
   the bot may use and forwards each call to the hub, where it is judged
-  like `mph app call`. This also gives harness bots their connectors as
-  real tools; today they run `mph app call`, which every harness in its
-  asking mode stops to ask about as a shell command. Whether a harness then
-  asks again for the MCP tool itself is measured per harness in this
-  milestone (Claude Code's `default` mode asks for MCP tools that are not
-  allowed in its settings).
+  like `mph app call`. This part is built (#36): harness bots have their
+  connectors and the hub's own tools as real tools, and how each harness
+  takes them, and is told not to ask again, is in
+  [engines.md](engines.md#tools-over-mcp). A `browser` connector's tools
+  arrive the same way.
 - `mph app call browser <tool> '<json>'` keeps working for a harness that
   takes no MCP servers.
 - The bot's per-bot connector list decides whether it has `browser` at

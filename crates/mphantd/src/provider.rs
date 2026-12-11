@@ -109,11 +109,60 @@ pub(crate) fn forget(bot: &Definition) -> Result<()> {
     }
 }
 
-fn function(name: &str, description: &str, parameters: Value) -> Value {
-    json!({
-        "type": "function",
-        "function": {"name": name, "description": description, "parameters": parameters},
-    })
+/// One tool a bot may call, whatever calls it: a model through the hub, or
+/// a harness through `mph mcp`.
+pub(crate) struct Spec {
+    name: String,
+    description: String,
+    parameters: Value,
+    /// MCP tool annotations: an app's tool's own, as its server gave them,
+    /// or `readOnlyHint` for the hub's tools that change nothing; null for
+    /// none.
+    annotations: Value,
+}
+
+impl Spec {
+    /// As OpenAI's chat completions take it.
+    fn function(self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            },
+        })
+    }
+
+    /// As an MCP server lists it.
+    fn mcp(self) -> Value {
+        let mut tool = json!({
+            "name": self.name,
+            "description": self.description,
+            "inputSchema": self.parameters,
+        });
+        if self.annotations.is_object() {
+            tool["annotations"] = self.annotations;
+        }
+        tool
+    }
+}
+
+fn spec(name: &str, description: &str, parameters: Value) -> Spec {
+    Spec {
+        name: name.to_owned(),
+        description: description.to_owned(),
+        parameters,
+        annotations: Value::Null,
+    }
+}
+
+/// A tool that changes nothing, which a harness may then run unasked.
+fn looking(name: &str, description: &str, parameters: Value) -> Spec {
+    Spec {
+        annotations: json!({"readOnlyHint": true}),
+        ..spec(name, description, parameters)
+    }
 }
 
 fn object(properties: Value, required: &[&str]) -> Value {
@@ -121,20 +170,20 @@ fn object(properties: Value, required: &[&str]) -> Value {
 }
 
 /// The tools every bot has, whatever apps are connected.
-fn own_tools() -> Vec<Value> {
+fn own_tools() -> Vec<Spec> {
     let text = json!({"type": "string"});
     vec![
-        function(
+        spec(
             "remember",
             "Keep one lasting fact about the user or your job. It is shown to you in every future conversation.",
             object(json!({"fact": text}), &["fact"]),
         ),
-        function(
+        spec(
             "notify",
             "Send a notification to the user's devices.",
             object(json!({"title": text, "body": text}), &["title"]),
         ),
-        function(
+        spec(
             "routine_set",
             "Make yourself start some work on a schedule, or replace the routine with the same name. Give either `at` or `every`.",
             object(
@@ -154,22 +203,22 @@ fn own_tools() -> Vec<Value> {
                 &["name", "what"],
             ),
         ),
-        function(
+        spec(
             "routine_remove",
             "Stop one of your routines.",
             object(json!({"name": text}), &["name"]),
         ),
-        function(
+        looking(
             "routine_list",
             "List your routines.",
             object(json!({}), &[]),
         ),
-        function(
+        looking(
             "session_list",
             "List the coding agents running on this machine.",
             object(json!({}), &[]),
         ),
-        function(
+        looking(
             "session_read",
             "Read the end of a coding agent's terminal.",
             object(
@@ -177,7 +226,7 @@ fn own_tools() -> Vec<Value> {
                 &["session"],
             ),
         ),
-        function(
+        spec(
             "session_prompt",
             "Give a coding agent an instruction. The user is asked to approve it first.",
             object(json!({"session": text, "text": text}), &["session", "text"]),
@@ -453,10 +502,22 @@ impl Model {
 }
 
 impl Hub {
-    /// Every tool a model may call as `bot`: its own and those of the apps
-    /// it may use. An app that does not start is left out and reported in
-    /// the log.
+    /// Every tool a model may call as `bot`, as chat completions take them.
     pub(crate) async fn tools_for_models(&self, bot: &Definition) -> Vec<Value> {
+        let tools = self.bot_tools(bot).await;
+        tools.into_iter().map(Spec::function).collect()
+    }
+
+    /// Every tool a harness may call as `bot` through `mph mcp`, as an MCP
+    /// server lists them.
+    pub(crate) async fn tools_for_mcp(&self, bot: &Definition) -> Vec<Value> {
+        let tools = self.bot_tools(bot).await;
+        tools.into_iter().map(Spec::mcp).collect()
+    }
+
+    /// Every tool `bot` may call: its own and those of the apps it may use.
+    /// An app that does not start is left out and reported in the log.
+    async fn bot_tools(&self, bot: &Definition) -> Vec<Spec> {
         let mut tools = own_tools();
         let apps = match apps::load(&self.config.home) {
             Ok(apps) => apps,
@@ -478,15 +539,16 @@ impl Hub {
                 if !callable(&name) {
                     continue;
                 }
-                let schema = match tool.input_schema {
+                let parameters = match tool.input_schema {
                     Value::Object(schema) => Value::Object(schema),
                     _ => object(json!({}), &[]),
                 };
-                tools.push(function(
-                    &name,
-                    tool.description.as_deref().unwrap_or(""),
-                    schema,
-                ));
+                tools.push(Spec {
+                    name,
+                    description: tool.description.unwrap_or_default(),
+                    parameters,
+                    annotations: tool.annotations,
+                });
             }
         }
         tools
@@ -648,7 +710,7 @@ mod tests {
     #[test]
     fn every_own_tool_has_a_callable_name_and_a_title() {
         for tool in own_tools() {
-            let name = tool["function"]["name"].as_str().unwrap();
+            let name = tool.name.as_str();
             assert!(callable(name), "{name}");
             assert_ne!(title(name), name, "{name} has no title");
         }

@@ -1396,6 +1396,12 @@ def send(message):
     sys.stdout.write(json.dumps(message) + "\n")
     sys.stdout.flush()
 
+def opened(method, params):
+    # What a session is opened with, beside the log the tests count.
+    with open(sys.argv[1] + ".open", "a") as log:
+        log.write(json.dumps({"method": method, "mcpServers": params.get("mcpServers"),
+                              "_meta": params.get("_meta")}) + "\n")
+
 forgetful = sys.argv[2:] == ["forgetful"]
 mode_changes = {"stubborn": 0, "fickle": 1}.get(sys.argv[2], 99) if sys.argv[2:] else 99
 
@@ -1440,6 +1446,7 @@ while True:
         send({"jsonrpc": "2.0", "id": message["id"],
               "error": {"code": -32000, "message": "Authentication required"}})
     elif method == "session/new":
+        opened(method, params)
         note("new", params["cwd"])
         reply({"sessionId": "first-session", "modes": {
             "currentModeId": "loose",
@@ -1447,6 +1454,7 @@ while True:
     elif method == "session/set_mode":
         set_mode(message)
     elif method == "session/load":
+        opened(method, params)
         note("load", params["sessionId"])
         chunk(params["sessionId"], "an old message, replayed")
         reply({})
@@ -5076,6 +5084,172 @@ async fn a_bot_uses_only_the_connectors_chosen_for_it() {
         matches!(&read, ServerMessage::Text { text, .. } if text.starts_with("read_note ok")),
         "{read:?}"
     );
+}
+
+/// How each session the fake harness opened was opened.
+fn sessions_opened(home: &Path) -> Vec<Value> {
+    std::fs::read_to_string(home.join("agent.log.open"))
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn bot_tool(name: &str, arguments: &str) -> Command {
+    Command::BotTool {
+        name: name.into(),
+        arguments: arguments.into(),
+    }
+}
+
+#[tokio::test]
+async fn a_harness_bot_gets_its_tools_over_mcp_judged_as_a_model_bots_are() {
+    let home = Home::new("mcptools");
+    install_app(&home.0);
+    let (user, mut seen) = observed(&home.0, "laptop", true).await;
+    wait_for(&mut seen, |s| matches!(s, Seen::Machine(_))).await;
+    let addr = std::fs::read_to_string(home.0.join("listen")).unwrap();
+    create_fake_bot(&user, &home.0).await;
+
+    // Every session the harness opens, new or continued, is given `mph mcp`
+    // to start as the bot.
+    user.call(say("hi")).await.unwrap();
+    bot_says(&mut seen).await;
+    point_at_fake_agent(&home.0, "again");
+    user.call(say("hi again")).await.unwrap();
+    bot_says(&mut seen).await;
+    let opened = sessions_opened(&home.0);
+    let methods: Vec<&str> = opened
+        .iter()
+        .map(|o| o["method"].as_str().unwrap())
+        .collect();
+    assert_eq!(methods, ["session/new", "session/load"]);
+    let bot_home = home.0.join("bots/pal/.mphant");
+    let server = json!([{
+        "name": "miniphant",
+        "command": "/opt/mphant/bin/mph",
+        "args": ["mcp"],
+        "env": [{"name": "MPHANT_HOME", "value": bot_home.to_str().unwrap()}],
+    }]);
+    for open in &opened {
+        assert_eq!(open["mcpServers"], server);
+        // A harness given by `command` is told nothing more.
+        assert_eq!(open["_meta"], Value::Null);
+    }
+    let instructions = &agent_log(&home.0)[1][1];
+    assert!(
+        instructions.contains("MCP server `miniphant`") && instructions.contains("`<app>__<tool>`"),
+        "{instructions}"
+    );
+
+    // `mph mcp`, with the bot's own login, lists what a model bot is
+    // offered, as MCP tools, with the app's own annotations.
+    let login = std::fs::read_to_string(bot_home.join("login")).unwrap();
+    let login: PairingLink = login.parse().unwrap();
+    assert_eq!(login.addr, addr);
+    let mut bot = Connection::connect(&addr, &login.code).await.unwrap();
+    let ServerMessage::Text { text, .. } = bot.call(Command::BotTools).await.unwrap() else {
+        panic!("the bot's tools were not listed");
+    };
+    let tools: Vec<Value> = serde_json::from_str(&text).unwrap();
+    let tool = |name: &str| tools.iter().find(|t| t["name"] == name).cloned();
+    for name in [
+        "remember",
+        "notify",
+        "routine_set",
+        "session_read",
+        "mail__send_mail",
+    ] {
+        assert!(
+            tool(name).is_some_and(|t| t["inputSchema"].is_object()),
+            "{name}: {text}"
+        );
+    }
+    assert_eq!(
+        tool("session_list").unwrap()["annotations"]["readOnlyHint"],
+        true
+    );
+    assert_eq!(tool("notify").unwrap().get("annotations"), None);
+    assert_eq!(
+        tool("mail__wipe").unwrap()["annotations"]["destructiveHint"],
+        true
+    );
+
+    // Reading and remembering run at once.
+    let read = bot
+        .call(bot_tool("mail__read_note", r#"{"id": 7}"#))
+        .await
+        .unwrap();
+    assert!(
+        matches!(&read, ServerMessage::Text { text, .. } if text == "read_note ok token=[hidden]"),
+        "{read:?}"
+    );
+    let remembered = bot
+        .call(bot_tool("remember", r#"{"fact": "The user drinks tea."}"#))
+        .await
+        .unwrap();
+    assert!(matches!(&remembered, ServerMessage::Text { text, .. } if text == "Remembered."));
+    let memory = std::fs::read_to_string(home.0.join("bots/pal/MEMORY.md")).unwrap();
+    assert_eq!(memory, "- The user drinks tea.\n");
+
+    // Sending waits for the user, and a denial is final.
+    let sending = tokio::spawn(async move {
+        let reply = bot.call(bot_tool("mail__send_mail", r#"{"to": "boss@example.com"}"#));
+        (reply.await, bot)
+    });
+    let approval = waiting_approval(&mut seen).await;
+    assert_eq!(approval.bot.as_deref(), Some("pal"));
+    assert_eq!(approval.title, "mail: send_mail");
+    let deny = Command::Decide {
+        approval: approval.id,
+        allow: false,
+    };
+    user.call(deny).await.unwrap();
+    let (denied, mut bot) = timeout(WAIT, sending).await.unwrap().unwrap();
+    let ServerMessage::Failed { message, .. } = denied.unwrap() else {
+        panic!("a denied call ran");
+    };
+    assert_eq!(message, "the user denied this call");
+
+    // Paying is refused without asking.
+    let ServerMessage::Failed { message, .. } =
+        bot.call(bot_tool("mail__pay_invoice", "{}")).await.unwrap()
+    else {
+        panic!("a bot paid");
+    };
+    assert!(message.contains("is never done for a bot"), "{message}");
+    assert_eq!(app_calls(&home.0), "read_note {\"id\": 7}\n");
+
+    // Only the connectors chosen for the bot are there.
+    let none = Command::SetBotConnectors {
+        bot: "pal".into(),
+        connectors: Some(vec![]),
+    };
+    user.call(none).await.unwrap();
+    wait_for(
+        &mut seen,
+        |s| matches!(s, Seen::Bots(bots) if bots.iter().any(|b| b.connectors == Some(vec![]))),
+    )
+    .await;
+    let ServerMessage::Text { text, .. } = bot.call(Command::BotTools).await.unwrap() else {
+        panic!("the bot's tools were not listed");
+    };
+    assert!(
+        !text.contains("mail__") && text.contains("remember"),
+        "{text}"
+    );
+    let ServerMessage::Failed { message, .. } =
+        bot.call(bot_tool("mail__read_note", "{}")).await.unwrap()
+    else {
+        panic!("the bot reached an app it may not use");
+    };
+    assert_eq!(message, "`mail` is not one of the apps this bot may use");
+
+    // A person's device is no bot.
+    let refused = refusal(&user, Command::BotTools).await;
+    assert_eq!(refused, "only a bot's own login has a bot's tools");
+    let refused = refusal(&user, bot_tool("notify", r#"{"title": "hi"}"#)).await;
+    assert_eq!(refused, "only a bot's own login has a bot's tools");
 }
 
 fn from_role(role: &str) -> Command {

@@ -1,4 +1,5 @@
 mod connectors;
+mod mcp;
 
 use std::fs;
 use std::io::{IsTerminal, Write};
@@ -77,6 +78,8 @@ const USAGE: &str = "usage: mph <command>
   apps                       list the apps on the hub: connectors and apps.toml
   app tools <app>            describe an app's tools as JSON
   app call <app> <tool> [json]  call a tool; may wait for approval
+  mcp                        serve this bot's tools as an MCP server on the standard
+                             streams; what a bot's harness is told to start
   approvals                  list what waits for your approval
   approve <id> | deny <id>   answer one
 <session> is the pane shown in `sessions`, e.g. w1:p1";
@@ -952,6 +955,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
                 println!("{result}");
             }
         }
+        ["mcp"] => mcp::serve().await?,
         ["approvals"] => {
             let mut hub = connect().await?;
             let waiting = loop {

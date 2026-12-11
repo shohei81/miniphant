@@ -216,10 +216,12 @@ sessions, and manage its own routines. A provider bot gets the same as tools.
   (`crates/mphantd/connectors.toml`), extended or overridden by
   `<home>/connectors.toml`, and are added per hub; `connectors.json` keeps
   which are added and why one last failed. Hand-written `apps.toml` entries
-  are connectors too, listed as custom. The bot calls `mph app call`; the
-  hub looks up the tool, applies the approval rule, and makes the call.
-  Going through the CLI keeps this the same for every harness and lets the
-  hub name the bot that asked.
+  are connectors too, listed as custom. A harness bot calls them as MCP
+  tools of `mph mcp`, which the hub hands its harness in ACP `session/new`
+  and which runs as the bot's own login, or with `mph app call`; the hub
+  looks up the tool, applies the approval rule, and makes the call.
+  Going through the bot's own login keeps this the same for every harness
+  and lets the hub name the bot that asked.
 - **Per-bot connectors**: `connectors = [...]` in `bot.toml`, absent meaning
   all (so existing bots are unchanged). The hub enforces it at the one place
   every app call passes, for `mph` run as the bot and for the tools a

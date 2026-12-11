@@ -210,8 +210,16 @@ impl Agent {
     }
 
     /// Continues the conversation `saved` if the agent can, otherwise
-    /// starts a new one. Returns the session id and whether it is new.
-    pub async fn open(&mut self, saved: Option<&str>, cwd: &Path) -> Result<(String, bool)> {
+    /// starts a new one, with the MCP servers `servers` and the agent's own
+    /// options `meta` (ACP `_meta`) either way. Returns the session id and
+    /// whether it is new.
+    pub async fn open(
+        &mut self,
+        saved: Option<&str>,
+        cwd: &Path,
+        servers: &Value,
+        meta: Option<&Value>,
+    ) -> Result<(String, bool)> {
         let cwd = cwd.to_str().context("the working directory is not UTF-8")?;
         let method = match saved {
             // Resuming is preferred: loading replays the whole conversation.
@@ -220,7 +228,10 @@ impl Agent {
             _ => None,
         };
         if let (Some(method), Some(saved)) = (method, saved) {
-            let params = json!({"sessionId": saved, "cwd": cwd, "mcpServers": []});
+            let mut params = json!({"sessionId": saved, "cwd": cwd, "mcpServers": servers});
+            if let Some(meta) = meta {
+                params["_meta"] = meta.clone();
+            }
             match timeout(OPEN_TIMEOUT, self.request(method, params)).await {
                 Ok(Ok(_)) => return Ok((saved.to_owned(), false)),
                 // The harness may have forgotten it; start over below.
@@ -228,7 +239,10 @@ impl Agent {
                 Err(_) => bail!("the agent did not open its session in time"),
             }
         }
-        let params = json!({"cwd": cwd, "mcpServers": []});
+        let mut params = json!({"cwd": cwd, "mcpServers": servers});
+        if let Some(meta) = meta {
+            params["_meta"] = meta.clone();
+        }
         let reply = timeout(OPEN_TIMEOUT, self.request("session/new", params))
             .await
             .context("the agent did not open a session in time")?

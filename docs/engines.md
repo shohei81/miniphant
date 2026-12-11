@@ -27,14 +27,15 @@ the kind; everything else asks for capabilities.
   capabilities — no file system, no terminal (`acp.rs` ~line 101: the
   hub's files are not the bot's). Then `session/resume`, else
   `session/load`, with the id kept in `<bot>/session`, else `session/new`
-  (`acp.rs` ~line 220), with `cwd` = the bot's working directory and no MCP
-  servers. Where the harness has a mode in which it asks before acting,
-  `session/set_mode` puts every session in it before the first prompt (see
-  [Asking before acting](#asking-before-acting)). The first prompt of a
-  fresh session carries the bot's instructions (`BOT.md`, memory, user
-  notes, how to call `mph`) and, after a change of engine or a fresh
-  session, the conversation so far (`handover::compose`). Later prompts
-  carry only the user's message.
+  (`acp.rs` ~line 220), with `cwd` = the bot's working directory and one
+  MCP server, the hub's own tools (see [Tools over MCP](#tools-over-mcp)),
+  on every one of the three. Where the harness has a mode in which it asks
+  before acting, `session/set_mode` puts every session in it before the
+  first prompt (see [Asking before acting](#asking-before-acting)). The
+  first prompt of a fresh session carries the bot's instructions (`BOT.md`,
+  memory, user notes, its tools, how to call `mph` without them) and, after
+  a change of engine or a fresh session, the conversation so far
+  (`handover::compose`). Later prompts carry only the user's message.
   Environment: `MPHANT_HOME` and `MPHANT_BOT`, so the harness reaches the
   hub through `mph` as device `bot:<name>`, and what makes the harness ask
   (`bots.rs` `HARNESSES`).
@@ -179,6 +180,69 @@ What asking does not cover:
   per-agent `permission`, omp's `tools.approval`, Codex's rules files.
 - Gemini CLI, Hermes and Kimi Code are not made to ask (not checked);
   their `asks_before_acting` is false.
+
+## Tools over MCP
+
+A harness bot gets the tools a provider bot gets (`remember`, `notify`,
+the `routine_*` and `session_*` tools, and `<app>__<tool>` for each
+connector the bot may use) as MCP tools: `session/new`, `session/load` and
+`session/resume` list one stdio MCP server, `miniphant`, the command
+`mph mcp` with `MPHANT_HOME` set to the bot's own `.mphant` directory.
+
+- **Where the server runs.** The harness starts `mph mcp` itself and
+  speaks to it on its standard streams, which only that harness process
+  holds; nothing listens on a port. `mph mcp` connects to the hub as the
+  bot's device with the login the bot already has (`<bot>/.mphant/login`,
+  owner-only), the one `mph app call` uses, so it adds no secret and no
+  endpoint. ACP requires every agent to take stdio MCP servers; MCP over
+  HTTP is optional (`mcpCapabilities.http`), and an endpoint of the hub's
+  own would need a token handed to the harness, which harnesses log and
+  keep, and would be reachable by other local processes.
+- **How a call is judged.** `mph mcp` holds nothing: `tools/list` is the
+  hub's `BotTools`, `tools/call` its `BotTool`, which carries out the call
+  exactly as a provider bot's (`Hub::bot_tool`, so app calls go through
+  `Hub::app_call`): reading runs at once, sending, sharing, posting and
+  deleting wait for the user, paying is refused, and only the bot's own
+  connectors are there. Only a bot's own login may send them. Results
+  carry no vault secret (`[hidden]`), as for every app call.
+- **Waiting.** A call that waits for the user sends MCP progress
+  notifications every 10 s to a client that gave a progress token; without
+  them OpenCode gave up on a tool call after 60 s. A client that cancels a
+  call (`notifications/cancelled`) closes its connection to the hub, which
+  withdraws the approval.
+- **The harness's own asking.** The hub tells a harness that asks before
+  acting that these tools need no asking of its own (`Trust` in `bots.rs`):
+  OpenCode by `"miniphant_*": "allow"` in `OPENCODE_ASKS`, Claude Code by
+  `_meta.claudeCode.options.allowedTools: ["mcp__miniphant"]`, omp by a
+  settings overlay (`<bot>/.mphant/approvals.yml`, `--config`) allowing each
+  tool by the exact name omp gives it, written when the harness starts.
+  Codex cannot be told through ACP (`codex-acp` replaces the server's whole
+  config table, so `default_tools_approval_mode` cannot be added): it runs
+  tools marked `readOnlyHint` without asking and asks for the others. The
+  hub marks its own tools that change nothing (`routine_list`,
+  `session_list`, `session_read`) and passes on each app's own annotations.
+- `mph app call` keeps working for a harness that takes no MCP servers.
+
+Checked live on 2026-12-11 with the harnesses above, through a hub of our
+own with a throwaway connector (`read_note`, and `send_mail`, which the hub
+asks before): each bot was asked to read a note, then to send a mail.
+
+| Harness | Takes the server from `session/new` | Uses the tools | Asks itself for a read | Asks itself for `send_mail` | Denied: nothing sent | Approved after 1.5 to 3 min: sent, result reaches the bot |
+| --- | --- | --- | --- | --- | --- | --- |
+| OpenCode | yes | yes | no (before `miniphant_*`: yes) | no; the hub asks | yes | yes (before progress notifications: gave up at 60 s) |
+| Claude Code | yes | yes | no (before `allowedTools`: yes) | no; the hub asks | yes | yes |
+| omp | yes, as bash tool commands | yes | no (before the overlay: refused, see below) | no; the hub asks | yes | yes |
+| Codex | yes | yes | only for tools without `readOnlyHint` | yes, then the hub asks | yes | yes |
+
+Before the overlay, omp in `always-ask` refused every MCP tool call as
+"denied by user" without a `session/request_permission`; by its
+documentation it asks for MCP tools (tier `write`) by form elicitation,
+which the hub does not offer, and its `tools.approval` takes exact names
+only (a pattern was checked and did not match). A tool whose omp name would
+be longer than 64 characters gets a hash in it and is left out of the
+overlay, so omp refuses it; the bot then has `mph app call`. Tools of a
+connector added while the harness runs reach omp's overlay when the
+harness starts again. Gemini CLI, Hermes and Kimi Code were not checked.
 
 ## Capabilities
 

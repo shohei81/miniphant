@@ -1116,7 +1116,9 @@ dependencies = [
  "chrono",
  "mphant-client",
  "mphant-protocol",
+ "mphantd",
  "rpassword",
+ "serde_json",
  "tokio",
 ]
 

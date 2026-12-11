@@ -39,13 +39,23 @@ struct Harness {
     modes: &'static [&'static str],
     /// Environment it is started with.
     env: &'static [(&'static str, &'static str)],
+    /// How it is told that the hub's own MCP tools need no asking of its
+    /// own, where it asks before acting.
+    trust: Trust,
 }
 
 /// opencode's permission rules (`OPENCODE_PERMISSION`, merged over the
 /// user's own `permission` config; the last matching rule wins): everything
 /// asks except reading and searching inside its directory. Outside it the
-/// `external_directory` rule asks too, and so do `.env` files.
-const OPENCODE_ASKS: &str = r#"{"*":"ask","read":{"*":"allow","*.env":"ask","*.env.*":"ask","*.env.example":"allow"},"glob":"allow","grep":"allow","list":"allow","lsp":"allow","todoread":"allow","todowrite":"allow"}"#;
+/// `external_directory` rule asks too, and so do `.env` files. The tools of
+/// the hub's MCP server ([`MCP_SERVER`], named `<server>_<tool>`) do not:
+/// the hub judges every call to them.
+const OPENCODE_ASKS: &str = r#"{"*":"ask","read":{"*":"allow","*.env":"ask","*.env.*":"ask","*.env.example":"allow"},"glob":"allow","grep":"allow","list":"allow","lsp":"allow","todoread":"allow","todowrite":"allow","miniphant_*":"allow"}"#;
+
+/// Claude Code's SDK options in ACP `_meta` (`claude-agent-acp` passes
+/// `claudeCode.options` on to the SDK): allowed outright, the tools of the
+/// hub's MCP server ([`MCP_SERVER`]) are run without Claude Code asking.
+const CLAUDE_TRUSTS: &str = r#"{"claudeCode":{"options":{"allowedTools":["mcp__miniphant"]}}}"#;
 
 /// Harnesses known by name, with the command that makes each speak the
 /// Agent Client Protocol on its standard streams, and what makes each ask
@@ -62,6 +72,10 @@ const OPENCODE_ASKS: &str = r#"{"*":"ask","read":{"*":"allow","*.env":"ask","*.e
 ///   nothing and asks to leave.
 /// - omp: `--approval-mode always-ask`, over its settings.
 /// - Gemini CLI, Hermes and Kimi Code are not made to ask: not checked.
+///
+/// Each is also told, where it needs telling, that the tools of `mph mcp`
+/// need no asking of its own (`trust`; "Tools over MCP" in
+/// `docs/engines.md`): the hub judges every call to them.
 const HARNESSES: &[Harness] = &[
     Harness {
         name: "opencode",
@@ -70,6 +84,7 @@ const HARNESSES: &[Harness] = &[
         asks: true,
         modes: &[],
         env: &[("OPENCODE_PERMISSION", OPENCODE_ASKS)],
+        trust: Trust::Nothing,
     },
     Harness {
         name: "codex",
@@ -78,6 +93,7 @@ const HARNESSES: &[Harness] = &[
         asks: true,
         modes: &["read-only"],
         env: &[("INITIAL_AGENT_MODE", "read-only")],
+        trust: Trust::Nothing,
     },
     Harness {
         name: "claude",
@@ -86,6 +102,7 @@ const HARNESSES: &[Harness] = &[
         asks: true,
         modes: &["default", "plan"],
         env: &[],
+        trust: Trust::Meta(CLAUDE_TRUSTS),
     },
     Harness {
         name: "gemini",
@@ -94,6 +111,7 @@ const HARNESSES: &[Harness] = &[
         asks: false,
         modes: &[],
         env: &[],
+        trust: Trust::Nothing,
     },
     Harness {
         name: "omp",
@@ -102,6 +120,7 @@ const HARNESSES: &[Harness] = &[
         asks: true,
         modes: &[],
         env: &[],
+        trust: Trust::ApprovalOverlay,
     },
     Harness {
         name: "hermes",
@@ -110,6 +129,7 @@ const HARNESSES: &[Harness] = &[
         asks: false,
         modes: &[],
         env: &[],
+        trust: Trust::Nothing,
     },
     Harness {
         name: "kimi",
@@ -118,6 +138,7 @@ const HARNESSES: &[Harness] = &[
         asks: false,
         modes: &[],
         env: &[],
+        trust: Trust::Nothing,
     },
 ];
 
@@ -219,6 +240,17 @@ pub fn spoken(name: &str) -> &str {
     harness.or(provider).unwrap_or(name)
 }
 
+/// The name the hub's tools have as an MCP server in a harness: `mph mcp`,
+/// given to the harness in ACP `session/new`.
+pub const MCP_SERVER: &str = "miniphant";
+
+/// What the hub's own tools are for, as every engine is told.
+const OWN_TOOLS: &str = "Your tools are how you act: `remember` keeps a lasting fact, `notify` \
+    reaches the user's devices even when they are not looking at this chat, the \
+    `routine` tools make you start work by yourself on a schedule (use them when the \
+    user asks for something recurring), and the `session` tools let you see and \
+    instruct the coding agents on this machine.";
+
 /// How every bot works with the user, whatever its role or engine.
 const MANNER: &str = "\n## How to work\n\n\
     - Be brief: answer first, in a few plain lines, without preamble, and no \
@@ -272,6 +304,70 @@ pub struct Asking {
     pub modes: Vec<String>,
     /// Environment the harness is started with.
     pub env: Vec<(String, String)>,
+    /// How it is told that the hub's own MCP tools need no asking of its
+    /// own.
+    pub trust: Trust,
+}
+
+/// How a harness that asks before acting is told that the tools of the
+/// hub's MCP server ([`MCP_SERVER`]) need no asking of its own: the hub
+/// judges every call to them, as it judges a provider bot's. Asking again
+/// would ask the user twice for every outward call, and once for every
+/// look at the mail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trust {
+    /// Nothing to tell: its `env` tells it (OpenCode), or it asks only
+    /// for tools not marked `readOnlyHint` (Codex), or it is not known.
+    Nothing,
+    /// This JSON as `_meta` of ACP `session/new`, `session/load` and
+    /// `session/resume` (Claude Code's `allowedTools`).
+    Meta(&'static str),
+    /// A settings overlay that allows each of the bot's tools by the name
+    /// the harness gives it, given with `--config` (omp's
+    /// `tools.approval`, which takes exact names only: see
+    /// [`approval_overlay`]).
+    ApprovalOverlay,
+}
+
+/// omp's settings overlay allowing the MCP tools `tools` of the hub's
+/// server. omp names an MCP tool `mcp__<server>_<tool>`, each part
+/// lower-cased, every character but `a-z`, `0-9` and `_` made `_`, runs of
+/// `_` made one and `_` trimmed off the ends, a `<server>_` the tool's name
+/// starts with dropped once, and a name longer than 64 characters cut and
+/// given a hash (omp 19.4.11, docs `mcp-server-tool-authoring.md`). Such a
+/// tool is left out: omp then refuses it, and the bot has `mph app call`.
+pub(crate) fn approval_overlay<'a>(tools: impl IntoIterator<Item = &'a str>) -> String {
+    fn part(name: &str, empty: &str) -> String {
+        let mut out = String::with_capacity(name.len());
+        for c in name.chars().flat_map(char::to_lowercase) {
+            let c = if c.is_ascii_lowercase() || c.is_ascii_digit() {
+                c
+            } else {
+                '_'
+            };
+            if !(c == '_' && out.ends_with('_')) {
+                out.push(c);
+            }
+        }
+        match out.trim_matches('_') {
+            "" => empty.to_owned(),
+            trimmed => trimmed.to_owned(),
+        }
+    }
+    let server = part(MCP_SERVER, "server");
+    let mut overlay = String::from("tools:\n  approval:\n");
+    for tool in tools {
+        let tool = part(tool, "tool");
+        let tool = tool
+            .strip_prefix(&format!("{server}_"))
+            .filter(|rest| !rest.is_empty())
+            .unwrap_or(&tool);
+        let name = format!("mcp__{server}_{tool}");
+        if name.len() <= 64 {
+            overlay.push_str(&format!("    {name}: allow\n"));
+        }
+    }
+    overlay
 }
 
 /// What answers for a bot.
@@ -446,6 +542,7 @@ fn engine(manifest: &Manifest) -> Result<Engine> {
         let asking = manifest.asking_mode.clone().map(|mode| Asking {
             modes: vec![mode],
             env: Vec::new(),
+            trust: Trust::Nothing,
         });
         return Ok(Engine::Harness {
             command: command.clone(),
@@ -463,6 +560,7 @@ fn engine(manifest: &Manifest) -> Result<Engine> {
                 .iter()
                 .map(|&(key, value)| (key.to_owned(), value.to_owned()))
                 .collect(),
+            trust: known.trust,
         });
         return Ok(Engine::Harness {
             command: known.command.iter().map(|&part| part.to_owned()).collect(),
@@ -1014,19 +1112,21 @@ pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result
         Some(cli) => {
             let cli = cli.display();
             text.push_str(&format!(
-                "- When you learn a lasting fact about the user or your job, append \
+                "Your Miniphant tools come from the MCP server `{MCP_SERVER}`. {OWN_TOOLS} \
+                 Use them rather than the command line.\n\n\
+                 Without those tools, the `mph` command line does the same:\n\n\
+                 - When you learn a lasting fact about the user or your job, append \
                  one line to `{}`.\n\
                  - `{cli} notify <title> <body>` sends a notification to the user's \
-                 devices. Use it for something they should see even when they are \
-                 not looking at this chat.\n\
+                 devices.\n\
                  - `{cli} sessions` lists the coding agents on this machine, \
                  `{cli} read <pane> [lines]` shows one's terminal and \
                  `{cli} prompt <pane> <text>` gives it an instruction.\n\
                  - `{cli} routine add {name} <routine-name> --at HH:MM [--days mon,fri] \
                  <what>` makes you start that work by yourself every day at that \
                  time; `--every 30m` repeats on an interval instead, `--report` means \
-                 you only look and tell, and `--until YYYY-MM-DD` ends it. Use it when \
-                 the user asks for something recurring. `{cli} routines` lists them and \
+                 you only look and tell, and `--until YYYY-MM-DD` ends it. \
+                 `{cli} routines` lists them and \
                  `{cli} routine remove {name} <routine-name>` stops one.\n",
                 memory_path.display(),
             ));
@@ -1034,7 +1134,8 @@ pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result
                 text.push_str(&format!(
                     "\n## Apps\n\n\
                      The user connected these services: {}. Their credentials stay with \
-                     Miniphant; you use them through it.\n\n\
+                     Miniphant; you use them through it, with the `{MCP_SERVER}` tools \
+                     named `<app>__<tool>`. Without those tools:\n\n\
                      - `{cli} app tools <app>` describes an app's tools as JSON.\n\
                      - `{cli} app call <app> <tool> '<json arguments>'` calls one and \
                      prints the result.\n",
@@ -1043,14 +1144,7 @@ pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result
             }
         }
         None => {
-            text.push_str(
-                "Your tools are how you act: `remember` keeps a lasting fact, `notify` \
-                 reaches the user's devices even when they are not looking at this \
-                 chat, the `routine` tools make you start work by yourself on a \
-                 schedule (use them when the user asks for something recurring), and \
-                 the `session` tools let you see and instruct the coding agents on \
-                 this machine.\n",
-            );
+            text.push_str(&format!("{OWN_TOOLS}\n"));
             if !apps.is_empty() {
                 text.push_str(&format!(
                     "\n## Apps\n\n\
@@ -1240,5 +1334,27 @@ mod tests {
         assert!(custom("http://llm.example.com/v1").is_err());
         assert!(custom("http://localhost.example.com/v1").is_err());
         assert!(custom("http://127.0.0.1.example.com/v1").is_err());
+    }
+
+    #[test]
+    fn omp_is_told_each_tool_by_the_name_it_gives_it() {
+        let long = format!("mail__{}", "x".repeat(60));
+        let overlay = approval_overlay([
+            "remember",
+            "notes__read_note",
+            "Mail.Send-Now",
+            "miniphant__ping",
+            "__",
+            &long,
+        ]);
+        assert_eq!(
+            overlay,
+            "tools:\n  approval:\n\
+             \x20   mcp__miniphant_remember: allow\n\
+             \x20   mcp__miniphant_notes_read_note: allow\n\
+             \x20   mcp__miniphant_mail_send_now: allow\n\
+             \x20   mcp__miniphant_ping: allow\n\
+             \x20   mcp__miniphant_tool: allow\n",
+        );
     }
 }

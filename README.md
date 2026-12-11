@@ -417,6 +417,10 @@ mph app tools mail
 mph app call mail search '{"query": "from:landlord"}'
 ```
 
+A harness bot gets these tools, and the hub's own, as MCP tools: the hub
+lists `mph mcp` as an MCP server when it opens the harness's session, and
+each call is judged as below. `mph app call` does the same from a shell.
+
 Secrets live in the macOS Keychain, or with `MPHANT_VAULT=file` in an
 owner-only file in the hub's directory (the default on other systems). On
 Linux, `MPHANT_VAULT=secret-service` keeps them in the desktop's keyring

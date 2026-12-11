@@ -349,19 +349,14 @@ pub struct Tool {
     pub description: Option<String>,
     #[serde(default, rename = "inputSchema")]
     pub input_schema: Value,
+    /// MCP tool annotations, as the server gave them; null for none.
     #[serde(default, skip_serializing)]
-    annotations: Annotations,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-struct Annotations {
-    #[serde(default, rename = "destructiveHint")]
-    destructive: Option<bool>,
+    pub annotations: Value,
 }
 
 impl Tool {
     pub fn destructive(&self) -> Option<bool> {
-        self.annotations.destructive
+        self.annotations.get("destructiveHint")?.as_bool()
     }
 }
 

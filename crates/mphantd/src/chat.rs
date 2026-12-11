@@ -20,7 +20,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use crate::acp::{self, Incoming};
-use crate::bots::{self, Asking, Definition, Engine};
+use crate::bots::{self, Asking, Definition, Engine, Trust};
 use crate::problem::{self, Cause, Record, Subject, Trouble, Turn, failure};
 use crate::{Hub, Verdict, handover, provider, seen, store};
 
@@ -1082,17 +1082,13 @@ impl Hub {
         command: &[String],
         asking: Option<&Asking>,
     ) -> Result<(acp::Agent, String, bool)> {
-        // The harness reaches the hub with the `mph` command line, as
-        // the device `bot:<name>`.
+        // The harness reaches the hub as the device `bot:<name>`: through
+        // the MCP server `mph mcp`, which it starts itself and speaks to on
+        // that server's standard streams, or with the `mph` command line.
         self.ensure_login(bot)?;
         let bot_home = bot.dir.join(".mphant");
-        let mut env = vec![
-            (
-                "MPHANT_HOME",
-                bot_home.to_str().context("the bot's path is not UTF-8")?,
-            ),
-            ("MPHANT_BOT", bot.name.as_str()),
-        ];
+        let bot_home = bot_home.to_str().context("the bot's path is not UTF-8")?;
+        let mut env = vec![("MPHANT_HOME", bot_home), ("MPHANT_BOT", bot.name.as_str())];
         if let Some(asking) = asking {
             env.extend(
                 asking
@@ -1101,9 +1097,40 @@ impl Hub {
                     .map(|(key, value)| (key.as_str(), value.as_str())),
             );
         }
+        // How the harness learns that the hub's own MCP tools need no asking
+        // of its own: the hub judges every call to them.
+        let mut command = command.to_vec();
+        let meta = match asking.map_or(Trust::Nothing, |asking| asking.trust) {
+            Trust::Nothing => None,
+            Trust::Meta(meta) => Some(serde_json::from_str::<Value>(meta)?),
+            Trust::ApprovalOverlay => {
+                let tools = self.tools_for_mcp(bot).await;
+                let names = tools.iter().filter_map(|tool| tool["name"].as_str());
+                let path = bot.dir.join(".mphant/approvals.yml");
+                store::write_private(&path, bots::approval_overlay(names).as_bytes())?;
+                let path = path.to_str().context("the bot's path is not UTF-8")?;
+                command.extend(["--config".to_owned(), path.to_owned()]);
+                None
+            }
+        };
         let log = bot.dir.join("engine.log");
-        let mut agent = acp::Agent::start(command, bot.workdir(), &env, &log).await?;
-        let (session, fresh) = agent.open(bot.session().as_deref(), bot.workdir()).await?;
+        let mut agent = acp::Agent::start(&command, bot.workdir(), &env, &log).await?;
+        // A harness may start its MCP servers with an environment of its own,
+        // so the server is told which login is the bot's.
+        let servers = json!([{
+            "name": bots::MCP_SERVER,
+            "command": self.config.cli,
+            "args": ["mcp"],
+            "env": [{"name": "MPHANT_HOME", "value": bot_home}],
+        }]);
+        let (session, fresh) = agent
+            .open(
+                bot.session().as_deref(),
+                bot.workdir(),
+                &servers,
+                meta.as_ref(),
+            )
+            .await?;
         // Every session, new or continued: a continued one may have been
         // left in another mode, and a harness may start in its own. A new
         // session that will not is not kept, so the next one is told who

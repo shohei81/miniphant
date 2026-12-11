@@ -24,16 +24,18 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///   [`Command::SeenNotice`]), so the others clear their notifications.
 /// - 5: roles: bots made from a template for what they help with.
 /// - 6: why a command was refused, where a client acts on the reason
-///   ([`Refusal`]): a taken name on import.
-pub const PROTOCOL_VERSION: u32 = REFUSALS_SINCE;
+///   ([`Refusal`]): a taken name on import. Older hubs only say why, in a
+///   sentence.
+/// - 7: a bot's tools for its harness's MCP client ([`Command::BotTools`],
+///   [`Command::BotTool`]).
+pub const PROTOCOL_VERSION: u32 = BOT_TOOLS_SINCE;
 
 /// The version that brought [`Command::Roles`] and
 /// [`Command::CreateBotFromRole`].
 const ROLES_SINCE: u32 = 5;
 
-/// The first version whose [`ServerMessage::Failed`] carries a
-/// [`Refusal`]. Older hubs only say why, in a sentence.
-const REFUSALS_SINCE: u32 = 6;
+/// The version that brought [`Command::BotTools`] and [`Command::BotTool`].
+const BOT_TOOLS_SINCE: u32 = 7;
 
 /// Named in [`ServerMessage::Welcome`] by hubs that can be reached through
 /// a relay (`mphd relay`).
@@ -901,6 +903,19 @@ pub enum Command {
         tool: String,
         arguments: String,
     },
+    /// Describes the tools of the bot whose login sends it, as a JSON list
+    /// of MCP tool descriptions (`name`, `description`, `inputSchema`): the
+    /// hub's own (`remember`, `notify`, routines, coding agents) and
+    /// `<app>__<tool>` for each app the bot may use. What `mph mcp` serves
+    /// a harness. Only a bot's own login.
+    BotTools,
+    /// Calls one of [`Command::BotTools`] as the bot whose login sends it,
+    /// judged as a provider bot's tool call is: an app's tool like
+    /// [`Command::AppCall`]. `arguments` is a JSON object.
+    BotTool {
+        name: String,
+        arguments: String,
+    },
     /// Answers a pending approval. Bots cannot decide.
     Decide {
         approval: u64,
@@ -1130,6 +1145,7 @@ impl Command {
             | Self::SetBotConnectors { .. } => 3,
             Self::Seen { .. } | Self::SeenNotice { .. } => 4,
             Self::Roles | Self::CreateBotFromRole { .. } => ROLES_SINCE,
+            Self::BotTools | Self::BotTool { .. } => BOT_TOOLS_SINCE,
             _ => 0,
         }
     }
