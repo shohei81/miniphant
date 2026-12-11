@@ -30,6 +30,22 @@ struct BotChatView: View {
         // through the machine.
         .task(id: ref) { await machine.loadHistory(for: bot.name) }
         .onExitCommand(perform: stop)
+        // The end of the conversation is seen when it is in view with the
+        // app in front: when either comes about, and with each new message.
+        .onChange(
+            of: SeenPoint(atBottom: atBottom, last: machine.chat(for: bot.name).messages.last?.seq)
+        ) {
+            if atBottom { model.chatSeen(ref) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) {
+            _ in
+            if atBottom { model.chatSeen(ref) }
+        }
+    }
+
+    private struct SeenPoint: Equatable {
+        let atBottom: Bool
+        let last: UInt64?
     }
 
     // MARK: - Dock

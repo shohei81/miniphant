@@ -55,6 +55,13 @@ final class MachineConnection: Identifiable {
     @ObservationIgnored var onAnswered: ((String) -> Void)?
     /// Runs when the hub ended the voice call, with its reason if it gave one.
     @ObservationIgnored var onCallEnded: ((String?) -> Void)?
+    /// Runs when a bot's conversation was seen, on any device, down to a
+    /// message.
+    @ObservationIgnored var onChatSeen: ((String, UInt64) -> Void)?
+    /// Runs when notices, by id, were seen on any device.
+    @ObservationIgnored var onNoticesSeen: (([UInt64]) -> Void)?
+    /// How far each bot's conversation was last said to be seen from here.
+    @ObservationIgnored private var seenSaid: [String: UInt64] = [:]
     /// Where the bot's voice goes for the length of a call. The hub delivers
     /// it on a thread of its own, which is why it is not kept on the main actor.
     @ObservationIgnored private let callAudio = Guarded<CallAudio?>(nil)
@@ -198,6 +205,7 @@ final class MachineConnection: Identifiable {
         sessionChats = [:]
         herdrOnline = true
         knownStatuses = nil
+        seenSaid = [:]
     }
 
     /// Drops the connection; the client core stops when its hub is released.
@@ -290,6 +298,22 @@ final class MachineConnection: Identifiable {
         try await liveHub().newChat(bot: bot)
     }
 
+    /// Says the bot's conversation is seen here down to `seq`: on screen at
+    /// its end, with the app in front. Every device then withdraws what it
+    /// notified about it. An older hub refuses; that changes nothing.
+    func seen(_ bot: String, upTo seq: UInt64) {
+        guard state == .connected, let hub, seenSaid[bot].map({ seq > $0 }) ?? true else { return }
+        seenSaid[bot] = seq
+        Task { try? await hub.seen(bot: bot, seq: seq) }
+    }
+
+    /// Says a notice was seen here: its notification was opened, or shown
+    /// while the app was in front. A hub too old to say gives notices id 0.
+    func seenNotice(_ id: UInt64) {
+        guard id != 0, state == .connected, let hub else { return }
+        Task { try? await hub.seenNotice(notice: id) }
+    }
+
     func decide(_ approval: UInt64, allow: Bool) async throws {
         try await liveHub().decide(approval: approval, allow: allow)
     }
@@ -375,6 +399,12 @@ final class MachineConnection: Identifiable {
             onCallEnded?(reason)
         case .chatCleared(let bot):
             chat(for: bot).clear()
+            // The conversation starts over, and its numbers with it.
+            seenSaid[bot] = nil
+        case .chatSeen(let bot, let seq):
+            onChatSeen?(bot, seq)
+        case .noticesSeen(let ids):
+            onNoticesSeen?(ids)
         }
         onChange?(change)
     }
@@ -452,6 +482,8 @@ private final class HubEvents: HubObserver {
         case chatAnswered(String)
         case callEnded(String?)
         case chatCleared(String)
+        case chatSeen(String, UInt64)
+        case noticesSeen([UInt64])
     }
 
     private let callAudio: Guarded<CallAudio?>
@@ -505,6 +537,14 @@ private final class HubEvents: HubObserver {
 
     func callEnded(reason: String?) {
         post(.callEnded(reason))
+    }
+
+    func chatSeen(bot: String, seq: UInt64) {
+        post(.chatSeen(bot, seq))
+    }
+
+    func noticesSeen(notices: [UInt64]) {
+        post(.noticesSeen(notices))
     }
 
     private func post(_ event: Event) {

@@ -186,6 +186,9 @@ final class AppModel {
     }
 
     @ObservationIgnored private let notifier = UserNotifier()
+    /// The message each bot's reply notification is about, by notification
+    /// id, so it goes once its conversation was seen that far anywhere.
+    @ObservationIgnored private var notifiedReplies: [String: UInt64] = [:]
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var reconnectTriggers: ReconnectTriggers?
     @ObservationIgnored private var started = false
@@ -205,7 +208,7 @@ final class AppModel {
         }
         session = load(DefaultsKey.session)
         bot = load(DefaultsKey.bot)
-        notifier.onOpen = { [weak self] target in self?.open(target) }
+        notifier.onOpen = { [weak self] target, id in self?.open(target, notification: id) }
         notifier.onDecide = { [weak self] ref, allow in self?.decide(ref, allow: allow) }
         notifier.isInFront = { [weak self] target in self?.isInFront(target) ?? false }
         if !machines.isEmpty { notifier.requestAuthorization() }
@@ -311,6 +314,17 @@ final class AppModel {
             // On a call with the bot the user hears what comes of it.
             if let call = self.call, call.machine === machine, call.ref.bot == bot { return }
             self.announceReply(of: bot, on: machine)
+        }
+        machine.onChatSeen = { [weak self, weak machine] bot, seq in
+            guard let self, let machine else { return }
+            let id = self.replyID(machine, bot: bot)
+            guard let notified = self.notifiedReplies[id], notified <= seq else { return }
+            self.notifiedReplies[id] = nil
+            self.notifier.withdraw(ids: [id])
+        }
+        machine.onNoticesSeen = { [weak self, weak machine] ids in
+            guard let self, let machine else { return }
+            self.notifier.withdraw(ids: ids.map { self.noticeID(machine, notice: $0) })
         }
     }
 
@@ -677,23 +691,41 @@ final class AppModel {
     private func announceReply(of bot: String, on machine: MachineConnection) {
         let ref = BotRef(machine: machine.id, bot: bot)
         guard !isInFront(.bot(ref)), let reply = machine.chat(for: bot).lastReply else { return }
+        let id = replyID(machine, bot: bot)
         notifier.post(
-            id: replyID(machine, bot: bot),
+            id: id,
             title: machine.bot(named: bot)?.title ?? bot,
             subtitle: machine.name,
             body: Markdown.plainText(reply.text, limit: 240),
             target: .bot(ref))
+        notifiedReplies[id] = reply.seq
     }
 
     /// Something a bot or another device wants the user to see now.
     private func announce(_ notice: Notice, from machine: MachineConnection) {
         notifier.post(
-            // Notices never replace one another.
-            id: "notice/\(UUID().uuidString)",
+            id: noticeID(machine, notice: notice.id),
             title: notice.title,
             subtitle: notice.bot.map { machine.bot(named: $0)?.title ?? $0 } ?? machine.name,
             body: notice.body,
             target: notice.bot.map { .bot(BotRef(machine: machine.id, bot: $0)) })
+        // Its banner is shown to the user at the app.
+        if NSApp.isActive, windowOpen { machine.seenNotice(notice.id) }
+    }
+
+    /// Notices never replace one another. One from a hub too old to number
+    /// them gets a number of its own.
+    private func noticeID(_ machine: MachineConnection, notice: UInt64) -> String {
+        "notice/\(machine.id.uuidString)/\(notice == 0 ? UUID().uuidString : String(notice))"
+    }
+
+    /// Says that the user is looking at the end of the bot's conversation,
+    /// when they are: what was notified about it is withdrawn everywhere.
+    func chatSeen(_ ref: BotRef) {
+        guard isInFront(.bot(ref)), let machine = machine(id: ref.machine),
+            let last = machine.chat(for: ref.bot).messages.last
+        else { return }
+        machine.seen(ref.bot, upTo: last.seq)
     }
 
     /// One notification per waiting session: a repeat replaces the earlier one.
@@ -722,7 +754,14 @@ final class AppModel {
         }
     }
 
-    private func open(_ target: UserNotifier.Target?) {
+    private func open(_ target: UserNotifier.Target?, notification: String) {
+        // A notice's notification was opened: it is seen.
+        let parts = notification.split(separator: "/")
+        if parts.count == 3, parts[0] == "notice", let notice = UInt64(parts[2]),
+            let machine = UUID(uuidString: String(parts[1])).flatMap(machine(id:))
+        {
+            machine.seenNotice(notice)
+        }
         switch target {
         case .session(let ref):
             session = ref

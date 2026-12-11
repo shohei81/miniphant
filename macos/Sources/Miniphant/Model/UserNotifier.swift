@@ -12,9 +12,9 @@ final class UserNotifier: NSObject {
         case approval(ApprovalRef)
     }
 
-    /// Runs when the user clicks a notification; `nil` when it names nothing
-    /// to select.
-    var onOpen: ((Target?) -> Void)?
+    /// Runs when the user clicks a notification, with what it names to
+    /// select (`nil` for nothing) and the identifier it was posted with.
+    var onOpen: ((Target?, String) -> Void)?
     /// Runs when the user answers an approval from its notification, without
     /// the app coming forward.
     var onDecide: ((ApprovalRef, Bool) -> Void)?
@@ -89,7 +89,8 @@ final class UserNotifier: NSObject {
         switch target {
         case .session(let ref): [Key.machine: ref.machine.uuidString, Key.session: ref.session]
         case .bot(let ref): [Key.machine: ref.machine.uuidString, Key.bot: ref.bot]
-        case .approval(let ref): [Key.machine: ref.machine.uuidString, Key.approval: String(ref.id)]
+        case .approval(let ref):
+            [Key.machine: ref.machine.uuidString, Key.approval: String(ref.id)]
         case nil: [:]
         }
     }
@@ -130,11 +131,12 @@ extension UserNotifier: UNUserNotificationCenterDelegate {
     ) async {
         let target = Self.target(of: response.notification)
         let action = response.actionIdentifier
+        let id = response.notification.request.identifier
         await MainActor.run {
             if case .approval(let ref) = target, action == Action.allow || action == Action.deny {
                 onDecide?(ref, action == Action.allow)
             } else {
-                onOpen?(target)
+                onOpen?(target, id)
             }
         }
     }
