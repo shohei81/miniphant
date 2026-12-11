@@ -1,0 +1,12 @@
+// For the end-to-end run only (run.mjs): the relay wrapped in a stand-in
+// for a hostile operator. Never deploy this.
+{
+	"name": "miniphant-relay-e2e",
+	"main": "hostile.ts",
+	"compatibility_date": "2026-12-01",
+	"durable_objects": {
+		"bindings": [{ "name": "HUB", "class_name": "HostileRelay" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["HostileRelay"] }],
+	"vars": { "HUBS": "", "MODE": "" }
+}

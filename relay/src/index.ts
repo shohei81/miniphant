@@ -1,0 +1,523 @@
+// The Miniphant relay: joins a device to a hub that it cannot reach
+// directly. Hub and device each open a WebSocket here; one Durable Object
+// per hub copies frames between them.
+//
+// The relay is trusted with availability only. What passes through it is the
+// device's TLS session, pinned to the hub's certificate, so it carries
+// ciphertext it cannot read or change. It never holds anything that opens a
+// hub: the hub proves who it is with its certificate's key, and devices are
+// admitted by a value derived one way from what the hub stores. See
+// docs/relay.md in the Miniphant repository for the protocol and the
+// security argument.
+//
+// The object keeps no storage. Everything it needs lives in the attachments
+// of its WebSockets, which survive hibernation, so it can leave memory while
+// sockets stay connected.
+
+import { DurableObject } from "cloudflare:workers";
+
+export interface Env {
+	HUB: DurableObjectNamespace<HubRelay>;
+	/** Hub ids this relay serves, separated by commas or spaces. Empty: none. */
+	HUBS?: string;
+	/** The name hubs sign at registration; by default the request's host. */
+	RELAY_HOST?: string;
+	/** Devices connected to one hub at once. */
+	PIPES?: string;
+	/** Largest message in bytes; larger ones close the socket with 4400. */
+	FRAME?: string;
+	/** Bytes a second per pipe and direction, averaged over 10 s. */
+	RATE?: string;
+	/** Devices a hub may admit. */
+	ADMITTED?: string;
+	/** WebSocket upgrades a minute per IP address and hub. */
+	CONNECTS?: string;
+}
+
+/** Where the Worker passes on what the object needs to know. */
+const HOST_HEADER = "Mphant-Relay-Host";
+const HUB_HEADER = "Mphant-Relay-Hub";
+
+const CLOSE = {
+	tooLarge: 4400,
+	unregistered: 4401,
+	revoked: 4403,
+	replaced: 4409,
+	rate: 4429,
+	goingAway: 1001,
+} as const;
+
+const DATA_LIMIT = 64 * 1024;
+const RATE_PERIOD_MS = 10_000;
+/** Unregistered hub sockets kept at once; older ones are closed. */
+const MAX_PENDING_HUBS = 4;
+
+type HubAttachment =
+	| { role: "hub"; hub: string; host: string; nonce: string; registered: false }
+	| { role: "hub"; hub: string; registered: true; admit: string[]; generation: string };
+/** `generation` names the registration the pipe was opened under. */
+type DeviceAttachment = { role: "device"; c: number; v: string; generation: string };
+type RegisteredHub = Extract<HubAttachment, { registered: true }>;
+type Attachment = HubAttachment | DeviceAttachment;
+
+interface Limits {
+	pipes: number;
+	frame: number;
+	rate: number;
+	admitted: number;
+	connects: number;
+}
+
+function limits(env: Env): Limits {
+	const number = (value: string | undefined, fallback: number) => {
+		const parsed = Number(value);
+		return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+	};
+	return {
+		pipes: number(env.PIPES, 8),
+		frame: number(env.FRAME, 1 << 20),
+		rate: number(env.RATE, 256_000),
+		admitted: number(env.ADMITTED, 32),
+		connects: number(env.CONNECTS, 30),
+	};
+}
+
+function served(env: Env): Set<string> {
+	return new Set((env.HUBS ?? "").split(/[\s,]+/).filter((id) => /^[0-9a-f]{64}$/.test(id)));
+}
+
+function refuse(status: number, reason: string): Response {
+	return new Response(reason + "\n", { status });
+}
+
+export default {
+	async fetch(request: Request, env: Env): Promise<Response> {
+		const url = new URL(request.url);
+		const route = url.pathname.match(/^\/v1\/hub\/([0-9a-f]{64})(\/connect)?$/);
+		if (!route) {
+			return refuse(404, "not a Miniphant relay endpoint");
+		}
+		if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+			return refuse(426, "expected a WebSocket upgrade");
+		}
+		const hub = route[1];
+		if (!served(env).has(hub)) {
+			return refuse(403, "this relay does not serve that hub");
+		}
+		const headers = new Headers(request.headers);
+		headers.set(HOST_HEADER, env.RELAY_HOST || url.host);
+		headers.set(HUB_HEADER, hub);
+		const object = env.HUB.get(env.HUB.idFromName(hub));
+		return object.fetch(new Request(request, { headers }));
+	},
+} satisfies ExportedHandler<Env>;
+
+export class HubRelay extends DurableObject<Env> {
+	/** Bytes per pipe and direction in the current period. In memory only:
+	 * an object that hibernated saw no traffic for 10 s anyway. */
+	private rates = new Map<string, { start: number; bytes: number }>();
+	/** Upgrades per IP address in the current minute. */
+	private connects = new Map<string, { start: number; count: number }>();
+
+	async fetch(request: Request): Promise<Response> {
+		const hub = request.headers.get(HUB_HEADER) ?? "";
+		const ip = request.headers.get("CF-Connecting-IP") ?? "local";
+		if (!this.connectAllowed(ip)) {
+			return refuse(429, "too many connection attempts");
+		}
+		if (new URL(request.url).pathname.endsWith("/connect")) {
+			return this.connectDevice(request);
+		}
+		return this.acceptHub(hub, request.headers.get(HOST_HEADER) ?? "");
+	}
+
+	private get limits(): Limits {
+		return limits(this.env);
+	}
+
+	private connectAllowed(ip: string): boolean {
+		const now = Date.now();
+		const seen = this.connects.get(ip);
+		if (!seen || now - seen.start >= 60_000) {
+			this.connects.set(ip, { start: now, count: 1 });
+			return true;
+		}
+		seen.count += 1;
+		return seen.count <= this.limits.connects;
+	}
+
+	/** A hub wants to register: challenge it. */
+	private acceptHub(hub: string, host: string): Response {
+		const pending = this.ctx
+			.getWebSockets("hub")
+			.filter((socket) => !(attachment(socket) as HubAttachment).registered);
+		for (const stale of pending.slice(0, Math.max(0, pending.length - MAX_PENDING_HUBS + 1))) {
+			close(stale, CLOSE.unregistered, "registration took too long");
+		}
+		const [client, server] = Object.values(new WebSocketPair());
+		this.ctx.acceptWebSocket(server, ["hub"]);
+		const nonce = base64(crypto.getRandomValues(new Uint8Array(32)));
+		server.serializeAttachment({ role: "hub", hub, host, nonce, registered: false } satisfies HubAttachment);
+		server.send(JSON.stringify({ t: "challenge", nonce, v: 1 }));
+		return new Response(null, { status: 101, webSocket: client });
+	}
+
+	/** The hub socket that registered, if any. */
+	private registeredHub(): WebSocket | undefined {
+		return this.ctx.getWebSockets("hub").find((socket) => (attachment(socket) as HubAttachment).registered);
+	}
+
+	/** The registered hub, if `device` was opened under its registration. */
+	private hubOf(device: DeviceAttachment): WebSocket | undefined {
+		const hub = this.registeredHub();
+		return hub && (attachment(hub) as RegisteredHub).generation === device.generation ? hub : undefined;
+	}
+
+	/** A device wants a pipe to the hub. */
+	private async connectDevice(request: Request): Promise<Response> {
+		const bearer = request.headers.get("Authorization")?.match(/^Bearer ([A-Za-z0-9_-]{43})$/);
+		if (!bearer) {
+			return refuse(403, "not admitted");
+		}
+		const verifier = base64(await sha256(base64urlDecode(bearer[1])));
+		const hub = this.registeredHub();
+		if (!hub) {
+			return refuse(503, "the hub is not connected");
+		}
+		const { admit, generation } = attachment(hub) as RegisteredHub;
+		if (!admit.includes(verifier)) {
+			return refuse(403, "not admitted");
+		}
+		if (this.ctx.getWebSockets("device").length >= this.limits.pipes) {
+			return refuse(429, "too many devices connected to this hub");
+		}
+		let c = 0;
+		while (c === 0 || this.ctx.getWebSockets(`c:${c}`).length > 0) {
+			c = new DataView(crypto.getRandomValues(new Uint8Array(4)).buffer).getUint32(0);
+		}
+		const [client, server] = Object.values(new WebSocketPair());
+		this.ctx.acceptWebSocket(server, ["device", `c:${c}`]);
+		server.serializeAttachment({ role: "device", c, v: verifier, generation } satisfies DeviceAttachment);
+		// Before the 101, so the hub hears of the pipe before its first frame.
+		hub.send(JSON.stringify({ t: "open", c }));
+		return new Response(null, { status: 101, webSocket: client });
+	}
+
+	async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): Promise<void> {
+		const size = typeof message === "string" ? message.length : message.byteLength;
+		const seen = attachment(socket);
+		if (size > this.limits.frame) {
+			if (seen.role === "device") {
+				this.endPipe(socket, CLOSE.tooLarge, "message too large", true);
+			} else {
+				close(socket, CLOSE.tooLarge, "message too large");
+			}
+			return;
+		}
+		if (seen.role === "device") {
+			return this.fromDevice(socket, seen, message);
+		}
+		if (!seen.registered) {
+			return this.register(socket, seen, message);
+		}
+		return this.fromHub(socket, message);
+	}
+
+	/** A device's frame goes to the hub with its connection id in front. */
+	private fromDevice(socket: WebSocket, seen: DeviceAttachment, message: string | ArrayBuffer): void {
+		if (typeof message === "string") {
+			return;
+		}
+		const hub = this.hubOf(seen);
+		if (!hub) {
+			this.endPipe(socket, CLOSE.goingAway, "the hub is not connected", false);
+			return;
+		}
+		if (!this.withinRate(`${seen.c}>`, message.byteLength)) {
+			this.endPipe(socket, CLOSE.rate, "over the rate limit", true);
+			return;
+		}
+		const frame = new Uint8Array(4 + message.byteLength);
+		new DataView(frame.buffer).setUint32(0, seen.c);
+		frame.set(new Uint8Array(message), 4);
+		hub.send(frame);
+	}
+
+	/** Control from the hub, or a frame for one of its devices. */
+	private fromHub(socket: WebSocket, message: string | ArrayBuffer): void {
+		if (typeof message === "string") {
+			let control: { t?: unknown; set?: unknown; c?: unknown };
+			try {
+				control = JSON.parse(message);
+			} catch {
+				return;
+			}
+			if (control.t === "admit" && Array.isArray(control.set)) {
+				const admit = admissionList(control.set, this.limits.admitted);
+				socket.serializeAttachment({ ...(attachment(socket) as RegisteredHub), admit } satisfies HubAttachment);
+				for (const device of this.ctx.getWebSockets("device")) {
+					if (!admit.includes((attachment(device) as DeviceAttachment).v)) {
+						this.endPipe(device, CLOSE.revoked, "no longer admitted", true);
+					}
+				}
+			} else if (control.t === "close" && typeof control.c === "number") {
+				for (const device of this.ctx.getWebSockets(`c:${control.c}`)) {
+					this.endPipe(device, 1000, "closed by the hub", false);
+				}
+			}
+			return;
+		}
+		if (message.byteLength < 5) {
+			return;
+		}
+		const c = new DataView(message).getUint32(0);
+		const [device] = this.ctx.getWebSockets(`c:${c}`);
+		if (!device) {
+			return;
+		}
+		if (!this.withinRate(`${c}<`, message.byteLength - 4)) {
+			this.endPipe(device, CLOSE.rate, "over the rate limit", true);
+			return;
+		}
+		device.send(message.slice(4));
+	}
+
+	/** Checks the hub's answer to the challenge. */
+	private async register(
+		socket: WebSocket,
+		seen: Extract<HubAttachment, { registered: false }>,
+		message: string | ArrayBuffer,
+	): Promise<void> {
+		let register: { t?: unknown; cert?: unknown; sig?: unknown; admit?: unknown };
+		try {
+			register = typeof message === "string" ? JSON.parse(message) : {};
+		} catch {
+			register = {};
+		}
+		const proven =
+			register.t === "register" &&
+			typeof register.cert === "string" &&
+			typeof register.sig === "string" &&
+			(await provesHub(seen, register.cert, register.sig));
+		if (!proven) {
+			close(socket, CLOSE.unregistered, "registration failed");
+			return;
+		}
+		// A hub that lost its network comes back before its old socket is
+		// noticed dead. That socket and its pipes go; only a proven
+		// registration can do this. (This socket is not registered yet.)
+		for (const other of this.ctx.getWebSockets("hub")) {
+			if ((attachment(other) as HubAttachment).registered) {
+				other.serializeAttachment({ ...seen, registered: false } satisfies HubAttachment);
+				close(other, CLOSE.replaced, "a newer registration took over");
+				for (const device of this.ctx.getWebSockets("device")) {
+					this.endPipe(device, CLOSE.goingAway, "the hub reconnected", false);
+				}
+			}
+		}
+		const admit = admissionList(Array.isArray(register.admit) ? register.admit : [], this.limits.admitted);
+		const generation = base64(crypto.getRandomValues(new Uint8Array(12)));
+		socket.serializeAttachment({ role: "hub", hub: seen.hub, registered: true, admit, generation } satisfies HubAttachment);
+		const { pipes, frame, rate } = this.limits;
+		socket.send(JSON.stringify({ t: "registered", limits: { pipes, frame: Math.min(frame, DATA_LIMIT), rate } }));
+	}
+
+	async webSocketClose(socket: WebSocket, code: number, reason: string): Promise<void> {
+		this.gone(socket);
+		close(socket, code === 1005 || code === 1006 ? 1000 : code, reason);
+	}
+
+	async webSocketError(socket: WebSocket): Promise<void> {
+		this.gone(socket);
+	}
+
+	/** Ends a device's pipe, telling its hub when the hub did not end it. */
+	private endPipe(device: WebSocket, code: number, reason: string, tellHub: boolean): void {
+		const seen = attachment(device) as DeviceAttachment;
+		if (tellHub) {
+			this.hubOf(seen)?.send(JSON.stringify({ t: "close", c: seen.c }));
+		}
+		// Belongs to no registration now, so its own close says nothing more.
+		device.serializeAttachment({ ...seen, generation: "" } satisfies DeviceAttachment);
+		close(device, code, reason);
+	}
+
+	/** A socket ended: its other side hears of it. */
+	private gone(socket: WebSocket): void {
+		const seen = attachment(socket);
+		if (seen.role === "device") {
+			this.rates.delete(`${seen.c}>`);
+			this.rates.delete(`${seen.c}<`);
+			this.hubOf(seen)?.send(JSON.stringify({ t: "close", c: seen.c }));
+		} else if (seen.registered) {
+			// Only one hub socket is registered at a time.
+			// Closing, but still listed for a moment: no longer the hub.
+			socket.serializeAttachment({ role: "hub", hub: seen.hub, host: "", nonce: "", registered: false } satisfies HubAttachment);
+			for (const device of this.ctx.getWebSockets("device")) {
+				this.endPipe(device, CLOSE.goingAway, "the hub went away", false);
+			}
+		}
+	}
+
+	private withinRate(key: string, bytes: number): boolean {
+		const now = Date.now();
+		const seen = this.rates.get(key);
+		if (!seen || now - seen.start >= RATE_PERIOD_MS) {
+			this.rates.set(key, { start: now, bytes });
+			return bytes <= (this.limits.rate * RATE_PERIOD_MS) / 1000;
+		}
+		seen.bytes += bytes;
+		return seen.bytes <= (this.limits.rate * RATE_PERIOD_MS) / 1000;
+	}
+}
+
+function attachment(socket: WebSocket): Attachment {
+	return socket.deserializeAttachment() as Attachment;
+}
+
+function close(socket: WebSocket, code: number, reason: string): void {
+	try {
+		socket.close(code, reason);
+	} catch {
+		// Already closed.
+	}
+}
+
+/** Verifiers, as the hub sent them: base64 of 32 bytes each. */
+function admissionList(set: unknown[], limit: number): string[] {
+	return set
+		.filter((v): v is string => typeof v === "string" && /^[A-Za-z0-9+/]{43}=$/.test(v))
+		.slice(0, limit);
+}
+
+/**
+ * Whether the hub's answer proves it holds the key of the certificate whose
+ * SHA-256 is the hub id, for this relay's name and this challenge.
+ */
+async function provesHub(
+	seen: Extract<HubAttachment, { registered: false }>,
+	certText: string,
+	sigText: string,
+): Promise<boolean> {
+	try {
+		const cert = base64Decode(certText);
+		if (hex(await sha256(cert)) !== seen.hub) {
+			return false;
+		}
+		const signed = concat(
+			new TextEncoder().encode("mphant-relay-register-v1\0"),
+			new TextEncoder().encode(seen.host),
+			new Uint8Array([0]),
+			hexDecode(seen.hub),
+			base64Decode(seen.nonce),
+		);
+		return await verifyEcdsa(cert, signed, base64Decode(sigText));
+	} catch {
+		return false;
+	}
+}
+
+const P256 = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+const P384 = [0x2b, 0x81, 0x04, 0x00, 0x22];
+
+/** ECDSA with the certificate's key: P-256 with SHA-256 or P-384 with
+ * SHA-384, the signature as `r || s`. */
+export async function verifyEcdsa(cert: Uint8Array, message: Uint8Array, signature: Uint8Array): Promise<boolean> {
+	const spki = subjectPublicKeyInfo(cert);
+	const curve = contains(spki, P384) ? "P-384" : contains(spki, P256) ? "P-256" : undefined;
+	if (!curve || signature.length !== (curve === "P-384" ? 96 : 64)) {
+		return false;
+	}
+	const key = await crypto.subtle.importKey("spki", spki, { name: "ECDSA", namedCurve: curve }, false, ["verify"]);
+	const hash = curve === "P-384" ? "SHA-384" : "SHA-256";
+	return crypto.subtle.verify({ name: "ECDSA", hash }, key, signature, message);
+}
+
+/** One DER element at `at`: where its content starts and ends. */
+function element(der: Uint8Array, at: number): { tag: number; start: number; end: number } {
+	const tag = der[at];
+	let length = der[at + 1];
+	let start = at + 2;
+	if (length & 0x80) {
+		const count = length & 0x7f;
+		if (count === 0 || count > 4) {
+			throw new Error("unsupported DER length");
+		}
+		length = 0;
+		for (let i = 0; i < count; i++) {
+			length = length * 256 + der[start + i];
+		}
+		start += count;
+	}
+	const end = start + length;
+	if (tag === undefined || end > der.length) {
+		throw new Error("truncated DER");
+	}
+	return { tag, start, end };
+}
+
+/** The certificate's SubjectPublicKeyInfo, header included. */
+function subjectPublicKeyInfo(cert: Uint8Array): Uint8Array {
+	const certificate = element(cert, 0);
+	const tbs = element(cert, certificate.start);
+	let at = tbs.start;
+	// [0] version is optional; then serial, signature, issuer, validity,
+	// subject.
+	if (cert[at] === 0xa0) {
+		at = element(cert, at).end;
+	}
+	for (let i = 0; i < 5; i++) {
+		at = element(cert, at).end;
+	}
+	const spki = element(cert, at);
+	if (spki.tag !== 0x30) {
+		throw new Error("no public key");
+	}
+	return cert.slice(at, spki.end);
+}
+
+function contains(bytes: Uint8Array, needle: number[]): boolean {
+	outer: for (let i = 0; i + needle.length <= bytes.length; i++) {
+		for (let j = 0; j < needle.length; j++) {
+			if (bytes[i + j] !== needle[j]) {
+				continue outer;
+			}
+		}
+		return true;
+	}
+	return false;
+}
+
+function concat(...parts: Uint8Array[]): Uint8Array {
+	const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+	let at = 0;
+	for (const part of parts) {
+		out.set(part, at);
+		at += part.length;
+	}
+	return out;
+}
+
+async function sha256(bytes: Uint8Array): Promise<Uint8Array> {
+	return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+}
+
+function hex(bytes: Uint8Array): string {
+	return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function hexDecode(text: string): Uint8Array {
+	return new Uint8Array(text.match(/../g)!.map((pair) => parseInt(pair, 16)));
+}
+
+export function base64(bytes: Uint8Array): string {
+	return btoa(String.fromCharCode(...bytes));
+}
+
+function base64Decode(text: string): Uint8Array {
+	return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+}
+
+function base64urlDecode(text: string): Uint8Array {
+	return base64Decode(text.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (text.length % 4)) % 4));
+}
