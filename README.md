@@ -68,52 +68,53 @@ pinned, and a device can be revoked in one command.
 
 ## Get started
 
-### On a Mac, without a terminal
+### Install
 
-1. Download `Miniphant-<version>.dmg` from the
-   [Releases page](https://github.com/shohei81/miniphant/releases). It is for
-   Apple silicon and macOS 14 or later. The releases so far are
-   pre-releases.
-2. Drag Miniphant to Applications and open it. The builds are not signed by
-   a known developer yet, so macOS refuses the first time: open
-   System Settings › Privacy & Security, choose Open Anyway next to
-   Miniphant, and confirm.
-3. Choose **Run the hub**. The app starts the hub on this Mac, from then on
-   at every login, and connects to it.
-4. Choose **New bot**, pick an engine you use, and say something.
+The hub runs where your coding agents run; the apps are windows onto it.
+Install the hub on every Mac or Linux machine whose bots and sessions you
+want, and only the app on a phone. The Mac app carries a hub and runs it,
+so on a Mac the app is enough.
 
-To use it from a phone, install the Android app (the `.apk` on the same
-page; your phone asks you to allow installing it from the browser), then
-Settings › Devices › Pair a phone shows a code for it; the same page says
-what the phone needs to reach this Mac.
-Settings › General can stop the hub, install the `mph` and `mphd` commands,
-or uninstall the hub. [docs/packaging.md](docs/packaging.md) has the details,
-including what an unsigned build means for updates.
+**Mac** (Apple silicon, macOS 14 or later) **or Linux** (x86_64, arm64), in a
+terminal:
 
-### On Linux
+```sh
+curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh
+```
 
-1. Install the hub for your user; it runs as a systemd user service. The
-   releases so far are pre-releases, which the installer has to be told:
+It checks every download against the release's checksums and installs, for
+your user, `mphd` and `mph` and, on a desktop, the app: Miniphant.app on a
+Mac, the Flatpak on Linux (arm64 so far; it says what is missing). On Linux
+the hub runs as a systemd user service. Then open Miniphant: on a Mac choose
+**Run the hub**, on Linux **Use the hub on this computer**. Choose
+**New bot**, pick an engine you use, and say something.
 
-   ```sh
-   curl -fsSL https://github.com/shohei81/miniphant/releases/download/v0.1.0/install.sh | MPH_VERSION=v0.1.0 sh
-   ```
+**Without a terminal**, download `Miniphant-<version>.dmg` from the
+[Releases page](https://github.com/shohei81/miniphant/releases) and drag
+Miniphant to Applications. It is not signed by a known developer yet, so
+macOS refuses it the first time: on macOS 15 and later choose Open Anyway in
+System Settings › Privacy & Security; on macOS 14 Control-click it and
+choose Open.
 
-2. Install the app from the release's Flatpak (`…-linux-arm64.flatpak`;
-   0.1.0 has none for x86_64). It runs on the GNOME runtime, which comes
-   from Flathub:
+**Homebrew:**
 
-   ```sh
-   flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-   flatpak install --user Miniphant-*-linux-*.flatpak
-   ```
+```sh
+brew trust --tap shohei81/tap                     # Homebrew 7 loads other taps once trusted
+brew install --cask shohei81/tap/miniphant-app    # the app, with its hub
+brew install shohei81/tap/miniphant               # or the hub alone, built from source
+```
 
-3. Open Miniphant and choose **Use the hub on this computer**.
+**Android** (8 or later): open
+[Miniphant-0.1.1-debug-signed.apk](https://github.com/shohei81/miniphant/releases/download/v0.1.1/Miniphant-0.1.1-debug-signed.apk)
+on the phone and allow your browser to install it. Then, in the Mac app,
+Settings › Devices › Pair a phone shows a code to scan with **Pair a
+machine**.
 
-The app reaches the hub and [herdr](https://github.com/herdrdev/herdr) of
-this computer outside its sandbox, so a session here opens in a real
-terminal. [docs/packaging.md](docs/packaging.md) lists what else the
-Flatpak may do.
+[docs/install.md](docs/install.md) goes step by step: which machine gets
+what, the installer's options (`--no-app`, `--service`, `--listen`, a
+pinned `MINIPHANT_VERSION`), pairing, reaching the hub over Tailscale, and
+deploying a relay of your own on `workers.dev` for a phone that cannot
+reach it.
 
 ### From source
 
@@ -198,19 +199,10 @@ The hub tells its devices which relay it uses, so it can move to another
 one later without pairing them again; a device that was away while it
 moved can be given the new one in its settings (Relay).
 
-Run a hub on every machine you want to see, and pair your devices with each.
-On a machine without the Mac app, install the hub on its own. On a Mac, with
-Homebrew, which builds it from the release's source:
-
-```sh
-brew trust --formula shohei81/tap/miniphant    # Homebrew loads other taps' formulae only once trusted
-brew install shohei81/tap/miniphant
-brew services start miniphant    # or run mphd yourself
-```
-
-On Linux, `install.sh` does the same with systemd ([On Linux](#on-linux)).
-Each release also has `mphd` and `mph` as archives for macOS (Apple
-silicon) and Linux (x86_64, arm64).
+Run a hub on every machine you want to see, and pair your devices with
+each; [Install](#install) puts one on a machine without the Mac app. Each
+release also has `mphd` and `mph` as archives for macOS (Apple silicon) and
+Linux (x86_64, arm64).
 
 ## Bots
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Assembles the landing page into one directory: `site/build.sh <out>`.
-# Needs ImageMagick (`magick`). The result is what the gh-pages branch holds,
+# Needs ImageMagick (`magick`) and qrencode. The result is what the gh-pages branch holds,
 # with the installer beside the page.
 #
 # The pictures are the README's, in docs/images. Those carry a drop shadow cut
@@ -17,6 +17,9 @@ cp "$here/index.html" "$here/style.css" "$here/og.png" "$out/"
 cp "$root/design/icon/rounded.png" "$out/icon.png"
 # The installer, at https://shohei81.github.io/miniphant/install.sh.
 cp "$root/packaging/install.sh" "$out/install.sh"
+# A QR code for the APK, from its address on the page.
+apk=$(sed -n 's/.*href="\(https:[^"]*\.apk\)".*/\1/p' "$here/index.html" | head -n 1)
+qrencode -t SVG -m 2 --svg-path -o "$out/apk-qr.svg" "$apk"
 : >"$out/.nojekyll"
 
 # cut <name> <crop geometry> <rounded rectangle>…: keeps what lies inside the

@@ -15,8 +15,9 @@ release with:
 | `Miniphant-1.2.3-linux-x86_64.flatpak`, `…-linux-arm64.flatpak` | The Linux app, a Flatpak bundle on the GNOME runtime. |
 | `miniphant-hub-1.2.3-macos-arm64.tar.gz` | `mphd` and `mph` for a Mac without the app. |
 | `miniphant-hub-1.2.3-linux-x86_64.tar.gz`, `…-linux-arm64.tar.gz` | The same for Linux. |
-| `install.sh` | Installs the Linux archive for the user and runs the hub under systemd. |
+| `install.sh` | The installer (below), as it was at the tag. |
 | `miniphant.rb` | The Homebrew formula, with the tag's source address and checksum filled in. |
+| `miniphant-app.rb` | The Homebrew cask for the Mac app, with the version and the disk image's checksum filled in. |
 | `SHA256SUMS` | Checksums of all of the above. |
 
 The owner reads the draft and publishes it. `.github/workflows/ci.yml` runs
@@ -28,6 +29,32 @@ when 0.1.0 was tagged, GitHub Actions would not start jobs for the account.
 under [Building a release by hand](#building-a-release-by-hand), and
 published as a pre-release.
 
+## The installer
+
+`packaging/install.sh` is what [install.md](install.md) has users pipe into
+`sh`. It is served by GitHub Pages at
+`https://shohei81.github.io/miniphant/install.sh`: `site/build.sh` copies
+it beside the landing page. Pages rather than the raw file on `main`,
+because the page is published when a release is, so the script users get
+always matches the files of the releases it installs; a change on `main`
+reaches them with the next release. The short address on the project's own
+domain also reads better in a command. Each release attaches the same
+script as `install.sh`, for pinning a version.
+
+It is POSIX `sh` and passes `shellcheck`. It picks the release
+(`releases/latest`, which leaves out pre-releases, then the API's newest
+release, pre-releases included, while there is no release), checks each
+file against `SHA256SUMS`, and installs into the home directory: the
+programs in `~/.local/bin`, the Mac app from the disk image into
+`/Applications` or `~/Applications`, the Flatpak with `flatpak install
+--user`. A copy fetched with `curl` carries no quarantine attribute, so the
+Mac app opens without Gatekeeper's question. The hub's service is a launch
+agent `dev.miniphant.hub` on a Mac, skipped when the app's own
+`dev.miniphant.app.hub` is installed, and a systemd user unit on Linux.
+The launch agent names `HOME` and `PATH` itself, so a run with a temporary
+`HOME` (and `--app-dir`, `--listen` on another port, `--vault file`) tries
+everything without touching the user's hub, app or Keychain.
+
 ## The Mac app
 
 `macos/build-app.sh` builds the app and puts release builds of `mphd` and
@@ -38,7 +65,13 @@ what a notarized build runs. The app's only entitlement is the microphone
 the Rust client core and the hub need no exception from the hardened
 runtime (no JIT, no unsigned libraries, no library validation exemption).
 
-`packaging/macos/release.sh` builds the app into a disk image. Given
+`packaging/macos/release.sh` builds the app into a disk image that opens
+as a fixed window with the app, an arrow and Applications to drag it to.
+That layout is a `.DS_Store` and a background picture in
+`packaging/macos/dmg`, made once with
+[dmgbuild](https://github.com/dmgbuild/dmgbuild) from `layout.py` there
+(which says how to make them again), so a release does not need dmgbuild.
+Given
 
 - `MPH_SIGN_IDENTITY`, a "Developer ID Application" identity, it signs
   everything with it and a secure timestamp, and signs the image;
@@ -123,25 +156,29 @@ On another Mac, `packaging/homebrew/miniphant.rb` builds `mphd` and `mph`
 from the tagged source, and `brew services` runs the hub:
 
 ```sh
-brew trust --formula shohei81/tap/miniphant   # Homebrew loads other taps' formulae only once trusted
+brew trust --tap shohei81/tap   # Homebrew loads other taps only once trusted
 brew install shohei81/tap/miniphant
 brew services start miniphant
 ```
 
-Homebrew installs formulae from taps only, so each release's
-`miniphant.rb` (with the tag's address and checksum filled in) is copied
-into the owner's tap, `shohei81/homebrew-tap`, as `Formula/miniphant.rb`,
-in a commit named `miniphant <version>`. 0.1.0's passed
+The same tap has the Mac app as a cask, `brew install --cask
+shohei81/tap/miniphant-app`. It is named apart from the formula so that
+`brew install shohei81/tap/miniphant` is not ambiguous. Homebrew
+quarantines what it downloads, so the app needs the first-launch steps of
+an ad-hoc signed app.
+
+Homebrew installs from taps only, so each release's `miniphant.rb` and
+`miniphant-app.rb` (filled in) are copied into the owner's tap,
+`shohei81/homebrew-tap`, as `Formula/miniphant.rb` and
+`Casks/miniphant-app.rb`, in a commit named `miniphant <version>`. 0.1.0's passed
 `brew audit --strict --online`, built with `brew install --build-from-source`
 (Homebrew 7.0) and passed `brew test`, and its `mphd` and `mph` ran; the
 service was not started.
 
-On Linux, `install.sh` downloads the release's archive for the machine,
-checks it against `SHA256SUMS`, puts `mphd` and `mph` in `~/.local/bin` and
-runs the hub as a systemd user service (`~/.config/systemd/user/mphd.service`).
-`MPH_LISTEN` sets the address, `MPH_VAULT=secret-service` keeps app secrets
-in the desktop's keyring instead of a file. GitHub's latest release leaves
-out pre-releases, so for one `MPH_VERSION` has to name it.
+On Linux, `install.sh` runs the hub as a systemd user service
+(`~/.config/systemd/user/mphd.service`). `--listen` sets the address,
+`--vault secret-service` keeps app secrets in the desktop's keyring instead
+of a file.
 
 `packaging/linux/test/try.sh <dir>` tries this in a Debian 13 container
 with systemd as init, from a directory with an archive and `SHA256SUMS`
@@ -275,5 +312,9 @@ Each archive is a directory `miniphant-hub-<version>-<os>-<arch>` holding
 or macOS's tar adds `._` files to it. `SHA256SUMS` is
 `shasum -a 256 -- *` over all the files, and `miniphant.rb` is the formula
 with the tag's source address and its checksum filled in, as the workflow
-does. `gh release create <tag> --prerelease --verify-tag` publishes them,
-and the formula goes to the tap as above.
+does, and `miniphant-app.rb` the cask with the version and the disk
+image's checksum. `install.sh` is `packaging/install.sh`.
+`gh release create <tag> --prerelease --verify-tag` publishes them, the
+formula and the cask go to the tap as above, and `site/build.sh` (with the
+APK's address on the page and in README updated) makes what is pushed to
+`gh-pages`.
