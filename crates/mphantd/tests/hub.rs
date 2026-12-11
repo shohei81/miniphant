@@ -2747,9 +2747,9 @@ print(server.server_address[1], flush=True)
 server.serve_forever()
 "#;
 
-/// Starts the fake provider and creates the bot `pal` answered by it, with
-/// its key in the vault. The provider stops when the returned child drops.
-async fn create_model_bot(client: &Client, home: &Path) -> tokio::process::Child {
+/// Starts the fake provider, which logs what it receives to `provider.log`,
+/// and answers its port. It stops when the returned child drops.
+async fn fake_provider(home: &Path) -> (tokio::process::Child, String) {
     std::fs::write(home.join("fake_provider.py"), FAKE_PROVIDER).unwrap();
     let mut provider = tokio::process::Command::new("python3")
         .arg(home.join("fake_provider.py"))
@@ -2764,15 +2764,20 @@ async fn create_model_bot(client: &Client, home: &Path) -> tokio::process::Child
         .await
         .unwrap()
         .unwrap();
+    (provider, port.trim().to_owned())
+}
 
+/// Starts the fake provider and creates the bot `pal` answered by it, with
+/// its key in the vault. The provider stops when the returned child drops.
+async fn create_model_bot(client: &Client, home: &Path) -> tokio::process::Child {
+    let (provider, port) = fake_provider(home).await;
     let created = client
         .call(create_bot("pal", "opencode", None))
         .await
         .unwrap();
     assert!(matches!(created, ServerMessage::Done { .. }), "{created:?}");
     let manifest = format!(
-        "title = \"Pal\"\nengine = \"mine\"\nmodel = \"test-model\"\nkey = \"llm\"\nbase_url = \"http://127.0.0.1:{}/v1\"\n",
-        port.trim()
+        "title = \"Pal\"\nengine = \"mine\"\nmodel = \"test-model\"\nkey = \"llm\"\nbase_url = \"http://127.0.0.1:{port}/v1\"\n"
     );
     std::fs::write(home.join("bots/pal/bot.toml"), manifest).unwrap();
     let vault = Vault {
@@ -2790,6 +2795,71 @@ fn provider_log(home: &Path) -> Vec<Value> {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
+}
+
+#[tokio::test]
+async fn meta_bot_calls_the_model_api_with_its_own_key() {
+    let home = Home::new("meta");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    let meta = || async {
+        match client.call(Command::Engines).await.unwrap() {
+            ServerMessage::Engines { engines, .. } => {
+                engines.into_iter().find(|e| e.name == "meta").unwrap()
+            }
+            other => panic!("expected the engines, got {other:?}"),
+        }
+    };
+    let listed = meta().await;
+    assert_eq!(
+        (listed.kind, listed.ready),
+        (mphant_protocol::EngineKind::Provider, false)
+    );
+    let secret = Command::SetSecret {
+        name: "meta".into(),
+        secret: "mk-test".into(),
+    };
+    assert!(matches!(
+        client.call(secret).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
+    assert!(meta().await.ready);
+
+    // Meta's address replaced by the fake's, keeping the name's key.
+    let (_provider, port) = fake_provider(&home.0).await;
+    let created = client
+        .call(create_bot("pal", "opencode", None))
+        .await
+        .unwrap();
+    assert!(matches!(created, ServerMessage::Done { .. }), "{created:?}");
+    let manifest = format!(
+        "title = \"Pal\"\nengine = \"meta\"\nmodel = \"muse-spark-1.3\"\nkey = \"meta\"\nbase_url = \"http://127.0.0.1:{port}/v1\"\n"
+    );
+    std::fs::write(home.0.join("bots/pal/bot.toml"), manifest).unwrap();
+
+    client.call(say("hello")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await, ["User: hello", "Hi there"]);
+    let request = &provider_log(&home.0)[0];
+    assert_eq!(request["path"], "/v1/chat/completions");
+    assert_eq!(request["auth"], "Bearer mk-test");
+    let body = &request["body"];
+    assert_eq!(body["model"], "muse-spark-1.3");
+    assert_eq!(body["stream"], true);
+    let messages = body["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["role"], "system");
+    let last = messages.last().unwrap();
+    assert_eq!(last["role"], "user");
+    assert!(
+        last["content"].as_str().unwrap().ends_with("hello"),
+        "{last}"
+    );
+    assert!(
+        body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["function"]["name"] == "remember"),
+        "{body}"
+    );
 }
 
 #[tokio::test]

@@ -28,7 +28,7 @@ models and the coding agents, but not Grok Bot, dots, Muse or Meta AI.
 | OpenAI | Agents API (beta) | HTTP sessions run by OpenAI | API key with `api.agents.*` | yes | a new engine kind, later |
 | OpenAI | Assistants API | none: shut down on 2026-08-26 | — | — | nothing |
 | OpenAI | dots | ChatGPT apps, Slack, Teams, CarPlay, iMessage/RCS | ChatGPT account | no: "automatically or programmatically extract data or Output" is forbidden | not an engine |
-| Meta | Meta Model API (Muse Spark, Wonder, Ember) | HTTP, OpenAI-compatible, `https://api.meta.ai/v1` | API key (`MODEL_API_KEY`) | yes, but the key must not be shared or proxied | provider; **new row** |
+| Meta | Meta Model API (Muse Spark, Wonder, Ember) | HTTP, OpenAI-compatible, `https://api.meta.ai/v1` | API key (`MODEL_API_KEY`) | yes, but the key must not be shared or proxied | provider `meta` (#73) |
 | Meta | Muse Code CLI (`muse`) | its own session protocol (`muse serve`), `muse exec --json`; no ACP documented | browser sign-in, or `META_API_KEY` | yes; headless runs are documented for CI | harness only through an adapter, later |
 | Meta | Muse (personal agent) | Muse app, WhatsApp | Meta account | no: automated access needs Meta's prior permission | not an engine |
 | Meta | Meta AI | Meta's apps | Meta account | no, as for Muse | not an engine |
@@ -233,12 +233,13 @@ itself has no API in Meta's developer documentation.
 No new engine kind is needed to start. Two products are one entry each in the
 tables `engines.md` describes, and the rest stay out:
 
-1. **Meta Model API as a provider** (#73; `PROVIDERS`: `meta`, "Meta",
-   `https://api.meta.ai/v1`, needs a key). Chat, memory, routines and
-   connectors all work as for any provider. This is the smallest step and can
-   be built now: one row, the provider conformance cases, and one turn with a
-   real key. Its terms stay with the user: the key is theirs, used by their
-   own bots.
+1. **Meta Model API as a provider** (#73, built: `PROVIDERS` has `meta`,
+   "Meta", `https://api.meta.ai/v1`, needing a key). Chat, memory, routines
+   and connectors all work as for any provider. The hub test
+   `meta_bot_calls_the_model_api_with_its_own_key` checks the request against
+   a scripted OpenAI-compatible server; no turn has been made with a real
+   key. Its terms stay with the user: the key is theirs, used by their own
+   bots.
 2. **Grok Build as a harness** (#74; `HARNESSES`: `grok`,
    `grok --no-auto-update agent stdio`). Like Gemini CLI, it starts with
    `asks: false` and `mcp: false`, until the live checks in

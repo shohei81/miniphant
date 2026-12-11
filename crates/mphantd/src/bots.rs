@@ -180,6 +180,10 @@ struct Provider {
 /// Zhipu (GLM) and Moonshot (Kimi) run one platform for mainland China and
 /// one for everywhere else, with separate accounts and keys; the `-cn` names
 /// are the mainland ones. DeepSeek has a single address.
+///
+/// Meta serves its Muse models (Muse Spark, Wonder, Ember) through the Meta
+/// Model API; its terms let the key be used only by its owner, not through a
+/// gateway for others (`docs/other-bots.md`).
 const PROVIDERS: &[Provider] = &[
     Provider {
         name: "openai",
@@ -245,6 +249,12 @@ const PROVIDERS: &[Provider] = &[
         name: "moonshot-cn",
         title: "Kimi",
         base_url: "https://api.moonshot.cn/v1",
+        needs_key: true,
+    },
+    Provider {
+        name: "meta",
+        title: "Meta",
+        base_url: "https://api.meta.ai/v1",
         needs_key: true,
     },
     Provider {
@@ -1340,7 +1350,7 @@ mod tests {
     }
 
     #[test]
-    fn deepseek_glm_and_kimi_are_engines_by_name() {
+    fn deepseek_glm_kimi_and_meta_are_engines_by_name() {
         // Each platform has its own key, so each name has its own secret.
         for (name, base_url) in [
             ("deepseek", "https://api.deepseek.com"),
@@ -1348,6 +1358,7 @@ mod tests {
             ("zhipu-cn", "https://open.bigmodel.cn/api/paas/v4"),
             ("moonshot", "https://api.moonshot.ai/v1"),
             ("moonshot-cn", "https://api.moonshot.cn/v1"),
+            ("meta", "https://api.meta.ai/v1"),
         ] {
             let expected = Engine::Provider {
                 base_url: base_url.into(),

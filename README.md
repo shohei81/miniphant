@@ -213,7 +213,7 @@ you choose per bot and can change later:
 | Engine | What it is | Can do |
 | --- | --- | --- |
 | A harness: `opencode`, `codex`, `claude`, `gemini`, `omp`, `hermes`, `kimi` | The coding agent you already use, with its own sign-in and model settings. Miniphant talks to it over the [Agent Client Protocol](https://agentclientprotocol.com). | Whatever the harness can: shell, files, its own tools. Its permission requests come to you as approvals; Miniphant puts OpenCode, Codex, Claude Code and omp in a mode that asks (see [Security](#security)). |
-| A provider: `openai`, `anthropic`, `google`, `xai`, `openrouter`, `groq`, `deepseek`, `zhipu`, `moonshot`, `ollama` | A model called directly through its OpenAI-compatible API, with a key from the vault. | Only what Miniphant hands it: apps, memory, notifications, routines, and looking at coding sessions. No shell. |
+| A provider: `openai`, `anthropic`, `google`, `xai`, `openrouter`, `groq`, `deepseek`, `zhipu`, `moonshot`, `meta`, `ollama` | A model called directly through its OpenAI-compatible API, with a key from the vault. | Only what Miniphant hands it: apps, memory, notifications, routines, and looking at coding sessions. No shell. |
 
 ```sh
 mph bot new mail opencode --title "Mail bot" --instructions mail.md
@@ -315,6 +315,14 @@ refused by the other, so each name has its own key. The model name is passed
 on as you give it; the vendor's documentation lists the current ones. What
 these models think before they answer stays out of the chat. Kimi's command
 line is a harness as well (`kimi`); sign in by running it once in a terminal.
+
+`meta` is Meta's Model API (`api.meta.ai`), which serves Meta's Muse models,
+for example `muse-spark-1.3`, with a key from the
+[Model API dashboard](https://dev.meta.ai/), stored as `mphd vault set meta`.
+Meta's terms let the key be used only by you, not passed on to others, so
+keep it on a hub only you use. Models whose names end in `-contributor`
+are cheaper because Meta trains on what you send them and what they answer
+([other companies' bots](docs/other-bots.md)).
 
 A harness bot reaches Miniphant by running `mph` as itself: `mph notify`
 reaches your devices, and `mph sessions`, `read` and `prompt` let it work

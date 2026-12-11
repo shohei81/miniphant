@@ -39,7 +39,7 @@ const USAGE: &str = "usage: mph <command>
                              <engine> is a harness (opencode, codex, claude, gemini,
                              omp, hermes, kimi) or a provider with --model (openai,
                              anthropic, google, xai, openrouter, groq, deepseek,
-                             zhipu, moonshot, ollama; zhipu-cn and moonshot-cn
+                             zhipu, moonshot, meta, ollama; zhipu-cn and moonshot-cn
                              are the mainland-China platforms)
   bot engine <name> <engine> [--model M]
                              give the bot another engine; it keeps its conversation
