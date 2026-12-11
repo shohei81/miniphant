@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
                     app.hubs,
                     app.calls,
                     app.archives,
+                    app.signIns,
                     app.notifier,
                     app.appearance,
                     requested,

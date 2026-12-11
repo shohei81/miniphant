@@ -17,6 +17,7 @@ import uniffi.mphant_ffi.Approval
 import uniffi.mphant_ffi.ArchiveException
 import uniffi.mphant_ffi.Bot
 import uniffi.mphant_ffi.ChatMessage
+import uniffi.mphant_ffi.Connector
 import uniffi.mphant_ffi.EngineChoice
 import uniffi.mphant_ffi.Hub
 import uniffi.mphant_ffi.HubException
@@ -27,6 +28,7 @@ import uniffi.mphant_ffi.Notice
 import uniffi.mphant_ffi.Routine
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.SessionChatListener
+import uniffi.mphant_ffi.SignIn
 import uniffi.mphant_ffi.Status
 import uniffi.mphant_ffi.TransferObserver
 import uniffi.mphant_ffi.VoiceSettings
@@ -307,6 +309,44 @@ class HubRepository(
 
     @Throws(HubException::class)
     suspend fun engines(machineId: String): List<EngineChoice> = hub(machineId).engines()
+
+    /** The machine's catalogue of connectors with where each stands, then the apps written by hand. */
+    @Throws(HubException::class)
+    suspend fun connectors(machineId: String): List<Connector> = hub(machineId).connectors()
+
+    @Throws(HubException::class)
+    suspend fun addConnector(machineId: String, connector: String) = hub(machineId).addConnector(connector)
+
+    /** Stops a connector; with [forget] its keys and sign-in leave the machine's vault too. */
+    @Throws(HubException::class)
+    suspend fun removeConnector(machineId: String, connector: String, forget: Boolean) =
+        hub(machineId).removeConnector(connector, forget)
+
+    /** Puts what the user typed for one of a connector's secrets into the machine's vault. */
+    @Throws(HubException::class)
+    suspend fun setConnectorSecret(machineId: String, connector: String, key: String, secret: String) =
+        hub(machineId).setConnectorSecret(connector, key, secret)
+
+    @Throws(HubException::class)
+    suspend fun signIn(machineId: String, connector: String): SignIn = hub(machineId).signIn(connector)
+
+    /** Hands the machine the address the browser was sent back to at the end of a sign-in. */
+    @Throws(HubException::class)
+    suspend fun finishSignIn(machineId: String, connector: String, redirect: String) =
+        hub(machineId).finishSignIn(connector, redirect)
+
+    /** Returns when the sign-in under way ends well; throws why it did not. */
+    @Throws(HubException::class)
+    suspend fun awaitSignIn(machineId: String, connector: String) = hub(machineId).awaitSignIn(connector)
+
+    /** Starts the connector and asks it for its tools; throws what went wrong. */
+    @Throws(HubException::class)
+    suspend fun checkConnector(machineId: String, connector: String) = hub(machineId).checkConnector(connector)
+
+    /** Chooses what [bot] may use; null for every connector, now and later. */
+    @Throws(HubException::class)
+    suspend fun setBotConnectors(bot: BotKey, connectors: List<String>?) =
+        hub(bot.machineId).setBotConnectors(bot.name, connectors)
 
     /** What [bot] remembers, its `MEMORY.md`. */
     @Throws(HubException::class)

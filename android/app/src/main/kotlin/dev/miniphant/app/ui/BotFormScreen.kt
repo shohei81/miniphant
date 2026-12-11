@@ -1,6 +1,7 @@
 package dev.miniphant.app.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
@@ -13,12 +14,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import dev.miniphant.app.BotKey
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
+import uniffi.mphant_ffi.Connector
+import uniffi.mphant_ffi.ConnectorState
 import uniffi.mphant_ffi.EngineChoice
+import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.Status
 
 /** Identifiers, model names and paths are typed as they are, not as prose. */
@@ -55,6 +60,22 @@ fun BotFormScreen(
     var instructions by rememberSaveable { mutableStateOf(if (editing == null) "" else null) }
     // A key goes to the hub's vault and nowhere else, so it is not saved with the activity either.
     val apiKey = remember { TextFieldState() }
+
+    // What the bot may use: every connector, or those named, comma-separated so it saves as it is.
+    var everyConnector by rememberSaveable(bot != null) { mutableStateOf(bot?.connectors == null) }
+    var chosen by rememberSaveable(bot != null) { mutableStateOf(bot?.connectors.orEmpty().joinToString(",")) }
+    val chosenConnectors = chosen.split(',').filter { it.isNotEmpty() }
+    // Null where the hub has no connectors to offer, e.g. one before protocol 3.
+    var connectors by remember { mutableStateOf<List<Connector>?>(null) }
+    LaunchedEffect(machine.id, connected) {
+        if (connected) {
+            connectors = try {
+                hubs.connectors(machine.id).filter { it.custom || it.state != ConnectorState.NOT_ADDED }
+            } catch (_: HubException) {
+                null
+            }
+        }
+    }
 
     var engines by remember { mutableStateOf<List<EngineChoice>?>(null) }
     var enginesShown by remember { mutableStateOf(false) }
@@ -144,6 +165,16 @@ fun BotFormScreen(
                 singleLine = false,
                 minLines = 5,
             )
+            connectors?.let { offered ->
+                ConnectorsField(
+                    offered,
+                    machine.name,
+                    every = everyConnector,
+                    chosen = chosenConnectors,
+                    onEvery = { everyConnector = it },
+                    onChoose = { name, on -> chosen = (if (on) chosenConnectors + name else chosenConnectors - name).joinToString(",") },
+                )
+            }
             if (machine.readOnly) FormText(stringResource(R.string.read_only))
             val text = instructions
             PillButton(
@@ -162,6 +193,11 @@ fun BotFormScreen(
                             hubs.createBot(key, title.trim(), engine, chosenModel, chosenCwd, text.orEmpty())
                         } else {
                             hubs.editBot(key, title.trim(), engine, chosenModel, chosenCwd, text.orEmpty())
+                        }
+                        // Only where the hub offers the choice, and only a change.
+                        val choice = if (everyConnector) null else chosenConnectors
+                        if (connectors != null && choice != (if (editing == null) null else bot?.connectors)) {
+                            hubs.setBotConnectors(key, choice)
                         }
                         onDone()
                     }
@@ -214,6 +250,47 @@ private fun EngineField(
                         },
                         second = lacking(choice),
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * What the bot may use of the connectors the machine has: every one, also
+ * those added later, or the ones switched on.
+ */
+@Composable
+private fun ConnectorsField(
+    offered: List<Connector>,
+    machine: String,
+    every: Boolean,
+    chosen: List<String>,
+    onEvery: (Boolean) -> Unit,
+    onChoose: (name: String, on: Boolean) -> Unit,
+) {
+    Labelled(stringResource(R.string.bot_connectors), hint = stringResource(R.string.bot_connectors_hint, machine)) {
+        if (offered.isEmpty()) {
+            FormText(stringResource(R.string.bot_connectors_none, machine))
+            return@Labelled
+        }
+        SettingsGroup(label = null) {
+            row {
+                SettingsRow(
+                    stringResource(R.string.bot_connectors_all),
+                    Modifier.toggleable(every, role = Role.Switch, onValueChange = onEvery),
+                    second = stringResource(R.string.bot_connectors_all_hint),
+                ) { Toggle(every) }
+            }
+            if (!every) {
+                for (connector in offered) {
+                    val on = connector.name in chosen
+                    row {
+                        SettingsRow(
+                            connector.title,
+                            Modifier.toggleable(on, role = Role.Switch, onValueChange = { onChoose(connector.name, it) }),
+                        ) { Toggle(on) }
+                    }
                 }
             }
         }

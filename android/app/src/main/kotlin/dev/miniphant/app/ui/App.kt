@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.Appearance
 import dev.miniphant.app.Archives
+import dev.miniphant.app.SignIns
 import dev.miniphant.app.BotKey
 import dev.miniphant.app.Destination
 import dev.miniphant.app.HubRepository
@@ -54,6 +55,10 @@ private sealed interface Screen {
     /** What [bot] remembers; without a bot, what the machine's bots are told about the user. */
     data class Notes(val machineId: String, val bot: String?) : Screen
 
+    data class Connectors(val machineId: String) : Screen
+
+    data class Connector(val machineId: String, val name: String) : Screen
+
     /** Also the screen's key for saved state. The session id comes last because it is the hub's to choose. */
     fun encode(): String =
         when (this) {
@@ -65,6 +70,8 @@ private sealed interface Screen {
             is Call -> "call|${bot.machineId}|${bot.name}"
             is Voice -> "voice|$machineId"
             is Notes -> "notes|$machineId|${bot.orEmpty()}"
+            is Connectors -> "connectors|$machineId"
+            is Connector -> "connector|$machineId|$name"
             is NewRoutine -> "new-routine|${bot.machineId}|${bot.name}"
             is Session -> "session|${key.machineId}|${key.sessionId}"
         }
@@ -81,6 +88,8 @@ private sealed interface Screen {
                 "call" -> Call(BotKey(parts[1], parts[2]))
                 "voice" -> Voice(parts[1])
                 "notes" -> Notes(parts[1], parts[2].ifEmpty { null })
+                "connectors" -> Connectors(parts[1])
+                "connector" -> Connector(parts[1], parts[2])
                 "new-routine" -> NewRoutine(BotKey(parts[1], parts[2]))
                 else -> Session(SessionKey(parts[1], parts[2]))
             }
@@ -99,6 +108,7 @@ fun App(
     hubs: HubRepository,
     calls: Calls,
     archives: Archives,
+    signIns: SignIns,
     notifier: Notifier,
     appearance: Appearance,
     requested: Destination?,
@@ -267,12 +277,28 @@ fun App(
                 onPair = { replaces -> backStack += Screen.Pairing(replaces) },
                 onVoice = { backStack += Screen.Voice(it) },
                 onAboutYou = { backStack += Screen.Notes(it, bot = null) },
+                onConnectors = { backStack += Screen.Connectors(it) },
                 onBack = ::back,
             )
 
             is Screen.Voice -> VoiceScreen(
                 hubs = hubs,
                 machine = machines.find { it.id == screen.machineId },
+                onBack = ::back,
+            )
+
+            is Screen.Connectors -> ConnectorsScreen(
+                hubs = hubs,
+                machine = machines.find { it.id == screen.machineId },
+                onOpen = { backStack += Screen.Connector(screen.machineId, it) },
+                onBack = ::back,
+            )
+
+            is Screen.Connector -> ConnectorScreen(
+                hubs = hubs,
+                signIns = signIns,
+                machine = machines.find { it.id == screen.machineId },
+                name = screen.name,
                 onBack = ::back,
             )
 
@@ -284,6 +310,7 @@ fun App(
             )
         }
     }
+    SignInSheet(signIns)
     ArchiveSheets(archives, machines, onOpenBot = { bot ->
         back(to = 1)
         backStack += Screen.Bot(bot)
