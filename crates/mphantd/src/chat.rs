@@ -204,6 +204,9 @@ pub(crate) struct Reply<'a> {
     /// What the bot was writing when its engine failed, if it only said
     /// the error: the problem takes its place.
     echo: Option<ChatMessage>,
+    /// The actions the user denied during this turn, by the engine's id
+    /// for them, with their titles.
+    denied: Vec<(String, String)>,
 }
 
 impl<'a> Reply<'a> {
@@ -220,6 +223,7 @@ impl<'a> Reply<'a> {
             speaking: None,
             failed: None,
             echo: None,
+            denied: Vec::new(),
         }
     }
 
@@ -316,6 +320,11 @@ impl<'a> Reply<'a> {
     /// Starts or updates the line for something the bot does. `status` is
     /// ACP's: `completed` and `failed` end it.
     pub(crate) fn action(&mut self, id: &str, title: Option<&str>, status: Option<&str>) {
+        // What the engine says about it after the user denied it changes
+        // nothing: its line is the user's decision.
+        if self.denied.iter().any(|(known, _)| known == id) {
+            return;
+        }
         self.close_text();
         let at = match self.actions.iter().position(|(known, _)| known == id) {
             Some(at) => at,
@@ -338,6 +347,26 @@ impl<'a> Reply<'a> {
         } else {
             self.show(&self.actions[at].1);
         }
+    }
+
+    /// Shows that the user denied the action `id`, titled `title`: its line
+    /// says so and is done, and it is not a failure of the bot's.
+    pub(crate) fn deny(&mut self, id: &str, title: &str) {
+        self.close_text();
+        let mut message = match self.actions.iter().position(|(known, _)| known == id) {
+            Some(at) => self.actions.remove(at).1,
+            None => self.message(Role::Action, "", true),
+        };
+        message.text = format!("You denied {title}");
+        message.done = true;
+        message.failed = false;
+        self.show(&message);
+        self.denied.push((id.to_owned(), title.to_owned()));
+    }
+
+    /// Whether the user denied anything the bot wanted to do this turn.
+    pub(crate) fn denied(&self) -> bool {
+        !self.denied.is_empty()
     }
 
     /// Takes back the message the bot is writing when it only repeats
@@ -889,6 +918,12 @@ impl Hub {
                     said => format!("{said}\n\n({sentence})"),
                 };
             }
+            // Whoever handed this over is told what the user denied when
+            // the bot said nothing else.
+            if said.trim().is_empty() && reply.denied() {
+                let denied = reply.denied.iter().map(|(_, title)| format!("The user denied {title}."));
+                said = denied.collect::<Vec<_>>().join("\n");
+            }
             if let Some(answer) = answer {
                 // Whoever handed this over may have stopped waiting.
                 let _ = answer.send(said);
@@ -1112,6 +1147,9 @@ impl Hub {
                     let kind = match reason {
                         "refusal" => ProblemKind::Refused,
                         "max_tokens" | "max_turn_requests" => ProblemKind::CutShort,
+                        // A harness may end the turn on a denial (Codex);
+                        // that is the user's decision, not a stop.
+                        "cancelled" if deadline.is_none() && reply.denied() => return Ok(None),
                         "cancelled" => ProblemKind::Stopped,
                         _ => return Ok(None),
                     };
@@ -1145,15 +1183,22 @@ impl Hub {
                         continue;
                     }
                     reply.close_text();
+                    let call = params["toolCall"]["toolCallId"].as_str().unwrap_or_default();
                     let (title, detail) = describe(&params, reply, &inputs);
                     let verdict = tokio::select! {
-                        verdict = self.ask(Some(&bot.name), title, detail) => Some(verdict),
+                        verdict = self.ask(Some(&bot.name), title.clone(), detail) => Some(verdict),
                         () = stopped.as_mut() => None,
                     };
                     match verdict {
                         Some(verdict) => {
                             let option = acp::option(&params, verdict == Verdict::Allowed);
                             agent.permit(&id, option).await?;
+                            // However the harness goes on, failing the step
+                            // (OpenCode) or ending the turn (Codex), the
+                            // chat shows the user's decision once.
+                            if verdict == Verdict::Denied {
+                                reply.deny(call, &title);
+                            }
                         }
                         None => {
                             agent.permit(&id, None).await?;

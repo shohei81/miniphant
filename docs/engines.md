@@ -52,11 +52,15 @@ Everything becomes `ChatMessage`s through `chat::Reply`:
 - a tool call / ACP `tool_call` + `tool_call_update` → one `Action`
   message, `done` on `completed`, `failed` on `failed`
   (`Reply::action`);
-- an ACP `session/request_permission` (`chat.rs` ~line 1140) or a provider
+- an ACP `session/request_permission` (`chat.rs` ~line 1180) or a provider
   tool that needs approval → an `Approval` the user decides; the answer
   picks the agent's allow-once/reject option (`acp::option`). A harness
   asks only what its permission mode makes it ask; the hub chooses that
-  mode where it can ([Asking before acting](#asking-before-acting));
+  mode where it can ([Asking before acting](#asking-before-acting)). A
+  harness action the user denied becomes one done `Action` "You denied
+  …", not failed, whatever the harness reports about it afterwards
+  (`Reply::deny`); a turn that then ends as `cancelled` or with that step
+  failed is the user's decision, not a problem;
 - an error → one `Problem` message with a `ProblemKind`, classified in
   `problem.rs`, with the raw error kept in `problems.jsonl`.
 
@@ -158,7 +162,7 @@ again approved. The echo server's log and the files show what happened.
 Claude Code ran on `sonnet`, set in the throwaway directory's
 `.claude/settings.json`, because the account's default model was over its
 limit. After a denial Codex ends the turn as cancelled and OpenCode as a
-failed step, so the chat shows "stopped" or "failed" rather than a reply.
+failed step; the chat shows "You denied …" for both, not a problem.
 
 What asking does not cover:
 

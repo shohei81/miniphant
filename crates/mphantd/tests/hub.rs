@@ -1241,9 +1241,15 @@ while True:
                                  {"optionId": "no", "name": "Reject", "kind": "reject_once"}]}})
             outcome = read()["result"]["outcome"]
             allowed = outcome.get("optionId") == "yes"
+            if not allowed and "give up" in said:
+                # Codex ends the turn on a denial.
+                reply({"stopReason": "cancelled"})
+                continue
             update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "t1",
                              "status": "completed" if allowed else "failed"})
-            chunk(session, "deleted" if allowed else "kept")
+            # OpenCode fails the step and says nothing more; others go on.
+            if allowed or "fail" not in said:
+                chunk(session, "deleted" if allowed else "kept")
             reply({"stopReason": "end_turn"})
         else:
             chunk(session, "Hello ")
@@ -1456,7 +1462,7 @@ async fn harness_permission_request_is_decided_by_the_user() {
     let (client, mut seen) = observed(&home.0, "laptop", true).await;
     create_fake_bot(&client, &home.0).await;
 
-    for (allow, outcome) in [(false, ["Action: rm -rf build (failed)", "kept"]), (true, ["Action: rm -rf build", "deleted"])] {
+    for (allow, outcome) in [(false, ["Action: You denied rm -rf build", "kept"]), (true, ["Action: rm -rf build", "deleted"])] {
         client.call(say("do the danger thing")).await.unwrap();
         let approval = waiting_approval(&mut seen).await;
         assert_eq!(approval.bot.as_deref(), Some("pal"));
@@ -1467,6 +1473,22 @@ async fn harness_permission_request_is_decided_by_the_user() {
         let said = bot_says(&mut seen).await;
         assert_eq!(said[said.len() - 2..], outcome);
     }
+
+    // A harness that ends the turn on a denial, or fails the step and says
+    // nothing more, shows the user's decision and no problem.
+    for asked in ["danger, then give up", "danger, then fail"] {
+        client.call(say(asked)).await.unwrap();
+        let approval = waiting_approval(&mut seen).await;
+        let decide = Command::Decide { approval: approval.id, allow: false };
+        client.call(decide).await.unwrap();
+        assert_eq!(bot_says(&mut seen).await, ["Action: You denied rm -rf build"], "{asked}");
+    }
+    let problems: Vec<_> = history(&client).await.into_iter().filter(|m| m.role == Role::Problem).collect();
+    assert!(problems.is_empty(), "{problems:?}");
+    // The conversation goes on with the same harness.
+    client.call(say("hi")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await.last().unwrap(), "You said: hi");
+    assert_eq!(agent_log(&home.0).iter().filter(|entry| entry[0] == "new").count(), 1);
 }
 
 #[tokio::test]
