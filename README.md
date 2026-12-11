@@ -351,21 +351,35 @@ Routines are stored in `routines.toml` in the bot's directory.
 
 ### Connectors and approvals
 
-A connector is a service a bot may use for you: mail, a calendar, notes,
-tasks, web search, GitHub. The hub runs or reaches the service's
-[MCP](https://modelcontextprotocol.io) server and holds its keys and
-sign-ins, so a bot never sees a token. The hub ships a catalogue:
+A connector is a service a bot may use for you: mail, a calendar, files,
+chat, notes, tasks, issues, code, web search, maps. The hub runs or reaches
+the service's [MCP](https://modelcontextprotocol.io) server and holds its
+keys and sign-ins, so a bot never sees a token. The hub ships a catalogue of
+the vendors' own servers, each hosted by the vendor or pinned to one
+version:
 
 | Connector | Kind | Server | Runs | You provide |
 | --- | --- | --- | --- | --- |
 | `gmail` | mail | [Google's Gmail MCP server](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server) | `https://gmailmcp.googleapis.com/mcp/v1` | your own Google OAuth client (Desktop app), then a sign-in |
-| `google-calendar` | calendar | [Google's Calendar MCP server](https://developers.google.com/workspace/guides/configure-mcp-servers) | `https://calendarmcp.googleapis.com/mcp/v1` | the same, then a sign-in |
-| `google-drive` | files | [Google's Drive MCP server](https://developers.google.com/workspace/guides/configure-mcp-servers) | `https://drivemcp.googleapis.com/mcp/v1` | the same, then a sign-in |
+| `google-calendar` | calendar | [Google's Calendar MCP server](https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server) | `https://calendarmcp.googleapis.com/mcp/v1` | the same, then a sign-in |
+| `google-drive` | files | [Google's Drive MCP server](https://developers.google.com/workspace/drive/api/guides/configure-mcp-server) | `https://drivemcp.googleapis.com/mcp/v1` | the same, then a sign-in |
+| `microsoft-365` | mail | [Microsoft's Work IQ MCP server](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/mcp/overview): Outlook mail and calendar, OneDrive | `https://workiq.svc.cloud.microsoft/mcp` | a work or school account in a tenant with Work IQ; an Entra app registration with admin consent, then a sign-in |
+| `slack` | chat | [Slack's MCP server](https://docs.slack.dev/ai/slack-mcp-server) | `https://mcp.slack.com/mcp` | an internal Slack app of your workspace (client ID and secret), then a sign-in |
 | `notion` | notes | [Notion MCP](https://developers.notion.com/docs/mcp) | `https://mcp.notion.com/mcp` | a sign-in |
 | `todoist` | tasks | [Todoist's MCP server](https://github.com/Doist/todoist-ai) | `https://ai.todoist.net/mcp` | a sign-in |
-| `brave-search` | search | [Brave Search MCP server](https://github.com/brave/brave-search-mcp-server) (MIT) | `npx -y @brave/brave-search-mcp-server@2.2.0` on the hub's machine; needs Node.js | a Brave Search API key |
+| `linear` | issues | [Linear's MCP server](https://linear.app/docs/mcp) | `https://mcp.linear.app/mcp` | a sign-in |
+| `atlassian` | issues | [Atlassian Rovo MCP server](https://developer.atlassian.com/cloud/rovo-mcp/guides/supported-tools/): Jira and Confluence | `https://mcp.atlassian.com/v2/mcp` | a sign-in |
+| `gitlab` | code | [GitLab MCP server](https://docs.gitlab.com/user/model_context_protocol/mcp_server/) | `https://gitlab.com/api/v4/mcp` | a sign-in; the top-level group has to allow the MCP server |
 | `github` | code | [GitHub's MCP server](https://github.com/github/github-mcp-server) (MIT) | `https://api.githubcopilot.com/mcp/` | a fine-grained personal access token |
+| `brave-search` | search | [Brave Search MCP server](https://github.com/brave/brave-search-mcp-server) (MIT) | `npx -y @brave/brave-search-mcp-server@2.2.0` on the hub's machine; needs Node.js | a Brave Search API key |
+| `google-maps` | maps | [Google Maps Experience agent tools](https://developers.google.com/maps/ai/maps-experience-agent-tools): places, routes, weather | `https://mapstools.googleapis.com/mcp` | a Google Maps Platform API key |
 | `browser` | browser | [Playwright MCP](https://github.com/microsoft/playwright-mcp) (Apache-2.0) | `npx -y @playwright/mcp@0.0.87` on the hub's machine, per bot, driving a headless Chromium of the bot's own; needs Node.js 20 and Chrome, Edge or Chromium | nothing |
+
+Not in the catalogue: Dropbox, whose server signs in only the clients it
+lists (an app of your own would have to name the exact port the browser
+returns to), and personal Microsoft accounts (Outlook.com, personal
+OneDrive), which Microsoft's server does not take. Any MCP server can still
+be added by hand, below.
 
 ```sh
 mph connectors                  # the catalogue and where each stands
@@ -383,10 +397,11 @@ to the hub by itself. From another machine, `mph connector sign-in` catches
 the browser's return itself and hands it to the hub; from a phone, the app
 does the same, or you paste the address of the page that did not load.
 Google's sign-in by code does not cover Gmail, Calendar or Drive, so those
-need that hand-over; Notion and Todoist work the same way. The sign-in is
-renewed by the hub and handed only to the connector's server. Miniphant
-ships no OAuth client secrets: Notion and Todoist let the hub register
-itself, and for Google you create a client in your own Google Cloud project
+need that hand-over; Notion, Todoist, Linear, Atlassian, GitLab, Slack and
+Microsoft 365 work the same way. The sign-in is renewed by the hub and
+handed only to the connector's server. Miniphant ships no OAuth client
+secrets: Notion, Todoist, Linear, Atlassian and GitLab let the hub register
+itself; for Google, Slack and Microsoft 365 you create a client of your own
 (the hub tells you where).
 
 #### A browser of the bot's own
@@ -472,10 +487,11 @@ Before the hub makes a call it decides who has to agree:
 | Anything else | Runs at once. |
 
 Each connector in the catalogue comes with its own `ask`, `allow` and
-`refuse` lists on top of these (GitHub never deletes, Gmail asks before
-changing labels, and so on). Where the service itself asks before it acts,
-as Google's servers do, the hub passes on "allow once" only for a call you
-allowed.
+`refuse` lists on top of these: creating something waits for you too (a
+draft, an event, an issue, a page), GitHub and GitLab never delete, Drive
+never deletes, Atlassian is not given the right to delete, and so on. Where
+the service itself asks before it acts, as Google's servers do, the hub
+passes on "allow once" only for a call you allowed.
 
 `mph approvals` lists what is waiting with the exact arguments, and
 `mph approve <id>` or `mph deny <id>` answers. Bots cannot answer.

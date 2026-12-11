@@ -3,17 +3,31 @@
 #
 # Each entry takes the fields of an app in `apps.toml`, plus:
 #   title, description, kind   what people see
-#   source                     the server's project or documentation page
+#   source                     the vendor's page for the server
 #   requires                   what has to be installed on the hub's machine
 #   [[connector.secret]]       what the user types in: key, label, help, link,
 #                              optional
+#   reads, outward             tools the vendor documents that only read, and
+#                              that send, post, create, change or delete;
+#                              the catalogue's test holds `ask`, `allow` and
+#                              `refuse` to them. `read_only` says the server
+#                              has nothing outward.
 # `secret:<key>` in `env`, `headers`, `oauth.client_id` and
 # `oauth.client_secret` stands for what the user typed for that key, kept in
 # the vault as `<connector>.<key>`.
 #
+# Every server here is the vendor's own: hosted by them at `url`, or their
+# package pinned to one version in `command`.
+#
 # Approvals: paying is always refused, and a tool that sends, shares, posts,
 # deletes or says it destroys something waits for the user. `ask`, `allow`
-# and `refuse` tune that per connector; the strictest match wins.
+# and `refuse` tune that per connector; the strictest match wins. Each entry
+# also asks before it creates something.
+#
+# Not here, for want of a server a hub can sign in to: Dropbox (its server
+# registers only the clients it lists, and an app of the user's own must name
+# the exact port the browser comes back to), and personal Microsoft accounts
+# (Microsoft's server takes work and school accounts only).
 
 # Google's own MCP servers for Workspace. Google signs in only clients that
 # are registered with it, and an open project cannot ship one: the user
@@ -32,8 +46,10 @@ url = "https://gmailmcp.googleapis.com/mcp/v1"
 # Gmail asks itself before it sends or deletes: the user's answer here is
 # passed on for that one call only.
 confirm = "ALLOW_ONCE"
-ask = ["*send*", "*trash*", "*delete*", "*modify*", "*label*"]
+ask = ["send_*", "create_*", "update_*", "label_*", "unlabel_*", "apply_*", "*spam*", "*trash*", "*delete*", "*modify*"]
 refuse = ["*forward*"]
+reads = ["search_threads", "get_thread", "get_message", "list_drafts", "list_labels"]
+outward = ["send_message", "reply", "forward", "create_draft", "create_filter", "label_thread", "trash_message", "mark_message_spam"]
 [connector.oauth]
 client_id = "secret:client-id"
 client_secret = "secret:client-secret"
@@ -59,10 +75,12 @@ name = "google-calendar"
 title = "Google Calendar"
 description = "See the calendar, find free time, create and change events."
 kind = "calendar"
-source = "https://developers.google.com/workspace/guides/configure-mcp-servers"
+source = "https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server"
 url = "https://calendarmcp.googleapis.com/mcp/v1"
 confirm = "ALLOW_ONCE"
 ask = ["create_*", "update_*", "*delete*", "*respond*"]
+reads = ["list_events", "get_event", "search_events", "suggest_time", "list_calendars"]
+outward = ["create_event", "update_event", "delete_event", "respond_to_event"]
 [connector.oauth]
 client_id = "secret:client-id"
 client_secret = "secret:client-secret"
@@ -84,11 +102,13 @@ name = "google-drive"
 title = "Google Drive"
 description = "Find, read and create files in Google Drive."
 kind = "files"
-source = "https://developers.google.com/workspace/guides/configure-mcp-servers"
+source = "https://developers.google.com/workspace/drive/api/guides/configure-mcp-server"
 url = "https://drivemcp.googleapis.com/mcp/v1"
 confirm = "ALLOW_ONCE"
-ask = ["create_*", "update_*", "*share*", "*permission*", "*move*"]
+ask = ["create_*", "update_*", "upload_*", "copy_*", "add_*", "resolve_*", "request_*", "*share*", "*permission*", "*move*", "*trash*"]
 refuse = ["*delete*"]
+reads = ["search_files", "read_file_content", "download_file_content", "get_file_metadata", "list_recent_files"]
+outward = ["create_file", "update_file", "copy_file", "share_file", "trash_file", "request_access", "add_comment_reply"]
 [connector.oauth]
 client_id = "secret:client-id"
 client_secret = "secret:client-secret"
@@ -105,6 +125,70 @@ label = "OAuth client secret"
 help = "The client secret shown next to that client ID."
 link = "https://console.cloud.google.com/apis/credentials"
 
+# Microsoft's own server for Microsoft 365 (Work IQ): mail, calendar and
+# OneDrive files through one set of tools that act on a path, so
+# `do_action /me/sendMail` sends mail. It takes work and school accounts in
+# a tenant with Work IQ turned on, and only a client the organisation
+# registered in Microsoft Entra with an administrator's consent.
+[[connector]]
+name = "microsoft-365"
+title = "Microsoft 365"
+description = "Outlook mail, calendar and OneDrive files of a work or school account."
+kind = "mail"
+source = "https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/mcp/overview"
+url = "https://workiq.svc.cloud.microsoft/mcp"
+ask = ["create_*", "update_*", "do_action"]
+reads = ["fetch", "fetch_blob", "call_function", "get_schema", "search_paths", "retrieve", "ask"]
+outward = ["create_entity", "update_entity", "delete_entity", "do_action"]
+[connector.oauth]
+client_id = "secret:client-id"
+client_secret = "secret:client-secret"
+scopes = ["api://workiq.svc.cloud.microsoft/WorkIQAgent.Ask", "offline_access"]
+[[connector.secret]]
+key = "client-id"
+label = "Application (client) ID"
+help = "In Microsoft Entra: App registrations → New registration, for accounts in any organizational directory. In its manifest, add the redirect URI http://127.0.0.1/callback of type Web (the portal does not take it in its own box). Under API permissions add Work IQ → Delegated → WorkIQAgent.Ask, and have an administrator grant consent. Your tenant needs Work IQ turned on, with its billing. Paste the Application (client) ID."
+link = "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
+[[connector.secret]]
+key = "client-secret"
+label = "Client secret"
+help = "Certificates & secrets → New client secret in the same app registration. Paste its Value, not its ID."
+link = "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
+
+# Slack's hosted server. Slack signs in only through an app of the
+# workspace's own, so the user creates an internal Slack app.
+[[connector]]
+name = "slack"
+title = "Slack"
+description = "Search and read channels, threads and files, and send messages in a Slack workspace."
+kind = "chat"
+source = "https://docs.slack.dev/ai/slack-mcp-server"
+url = "https://mcp.slack.com/mcp"
+ask = ["*send*", "*schedule*", "*create*", "*update*", "*add*", "*complete_file_upload*"]
+# Slack names few of its tools; these are the ones it does.
+outward = ["slack_complete_file_upload"]
+[connector.oauth]
+client_id = "secret:client-id"
+client_secret = "secret:client-secret"
+scopes = [
+  "search:read.public", "search:read.private", "search:read.mpim", "search:read.im",
+  "search:read.files", "search:read.users", "files:read",
+  "channels:history", "groups:history", "mpim:history", "im:history",
+  "channels:read", "groups:read", "mpim:read", "im:read",
+  "users:read", "users:read.email", "reactions:read", "canvases:read",
+  "chat:write", "reactions:write", "canvases:write", "files:write",
+]
+[[connector.secret]]
+key = "client-id"
+label = "Client ID"
+help = "At api.slack.com/apps: Create New App → From scratch, in your workspace. Under OAuth & Permissions add the redirect URL http://127.0.0.1, and these User Token Scopes: search:read.public, search:read.private, search:read.mpim, search:read.im, search:read.files, search:read.users, files:read, files:write, channels:history, groups:history, mpim:history, im:history, channels:read, groups:read, mpim:read, im:read, users:read, users:read.email, reactions:read, reactions:write, canvases:read, canvases:write, chat:write. Then paste the Client ID from Basic Information. A workspace admin may have to approve the app."
+link = "https://api.slack.com/apps?new_app=1"
+[[connector.secret]]
+key = "client-secret"
+label = "Client secret"
+help = "The Client Secret under Basic Information of the same app."
+link = "https://api.slack.com/apps"
+
 # Notion's hosted server. It describes its own sign-in and lets Miniphant
 # register itself, so there is nothing to type in.
 [[connector]]
@@ -114,7 +198,14 @@ description = "Search, read and write pages and databases in a Notion workspace.
 kind = "notes"
 source = "https://developers.notion.com/docs/mcp"
 url = "https://mcp.notion.com/mcp"
-ask = ["*create*", "*update*", "*move*", "*duplicate*", "*comment*"]
+ask = ["*create*", "*update*", "*move*", "*duplicate*", "*comment*", "*cancel*", "*restore*", "*convert*", "*link*"]
+reads = ["notion-ai-search", "notion-get-teams", "notion-get-async-task", "notion-calendar-list-events"]
+outward = [
+  "notion-create-pages", "notion-update-page", "notion-move-pages", "notion-duplicate-page",
+  "notion-delete-pages", "notion-restore-pages", "notion-create-comment",
+  "notion-calendar-create-events", "notion-calendar-cancel-events",
+  "notion-link-meeting-note-to-calendar-event",
+]
 [connector.oauth]
 
 # Doist's hosted Todoist server; signed in to like Notion.
@@ -125,8 +216,73 @@ description = "See, add, complete and reschedule tasks and projects in Todoist."
 kind = "tasks"
 source = "https://github.com/Doist/todoist-ai"
 url = "https://ai.todoist.net/mcp"
-ask = ["*delete*", "*share*", "*assign*"]
+ask = ["add-*", "import-*", "*delete*", "*share*", "*assign*"]
+reads = ["find-tasks", "find-projects", "find-tasks-by-date", "get-overview", "search", "fetch"]
+outward = ["add-tasks", "add-projects", "add-comments", "import-into-project", "delete-object", "manage-assignments"]
 [connector.oauth]
+
+# Linear's hosted server; signed in to like Notion. Linear does not publish
+# its tool names, only that they find, create and update issues, projects
+# and comments: `outward` holds the verbs.
+[[connector]]
+name = "linear"
+title = "Linear"
+description = "Find, create and update issues, projects and comments in Linear."
+kind = "issues"
+source = "https://linear.app/docs/mcp"
+url = "https://mcp.linear.app/mcp"
+ask = ["create_*", "save_*", "update_*", "*archive*"]
+outward = ["create_*", "save_*", "update_*", "delete_*"]
+[connector.oauth]
+
+# Atlassian's hosted server for Jira and Confluence; signed in to like
+# Notion, for the site the user picks. Most tools are reached through
+# `discover` and run through `executeRead`, `executeWrite` or
+# `executeDestructive`, by how much they change. Deleting is not asked for.
+[[connector]]
+name = "atlassian"
+title = "Jira and Confluence"
+description = "Search, read, create and update Jira work items and Confluence pages."
+kind = "issues"
+source = "https://developer.atlassian.com/cloud/rovo-mcp/guides/supported-tools/"
+url = "https://mcp.atlassian.com/v2/mcp"
+ask = [
+  "executeWrite", "create*", "edit*", "update*", "addOrEdit*", "add*", "transition*",
+  "manage*", "upload*", "watch*", "unwatch*", "set*", "copy*", "move*", "archive*",
+  "unarchive*", "restore*", "convert*", "remove*", "replace*", "enable*", "disable*",
+  "complete*", "reopen*", "approve*", "submit*",
+]
+refuse = ["executeDestructive", "delete*"]
+reads = ["discover", "executeRead", "getJiraIssue", "searchJiraIssuesUsingJql", "listJiraIssueComments", "getConfluenceContent", "searchConfluence"]
+outward = [
+  "executeWrite", "executeDestructive", "createJiraIssue", "editJiraIssue", "transitionJiraIssue",
+  "addOrEditJiraIssueComment", "deleteJiraIssue", "createConfluenceContent",
+  "updateConfluenceContent", "createConfluenceComment", "enableConfluencePublicLink",
+]
+[connector.oauth]
+scopes = [
+  "read:me", "read:account", "offline_access",
+  "read:jira:agent-interface", "write:jira:agent-interface", "search:jira:agent-interface",
+  "read:confluence:agent-interface", "write:confluence:agent-interface", "search:confluence:agent-interface",
+]
+
+# GitLab's own server on GitLab.com; signed in to like Notion. The top-level
+# group has to allow it. The header leaves out GitLab Duo's tools, which
+# start paid agent sessions.
+[[connector]]
+name = "gitlab"
+title = "GitLab"
+description = "Read projects, issues, merge requests and pipelines, and open or comment on them."
+kind = "code"
+source = "https://docs.gitlab.com/user/model_context_protocol/mcp_server/"
+url = "https://gitlab.com/api/v4/mcp"
+headers = { X-Gitlab-Enabled-Mcp-Server-Toolsets = "core,merge_requests,work_items,repository,ci,wikis" }
+ask = ["save_*", "add_*", "create_*", "accept_*", "apply_*", "fork_*", "link_*", "manage_*", "attach_*", "start_*"]
+refuse = ["delete_*"]
+reads = ["get_project", "list_merge_requests", "get_merge_request", "get_repository_file", "list_work_items", "search"]
+outward = ["save_merge_request", "save_work_item", "save_note", "accept_merge_request", "add_commit", "add_branch", "manage_pipeline", "delete_pipeline", "send_duo_session_input"]
+[connector.oauth]
+scopes = ["mcp"]
 
 # Brave's server for its Search API, run on the hub's machine.
 [[connector]]
@@ -138,11 +294,30 @@ source = "https://github.com/brave/brave-search-mcp-server"
 requires = "Node.js 22 or later (`npx`)"
 command = ["npx", "-y", "@brave/brave-search-mcp-server@2.2.0"]
 env = { BRAVE_API_KEY = "secret:api-key", BRAVE_MCP_TRANSPORT = "stdio" }
+read_only = true
+reads = ["brave_web_search", "brave_news_search", "brave_local_search", "brave_image_search", "brave_summarizer"]
 [[connector.secret]]
 key = "api-key"
 label = "API key"
 help = "Sign up for the Brave Search API (it has a free plan), then create a key under API Keys."
 link = "https://api-dashboard.search.brave.com/app/keys"
+
+# Google's hosted Maps Experience agent tools: places, routes and weather.
+[[connector]]
+name = "google-maps"
+title = "Google Maps"
+description = "Find places, plan routes and look up the weather, air quality and pollen with Google Maps."
+kind = "maps"
+source = "https://developers.google.com/maps/ai/maps-experience-agent-tools"
+url = "https://mapstools.googleapis.com/mcp"
+headers = { X-Goog-Api-Key = "secret:api-key" }
+read_only = true
+reads = ["search_places", "lookup_weather", "compute_routes", "search_along_route", "resolve_maps_urls"]
+[[connector.secret]]
+key = "api-key"
+label = "API key"
+help = "In Google Cloud: enable billing and the Maps Experience agent tools API, then create an API key under Keys & Credentials and allow it that API. A Maps Demo Key works too, within its daily limits."
+link = "https://console.cloud.google.com/google/maps-apis/credentials"
 
 # GitHub's hosted server. GitHub's own sign-in needs an OAuth app with a
 # secret; a fine-grained personal access token does the same with less
@@ -155,8 +330,10 @@ kind = "code"
 source = "https://github.com/github/github-mcp-server"
 url = "https://api.githubcopilot.com/mcp/"
 headers = { Authorization = "Bearer secret:token" }
-ask = ["create_*", "update_*", "add_*", "merge_*", "push_*", "assign_*", "request_*", "fork_*", "*comment*"]
+ask = ["create_*", "update_*", "add_*", "merge_*", "push_*", "assign_*", "request_*", "fork_*", "*_write", "*trigger*", "*comment*"]
 refuse = ["delete_*"]
+reads = ["get_file_contents", "issue_read", "pull_request_read", "search_code", "get_me"]
+outward = ["issue_write", "create_pull_request", "merge_pull_request", "push_files", "add_issue_comment", "label_write", "actions_run_trigger", "delete_file"]
 [[connector.secret]]
 key = "token"
 label = "Personal access token"
@@ -179,3 +356,5 @@ requires = "Node.js 20 or later (`npx`), and Chrome, Edge or Chromium (or `npx p
 command = ["npx", "-y", "@playwright/mcp@0.0.87"]
 ask = ["browser_file_upload", "browser_drop"]
 allow = ["browser_*"]
+reads = ["browser_snapshot", "browser_take_screenshot"]
+outward = ["browser_file_upload"]

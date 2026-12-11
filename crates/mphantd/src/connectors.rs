@@ -350,7 +350,8 @@ mod tests {
         let entries = parse(BUILT_IN, "built-in").unwrap();
         let names: Vec<&str> = entries.iter().map(Entry::name).collect();
         for kind in [
-            "mail", "calendar", "notes", "files", "tasks", "search", "code",
+            "mail", "calendar", "notes", "files", "tasks", "search", "code", "chat", "issues",
+            "maps",
         ] {
             assert!(entries.iter().any(|e| e.kind == kind), "{kind}");
         }
@@ -367,6 +368,73 @@ mod tests {
             gmail.app.oauth.as_ref().unwrap().client_id.as_deref(),
             Some("vault:gmail.client-id")
         );
+    }
+
+    /// What an entry documents about its tools, which the hub itself does
+    /// not read.
+    #[derive(Deserialize)]
+    struct Documented {
+        name: String,
+        #[serde(default)]
+        reads: Vec<String>,
+        #[serde(default)]
+        outward: Vec<String>,
+        #[serde(default)]
+        read_only: bool,
+    }
+
+    #[derive(Deserialize)]
+    struct DocumentedFile {
+        connector: Vec<Documented>,
+    }
+
+    #[test]
+    fn every_entry_names_its_source_and_version_and_asks_before_acting() {
+        let entries = parse(BUILT_IN, "built-in").unwrap();
+        let documented = toml::from_str::<DocumentedFile>(BUILT_IN)
+            .unwrap()
+            .connector;
+        assert_eq!(entries.len(), documented.len());
+        for (entry, doc) in entries.iter().zip(&documented) {
+            let name = entry.name();
+            assert_eq!(name, doc.name);
+            let source = entry.source.as_deref().unwrap_or_default();
+            assert!(source.starts_with("https://"), "{name} has no source");
+            match &entry.app.url {
+                Some(url) => assert!(url.starts_with("https://"), "{name}: {url}"),
+                // A package run on the hub's machine is pinned to a version.
+                None => assert!(
+                    entry.app.command.iter().any(|arg| arg
+                        .rsplit_once('@')
+                        .is_some_and(|(package, version)| !package.is_empty()
+                            && version.starts_with(|c: char| c.is_ascii_digit()))),
+                    "{name} is not pinned to a version"
+                ),
+            }
+            assert_eq!(
+                doc.read_only,
+                doc.outward.is_empty(),
+                "{name} has to name its outward tools, or say it has none"
+            );
+            assert!(
+                !doc.reads.is_empty() || !doc.outward.is_empty(),
+                "{name} documents no tools"
+            );
+            for tool in &doc.reads {
+                assert_eq!(
+                    entry.app.rule(tool, None),
+                    apps::Rule::Allow,
+                    "{name}: {tool}"
+                );
+            }
+            for tool in &doc.outward {
+                assert_ne!(
+                    entry.app.rule(tool, None),
+                    apps::Rule::Allow,
+                    "{name}: {tool}"
+                );
+            }
+        }
     }
 
     #[test]
