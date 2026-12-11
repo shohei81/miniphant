@@ -288,6 +288,8 @@ pub struct Machine {
     pub chats: HashMap<String, ChatLog>,
     /// The conversations of the sessions shown as a chat, by session id.
     pub session_chats: HashMap<String, ChatLog>,
+    /// The folders sessions were opened in from this app, most recent first.
+    pub folders: Vec<String>,
     /// Statuses in the last update with herdr online; `None` until the first.
     known_statuses: Option<HashMap<String, String>>,
     /// The message each bot's reply notification is about, by bot, so that
@@ -317,6 +319,7 @@ impl Machine {
             approvals: Vec::new(),
             chats: HashMap::new(),
             session_chats: HashMap::new(),
+            folders: Vec::new(),
             known_statuses: None,
             notified_replies: HashMap::new(),
             player: Arc::new(Mutex::new(None)),
@@ -500,9 +503,77 @@ pub fn is_loopback(address: &str) -> bool {
         .is_ok_and(|ip| ip.is_loopback())
 }
 
+/// How many folders New session offers and keeps per machine.
+pub const SESSION_FOLDERS: usize = 8;
+
+/// The harnesses New session starts, in herdr's names; `None` is a plain
+/// shell.
+pub const SESSION_HARNESSES: [Option<&str>; 5] = [
+    Some("claude"),
+    Some("codex"),
+    Some("opencode"),
+    Some("omp"),
+    None,
+];
+
+/// The folders New session offers on a machine: those sessions were last
+/// opened in from this app, most recent first, then the folders its live
+/// sessions work in, each once and at most [`SESSION_FOLDERS`] in all.
+pub fn session_folders<'a>(
+    recent: &'a [String],
+    working: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    let mut folders: Vec<String> = Vec::new();
+    for folder in recent.iter().map(String::as_str).chain(working) {
+        let folder = trimmed_folder(folder);
+        if !folder.is_empty() && !folders.iter().any(|f| *f == folder) {
+            folders.push(folder.to_owned());
+        }
+        if folders.len() == SESSION_FOLDERS {
+            break;
+        }
+    }
+    folders
+}
+
+/// `recent` with `folder` put first, as kept after a session opens in it.
+pub fn remembering_folder(folder: &str, recent: &[String]) -> Vec<String> {
+    let folder = trimmed_folder(folder);
+    std::iter::once(folder)
+        .chain(recent.iter().map(String::as_str).filter(|f| *f != folder))
+        .take(SESSION_FOLDERS)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The same folder however it was written: no trailing slash but on `/`.
+fn trimmed_folder(folder: &str) -> &str {
+    let folder = folder.trim();
+    match folder.trim_end_matches('/') {
+        "" if folder.starts_with('/') => "/",
+        trimmed => trimmed,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_session_offers_recent_folders_first_each_once() {
+        let recent = vec!["/src/app/".to_owned(), "/src/hub".to_owned()];
+        let offered = session_folders(&recent, ["/src/hub", "/tmp", "", "/src/app"]);
+        assert_eq!(offered, ["/src/app", "/src/hub", "/tmp"]);
+        let many: Vec<String> = (0..20).map(|n| format!("/d{n}")).collect();
+        assert_eq!(session_folders(&many, ["/x"]).len(), SESSION_FOLDERS);
+    }
+
+    #[test]
+    fn an_opened_folder_moves_to_the_front_of_the_recent_ones() {
+        let recent = vec!["/a".to_owned(), "/b".to_owned(), "/c".to_owned()];
+        assert_eq!(remembering_folder("/c/", &recent), ["/c", "/a", "/b"]);
+        assert_eq!(remembering_folder("/", &[]), ["/"]);
+    }
 
     #[test]
     fn loopback_addresses_are_this_machine() {

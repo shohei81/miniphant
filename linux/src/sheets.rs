@@ -9,7 +9,7 @@ use gtk::glib;
 use mphant_protocol::{Command, EngineChoice, EngineKind, PairingLink, Routine, ServerMessage};
 
 use crate::app::App;
-use crate::model::BotRef;
+use crate::model::{BotRef, MachineId, SESSION_HARNESSES, SessionRef};
 use crate::widgets::{self, Pill, Sheet};
 use crate::{connectors, localhub};
 
@@ -1070,6 +1070,196 @@ pub fn new_routine(app: &Rc<App>, bot: BotRef, title: String) {
         );
     });
     sheet.present(&app.window);
+}
+
+/// Opens a session in herdr on a machine this device may control: the
+/// machine, the folder it works in (those sessions were opened in from here
+/// first, then those its sessions work in, or a path typed), then what runs
+/// in it, which opens it. An agent's session is then selected; a plain
+/// shell is no agent and so not in the list.
+pub fn new_session(app: &Rc<App>) {
+    let state = app.state.borrow();
+    let machines: Vec<(MachineId, String)> = state
+        .machines
+        .iter()
+        .filter(|m| m.connected() && m.control)
+        .map(|m| (m.id.clone(), m.name()))
+        .collect();
+    let first = state
+        .selected_machine()
+        .map(|m| m.id.clone())
+        .filter(|id| machines.iter().any(|(m, _)| m == id))
+        .or_else(|| machines.first().map(|(id, _)| id.clone()));
+    drop(state);
+    let Some(first) = first else {
+        failure(
+            app,
+            "No machine this device may open a session on is connected.",
+        );
+        return;
+    };
+    let sheet = Rc::new(Sheet::new("New session", "", 520));
+    connectors::growing(&sheet, 520);
+    session_form(app, &sheet, Rc::new(machines), first);
+    // The form's buttons hold the sheet weakly; the open dialog holds it.
+    let held = RefCell::new(Some(sheet.clone()));
+    sheet.dialog.connect_closed(move |_| {
+        held.borrow_mut().take();
+    });
+    sheet.present(&app.window);
+}
+
+fn session_form(
+    app: &Rc<App>,
+    sheet: &Rc<Sheet>,
+    machines: Rc<Vec<(MachineId, String)>>,
+    machine: MachineId,
+) {
+    widgets::clear(&sheet.content);
+    widgets::clear(&sheet.actions);
+    sheet.fail("");
+    let name = machines
+        .iter()
+        .find(|(id, _)| *id == machine)
+        .map(|(_, n)| n.clone())
+        .unwrap_or_default();
+    if machines.len() > 1 {
+        let names: Vec<String> = machines.iter().map(|(_, n)| n.clone()).collect();
+        let index = machines
+            .iter()
+            .position(|(id, _)| *id == machine)
+            .unwrap_or(0);
+        let select = widgets::select(&names, index);
+        let (app_weak, held) = (Rc::downgrade(app), Rc::downgrade(sheet));
+        let all = machines.clone();
+        select.connect_selected_notify(move |select| {
+            if let (Some(app), Some(sheet)) = (app_weak.upgrade(), held.upgrade())
+                && let Some((id, _)) = all.get(select.selected() as usize)
+            {
+                session_form(&app, &sheet, all.clone(), id.clone());
+            }
+        });
+        sheet
+            .content
+            .append(&widgets::field("Machine", &select, None));
+    }
+    let offered = {
+        let state = app.state.borrow();
+        state
+            .machine(&machine)
+            .map(|m| {
+                crate::model::session_folders(
+                    &m.folders,
+                    m.sessions.iter().filter_map(|s| s.cwd.as_deref()),
+                )
+            })
+            .unwrap_or_default()
+    };
+    let folder = widgets::entry("/path/to/repository");
+    folder.set_text(offered.first().map(String::as_str).unwrap_or_default());
+    sheet
+        .content
+        .append(&widgets::field(&format!("Folder on {name}"), &folder, None));
+    if !offered.is_empty() {
+        let rows: Vec<gtk::Widget> = offered
+            .iter()
+            .map(|path| {
+                let base = path.rsplit('/').find(|p| !p.is_empty()).unwrap_or(path);
+                let choose = widgets::small_pill("Use", Pill::Normal);
+                choose.update_property(&[gtk::accessible::Property::Label(&format!("Use {path}"))]);
+                let (entry, chosen) = (folder.clone(), path.clone());
+                choose.connect_clicked(move |_| entry.set_text(&chosen));
+                widgets::settings_row(base, path, Some(choose.upcast_ref()))
+            })
+            .collect();
+        sheet
+            .content
+            .append(&widgets::settings_section("Recent folders", &rows));
+    }
+    let opens: Vec<gtk::Button> = SESSION_HARNESSES
+        .iter()
+        .map(|harness| {
+            let title = harness.unwrap_or("Shell");
+            let open = widgets::small_pill("Open", Pill::Normal);
+            open.update_property(&[gtk::accessible::Property::Label(&format!("Open {title}"))]);
+            open
+        })
+        .collect();
+    let rows: Vec<gtk::Widget> = SESSION_HARNESSES
+        .iter()
+        .zip(&opens)
+        .map(|(harness, open)| {
+            let detail = match harness {
+                Some(_) => "An agent, shown under Sessions",
+                None => "A plain shell, without an agent",
+            };
+            widgets::settings_row(harness.unwrap_or("Shell"), detail, Some(open.upcast_ref()))
+        })
+        .collect();
+    sheet
+        .content
+        .append(&widgets::settings_section("What runs in it", &rows));
+    let busy = widgets::loading_line("Opening the session");
+    busy.set_visible(false);
+    sheet.content.append(&busy);
+    sheet.cancel("Cancel");
+    let sensitive = {
+        let opens = opens.clone();
+        move |on: bool| opens.iter().for_each(|b| b.set_sensitive(on))
+    };
+    sensitive(!folder.text().trim().is_empty());
+    let on_typed = sensitive.clone();
+    folder.connect_changed(move |e| on_typed(!e.text().trim().is_empty()));
+    for (harness, open) in SESSION_HARNESSES.iter().zip(&opens) {
+        let (app_weak, held, entry, machine) = (
+            Rc::downgrade(app),
+            Rc::downgrade(sheet),
+            folder.clone(),
+            machine.clone(),
+        );
+        let (sensitive, busy) = (sensitive.clone(), busy.clone());
+        let harness = harness.map(str::to_owned);
+        open.connect_clicked(move |_| {
+            let (Some(app), Some(sheet)) = (app_weak.upgrade(), held.upgrade()) else {
+                return;
+            };
+            let cwd = entry.text().trim().to_owned();
+            sensitive(false);
+            busy.set_visible(true);
+            sheet.fail("");
+            let command = Command::NewSession {
+                cwd: cwd.clone(),
+                harness: harness.clone(),
+            };
+            let (machine, agent, held) =
+                (machine.clone(), harness.is_some(), Rc::downgrade(&sheet));
+            let (sensitive, busy) = (sensitive.clone(), busy.clone());
+            app.call(&machine.clone(), command, move |app, answer| {
+                let Some(sheet) = held.upgrade() else { return };
+                match answer {
+                    Ok(ServerMessage::SessionOpened { session, .. }) => {
+                        if let Some(m) = app.state.borrow_mut().machine_mut(&machine) {
+                            m.folders = crate::model::remembering_folder(&cwd, &m.folders);
+                        }
+                        app.save();
+                        sheet.dialog.close();
+                        if agent {
+                            app.select_session(SessionRef { machine, session });
+                        }
+                    }
+                    answer => {
+                        busy.set_visible(false);
+                        sensitive(true);
+                        sheet.fail(&match answer {
+                            Err(why) => why,
+                            _ => "The hub answered with something else.".to_owned(),
+                        });
+                    }
+                }
+            });
+        });
+    }
+    folder.grab_focus();
 }
 
 #[cfg(test)]

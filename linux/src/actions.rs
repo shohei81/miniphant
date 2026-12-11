@@ -57,6 +57,7 @@ fn bot_ref(value: &str) -> Option<BotRef> {
 pub fn install(app: &Rc<App>) {
     let window = &app.window;
     action(app, window, "new-bot", crate::assistant::new_bot);
+    action(app, window, "new-session", crate::sheets::new_session);
     action(app, window, "add-machine", |app| {
         sheets::pairing(app, None, None)
     });

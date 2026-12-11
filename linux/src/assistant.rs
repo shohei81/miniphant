@@ -1153,7 +1153,8 @@ impl BotPage {
             open.update_property(&[gtk::accessible::Property::Label(&format!(
                 "Open the connectors on “{machine}”"
             ))]);
-            let (weak, app_weak, title) = (Rc::downgrade(self), Rc::downgrade(app), machine.to_owned());
+            let (weak, app_weak, title) =
+                (Rc::downgrade(self), Rc::downgrade(app), machine.to_owned());
             open.connect_clicked(move |_| {
                 let (Some(page), Some(app)) = (weak.upgrade(), app_weak.upgrade()) else {
                     return;

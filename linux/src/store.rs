@@ -34,6 +34,9 @@ pub struct Record {
     /// The relay chosen for the machine in the app, over its hub's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
+    /// The folders sessions were opened in from this app, most recent first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
 }
 
 fn path() -> PathBuf {

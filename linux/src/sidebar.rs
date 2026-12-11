@@ -34,6 +34,7 @@ impl Sidebar {
         strip.append(&gtk::WindowControls::new(gtk::PackType::Start));
         strip.append(&widgets::spacer());
         let menu = gio::Menu::new();
+        menu.append(Some("New session…"), Some("win.new-session"));
         menu.append(Some("New bot…"), Some("win.new-bot"));
         menu.append(Some("Import bot…"), Some("win.import-bot"));
         menu.append(Some("Add machine…"), Some("win.add-machine"));

@@ -200,6 +200,7 @@ impl App {
             .map(|r| {
                 let mut machine = Machine::new(r.id.clone(), r.name.clone());
                 machine.relay = r.relay.clone();
+                machine.folders = r.folders.clone();
                 machine
             })
             .collect();
@@ -808,6 +809,7 @@ impl App {
                     id: m.id.clone(),
                     name: m.custom_name.clone(),
                     relay: m.relay.clone(),
+                    folders: m.folders.clone(),
                 })
                 .collect(),
             session: state.session.clone(),
