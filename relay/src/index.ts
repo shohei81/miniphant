@@ -90,6 +90,12 @@ function refuse(status: number, reason: string): Response {
 	return new Response(reason + "\n", { status });
 }
 
+/** The name hubs sign at registration, as a URL writes its host: in lower
+ * case and without the default port, which is how `mphd` stores it too. */
+export function relayHost(url: URL, env: Pick<Env, "RELAY_HOST">): string {
+	return env.RELAY_HOST ? new URL(`https://${env.RELAY_HOST}`).host : url.host;
+}
+
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const url = new URL(request.url);
@@ -105,7 +111,7 @@ export default {
 			return refuse(403, "this relay does not serve that hub");
 		}
 		const headers = new Headers(request.headers);
-		headers.set(HOST_HEADER, env.RELAY_HOST || url.host);
+		headers.set(HOST_HEADER, relayHost(url, env));
 		headers.set(HUB_HEADER, hub);
 		const object = env.HUB.get(env.HUB.idFromName(hub));
 		return object.fetch(new Request(request, { headers }));

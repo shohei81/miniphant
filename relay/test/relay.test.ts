@@ -2,6 +2,7 @@ import { abortAllDurableObjects, evictDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { relayHost } from "../src/index";
 import { base64, makeHub, type TestHub } from "./hubs";
 
 declare global {
@@ -153,6 +154,26 @@ describe("hub registration", () => {
 			const { peer } = await register(hub);
 			peer.socket.close(1000);
 		}
+	});
+
+	it("names itself as mphd does, without the default port", async () => {
+		const url = new URL(`https://${HOST}:443/v1/hub/${hubA.id}`);
+		expect(relayHost(url, {})).toBe(HOST);
+		expect(relayHost(url, { RELAY_HOST: "Relay.Example:443" })).toBe("relay.example");
+		expect(relayHost(url, { RELAY_HOST: "relay.example:8443" })).toBe("relay.example:8443");
+
+		// A hub that dialled the default port signs the name without it.
+		const response = await relay.fetch(url, {
+			headers: { Upgrade: "websocket", "CF-Connecting-IP": `198.51.100.${nextIp++}` },
+		});
+		expect(response.status).toBe(101);
+		const peer = new Peer(response.webSocket!);
+		const nonce = base64Bytes((await peer.json()).nonce as string);
+		peer.socket.send(
+			JSON.stringify({ t: "register", v: 1, cert: hubA.cert, sig: await sign(hubA, HOST, nonce), admit: [] }),
+		);
+		expect(await peer.json()).toMatchObject({ t: "registered" });
+		peer.socket.close(1000);
 	});
 
 	it("refuses an answer that proves nothing", async () => {

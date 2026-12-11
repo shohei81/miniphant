@@ -274,7 +274,10 @@ pub mod relay {
 
     /// A relay host as a person may type it: around spaces, with
     /// `wss://` or `https://` in front or `/` behind, which are dropped.
-    /// `None` if what is left is not a [`valid_host`].
+    /// It comes back as a URL names its host, which is how the relay knows
+    /// its own name and so what the hub signs: in lower case, and without
+    /// the port [`url`] reaches by default. `None` if what is left is not a
+    /// [`valid_host`].
     pub fn host(text: &str) -> Option<String> {
         let text = text.trim();
         let text = ["wss://", "https://"]
@@ -282,7 +285,34 @@ pub mod relay {
             .find_map(|scheme| text.strip_prefix(scheme))
             .unwrap_or(text);
         let host = text.trim_end_matches('/').to_ascii_lowercase();
-        valid_host(&host).then_some(host)
+        if !valid_host(&host) {
+            return None;
+        }
+        let (name, port) = split(&host);
+        let default = if loopback(name) { 80 } else { 443 };
+        match port.map(|port| (port.is_empty(), port.parse::<u16>())) {
+            Some((true, _)) => Some(name.to_owned()),
+            Some((_, Ok(port))) if port == default => Some(name.to_owned()),
+            Some((_, Ok(port))) => Some(format!("{name}:{port}")),
+            _ => Some(host),
+        }
+    }
+
+    /// A host's name and its port, if it has one.
+    fn split(host: &str) -> (&str, Option<&str>) {
+        match host.rsplit_once(':') {
+            Some((name, port)) if !port.contains(']') => (name, Some(port)),
+            _ => (host, None),
+        }
+    }
+
+    /// A relay on this machine, spoken to without TLS.
+    fn loopback(name: &str) -> bool {
+        name == "localhost"
+            || name == "[::1]"
+            || name
+                .parse::<std::net::Ipv4Addr>()
+                .is_ok_and(|ip| ip.is_loopback())
     }
 
     /// Where the relay `host` serves `path`. A relay on this machine is
@@ -290,16 +320,7 @@ pub mod relay {
     /// `wss`, checked against the web's root certificates. The device's
     /// session runs pinned inside either way.
     pub fn url(host: &str, path: &str) -> String {
-        let name = match host.rsplit_once(':') {
-            Some((name, port)) if !port.contains(']') => name,
-            _ => host,
-        };
-        let loopback = name == "localhost"
-            || name == "[::1]"
-            || name
-                .parse::<std::net::Ipv4Addr>()
-                .is_ok_and(|ip| ip.is_loopback());
-        let scheme = if loopback { "ws" } else { "wss" };
+        let scheme = if loopback(split(host).0) { "ws" } else { "wss" };
         format!("{scheme}://{host}/v{VERSION}/{path}")
     }
 
@@ -1748,6 +1769,23 @@ mod tests {
         );
         assert_eq!(relay::host("https://r.example/v1"), None);
         assert_eq!(relay::host(""), None);
+        // As the relay's own URL names it: the default port goes, any
+        // other stays.
+        for (typed, host) in [
+            ("r.example:443", "r.example"),
+            ("wss://R.example:443/", "r.example"),
+            ("r.example:", "r.example"),
+            ("r.example:0443", "r.example"),
+            ("r.example:80", "r.example:80"),
+            ("r.example:08443", "r.example:8443"),
+            ("[2001:db8::1]:443", "[2001:db8::1]"),
+            ("[2001:db8::1]", "[2001:db8::1]"),
+            ("localhost:80", "localhost"),
+            ("127.0.0.1:443", "127.0.0.1:443"),
+            ("localhost:8787", "localhost:8787"),
+        ] {
+            assert_eq!(relay::host(typed).as_deref(), Some(host), "{typed}");
+        }
         assert_eq!(
             relay::url("localhost.evil.example", "x"),
             "wss://localhost.evil.example/v1/x"

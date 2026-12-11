@@ -66,14 +66,15 @@ pub fn configured(home: &Path) -> Result<Option<String>> {
     };
     let settings: Settings =
         toml::from_str(&text).with_context(|| format!("{} is not valid", path.display()))?;
-    if !wire::valid_host(&settings.host) {
-        bail!(
+    // As stored by an older hub, a host may still name the default port.
+    match wire::host(&settings.host) {
+        Some(host) => Ok(Some(host)),
+        None => bail!(
             "{}: `{}` is not a relay host",
             path.display(),
             settings.host
-        );
+        ),
     }
-    Ok(Some(settings.host))
 }
 
 /// Makes the hub use the relay at `host`, or none, and returns the host as
