@@ -1,4 +1,5 @@
 import AppKit
+import DeviceRules
 import MphantFFI
 import SwiftUI
 
@@ -297,38 +298,121 @@ struct UpdatesSection: View {
 
 // MARK: - Settings › Devices
 
-/// The devices paired with the hub on this Mac, and the way to pair one more.
+/// The devices paired with the hub on this Mac, each with what it may do
+/// and when it was last connected, to rename or revoke; and the way to pair
+/// one more.
 struct HubDevicesSection: View {
     let model: AppModel
 
     var body: some View {
         let hub = model.localHub
-        SettingsSection(label: "Devices of the hub on this Mac") {
-            // A bot reaches the hub as a device of its own, which goes
-            // with the bot.
-            ForEach(hub.devices.filter { !$0.name.hasPrefix("bot:") }) { device in
+        // A bot reaches the hub as a device of its own, which goes with
+        // the bot.
+        let devices = hub.devices.filter { !$0.isBot }
+        // The times read "5 minutes ago" from now.
+        TimelineView(.periodic(from: .now, by: 30)) { timeline in
+            SettingsSection(label: "Devices of the hub on this Mac") {
+                ForEach(devices) { device in
+                    row(device, now: timeline.date)
+                }
                 SettingsRow(
-                    label: name(of: device), detail: device.control ? "Can control" : "Read-only"
+                    label: devices.contains { $0.name != HubInstall.device }
+                        ? "Pair another phone" : "Pair a phone",
+                    detail: "Shows a code for the Android app to scan"
                 ) {
-                    // Without its own device the app could not reach the
-                    // hub; removing the machine is the way to let go of it.
-                    if device.name != HubInstall.device {
-                        Button("Revoke") { model.revoking = device }
-                            .buttonStyle(.pill(height: Size.smallButton))
-                            .disabled(hub.busy)
-                    }
+                    Button("Pair") { model.pairingPhone = true }
+                        .buttonStyle(.pill(height: Size.smallButton))
                 }
             }
-            SettingsRow(label: "Pair a phone", detail: "Shows a code for the Android app to scan") {
-                Button("Pair") { model.pairingPhone = true }
-                    .buttonStyle(.pill(height: Size.smallButton))
+        }
+        // Again now and then: a device that connects meanwhile was seen.
+        .task {
+            while !Task.isCancelled {
+                await hub.loadDevices()
+                try? await Task.sleep(for: .seconds(30))
             }
         }
-        .task { await hub.loadDevices() }
+        if let failure = hub.failure {
+            ErrorLine(message: failure)
+                .padding(.horizontal, Space.x4)
+        }
     }
 
-    private func name(of device: LocalHub.Device) -> String {
-        device.name == HubInstall.device ? "\(device.name) · this app" : device.name
+    @ViewBuilder
+    private func row(_ device: PairedDevice, now: Date) -> some View {
+        let access = device.control ? "Can control" : "Read-only"
+        // Without its own device the app could not reach the hub; removing
+        // the machine is the way to let go of it.
+        if device.name == HubInstall.device {
+            SettingsRow(label: device.name, detail: "\(access) · This app")
+        } else {
+            SettingsRow(
+                label: device.name, detail: "\(access) · \(lastSeenText(device.lastSeen, now: now))"
+            ) {
+                HStack(spacing: Space.x8) {
+                    Button("Rename") { model.renamingDevice = device }
+                        .buttonStyle(.pill(height: Size.smallButton))
+                        .accessibilityLabel("Rename “\(device.name)”")
+                    Button("Revoke") { model.revoking = device }
+                        .buttonStyle(.pill(height: Size.smallButton))
+                        .accessibilityLabel("Revoke “\(device.name)”")
+                }
+                .disabled(model.localHub.busy)
+            }
+        }
+    }
+}
+
+/// Gives a device of the hub on this Mac another name. Its pairing link
+/// keeps working; the name is what the hub and this list call it.
+struct RenameDeviceSheet: View {
+    let model: AppModel
+    let device: PairedDevice
+
+    @Environment(\.dismiss) private var dismiss
+    @ViewState private var name = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let problem = deviceNameProblem(newName, taken: taken)
+        SheetFrame(
+            title: "Rename “\(device.name)”",
+            message:
+                "The device stays paired; only the name the hub and this list call it changes.",
+            width: Size.dialog
+        ) {
+            Field(label: "Name") {
+                TextBox(label: "Name", text: $name)
+                    .focused($focused)
+            }
+            if let problem, newName != device.name, !newName.isEmpty {
+                ErrorLine(message: problem)
+            }
+        } actions: {
+            Button("Cancel") { dismiss() }
+                .buttonStyle(.pill)
+                .keyboardShortcut(.cancelAction)
+            Button("Rename") {
+                model.rename(device, to: newName)
+                dismiss()
+            }
+            .buttonStyle(.pill(.primary))
+            .keyboardShortcut(.defaultAction)
+            .disabled(problem != nil || newName == device.name)
+        }
+        .onAppear {
+            name = device.name
+            focused = true
+        }
+    }
+
+    private var newName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The names of the other devices.
+    private var taken: Set<String> {
+        Set(model.localHub.devices.map(\.name).filter { $0 != device.name })
     }
 }
 

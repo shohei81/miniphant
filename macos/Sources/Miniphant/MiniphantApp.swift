@@ -142,6 +142,9 @@ private struct RootView: View {
                 model.revoke(device)
             }
         }
+        .sheet(item: $model.renamingDevice) { device in
+            RenameDeviceSheet(model: model, device: device)
+        }
         .sheet(item: $model.removingBot) { ref in
             ConfirmSheet(
                 title: "Remove “\(title(of: ref))”?",

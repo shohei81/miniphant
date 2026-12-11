@@ -11,7 +11,9 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "Miniphant",
-            dependencies: ["MphantFFI", "GhosttyKit", "NotificationRules", "ImportRules"],
+            dependencies: [
+                "MphantFFI", "GhosttyKit", "NotificationRules", "ImportRules", "DeviceRules",
+            ],
             path: "Sources/Miniphant",
             linkerSettings: [
                 // What libghostty needs from the system.
@@ -39,6 +41,12 @@ let package = Package(
         .testTarget(
             name: "ImportRulesTests", dependencies: ["ImportRules"],
             path: "Tests/ImportRulesTests"),
+        // The devices paired with the hub on this Mac, as `mphd devices`
+        // lists them, so `swift test` can check reading that list.
+        .target(name: "DeviceRules", path: "Sources/DeviceRules"),
+        .testTarget(
+            name: "DeviceRulesTests", dependencies: ["DeviceRules"],
+            path: "Tests/DeviceRulesTests"),
         .target(
             name: "MphantFFI",
             dependencies: ["mphant_ffiFFI"],

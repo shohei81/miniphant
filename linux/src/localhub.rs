@@ -81,7 +81,9 @@ pub fn devices() -> Result<Vec<Device>, String> {
     Ok(run(&["devices"])?
         .lines()
         .filter_map(|line| {
-            let (name, access) = line.split_once('\t')?;
+            // Then when it was last connected, which this list leaves out.
+            let mut fields = line.split('\t');
+            let (name, access) = (fields.next()?, fields.next()?);
             Some(Device {
                 name: name.to_owned(),
                 control: access == "control",

@@ -1,4 +1,5 @@
 import AppKit
+import DeviceRules
 import MphantFFI
 import NotificationRules
 import Observation
@@ -224,7 +225,9 @@ final class AppModel {
     /// True while the hub's uninstallation waits for confirmation.
     var uninstallingHub = false
     /// The device whose revocation waits for confirmation.
-    var revoking: LocalHub.Device?
+    var revoking: PairedDevice?
+    /// The device whose rename sheet is showing.
+    var renamingDevice: PairedDevice?
 
     /// A hub's refusal or failure, in its own words.
     struct Failure: Identifiable {
@@ -519,8 +522,12 @@ final class AppModel {
         changeHub { try self.localHub.removeCommandLine() }
     }
 
-    func revoke(_ device: LocalHub.Device) {
+    func revoke(_ device: PairedDevice) {
         changeHub { try await self.localHub.revoke(device) }
+    }
+
+    func rename(_ device: PairedDevice, to name: String) {
+        changeHub { try await self.localHub.renameDevice(device, to: name) }
     }
 
     /// Pairs a machine again. With the hub on this Mac the app does it by

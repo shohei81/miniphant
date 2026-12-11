@@ -104,3 +104,26 @@ fn a_device_name_that_reads_as_an_option_is_refused() {
         );
     }
 }
+
+#[test]
+fn devices_lists_every_paired_device_under_the_name_it_was_given_last() {
+    let home = Home::new("rename");
+    for args in [
+        &["pair", "phone", "--addr", "127.0.0.1:4747"][..],
+        &["pair", "tablet", "--read-only", "--addr", "127.0.0.1:4747"],
+        &["rename", "phone", "pixel"],
+    ] {
+        let output = home.run(args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+    let taken = home.run(&["rename", "pixel", "tablet"]);
+    assert!(!taken.status.success());
+    assert!(String::from_utf8_lossy(&taken.stderr).contains("already paired"));
+
+    let listed = home.run(&["devices"]);
+    assert!(listed.status.success(), "{listed:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&listed.stdout),
+        "pixel\tcontrol\tnever\ntablet\tread-only\tnever\n"
+    );
+}

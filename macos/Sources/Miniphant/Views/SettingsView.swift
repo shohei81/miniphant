@@ -460,8 +460,8 @@ private struct VoiceForm: View {
 
 // MARK: - Devices
 
-/// This device's pairings. Other devices are paired, listed and revoked on
-/// the hub's machine, with `mphd`.
+/// This device's pairings, and the devices of the hub on this Mac. Other
+/// hubs' devices are managed on their machines, with `mphd`.
 private struct DevicesPage: View {
     let model: AppModel
 
@@ -478,7 +478,7 @@ private struct DevicesPage: View {
             HubDevicesSection(model: model)
         }
         DetailText(
-            "The devices of a hub on another machine are managed there: “mphd pair <name>” prints a pairing link for a new device, “mphd devices” lists the paired ones, and “mphd revoke <name>” removes one."
+            "The devices of a hub on another machine are managed there: “mphd pair <name>” prints a pairing link for a new device, “mphd devices” lists the paired ones with when each was last connected, “mphd rename <name> <new-name>” renames one, and “mphd revoke <name>” removes one."
         )
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, Space.x4)

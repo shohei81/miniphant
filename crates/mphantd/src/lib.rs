@@ -349,6 +349,36 @@ impl Drop for Call {
     }
 }
 
+/// Notes when a device was last connected: as it connects, and as it
+/// leaves, however its connection ends.
+struct Presence {
+    home: PathBuf,
+    token_sha256: String,
+}
+
+impl Presence {
+    fn new(home: &Path, device: &Device) -> Self {
+        let presence = Self {
+            home: home.to_owned(),
+            token_sha256: device.token_sha256.clone(),
+        };
+        presence.mark();
+        presence
+    }
+
+    fn mark(&self) {
+        if let Err(e) = devices::mark_seen(&self.home, &self.token_sha256) {
+            eprintln!("mphd: {e:#}");
+        }
+    }
+}
+
+impl Drop for Presence {
+    fn drop(&mut self) {
+        self.mark();
+    }
+}
+
 impl Hub {
     fn publish(
         &self,
@@ -1669,6 +1699,10 @@ impl Hub {
             .await
             .context("handshake timed out")??;
         eprintln!("mphd: {} connected from {peer}", device.name);
+        // A bot's own device comes and goes with every call it makes, and
+        // is not listed among the user's devices.
+        let _presence =
+            (!device.name.starts_with("bot:")).then(|| Presence::new(&self.config.home, &device));
         let (mut sink, mut source) = ws.split();
         let mut state = self.state.subscribe();
         let mut bots = self.bots_json.subscribe();

@@ -1,3 +1,4 @@
+import DeviceRules
 import Foundation
 import Observation
 
@@ -55,13 +56,6 @@ final class LocalHub {
         case running
     }
 
-    /// A device paired with the hub.
-    struct Device: Identifiable, Equatable {
-        let name: String
-        let control: Bool
-        var id: String { name }
-    }
-
     struct Problem: LocalizedError {
         let message: String
         var errorDescription: String? { message }
@@ -77,7 +71,7 @@ final class LocalHub {
     private(set) var commandLine: String?
     /// False when that directory is not on the shell's search path.
     private(set) var commandLineOnPath = true
-    private(set) var devices: [Device] = []
+    private(set) var devices: [PairedDevice] = []
     /// The relay the hub uses (`mphd relay`), if any.
     private(set) var relay: String?
     /// Whether the hub is registered at that relay, as it last said.
@@ -367,8 +361,14 @@ final class LocalHub {
         return link
     }
 
-    func revoke(_ device: Device) async throws {
+    func revoke(_ device: PairedDevice) async throws {
         try await hub(["revoke", device.name])
+        devices = try await pairedDevices()
+    }
+
+    /// Gives a device another name; its pairing link keeps working.
+    func renameDevice(_ device: PairedDevice, to name: String) async throws {
+        try await hub(["rename", device.name, name])
         devices = try await pairedDevices()
     }
 
@@ -377,12 +377,8 @@ final class LocalHub {
         self.devices = devices
     }
 
-    private func pairedDevices() async throws -> [Device] {
-        try await hub(["devices"]).split(whereSeparator: \.isNewline).compactMap { line in
-            let fields = line.split(separator: "\t")
-            guard fields.count == 2 else { return nil }
-            return Device(name: String(fields[0]), control: fields[1] == "control")
-        }
+    private func pairedDevices() async throws -> [PairedDevice] {
+        try await DeviceRules.pairedDevices(in: hub(["devices"]))
     }
 
     /// Has the hub use the relay `host`, or none. The running hub follows

@@ -174,8 +174,10 @@ hub.
    (Pair a machine); the Mac and Linux apps take it in **Add machine**;
    another terminal runs `mph login <link>`.
 
-`mphd devices` lists what is paired and `mphd revoke <name>` ends one
-device's access.
+`mphd devices` lists what is paired and when each device was last
+connected, `mphd rename <name> <new-name>` renames one, and
+`mphd revoke <name>` ends one device's access. On a Mac whose app runs the
+hub, Settings › Devices does the same.
 
 ### Reaching the hub
 

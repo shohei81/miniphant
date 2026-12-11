@@ -14,7 +14,8 @@ const USAGE: &str = "usage: mphd [command]
   (none)                                        run the hub
   pair <device> [--read-only] [--addr host:port]  pair a device
   revoke <device>                               unpair a device
-  devices                                       list paired devices
+  rename <device> <new-name>                    give a paired device another name
+  devices                                       list paired devices, their access and when each was last connected
   relay <host>                                  also be reachable through the relay at host
   relay off                                     stop using the relay
   relay status                                  show the relay and whether the hub is registered
@@ -149,6 +150,7 @@ async fn main() -> Result<()> {
         [] => {}
         ["pair", name, ref options @ ..] => return pair(name, options),
         ["revoke", name] => return devices::revoke(&home, name),
+        ["rename", from, to] => return devices::rename(&home, from, to),
         ["relay", "id"] => {
             println!("{}", hex::encode(&mphantd::fingerprint(&home)?));
             return Ok(());
@@ -173,13 +175,27 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         ["devices"] => {
+            let seen = devices::last_seen(&home)?;
             for device in devices::list(&home)? {
                 let access = if device.control {
                     "control"
                 } else {
                     "read-only"
                 };
-                println!("{}\t{access}", device.name);
+                // In the local time zone with its offset, for people and
+                // the apps alike.
+                let at = seen
+                    .get(&device.token_sha256)
+                    .and_then(|&at| chrono::DateTime::from_timestamp(i64::try_from(at).ok()?, 0))
+                    .map_or_else(
+                        || "never".to_owned(),
+                        |at| {
+                            at.with_timezone(&chrono::Local)
+                                .format("%Y-%m-%dT%H:%M:%S%:z")
+                                .to_string()
+                        },
+                    );
+                println!("{}\t{access}\t{at}", device.name);
             }
             return Ok(());
         }
