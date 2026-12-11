@@ -103,7 +103,10 @@ struct BotChatView: View {
             }
             LazyVStack(alignment: .leading, spacing: Space.x14) {
                 ForEach(Entry.grouping(chat.messages)) { entry in
-                    EntryView(entry: entry)
+                    EntryView(model: model, machine: machine, bot: bot, entry: entry) {
+                        // The answer comes at the end of the conversation.
+                        atBottom = true
+                    }
                 }
             }
             ForEach(Array(approvals.enumerated()), id: \.element.id) { index, approval in
@@ -153,7 +156,11 @@ struct BotChatView: View {
         VStack(alignment: .leading, spacing: Space.x8) {
             if let call = model.call, call.ref == ref {
                 if case .ended(let obstacle) = call.phase {
-                    CallEnded(model: model, obstacle: obstacle)
+                    // What the hub also wrote into the conversation is
+                    // shown there, with what can be done about it.
+                    if call.problem == nil {
+                        CallEnded(model: model, obstacle: obstacle)
+                    }
                     composer
                 } else {
                     CallBar(model: model, call: call, title: bot.title)
@@ -232,7 +239,12 @@ private enum Entry: Identifiable {
 }
 
 private struct EntryView: View {
+    let model: AppModel
+    let machine: MachineConnection
+    let bot: Bot
     let entry: Entry
+    /// Runs when the bot was asked to answer a failed message again.
+    let onRetry: () -> Void
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -269,7 +281,8 @@ private struct EntryView: View {
         case .action:
             StepLine(message: message)
         case .problem:
-            ErrorLine(message: message.text, style: .chat)
+            ProblemLine(
+                model: model, machine: machine, bot: bot, message: message, onRetry: onRetry)
         }
     }
 

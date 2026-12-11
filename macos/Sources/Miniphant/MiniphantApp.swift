@@ -119,6 +119,12 @@ private struct RootView: View {
                 model.startNewChat(ref)
             }
         }
+        .sheet(item: $model.addingKey) { request in
+            AddKeySheet(request: request)
+        }
+        .sheet(item: $model.problemDetail) { ref in
+            ProblemDetailSheet(model: model, ref: ref)
+        }
         .sheet(item: $model.failure) { failure in
             FailureSheet(failure: failure)
         }

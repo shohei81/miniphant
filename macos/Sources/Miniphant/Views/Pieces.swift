@@ -675,14 +675,17 @@ struct Well: View {
     /// Lines shown before the well scrolls.
     /// `nil` shows every line, as a code block in a message does.
     var maxLines: Int? = 12
+    /// For prose a machine wrote, such as an error: its lines wrap at the
+    /// well's width instead of scrolling sideways.
+    var wraps = false
     @Environment(\.theme) private var theme
 
     var body: some View {
-        ScrollView(maxLines == nil ? .horizontal : [.horizontal, .vertical]) {
+        ScrollView(wraps ? .vertical : maxLines == nil ? .horizontal : [.horizontal, .vertical]) {
             Text(text)
                 .text(.mono)
                 .textSelection(.enabled)
-                .fixedSize()
+                .fixedSize(horizontal: !wraps, vertical: true)
                 .overlayScrollers()
                 .padding(.horizontal, Space.x12)
                 .padding(.vertical, Space.x10)

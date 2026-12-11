@@ -16,6 +16,10 @@ final class ChatLog {
     @ObservationIgnored var followed = false
     /// Live messages that arrived while a history request was under way.
     @ObservationIgnored private var arrivedWhileLoading: [ChatMessage]?
+    /// Problems whose fix was applied on this device since they were shown:
+    /// the key was stored, or the bot got another engine. Trying again can
+    /// work now, whatever the hub said when it wrote them.
+    private(set) var fixed: Set<UInt64> = []
 
     /// The newest thing the bot itself said.
     var lastReply: ChatMessage? {
@@ -30,7 +34,24 @@ final class ChatLog {
 
     func clear() {
         messages = []
+        fixed = []
         if arrivedWhileLoading != nil { arrivedWhileLoading = [] }
+    }
+
+    /// A key was stored under `secret`: what failed for want of it can be
+    /// tried again.
+    func keyStored(_ secret: String) {
+        markFixed { $0.fix == .addKey && $0.secret == secret }
+    }
+
+    /// The bot was given another engine or model.
+    func engineChanged() {
+        markFixed { $0.fix == .changeEngine }
+    }
+
+    private func markFixed(where applies: (Problem) -> Bool) {
+        let seqs = messages.filter { $0.problem.map(applies) == true }.map(\.seq)
+        if !fixed.isSuperset(of: seqs) { fixed.formUnion(seqs) }
     }
 
     func beginLoading() {

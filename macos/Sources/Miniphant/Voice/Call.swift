@@ -33,8 +33,8 @@ final class Call {
     /// When sound began to flow; the call's length is counted from here.
     private(set) var startedAt: Date?
     /// The conversation's last message when the call began; what the call
-    /// shows was said after it.
-    private var since: UInt64 = 0
+    /// shows, and what the hub writes about it, comes after it.
+    private(set) var since: UInt64 = 0
     @ObservationIgnored private var meter: Task<Void, Never>?
 
     @ObservationIgnored private var audio: CallAudio?
@@ -117,6 +117,23 @@ final class Call {
         placed = false
         hangUp()
         phase = .ended(CallObstacle(message: reason))
+    }
+
+    /// The hub ended the call. A reason that is a sentence of its own says
+    /// what went wrong; anything else is a few words about an ordinary end.
+    func finish(hubReason reason: String?) {
+        guard let reason else { return finish("The call ended.") }
+        finish(reason.hasSuffix(".") ? reason : "The call ended: \(reason).")
+    }
+
+    /// The problem message the hub wrote into the conversation about why
+    /// this call was not placed or ended, once it has arrived. The sentence
+    /// is shown there, with what can be done about it.
+    var problem: ChatMessage? {
+        guard case .ended(let obstacle) = phase else { return nil }
+        return machine.chat(for: ref.bot).messages.last {
+            $0.seq > since && $0.problem?.voice == true && $0.text == obstacle.message
+        }
     }
 
     func toggleMute() {

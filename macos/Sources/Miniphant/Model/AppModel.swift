@@ -111,6 +111,28 @@ final class AppModel {
     /// The bot whose removal, or whose new conversation, waits for confirmation.
     var removingBot: BotRef?
     var resettingBot: BotRef?
+    /// The key a problem message asks for, while the sheet that takes it
+    /// is open.
+    var addingKey: KeyRequest?
+    /// The problem message whose technical detail is on show.
+    var problemDetail: ProblemRef?
+
+    /// A key a bot's problem can be fixed with: the sentence that asks for
+    /// it, and the name the hub's vault keeps it under.
+    struct KeyRequest: Identifiable {
+        let machine: MachineConnection
+        let sentence: String
+        let secret: String
+        var id: String { secret }
+    }
+
+    /// A problem message in a bot's conversation.
+    struct ProblemRef: Hashable, Identifiable {
+        let bot: BotRef
+        let seq: UInt64
+        var id: ProblemRef { self }
+    }
+
     /// What a hub answered to an action that has no form to show it in.
     var failure: Failure?
 
@@ -223,7 +245,7 @@ final class AppModel {
         }
         machine.onCallEnded = { [weak self, weak machine] reason in
             guard let call = self?.call, call.machine === machine else { return }
-            call.finish(reason.map { "The call ended: \($0)." } ?? "The call ended.")
+            call.finish(hubReason: reason)
         }
         machine.onNotice = { [weak self, weak machine] notice in
             guard let self, let machine else { return }

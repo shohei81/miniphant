@@ -177,8 +177,11 @@ final class MachineConnection: Identifiable {
         try await liveHub().engines()
     }
 
+    /// Stores a secret in the hub's vault. Problems that asked for a key
+    /// under that name can be tried again from now on.
     func setSecret(_ secret: String, named name: String) async throws {
         try await liveHub().setSecret(name: name, secret: secret)
+        chats.values.forEach { $0.keyStored(name) }
     }
 
     func createBot(
@@ -194,9 +197,13 @@ final class MachineConnection: Identifiable {
         _ name: String, title: String, engine: String, model: String?, cwd: String?,
         instructions: String
     ) async throws {
+        let before = bot(named: name)
         try await liveHub().editBot(
             bot: name, title: title, engine: engine, model: model, cwd: cwd,
             instructions: instructions)
+        if before?.engine != engine || before?.model != model {
+            chats[name]?.engineChanged()
+        }
     }
 
     func instructions(of bot: String) async throws -> String {
@@ -213,6 +220,18 @@ final class MachineConnection: Identifiable {
 
     func stop(_ bot: String) async throws {
         try await liveHub().stop(bot: bot)
+    }
+
+    /// Has the bot answer again the message that ended in the problem
+    /// message `problem`, without the user typing it again.
+    func retry(_ problem: UInt64, bot: String) async throws {
+        _ = try await liveHub().retry(bot: bot, problem: problem)
+    }
+
+    /// The error behind a problem message as the hub kept it, with keys and
+    /// tokens removed.
+    func problemDetail(_ problem: UInt64, bot: String) async throws -> String {
+        try await liveHub().problemDetail(bot: bot, problem: problem)
     }
 
     func newChat(with bot: String) async throws {
