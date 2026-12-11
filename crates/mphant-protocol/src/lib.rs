@@ -18,7 +18,8 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// commands added since; see [`Command::since`].
 ///
 /// - 1: memory and user notes, bot archives.
-pub const PROTOCOL_VERSION: u32 = 1;
+/// - 2: a session's conversation as chat messages.
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Largest piece of an archive carried by one message.
 pub const TRANSFER_CHUNK_BYTES: usize = 256 * 1024;
@@ -153,6 +154,11 @@ pub struct Session {
     pub status: String,
     pub title: Option<String>,
     pub cwd: Option<String>,
+    /// Whether the hub reads this agent's conversation, so that
+    /// [`Command::SessionChat`] shows it as messages. False from hubs that
+    /// do not say.
+    #[serde(default)]
+    pub chat: bool,
 }
 
 /// A named assistant on a machine. A bot keeps its instructions, memory and
@@ -572,6 +578,18 @@ pub enum Command {
     /// Drops a transfer and what the hub holds for it. Transfers also end
     /// with their connection.
     EndTransfer { transfer: u64 },
+    /// Reads the last `limit` messages of a session's conversation, as its
+    /// harness wrote them into its transcript, and follows it on this
+    /// connection: changes arrive as [`ServerMessage::SessionChat`] and
+    /// [`ServerMessage::SessionCleared`] until [`Command::LeaveSessionChat`]
+    /// or the connection ends. Answered with
+    /// [`ServerMessage::SessionHistory`], which replaces whatever the client
+    /// held for the session: message numbers start over with each reading.
+    /// Only for a session whose [`Session::chat`] is true; read-only
+    /// devices may ask.
+    SessionChat { session: String, limit: u32 },
+    /// Stops following a session's conversation on this connection.
+    LeaveSessionChat { session: String },
 }
 
 impl Command {
@@ -590,6 +608,7 @@ impl Command {
             | Self::Push { .. }
             | Self::ImportBot { .. }
             | Self::EndTransfer { .. } => 1,
+            Self::SessionChat { .. } | Self::LeaveSessionChat { .. } => 2,
             _ => 0,
         }
     }
@@ -656,6 +675,26 @@ pub enum ServerMessage {
     History {
         id: u64,
         messages: Vec<ChatMessage>,
+    },
+    /// Answers [`Command::SessionChat`], oldest first. A message that is
+    /// not `done` is a step still running, or waiting for the user while
+    /// the session's status is `blocked`.
+    SessionHistory {
+        id: u64,
+        session: String,
+        messages: Vec<ChatMessage>,
+    },
+    /// A new message in a followed session's conversation, or a newer
+    /// version of one already sent: a known `seq` replaces the old one.
+    SessionChat {
+        session: String,
+        message: ChatMessage,
+    },
+    /// The followed session went on in another conversation, e.g. the user
+    /// started a new one in the terminal: forget its messages; the new
+    /// conversation's follow.
+    SessionCleared {
+        session: String,
     },
     /// Answers [`Command::Engines`].
     Engines {
@@ -729,6 +768,7 @@ impl ServerMessage {
             Self::Done { id }
             | Self::Text { id, .. }
             | Self::History { id, .. }
+            | Self::SessionHistory { id, .. }
             | Self::Engines { id, .. }
             | Self::Retrying { id, .. }
             | Self::Voice { id, .. }
@@ -744,6 +784,8 @@ impl ServerMessage {
             | Self::Chat { .. }
             | Self::Answered { .. }
             | Self::Cleared { .. }
+            | Self::SessionChat { .. }
+            | Self::SessionCleared { .. }
             | Self::CallInterrupted
             | Self::CallEnded { .. }
             | Self::Notice { .. } => None,
@@ -892,5 +934,13 @@ mod tests {
         let import: Command = serde_json::from_str(r#"{"type":"import_bot","transfer":3}"#).unwrap();
         let careful = Command::ImportBot { transfer: 3, name: None, replace: false, trust: false };
         assert_eq!(import, careful);
+
+        // A session from a hub that reads no transcripts has no chat, and
+        // a hub of version 1 is not asked for one.
+        let session = r#"{"id":"t","pane_id":"w1:p1","workspace":"w","agent":"codex","status":"idle","title":null,"cwd":null}"#;
+        assert!(!serde_json::from_str::<Session>(session).unwrap().chat);
+        let chat = Command::SessionChat { session: "t".into(), limit: 50 };
+        assert_eq!(chat.since(), 2);
+        assert_eq!(Command::LeaveSessionChat { session: "t".into() }.since(), 2);
     }
 }

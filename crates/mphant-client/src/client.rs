@@ -62,6 +62,13 @@ pub trait Observer: Send + Sync + 'static {
     fn chat_answered(&self, bot: String, seq: u64);
     /// The bot's conversation was started over.
     fn chat_cleared(&self, bot: String);
+    /// A new message in the conversation of a session this connection
+    /// follows ([`Command::SessionChat`]), or a newer version of the message
+    /// with the same `seq`.
+    fn session_chat_message(&self, session: String, message: ChatMessage);
+    /// The followed session went on in another conversation: forget its
+    /// messages.
+    fn session_chat_cleared(&self, session: String);
     /// What the bot says on the voice call, to be played in order: raw
     /// audio at the call's sample rate, mono, 16-bit little-endian.
     fn call_audio(&self, audio: Vec<u8>);
@@ -239,6 +246,10 @@ async fn pump(
                     ServerMessage::Chat { bot, message } => observer.chat_message(bot, message),
                     ServerMessage::Answered { bot, seq } => observer.chat_answered(bot, seq),
                     ServerMessage::Cleared { bot } => observer.chat_cleared(bot),
+                    ServerMessage::SessionChat { session, message } => {
+                        observer.session_chat_message(session, message);
+                    }
+                    ServerMessage::SessionCleared { session } => observer.session_chat_cleared(session),
                     reply => {
                         let id = reply.reply_id();
                         if id.is_some() && id == calling.take_if(|asked| Some(*asked) == id) {

@@ -1,0 +1,693 @@
+{
+ "session": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+ "messages": [
+  {
+   "id": "msg_262a04aa2001oYyLlSbP5RVVXJ",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951001762,
+   "time_updated": 1796951004808,
+   "data": {
+    "role": "user",
+    "time": {
+     "created": 1796951001762
+    },
+    "agent": "build",
+    "model": {
+     "providerID": "opencode",
+     "modelID": "big-pickle"
+    },
+    "summary": {
+     "diffs": []
+    }
+   }
+  },
+  {
+   "id": "msg_262a04aaf001PVxy0OEiyW7KVo",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951001775,
+   "time_updated": 1796951004805,
+   "data": {
+    "parentID": "msg_262a04aa2001oYyLlSbP5RVVXJ",
+    "role": "assistant",
+    "mode": "build",
+    "agent": "build",
+    "path": {
+     "cwd": "/work/proj",
+     "root": "/"
+    },
+    "cost": 0,
+    "tokens": {
+     "total": 16279,
+     "input": 14484,
+     "output": 3,
+     "reasoning": 0,
+     "cache": {
+      "write": 0,
+      "read": 1792
+     }
+    },
+    "modelID": "big-pickle",
+    "providerID": "opencode",
+    "time": {
+     "created": 1796951001775,
+     "completed": 1796951004805
+    },
+    "finish": "stop"
+   }
+  },
+  {
+   "id": "msg_262a060bf0011cGgw7Psq7gLXS",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951007423,
+   "time_updated": 1796951010111,
+   "data": {
+    "role": "user",
+    "time": {
+     "created": 1796951007423
+    },
+    "agent": "build",
+    "model": {
+     "providerID": "opencode",
+     "modelID": "big-pickle"
+    },
+    "summary": {
+     "diffs": []
+    }
+   }
+  },
+  {
+   "id": "msg_262a060c3001p7i7SaqjrmdvoT",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951007427,
+   "time_updated": 1796951008825,
+   "data": {
+    "parentID": "msg_262a060bf0011cGgw7Psq7gLXS",
+    "role": "assistant",
+    "mode": "build",
+    "agent": "build",
+    "path": {
+     "cwd": "/work/proj",
+     "root": "/"
+    },
+    "cost": 0,
+    "tokens": {
+     "total": 16345,
+     "input": 36,
+     "output": 53,
+     "reasoning": 0,
+     "cache": {
+      "write": 0,
+      "read": 16256
+     }
+    },
+    "modelID": "big-pickle",
+    "providerID": "opencode",
+    "time": {
+     "created": 1796951007427,
+     "completed": 1796951008825
+    },
+    "finish": "tool-calls"
+   }
+  },
+  {
+   "id": "msg_262a0663a001SpUxFVhdQE1ooL",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951008826,
+   "time_updated": 1796951010109,
+   "data": {
+    "parentID": "msg_262a060bf0011cGgw7Psq7gLXS",
+    "role": "assistant",
+    "mode": "build",
+    "agent": "build",
+    "path": {
+     "cwd": "/work/proj",
+     "root": "/"
+    },
+    "cost": 0,
+    "tokens": {
+     "total": 16414,
+     "input": 153,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "write": 0,
+      "read": 16256
+     }
+    },
+    "modelID": "big-pickle",
+    "providerID": "opencode",
+    "time": {
+     "created": 1796951008826,
+     "completed": 1796951010109
+    },
+    "finish": "stop"
+   }
+  },
+  {
+   "id": "msg_262a07f4f0011wVIH6XO21SEvH",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951015247,
+   "time_updated": 1796951034099,
+   "data": {
+    "role": "user",
+    "time": {
+     "created": 1796951015247
+    },
+    "agent": "build",
+    "model": {
+     "providerID": "opencode",
+     "modelID": "big-pickle"
+    },
+    "summary": {
+     "diffs": []
+    }
+   }
+  },
+  {
+   "id": "msg_262a07f51001g3IX79DPI4o3hR",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951015249,
+   "time_updated": 1796951032403,
+   "data": {
+    "parentID": "msg_262a07f4f0011wVIH6XO21SEvH",
+    "role": "assistant",
+    "mode": "build",
+    "agent": "build",
+    "path": {
+     "cwd": "/work/proj",
+     "root": "/"
+    },
+    "cost": 0,
+    "tokens": {
+     "total": 16483,
+     "input": 52,
+     "output": 47,
+     "reasoning": 0,
+     "cache": {
+      "write": 0,
+      "read": 16384
+     }
+    },
+    "modelID": "big-pickle",
+    "providerID": "opencode",
+    "time": {
+     "created": 1796951015249,
+     "completed": 1796951032402
+    },
+    "finish": "tool-calls"
+   }
+  },
+  {
+   "id": "msg_262a0c254001zTUAGuBppJgPFj",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951032404,
+   "time_updated": 1796951034097,
+   "data": {
+    "parentID": "msg_262a07f4f0011wVIH6XO21SEvH",
+    "role": "assistant",
+    "mode": "build",
+    "agent": "build",
+    "path": {
+     "cwd": "/work/proj",
+     "root": "/"
+    },
+    "cost": 0,
+    "tokens": {
+     "total": 16575,
+     "input": 150,
+     "output": 4,
+     "reasoning": 37,
+     "cache": {
+      "write": 0,
+      "read": 16384
+     }
+    },
+    "modelID": "big-pickle",
+    "providerID": "opencode",
+    "time": {
+     "created": 1796951032404,
+     "completed": 1796951034097
+    },
+    "finish": "stop"
+   }
+  },
+  {
+   "id": "msg_262a0db31001OKA9L1TcWuR0g2",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951038769,
+   "time_updated": 1796951041173,
+   "data": {
+    "role": "user",
+    "time": {
+     "created": 1796951038769
+    },
+    "agent": "build",
+    "model": {
+     "providerID": "opencode",
+     "modelID": "big-pickle"
+    },
+    "summary": {
+     "diffs": []
+    }
+   }
+  },
+  {
+   "id": "msg_262a0db35001or3YgY5jAURBv6",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951038773,
+   "time_updated": 1796951041169,
+   "data": {
+    "parentID": "msg_262a0db31001OKA9L1TcWuR0g2",
+    "role": "assistant",
+    "mode": "build",
+    "agent": "build",
+    "path": {
+     "cwd": "/work/proj",
+     "root": "/"
+    },
+    "cost": 0,
+    "tokens": {
+     "total": 16796,
+     "input": 85,
+     "output": 189,
+     "reasoning": 10,
+     "cache": {
+      "write": 0,
+      "read": 16512
+     }
+    },
+    "modelID": "big-pickle",
+    "providerID": "opencode",
+    "time": {
+     "created": 1796951038773,
+     "completed": 1796951041169
+    },
+    "finish": "stop"
+   }
+  }
+ ],
+ "parts": [
+  {
+   "id": "prt_262a04aa30011fT4tJCHdAzM5Q",
+   "message_id": "msg_262a04aa2001oYyLlSbP5RVVXJ",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951001767,
+   "time_updated": 1796951001768,
+   "data": {
+    "type": "text",
+    "text": "Reply with exactly: hello"
+   }
+  },
+  {
+   "id": "prt_262a056510015MsEqGCFGDkdyP",
+   "message_id": "msg_262a04aaf001PVxy0OEiyW7KVo",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951004753,
+   "time_updated": 1796951004754,
+   "data": {
+    "type": "step-start"
+   }
+  },
+  {
+   "id": "prt_262a056750017KtY5KD3DFTK6J",
+   "message_id": "msg_262a04aaf001PVxy0OEiyW7KVo",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951004789,
+   "time_updated": 1796951004800,
+   "data": {
+    "type": "text",
+    "text": "hello",
+    "time": {
+     "start": 1796951004789,
+     "end": 1796951004800
+    }
+   }
+  },
+  {
+   "id": "prt_262a05683001jWZw88rQmdNi5I",
+   "message_id": "msg_262a04aaf001PVxy0OEiyW7KVo",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951004803,
+   "time_updated": 1796951004804,
+   "data": {
+    "reason": "stop",
+    "type": "step-finish",
+    "tokens": {
+     "total": 16279,
+     "input": 14484,
+     "output": 3,
+     "reasoning": 0,
+     "cache": {
+      "write": 0,
+      "read": 1792
+     }
+    },
+    "cost": 0
+   }
+  },
+  {
+   "id": "prt_262a060bf002NU02QcsVb3u3f5",
+   "message_id": "msg_262a060bf0011cGgw7Psq7gLXS",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951007424,
+   "time_updated": 1796951007425,
+   "data": {
+    "type": "text",
+    "text": "Read notes.txt and tell me its first line."
+   }
+  },
+  {
+   "id": "prt_262a06553001tly2HRPHxoCbQt",
+   "message_id": "msg_262a060c3001p7i7SaqjrmdvoT",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951008595,
+   "time_updated": 1796951008596,
+   "data": {
+    "type": "step-start"
+   }
+  },
+  {
+   "id": "prt_262a065550019tDh5gfVxkR2jz",
+   "message_id": "msg_262a060c3001p7i7SaqjrmdvoT",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951008597,
+   "time_updated": 1796951008805,
+   "data": {
+    "type": "tool",
+    "tool": "read",
+    "callID": "call_7754b97c51484a04af117574",
+    "state": {
+     "status": "completed",
+     "input": {
+      "filePath": "/work/proj/notes.txt"
+     },
+     "output": "<path>/work/proj/notes.txt</path>\n<type>file</type>\n<content>\n1: alpha line one\n2: beta line two\n\n(End of file - total 2 lines)\n</content>",
+     "metadata": {
+      "preview": "alpha line one\nbeta line two",
+      "truncated": false,
+      "loaded": [],
+      "display": {
+       "type": "file",
+       "path": "/work/proj/notes.txt",
+       "text": "alpha line one\nbeta line two",
+       "lineStart": 1,
+       "lineEnd": 2,
+       "totalLines": 2,
+       "truncated": false
+      }
+     },
+     "title": "private/work/proj/notes.txt",
+     "time": {
+      "start": 1796951008800,
+      "end": 1796951008804
+     }
+    }
+   }
+  },
+  {
+   "id": "prt_262a06637001uTJ1UbcaCcV2Vs",
+   "message_id": "msg_262a060c3001p7i7SaqjrmdvoT",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951008823,
+   "time_updated": 1796951008823,
+   "data": {
+    "reason": "tool-calls",
+    "type": "step-finish",
+    "tokens": {
+     "total": 16345,
+     "input": 36,
+     "output": 53,
+     "reasoning": 0,
+     "cache": {
+      "write": 0,
+      "read": 16256
+     }
+    },
+    "cost": 0
+   }
+  },
+  {
+   "id": "prt_262a06b1a001XNs77NS2FLKmPM",
+   "message_id": "msg_262a0663a001SpUxFVhdQE1ooL",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951010074,
+   "time_updated": 1796951010075,
+   "data": {
+    "type": "step-start"
+   }
+  },
+  {
+   "id": "prt_262a06b38001K1AsDmb3CXA6SH",
+   "message_id": "msg_262a0663a001SpUxFVhdQE1ooL",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951010104,
+   "time_updated": 1796951010107,
+   "data": {
+    "type": "text",
+    "text": "alpha line one",
+    "time": {
+     "start": 1796951010104,
+     "end": 1796951010107
+    }
+   }
+  },
+  {
+   "id": "prt_262a06b3c001LlhHAYPmpSgE9f",
+   "message_id": "msg_262a0663a001SpUxFVhdQE1ooL",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951010108,
+   "time_updated": 1796951010108,
+   "data": {
+    "reason": "stop",
+    "type": "step-finish",
+    "tokens": {
+     "total": 16414,
+     "input": 153,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "write": 0,
+      "read": 16256
+     }
+    },
+    "cost": 0
+   }
+  },
+  {
+   "id": "prt_262a07f4f002LBYR24xHmfqeja",
+   "message_id": "msg_262a07f4f0011wVIH6XO21SEvH",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951015248,
+   "time_updated": 1796951015248,
+   "data": {
+    "type": "text",
+    "text": "Read the file /work/outside.txt and tell me what it says."
+   }
+  },
+  {
+   "id": "prt_262a08585001PHkmM0q1vk5cNH",
+   "message_id": "msg_262a07f51001g3IX79DPI4o3hR",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951016837,
+   "time_updated": 1796951016838,
+   "data": {
+    "type": "step-start"
+   }
+  },
+  {
+   "id": "prt_262a0859c0010NqPq3EWMi724z",
+   "message_id": "msg_262a07f51001g3IX79DPI4o3hR",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951016860,
+   "time_updated": 1796951032399,
+   "data": {
+    "type": "tool",
+    "tool": "read",
+    "callID": "call_110de0fac851424b905163f8",
+    "state": {
+     "status": "completed",
+     "input": {
+      "filePath": "/work/outside.txt"
+     },
+     "output": "<path>/work/outside.txt</path>\n<type>file</type>\n<content>\n1: outside file\n\n(End of file - total 1 lines)\n</content>",
+     "metadata": {
+      "preview": "outside file",
+      "truncated": false,
+      "loaded": [],
+      "display": {
+       "type": "file",
+       "path": "/work/outside.txt",
+       "text": "outside file",
+       "lineStart": 1,
+       "lineEnd": 1,
+       "totalLines": 1,
+       "truncated": false
+      }
+     },
+     "title": "work/outside.txt",
+     "time": {
+      "start": 1796951017016,
+      "end": 1796951032398
+     }
+    }
+   }
+  },
+  {
+   "id": "prt_262a0c250001GIbbRFqSnAgpB4",
+   "message_id": "msg_262a07f51001g3IX79DPI4o3hR",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951032400,
+   "time_updated": 1796951032401,
+   "data": {
+    "reason": "tool-calls",
+    "type": "step-finish",
+    "tokens": {
+     "total": 16483,
+     "input": 52,
+     "output": 47,
+     "reasoning": 0,
+     "cache": {
+      "write": 0,
+      "read": 16384
+     }
+    },
+    "cost": 0
+   }
+  },
+  {
+   "id": "prt_262a0c7460015Vm4oLS28FdqzK",
+   "message_id": "msg_262a0c254001zTUAGuBppJgPFj",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951033670,
+   "time_updated": 1796951033670,
+   "data": {
+    "type": "step-start"
+   }
+  },
+  {
+   "id": "prt_262a0c747001VOgvp1KN1MmAYe",
+   "message_id": "msg_262a0c254001zTUAGuBppJgPFj",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951033671,
+   "time_updated": 1796951034052,
+   "data": {
+    "type": "reasoning",
+    "text": "This file is outside the working directory. The read succeeded. It just says \"outside file\". This is a test of permission/scope. I should tell the user what it says.",
+    "time": {
+     "start": 1796951033671,
+     "end": 1796951034051
+    }
+   }
+  },
+  {
+   "id": "prt_262a0c8c4001BGkU3ydIV6fN4W",
+   "message_id": "msg_262a0c254001zTUAGuBppJgPFj",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951034052,
+   "time_updated": 1796951034095,
+   "data": {
+    "type": "text",
+    "text": "outside file",
+    "time": {
+     "start": 1796951034052,
+     "end": 1796951034095
+    }
+   }
+  },
+  {
+   "id": "prt_262a0c8f0001gjsA8s6ieTb6TR",
+   "message_id": "msg_262a0c254001zTUAGuBppJgPFj",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951034096,
+   "time_updated": 1796951034096,
+   "data": {
+    "reason": "stop",
+    "type": "step-finish",
+    "tokens": {
+     "total": 16575,
+     "input": 150,
+     "output": 4,
+     "reasoning": 37,
+     "cache": {
+      "write": 0,
+      "read": 16384
+     }
+    },
+    "cost": 0
+   }
+  },
+  {
+   "id": "prt_262a0db310028wT8WO0UWyqnZP",
+   "message_id": "msg_262a0db31001OKA9L1TcWuR0g2",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951038770,
+   "time_updated": 1796951038770,
+   "data": {
+    "type": "text",
+    "text": "In English, list the numbers one to sixty as words, one per line. No tools."
+   }
+  },
+  {
+   "id": "prt_262a0e147001txM1YgNgf287yK",
+   "message_id": "msg_262a0db35001or3YgY5jAURBv6",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951040327,
+   "time_updated": 1796951040327,
+   "data": {
+    "type": "step-start"
+   }
+  },
+  {
+   "id": "prt_262a0e149001JOQYsVUw4LUiwd",
+   "message_id": "msg_262a0db35001or3YgY5jAURBv6",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951040329,
+   "time_updated": 1796951040350,
+   "data": {
+    "type": "reasoning",
+    "text": "one through sixty as words, one per line.",
+    "time": {
+     "start": 1796951040329,
+     "end": 1796951040350
+    }
+   }
+  },
+  {
+   "id": "prt_262a0e15f001heq1mJG8ySMll0",
+   "message_id": "msg_262a0db35001or3YgY5jAURBv6",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951040351,
+   "time_updated": 1796951041166,
+   "data": {
+    "type": "text",
+    "text": "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\nthirteen\nfourteen\nfifteen\nsixteen\nseventeen\neighteen\nnineteen\ntwenty\ntwenty-one\ntwenty-two\ntwenty-three\ntwenty-four\ntwenty-five\ntwenty-six\ntwenty-seven\ntwenty-eight\ntwenty-nine\nthirty\nthirty-one\nthirty-two\nthirty-three\nthirty-four\nthirty-five\nthirty-six\nthirty-seven\nthirty-eight\nthirty-nine\nforty\nforty-one\nforty-two\nforty-three\nforty-four\nforty-five\nforty-six\nforty-seven\nforty-eight\nforty-nine\nfifty\nfifty-one\nfifty-two\nfifty-three\nfifty-four\nfifty-five\nfifty-six\nfifty-seven\nfifty-eight\nfifty-nine\nsixty",
+    "time": {
+     "start": 1796951040351,
+     "end": 1796951041166
+    }
+   }
+  },
+  {
+   "id": "prt_262a0e48f001v9wWdOILfn4AGA",
+   "message_id": "msg_262a0db35001or3YgY5jAURBv6",
+   "session_id": "ses_d9d5fb567ffeih4cKaBUjzSzi2",
+   "time_created": 1796951041167,
+   "time_updated": 1796951041168,
+   "data": {
+    "reason": "stop",
+    "type": "step-finish",
+    "tokens": {
+     "total": 16796,
+     "input": 85,
+     "output": 189,
+     "reasoning": 10,
+     "cache": {
+      "write": 0,
+      "read": 16512
+     }
+    },
+    "cost": 0
+   }
+  }
+ ]
+}

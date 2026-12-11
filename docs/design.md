@@ -225,8 +225,9 @@ sessions, and manage its own routines. A provider bot gets the same as tools.
   has no reachable address, without the operator being able to read
   anything; it also carries push notifications. Designed in
   [relay.md](relay.md).
-- **Chat view of a session**: a session drawn as a chat beside its
-  terminal, from the harness's own transcript. Designed in
+- **Chat view of a session in the apps**: the hub already serves a
+  session's conversation, read from the transcript of Claude Code, Codex,
+  opencode or omp; the apps do not show it yet. See
   [session-view.md](session-view.md).
 - **Engine conformance suite**: the engine contract and capabilities are
   in [engines.md](engines.md); the suite is planned there.

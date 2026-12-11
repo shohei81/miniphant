@@ -8,6 +8,7 @@ pub mod herdr;
 pub mod identity;
 pub mod routines;
 pub mod store;
+pub mod transcript;
 pub mod vault;
 
 mod acp;
@@ -28,7 +29,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -84,6 +85,10 @@ const CALL_BACKLOG: usize = 64;
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Characters of a request's detail shown to the user.
 const MAX_APPROVAL_DETAIL: usize = 2000;
+/// How often a followed session's transcript is read.
+const SESSION_POLL: Duration = Duration::from_millis(300);
+/// Sessions one connection may follow at once.
+const MAX_FOLLOWED: usize = 8;
 
 pub struct Config {
     /// Private directory holding the TLS identity, devices and bots.
@@ -97,6 +102,8 @@ pub struct Config {
     pub routine_tick: Duration,
     /// Where app secrets are kept.
     pub vault: vault::Backend,
+    /// Where the harnesses of sessions keep their transcripts.
+    pub transcripts: transcript::Roots,
 }
 
 /// What clients currently see.
@@ -106,6 +113,18 @@ struct Published {
     online: bool,
     /// [`Session::id`] to herdr pane address.
     panes: HashMap<String, String>,
+    /// [`Session::id`] to the transcript of a session the hub can read.
+    chats: HashMap<String, transcript::Reference>,
+}
+
+/// A change in a followed session's conversation, for the connections that
+/// follow it.
+#[derive(Clone)]
+struct SessionEvent {
+    session: Arc<str>,
+    /// The follower's count of updates; see [`transcript::Follower::poll`].
+    rev: u64,
+    json: Arc<str>,
 }
 
 struct Hub {
@@ -125,6 +144,10 @@ struct Hub {
     events: broadcast::Sender<Arc<str>>,
     /// Bot conversations that were used since the hub started.
     chats: chat::Chats,
+    /// Sessions whose transcript some connection follows, by session id.
+    followers: Mutex<HashMap<String, Weak<transcript::Follower>>>,
+    /// Changes in followed sessions' conversations.
+    session_events: broadcast::Sender<SessionEvent>,
     /// Bots that are answering right now.
     busy: Mutex<HashSet<String>>,
     /// Why bots were left out of the list, as last reported in the log.
@@ -223,6 +246,8 @@ fn permit(device: &Device, command: &Command) -> Result<()> {
     let reads = matches!(
         command,
         Command::Read { .. }
+            | Command::SessionChat { .. }
+            | Command::LeaveSessionChat { .. }
             | Command::History { .. }
             | Command::Instructions { .. }
             | Command::ProblemDetail { .. }
@@ -263,7 +288,13 @@ impl Drop for Call {
 }
 
 impl Hub {
-    fn publish(&self, online: bool, sessions: Vec<Session>, panes: HashMap<String, String>) {
+    fn publish(
+        &self,
+        online: bool,
+        sessions: Vec<Session>,
+        panes: HashMap<String, String>,
+        chats: HashMap<String, transcript::Reference>,
+    ) {
         let json = serde_json::to_string(&ServerMessage::Sessions {
             machine: self.config.machine.clone(),
             online,
@@ -271,12 +302,13 @@ impl Hub {
         })
         .expect("session lists serialize");
         self.state.send_if_modified(|current| {
-            let changed = *current.json != *json;
+            let changed = *current.json != *json || current.chats != chats;
             if changed {
                 *current = Arc::new(Published {
                     json: json.into(),
                     online,
                     panes,
+                    chats,
                 });
             }
             changed
@@ -333,6 +365,7 @@ impl Hub {
         let snapshot = herdr::snapshot(&self.config.herdr_socket).await?;
         let mut sessions = Vec::with_capacity(snapshot.agents.len());
         let mut panes = HashMap::with_capacity(snapshot.agents.len());
+        let mut chats = HashMap::new();
         for ws in &snapshot.workspaces {
             for a in snapshot
                 .agents
@@ -340,6 +373,14 @@ impl Hub {
                 .filter(|a| a.workspace_id == ws.workspace_id)
             {
                 panes.insert(a.terminal_id.clone(), a.pane_id.clone());
+                let chat = a.agent_session.as_ref().filter(|s| transcript::readable(s));
+                if let Some(session) = chat {
+                    let reference = transcript::Reference {
+                        session: session.clone(),
+                        cwd: a.cwd.clone(),
+                    };
+                    chats.insert(a.terminal_id.clone(), reference);
+                }
                 sessions.push(Session {
                     id: a.terminal_id.clone(),
                     pane_id: a.pane_id.clone(),
@@ -352,11 +393,12 @@ impl Hub {
                     status: a.agent_status.clone(),
                     title: a.terminal_title_stripped.clone(),
                     cwd: a.cwd.clone(),
+                    chat: chat.is_some(),
                 });
             }
         }
         let agent_panes = panes.values().cloned().collect();
-        self.publish(true, sessions, panes);
+        self.publish(true, sessions, panes, chats);
         Ok(agent_panes)
     }
 
@@ -394,7 +436,7 @@ impl Hub {
                 eprintln!("mphd: {e:#}; retrying");
                 reported = true;
             }
-            self.publish(false, Vec::new(), HashMap::new());
+            self.publish(false, Vec::new(), HashMap::new(), HashMap::new());
             sleep(RETRY).await;
         }
     }
@@ -1018,6 +1060,9 @@ impl Hub {
             Command::StartCall { .. } | Command::EndCall => {
                 bail!("a call belongs to the connection it was started on");
             }
+            Command::SessionChat { .. } | Command::LeaveSessionChat { .. } => {
+                bail!("a session chat belongs to the connection that follows it");
+            }
             Command::Notify { title, body } => {
                 self.notify(device.name.strip_prefix("bot:"), &title, &body)?;
             }
@@ -1099,6 +1144,91 @@ impl Hub {
         Ok(Call { mic, out, task })
     }
 
+    /// The follower of a session's transcript, started if no connection
+    /// follows it yet. It stops once no connection holds it.
+    fn follower(self: &Arc<Self>, session: &str) -> Result<Arc<transcript::Follower>> {
+        if !self.state.borrow().chats.contains_key(session) {
+            if self.state.borrow().panes.contains_key(session) {
+                bail!("this session's conversation cannot be read; read its terminal instead");
+            }
+            bail!("no such session");
+        }
+        let mut followers = self.followers.lock().expect("followers lock");
+        if let Some(follower) = followers.get(session).and_then(Weak::upgrade) {
+            return Ok(follower);
+        }
+        followers.retain(|_, follower| follower.strong_count() > 0);
+        let follower = Arc::new(transcript::Follower::default());
+        followers.insert(session.to_owned(), Arc::downgrade(&follower));
+        let (hub, held, session) = (self.clone(), Arc::downgrade(&follower), session.to_owned());
+        tokio::spawn(async move {
+            loop {
+                sleep(SESSION_POLL).await;
+                let Some(follower) = held.upgrade() else {
+                    return;
+                };
+                hub.poll_session(&session, follower).await;
+            }
+        });
+        Ok(follower)
+    }
+
+    /// Reads what is new in a session's transcript and tells the
+    /// connections that follow it.
+    async fn poll_session(self: &Arc<Self>, session: &str, follower: Arc<transcript::Follower>) {
+        let reference = self.state.borrow().chats.get(session).cloned();
+        let hub = self.clone();
+        let session: Arc<str> = session.into();
+        let polled = tokio::task::spawn_blocking(move || {
+            follower.poll(reference.as_ref(), &hub.config.transcripts, |rev, update| {
+                let message = match update {
+                    transcript::Update::Message(message) => ServerMessage::SessionChat {
+                        session: session.to_string(),
+                        message,
+                    },
+                    transcript::Update::Cleared => ServerMessage::SessionCleared {
+                        session: session.to_string(),
+                    },
+                };
+                let json = serde_json::to_string(&message).expect("session updates serialize");
+                let _ = hub.session_events.send(SessionEvent {
+                    session: session.clone(),
+                    rev,
+                    json: json.into(),
+                });
+            });
+        });
+        if let Err(e) = polled.await {
+            eprintln!("mphd: following a session failed: {e}");
+        }
+    }
+
+    /// Starts following a session and returns its follower, the number of
+    /// the last update its history includes, and the history: at most
+    /// `limit` messages, fewer if more would not fit into one message.
+    async fn session_history(
+        self: &Arc<Self>,
+        session: &str,
+        limit: u32,
+    ) -> Result<(Arc<transcript::Follower>, u64, Vec<ChatMessage>)> {
+        let follower = self.follower(session)?;
+        self.poll_session(session, follower.clone()).await;
+        let (rev, mut messages) = follower.history((limit as usize).min(transcript::KEPT));
+        // Newest first, as many as fit beside the envelope.
+        let mut room = MAX_MESSAGE_BYTES - 4096;
+        let mut fit = 0;
+        for message in messages.iter().rev() {
+            let size = serde_json::to_string(message).map_or(usize::MAX, |json| json.len() + 1);
+            let Some(left) = room.checked_sub(size) else {
+                break;
+            };
+            room = left;
+            fit += 1;
+        }
+        messages.drain(..messages.len() - fit);
+        Ok((follower, rev, messages))
+    }
+
     /// Runs a command and serializes the one reply it gets.
     async fn reply(self: &Arc<Self>, id: u64, device: &Device, command: Command) -> String {
         let reply = match self.execute(device, command).await {
@@ -1132,6 +1262,10 @@ impl Hub {
         let mut paired = self.paired.subscribe();
         let mut events = self.events.subscribe();
         let mut approvals = self.approvals_json.subscribe();
+        let mut session_events = self.session_events.subscribe();
+        // The sessions this connection follows, each with the number of
+        // the last update its history already held.
+        let mut following: HashMap<String, (Arc<transcript::Follower>, u64)> = HashMap::new();
         let mut call: Option<Call> = None;
         // The archive this connection is fetching or sending, and the
         // request and transfer of a piece that was announced.
@@ -1173,6 +1307,18 @@ impl Hub {
                     // Chat messages were missed. The client reads them
                     // again when it reconnects.
                     Err(RecvError::Lagged(_)) => bail!("{} fell too far behind", device.name),
+                    Err(RecvError::Closed) => return Ok(()),
+                },
+                event = session_events.recv() => match event {
+                    Ok(event) => {
+                        if following.get(&*event.session).is_some_and(|(_, rev)| event.rev > *rev) {
+                            sink.send(Message::text(&*event.json)).await?;
+                        }
+                    }
+                    Err(RecvError::Lagged(_)) if !following.is_empty() => {
+                        bail!("{} fell too far behind", device.name);
+                    }
+                    Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return Ok(()),
                 },
                 changed = state.changed() => {
@@ -1241,6 +1387,26 @@ impl Hub {
                             }
                             Command::EndCall => {
                                 call = None;
+                                serde_json::to_string(&ServerMessage::Done { id })?
+                            }
+                            Command::SessionChat { session, limit } => {
+                                let opened = match permit(&device, &Command::SessionChat { session: session.clone(), limit }) {
+                                    Err(e) => Err(e),
+                                    Ok(()) if !following.contains_key(&session) && following.len() >= MAX_FOLLOWED => {
+                                        Err(anyhow::anyhow!("this connection follows {MAX_FOLLOWED} sessions already"))
+                                    }
+                                    Ok(()) => self.session_history(&session, limit).await,
+                                };
+                                match opened {
+                                    Ok((follower, rev, messages)) => {
+                                        following.insert(session.clone(), (follower, rev));
+                                        serde_json::to_string(&ServerMessage::SessionHistory { id, session, messages })?
+                                    }
+                                    Err(e) => failed(id, format!("{e:#}")),
+                                }
+                            }
+                            Command::LeaveSessionChat { session } => {
+                                following.remove(&session);
                                 serde_json::to_string(&ServerMessage::Done { id })?
                             }
                             Command::AppCall { .. } => {
@@ -1358,12 +1524,15 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
             json: offline.into(),
             online: false,
             panes: HashMap::new(),
+            chats: HashMap::new(),
         })),
         paired: watch::Sender::new(Arc::new(paired)),
         bots: Mutex::new(Vec::new()),
         bots_json: watch::Sender::new("".into()),
         events: broadcast::Sender::new(EVENT_BACKLOG),
         chats: Mutex::new(HashMap::new()),
+        followers: Mutex::new(HashMap::new()),
+        session_events: broadcast::Sender::new(EVENT_BACKLOG),
         busy: Mutex::new(HashSet::new()),
         skipped: Mutex::new(Vec::new()),
         apps: tokio::sync::Mutex::new(HashMap::new()),

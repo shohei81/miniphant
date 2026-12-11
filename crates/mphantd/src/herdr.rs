@@ -81,6 +81,18 @@ pub struct Agent {
     pub cwd: Option<String>,
     /// True once a started agent accepts prompts.
     pub interactive_ready: Option<bool>,
+    /// The harness's own session, as its herdr integration reported it.
+    #[serde(default)]
+    pub agent_session: Option<AgentSession>,
+}
+
+/// Where a harness keeps the conversation of a pane: the path of its
+/// transcript (`kind` `path`) or its session id (`kind` `id`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AgentSession {
+    pub agent: String,
+    pub kind: String,
+    pub value: String,
 }
 
 #[derive(Deserialize)]

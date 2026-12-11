@@ -6,7 +6,8 @@
 
 use std::fmt;
 use std::path::Path;
-use std::sync::{Arc, LazyLock};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use mphant_client::{Client, ImportChoices, Imported, Observer, TransferError};
 use mphant_protocol::{Command, MAX_NOTES_BYTES, PairingLink, ServerMessage};
@@ -36,6 +37,9 @@ pub struct Session {
     pub status: String,
     pub title: Option<String>,
     pub cwd: Option<String>,
+    /// Whether [`Hub::follow_session`] shows this session's conversation as
+    /// messages. When false, show its terminal (`read`, `keys`).
+    pub chat: bool,
 }
 
 /// A named assistant that keeps its instructions, memory and conversation
@@ -432,12 +436,36 @@ pub trait HubObserver: Send + Sync {
     fn call_ended(&self, reason: Option<String>);
 }
 
-struct Bridge(Arc<dyn HubObserver>);
+/// Implemented by the app for one session's chat, passed to
+/// [`Hub::follow_session`]. Called on a background thread.
+#[uniffi::export(with_foreign)]
+pub trait SessionChatListener: Send + Sync {
+    /// A message in the session's conversation: new, or replacing the one
+    /// with the same `seq` (a step that finished, a reply that grew).
+    fn message(&self, message: ChatMessage);
+    /// The session went on in another conversation, e.g. it was started
+    /// over in the terminal: drop its messages; the new ones follow.
+    fn cleared(&self);
+}
+
+/// The listener of each session this connection follows.
+type Listeners = Arc<Mutex<HashMap<String, Arc<dyn SessionChatListener>>>>;
+
+struct Bridge {
+    observer: Arc<dyn HubObserver>,
+    listeners: Listeners,
+}
+
+impl Bridge {
+    fn listener(&self, session: &str) -> Option<Arc<dyn SessionChatListener>> {
+        self.listeners.lock().expect("listeners lock").get(session).cloned()
+    }
+}
 
 impl Observer for Bridge {
     fn status_changed(&self, status: mphant_client::Status) {
         use mphant_client::Status as S;
-        self.0.status_changed(match status {
+        self.observer.status_changed(match status {
             S::Connecting => Status::Connecting,
             S::Connected => Status::Connected,
             S::Retrying(e) => Status::Retrying {
@@ -451,7 +479,7 @@ impl Observer for Bridge {
     }
 
     fn machine_changed(&self, machine: mphant_client::Machine) {
-        self.0.machine_changed(Machine {
+        self.observer.machine_changed(Machine {
             name: machine.name,
             online: machine.online,
             control: machine.control,
@@ -467,13 +495,14 @@ impl Observer for Bridge {
                     status: s.status,
                     title: s.title,
                     cwd: s.cwd,
+                    chat: s.chat,
                 })
                 .collect(),
         });
     }
 
     fn bots_changed(&self, bots: Vec<mphant_protocol::Bot>) {
-        self.0.bots_changed(
+        self.observer.bots_changed(
             bots.into_iter()
                 .map(|b| Bot {
                     name: b.name,
@@ -502,7 +531,7 @@ impl Observer for Bridge {
     }
 
     fn approvals_changed(&self, approvals: Vec<mphant_protocol::Approval>) {
-        self.0.approvals_changed(
+        self.observer.approvals_changed(
             approvals
                 .into_iter()
                 .map(|a| Approval {
@@ -516,7 +545,7 @@ impl Observer for Bridge {
     }
 
     fn notice(&self, notice: mphant_client::Notice) {
-        self.0.notice(Notice {
+        self.observer.notice(Notice {
             bot: notice.bot,
             title: notice.title,
             body: notice.body,
@@ -524,27 +553,39 @@ impl Observer for Bridge {
     }
 
     fn chat_message(&self, bot: String, message: mphant_protocol::ChatMessage) {
-        self.0.chat_message(bot, message.into());
+        self.observer.chat_message(bot, message.into());
     }
 
     fn chat_answered(&self, bot: String, seq: u64) {
-        self.0.chat_answered(bot, seq);
+        self.observer.chat_answered(bot, seq);
     }
 
     fn chat_cleared(&self, bot: String) {
-        self.0.chat_cleared(bot);
+        self.observer.chat_cleared(bot);
+    }
+
+    fn session_chat_message(&self, session: String, message: mphant_protocol::ChatMessage) {
+        if let Some(listener) = self.listener(&session) {
+            listener.message(message.into());
+        }
+    }
+
+    fn session_chat_cleared(&self, session: String) {
+        if let Some(listener) = self.listener(&session) {
+            listener.cleared();
+        }
     }
 
     fn call_audio(&self, audio: Vec<u8>) {
-        self.0.call_audio(audio);
+        self.observer.call_audio(audio);
     }
 
     fn call_interrupted(&self) {
-        self.0.call_interrupted();
+        self.observer.call_interrupted();
     }
 
     fn call_ended(&self, reason: Option<String>) {
-        self.0.call_ended(reason);
+        self.observer.call_ended(reason);
     }
 }
 
@@ -566,6 +607,7 @@ pub fn pairing_link_address(link: String) -> Result<String, HubError> {
 #[derive(uniffi::Object)]
 pub struct Hub {
     client: Client,
+    listeners: Listeners,
 }
 
 impl Hub {
@@ -587,8 +629,14 @@ impl Hub {
     pub fn connect(link: String, observer: Arc<dyn HubObserver>) -> Result<Arc<Self>, HubError> {
         let link: PairingLink = link.parse().map_err(|_| HubError::InvalidLink)?;
         let _runtime = RUNTIME.enter();
+        let listeners = Listeners::default();
+        let bridge = Bridge {
+            observer,
+            listeners: listeners.clone(),
+        };
         Ok(Arc::new(Self {
-            client: Client::start(link.addr, link.code, Arc::new(Bridge(observer))),
+            client: Client::start(link.addr, link.code, Arc::new(bridge)),
+            listeners,
         }))
     }
 
@@ -671,6 +719,50 @@ impl Hub {
             ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
             _ => Ok(Vec::new()),
         }
+    }
+
+    /// The last `limit` messages of a session's conversation, oldest first,
+    /// read from its harness's transcript, for a session whose `chat` is
+    /// true. From then on `listener` hears what changes, until
+    /// `leave_session` or the connection is lost: call it again whenever
+    /// the status returns to connected, and replace the messages with what
+    /// it returns (numbers start over with each call). A message that is
+    /// not `done` is a step still running, or one waiting for the user while
+    /// the session's status is `blocked`: offer the terminal's answer keys
+    /// then. Fails with "the hub is too old" before protocol 2.
+    pub async fn follow_session(
+        &self,
+        session: String,
+        limit: u32,
+        listener: Arc<dyn SessionChatListener>,
+    ) -> Result<Vec<ChatMessage>, HubError> {
+        self.listeners
+            .lock()
+            .expect("listeners lock")
+            .insert(session.clone(), listener);
+        let answer = self.client.call(Command::SessionChat { session: session.clone(), limit }).await;
+        let refused = |message| {
+            self.listeners.lock().expect("listeners lock").remove(&session);
+            Err(HubError::Refused { message })
+        };
+        match answer {
+            Ok(ServerMessage::SessionHistory { messages, .. }) => {
+                Ok(messages.into_iter().map(ChatMessage::from).collect())
+            }
+            Ok(ServerMessage::Failed { message, .. }) => refused(message),
+            Ok(_) => refused("unexpected answer".into()),
+            Err(e) => {
+                self.listeners.lock().expect("listeners lock").remove(&session);
+                Err(e.into())
+            }
+        }
+    }
+
+    /// Stops following a session's conversation.
+    pub async fn leave_session(&self, session: String) -> Result<(), HubError> {
+        self.listeners.lock().expect("listeners lock").remove(&session);
+        self.call(Command::LeaveSessionChat { session }).await?;
+        Ok(())
     }
 
     /// Interrupts what the bot is doing right now.

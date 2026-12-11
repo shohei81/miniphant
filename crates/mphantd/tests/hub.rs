@@ -14,6 +14,7 @@ use mphant_protocol::{
     Problem, ProblemKind, Role,
     Routine, ServerMessage, Session,
 };
+use mphantd::transcript::Roots;
 use mphantd::vault::{Backend, Vault};
 use mphantd::{Config, devices};
 use serde_json::{Value, json};
@@ -50,6 +51,12 @@ fn config(home: &Path) -> Config {
         cli: "/opt/mphant/bin/mph".into(),
         routine_tick: Duration::from_millis(100),
         vault: Backend::File,
+        transcripts: Roots {
+            claude: home.join("user/.claude/projects"),
+            codex: home.join("user/.codex/sessions"),
+            omp: home.join("user/.omp/agent/sessions"),
+            opencode: home.join("user/.local/share/opencode/opencode.db"),
+        },
     }
 }
 
@@ -177,6 +184,181 @@ fn start_herdr(home: &Path) -> mpsc::UnboundedReceiver<Value> {
         }
     });
     requests
+}
+
+/// Answers like herdr with the agents in `agents`, and tells event
+/// subscribers whenever `changed` fires.
+fn start_herdr_with(home: &Path, agents: Arc<std::sync::Mutex<Value>>) -> broadcast::Sender<()> {
+    let listener = UnixListener::bind(home.join("herdr.sock")).unwrap();
+    let (changes, _) = broadcast::channel::<()>(8);
+    let changed = changes.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let agents = agents.clone();
+            let mut events = changes.subscribe();
+            tokio::spawn(async move {
+                let mut stream = BufReader::new(stream);
+                let mut line = String::new();
+                stream.read_line(&mut line).await.unwrap();
+                let request: Value = serde_json::from_str(&line).unwrap();
+                let result = match request["method"].as_str().unwrap() {
+                    "session.snapshot" => json!({ "snapshot": {
+                        "workspaces": [{ "workspace_id": "w1", "label": "work" }],
+                        "agents": agents.lock().unwrap().clone(),
+                    }}),
+                    _ => json!({ "type": "ok" }),
+                };
+                let reply = json!({ "id": request["id"], "result": result });
+                let stream = stream.get_mut();
+                stream.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+                if request["method"] == "events.subscribe" {
+                    while events.recv().await.is_ok() {
+                        let _ = stream.write_all(b"{\"event\":\"pane_updated\"}\n").await;
+                    }
+                }
+            });
+        }
+    });
+    changed
+}
+
+fn fixture(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sessions").join(name);
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// The fixture up to the end of the line holding `marker`, and the rest.
+fn split_after<'a>(text: &'a str, marker: &str) -> (&'a str, &'a str) {
+    let at = text.find(marker).unwrap();
+    text.split_at(text[at..].find('\n').unwrap() + at + 1)
+}
+
+fn write_file(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn append(path: &Path, text: &str) {
+    let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
+}
+
+fn agent(terminal: &str, harness: &str, status: &str, session: Value) -> Value {
+    json!({
+        "agent": harness, "agent_status": status, "workspace_id": "w1",
+        "pane_id": format!("w1:{terminal}"), "terminal_id": terminal, "cwd": "/work/proj",
+        "agent_session": session,
+    })
+}
+
+async fn next_session_chat(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Seen {
+    loop {
+        match timeout(WAIT, seen.recv()).await.unwrap().unwrap() {
+            update @ (Seen::SessionChat(..) | Seen::SessionCleared(_)) => return update,
+            _ => continue,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_session_reads_as_a_chat_that_follows_its_transcript() {
+    let home = Home::new("session-chat");
+    let omp_file = home.0.join("user/.omp/agent/sessions/-work-proj/2026_s1.jsonl");
+    let omp = fixture("omp.jsonl");
+    let (asked, answered) = split_after(&omp, r#""name":"ask""#);
+    write_file(&omp_file, asked);
+    let claude_dir = home.0.join("user/.claude/projects/-work-proj");
+    let claude = fixture("claude.jsonl");
+    write_file(&claude_dir.join("first.jsonl"), &claude);
+    let (said, _) = split_after(&claude, "Reply with exactly: hello");
+    write_file(&claude_dir.join("second.jsonl"), said);
+
+    let reference = |agent: &str, kind: &str, value: &str| json!({ "agent": agent, "kind": kind, "value": value });
+    let agents = Arc::new(std::sync::Mutex::new(json!([
+        agent("omp1", "omp", "blocked", reference("omp", "path", omp_file.to_str().unwrap())),
+        agent("claude1", "claude", "idle", reference("claude", "id", "first")),
+        agent("gemini1", "gemini", "idle", Value::Null),
+    ])));
+    let changed = start_herdr_with(&home.0, agents.clone());
+    // Reading a session's conversation is reading: a read-only device may.
+    let (client, mut seen) = observed(&home.0, "phone", false).await;
+    let sessions = loop {
+        if let Seen::Machine(machine) = timeout(WAIT, seen.recv()).await.unwrap().unwrap()
+            && machine.online
+        {
+            break machine.sessions;
+        }
+    };
+    let chats: Vec<_> = sessions.iter().map(|s| (s.id.as_str(), s.chat)).collect();
+    assert_eq!(chats, [("omp1", true), ("claude1", true), ("gemini1", false)]);
+
+    // The latest messages; the question the agent waits on is still open.
+    let open = Command::SessionChat { session: "omp1".into(), limit: 3 };
+    let ServerMessage::SessionHistory { session, messages, .. } = client.call(open).await.unwrap() else {
+        panic!("no history");
+    };
+    assert_eq!(session, "omp1");
+    let shown: Vec<_> = messages.iter().map(|m| (m.role, m.text.as_str(), m.done)).collect();
+    assert_eq!(
+        shown,
+        [
+            (Role::Bot, "The first line of `notes.txt` is:\n\n`alpha line one`", true),
+            (Role::User, "Use your ask tool to ask me whether to create out.txt (options: yes, no). If I say yes, create out.txt containing the word done.", true),
+            (Role::Action, "ask", false),
+        ]
+    );
+    let question = messages[2].seq;
+
+    // The user answered in the terminal: the question closes, the rest
+    // follows as it is written.
+    append(&omp_file, answered);
+    let Seen::SessionChat(session, closed) = next_session_chat(&mut seen).await else {
+        panic!("cleared instead of updated");
+    };
+    assert_eq!((session.as_str(), closed.seq, closed.done), ("omp1", question, true));
+    let Seen::SessionChat(_, step) = next_session_chat(&mut seen).await else {
+        panic!("cleared instead of updated");
+    };
+    assert_eq!((step.role, step.text.as_str(), step.seq), (Role::Action, "write: out.txt", question + 1));
+
+    // A second session on the same connection; then its terminal starts
+    // another conversation.
+    let open = Command::SessionChat { session: "claude1".into(), limit: 500 };
+    let ServerMessage::SessionHistory { messages, .. } = client.call(open).await.unwrap() else {
+        panic!("no history");
+    };
+    assert_eq!(messages.len(), 12);
+    agents.lock().unwrap()[1] = agent("claude1", "claude", "idle", reference("claude", "id", "second"));
+    changed.send(()).unwrap();
+    loop {
+        match next_session_chat(&mut seen).await {
+            Seen::SessionCleared(session) if session == "claude1" => break,
+            _ => continue,
+        }
+    }
+    loop {
+        if let Seen::SessionChat(session, message) = next_session_chat(&mut seen).await
+            && session == "claude1"
+        {
+            assert_eq!((message.seq, message.text.as_str()), (1, "Reply with exactly: hello"));
+            break;
+        }
+    }
+
+    // Sessions whose transcript the hub cannot read stay terminals.
+    for (session, refusal) in [
+        ("gemini1", "this session's conversation cannot be read; read its terminal instead"),
+        ("term_gone", "no such session"),
+    ] {
+        let open = Command::SessionChat { session: session.into(), limit: 10 };
+        let ServerMessage::Failed { message, .. } = client.call(open).await.unwrap() else {
+            panic!("{session} has a chat");
+        };
+        assert_eq!(message, refusal);
+    }
+    let leave = Command::LeaveSessionChat { session: "omp1".into() };
+    assert!(matches!(client.call(leave).await.unwrap(), ServerMessage::Done { .. }));
 }
 
 async fn online_sessions(hub: &mut Connection) -> Vec<Session> {
@@ -384,6 +566,8 @@ enum Seen {
     Chat(String, ChatMessage),
     Answered(String),
     Cleared(String),
+    SessionChat(String, ChatMessage),
+    SessionCleared(String),
     CallAudio(Vec<u8>),
     CallInterrupted,
     CallEnded(Option<String>),
@@ -417,6 +601,14 @@ impl Observer for Recorder {
 
     fn chat_cleared(&self, bot: String) {
         let _ = self.0.send(Seen::Cleared(bot));
+    }
+
+    fn session_chat_message(&self, session: String, message: ChatMessage) {
+        let _ = self.0.send(Seen::SessionChat(session, message));
+    }
+
+    fn session_chat_cleared(&self, session: String) {
+        let _ = self.0.send(Seen::SessionCleared(session));
     }
 
     fn call_audio(&self, audio: Vec<u8>) {

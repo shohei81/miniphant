@@ -128,6 +128,7 @@ async fn main() -> Result<()> {
             .with_file_name("mph"),
         routine_tick: Duration::from_secs(15),
         vault: vault.backend,
+        transcripts: mphantd::transcript::Roots::of(std::path::Path::new(&std::env::var_os("HOME").context("HOME is not set")?)),
     };
     let listener = TcpListener::bind(&listen)
         .await
