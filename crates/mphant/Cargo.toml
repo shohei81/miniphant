@@ -14,4 +14,5 @@ anyhow.workspace = true
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 mphant-client = { version = "0.1.0", path = "../mphant-client" }
 mphant-protocol = { version = "0.1.0", path = "../mphant-protocol" }
-tokio = { version = "1.54.1", features = ["rt", "macros", "io-std", "io-util", "time"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "io-std", "io-util", "time", "net", "sync"] }
+rpassword = "7.5.5"

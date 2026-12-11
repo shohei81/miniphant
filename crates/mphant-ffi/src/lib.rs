@@ -58,6 +58,86 @@ pub struct Bot {
     /// Whether the bot is working on something right now.
     pub busy: bool,
     pub routines: Vec<Routine>,
+    /// The connectors and apps the bot may use, by name; every one the hub
+    /// has, now and later, when absent.
+    pub connectors: Option<Vec<String>>,
+}
+
+/// Where a connector stands on a hub.
+#[derive(uniffi::Enum)]
+pub enum ConnectorState {
+    /// In the catalogue, and not used on this hub.
+    NotAdded,
+    /// Added; a key is missing (`ConnectorSecret::set`) or it has to be
+    /// signed in to (`Connector::signed_in`).
+    NeedsSignIn,
+    Ready,
+    /// Added, and the last attempt to use it failed; `Connector::problem`
+    /// says why, in a sentence to show as it is.
+    Failing,
+    /// A state this app does not know yet.
+    Unknown,
+}
+
+/// Something the user types in once for a connector. It is kept in the
+/// hub's vault and never sent back.
+#[derive(uniffi::Record)]
+pub struct ConnectorSecret {
+    /// Pass it to [`Hub::set_connector_secret`].
+    pub key: String,
+    /// What to call the field, e.g. `API key`.
+    pub label: String,
+    /// Where the user gets it.
+    pub help: String,
+    pub link: Option<String>,
+    pub optional: bool,
+    /// Whether the hub holds one.
+    pub set: bool,
+}
+
+/// A service bots can reach: one of the hub's catalogue, or an app written
+/// by hand into the hub's `apps.toml` (`custom`), which is changed there.
+#[derive(uniffi::Record)]
+pub struct Connector {
+    pub name: String,
+    pub title: String,
+    pub description: String,
+    /// `mail`, `calendar`, `notes`, `files`, `tasks`, `search`, `code`, or
+    /// anything else.
+    pub kind: String,
+    pub custom: bool,
+    pub state: ConnectorState,
+    pub problem: Option<String>,
+    /// What runs for it: a command on the hub's machine or an address.
+    pub runs: String,
+    /// What has to be installed on the hub's machine for it.
+    pub requires: Option<String>,
+    /// The server's project or documentation page.
+    pub source: Option<String>,
+    /// What to ask the user for, in this order.
+    pub secrets: Vec<ConnectorSecret>,
+    /// It is signed in to in a browser: [`Hub::sign_in`], once every
+    /// secret that is not optional is set.
+    pub oauth: bool,
+    pub signed_in: bool,
+}
+
+/// What to do to sign in, from [`Hub::sign_in`].
+#[derive(uniffi::Record)]
+pub struct SignIn {
+    /// The page to open in a browser.
+    pub url: String,
+    /// With a code: show it, the page asks for it. Nothing else is needed.
+    pub code: Option<String>,
+    /// Without a code: the address on the hub's machine the service sends
+    /// the browser back to. On that machine the browser delivers it by
+    /// itself. Anywhere else, hand the whole address the browser ended on
+    /// to [`Hub::finish_sign_in`]: listen on the same port while the
+    /// browser is open, or have the user paste it from the page that did
+    /// not load.
+    pub redirect: Option<String>,
+    /// Seconds until the hub gives up on this sign-in.
+    pub expires: u32,
 }
 
 /// Work a bot starts by itself. Set exactly one of `at` and `every`.
@@ -524,6 +604,7 @@ impl Observer for Bridge {
                     model: b.model,
                     cwd: b.cwd,
                     busy: b.busy,
+                    connectors: b.connectors,
                     routines: b
                         .routines
                         .into_iter()
@@ -922,6 +1003,145 @@ impl Hub {
             voice: v.voice,
         });
         self.call(Command::SetVoice { voice }).await?;
+        Ok(())
+    }
+
+    /// The hub's catalogue of connectors with where each stands, then the
+    /// apps written by hand. Read-only devices may ask.
+    pub async fn connectors(&self) -> Result<Vec<Connector>, HubError> {
+        use mphant_protocol::ConnectorState as State;
+        match self.client.call(Command::Connectors).await? {
+            ServerMessage::Connectors { connectors, .. } => Ok(connectors
+                .into_iter()
+                .map(|c| Connector {
+                    name: c.name,
+                    title: c.title,
+                    description: c.description,
+                    kind: c.kind,
+                    custom: c.custom,
+                    state: match c.state {
+                        State::NotAdded => ConnectorState::NotAdded,
+                        State::NeedsSignIn => ConnectorState::NeedsSignIn,
+                        State::Ready => ConnectorState::Ready,
+                        State::Failing => ConnectorState::Failing,
+                        State::Unknown => ConnectorState::Unknown,
+                    },
+                    problem: c.problem,
+                    runs: c.runs,
+                    requires: c.requires,
+                    source: c.source,
+                    secrets: c
+                        .secrets
+                        .into_iter()
+                        .map(|s| ConnectorSecret {
+                            key: s.key,
+                            label: s.label,
+                            help: s.help,
+                            link: s.link,
+                            optional: s.optional,
+                            set: s.set,
+                        })
+                        .collect(),
+                    oauth: c.oauth,
+                    signed_in: c.signed_in,
+                })
+                .collect()),
+            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// Starts using a connector of the catalogue.
+    pub async fn add_connector(&self, connector: String) -> Result<(), HubError> {
+        self.call(Command::AddConnector { connector }).await?;
+        Ok(())
+    }
+
+    /// Stops a connector; with `forget`, its keys and sign-in leave the
+    /// vault too.
+    pub async fn remove_connector(&self, connector: String, forget: bool) -> Result<(), HubError> {
+        self.call(Command::RemoveConnector { connector, forget })
+            .await?;
+        Ok(())
+    }
+
+    /// Stores what the user typed for one of the connector's secrets. It
+    /// cannot be read back; do not keep a copy.
+    pub async fn set_connector_secret(
+        &self,
+        connector: String,
+        key: String,
+        secret: String,
+    ) -> Result<(), HubError> {
+        self.call(Command::SetConnectorSecret {
+            connector,
+            key,
+            secret,
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// Starts signing in to a connector in a browser. Then call
+    /// [`Hub::await_sign_in`] to learn how it ended.
+    pub async fn sign_in(&self, connector: String) -> Result<SignIn, HubError> {
+        match self.client.call(Command::SignIn { connector }).await? {
+            ServerMessage::SignIn {
+                url,
+                code,
+                redirect,
+                expires,
+                ..
+            } => Ok(SignIn {
+                url,
+                code,
+                redirect,
+                expires,
+            }),
+            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
+            _ => Err(HubError::Protocol {
+                message: "the hub answered a sign-in with something else".into(),
+            }),
+        }
+    }
+
+    /// Hands the hub the address the browser was sent back to, for a
+    /// browser that is not on the hub's machine.
+    pub async fn finish_sign_in(
+        &self,
+        connector: String,
+        redirect: String,
+    ) -> Result<(), HubError> {
+        self.call(Command::FinishSignIn {
+            connector,
+            redirect,
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// Waits until the sign-in under way ends; an error says why it did
+    /// not work. Can take as long as the user takes.
+    pub async fn await_sign_in(&self, connector: String) -> Result<(), HubError> {
+        self.call(Command::AwaitSignIn { connector }).await?;
+        Ok(())
+    }
+
+    /// Starts the connector and asks it for its tools; an error is a
+    /// sentence to show. The first time may take minutes.
+    pub async fn check_connector(&self, connector: String) -> Result<(), HubError> {
+        self.call(Command::CheckConnector { connector }).await?;
+        Ok(())
+    }
+
+    /// Chooses the connectors and apps a bot may use; `None` for all.
+    pub async fn set_bot_connectors(
+        &self,
+        bot: String,
+        connectors: Option<Vec<String>>,
+    ) -> Result<(), HubError> {
+        self.call(Command::SetBotConnectors { bot, connectors })
+            .await?;
         Ok(())
     }
 

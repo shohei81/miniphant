@@ -1,3 +1,5 @@
+mod connectors;
+
 use std::fs;
 use std::io::{IsTerminal, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -54,7 +56,17 @@ const USAGE: &str = "usage: mph <command>
   routine add <bot> <name> (--at HH:MM [--days mon,fri] | --every 30m)
               [--report] [--until YYYY-MM-DD] <what>
   routine remove <bot> <name>
-  apps                       list the apps configured on the hub
+  connectors                 list the services bots can be connected to, and
+                             where each stands on the hub
+  connector add <name>       add one: asks for its keys, signs in, checks it
+  connector key <name> <key> type in one of its keys again
+  connector sign-in <name>   sign in to it (again) in a browser
+  connector check <name>     start it and see that it works
+  connector remove <name> [--forget]
+                             stop using it; --forget also drops its keys and sign-in
+  bot connectors <bot> [<name>... | --all | --none]
+                             show or choose the connectors and apps a bot may use
+  apps                       list the apps on the hub: connectors and apps.toml
   app tools <app>            describe an app's tools as JSON
   app call <app> <tool> [json]  call a tool; may wait for approval
   approvals                  list what waits for your approval
@@ -829,6 +841,15 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             };
             call(&mut connect().await?, remove).await?;
         }
+        ["connectors"] => connectors::show().await?,
+        ["connector", "add", name] => connectors::add(name).await?,
+        ["connector", "key", name, key] => connectors::set_key(name, key).await?,
+        ["connector", "sign-in", name] => connectors::sign_in(name).await?,
+        ["connector", "check", name] => connectors::check(name).await?,
+        ["connector", "remove", name, ref options @ ..] => {
+            connectors::remove(name, options).await?
+        }
+        ["bot", "connectors", bot, ref names @ ..] => connectors::for_bot(bot, names).await?,
         ["apps"] => {
             if let Some(names) = call(&mut connect().await?, Command::Apps).await? {
                 println!("{names}");
