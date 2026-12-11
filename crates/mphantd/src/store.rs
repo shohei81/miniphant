@@ -4,6 +4,7 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result};
 
@@ -23,30 +24,49 @@ pub fn default_home() -> Result<PathBuf> {
     Ok(dir.canonicalize()?)
 }
 
+/// Numbers the temporary files of this process, so writes at the same
+/// moment, to the same file or not, never share one.
+static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+/// Writes `bytes` to a new file beside `path`, so renaming it there is
+/// atomic, and returns its path.
 fn write_temp(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
     let dir = path.parent().context("path has no directory")?;
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    let mut name = path.file_name().context("path has no file name")?.to_owned();
-    name.push(format!(".tmp.{}", std::process::id()));
-    let tmp = dir.join(name);
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
+    let (tmp, mut file) = loop {
+        let mut name = path.file_name().context("path has no file name")?.to_owned();
+        let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        name.push(format!(".tmp.{}.{n}", std::process::id()));
+        let tmp = dir.join(name);
+        let created = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp);
+        match created {
+            Ok(file) => break (tmp, file),
+            // Left behind by an earlier process with the same id.
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).with_context(|| format!("cannot create {}", tmp.display())),
+        }
+    };
+    if let Err(e) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("cannot write {}", tmp.display()));
+    }
     Ok(tmp)
 }
 
 /// Atomically replaces `path`.
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = write_temp(path, bytes)?;
-    fs::rename(&tmp, path)?;
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("cannot replace {}", path.display()));
+    }
     Ok(())
 }
 

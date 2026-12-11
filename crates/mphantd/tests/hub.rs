@@ -745,6 +745,40 @@ async fn bot_definitions_are_validated() {
     assert!(refusal(&client, empty).await.starts_with("a message has 1 to"));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bots_created_at_the_same_moment_are_all_made() {
+    let home = Home::new("botsmany");
+    let addr = start_hub(&home.0).await;
+    // One device each: a device's commands are answered one at a time.
+    let mut clients = Vec::new();
+    for n in 0..8 {
+        let (events, _) = mpsc::unbounded_channel();
+        let code = pair(&home.0, &format!("device{n}"), true);
+        let client = Client::start(addr.clone(), code, Arc::new(Recorder(events)));
+        // Connected before the bots are asked for, so they are asked at once.
+        let engines = client.call(Command::Engines).await.unwrap();
+        assert!(matches!(engines, ServerMessage::Engines { .. }), "{engines:?}");
+        clients.push(client);
+    }
+    let created = futures_util::future::join_all(
+        clients
+            .iter()
+            .enumerate()
+            .map(|(n, client)| client.call(create_bot(&format!("bot{n}"), "codex", None))),
+    )
+    .await;
+    for (n, reply) in created.into_iter().enumerate() {
+        assert!(matches!(reply.unwrap(), ServerMessage::Done { .. }), "bot{n}");
+        assert!(home.0.join(format!("bots/bot{n}/bot.toml")).is_file(), "bot{n}");
+    }
+    let left: Vec<_> = std::fs::read_dir(&home.0)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|name| name.to_string_lossy().contains(".tmp."))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
 #[tokio::test]
 async fn read_only_device_can_read_a_chat_but_not_take_part() {
     let home = Home::new("botro");
