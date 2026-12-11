@@ -2031,12 +2031,15 @@ async fn model_bot_cannot_send_without_the_user() {
     assert!(approval.detail.contains("boss@example.com"), "{}", approval.detail);
     let deny = Command::Decide { approval: approval.id, allow: false };
     client.call(deny).await.unwrap();
-    // The model is told, and nothing was sent.
+    // The model is told, and nothing was sent. The line is the user's
+    // decision, as with a harness bot, not a failed action or a problem.
     assert_eq!(
         bot_says(&mut seen).await,
-        ["Action: mail: send_mail (failed)", "Result: error: the user denied this call"]
+        ["Action: You denied mail: send_mail", "Result: error: the user denied this call"]
     );
     assert_eq!(app_calls(&home.0), "");
+    let kept = history(&client).await;
+    assert!(kept.iter().all(|m| !m.failed && m.role != Role::Problem), "{kept:?}");
 }
 
 #[tokio::test]

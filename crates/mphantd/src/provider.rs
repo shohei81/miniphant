@@ -21,7 +21,7 @@ use tokio::time::timeout;
 use crate::bots::{self, Definition, Engine};
 use crate::chat::Reply;
 use crate::problem::{self, Kind, Trouble, failure};
-use crate::{Hub, MAX_READ_LINES, Verdict, apps, herdr, routines, store};
+use crate::{Denied, Hub, MAX_READ_LINES, Verdict, apps, herdr, routines, store};
 
 /// Model calls in one turn before the hub gives up on it.
 const MAX_STEPS: usize = 24;
@@ -293,12 +293,20 @@ impl Model {
             for call in answer.calls {
                 let title = title(&call.name);
                 reply.action(&call.id, Some(&title), Some("in_progress"));
-                let (status, result) = match hub.bot_tool(bot, &call.name, &call.arguments).await {
-                    Ok(result) => ("completed", result),
+                let result = match hub.bot_tool(bot, &call.name, &call.arguments).await {
+                    Ok(result) => {
+                        reply.action(&call.id, None, Some("completed"));
+                        result
+                    }
                     // The model is told, so it can explain or try otherwise.
-                    Err(e) => ("failed", format!("error: {e:#}")),
+                    Err(e) => {
+                        match e.is::<Denied>() {
+                            true => reply.deny(&call.id, &title),
+                            false => reply.action(&call.id, None, Some("failed")),
+                        }
+                        format!("error: {e:#}")
+                    }
                 };
-                reply.action(&call.id, None, Some(status));
                 context.push(json!({"role": "tool", "tool_call_id": call.id, "content": result}));
             }
         }
@@ -550,7 +558,7 @@ impl Hub {
                 let asked = format!("Instruct the coding agent in {pane}");
                 match self.ask(Some(&bot.name), asked, instruction.to_owned()).await {
                     Verdict::Allowed => {}
-                    Verdict::Denied => bail!("the user denied this"),
+                    Verdict::Denied => return Err(Denied.into()),
                     Verdict::Unanswered => bail!("the user did not answer in time"),
                 }
                 herdr::prompt(socket, &pane, instruction).await?;

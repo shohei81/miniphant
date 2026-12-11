@@ -46,7 +46,7 @@ use crate::bots::{self, Definition};
 use crate::chat::Reply;
 use crate::problem::{self, Kind, Subject, Trouble, failure};
 use crate::vault::Vault;
-use crate::{Hub, provider, store};
+use crate::{Denied, Hub, provider, store};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// A call in which nobody speaks for this long is ended, so a forgotten
@@ -498,12 +498,21 @@ pub(crate) async fn call(
             }
             Some(finished) = running.join_next() => {
                 let Ok((id, result)) = finished else { continue };
-                let (status, output) = match result {
-                    Ok(output) => ("completed", output),
+                let output = match result {
+                    Ok(output) => {
+                        reply.action(&id, None, Some("completed"));
+                        output
+                    }
                     // The model is told, so it can tell the user.
-                    Err(e) => ("failed", format!("error: {e:#}")),
+                    Err(e) => {
+                        let title = reply.action_title(&id).filter(|_| e.is::<Denied>()).map(str::to_owned);
+                        match title {
+                            Some(title) => reply.deny(&id, &title),
+                            None => reply.action(&id, None, Some("failed")),
+                        }
+                        format!("error: {e:#}")
+                    }
                 };
-                reply.action(&id, None, Some(status));
                 let item = json!({
                     "type": "conversation.item.create",
                     "item": {"type": "function_call_output", "call_id": id, "output": output},

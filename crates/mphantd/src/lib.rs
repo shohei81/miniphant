@@ -203,6 +203,19 @@ enum Verdict {
     Unanswered,
 }
 
+/// The error of something a bot wanted to do that the user denied: the
+/// user's decision, not a failure.
+#[derive(Debug)]
+pub(crate) struct Denied;
+
+impl std::fmt::Display for Denied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the user denied this call")
+    }
+}
+
+impl std::error::Error for Denied {}
+
 /// What a command produced.
 enum Outcome {
     Done,
@@ -656,7 +669,7 @@ impl Hub {
                 let detail = serde_json::to_string_pretty(&arguments)?;
                 match self.ask(bot, title, detail).await {
                     Verdict::Allowed => {}
-                    Verdict::Denied => bail!("the user denied this call"),
+                    Verdict::Denied => return Err(Denied.into()),
                     Verdict::Unanswered => bail!(
                         "the user did not answer within {} minutes",
                         APPROVAL_TIMEOUT.as_secs() / 60

@@ -56,8 +56,9 @@ Everything becomes `ChatMessage`s through `chat::Reply`:
   tool that needs approval → an `Approval` the user decides; the answer
   picks the agent's allow-once/reject option (`acp::option`). A harness
   asks only what its permission mode makes it ask; the hub chooses that
-  mode where it can ([Asking before acting](#asking-before-acting)). A
-  harness action the user denied becomes one done `Action` "You denied
+  mode where it can ([Asking before acting](#asking-before-acting)). An
+  action the user denied, a harness's or a provider bot's tool call,
+  becomes one done `Action` "You denied
   …", not failed, whatever the harness reports about it afterwards
   (`Reply::deny`); a turn that then ends as `cancelled` or with that step
   failed is the user's decision, not a problem;
