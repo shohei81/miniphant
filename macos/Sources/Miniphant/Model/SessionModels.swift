@@ -93,8 +93,17 @@ extension HubError {
     }
 }
 
+extension ArchiveError {
+    /// The text to show; every case carries one.
+    var message: String {
+        switch self {
+        case .Connection(let message), .Refused(let message), .File(let message): message
+        }
+    }
+}
+
 extension Error {
     var userMessage: String {
-        (self as? HubError)?.message ?? localizedDescription
+        (self as? HubError)?.message ?? (self as? ArchiveError)?.message ?? localizedDescription
     }
 }

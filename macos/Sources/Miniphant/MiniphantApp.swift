@@ -152,6 +152,15 @@ private struct RootView: View {
         .sheet(item: $model.failure) { failure in
             FailureSheet(failure: failure)
         }
+        .sheet(item: $model.memory) { ref in
+            MemorySheet(model: model, ref: ref)
+        }
+        .sheet(item: $model.exporting) { request in
+            ExportSheet(model: model, request: request)
+        }
+        .sheet(item: $model.importing) { request in
+            ImportSheet(model: model, request: request)
+        }
         .task { await model.start() }
         // A closed window keeps its views alive. The model is told, so the
         // pane can let go of its terminal until the window is back.
@@ -256,6 +265,8 @@ private struct NewBotMenuItem: View {
         Button("New bot…") { model.botSheet = .create }
             .keyboardShortcut("n", modifiers: [.command, .shift])
             .disabled(model.machinesForNewBot.isEmpty)
+        Button("Import bot…") { model.importBot() }
+            .disabled(model.machinesForNewBot.isEmpty)
     }
 }
 
@@ -327,6 +338,12 @@ private struct BotMenuItems: View {
         .disabled(!canChange || machine?.state != .connected)
         Button("Routines…") { model.routines = ref }
             .disabled(ref == nil)
+        Button("Memory…") { model.memory = ref }
+            .disabled(ref == nil)
+        Button("Export…") {
+            if let ref { model.exportBot(ref) }
+        }
+        .disabled(ref == nil)
         Divider()
         Group {
             Button("Edit…") { model.botSheet = ref.map(AppModel.BotSheetRequest.edit) }

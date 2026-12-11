@@ -1,6 +1,7 @@
 import AppKit
 import MphantFFI
 import Observation
+import UniformTypeIdentifiers
 
 /// The app's state: paired machines, what the sidebar shows, and the selection.
 @MainActor
@@ -49,10 +50,17 @@ final class AppModel {
     private(set) var machines: [MachineConnection] = []
     /// The pages of the settings.
     enum SettingsPage: String, CaseIterable, Identifiable {
-        case general, voice, devices
+        case general, voice, aboutYou, devices
 
         var id: String { rawValue }
-        var title: String { rawValue.capitalized }
+        var title: String {
+            switch self {
+            case .general: "General"
+            case .voice: "Voice"
+            case .aboutYou: "About you"
+            case .devices: "Devices"
+            }
+        }
     }
 
     var tab: SidebarTab {
@@ -95,8 +103,9 @@ final class AppModel {
     }
     /// The settings page on show; `nil` while the settings are closed.
     var settings: SettingsPage?
-    /// The machine the Voice page is about.
-    var voiceMachine: UUID?
+    /// The machine the pages of the settings that belong to one machine
+    /// are about: Voice, About you.
+    var settingsMachine: UUID?
     /// True when a call the hub has no voice model for led to the Voice page.
     var voiceForCall = false
     var pairing: PairingRequest?
@@ -111,6 +120,26 @@ final class AppModel {
     /// The bot whose removal, or whose new conversation, waits for confirmation.
     var removingBot: BotRef?
     var resettingBot: BotRef?
+    /// The bot whose memory is on show.
+    var memory: BotRef?
+    /// The export under way, from the save panel to the file being written.
+    var exporting: ExportRequest?
+    /// The archive being imported, from the open panel to the new bot.
+    var importing: ImportRequest?
+
+    /// A bot to write to a file the user chose.
+    struct ExportRequest: Identifiable {
+        let bot: BotRef
+        let file: URL
+        let id = UUID()
+    }
+
+    /// An archive the user chose to make a bot from.
+    struct ImportRequest: Identifiable {
+        let file: URL
+        let id = UUID()
+    }
+
     /// Sessions shown as their conversation rather than their terminal,
     /// which is what a session shows first.
     private(set) var chatSessions: Set<SessionRef> = []
@@ -284,7 +313,7 @@ final class AppModel {
         saveRecords()
         if session?.machine == machine.id { session = nil }
         if bot?.machine == machine.id { bot = nil }
-        if voiceMachine == machine.id { voiceMachine = nil }
+        if settingsMachine == machine.id { settingsMachine = nil }
         if localMachine == machine.id { localMachine = nil }
         updateBadge()
     }
@@ -465,7 +494,7 @@ final class AppModel {
 
     /// Opens the Voice page of the settings for a machine.
     func showVoiceSettings(for machine: MachineConnection?, forCall: Bool = false) {
-        voiceMachine = machine?.id
+        settingsMachine = machine?.id
         voiceForCall = forCall
         settings = .voice
     }
@@ -616,6 +645,46 @@ final class AppModel {
         Task {
             let removed = await report { try await machine.removeBot(ref.bot) }
             if removed, bot == ref { bot = nil }
+        }
+    }
+
+    /// Asks where the bot's archive goes, then writes it there.
+    func exportBot(_ ref: BotRef) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.zip]
+        panel.nameFieldStringValue = "\(ref.bot).zip"
+        panel.message =
+            "The archive holds the bot's conversation and memory. Keep it where only you can read it."
+        panel.prompt = "Export"
+        present(panel) { [weak self] url in
+            self?.exporting = ExportRequest(bot: ref, file: url)
+        }
+    }
+
+    /// Asks for a bot's archive, then imports it.
+    func importBot() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.zip]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.prompt = "Import"
+        present(panel) { [weak self] url in
+            self?.importing = ImportRequest(file: url)
+        }
+    }
+
+    /// Shows a file panel over the main window, or alone without one.
+    private func present(_ panel: NSSavePanel, chosen: @escaping (URL) -> Void) {
+        let handler: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let url = panel.url else { return }
+            chosen(url)
+        }
+        if let window = NSApp.windows.first(where: {
+            $0.identifier?.rawValue == MiniphantApp.windowID && $0.isVisible
+        }) {
+            panel.beginSheetModal(for: window, completionHandler: handler)
+        } else {
+            panel.begin(completionHandler: handler)
         }
     }
 

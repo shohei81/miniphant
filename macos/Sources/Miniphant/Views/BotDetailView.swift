@@ -28,6 +28,9 @@ struct BotDetailView: View {
                     }
                     IconMenu(symbol: "ellipsis", label: "More") {
                         [
+                            .item("Memory…") { model.memory = ref },
+                            .item("Export…") { model.exportBot(ref) },
+                            .separator,
                             .item("Edit bot…", enabled: machine.control) {
                                 model.botSheet = .edit(ref)
                             },

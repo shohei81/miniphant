@@ -57,15 +57,7 @@ struct BotSheet: View {
                     TextBox(label: "Working directory", text: $cwd)
                 }
                 Field(label: "Instructions") {
-                    TextEditor(text: $instructions)
-                        .scrollContentBackground(.hidden)
-                        .scrollIndicators(.never)
-                        // The editor's text starts where a field's does.
-                        .padding(.horizontal, -Size.editorInset)
-                        .padding(.vertical, Space.x6)
-                        .frame(height: Size.editor)
-                        .fieldBox()
-                        .accessibilityLabel("Instructions")
+                    TextArea(label: "Instructions", text: $instructions)
                 }
             }
             .disabled(loading)

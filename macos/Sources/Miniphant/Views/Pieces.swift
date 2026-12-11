@@ -948,6 +948,28 @@ struct TextBox: View {
     }
 }
 
+/// Text of many lines in a hairline box, such as instructions or notes. It
+/// scrolls inside itself; `editable` false still lets its text be selected.
+struct TextArea: View {
+    /// What the text is, to VoiceOver; the visible label sits above it.
+    let label: String
+    @Binding var text: String
+    var height = Size.editor
+    var editable = true
+
+    var body: some View {
+        TextEditor(text: editable ? $text : .constant(text))
+            .scrollContentBackground(.hidden)
+            .scrollIndicators(.never)
+            // The editor's text starts where a field's does.
+            .padding(.horizontal, -Size.editorInset)
+            .padding(.vertical, Space.x6)
+            .frame(height: height)
+            .fieldBox()
+            .accessibilityLabel(label)
+    }
+}
+
 /// A control with its label above it and, optionally, a note below.
 struct Field<Content: View>: View {
     let label: String

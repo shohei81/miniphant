@@ -358,6 +358,44 @@ final class MachineConnection: Identifiable {
         try await liveHub().removeRoutine(bot: bot, routine: name)
     }
 
+    /// What the bot remembers, its `MEMORY.md`. A read-only device may read it.
+    func memory(of bot: String) async throws -> String {
+        try await liveHub().memory(bot: bot)
+    }
+
+    func setMemory(_ text: String, of bot: String) async throws {
+        try await liveHub().setMemory(bot: bot, text: text)
+    }
+
+    /// What every bot on this machine is told about the user, its `USER.md`.
+    func userNotes() async throws -> String {
+        try await liveHub().userNotes()
+    }
+
+    func setUserNotes(_ text: String) async throws {
+        try await liveHub().setUserNotes(text: text)
+    }
+
+    /// Has the hub pack the bot into a zip archive written to `file`.
+    /// `progress` hears bytes done and the total, on the main actor. A
+    /// read-only device may export.
+    func export(
+        _ bot: String, to file: URL, progress: @escaping @MainActor @Sendable (UInt64, UInt64) -> Void
+    ) async throws -> UInt64 {
+        try await liveHub().exportBot(
+            bot: bot, path: file.path, observer: TransferEvents(progress))
+    }
+
+    /// Sends the archive at `file` to the hub to make a bot from it.
+    func importBot(
+        from file: URL, name: String?, replace: Bool, trust: Bool,
+        progress: @escaping @MainActor @Sendable (UInt64, UInt64) -> Void
+    ) async throws -> ImportOutcome {
+        try await liveHub().importBot(
+            path: file.path, name: name, replace: replace, trust: trust,
+            observer: TransferEvents(progress))
+    }
+
     private func liveHub() throws -> Hub {
         guard let hub else {
             throw HubError.Rejected(message: "This device is not paired with the machine.")
@@ -607,5 +645,21 @@ enum HubAddress {
             return memcmp(&v6, &loopback, MemoryLayout<in6_addr>.size) == 0
         }
         return false
+    }
+}
+
+/// Hears how far an export or import got, on the client core's threads,
+/// and passes it on to the main actor.
+private final class TransferEvents: TransferObserver {
+    private let deliver: @MainActor @Sendable (UInt64, UInt64) -> Void
+
+    init(_ deliver: @escaping @MainActor @Sendable (UInt64, UInt64) -> Void) {
+        self.deliver = deliver
+    }
+
+    func progress(done: UInt64, total: UInt64) {
+        DispatchQueue.main.async { [deliver] in
+            MainActor.assumeIsolated { deliver(done, total) }
+        }
     }
 }

@@ -204,6 +204,8 @@ enum Size {
     static let wideSheet: CGFloat = 520
     static let dialog: CGFloat = 380
     static let editor: CGFloat = 120
+    /// A notes file being read or edited.
+    static let notes: CGFloat = 320
     /// What the platform's text editor keeps free at each side of its text.
     static let editorInset: CGFloat = 5
     /// A field inside a settings row.

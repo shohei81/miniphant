@@ -45,6 +45,7 @@ struct SettingsView: View {
                             switch page {
                             case .general: GeneralPage(model: model)
                             case .voice: VoicePage(model: model)
+                            case .aboutYou: AboutYouPage(model: model)
                             case .devices: DevicesPage(model: model)
                             }
                         }
@@ -110,23 +111,27 @@ private struct GeneralPage: View {
     }
 }
 
-// MARK: - Voice
+// MARK: - Pages of one machine
 
-/// The speech-to-speech model a machine's hub uses for voice calls.
-private struct VoicePage: View {
+/// A page about one machine's hub: which machine, when there are several,
+/// then what the page shows for it.
+private struct MachinePage<Content: View>: View {
     @Bindable var model: AppModel
+    /// What the machine choice is for, e.g. "Voice calls with bots on".
+    let label: String
+    @ViewBuilder let content: (MachineConnection) -> Content
 
     var body: some View {
         if let machine {
             if model.machines.count > 1 {
                 SettingsSection(label: "Machine") {
-                    SettingsRow(label: "Voice calls with bots on") {
+                    SettingsRow(label: label) {
                         Select(
                             label: "Machine",
                             selection: Binding(
                                 get: { machine.id },
                                 set: {
-                                    model.voiceMachine = $0
+                                    model.settingsMachine = $0
                                     model.voiceForCall = false
                                 }),
                             options: model.machines.map {
@@ -135,8 +140,8 @@ private struct VoicePage: View {
                     }
                 }
             }
-            VoiceForm(machine: machine, forCall: model.voiceForCall)
-                // A fresh form per machine: each has its own settings.
+            content(machine)
+                // A fresh page per machine: each has its own settings.
                 .id(machine.id)
         } else {
             DetailText("No machines yet")
@@ -145,12 +150,89 @@ private struct VoicePage: View {
     }
 
     /// The machine asked for, else the one in front of the user, else the
-    /// first whose voice this device may change.
+    /// first this device may change things on.
     private var machine: MachineConnection? {
-        model.voiceMachine.flatMap(model.machine(id:))
+        model.settingsMachine.flatMap(model.machine(id:))
             ?? model.selectedMachine
             ?? model.machines.first(where: \.canChangeVoice)
             ?? model.machines.first
+    }
+}
+
+// MARK: - About you
+
+/// What every bot on a machine is told about the user: its hub's `USER.md`.
+private struct AboutYouPage: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        MachinePage(model: model, label: "For the bots on") { machine in
+            UserNotesForm(machine: machine)
+        }
+    }
+}
+
+private struct UserNotesForm: View {
+    let machine: MachineConnection
+    @ViewState private var notes = NotesEditor()
+
+    var body: some View {
+        let connected = machine.state == .connected
+        let canEdit = connected && machine.control
+        VStack(alignment: .leading, spacing: Space.x12) {
+            VStack(alignment: .leading, spacing: Space.x8) {
+                DetailText("What every bot on “\(machine.name)” knows about you", style: .label)
+                    .padding(.horizontal, Space.x4)
+                    .accessibilityAddTraits(.isHeader)
+                NotesField(
+                    label: "About you", notes: notes, editable: canEdit,
+                    readOnly: connected && !machine.control)
+            }
+            DetailText(
+                "Your name, how you like to be answered, what you work on. Bots read it with every conversation; it stays on the machine."
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, Space.x4)
+            if !connected {
+                DetailText("“\(machine.name)” is not connected")
+                    .padding(.horizontal, Space.x4)
+            }
+            if canEdit {
+                HStack(spacing: Space.x8) {
+                    if notes.loading || notes.saving {
+                        Spinner()
+                    }
+                    Spacer(minLength: 0)
+                    Button(notes.conflict ? "Save anyway" : "Save") {
+                        Task { await notes.save() }
+                    }
+                    .buttonStyle(.pill(.primary))
+                    .disabled(!notes.canSave)
+                }
+            }
+        }
+        // Again when the connection comes back: the page may be opened
+        // before the hub is reached.
+        .task(id: connected) {
+            guard connected else { return }
+            notes.bind(
+                read: { try await machine.userNotes() },
+                write: { try await machine.setUserNotes($0) })
+            await notes.load()
+        }
+    }
+}
+
+// MARK: - Voice
+
+/// The speech-to-speech model a machine's hub uses for voice calls.
+private struct VoicePage: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        MachinePage(model: model, label: "Voice calls with bots on") { machine in
+            VoiceForm(machine: machine, forCall: model.voiceForCall)
+        }
     }
 }
 

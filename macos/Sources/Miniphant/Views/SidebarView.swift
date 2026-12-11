@@ -153,6 +153,9 @@ struct SidebarView: View {
                     focus = .list
                 }
                 .contextMenu {
+                    Button("Memory…") { model.memory = ref }
+                    Button("Export…") { model.exportBot(ref) }
+                    Divider()
                     Group {
                         Button("Edit…") { model.botSheet = .edit(ref) }
                         Button("New conversation…") { model.resettingBot = ref }
