@@ -12,6 +12,7 @@ release with:
 | --- | --- |
 | `Miniphant-1.2.3.dmg` | The Mac app (Apple silicon), carrying the hub and `mph`. |
 | `Miniphant-1.2.3.apk` | The Android app; `-debug-signed` in the name when no release key was given. |
+| `Miniphant-1.2.3-linux-x86_64.flatpak`, `…-linux-arm64.flatpak` | The Linux app, a Flatpak bundle on the GNOME runtime. |
 | `miniphant-hub-1.2.3-macos-arm64.tar.gz` | `mphd` and `mph` for a Mac without the app. |
 | `miniphant-hub-1.2.3-linux-x86_64.tar.gz`, `…-linux-arm64.tar.gz` | The same for Linux. |
 | `install.sh` | Installs the Linux archive for the user and runs the hub under systemd. |
@@ -144,6 +145,54 @@ arm64 for x86_64 and run by Docker's emulator, which cannot run `rustc`
 itself; two hub tests fail there and only there, because the emulator
 reports a missing program as one that started and exited 127. The
 service has not run on x86_64.
+
+## The Linux app
+
+`linux/dev.miniphant.Miniphant.yml` builds the Linux app as a Flatpak on
+the GNOME 51 runtime: VTE for GTK 4 from its release tarball (the runtime
+has none), then the app with the Rust SDK extension. Cargo fetches the
+crates in `linux/Cargo.lock` during the build, which a local or CI build
+allows and Flathub would not; for Flathub the crates would have to be
+listed as sources. The release workflow builds it on an x86_64 and an
+arm64 runner and attaches `flatpak build-bundle`'s file:
+
+```sh
+flatpak-builder --user --install-deps-from=flathub --repo=repo build linux/dev.miniphant.Miniphant.yml
+flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+    repo Miniphant.flatpak dev.miniphant.Miniphant
+```
+
+The hub and `mph` are not in it. The hub runs the coding agents and
+harnesses of its machine and stays up without the app, which a sandboxed
+program cannot do; `install.sh` installs it. What the Flatpak may do:
+
+| Permission | For |
+| --- | --- |
+| `--share=network` | The hubs it is paired with. |
+| `--socket=pulseaudio` | Calls: the microphone and the speaker. |
+| `--talk-name=org.freedesktop.Flatpak` | Running `herdr agent attach` (a session's terminal) and `mphd` (pairing with the hub here, its devices) on the host, through `flatpak-spawn --host`. This is the same as running any program as the user. |
+| `--socket=wayland`, `--socket=fallback-x11`, `--device=dri`, `--share=ipc` | The window. |
+
+Pairing links go to the keyring through the secret portal and
+notifications through the notification portal, neither of which needs a
+permission. The app finds `herdr` and `mphd` on the host's `PATH`, then
+in `~/.local/bin`, `~/.cargo/bin` and `/usr/local/bin`, as it does outside a
+sandbox.
+
+Tried on arm64, in a Debian 13 container (`linux/test/Dockerfile`) with
+the same session as the app's other tests (`linux/test/session.sh`, with
+`xdg-desktop-portal` and its GTK and GNOME Keyring backends): the
+manifest built, the bundle installed with `flatpak install --user`, and
+the app paired with a hub in another container by a typed link (kept
+through the secret portal) and showed its bots. An approval's
+notification went through the portal, and Allow on it sent the mail. A
+call played and recorded through PulseAudio (null sinks), with Speaking,
+Muted and End. With a hub and herdr on the same machine, **Use the hub on
+this computer** paired through the host's `mphd`, and a local session's
+terminal attached through `flatpak-spawn --host`. On x86_64 the bundle
+has not been built: the Mac's Docker emulates x86_64, which builds VTE
+very slowly and cannot run `rustc`; the release workflow builds it on an
+x86_64 runner.
 
 ## The Android app
 

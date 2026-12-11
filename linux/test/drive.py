@@ -27,8 +27,8 @@ def walk(node, depth=0):
 
 
 def actionable(node):
-    """The node, or the nearest one above it that can be pressed: a menu
-    item's name is often only on the label inside it."""
+    """The node, or the nearest one above it that can be pressed, for a
+    name that is only on a label inside a control."""
     while node is not None:
         try:
             if node.queryAction().nActions > 0:

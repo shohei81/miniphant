@@ -64,8 +64,17 @@ herdr workspace create --cwd /home/ann/project --label project \
 sleep 1
 herdr pane send-text w1:p1 claude && herdr pane send-keys w1:p1 enter'
 
-# The key of the scripted provider goes into the Secret Service.
+# The scripted providers, a chat model and a voice model for calls, share a
+# key, which goes into the Secret Service.
 as_ann 'systemd-run --user --quiet --unit scripted-provider /usr/local/bin/scripted-provider
+systemd-run --user --quiet --unit scripted-voice /usr/local/bin/scripted-voice
+cat >.mphant/voice.toml <<"EOF"
+engine = "scripted"
+model = "voice-1"
+voice = "tone"
+base_url = "http://127.0.0.1:8091/v1"
+key = "scripted"
+EOF
 printf scripted-key | MPHANT_VAULT=secret-service .local/bin/mphd vault set scripted'
 
 as_ann ".local/bin/mphd pair try --addr 127.0.0.1:$port" | grep '^mphant://'

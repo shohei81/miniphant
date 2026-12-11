@@ -2,9 +2,12 @@
 """A scripted model provider: an OpenAI-compatible chat completions API on
 127.0.0.1:8090, which the hub may reach over plain HTTP because it is on the
 hub's machine. It streams back "You said: <the last thing the user said>",
-except about the landlord: then it searches and reads the mail through the
-`mail` app and drafts a reply, whose sending waits for the user."""
+except for a few things it knows: a note to draft (and make shorter), the
+nightly build, which it takes three seconds to check, and the landlord, for
+which it searches and reads the mail through the `mail` app and drafts a
+reply, whose sending waits for the user."""
 import json
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 REPLY = {
@@ -39,6 +42,10 @@ def turn(messages):
         return NOTE, None
     if "shorter" in said.lower():
         return SHORTER, None
+    if "nightly build" in said.lower():
+        # Looking takes a while, as real work does.
+        time.sleep(3)
+        return "The nightly build passed: all 28 hub tests are green.", None
     if "landlord" not in said.lower():
         return f"You said: {said}", None
     done = sum(1 for m in messages[last:] if m["role"] == "tool")

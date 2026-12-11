@@ -149,11 +149,20 @@ pub fn inline(text: &str) -> String {
 
 /// The text without its markup on one line, for a notification's body.
 pub fn plain(source: &str, limit: usize) -> String {
-    let markup = inline(source);
-    let text = gtk::pango::parse_markup(&markup, '\0')
-        .map(|(_, text, _)| text.to_string())
-        .unwrap_or_else(|_| source.to_owned());
-    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let unmarked = |text: &str| {
+        gtk::pango::parse_markup(&inline(text), '\0')
+            .map(|(_, text, _)| text.to_string())
+            .unwrap_or_else(|_| text.to_owned())
+    };
+    let pieces: Vec<String> = blocks(source)
+        .iter()
+        .map(|block| match block {
+            Block::Paragraph(text) | Block::Heading(text) | Block::Quote(text) | Block::Item { text, .. } => unmarked(text),
+            Block::Code(code) => code.clone(),
+            Block::Rule => String::new(),
+        })
+        .collect();
+    let joined = pieces.iter().flat_map(|piece| piece.split_whitespace()).collect::<Vec<_>>().join(" ");
     if joined.chars().count() > limit {
         format!("{}…", joined.chars().take(limit).collect::<String>())
     } else {
@@ -224,6 +233,13 @@ mod tests {
                 Block::Code("let x = 1;".into()),
             ]
         );
+    }
+
+    #[test]
+    fn a_notification_keeps_the_blocks_apart() {
+        let source = "## Release notes\n\nThe hub runs on **Linux**:\n\n```\ncurl -fsSL x | sh\n```\n\n- one\n- two";
+        assert_eq!(plain(source, 240), "Release notes The hub runs on Linux: curl -fsSL x | sh one two");
+        assert_eq!(plain(source, 13), "Release notes…");
     }
 
     #[test]

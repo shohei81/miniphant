@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.miniphant.Miniphant</id>
+  <name>Miniphant</name>
+  <summary>Your coding agents and bots, on every machine you pair</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <developer id="dev.miniphant">
+    <name>Miniphant</name>
+  </developer>
+  <description>
+    <p>
+      Miniphant shows the coding agents running in herdr and the bots of
+      every machine with a Miniphant hub, in one window: their terminals,
+      conversations, approvals and calls.
+    </p>
+  </description>
+  <launchable type="desktop-id">dev.miniphant.Miniphant.desktop</launchable>
+  <url type="homepage">https://github.com/shohei81/miniphant</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.0.1" date="2026-12-11"/>
+  </releases>
+</component>

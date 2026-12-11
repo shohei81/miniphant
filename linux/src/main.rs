@@ -6,6 +6,7 @@ mod app;
 mod audio;
 mod call;
 mod chat;
+mod host;
 mod hub;
 mod inbox;
 mod localhub;

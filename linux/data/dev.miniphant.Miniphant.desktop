@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Miniphant
+Comment=Your coding agents and bots, on every machine you pair
+Exec=miniphant %u
+Icon=dev.miniphant.Miniphant
+Terminal=false
+Categories=Development;
+Keywords=agent;terminal;herdr;bot;
+MimeType=x-scheme-handler/mphant;
+StartupNotify=true

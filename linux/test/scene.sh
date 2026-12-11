@@ -36,7 +36,7 @@ working)
 blocked)
     printf "\033[35m●\033[0m The release build needs a clean target directory.\n\n"
     printf "────────────────────────────────────────\n"
-    printf " Allow codex to run this command?\n\n   rm -rf target/ \&\& cargo build --release\n\n"
+    printf " Allow codex to run this command?\n\n   rm -rf target/ && cargo build --release\n\n"
     printf " › 1. Yes   2. Yes, and do not ask again   3. No\n\n"
     printf " press enter to confirm or esc to cancel\n" ;;
 *)

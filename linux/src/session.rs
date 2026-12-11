@@ -4,7 +4,6 @@
 //! terminal's text read once a second, a composer and the answer keys.
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -14,6 +13,7 @@ use mphant_protocol::{Command, ServerMessage};
 use vte::prelude::*;
 
 use crate::app::App;
+use crate::host;
 use crate::model::{self, SessionRef};
 use crate::widgets::{self, Pill, SearchField};
 
@@ -30,25 +30,6 @@ const KEYS: [(&str, &str); 10] = [
     ("y", "y"),
     ("n", "n"),
 ];
-
-/// Inside a Flatpak, commands for the host go through `flatpak-spawn`.
-fn sandboxed() -> bool {
-    std::path::Path::new("/.flatpak-info").exists()
-}
-
-/// herdr on this computer: `PATH` first, then the usual install places,
-/// since an app started from a desktop menu may not have the shell's `PATH`.
-fn herdr() -> Option<PathBuf> {
-    if sandboxed() {
-        return Some(PathBuf::from("herdr"));
-    }
-    let home = glib::home_dir();
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .chain([home.join(".local/bin"), home.join(".cargo/bin"), "/usr/local/bin".into()])
-        .map(|dir| dir.join("herdr"))
-        .find(|candidate| candidate.is_file())
-}
 
 pub struct SessionPage {
     pub root: gtk::Box,
@@ -77,7 +58,7 @@ impl SessionPage {
             let found = machine.session(&session.session).expect("the page is for a known session");
             (found.pane_id.clone(), machine.herdr_socket.clone())
         };
-        let view = match (local, herdr()) {
+        let view = match (local, host::find("herdr")) {
             (true, Some(herdr)) => {
                 let terminal = Terminal::new(app, session, herdr, pane, socket);
                 root.append(&terminal.root);
@@ -130,7 +111,7 @@ struct Terminal {
 }
 
 impl Terminal {
-    fn new(app: &Rc<App>, _session: &SessionRef, herdr: PathBuf, pane: String, socket: String) -> Rc<Self> {
+    fn new(app: &Rc<App>, _session: &SessionRef, herdr: std::path::PathBuf, pane: String, socket: String) -> Rc<Self> {
         let root = widgets::vbox(0);
         root.set_vexpand(true);
         let detached = widgets::hbox(8);
@@ -209,7 +190,11 @@ impl Terminal {
             attach();
         }
         let _ = app;
-        page.vte.grab_focus();
+        // Typing goes to the terminal whenever it comes on screen; it cannot
+        // take the focus before it is in the window.
+        page.vte.connect_map(|vte| {
+            vte.grab_focus();
+        });
         page
     }
 
@@ -221,7 +206,7 @@ impl Terminal {
         let herdr = herdr.to_string_lossy().into_owned();
         let mut argv: Vec<String> = Vec::new();
         let mut env: Vec<String> = std::env::vars().map(|(k, v)| format!("{k}={v}")).collect();
-        if sandboxed() {
+        if host::sandboxed() {
             argv.extend(["flatpak-spawn".into(), "--host".into(), format!("--env=HERDR_SOCKET_PATH={socket}"), "--env=TERM=xterm-256color".into()]);
         } else {
             env.retain(|e| !e.starts_with("HERDR_SOCKET_PATH="));
@@ -419,8 +404,15 @@ impl Remote {
             }
         });
         let buffer = page.screen.buffer();
-        buffer.create_tag(Some("match"), &[("background-rgba", &gtk::gdk::RGBA::new(0.5, 0.5, 0.5, 0.25))]);
-        buffer.create_tag(Some("current"), &[("background-rgba", &gtk::gdk::RGBA::new(0.5, 0.5, 0.5, 0.6))]);
+        buffer.create_tag(Some("match"), &[]);
+        buffer.create_tag(Some("current"), &[]);
+        paint_matches(&buffer);
+        let weak = buffer.downgrade();
+        adw::StyleManager::default().connect_dark_notify(move |_| {
+            if let Some(buffer) = weak.upgrade() {
+                paint_matches(&buffer);
+            }
+        });
 
         let (weak, to, back) = (Rc::downgrade(app), session.clone(), Rc::downgrade(&page));
         page.composer.on_send(move |text| {
@@ -587,5 +579,20 @@ impl Remote {
                 let _ = &mut to;
             }
         }
+    }
+}
+
+/// Matches as a conversation's search draws them: the current one in paper
+/// on ink, the others on a fill.
+fn paint_matches(buffer: &gtk::TextBuffer) {
+    let dark = adw::StyleManager::default().is_dark();
+    let (ink, paper, fill) = if dark { ("#f5f5f5", "#000000", "#3a3a3a") } else { ("#0d0d0d", "#ffffff", "#e8e8e8") };
+    let tags = buffer.tag_table();
+    if let Some(tag) = tags.lookup("match") {
+        tag.set_background(Some(fill));
+    }
+    if let Some(tag) = tags.lookup("current") {
+        tag.set_background(Some(ink));
+        tag.set_foreground(Some(paper));
     }
 }

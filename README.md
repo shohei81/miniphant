@@ -87,6 +87,30 @@ Settings › General can stop the hub, install the `mph` and `mphd` commands,
 or uninstall the hub. [docs/packaging.md](docs/packaging.md) has the details,
 including what an unsigned build means for updates.
 
+### On Linux
+
+1. Install the hub for your user; it runs as a systemd user service:
+
+   ```sh
+   curl -fsSL https://github.com/shohei81/miniphant/releases/latest/download/install.sh | sh
+   ```
+
+2. Install the app from the release's Flatpak (`…-linux-x86_64.flatpak` or
+   `…-linux-arm64.flatpak`; none is published yet). It runs on the GNOME
+   runtime, which comes from Flathub:
+
+   ```sh
+   flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+   flatpak install --user Miniphant-*-linux-*.flatpak
+   ```
+
+3. Open Miniphant and choose **Use the hub on this computer**.
+
+The app reaches the hub and [herdr](https://github.com/herdrdev/herdr) of
+this computer outside its sandbox, so a session here opens in a real
+terminal. [docs/packaging.md](docs/packaging.md) lists what else the
+Flatpak may do.
+
 ### From source
 
 You need a Rust toolchain. Miniphant is developed on macOS (Apple silicon).
@@ -130,11 +154,13 @@ mph prompt w1:p2 run the tests
 
 ### The apps from source
 
-Neither app is signed or published yet. Built from source, the Mac app
+None of the apps is signed or published yet. Built from source, the Mac app
 carries the hub and `mph` like a downloaded one.
 
 ```sh
 cd macos && ./build-app.sh && open build/Miniphant.app   # Apple silicon, Swift 6
+
+cd linux && cargo run --release   # GTK 4.18, libadwaita 1.7, VTE 0.80 for GTK 4, libpulse
 
 cd android && export JAVA_HOME=<a JDK 21>
 ./build-rust.sh && ./gradlew assembleDebug               # Android SDK and NDK, cargo-ndk
@@ -508,7 +534,7 @@ shell access on the hub's machine. Treat pairing links like SSH keys.
 
 Early. Nobody uses it day to day yet.
 
-- The hub, the CLI and both apps do what this page describes. The pictures
+- The hub, the CLI and the apps do what this page describes. The pictures
   show the design the apps are being moved to.
 - Voice calls have only run against a scripted provider, never a real one or
   a real microphone.
@@ -530,6 +556,7 @@ scripted model provider.
 | `crates/mphant-protocol` | Wire types shared by all of the above. |
 | `macos` | The macOS app (Swift, embedded Ghostty terminal). |
 | `android` | The Android app (Kotlin, Jetpack Compose). |
+| `linux` | The Linux app (Rust, GTK 4 and libadwaita, VTE terminal) and its Flatpak manifest. |
 | `design` | The icon and the app design. |
 | `packaging` | The Mac disk image, the Homebrew formula and the Linux installer. |
 

@@ -1,0 +1,84 @@
+# The Linux app as a Flatpak, on the GNOME runtime. From the repository's
+# root:
+#
+#   flatpak-builder --user --install-deps-from=flathub --repo=repo build linux/dev.miniphant.Miniphant.yml
+#   flatpak build-bundle repo Miniphant.flatpak dev.miniphant.Miniphant
+#
+# The hub and `mph` are not in it: the hub runs coding agents and harnesses
+# of the machine it is on, as a service of its own (packaging/linux/install.sh).
+# The app reaches the hub and herdr of this computer outside the sandbox,
+# through `flatpak-spawn --host`.
+id: dev.miniphant.Miniphant
+runtime: org.gnome.Platform
+runtime-version: "51"
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: miniphant
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # The hubs the app is paired with.
+  - --share=network
+  # Calls: the microphone and the speaker.
+  - --socket=pulseaudio
+  # herdr (a local session's terminal) and mphd (pairing with the hub on
+  # this computer) run on the host. Pairing links go to the keyring and
+  # notifications to the desktop through their portals, which need no
+  # permission.
+  - --talk-name=org.freedesktop.Flatpak
+modules:
+  # The terminal widget for GTK 4; the runtime has none.
+  - name: vte
+    buildsystem: meson
+    config-opts:
+      - -Dgtk3=false
+      - -Dgtk4=true
+      - -Dgir=false
+      - -Dvapi=false
+      - -Dglade=false
+      - -Ddocs=false
+      - -Dapp=false
+      - -D_systemd=false
+    cleanup:
+      - /bin
+      - /include
+      - /lib/pkgconfig
+      - /etc/profile.d
+      - /share/glade
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/vte/0.84/vte-0.84.3.tar.xz
+        sha256: eb3cfccf16d394956ab3f339115aa20b0c736ffbd279daf980a660deb70f985d
+
+  - name: miniphant
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      # Cargo fetches the crates of linux/Cargo.lock while building. Flathub
+      # would want them listed here as sources instead.
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/miniphant/cargo
+    build-commands:
+      - cargo build --release --locked --manifest-path linux/Cargo.toml
+      - install -Dm755 linux/target/release/miniphant -t /app/bin
+      - install -Dm644 linux/data/dev.miniphant.Miniphant.desktop -t /app/share/applications
+      - install -Dm644 linux/data/dev.miniphant.Miniphant.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 linux/data/dev.miniphant.Miniphant.png -t /app/share/icons/hicolor/512x512/apps
+    sources:
+      # The app and the client crates it builds on.
+      - type: dir
+        path: ..
+        skip:
+          - .git
+          - target
+          - linux/target
+          - android
+          - macos
+          - site
+          - design
+          - docs

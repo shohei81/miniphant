@@ -180,11 +180,41 @@ pub fn icon_menu(icon: &str, tooltip: &str, menu: &gtk::gio::Menu) -> gtk::MenuB
     button.set_tooltip_text(Some(tooltip));
     button.update_property(&[gtk::accessible::Property::Label(tooltip)]);
     button.set_menu_model(Some(menu));
+    if let Some(popover) = button.popover().and_downcast::<gtk::PopoverMenu>() {
+        name_menu_items(&popover);
+    }
     button.set_valign(gtk::Align::Center);
     if let Some(inner) = button.first_child() {
         inner.add_css_class("icon");
     }
     button
+}
+
+/// Gives each item of a menu its label as its accessible name: GTK builds
+/// the items of a menu model without one, so a screen reader could not tell
+/// them apart. They are named as the menu is made, before anything reads
+/// them, and again each time it opens, for items the model gained since.
+pub fn name_menu_items(popover: &gtk::PopoverMenu) {
+    fn name(popover: &gtk::PopoverMenu) {
+        let mut widgets = vec![popover.clone().upcast::<gtk::Widget>()];
+        while let Some(widget) = widgets.pop() {
+            if widget.type_().name() == "GtkModelButton"
+                && let Some(text) = widget.property::<Option<String>>("text")
+            {
+                // GTK names it after the label inside, which it hides from
+                // assistive technologies.
+                widget.reset_relation(gtk::AccessibleRelation::LabelledBy);
+                widget.update_property(&[gtk::accessible::Property::Label(&text)]);
+            }
+            let mut child = widget.first_child();
+            while let Some(found) = child {
+                child = found.next_sibling();
+                widgets.push(found);
+            }
+        }
+    }
+    name(popover);
+    popover.connect_map(name);
 }
 
 /// A hairline box around something that asks for a decision.
@@ -349,6 +379,22 @@ pub fn entry(placeholder: &str) -> gtk::Entry {
     entry
 }
 
+/// Return in a sheet's field presses its primary button, while that can be
+/// pressed; for a text field or a password field.
+pub fn submits(button: &gtk::Button, fields: &[&gtk::Widget]) {
+    for field in fields {
+        let button = button.downgrade();
+        field.connect_local("activate", false, move |_| {
+            if let Some(button) = button.upgrade()
+                && button.is_sensitive()
+            {
+                button.emit_clicked();
+            }
+            None
+        });
+    }
+}
+
 /// A text field of several lines, in a hairline box.
 pub fn text_area(initial: &str, height: i32) -> (gtk::ScrolledWindow, gtk::TextView) {
     let view = gtk::TextView::new();
@@ -440,6 +486,9 @@ impl Sheet {
     }
 }
 
+/// What the composer does with a message.
+type OnSend = Rc<dyn Fn(String)>;
+
 /// The pill at the bottom of a conversation: a field that grows with what
 /// is typed, and the round button that sends, or stops a running turn.
 pub struct Composer {
@@ -450,7 +499,7 @@ pub struct Composer {
     /// Whether the button stops instead of sending while nothing is typed.
     can_stop: Cell<bool>,
     enabled: Cell<bool>,
-    on_send: RefCell<Option<Rc<dyn Fn(String)>>>,
+    on_send: RefCell<Option<OnSend>>,
     on_stop: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
@@ -647,7 +696,9 @@ impl SearchField {
         next.connect_clicked(move |_| step(-1));
         let closing = on_close.clone();
         close.connect_clicked(move |_| closing());
+        // Before the field's own text: it takes Return for itself.
         let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let step = on_step.clone();
         let closing = on_close.clone();
         keys.connect_key_pressed(move |_, key, _, state| match key {

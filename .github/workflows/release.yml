@@ -101,6 +101,38 @@ jobs:
           name: hub-linux-${{ matrix.arch }}
           path: out/*.tar.gz
 
+  app-linux:
+    name: Linux app (Flatpak, ${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install flatpak-builder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils
+          # Ubuntu keeps unprivileged programs out of user namespaces,
+          # which flatpak-builder's sandbox (bubblewrap) needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Build the Flatpak
+        run: |
+          flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse \
+            --repo=repo build linux/dev.miniphant.Miniphant.yml
+          mkdir out
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+            repo "out/Miniphant-${VERSION#v}-linux-${{ matrix.arch }}.flatpak" dev.miniphant.Miniphant
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-linux-${{ matrix.arch }}
+          path: out/*.flatpak
+
   android:
     name: Android APK
     runs-on: ubuntu-24.04
@@ -147,7 +179,7 @@ jobs:
 
   release:
     name: Draft release
-    needs: [mac, hub-linux, android]
+    needs: [mac, hub-linux, app-linux, android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

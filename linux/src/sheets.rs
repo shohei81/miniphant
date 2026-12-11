@@ -81,6 +81,7 @@ pub fn pairing(app: &Rc<App>, repair: Option<String>, link: Option<String>) {
     let pair = widgets::pill(if repair.is_some() { "Pair again" } else { "Add" }, Pill::Primary);
     pair.set_sensitive(false);
     sheet.actions.append(&pair);
+    widgets::submits(&pair, &[link_entry.upcast_ref(), name.upcast_ref()]);
 
     let check = {
         let (address, pair) = (address.clone(), pair.clone());
@@ -150,15 +151,13 @@ pub fn rename(app: &Rc<App>, machine: &str) {
     let button = widgets::pill("Rename", Pill::Primary);
     let (weak, dialog, id) = (Rc::downgrade(app), sheet.dialog.clone(), machine.to_owned());
     let renaming = name.clone();
-    let rename = move || {
+    button.connect_clicked(move |_| {
         if let Some(app) = weak.upgrade() {
             app.rename(&id, &renaming.text());
         }
         dialog.close();
-    };
-    let again = rename.clone();
-    name.connect_activate(move |_| again());
-    button.connect_clicked(move |_| rename());
+    });
+    widgets::submits(&button, &[name.upcast_ref()]);
     sheet.actions.append(&button);
     sheet.present(&app.window);
 }
@@ -243,6 +242,7 @@ pub fn pair_phone(app: &Rc<App>) {
     sheet.cancel("Close");
     let show = widgets::pill("Show code", Pill::Primary);
     sheet.actions.append(&show);
+    widgets::submits(&show, &[name.upcast_ref()]);
     let (weak, held) = (Rc::downgrade(app), sheet.clone());
     show.connect_clicked(move |button| {
         let Some(app) = weak.upgrade() else { return };
@@ -359,6 +359,7 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
     sheet.cancel("Cancel");
     let submit = widgets::pill(if editing.is_some() { "Save" } else { "Create" }, Pill::Primary);
     sheet.actions.append(&submit);
+    widgets::submits(&submit, &[name.upcast_ref(), title.upcast_ref(), model.upcast_ref(), key.upcast_ref(), cwd.upcast_ref()]);
     if let Some(bot) = &edited {
         title.set_text(&bot.title);
         model.set_text(bot.model.as_deref().unwrap_or(""));
@@ -571,6 +572,7 @@ pub fn add_key(app: &Rc<App>, machine: &str, bot: &str, sentence: &str, secret: 
     let add = widgets::pill("Add", Pill::Primary);
     add.set_sensitive(false);
     sheet.actions.append(&add);
+    widgets::submits(&add, &[key.upcast_ref()]);
     let button = add.clone();
     key.connect_changed(move |key| button.set_sensitive(!key.text().trim().is_empty()));
     let (weak, held, machine, bot, secret) = (Rc::downgrade(app), sheet.clone(), machine.to_owned(), bot.to_owned(), secret.to_owned());
@@ -758,6 +760,7 @@ fn new_routine(app: &Rc<App>, bot: BotRef, title: String) {
     sheet.cancel("Cancel");
     let add = widgets::pill("Add", Pill::Primary);
     sheet.actions.append(&add);
+    widgets::submits(&add, &[name.upcast_ref(), time.upcast_ref(), until.upcast_ref()]);
     let (weak, held) = (Rc::downgrade(app), sheet.clone());
     add.connect_clicked(move |button| {
         let Some(app) = weak.upgrade() else { return };

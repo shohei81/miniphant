@@ -73,6 +73,13 @@ impl Observer for Forward {
         self.post(Event::Cleared(bot));
     }
 
+    // The conversation of a session comes only to a connection that
+    // follows it (`Command::SessionChat`); this app shows a session's
+    // terminal instead and follows none.
+    fn session_chat_message(&self, _session: String, _message: ChatMessage) {}
+
+    fn session_chat_cleared(&self, _session: String) {}
+
     fn call_audio(&self, audio: Vec<u8>) {
         if let Some(player) = self.player.lock().unwrap().as_ref() {
             player.play(audio);

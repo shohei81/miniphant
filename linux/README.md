@@ -15,7 +15,7 @@ was built and tried is at the end.
 | Notifications | `GNotification` through `GApplication`: GIO sends it through the notification portal in a Flatpak, and to the desktop's notification server otherwise. An approval's notification carries Allow and Deny. | One API for both; no libnotify. A notification that names something on screen in the focused window is not sent. |
 | Keyring | Pairing links (credentials) go to the Secret Service through `oo7`, which uses the secret portal inside a Flatpak and GNOME Keyring or KWallet over D-Bus outside one. The list of machines and the settings are a JSON file in `$XDG_CONFIG_HOME/miniphant`. | The Mac app keeps links in the Keychain for the same reason. `oo7` is pure Rust, which keeps libsecret out of the build. |
 | Calls | PulseAudio's simple API (`libpulse-simple`): one stream records and one plays raw audio at 24 kHz, mono, 16-bit little-endian, the hub's format, so neither side resamples; the sound server does it. PipeWire serves that API through `pipewire-pulse`, which every current desktop runs. | A sound server converts rates and devices itself. ALSA directly would need resampling here; the PipeWire API would tie the app to PipeWire. |
-| Packaging | A Flatpak (`dev.miniphant.Miniphant.yml`, GNOME 49 runtime, VTE built in the manifest). Inside the sandbox herdr runs on the host through `flatpak-spawn --host`, so the terminal of a local session is the host's. | Flatpak is how GTK apps reach every distribution, with the portals for notifications and secrets. An AppImage would have to carry GTK, libadwaita and VTE and still depend on the host's GLib. |
+| Packaging | A Flatpak (`dev.miniphant.Miniphant.yml`, GNOME 51 runtime, VTE built in the manifest), without the hub: the hub runs the agents of its machine as a service of its own and is installed by `packaging/linux/install.sh`. Inside the sandbox herdr and `mphd` run on the host through `flatpak-spawn --host` (`src/host.rs`), so the terminal of a local session is the host's and the app pairs with the host's hub. | Flatpak is how GTK apps reach every distribution, with the portals for notifications and secrets. An AppImage would have to carry GTK, libadwaita and VTE and still depend on the host's GLib. |
 
 ## Layout and behaviour
 
@@ -59,24 +59,31 @@ libpulse-dev`.
 
 Built and run in Debian 13 containers on arm64 (`test/Dockerfile`), under
 Xvfb at twice the window's size: `test/session.sh` makes the desktop
-session (session bus, unlocked GNOME Keyring, accessibility bus,
-`test/notifications.py` as the notification server), `test/drive.py`
-presses controls through AT-SPI, and `test/scene.sh` fills a hub started by
-`packaging/linux/test/try.sh` with sessions, bots, an approval, problems and
-a change of engine. Tried that way: pairing with the hub on this computer
-from the first screen, the real terminal of a local session (VTE attached
-through `herdr agent attach`, typing reaches the agent), the hub's view of a
-remote session, a bot's chat with Markdown, tool steps and an approval card,
-the inbox, the settings pages, the dialogs, light and dark.
+session (session bus, unlocked GNOME Keyring, accessibility bus, the
+portals, `test/notifications.py` as the notification server, PulseAudio
+with null sinks for a speaker and a microphone), `test/drive.py` presses
+controls through AT-SPI, and `test/scene.sh` fills a hub started by
+`packaging/linux/test/try.sh` with sessions, bots, an approval, problems,
+a change of engine and a scripted voice model. Tried that way:
 
-Not done yet:
+- pairing with the hub on this computer from the first screen, and with a
+  hub elsewhere through Add machine, submitted with Return or the Add
+  button;
+- the real terminal of a local session (VTE attached through
+  `herdr agent attach`; it takes the keyboard when it comes on screen,
+  and typing reaches the agent), and the hub's view of a remote session;
+- a bot's chat with Markdown, tool steps and an approval card, the inbox,
+  the settings pages, the dialogs, light and dark;
+- the `+` and `…` menus, whose items are pressed by their names through
+  AT-SPI, as a screen reader would;
+- notifications: an approval with Deny and Allow (Allow on the
+  notification sends the mail), a bot's reply, a session waiting for an
+  answer;
+- search in a conversation, a terminal and a remote session's text;
+- a call: Listening while the microphone is heard, Speaking while the
+  voice model's audio plays, Working while the bot's engine does what the
+  call handed over, and End;
+- the Flatpak (see `docs/packaging.md`).
 
-- **Packaging.** The Flatpak manifest described above is not written, and
-  no artifact has been built; nor is the app in the release workflow.
-- **Calls** are built (PulseAudio streams, the call bar) but have not been
-  placed against a hub with a voice model.
-- Menu items of the `+` and `…` menus have no accessible names in GTK's
-  popover menus, so a screen reader cannot name them; the tests activate
-  those actions over D-Bus instead.
-- Pasting a link into Add machine was tried by typing; submitting it in the
-  container did not add the machine and is unexplained.
+Not done yet: a call with a real microphone and a real voice model, and
+the Flatpak on x86_64.

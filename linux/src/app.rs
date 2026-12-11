@@ -1182,8 +1182,12 @@ pub fn parts(target: &str) -> Vec<String> {
 /// Shows `widget`'s menu on a right click.
 pub fn context_menu(widget: &impl IsA<gtk::Widget>, menu: &gio::Menu) {
     let popover = gtk::PopoverMenu::from_model(Some(menu));
+    widgets::name_menu_items(&popover);
     popover.set_parent(widget);
     popover.set_has_arrow(false);
+    // A popover is not let go of with the widget it hangs from.
+    let held = popover.clone();
+    widget.connect_destroy(move |_| held.unparent());
     let click = gtk::GestureClick::new();
     click.set_button(3);
     click.connect_pressed(move |gesture, _, x, y| {

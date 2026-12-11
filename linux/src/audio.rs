@@ -3,10 +3,11 @@
 //! 16-bit little-endian), and the sound server (PulseAudio, or PipeWire
 //! through pipewire-pulse) converts to and from the devices.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
+use std::time::Instant;
 
 use libpulse_binding::def::BufferAttr;
 use libpulse_binding::sample::{Format, Spec};
@@ -38,7 +39,7 @@ fn open(direction: Direction, stream: &str, buffered: u32) -> Result<Simple, Str
 
 /// How loud a piece of audio is, from 0 to 1.
 fn level(piece: &[u8]) -> f32 {
-    let samples = piece.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]) as f32 / 32768.0);
+    let samples = piece.as_chunks::<2>().0.iter().map(|s| i16::from_le_bytes(*s) as f32 / 32768.0);
     let (sum, count) = samples.fold((0.0, 0), |(sum, n), s| (sum + s * s, n + 1));
     if count == 0 { 0.0 } else { ((sum / count as f32).sqrt() * 4.0).min(1.0) }
 }
@@ -46,47 +47,57 @@ fn level(piece: &[u8]) -> f32 {
 /// Plays what the bot says, in order. Dropping it stops the sound.
 pub struct Player {
     queue: Sender<(u32, Vec<u8>)>,
-    /// Pieces handed over and not yet played.
-    pending: Arc<AtomicU32>,
     /// Counts interruptions; a piece handed over before the latest one is
     /// dropped unplayed.
     epoch: Arc<AtomicU32>,
+    started: Instant,
+    /// When what was handed over will have been heard, in milliseconds
+    /// since `started`. A provider streams its voice about as fast as it
+    /// is spoken, so the queue alone is empty most of the time it speaks.
+    heard_by: AtomicU64,
 }
 
 impl Player {
     pub fn start() -> Result<Self, String> {
         let stream = open(Direction::Playback, "call", PIECE_BYTES as u32 * 8)?;
         let (queue, pieces) = mpsc::channel();
-        let pending = Arc::new(AtomicU32::new(0));
         let epoch = Arc::new(AtomicU32::new(0));
-        let (counter, now) = (pending.clone(), epoch.clone());
+        let now = epoch.clone();
         thread::Builder::new()
             .name("call playback".into())
-            .spawn(move || play(stream, pieces, counter, now))
+            .spawn(move || play(stream, pieces, now))
             .map_err(|e| e.to_string())?;
-        Ok(Self { queue, pending, epoch })
+        Ok(Self { queue, epoch, started: Instant::now(), heard_by: AtomicU64::new(0) })
+    }
+
+    fn now(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
     }
 
     pub fn play(&self, audio: Vec<u8>) {
-        self.pending.fetch_add(1, Ordering::Relaxed);
+        let lasts = audio.len() as u64 * 1000 / (u64::from(CALL_SAMPLE_RATE) * 2);
+        let now = self.now();
+        // After a silence it is heard from now on, else after what came before.
+        self.heard_by.fetch_max(now, Ordering::Relaxed);
+        self.heard_by.fetch_add(lasts, Ordering::Relaxed);
         let _ = self.queue.send((self.epoch.load(Ordering::Relaxed), audio));
     }
 
     /// The user spoke over the bot: what was not played yet is dropped.
     pub fn interrupt(&self) {
         self.epoch.fetch_add(1, Ordering::Relaxed);
+        self.heard_by.store(self.now(), Ordering::Relaxed);
     }
 
     /// Whether the bot's voice is being played now.
     pub fn playing(&self) -> bool {
-        self.pending.load(Ordering::Relaxed) > 0
+        self.now() < self.heard_by.load(Ordering::Relaxed)
     }
 }
 
-fn play(stream: Simple, pieces: Receiver<(u32, Vec<u8>)>, pending: Arc<AtomicU32>, epoch: Arc<AtomicU32>) {
+fn play(stream: Simple, pieces: Receiver<(u32, Vec<u8>)>, epoch: Arc<AtomicU32>) {
     let mut flushed = 0;
     while let Ok((said, audio)) = pieces.recv() {
-        pending.fetch_sub(1, Ordering::Relaxed);
         let now = epoch.load(Ordering::Relaxed);
         if now != flushed {
             let _ = stream.flush();

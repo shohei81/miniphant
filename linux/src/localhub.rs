@@ -1,12 +1,10 @@
 //! The hub on this computer, as far as the app deals with it: pairing this
 //! app and a phone with it, and listing and revoking its devices, through
-//! its own `mphd` command. Inside a Flatpak the host's programs are out of
-//! reach, and these are not offered.
+//! its own `mphd` command; inside a Flatpak, the host's.
 
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 
-use gtk::glib;
+use crate::host;
 
 pub struct Device {
     pub name: String,
@@ -15,25 +13,26 @@ pub struct Device {
 
 /// `mphd` on this computer, where install.sh or cargo put it.
 pub fn mphd() -> Option<PathBuf> {
-    if std::path::Path::new("/.flatpak-info").exists() {
-        return None;
-    }
-    let home = glib::home_dir();
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .chain([home.join(".local/bin"), home.join(".cargo/bin"), "/usr/local/bin".into()])
-        .map(|dir| dir.join("mphd"))
-        .find(|candidate| candidate.is_file())
+    host::find("mphd")
 }
 
-fn hub_home() -> PathBuf {
-    std::env::var_os("MPHANT_HOME").map(PathBuf::from).unwrap_or_else(|| glib::home_dir().join(".mphant"))
+/// The address the hub here wrote when it started listening.
+fn listen() -> Option<String> {
+    if host::sandboxed() {
+        let output = host::command(Path::new("sh"))
+            .args(["-c", r#"cat "${MPHANT_HOME:-$HOME/.mphant}/listen""#])
+            .output()
+            .ok()?;
+        return output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned());
+    }
+    let home = std::env::var_os("MPHANT_HOME").map(PathBuf::from).unwrap_or_else(|| gtk::glib::home_dir().join(".mphant"));
+    std::fs::read_to_string(home.join("listen")).ok()
 }
 
 /// Where the hub here listens, as this computer reaches it: an address on
 /// every interface is reached on the loopback one.
 pub fn address() -> Option<String> {
-    let listen = std::fs::read_to_string(hub_home().join("listen")).ok()?;
+    let listen = listen()?;
     let listen = listen.trim();
     let port = listen.rsplit(':').next()?;
     if listen.starts_with("0.0.0.0:") || listen.starts_with("[::]:") {
@@ -45,7 +44,7 @@ pub fn address() -> Option<String> {
 
 fn run(args: &[&str]) -> Result<String, String> {
     let mphd = mphd().ok_or("mphd is not installed on this computer.")?;
-    let output = Command::new(mphd).args(args).output().map_err(|e| format!("Cannot run mphd: {e}"))?;
+    let output = host::command(&mphd).args(args).output().map_err(|e| format!("Cannot run mphd: {e}"))?;
     if !output.status.success() {
         let said = String::from_utf8_lossy(&output.stderr);
         return Err(crate::hub::sentence(said.trim().trim_start_matches("Error: ")));
