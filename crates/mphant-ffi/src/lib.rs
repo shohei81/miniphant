@@ -564,6 +564,8 @@ impl From<mphant_protocol::Capabilities> for Capabilities {
 #[derive(uniffi::Record)]
 pub struct Machine {
     pub name: String,
+    /// Protocol version advertised by the hub in Welcome.
+    pub protocol: u32,
     /// False while the hub cannot reach herdr; `sessions` is then empty.
     pub online: bool,
     /// Whether this device may send prompts and keys and manage bots.
@@ -759,6 +761,7 @@ impl Observer for Bridge {
     fn machine_changed(&self, machine: mphant_client::Machine) {
         self.observer.machine_changed(Machine {
             name: machine.name,
+            protocol: machine.protocol,
             online: machine.online,
             control: machine.control,
             herdr_socket: machine.herdr_socket,

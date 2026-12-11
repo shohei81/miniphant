@@ -761,6 +761,7 @@ async fn client_connects_once_the_hub_appears() {
     let herdr_socket = common::herdr_socket(&home.0);
     wait_for(&mut seen, |s| {
         matches!(s, Seen::Machine(m) if m.name == "testbox"
+            && m.protocol == mphant_protocol::PROTOCOL_VERSION
             && m.control
             && Path::new(&m.herdr_socket) == herdr_socket)
     })

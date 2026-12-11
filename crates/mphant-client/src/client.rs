@@ -46,6 +46,8 @@ impl Default for KeepAlive {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Machine {
     pub name: String,
+    /// Protocol version advertised by the hub in Welcome.
+    pub protocol: u32,
     /// False while the hub cannot reach herdr.
     pub online: bool,
     /// Whether this device may send prompts and keys and manage bots.
@@ -443,6 +445,7 @@ async fn pump(
                     ServerMessage::Sessions { machine, online, sessions } => {
                         observer.machine_changed(Machine {
                             name: machine,
+                            protocol: hub.protocol,
                             online,
                             control: hub.control(),
                             herdr_socket: hub.herdr_socket().to_owned(),
