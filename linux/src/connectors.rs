@@ -654,10 +654,18 @@ impl Detail {
 /// height it opened with unless it follows what it holds.
 pub fn growing(sheet: &Sheet, width: i32) {
     sheet.dialog.set_follows_content_size(true);
-    // A sentence of the hub's would otherwise widen it to its own length.
+    // A sentence of the hub's, or the sheet's own message, would otherwise
+    // widen it to its own length.
     sheet.failure.set_max_width_chars(width / 10);
     if let Some(body) = sheet.dialog.child() {
         body.set_width_request(width);
+        let mut child = body.first_child();
+        while let Some(widget) = child {
+            if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+                label.set_max_width_chars(width / 10);
+            }
+            child = widget.next_sibling();
+        }
     }
 }
 

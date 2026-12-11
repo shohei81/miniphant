@@ -700,6 +700,7 @@ pub fn bot_page(app: &Rc<App>, bot: BotRef) {
     };
     let sheet = Sheet::new(&found.title, "", 560);
     connectors::growing(&sheet, 560);
+    sheet.back();
     let page = Rc::new(BotPage {
         sheet,
         bot: bot.clone(),

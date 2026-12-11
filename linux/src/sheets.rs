@@ -363,6 +363,8 @@ pub fn pair_phone(app: &Rc<App>) {
         "The phone has to reach this computer at the address in the code: on the same network, or over Tailscale.",
         440,
     ));
+    // The code comes in below the form once the hub prints it.
+    connectors::growing(&sheet, 440);
     let name = widgets::entry("phone");
     name.set_text("phone");
     sheet
@@ -425,8 +427,8 @@ fn qr_code(text: &str) -> gtk::DrawingArea {
         .map(|c| *c == qrcode::Color::Dark)
         .collect();
     area.set_draw_func(move |_, cairo, w, h| {
-        let quiet = 2.0;
-        let cell = w.min(h) as f64 / (width as f64 + 2.0 * quiet);
+        let quiet = QR_QUIET as f64;
+        let cell = qr_cell(w.min(h), width);
         cairo.set_source_rgb(1.0, 1.0, 1.0);
         cairo.paint().ok();
         cairo.set_source_rgb(0.0, 0.0, 0.0);
@@ -439,6 +441,16 @@ fn qr_code(text: &str) -> gtk::DrawingArea {
         cairo.fill().ok();
     });
     area
+}
+
+/// The light margin around a QR code, in modules: the four the standard asks
+/// for, without which some phone cameras never find the code.
+const QR_QUIET: usize = 4;
+
+/// The side of one module when a code `width` modules wide, with its quiet
+/// zone on both sides, fills `side` pixels.
+fn qr_cell(side: i32, width: usize) -> f64 {
+    side as f64 / (width + 2 * QR_QUIET) as f64
 }
 
 /// Defines a bot on a machine this device may control, or changes one. What
@@ -1058,4 +1070,17 @@ pub fn new_routine(app: &Rc<App>, bot: BotRef, title: String) {
         );
     });
     sheet.present(&app.window);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pairing_code_keeps_four_light_modules_on_each_side() {
+        // A version-1 code is 21 modules; 29 with its quiet zone.
+        let cell = qr_cell(290, 21);
+        assert_eq!(cell, 10.0);
+        assert_eq!(QR_QUIET as f64 * cell, 40.0);
+    }
 }

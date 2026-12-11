@@ -492,6 +492,28 @@ impl Sheet {
         cancel
     }
 
+    /// A Back control above the title, for a sheet that is a page of its
+    /// own: it closes the sheet, as Esc does.
+    pub fn back(&self) {
+        let content = adw::ButtonContent::builder()
+            .icon_name("go-previous-symbolic")
+            .label("Back")
+            .build();
+        let back = gtk::Button::builder()
+            .child(&content)
+            .halign(gtk::Align::Start)
+            .css_classes(["flat"])
+            .tooltip_text("Back (Esc)")
+            .build();
+        let dialog = self.dialog.clone();
+        back.connect_clicked(move |_| {
+            dialog.close();
+        });
+        if let Some(body) = self.dialog.child().and_downcast::<gtk::Box>() {
+            body.prepend(&back);
+        }
+    }
+
     pub fn present(&self, parent: &impl IsA<gtk::Widget>) {
         self.dialog.present(Some(parent));
     }
