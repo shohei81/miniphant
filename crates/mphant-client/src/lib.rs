@@ -4,7 +4,7 @@
 mod client;
 mod transfer;
 
-pub use client::{Client, Machine, Notice, Observer, Status};
+pub use client::{Client, KeepAlive, Machine, Notice, Observer, Status};
 pub use transfer::{ImportChoices, Imported, TransferError, Transport, export_bot, import_bot};
 
 use std::fmt;
@@ -20,7 +20,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, SignatureScheme};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::WebSocketStream;
@@ -167,6 +167,8 @@ pub struct Connection {
     /// The request whose piece of an archive is the next binary message,
     /// and how long the hub said it is.
     announced: Option<(u64, u32)>,
+    /// When the hub last sent anything, a pong included.
+    last_heard: Instant,
 }
 
 impl Connection {
@@ -224,6 +226,7 @@ impl Connection {
             herdr_socket: String::new(),
             protocol: 0,
             announced: None,
+            last_heard: Instant::now(),
         };
         let welcome = timeout(CONNECT_TIMEOUT, hub.recv())
             .await
@@ -262,7 +265,11 @@ impl Connection {
     /// voice call, or a piece of an archive that was asked for.
     pub async fn receive(&mut self) -> Result<Received> {
         loop {
-            match self.source.next().await {
+            let next = self.source.next().await;
+            if matches!(next, Some(Ok(_))) {
+                self.last_heard = Instant::now();
+            }
+            match next {
                 None => return Err(Error::Closed("connection lost".into())),
                 Some(Err(e)) => return Err(Error::Closed(e.to_string())),
                 Some(Ok(Message::Close(frame))) => {
@@ -309,6 +316,20 @@ impl Connection {
                 return Ok(message);
             }
         }
+    }
+
+    /// When the hub last sent anything, a pong included.
+    pub fn last_heard(&self) -> Instant {
+        self.last_heard
+    }
+
+    /// Asks the hub for a sign of life; any message it sends next, a pong
+    /// at least, is one.
+    pub async fn ping(&mut self) -> Result<()> {
+        self.sink
+            .send(Message::Ping(Default::default()))
+            .await
+            .map_err(|e| Error::Closed(e.to_string()))
     }
 
     /// Sends what the microphone hears during a voice call: raw audio at

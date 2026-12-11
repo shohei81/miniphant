@@ -218,6 +218,9 @@ pub struct Notice {
     pub bot: Option<String>,
     pub title: String,
     pub body: String,
+    /// Names it in [`Hub::seen_notice`] and [`HubObserver::notices_seen`];
+    /// 0 from a hub too old to say what was seen.
+    pub id: u64,
 }
 
 /// Something a bot wants to do that waits for the user's decision.
@@ -572,6 +575,15 @@ pub trait HubObserver: Send + Sync {
     /// The call is over without the app having ended it; `reason` is for
     /// the user to read.
     fn call_ended(&self, reason: Option<String>);
+    /// The conversation with `bot` was seen on some device, this one
+    /// included, down to the message `seq`: remove the notifications of its
+    /// replies and routine results up to there. On connect for every bot
+    /// whose conversation was seen, and whenever that grows.
+    fn chat_seen(&self, bot: String, seq: u64);
+    /// These notices ([`Notice::id`]) were seen on some device: remove
+    /// their notifications. On connect for the notices seen most recently,
+    /// so ids the app does not know are to be ignored.
+    fn notices_seen(&self, notices: Vec<u64>);
 }
 
 /// Implemented by the app for one session's chat, passed to
@@ -680,7 +692,16 @@ impl Observer for Bridge {
             bot: notice.bot,
             title: notice.title,
             body: notice.body,
+            id: notice.id,
         });
+    }
+
+    fn chat_seen(&self, bot: String, seq: u64) {
+        self.observer.chat_seen(bot, seq);
+    }
+
+    fn notices_seen(&self, notices: Vec<u64>) {
+        self.observer.notices_seen(notices);
     }
 
     fn chat_message(&self, bot: String, message: mphant_protocol::ChatMessage) {
@@ -1269,6 +1290,27 @@ impl Hub {
     /// Shows a notice on every device connected to this hub.
     pub async fn notify(&self, title: String, body: String) -> Result<(), HubError> {
         self.call(Command::Notify { title, body }).await?;
+        Ok(())
+    }
+
+    /// Says the conversation with `bot` is seen on this device down to its
+    /// message `seq`: it is on screen, scrolled to its end, and the app is
+    /// in front. Call when that becomes true and whenever a message arrives
+    /// while it stays true. Every device then hears
+    /// [`HubObserver::chat_seen`], and [`HubObserver::notices_seen`] for
+    /// the bot's notices so far. A hub older than protocol 4 refuses it;
+    /// that refusal can be ignored.
+    pub async fn seen(&self, bot: String, seq: u64) -> Result<(), HubError> {
+        self.call(Command::Seen { bot, seq }).await?;
+        Ok(())
+    }
+
+    /// Says the notice `notice` ([`Notice::id`]) was seen on this device:
+    /// its notification was opened, or the app showed it while in front.
+    /// Every device then hears [`HubObserver::notices_seen`]. Refused like
+    /// [`seen`](Self::seen) by an older hub.
+    pub async fn seen_notice(&self, notice: u64) -> Result<(), HubError> {
+        self.call(Command::SeenNotice { notice }).await?;
         Ok(())
     }
 

@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use mphant_client::{
-    Client, Connection, Error, ImportChoices, Imported, Machine, Notice, Observer, Status,
-    TransferError,
+    Client, Connection, Error, ImportChoices, Imported, KeepAlive, Machine, Notice, Observer,
+    Status, TransferError,
 };
 use mphant_protocol::{
     Approval, Bot, ChatMessage, Command, Connector, ConnectorState, Fix, MAX_ARCHIVE_BYTES,
@@ -643,6 +643,8 @@ enum Seen {
     CallInterrupted,
     CallEnded(Option<String>),
     Notice(Notice),
+    Viewed(String, u64),
+    NoticesViewed(Vec<u64>),
 }
 
 impl Observer for Recorder {
@@ -696,6 +698,14 @@ impl Observer for Recorder {
 
     fn notice(&self, notice: Notice) {
         let _ = self.0.send(Seen::Notice(notice));
+    }
+
+    fn chat_seen(&self, bot: String, seq: u64) {
+        let _ = self.0.send(Seen::Viewed(bot, seq));
+    }
+
+    fn notices_seen(&self, notices: Vec<u64>) {
+        let _ = self.0.send(Seen::NoticesViewed(notices));
     }
 }
 
@@ -1752,6 +1762,236 @@ async fn harness_bot_answers_in_a_conversation_the_hub_keeps() {
     assert!(!bot_dir.exists());
     let again = Connection::connect(&link.addr, &link.code).await;
     assert!(matches!(again, Err(Error::Rejected)), "{:?}", again.err());
+}
+
+/// The next report of what was seen on some device, skipping the rest.
+async fn next_seen(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Seen {
+    loop {
+        if let report @ (Seen::Viewed(..) | Seen::NoticesViewed(_)) =
+            timeout(WAIT, seen.recv()).await.unwrap().unwrap()
+        {
+            return report;
+        }
+    }
+}
+
+/// The id of the next notice titled `title`.
+async fn notice_id(seen: &mut mpsc::UnboundedReceiver<Seen>, title: &str) -> u64 {
+    loop {
+        if let Seen::Notice(notice) = timeout(WAIT, seen.recv()).await.unwrap().unwrap()
+            && notice.title == title
+        {
+            assert!(notice.id > 0);
+            return notice.id;
+        }
+    }
+}
+
+#[tokio::test]
+async fn what_one_device_saw_clears_the_notifications_of_all() {
+    let home = Home::new("seen");
+    let (laptop, mut on_laptop) = observed(&home.0, "laptop", true).await;
+    create_fake_bot(&laptop, &home.0).await;
+    let addr = std::fs::read_to_string(home.0.join("listen")).unwrap();
+    let watch = |device: &str, control: bool| {
+        let (events, seen) = mpsc::unbounded_channel();
+        let code = pair(&home.0, device, control);
+        let client = Client::start(addr.clone(), code, Arc::new(Recorder(events)));
+        (client, seen)
+    };
+    // Seeing is reading: a read-only phone may say what it showed.
+    let (phone, mut on_phone) = watch("phone", false);
+    wait_for(&mut on_phone, |s| matches!(s, Seen::Approvals(_))).await;
+
+    laptop.call(say("hi")).await.unwrap();
+    bot_says(&mut on_laptop).await;
+    let last = history(&laptop).await.last().unwrap().seq;
+    let seen_to = |seq| Command::Seen {
+        bot: "pal".into(),
+        seq,
+    };
+
+    // The phone showed the chat to its end. Every device hears how far,
+    // and no further than what was said.
+    assert!(matches!(
+        phone.call(seen_to(last + 10)).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
+    for events in [&mut on_laptop, &mut on_phone] {
+        let report = next_seen(events).await;
+        assert!(
+            matches!(&report, Seen::Viewed(bot, seq) if bot == "pal" && *seq == last),
+            "{report:?}"
+        );
+    }
+    // Having seen less, or the same, again is no news.
+    phone.call(seen_to(1)).await.unwrap();
+    phone.call(seen_to(last)).await.unwrap();
+
+    // A notice opened on one device is seen on all of them, once.
+    let notify = |title: &str| Command::Notify {
+        title: title.into(),
+        body: String::new(),
+    };
+    laptop.call(notify("Backup done")).await.unwrap();
+    let backup = notice_id(&mut on_phone, "Backup done").await;
+    assert_eq!(notice_id(&mut on_laptop, "Backup done").await, backup);
+    let opened = Command::SeenNotice { notice: backup };
+    assert!(matches!(
+        phone.call(opened.clone()).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
+    for events in [&mut on_laptop, &mut on_phone] {
+        let report = next_seen(events).await;
+        assert!(
+            matches!(&report, Seen::NoticesViewed(ids) if *ids == [backup]),
+            "{report:?}"
+        );
+    }
+    phone.call(opened).await.unwrap();
+
+    // A bot's notice is seen with its conversation, even when nothing new
+    // was said there since.
+    let link: PairingLink = std::fs::read_to_string(home.0.join("bots/pal/.mphant/login"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut bot = Connection::connect(&link.addr, &link.code).await.unwrap();
+    bot.call(notify("Inbox sorted")).await.unwrap();
+    let sorted = notice_id(&mut on_laptop, "Inbox sorted").await;
+    laptop.call(seen_to(last)).await.unwrap();
+    let report = next_seen(&mut on_laptop).await;
+    assert!(
+        matches!(&report, Seen::NoticesViewed(ids) if *ids == [sorted]),
+        "{report:?}"
+    );
+    // Only the user says what the user saw, and only of what exists.
+    let ServerMessage::Failed { message, .. } = bot.call(seen_to(last)).await.unwrap() else {
+        panic!("a bot said what the user saw");
+    };
+    assert_eq!(message, "bots cannot say what the user has seen");
+    let elsewhere = Command::Seen {
+        bot: "nobody".into(),
+        seq: 1,
+    };
+    assert!(matches!(
+        laptop.call(elsewhere).await.unwrap(),
+        ServerMessage::Failed { .. }
+    ));
+
+    // A device that connects later hears what was seen before it came.
+    let (_tablet, mut on_tablet) = watch("tablet", true);
+    let report = next_seen(&mut on_tablet).await;
+    assert!(
+        matches!(&report, Seen::Viewed(bot, seq) if bot == "pal" && *seq == last),
+        "{report:?}"
+    );
+    let report = next_seen(&mut on_tablet).await;
+    assert!(
+        matches!(&report, Seen::NoticesViewed(ids) if *ids == [backup, sorted]),
+        "{report:?}"
+    );
+
+    // A conversation started over has not been seen.
+    laptop
+        .call(Command::NewChat { bot: "pal".into() })
+        .await
+        .unwrap();
+    wait_for(
+        &mut on_laptop,
+        |s| matches!(s, Seen::Cleared(bot) if bot == "pal"),
+    )
+    .await;
+    let (_watch, mut on_watch) = watch("watch", false);
+    let report = next_seen(&mut on_watch).await;
+    assert!(matches!(report, Seen::NoticesViewed(_)), "{report:?}");
+}
+
+/// Passes bytes between clients and the hub at `hub`. Once `cut` is set,
+/// the connections open until then carry nothing more either way but stay
+/// open, as when a NAT or a Wi-Fi network forgets them; new ones work.
+async fn start_forgetful_network(hub: String, cut: Arc<AtomicBool>) -> String {
+    use std::sync::atomic::AtomicU64;
+    use tokio::io::AsyncReadExt;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let accepted = Arc::new(AtomicU64::new(0));
+    let forgotten_below = Arc::new(AtomicU64::new(0));
+    tokio::spawn(async move {
+        loop {
+            let (client, _) = listener.accept().await.unwrap();
+            let number = accepted.fetch_add(1, Ordering::SeqCst);
+            let server = tokio::net::TcpStream::connect(&hub).await.unwrap();
+            let (cut, accepted, forgotten_below) =
+                (cut.clone(), accepted.clone(), forgotten_below.clone());
+            let forgotten = move || {
+                if cut.swap(false, Ordering::SeqCst) {
+                    forgotten_below.store(accepted.load(Ordering::SeqCst), Ordering::SeqCst);
+                }
+                number < forgotten_below.load(Ordering::SeqCst)
+            };
+            let pass = move |mut from: tokio::net::tcp::OwnedReadHalf,
+                             mut to: tokio::net::tcp::OwnedWriteHalf| async move {
+                let mut buffer = vec![0; 16 * 1024];
+                loop {
+                    let n = match from.read(&mut buffer).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => n,
+                    };
+                    if !forgotten() && to.write_all(&buffer[..n]).await.is_err() {
+                        return;
+                    }
+                }
+            };
+            let (from_client, to_client) = client.into_split();
+            let (from_hub, to_hub) = server.into_split();
+            tokio::spawn(pass.clone()(from_client, to_hub));
+            tokio::spawn(pass(from_hub, to_client));
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn a_connection_the_network_dropped_silently_is_noticed_and_made_again() {
+    let home = Home::new("keepalive");
+    let hub = start_hub(&home.0).await;
+    let cut = Arc::new(AtomicBool::new(false));
+    let addr = start_forgetful_network(hub, cut.clone()).await;
+    let keep_alive = KeepAlive {
+        after: Duration::from_millis(300),
+        within: Duration::from_millis(300),
+    };
+    let (events, mut seen) = mpsc::unbounded_channel();
+    let code = pair(&home.0, "phone", true);
+    let client = Client::start_with(addr, code, Arc::new(Recorder(events)), keep_alive);
+    wait_for(&mut seen, |s| matches!(s, Seen::Approvals(_))).await;
+
+    // A quiet connection that works stays up, ping after ping.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    while let Ok(event) = seen.try_recv() {
+        assert!(!matches!(event, Seen::Status(_)), "{event:?}");
+    }
+
+    // The network forgets it: no error, no close, just nothing.
+    cut.store(true, Ordering::SeqCst);
+    let lost = tokio::time::Instant::now();
+    wait_for(&mut seen, |s| {
+        matches!(s, Seen::Status(Status::Retrying(Error::Unreachable(why)))
+            if why == "the hub stopped answering")
+    })
+    .await;
+    // Within the bound, give or take a check that had just been made.
+    let noticed = lost.elapsed();
+    assert!(noticed < Duration::from_millis(1200), "{noticed:?}");
+
+    // A new connection is made, and works.
+    wait_for(&mut seen, |s| matches!(s, Seen::Status(Status::Connected))).await;
+    assert!(matches!(
+        client.call(Command::Engines).await.unwrap(),
+        ServerMessage::Engines { .. }
+    ));
 }
 
 #[tokio::test]

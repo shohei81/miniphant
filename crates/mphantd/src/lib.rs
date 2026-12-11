@@ -21,6 +21,7 @@ mod family;
 mod handover;
 mod problem;
 mod provider;
+mod seen;
 mod transfer;
 mod voice;
 mod zip;
@@ -171,6 +172,8 @@ struct Hub {
     approvals_json: watch::Sender<Arc<str>>,
     next_approval: AtomicU64,
     next_transfer: AtomicU64,
+    /// Notices sent, and which of them were seen.
+    notices: Mutex<seen::Notices>,
 }
 
 struct Running {
@@ -287,6 +290,8 @@ fn permit(device: &Device, command: &Command) -> Result<()> {
             | Command::ExportBot { .. }
             | Command::Pull { .. }
             | Command::EndTransfer { .. }
+            | Command::Seen { .. }
+            | Command::SeenNotice { .. }
     );
     if !device.control && !reads {
         bail!("this device is paired read-only");
@@ -569,10 +574,12 @@ impl Hub {
         if body.chars().count() > MAX_NOTICE_BODY {
             bail!("a notice body has at most {MAX_NOTICE_BODY} characters");
         }
+        let id = self.notices.lock().expect("notices lock").issue(bot);
         let json = serde_json::to_string(&ServerMessage::Notice {
             bot: bot.map(str::to_owned),
             title: title.to_owned(),
             body: body.to_owned(),
+            id,
         })?;
         // No receivers only means no device is connected right now.
         let _ = self.events.send(json.into());
@@ -1371,6 +1378,8 @@ impl Hub {
             Command::SetMemory { bot, text } => bots::write_memory(home, &bot, &text)?,
             Command::UserNotes => return bots::read_user_notes(home).map(Outcome::Text),
             Command::SetUserNotes { text } => bots::write_user_notes(home, &text)?,
+            Command::Seen { bot, seq } => self.seen(device, &bot, seq)?,
+            Command::SeenNotice { notice } => self.seen_notice(device, notice)?,
             Command::ExportBot { .. }
             | Command::Pull { .. }
             | Command::Upload { .. }
@@ -1573,6 +1582,10 @@ impl Hub {
         sink.send(Message::text(&*roster)).await?;
         let pending = approvals.borrow_and_update().clone();
         sink.send(Message::text(&*pending)).await?;
+        // And what was seen on other devices before it came.
+        for seen in self.seen_so_far() {
+            sink.send(Message::text(seen)).await?;
+        }
         let (answers, mut outbox) = mpsc::channel::<Finished>(8);
         let mut calls = JoinSet::new();
         loop {
@@ -1839,6 +1852,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         approvals_json: watch::Sender::new("".into()),
         next_approval: AtomicU64::new(1),
         next_transfer: AtomicU64::new(1),
+        notices: Mutex::new(seen::Notices::new()),
     });
     hub.reload_bots()?;
     hub.publish_approvals();

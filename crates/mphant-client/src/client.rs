@@ -8,12 +8,36 @@ use std::time::Duration;
 use mphant_protocol::{Approval, Bot, ChatMessage, Command, PairingCode, ServerMessage, Session};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use crate::{Answer, Connection, Error, Received, Result, unknown_to_hub};
 
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const SLOWEST_RETRY: Duration = Duration::from_secs(30);
+
+/// How a quiet connection is checked, so one that a NAT or a Wi-Fi network
+/// dropped without a word is noticed and made again. After `after` without
+/// a word from the hub the client pings it; if the hub has not answered
+/// within `within`, the connection counts as lost. A connection that is
+/// gone is thus noticed at most `after + within` after it last carried
+/// anything. Hubs of every version answer pings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeepAlive {
+    pub after: Duration,
+    pub within: Duration,
+}
+
+impl Default for KeepAlive {
+    /// 20 s and 10 s: a lost connection is noticed within half a minute,
+    /// and the ping keeps a NAT's mapping alive, at one small message each
+    /// way per 20 s of quiet.
+    fn default() -> Self {
+        Self {
+            after: Duration::from_secs(20),
+            within: Duration::from_secs(10),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Machine {
@@ -45,6 +69,10 @@ pub struct Notice {
     pub bot: Option<String>,
     pub title: String,
     pub body: String,
+    /// Names it in [`Command::SeenNotice`] and
+    /// [`Observer::notices_seen`]; 0 from a hub that does not say what was
+    /// seen.
+    pub id: u64,
 }
 
 /// Called from the client's background task; implementations must not block.
@@ -76,6 +104,15 @@ pub trait Observer: Send + Sync + 'static {
     fn call_interrupted(&self);
     /// The voice call is over, for `reason` unless the client ended it.
     fn call_ended(&self, reason: Option<String>);
+    /// The conversation with `bot` was seen on some device down to the
+    /// message `seq`: clear the notifications of its messages up to there.
+    fn chat_seen(&self, bot: String, seq: u64) {
+        let _ = (bot, seq);
+    }
+    /// These notices were seen on some device: clear their notifications.
+    fn notices_seen(&self, notices: Vec<u64>) {
+        let _ = notices;
+    }
 }
 
 type Reply = oneshot::Sender<Result<Answer>>;
@@ -96,10 +133,29 @@ impl Client {
     /// Starts connecting in the background. Must be called inside a Tokio
     /// runtime. Dropping the client closes the connection.
     pub fn start(addr: String, code: PairingCode, observer: Arc<dyn Observer>) -> Self {
+        Self::start_with(addr, code, observer, KeepAlive::default())
+    }
+
+    /// Like [`start`](Self::start), checking a quiet connection as
+    /// `keep_alive` says.
+    pub fn start_with(
+        addr: String,
+        code: PairingCode,
+        observer: Arc<dyn Observer>,
+        keep_alive: KeepAlive,
+    ) -> Self {
         let (commands, queue) = mpsc::channel(16);
         let (audio, heard) = mpsc::channel(AUDIO_BACKLOG);
         let retry_now = Arc::new(Notify::new());
-        let task = tokio::spawn(run(addr, code, observer, queue, heard, retry_now.clone()));
+        let task = tokio::spawn(run(
+            addr,
+            code,
+            observer,
+            queue,
+            heard,
+            retry_now.clone(),
+            keep_alive,
+        ));
         Self {
             commands,
             audio,
@@ -161,6 +217,7 @@ async fn run(
     mut queue: mpsc::Receiver<Queued>,
     mut heard: mpsc::Receiver<Vec<u8>>,
     retry_now: Arc<Notify>,
+    keep_alive: KeepAlive,
 ) {
     let mut retry = FIRST_RETRY;
     loop {
@@ -171,7 +228,7 @@ async fn run(
                 retry = FIRST_RETRY;
                 // Nothing recorded before this connection belongs on it.
                 while heard.try_recv().is_ok() {}
-                pump(&mut hub, &*observer, &mut queue, &mut heard).await
+                pump(&mut hub, &*observer, &mut queue, &mut heard, keep_alive).await
             }
             Err(e) => e,
         };
@@ -207,13 +264,38 @@ async fn pump(
     observer: &dyn Observer,
     queue: &mut mpsc::Receiver<Queued>,
     heard: &mut mpsc::Receiver<Vec<u8>>,
+    keep_alive: KeepAlive,
 ) -> Error {
     let mut waiting: HashMap<u64, Reply> = HashMap::new();
     // The request that asked for a call, and whether the call is on.
     let mut calling: Option<u64> = None;
     let mut in_call = false;
+    // When the hub is next to be pinged, or found silent; and when it was
+    // pinged, while that ping is unanswered.
+    let check = sleep(keep_alive.after);
+    tokio::pin!(check);
+    let mut pinged: Option<Instant> = None;
     let error = loop {
         tokio::select! {
+            () = &mut check => {
+                let heard = hub.last_heard();
+                // Anything at all from the hub since the ping answers it.
+                if pinged.is_some_and(|at| heard >= at) {
+                    pinged = None;
+                }
+                let now = Instant::now();
+                if pinged.is_some() {
+                    break Error::Unreachable("the hub stopped answering".into());
+                } else if now >= heard + keep_alive.after {
+                    if let Err(e) = hub.ping().await {
+                        break e;
+                    }
+                    pinged = Some(now);
+                    check.as_mut().reset(now + keep_alive.within);
+                } else {
+                    check.as_mut().reset(heard + keep_alive.after);
+                }
+            }
             received = hub.receive() => match received {
                 Err(e) => break e,
                 Ok(Received::Audio(audio)) => observer.call_audio(audio),
@@ -240,9 +322,11 @@ async fn pump(
                     }
                     ServerMessage::Bots { bots } => observer.bots_changed(bots),
                     ServerMessage::Approvals { approvals } => observer.approvals_changed(approvals),
-                    ServerMessage::Notice { bot, title, body } => {
-                        observer.notice(Notice { bot, title, body });
+                    ServerMessage::Notice { bot, title, body, id } => {
+                        observer.notice(Notice { bot, title, body, id });
                     }
+                    ServerMessage::Seen { bot, seq } => observer.chat_seen(bot, seq),
+                    ServerMessage::NoticesSeen { notices } => observer.notices_seen(notices),
                     ServerMessage::Chat { bot, message } => observer.chat_message(bot, message),
                     ServerMessage::Answered { bot, seq } => observer.chat_answered(bot, seq),
                     ServerMessage::Cleared { bot } => observer.chat_cleared(bot),

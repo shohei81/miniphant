@@ -301,8 +301,9 @@ session that finishes; a bot's reply while its chat is not open; a routine's
 result; a notice (`mph notify`). Each opens what it is about. An approval and
 a waiting or finished session are withdrawn as soon as the hub reports them
 answered or looked at, from this phone or any other device; a reply, a routine
-result and a notice go away when their chat is opened here, because the hub
-does not say when they were read elsewhere.
+result and a notice go away when their chat is opened here. A hub of
+protocol 4 also says when they were seen on another device ([Seen on another
+device](#seen-on-another-device)), which the app does not use yet.
 
 There is no push service. Everything arrives over the one TLS connection per
 hub that `HubService`, a foreground service of type `connectedDevice`, keeps
@@ -336,7 +337,9 @@ phone sleeps its radio, and Wi-Fi access points, carrier NAT and firewalls drop
 a TCP connection that has been quiet for minutes to hours. The connection has
 no keep-alive, so such a drop goes unnoticed until the hub next writes, the
 network changes or the app is opened; whatever happened meanwhile is reported
-on the next connection, late. Phone makers' own battery managers, and a user
+on the next connection, late. The client core's keep-alive ([Seen on another
+device](#seen-on-another-device)) now notices such a drop within 30 s of
+quiet, while the service runs; it does not wake a phone in Doze. Phone makers' own battery managers, and a user
 who restricts the app's battery use, stop the service with no way back until
 the app is opened. A foreground notification for the connection is also the
 price of this way of delivering at all.
@@ -344,11 +347,44 @@ price of this way of delivering at all.
 The real fix is push: the relay's push gateway ([relay.md](relay.md) §4)
 sends an encrypted high-priority message through FCM when the device has no
 live connection, which Android delivers from Doze and from a stopped app, with
-the content in the message so nothing has to connect first. A client
-keep-alive (a ping every few minutes with a reply timeout, in the client core)
-would shorten the silent-drop case for the connection that exists now.
-UnifiedPush through a self-hosted ntfy is the documented alternative for
+the content in the message so nothing has to connect first. UnifiedPush through a self-hosted ntfy is the documented alternative for
 phones without Google services; neither is built.
+
+## Seen on another device
+
+A notification is for something the user has not seen. Once they have seen
+it on any device, every device withdraws it (#33).
+
+- **A conversation is seen** down to a message when a device has it on
+  screen, scrolled to its end, with the app in front. The device says so
+  with `Command::Seen { bot, seq }` when that becomes true and again when a
+  message arrives while it stays true. Read-only devices may; bots may not.
+  The hub keeps the highest `seq` per bot (`<bot>/.mphant/seen`, never
+  beyond the conversation's last message, forgotten when it starts over)
+  and tells every device `ServerMessage::Seen { bot, seq }` when it grows,
+  and on connect. Devices withdraw the notifications of that bot's replies
+  and routine results up to `seq`.
+- **A notice is seen** when a device opened its notification, or showed it
+  while in front: `Command::SeenNotice { notice }`, with the `id` every
+  `ServerMessage::Notice` now carries (unique across restarts: it starts
+  from the clock). A bot's notices also count as seen when its conversation
+  is seen after they came. The hub tells every device
+  `ServerMessage::NoticesSeen { notices }`, and on connect the last 64.
+
+Both commands are protocol 4; a device does not send them to an older hub,
+whose notices carry `id` 0. In the FFI: `Hub.seen(bot, seq)`,
+`Hub.seen_notice(notice)`, `Notice.id`, and `HubObserver.chat_seen` and
+`HubObserver.notices_seen`, which every app implements.
+
+**Keep-alive.** `mphant_client::Client` pings the hub after 20 s without a
+word from it, and counts the connection as lost when 10 s more pass without
+an answer (`KeepAlive`): the observer hears `Retrying` with "the hub
+stopped answering" and the client connects again. A connection that a NAT
+or a Wi-Fi network dropped without a word is so noticed within 30 s of
+quiet, and the pings keep a NAT's mapping from expiring meanwhile. Every
+hub answers pings, so this needs nothing of the protocol. Checked in
+`tests/hub.rs` by cutting a connection in a stand-in network that keeps it
+open and passes nothing.
 
 ## Verified against herdr 0.9.5
 

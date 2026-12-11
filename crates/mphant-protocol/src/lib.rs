@@ -20,6 +20,8 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// - 1: memory and user notes, bot archives.
 /// - 2: a session's conversation as chat messages.
 /// - 3: connectors, and which of them a bot may use.
+/// - 4: what was seen on a device ([`Command::Seen`],
+///   [`Command::SeenNotice`]), so the others clear their notifications.
 /// - 5: roles: bots made from a template for what they help with.
 pub const PROTOCOL_VERSION: u32 = ROLES_SINCE;
 
@@ -885,6 +887,26 @@ pub enum Command {
         #[serde(default)]
         start: bool,
     },
+    /// The conversation with `bot` was seen on this device down to its
+    /// message `seq`: it was on screen, scrolled to its end, while the app
+    /// was in front. Reported again whenever that end changes while it is
+    /// seen. The hub tells every device with [`ServerMessage::Seen`], so
+    /// they clear their notifications of replies and routine results up to
+    /// `seq`, and with [`ServerMessage::NoticesSeen`] for the bot's notices
+    /// that arrived before, which count as seen too. Read-only devices may
+    /// report; bots may not.
+    Seen {
+        bot: String,
+        seq: u64,
+    },
+    /// The notice with this [`ServerMessage::Notice`] `id` was seen on this
+    /// device: its notification was opened, or the notice was shown in the
+    /// app while it was in front. The hub tells every device with
+    /// [`ServerMessage::NoticesSeen`]. Read-only devices may report; bots
+    /// may not.
+    SeenNotice {
+        notice: u64,
+    },
 }
 
 impl Command {
@@ -913,6 +935,7 @@ impl Command {
             | Self::AwaitSignIn { .. }
             | Self::CheckConnector { .. }
             | Self::SetBotConnectors { .. } => 3,
+            Self::Seen { .. } | Self::SeenNotice { .. } => 4,
             Self::Roles | Self::CreateBotFromRole { .. } => ROLES_SINCE,
             _ => 0,
         }
@@ -954,6 +977,28 @@ pub enum ServerMessage {
         bot: Option<String>,
         title: String,
         body: String,
+        /// Names the notice in [`Command::SeenNotice`] and
+        /// [`ServerMessage::NoticesSeen`]; unique on its hub, also across
+        /// restarts. 0 from hubs older than protocol 4, whose notices are
+        /// never reported seen.
+        #[serde(default)]
+        id: u64,
+    },
+    /// The conversation with `bot` was seen on some device down to its
+    /// message `seq` ([`Command::Seen`]): clear the notifications of its
+    /// messages up to there. Sent on connect for every bot whose
+    /// conversation was seen, and whenever that grows. A conversation that
+    /// is started over ([`ServerMessage::Cleared`]) starts unseen.
+    Seen {
+        bot: String,
+        seq: u64,
+    },
+    /// These notices were seen on some device ([`Command::SeenNotice`], or
+    /// their bot's conversation was seen after they arrived): clear their
+    /// notifications. Sent as it happens, and on connect for the notices
+    /// seen most recently.
+    NoticesSeen {
+        notices: Vec<u64>,
     },
     /// Everything that waits for the user's decision. Sent on connect and
     /// again whenever it changes.
@@ -1138,7 +1183,9 @@ impl ServerMessage {
             | Self::SessionCleared { .. }
             | Self::CallInterrupted
             | Self::CallEnded { .. }
-            | Self::Notice { .. } => None,
+            | Self::Notice { .. }
+            | Self::Seen { .. }
+            | Self::NoticesSeen { .. } => None,
         }
     }
 }
@@ -1329,6 +1376,20 @@ mod tests {
             .since(),
             2
         );
+
+        // A notice from a hub before protocol 4 has no id, and that hub is
+        // not told what was seen.
+        let notice = r#"{"type":"notice","bot":null,"title":"Hi","body":""}"#;
+        let ServerMessage::Notice { id, .. } = serde_json::from_str(notice).unwrap() else {
+            panic!("not a notice");
+        };
+        assert_eq!(id, 0);
+        let seen = Command::Seen {
+            bot: "pal".into(),
+            seq: 4,
+        };
+        assert_eq!(seen.since(), 4);
+        assert_eq!(Command::SeenNotice { notice: 1 }.since(), 4);
     }
 
     #[test]

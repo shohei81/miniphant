@@ -22,7 +22,7 @@ use tokio::time::{Instant, sleep, sleep_until, timeout};
 use crate::acp::{self, Incoming};
 use crate::bots::{self, Asking, Definition, Engine};
 use crate::problem::{self, Cause, Record, Subject, Trouble, Turn, failure};
-use crate::{Hub, Verdict, handover, provider, store};
+use crate::{Hub, Verdict, handover, provider, seen, store};
 
 /// An engine nobody talks to is stopped after this long. Its conversation
 /// continues when the next message starts it again.
@@ -681,6 +681,15 @@ impl Hub {
         }
     }
 
+    /// The `seq` of the newest message in the bot's conversation, including
+    /// one being written; 0 for none.
+    pub(crate) fn latest_seq(&self, bot: &Definition) -> Result<u64> {
+        if let Some(chat) = self.chats.lock().expect("chats lock").get(&bot.name) {
+            return Ok(chat.state.lock().expect("chat lock").next_seq);
+        }
+        Ok(stored(&bot.dir)?.last().map_or(0, |m| m.seq))
+    }
+
     /// The last `limit` messages, including the ones being written.
     pub(crate) fn history(&self, bot: &str, limit: usize) -> Result<Vec<ChatMessage>> {
         let bot = bots::load(&self.config.home, bot)?;
@@ -792,6 +801,8 @@ impl Hub {
         bot.unbind()?;
         provider::forget(&bot)?;
         problem::clear(&bot.dir)?;
+        // The new conversation has not been seen.
+        seen::forget(&bot.dir)?;
         // The old conversation is kept for the user, out of the way.
         let log = log_path(&bot.dir);
         if log.exists() {
