@@ -306,6 +306,10 @@ pub struct Capabilities {
     pub images: bool,
     /// Uses a computer's screen, pointer and keyboard.
     pub computer_use: bool,
+    /// Asks the user through the hub before it runs a command, changes or
+    /// deletes a file, or reaches the network. When false, say so where
+    /// the engine is chosen: what the bot does will not wait for approval.
+    pub asks_before_acting: bool,
 }
 
 impl From<mphant_protocol::Capabilities> for Capabilities {
@@ -317,6 +321,7 @@ impl From<mphant_protocol::Capabilities> for Capabilities {
             resumes: c.resumes,
             images: c.images,
             computer_use: c.computer_use,
+            asks_before_acting: c.asks_before_acting,
         }
     }
 }

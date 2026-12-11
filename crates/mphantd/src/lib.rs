@@ -795,9 +795,11 @@ impl Hub {
         store::create_private(&home.join("USER.md"), b"")?;
         self.reload_bots()?;
         let mut notes = std::mem::take(&mut staged.notes);
-        if let Some(missing) = bots::missing(&bots::load(home, &name)?, &self.vault()) {
+        let bot = bots::load(home, &name)?;
+        if let Some(missing) = bots::missing(&bot, &self.vault()) {
             notes.push(format!("It cannot answer yet: {missing}."));
         }
+        notes.extend(bots::unasked(&bot));
         Ok(Ok((name, notes)))
     }
 
@@ -992,7 +994,7 @@ impl Hub {
                 cwd,
                 instructions,
             } => {
-                bots::create(
+                let bot = bots::create(
                     home,
                     &name,
                     &title,
@@ -1002,6 +1004,10 @@ impl Hub {
                     &instructions,
                 )?;
                 self.reload_bots()?;
+                // Whoever chose an engine that acts without asking hears so.
+                if let Some(warning) = bots::unasked(&bot) {
+                    return Ok(Outcome::Text(warning));
+                }
             }
             Command::RemoveBot { bot } => self.remove_bot(&bot)?,
             Command::Say { bot, text } => self.say(&bot, Role::User, &text, None)?,
@@ -1034,8 +1040,12 @@ impl Hub {
                     &instructions,
                 )?;
                 self.reload_bots()?;
+                let edited = bots::load(home, &bot)?;
                 // The chat says at once when another engine answers now.
-                self.engine_edited(&bots::load(home, &bot)?)?;
+                self.engine_edited(&edited)?;
+                if let Some(warning) = bots::unasked(&edited) {
+                    return Ok(Outcome::Text(warning));
+                }
             }
             Command::Instructions { bot } => {
                 return bots::read_instructions(home, &bot).map(Outcome::Text);

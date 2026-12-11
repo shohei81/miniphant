@@ -1089,10 +1089,12 @@ async fn paying_is_refused_without_asking() {
 }
 
 /// A harness speaking ACP. It logs what it is asked and answers by keyword:
-/// "slow" waits to be cancelled, "danger" asks for permission first, and
-/// "refuse", "tiny", "fumble" and "explode" end the turn badly. Started with
-/// the extra argument `locked` it wants the user to sign in first, and with
-/// `forgetful` it cannot load a session it had before.
+/// "slow" waits to be cancelled, "danger" asks for permission first,
+/// "drift" leaves its mode, and "refuse", "tiny", "fumble" and "explode"
+/// end the turn badly. Started with the extra argument `locked` it wants
+/// the user to sign in first, with `forgetful` it cannot load a session it
+/// had before, with `stubborn` it refuses to change its mode, and with
+/// `fickle` it changes it only once.
 const FAKE_AGENT: &str = r#"
 import json, sys
 
@@ -1105,6 +1107,20 @@ def send(message):
     sys.stdout.flush()
 
 forgetful = sys.argv[2:] == ["forgetful"]
+mode_changes = {"stubborn": 0, "fickle": 1}.get(sys.argv[2], 99) if sys.argv[2:] else 99
+
+def set_mode(message):
+    global mode_changes
+    params = message["params"]
+    note("mode", params["sessionId"], params["modeId"])
+    if mode_changes == 0:
+        send({"jsonrpc": "2.0", "id": message["id"],
+              "error": {"code": -32602, "message": "Invalid params", "data": "no such mode"}})
+        return
+    mode_changes -= 1
+    update(params["sessionId"], {"sessionUpdate": "current_mode_update",
+                                 "currentModeId": params["modeId"]})
+    send({"jsonrpc": "2.0", "id": message["id"], "result": {}})
 
 def read():
     line = sys.stdin.readline()
@@ -1132,7 +1148,11 @@ while True:
               "error": {"code": -32000, "message": "Authentication required"}})
     elif method == "session/new":
         note("new", params["cwd"])
-        reply({"sessionId": "first-session"})
+        reply({"sessionId": "first-session", "modes": {
+            "currentModeId": "loose",
+            "availableModes": [{"id": "careful", "name": "Careful"}, {"id": "loose", "name": "Loose"}]}})
+    elif method == "session/set_mode":
+        set_mode(message)
     elif method == "session/load":
         note("load", params["sessionId"])
         chunk(params["sessionId"], "an old message, replayed")
@@ -1169,6 +1189,13 @@ while True:
         elif "explode" in said:
             send({"jsonrpc": "2.0", "id": message["id"],
                   "error": {"code": -32603, "message": "internal error", "data": "token=abc123def456"}})
+        elif "drift" in said:
+            update(session, {"sessionUpdate": "current_mode_update", "currentModeId": "loose"})
+            asked = read()
+            if asked.get("method") == "session/set_mode":
+                set_mode(asked)
+            chunk(session, "still here")
+            reply({"stopReason": "end_turn"})
         elif "danger" in said:
             update(session, {"sessionUpdate": "tool_call", "toolCallId": "t1",
                              "title": "rm -rf build", "kind": "execute", "status": "pending",
@@ -1217,6 +1244,15 @@ fn point_at_fake_agent_as(home: &Path, engine: &str, extra: &str) {
         home.join("agent.log"),
     );
     std::fs::write(home.join("bots/pal/bot.toml"), manifest).unwrap();
+}
+
+/// Makes the fake harness the bot's engine, declared to ask before acting
+/// in its mode `careful`.
+fn point_at_careful_fake_agent(home: &Path, extra: &str) {
+    point_at_fake_agent(home, extra);
+    let path = home.join("bots/pal/bot.toml");
+    let manifest = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, manifest + "asking_mode = \"careful\"\n").unwrap();
 }
 
 /// Waits for the line that says another engine answers now.
@@ -1397,6 +1433,97 @@ async fn harness_permission_request_is_decided_by_the_user() {
         let said = bot_says(&mut seen).await;
         assert_eq!(said[said.len() - 2..], outcome);
     }
+}
+
+#[tokio::test]
+async fn harness_is_put_in_the_mode_in_which_it_asks_on_every_session() {
+    let home = Home::new("chatmode");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    create_fake_bot(&client, &home.0).await;
+    point_at_careful_fake_agent(&home.0, "");
+
+    // Before it is given anything to do.
+    client.call(say("hi")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await.last().unwrap(), "You said: hi");
+    let log = agent_log(&home.0);
+    assert_eq!(log[1], ["mode", "first-session", "careful"]);
+    assert_eq!(log[2][0], "prompt");
+
+    // A continued session may have been left in another mode.
+    point_at_careful_fake_agent(&home.0, "restarted");
+    client.call(say("still there?")).await.unwrap();
+    bot_says(&mut seen).await;
+    let log = agent_log(&home.0);
+    assert_eq!(log[3..5], [vec!["load", "first-session"], vec!["mode", "first-session", "careful"]]);
+
+    // One that leaves it in the middle of a turn is put back at once.
+    client.call(say("drift away")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await.last().unwrap(), "still here");
+    assert_eq!(agent_log(&home.0).last().unwrap(), &["mode", "first-session", "careful"]);
+}
+
+#[tokio::test]
+async fn harness_that_will_not_ask_is_given_nothing_to_do() {
+    let home = Home::new("chatstubborn");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    create_fake_bot(&client, &home.0).await;
+    point_at_careful_fake_agent(&home.0, "stubborn");
+
+    client.call(say("delete everything")).await.unwrap();
+    let said = bot_says(&mut seen).await;
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[1].starts_with("Problem: Something went wrong"), "{said:?}");
+    let log = agent_log(&home.0);
+    assert!(log.iter().all(|entry| entry[0] != "prompt"), "{log:?}");
+    assert_eq!(log.last().unwrap(), &["mode", "first-session", "careful"]);
+    let why = details(&client, None).await;
+    assert!(why.contains("would not switch to its mode `careful`"), "{why}");
+    // The session is not kept, so the next one is told who the bot is.
+    assert!(!home.0.join("bots/pal/session").exists());
+
+    // One that gives in once and then leaves the mode for good is shut
+    // down in the middle of its turn.
+    point_at_careful_fake_agent(&home.0, "fickle");
+    client.call(say("drift away")).await.unwrap();
+    let said = bot_says(&mut seen).await;
+    assert!(said.last().unwrap().starts_with("Problem: "), "{said:?}");
+    assert!(!said.iter().any(|s| s == "still here"), "{said:?}");
+    let why = details(&client, None).await;
+    assert!(why.contains("would not go back to `careful`"), "{why}");
+}
+
+#[tokio::test]
+async fn an_engine_that_cannot_be_made_to_ask_says_so() {
+    let home = Home::new("unasked");
+    let (client, _seen) = observed(&home.0, "laptop", true).await;
+    let ServerMessage::Engines { engines, .. } = client.call(Command::Engines).await.unwrap() else {
+        panic!("expected the engines");
+    };
+    let asks = |name: &str| engines.iter().find(|e| e.name == name).unwrap().capabilities.asks_before_acting;
+    for name in ["opencode", "codex", "claude", "omp", "openai"] {
+        assert!(asks(name), "{name}");
+    }
+    assert!(!asks("gemini"));
+
+    let warning = "Gemini CLI does not ask before it acts: what this bot runs, changes, sends or \
+                   deletes will not wait for your approval.";
+    let created = client.call(create_bot("mail", "gemini", None)).await.unwrap();
+    assert!(matches!(&created, ServerMessage::Text { text, .. } if text == warning), "{created:?}");
+    let edit = |engine: &str| Command::EditBot {
+        bot: "mail".into(),
+        title: "Mail bot".into(),
+        engine: engine.into(),
+        model: None,
+        cwd: None,
+        instructions: "Sort my inbox.".into(),
+    };
+    let asking = client.call(edit("codex")).await.unwrap();
+    assert!(matches!(asking, ServerMessage::Done { .. }), "{asking:?}");
+    let unasked = client.call(edit("hermes")).await.unwrap();
+    assert!(
+        matches!(&unasked, ServerMessage::Text { text, .. } if text.starts_with("Hermes does not ask")),
+        "{unasked:?}"
+    );
 }
 
 #[tokio::test]

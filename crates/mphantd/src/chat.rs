@@ -20,7 +20,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use crate::acp::{self, Incoming};
-use crate::bots::{self, Definition, Engine};
+use crate::bots::{self, Asking, Definition, Engine};
 use crate::problem::{self, Cause, Record, Subject, Trouble, Turn, failure};
 use crate::{Hub, Verdict, handover, provider, store};
 
@@ -932,13 +932,13 @@ impl Hub {
             })
         };
         match &bot.engine {
-            Engine::Harness { command } => {
+            Engine::Harness { command, asking } => {
                 let wanted = (bot.engine.clone(), bot.workdir().to_owned());
                 if !matches!(running, Some(Running::Harness { made_for, .. }) if *made_for == wanted)
                 {
                     *running = None;
                     let started = tokio::select! {
-                        started = self.start_harness(bot, command) => started?,
+                        started = self.start_harness(bot, command, asking.as_ref()) => started?,
                         () = stopped.as_mut() => return Ok(Some(stopped_early())),
                     };
                     *running = Some(Running::Harness {
@@ -991,26 +991,43 @@ impl Hub {
         }
     }
 
-    /// Starts the bot's harness and opens its conversation there.
+    /// Starts the bot's harness and opens its conversation there, in the
+    /// mode that makes it ask before it acts where it has one.
     async fn start_harness(
         &self,
         bot: &Definition,
         command: &[String],
+        asking: Option<&Asking>,
     ) -> Result<(acp::Agent, String, bool)> {
         // The harness reaches the hub with the `mph` command line, as
         // the device `bot:<name>`.
         self.ensure_login(bot)?;
         let bot_home = bot.dir.join(".mphant");
-        let env = [
+        let mut env = vec![
             (
                 "MPHANT_HOME",
                 bot_home.to_str().context("the bot's path is not UTF-8")?,
             ),
             ("MPHANT_BOT", bot.name.as_str()),
         ];
+        if let Some(asking) = asking {
+            env.extend(asking.env.iter().map(|(key, value)| (key.as_str(), value.as_str())));
+        }
         let log = bot.dir.join("engine.log");
         let mut agent = acp::Agent::start(command, bot.workdir(), &env, &log).await?;
         let (session, fresh) = agent.open(bot.session().as_deref(), bot.workdir()).await?;
+        // Every session, new or continued: a continued one may have been
+        // left in another mode, and a harness may start in its own. A new
+        // session that will not is not kept, so the next one is told who
+        // the bot is.
+        if let Some(mode) = asking.and_then(|asking| asking.modes.first()) {
+            agent.set_mode(&session, mode).await.with_context(|| {
+                format!(
+                    "{} would not switch to its mode `{mode}`, in which it asks before acting",
+                    bots::spoken(&bot.engine_name)
+                )
+            })?;
+        }
         bot.bind(&session)?;
         Ok((agent, session, fresh))
     }
@@ -1036,6 +1053,13 @@ impl Hub {
         // What each tool call was given. A permission request may name the
         // call without repeating it.
         let mut inputs: HashMap<String, Value> = HashMap::new();
+        // The modes in which the harness asks before acting, and the request
+        // that puts it back in one after it left them.
+        let modes = match &bot.engine {
+            Engine::Harness { asking: Some(asking), .. } => asking.modes.as_slice(),
+            _ => &[],
+        };
+        let mut restoring: Option<u64> = None;
         loop {
             let incoming = tokio::select! {
                 incoming = agent.read() => incoming?,
@@ -1053,7 +1077,28 @@ impl Hub {
                     continue;
                 }
             };
+            if let Incoming::Update(update) = &incoming
+                && let Some(now) = acp::mode_of(update)
+                && !modes.is_empty()
+                && !modes.iter().any(|mode| mode == now)
+                && restoring.is_none()
+            {
+                let back = json!({"sessionId": session, "modeId": modes[0]});
+                restoring = Some(agent.send("session/set_mode", back).await?);
+            }
             match incoming {
+                // A harness that will not go back is shut down with what it
+                // was doing.
+                Incoming::Reply { id, result } if Some(id) == restoring => {
+                    restoring = None;
+                    if let Err(e) = result {
+                        return Err(e.context(format!(
+                            "{} left the modes in which it asks before acting and would not go back to `{}`",
+                            bots::spoken(&bot.engine_name),
+                            modes[0]
+                        )));
+                    }
+                }
                 Incoming::Reply { id, result } if id == sent => {
                     let result = match result {
                         Ok(result) => result,

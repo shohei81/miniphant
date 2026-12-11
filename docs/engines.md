@@ -28,12 +28,16 @@ the kind; everything else asks for capabilities.
   hub's files are not the bot's). Then `session/resume`, else
   `session/load`, with the id kept in `<bot>/session`, else `session/new`
   (`acp.rs` ~line 220), with `cwd` = the bot's working directory and no MCP
-  servers. The first prompt of a fresh session carries the bot's
-  instructions (`BOT.md`, memory, user notes, how to call `mph`) and, after
-  a change of engine or a fresh session, the conversation so far
-  (`handover::compose`). Later prompts carry only the user's message.
+  servers. Where the harness has a mode in which it asks before acting,
+  `session/set_mode` puts every session in it before the first prompt (see
+  [Asking before acting](#asking-before-acting)). The first prompt of a
+  fresh session carries the bot's instructions (`BOT.md`, memory, user
+  notes, how to call `mph`) and, after a change of engine or a fresh
+  session, the conversation so far (`handover::compose`). Later prompts
+  carry only the user's message.
   Environment: `MPHANT_HOME` and `MPHANT_BOT`, so the harness reaches the
-  hub through `mph` as device `bot:<name>`.
+  hub through `mph` as device `bot:<name>`, and what makes the harness ask
+  (`bots.rs` `HARNESSES`).
 - **Provider**: the instructions as a system message, at most
   `MAX_CONTEXT` (60) earlier messages, and the tools from
   `Hub::tools_for_models` (`provider.rs` ~line 416): the hub's own tools
@@ -48,14 +52,11 @@ Everything becomes `ChatMessage`s through `chat::Reply`:
 - a tool call / ACP `tool_call` + `tool_call_update` → one `Action`
   message, `done` on `completed`, `failed` on `failed`
   (`Reply::action`);
-- an ACP `session/request_permission` (`chat.rs` ~line 1045) or a provider
+- an ACP `session/request_permission` (`chat.rs` ~line 1140) or a provider
   tool that needs approval → an `Approval` the user decides; the answer
   picks the agent's allow-once/reject option (`acp::option`). A harness
-  asks only what its own permission mode makes it ask, and the hub does
-  not choose that mode yet (#27): checked on real engines, Codex's adapter
-  starts in "Auto review" and its own reviewer decides, Claude Code follows
-  the user's `permissions.defaultMode` (and keeps a resumed session's
-  mode), opencode asks for what its rules say, omp never asks;
+  asks only what its permission mode makes it ask; the hub chooses that
+  mode where it can ([Asking before acting](#asking-before-acting));
 - an error → one `Problem` message with a `ProblemKind`, classified in
   `problem.rs`, with the raw error kept in `problems.jsonl`.
 
@@ -73,6 +74,105 @@ Everything becomes `ChatMessage`s through `chat::Reply`:
   the next engine is handed the transcript).
 - A harness runs in its own process group and is killed with it
   (`family.rs`).
+- A harness that the hub can make ask before acting is put in that mode
+  on every session it opens, or is not given the message at all
+  ([Asking before acting](#asking-before-acting)).
+
+## Asking before acting
+
+Whether a harness bot asks before it acts depends on the harness's own
+permission mode (#27). The hub sets the strictest mode that still lets the
+harness work, from `bots.rs` `HARNESSES` (`asks`, `modes`, `env`, flags in
+`command`):
+
+- `chat.rs` `start_harness` starts the harness with that environment, opens
+  the session and, where the harness has modes, sends `session/set_mode`
+  with the first of `modes` before the first prompt, on every session:
+  new, resumed or loaded, after a restart, an idle stop or an engine
+  change. A harness that refuses (an error, or no such mode) is not given
+  the message: the turn ends in a problem and a new session is not kept,
+  so the next one is told who the bot is.
+- `prompt_harness` watches `current_mode_update` and changes of the `mode`
+  config option (`acp::mode_of`). Leaving `modes` sends `session/set_mode`
+  back at once; a refusal ends the turn and the harness is shut down.
+- A harness given by `command` asks only if its `bot.toml` names
+  `asking_mode`; it is then treated like Codex or Claude Code.
+- Where the hub cannot make a harness ask, `asks_before_acting` is false.
+  `CreateBot` and `EditBot` then answer with one sentence
+  (`bots::unasked`), which `mph bot new` and `mph bot engine` print and an
+  import adds to its notes, and `mph engines` says "acts without asking".
+
+What each adapter offered at `session/new`, and what the hub sets
+(recorded 2026-12-11):
+
+| Harness | Modes offered | Starts in | The hub sets |
+| --- | --- | --- | --- |
+| Codex (`codex-acp` 2.13.0, codex-cli 0.174.0) | `read-only`, `workspace-write`, `agent` ("Auto review"), `agent-full-access`; the same as the `mode` config option | `agent` | `INITIAL_AGENT_MODE=read-only`, then `session/set_mode` `read-only` |
+| Claude Code (`claude-agent-acp` 0.117.0, Claude Code 2.1.345) | `default` ("Manual"), `acceptEdits`, `plan`, `auto`, `bypassPermissions` | the user's `permissions.defaultMode` (`auto` here), or the mode a resumed session had | `session/set_mode` `default`; `plan` is accepted too |
+| OpenCode 1.19.6 | no `modes`; a `mode` config option `build` / `plan`, which picks an agent, not permissions | `build` | `OPENCODE_PERMISSION` (`OPENCODE_ASKS` in `bots.rs`) |
+| omp 19.4.11 | `default`, `plan` | `default` | `omp acp --approval-mode always-ask` |
+
+Why these, from the harnesses' own source and documentation:
+
+- **Codex**: codex-acp's `AgentMode` (bundled `dist/index.js`; README,
+  "Runtime options" for `INITIAL_AGENT_MODE`). `read-only` is approval
+  policy `on-request`, approvals reviewer `user`, sandbox `readOnly` with
+  `networkAccess: false`. `agent`, the default, has the workspace-write
+  sandbox and reviewer `auto_review`, Codex's own Guardian. Every turn is
+  sent with the mode's policy, reviewer and sandbox (`sendPrompt`), which
+  is why `-c approvals_reviewer="user"` changed nothing in #27.
+  `workspace-write` would let an `rm` inside the directory go unasked.
+- **Claude Code**: `session-mode.js` `resolveInitialPermissionMode`: an
+  explicit mode, else the resumed transcript's, else the settings'
+  `defaultMode`, else `auto`. `session/set_mode` calls the SDK's
+  `setPermissionMode`. In `default` Claude Code asks before edits and
+  before commands it does not consider read-only. Leaving `plan` offers
+  "Yes, manually approve edits" as the allow-once option, the one
+  `acp::option` picks, which keeps `default`.
+- **OpenCode**: [permissions](https://opencode.ai/docs/permissions/); the
+  last matching rule wins. The build agent's defaults are `"*": "allow"`
+  with `external_directory` asking, and `OPENCODE_PERMISSION` is merged
+  into `permission` after every config file (`Config.loadInstanceState` in
+  the 1.19.6 binary). `OPENCODE_ASKS` asks for everything except reading,
+  searching and listing inside the directory; `.env` files and everything
+  outside the directory ask too.
+- **omp**: its documentation, "Tool approval mode", "ACP sessions":
+  `--approval-mode` overrides the settings; `always-ask` asks over
+  `session/request_permission` before every `write` and `exec` tool
+  (commands, edits, deletes, subagents, MCP tools). Without the flag omp
+  19.4.11 already asked before `rm` (checked), but not before an edit, and
+  a user's `tools.approvalMode: yolo` would silence it.
+
+Checked live on 2026-12-11 through a hub of our own: a bot in a throwaway
+directory asked to POST a throwaway file to a local echo server with
+`curl`, and to `rm` a throwaway file; every approval denied, then the same
+again approved. The echo server's log and the files show what happened.
+
+| Harness | POST asked | denied: nothing sent | `rm` asked | denied: file kept | approved: both done |
+| --- | --- | --- | --- | --- | --- |
+| OpenCode | yes | yes | yes | yes | yes |
+| Codex | yes | yes | yes | yes | yes; after a hub restart the resumed session asked again |
+| Claude Code | yes | yes | yes | yes | yes |
+| omp | yes | yes | yes | yes | yes |
+
+Claude Code ran on `sonnet`, set in the throwaway directory's
+`.claude/settings.json`, because the account's default model was over its
+limit. After a denial Codex ends the turn as cancelled and OpenCode as a
+failed step, so the chat shows "stopped" or "failed" rather than a reply.
+
+What asking does not cover:
+
+- Codex in `read-only` runs commands that only read without asking; its
+  sandbox, not an approval, keeps them from writing or reaching the
+  network.
+- omp does not ask before reading, including a public web page fetched by
+  its `read` tool, whose address could carry data out.
+- Claude Code does not ask before commands it considers read-only.
+- Rules in the user's own harness settings that allow something outright
+  still apply: Claude Code's `permissions.allow` and hooks, OpenCode's
+  per-agent `permission`, omp's `tools.approval`, Codex's rules files.
+- Gemini CLI, Hermes and Kimi Code are not made to ask (not checked);
+  their `asks_before_acting` is false.
 
 ## Capabilities
 
@@ -88,9 +188,12 @@ Everything becomes `ChatMessage`s through `chat::Reply`:
 | `resumes` | yes | no | keeps its own session, which the hub resumes |
 | `images` | no | no | takes images in a message (not sent by the hub yet) |
 | `computer_use` | no | no | uses a screen, pointer and keyboard |
+| `asks_before_acting` | per harness | yes | asks the user through the hub before it runs a command, changes or deletes a file, or reaches the network |
 
 They are derived from the kind in `bots::capabilities`, because today every
-harness is run the same way and every provider the same way. Fields are
+harness is run the same way and every provider the same way, except
+`asks_before_acting`, which is per harness (`bots.rs` `HARNESSES`, or
+`asking_mode` for a harness given by `command`). Fields are
 `#[serde(default)]`: a hub that does not send them, or a field added later,
 reads as "cannot", which is the honest default. `resumes` describes what
 the hub does; whether a given harness actually offers `session/load` or
@@ -125,7 +228,8 @@ kind:
 1. answers in text, streamed, ends `done`;
 2. a tool step shows as one `Action`, failed steps marked `failed`;
 3. a permission request waits for the user and the answer reaches the
-   engine; a refusal does too;
+   engine; a refusal does too; a harness that can be made to ask is in its
+   asking mode before the first prompt, and one that refuses it gets none;
 4. stop mid-turn leaves no half message and the next turn works;
 5. errors classify into the right `ProblemKind` (sign-in, key, network,
    cut short);

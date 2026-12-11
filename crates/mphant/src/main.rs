@@ -29,6 +29,8 @@ const USAGE: &str = "usage: mph <command>
                              anthropic, google, xai, openrouter, groq, deepseek,
                              zhipu, moonshot, ollama; zhipu-cn and moonshot-cn
                              are the mainland-China platforms)
+  bot engine <name> <engine> [--model M]
+                             give the bot another engine; it keeps its conversation
   chat <bot> [text]          talk to a bot; without text, show the conversation
   bot stop <name>            interrupt what the bot is doing
   bot retry <name>           have the bot answer again what last ended in a problem
@@ -395,7 +397,39 @@ async fn new_bot(name: &str, engine: &str, options: &[&str]) -> Result<()> {
         cwd,
         instructions,
     };
-    call(&mut connect().await?, create).await?;
+    // The hub says so when the engine will act without asking.
+    if let Some(warning) = call(&mut connect().await?, create).await? {
+        println!("{warning}");
+    }
+    Ok(())
+}
+
+async fn switch_engine(name: &str, engine: &str, options: &[&str]) -> Result<()> {
+    let model = match options {
+        [] => None,
+        ["--model", model] => Some((*model).to_owned()),
+        _ => bail!("the only option is --model M"),
+    };
+    let mut hub = connect().await?;
+    let bot = bots(&mut hub)
+        .await?
+        .into_iter()
+        .find(|bot| bot.name == name)
+        .with_context(|| format!("no bot named `{name}`"))?;
+    let instructions = Command::Instructions { bot: name.to_owned() };
+    let instructions = call(&mut hub, instructions).await?.unwrap_or_default();
+    // Everything but the engine stays as it is.
+    let edit = Command::EditBot {
+        bot: bot.name,
+        title: bot.title,
+        engine: engine.to_owned(),
+        model,
+        cwd: bot.cwd,
+        instructions,
+    };
+    if let Some(warning) = call(&mut hub, edit).await? {
+        println!("{warning}");
+    }
     Ok(())
 }
 
@@ -660,7 +694,11 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
                         (false, EngineKind::Harness) => "not installed",
                         (false, EngineKind::Provider) => "no key in the vault",
                     };
-                    println!("{}\t{kind}\t{state}", engine.name);
+                    let asks = match engine.capabilities.asks_before_acting {
+                        true => "asks before acting",
+                        false => "acts without asking",
+                    };
+                    println!("{}\t{kind}\t{state}\t{asks}", engine.name);
                 }
             }
             ServerMessage::Failed { message, .. } => bail!(message),
@@ -681,6 +719,9 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             }
         }
         ["bot", "new", name, engine, ref options @ ..] => new_bot(name, engine, options).await?,
+        ["bot", "engine", name, engine, ref options @ ..] => {
+            switch_engine(name, engine, options).await?
+        }
         ["bot", "stop", name] => {
             let bot = (*name).to_owned();
             call(&mut connect().await?, Command::Stop { bot }).await?;

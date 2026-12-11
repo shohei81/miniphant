@@ -398,6 +398,11 @@ pub struct Capabilities {
     pub images: bool,
     /// Uses a computer's screen, pointer and keyboard.
     pub computer_use: bool,
+    /// Asks the user, through the hub's approvals, before it runs a
+    /// command, changes or deletes a file, or reaches the network. False
+    /// for a harness that acts on its own judgement: what it does then does
+    /// not wait for anyone.
+    pub asks_before_acting: bool,
 }
 
 /// Samples per second of call audio, in both directions.
@@ -438,7 +443,9 @@ pub enum Command {
     Read { session: String, lines: u32 },
     /// Defines a bot. `engine` names a harness (`opencode`, `codex`, ...) or
     /// a model provider (`openai`, `ollama`, ...); a provider needs `model`.
-    /// `cwd` must be an existing absolute directory.
+    /// `cwd` must be an existing absolute directory. Answered with
+    /// [`ServerMessage::Text`], one sentence to show, when the engine does
+    /// not ask before it acts ([`Capabilities::asks_before_acting`]).
     CreateBot {
         name: String,
         title: String,
@@ -482,7 +489,8 @@ pub enum Command {
         problem: Option<u64>,
     },
     /// Replaces a bot's title, engine, model, working directory and
-    /// instructions. Its memory, routines and conversation stay.
+    /// instructions. Its memory, routines and conversation stay. Answered
+    /// like [`Command::CreateBot`].
     EditBot {
         bot: String,
         title: String,

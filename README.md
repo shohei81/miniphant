@@ -164,12 +164,13 @@ you choose per bot and can change later:
 
 | Engine | What it is | Can do |
 | --- | --- | --- |
-| A harness: `opencode`, `codex`, `claude`, `gemini`, `omp`, `hermes`, `kimi` | The coding agent you already use, with its own sign-in and model settings. Miniphant talks to it over the [Agent Client Protocol](https://agentclientprotocol.com). | Whatever the harness can: shell, files, its own tools. Its permission requests come to you as approvals. |
+| A harness: `opencode`, `codex`, `claude`, `gemini`, `omp`, `hermes`, `kimi` | The coding agent you already use, with its own sign-in and model settings. Miniphant talks to it over the [Agent Client Protocol](https://agentclientprotocol.com). | Whatever the harness can: shell, files, its own tools. Its permission requests come to you as approvals; Miniphant puts OpenCode, Codex, Claude Code and omp in a mode that asks (see [Security](#security)). |
 | A provider: `openai`, `anthropic`, `google`, `xai`, `openrouter`, `groq`, `deepseek`, `zhipu`, `moonshot`, `ollama` | A model called directly through its OpenAI-compatible API, with a key from the vault. | Only what Miniphant hands it: apps, memory, notifications, routines, and looking at coding sessions. No shell. |
 
 ```sh
 mph bot new mail opencode --title "Mail bot" --instructions mail.md
 mph chat mail Anything from the landlord this week?
+mph bot engine mail codex                 # give it another engine
 mph chat mail                             # read the conversation back
 mph bot stop mail                         # interrupt it
 mph bot retry mail                        # answer again what ended in a problem
@@ -218,8 +219,11 @@ A bot is a directory of plain files on the hub's machine,
 
 `~/.mphant/USER.md` holds facts about you that every bot is told. For a
 harness or provider not in the table, set `command = ["my-agent", "acp"]` or
-`base_url = "https://…/v1"` (with `key = "<vault name>"`) in `bot.toml`. A
-provider must be reached over HTTPS unless it runs on the hub's machine.
+`base_url = "https://…/v1"` (with `key = "<vault name>"`) in `bot.toml`.
+Such a harness counts as asking before it acts only if you name the ACP
+session mode in which it does, `asking_mode = "…"`; Miniphant then sets
+that mode on every session. A provider must be reached over HTTPS unless
+it runs on the hub's machine.
 [Your data](#your-data) shows how to read and correct what a bot remembers
 and how to take a bot out of Miniphant.
 
@@ -464,14 +468,33 @@ protocol.
 - **Apps**: credentials stay in the hub's vault and are given only to the
   app's own server process. Calls that reach other people or destroy data
   need your approval each time, and bots cannot approve.
+- **Harness bots**: Miniphant starts each harness it knows in the most
+  careful setting in which it still works, and sets its mode again on
+  every session (`session/set_mode`), so what the harness asks about
+  reaches your devices as an approval. A harness that refuses the mode is
+  not given the message.
 - **Archives**: an export never contains a secret, a login or anything
   outside the bot's directory. An import is checked before anything is
   written, and a program or address named by the archive is only taken over
   when you say so.
 
-Approvals guard the app path against a bot's mistakes and against text that
-tricks it. They do not confine the bot: a harness runs with your user's rights
-on the hub's machine, so its own permission settings still matter.
+What a harness bot asks before, checked by having each harness `rm` a file
+and POST a file to a local server, refusing and then allowing
+([docs/engines.md](docs/engines.md#asking-before-acting) has the details):
+
+| Harness | How it is made to ask | Asks before |
+| --- | --- | --- |
+| OpenCode | its permission rules (`OPENCODE_PERMISSION`): everything but reading and searching inside its directory asks | commands, edits, fetching pages, anything outside its directory, `.env` files |
+| Codex | session mode `read-only`: Codex's sandbox allows no writes and no network, and the user, not Codex's own reviewer, approves stepping out of it | anything that writes or reaches the network; commands that only read run without asking |
+| Claude Code | session mode `default` ("always ask before making changes"), whatever `defaultMode` your settings or a resumed session had | commands Claude Code does not consider read-only, edits, fetching pages |
+| omp | `--approval-mode always-ask` | commands, edits, deletes, subagents; reading files and public web pages is not asked |
+| Gemini CLI, Hermes, Kimi Code | not made to ask; `mph bot new` and `mph engines` say so | whatever their own settings say |
+
+Approvals guard against a bot's mistakes and against text that tricks it.
+They do not confine the bot: a harness runs with your user's rights on the
+hub's machine, and rules in your own harness settings that allow a command
+outright (Claude Code's `permissions.allow`, opencode's per-agent
+`permission`, omp's `tools.approval`, Codex's rules files) still apply.
 
 A device with control access can type into your agents, which is equivalent to
 shell access on the hub's machine. Treat pairing links like SSH keys.

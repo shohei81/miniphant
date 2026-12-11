@@ -244,6 +244,30 @@ impl Agent {
             .context("the agent opened a session without an id")?;
         Ok((id.to_owned(), true))
     }
+
+    /// Puts the session in the mode `mode` (`session/set_mode`). An agent
+    /// that refuses it, or does not have it, fails here.
+    pub async fn set_mode(&mut self, session: &str, mode: &str) -> Result<()> {
+        let params = json!({"sessionId": session, "modeId": mode});
+        timeout(OPEN_TIMEOUT, self.request("session/set_mode", params))
+            .await
+            .context("the agent did not change its mode in time")??;
+        Ok(())
+    }
+}
+
+/// The session mode a `session/update` says the agent is in now, from a
+/// `current_mode_update` or a change of its `mode` config option.
+pub fn mode_of(update: &Value) -> Option<&str> {
+    match update["sessionUpdate"].as_str()? {
+        "current_mode_update" => update["currentModeId"].as_str(),
+        "config_option_update" => update["configOptions"]
+            .as_array()?
+            .iter()
+            .find(|option| option["id"] == "mode" || option["category"] == "mode")?["currentValue"]
+            .as_str(),
+        _ => None,
+    }
 }
 
 /// An error the agent answered a request with, marked with its kind where
@@ -290,5 +314,18 @@ mod tests {
         assert_eq!(option(&params, true), Some("once"));
         assert_eq!(option(&params, false), Some("never"));
         assert_eq!(option(&json!({"options": []}), true), None);
+    }
+
+    #[test]
+    fn the_mode_is_read_from_either_kind_of_update() {
+        let current = json!({"sessionUpdate": "current_mode_update", "currentModeId": "auto"});
+        assert_eq!(mode_of(&current), Some("auto"));
+        let options = json!({"sessionUpdate": "config_option_update", "configOptions": [
+            {"id": "model", "category": "model", "currentValue": "gpt"},
+            {"id": "mode", "category": "mode", "currentValue": "agent"},
+        ]});
+        assert_eq!(mode_of(&options), Some("agent"));
+        let text = json!({"sessionUpdate": "agent_message_chunk", "currentModeId": "x"});
+        assert_eq!(mode_of(&text), None);
     }
 }

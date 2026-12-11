@@ -30,18 +30,46 @@ struct Harness {
     /// What people call it.
     title: &'static str,
     command: &'static [&'static str],
+    /// Whether the hub can make it ask the user before it runs a command,
+    /// changes or deletes a file, or reaches the network: by `modes`,
+    /// `env`, or a flag in `command`.
+    asks: bool,
+    /// The ACP session modes in which it asks. The first is set on every
+    /// session the hub opens, and again when the harness leaves them all.
+    modes: &'static [&'static str],
+    /// Environment it is started with.
+    env: &'static [(&'static str, &'static str)],
 }
 
+/// opencode's permission rules (`OPENCODE_PERMISSION`, merged over the
+/// user's own `permission` config; the last matching rule wins): everything
+/// asks except reading and searching inside its directory. Outside it the
+/// `external_directory` rule asks too, and so do `.env` files.
+const OPENCODE_ASKS: &str = r#"{"*":"ask","read":{"*":"allow","*.env":"ask","*.env.*":"ask","*.env.example":"allow"},"glob":"allow","grep":"allow","list":"allow","lsp":"allow","todoread":"allow","todowrite":"allow"}"#;
+
 /// Harnesses known by name, with the command that makes each speak the
-/// Agent Client Protocol on its standard streams.
+/// Agent Client Protocol on its standard streams, and what makes each ask
+/// before it acts (`docs/engines.md`, "Asking before acting"):
+///
+/// - opencode: its permission rules, `OPENCODE_ASKS`.
+/// - Codex (`codex-acp`): the session mode `read-only`, Codex's sandbox
+///   with no writes and no network and approvals on request from the user
+///   rather than Codex's own reviewer. It starts in it too
+///   (`INITIAL_AGENT_MODE`).
+/// - Claude Code (`claude-agent-acp`): the session mode `default`, "always
+///   ask before making changes", whatever `permissions.defaultMode` the
+///   user's settings or a resumed session had; or `plan`, which changes
+///   nothing and asks to leave.
+/// - omp: `--approval-mode always-ask`, over its settings.
+/// - Gemini CLI, Hermes and Kimi Code are not made to ask: not checked.
 const HARNESSES: &[Harness] = &[
-    Harness { name: "opencode", title: "OpenCode", command: &["opencode", "acp"] },
-    Harness { name: "codex", title: "Codex", command: &["npx", "-y", "@agentclientprotocol/codex-acp"] },
-    Harness { name: "claude", title: "Claude Code", command: &["npx", "-y", "@agentclientprotocol/claude-agent-acp"] },
-    Harness { name: "gemini", title: "Gemini CLI", command: &["gemini", "--acp"] },
-    Harness { name: "omp", title: "omp", command: &["omp", "acp"] },
-    Harness { name: "hermes", title: "Hermes", command: &["hermes", "acp"] },
-    Harness { name: "kimi", title: "Kimi Code", command: &["kimi", "acp"] },
+    Harness { name: "opencode", title: "OpenCode", command: &["opencode", "acp"], asks: true, modes: &[], env: &[("OPENCODE_PERMISSION", OPENCODE_ASKS)] },
+    Harness { name: "codex", title: "Codex", command: &["npx", "-y", "@agentclientprotocol/codex-acp"], asks: true, modes: &["read-only"], env: &[("INITIAL_AGENT_MODE", "read-only")] },
+    Harness { name: "claude", title: "Claude Code", command: &["npx", "-y", "@agentclientprotocol/claude-agent-acp"], asks: true, modes: &["default", "plan"], env: &[] },
+    Harness { name: "gemini", title: "Gemini CLI", command: &["gemini", "--acp"], asks: false, modes: &[], env: &[] },
+    Harness { name: "omp", title: "omp", command: &["omp", "acp", "--approval-mode", "always-ask"], asks: true, modes: &[], env: &[] },
+    Harness { name: "hermes", title: "Hermes", command: &["hermes", "acp"], asks: false, modes: &[], env: &[] },
+    Harness { name: "kimi", title: "Kimi Code", command: &["kimi", "acp"], asks: false, modes: &[], env: &[] },
 ];
 
 struct Provider {
@@ -93,6 +121,10 @@ struct Manifest {
     /// A harness not known by name: the command that speaks ACP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     command: Option<Vec<String>>,
+    /// The ACP session mode in which that command asks before it acts, if
+    /// it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asking_mode: Option<String>,
     /// A provider not known by name: its OpenAI-compatible base address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     base_url: Option<String>,
@@ -101,11 +133,27 @@ struct Manifest {
     key: Option<String>,
 }
 
+/// What makes a harness ask the user, through the hub, before it runs a
+/// command, changes or deletes a file, or reaches the network.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asking {
+    /// The ACP session modes in which it asks. The first is set on every
+    /// session the hub opens, and again whenever the harness leaves them
+    /// all. Empty when something else makes it ask.
+    pub modes: Vec<String>,
+    /// Environment the harness is started with.
+    pub env: Vec<(String, String)>,
+}
+
 /// What answers for a bot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Engine {
     /// A coding harness with its own tools, model settings and sign-in.
-    Harness { command: Vec<String> },
+    Harness {
+        command: Vec<String>,
+        /// `None` when the hub cannot make it ask before it acts.
+        asking: Option<Asking>,
+    },
     /// A model called directly. It can only use the tools the hub gives it.
     Provider {
         base_url: String,
@@ -124,16 +172,21 @@ impl Engine {
     }
 
     pub fn capabilities(&self) -> Capabilities {
-        capabilities(self.kind())
+        let asks = match self {
+            Self::Harness { asking, .. } => asking.is_some(),
+            Self::Provider { .. } => true,
+        };
+        capabilities(self.kind(), asks)
     }
 }
 
 /// What a bot can do on an engine of `kind`, as the hub runs it today. A
 /// harness is a program on this machine with its own shell, files, tools
-/// and session, resumed over ACP. A provider only answers: the hub runs
-/// its tools and sends the conversation every turn. Neither is given
-/// images or a screen yet.
-pub fn capabilities(kind: EngineKind) -> Capabilities {
+/// and session, resumed over ACP; it asks before acting when `asks`. A
+/// provider only answers: the hub runs its tools, asking where they need
+/// it, and sends the conversation every turn. Neither is given images or a
+/// screen yet.
+fn capabilities(kind: EngineKind, asks: bool) -> Capabilities {
     let harness = kind == EngineKind::Harness;
     Capabilities {
         shell: harness,
@@ -142,6 +195,7 @@ pub fn capabilities(kind: EngineKind) -> Capabilities {
         resumes: harness,
         images: false,
         computer_use: false,
+        asks_before_acting: asks,
     }
 }
 
@@ -247,13 +301,32 @@ fn engine(manifest: &Manifest) -> Result<Engine> {
         if command.is_empty() {
             bail!("`command` is empty");
         }
+        // A program the hub does not know asks only in a mode its
+        // definition names.
+        let asking = manifest.asking_mode.clone().map(|mode| Asking {
+            modes: vec![mode],
+            env: Vec::new(),
+        });
         return Ok(Engine::Harness {
             command: command.clone(),
+            asking,
         });
     }
+    if manifest.asking_mode.is_some() {
+        bail!("`asking_mode` is only for a harness given by `command`");
+    }
     if let Some(known) = HARNESSES.iter().find(|known| known.name == name) {
+        let asking = known.asks.then(|| Asking {
+            modes: known.modes.iter().map(|&mode| mode.to_owned()).collect(),
+            env: known
+                .env
+                .iter()
+                .map(|&(key, value)| (key.to_owned(), value.to_owned()))
+                .collect(),
+        });
         return Ok(Engine::Harness {
             command: known.command.iter().map(|&part| part.to_owned()).collect(),
+            asking,
         });
     }
     let Some((base_url, key)) = provider(name, manifest.base_url.as_deref(), manifest.key.as_deref())?
@@ -390,9 +463,9 @@ fn manifest(
     }
     let engine_name = engine_name.trim();
     let old = old.filter(|old| old.engine == engine_name);
-    let (command, base_url, key) = match old {
-        Some(old) => (old.command, old.base_url, old.key),
-        None => (None, None, None),
+    let (command, asking_mode, base_url, key) = match old {
+        Some(old) => (old.command, old.asking_mode, old.base_url, old.key),
+        None => (None, None, None, None),
     };
     let manifest = Manifest {
         title: title.trim().to_owned(),
@@ -400,6 +473,7 @@ fn manifest(
         model: model.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty()),
         cwd: cwd.map(resolve_cwd).transpose()?,
         command,
+        asking_mode,
         base_url,
         key,
     };
@@ -569,7 +643,7 @@ impl Foreign {
 /// What the user has to bring before the bot can answer, if anything.
 pub fn missing(bot: &Definition, vault: &Vault) -> Option<String> {
     match &bot.engine {
-        Engine::Harness { command } if !installed(&command[0]) => {
+        Engine::Harness { command, .. } if !installed(&command[0]) => {
             Some(format!("`{}` is not installed on this machine", command[0]))
         }
         Engine::Provider { key: Some(key), .. } if !vault.names().unwrap_or_default().contains(key) => {
@@ -577,6 +651,18 @@ pub fn missing(bot: &Definition, vault: &Vault) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// One plain sentence for whoever gives a bot an engine that does not ask
+/// before it acts; `None` when it does.
+pub fn unasked(bot: &Definition) -> Option<String> {
+    (!bot.engine.capabilities().asks_before_acting).then(|| {
+        format!(
+            "{} does not ask before it acts: what this bot runs, changes, sends or deletes \
+             will not wait for your approval.",
+            spoken(&bot.engine_name)
+        )
+    })
 }
 
 /// Whether `program` can be started by name.
@@ -594,13 +680,13 @@ pub fn engines(vault: &Vault) -> Vec<EngineChoice> {
         name: harness.name.to_owned(),
         kind: EngineKind::Harness,
         ready: installed(harness.command[0]),
-        capabilities: capabilities(EngineKind::Harness),
+        capabilities: capabilities(EngineKind::Harness, harness.asks),
     });
     let providers = PROVIDERS.iter().map(|provider| EngineChoice {
         name: provider.name.to_owned(),
         kind: EngineKind::Provider,
         ready: !provider.needs_key || secrets.contains(provider.name),
-        capabilities: capabilities(EngineKind::Provider),
+        capabilities: capabilities(EngineKind::Provider, true),
     });
     harnesses.chain(providers).collect()
 }
@@ -731,6 +817,7 @@ mod tests {
             model: model.map(str::to_owned),
             cwd: None,
             command: None,
+            asking_mode: None,
             base_url: None,
             key: None,
         }
@@ -738,7 +825,7 @@ mod tests {
 
     #[test]
     fn engines_resolve_to_a_harness_or_a_provider() {
-        let Engine::Harness { command } = engine(&manifest("opencode", None)).unwrap() else {
+        let Engine::Harness { command, .. } = engine(&manifest("opencode", None)).unwrap() else {
             panic!("opencode is a harness");
         };
         assert_eq!(command, ["opencode", "acp"]);
@@ -758,6 +845,34 @@ mod tests {
 
         assert!(engine(&manifest("openai", None)).is_err(), "a provider needs a model");
         assert!(engine(&manifest("emacs", None)).is_err());
+    }
+
+    #[test]
+    fn a_harness_asks_before_acting_only_where_the_hub_can_make_it() {
+        let asking = |name: &str| match engine(&manifest(name, None)).unwrap() {
+            Engine::Harness { asking, .. } => asking,
+            Engine::Provider { .. } => panic!("{name} is a harness"),
+        };
+        let codex = asking("codex").expect("Codex can be made to ask");
+        assert_eq!(codex.modes, ["read-only"]);
+        assert_eq!(codex.env, [("INITIAL_AGENT_MODE".to_owned(), "read-only".to_owned())]);
+        assert_eq!(asking("claude").unwrap().modes, ["default", "plan"]);
+        assert!(asking("gemini").is_none());
+        let Engine::Harness { command, .. } = engine(&manifest("omp", None)).unwrap() else {
+            panic!("omp is a harness");
+        };
+        assert_eq!(command[2..], ["--approval-mode", "always-ask"]);
+
+        // A program of the user's own asks only in the mode it names.
+        let mut own = manifest("mine", None);
+        own.command = Some(vec!["my-agent".into()]);
+        assert!(!engine(&own).unwrap().capabilities().asks_before_acting);
+        own.asking_mode = Some("careful".into());
+        assert!(engine(&own).unwrap().capabilities().asks_before_acting);
+        let mut stray = manifest("codex", None);
+        stray.asking_mode = Some("agent-full-access".into());
+        assert!(engine(&stray).is_err(), "a known harness's mode is the hub's choice");
+        assert!(engine(&manifest("openai", Some("m"))).unwrap().capabilities().asks_before_acting);
     }
 
     #[test]
@@ -796,7 +911,7 @@ mod tests {
         assert_eq!(base_url, "https://open.bigmodel.cn/api/paas/v4");
         assert_eq!(key.as_deref(), Some("zhipu"));
 
-        let Engine::Harness { command } = engine(&manifest("kimi", None)).unwrap() else {
+        let Engine::Harness { command, .. } = engine(&manifest("kimi", None)).unwrap() else {
             panic!("kimi is a harness");
         };
         assert_eq!(command, ["kimi", "acp"]);
