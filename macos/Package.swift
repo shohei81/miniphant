@@ -11,7 +11,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "Miniphant",
-            dependencies: ["MphantFFI", "GhosttyKit", "NotificationRules"],
+            dependencies: ["MphantFFI", "GhosttyKit", "NotificationRules", "ImportRules"],
             path: "Sources/Miniphant",
             linkerSettings: [
                 // What libghostty needs from the system.
@@ -33,6 +33,12 @@ let package = Package(
         .testTarget(
             name: "NotificationRulesTests", dependencies: ["NotificationRules"],
             path: "Tests/NotificationRulesTests"),
+        // Which bot an archive's import names, so `swift test` can check
+        // that replacing names the bot the user confirmed.
+        .target(name: "ImportRules", path: "Sources/ImportRules"),
+        .testTarget(
+            name: "ImportRulesTests", dependencies: ["ImportRules"],
+            path: "Tests/ImportRulesTests"),
         .target(
             name: "MphantFFI",
             dependencies: ["mphant_ffiFFI"],

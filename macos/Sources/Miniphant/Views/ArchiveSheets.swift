@@ -1,4 +1,5 @@
 import AppKit
+import ImportRules
 import MphantFFI
 import SwiftUI
 
@@ -200,7 +201,7 @@ struct ImportSheet: View {
         case .taken(let taken):
             cancel
             if replacing {
-                Button("Replace “\(taken)”") { send(replace: true) }
+                Button("Replace “\(taken)”") { send(replacing: taken) }
                     .buttonStyle(.pill(.danger))
             } else {
                 Button("Replace…") { replacing = true }
@@ -248,11 +249,13 @@ struct ImportSheet: View {
         machine?.bot(named: bot)?.title ?? bot
     }
 
-    /// Sends the archive with what was chosen so far; the hub answers with
-    /// the bot, or with what it needs to know first.
-    private func send(replace: Bool = false) {
+    /// Sends the archive with what was chosen so far, replacing the bot
+    /// `confirmed` if the user confirmed that; the hub answers with the bot,
+    /// or with what it needs to know first.
+    private func send(replacing confirmed: String? = nil) {
         guard let machine else { return }
-        let name = typedName
+        let name = importName(typed: typedName, replacing: confirmed)
+        let replace = confirmed != nil
         let previous = phase
         phase = .sending
         done = 0
