@@ -50,7 +50,12 @@ Everything becomes `ChatMessage`s through `chat::Reply`:
   (`Reply::action`);
 - an ACP `session/request_permission` (`chat.rs` ~line 1045) or a provider
   tool that needs approval → an `Approval` the user decides; the answer
-  picks the agent's allow-once/reject option (`acp::option`);
+  picks the agent's allow-once/reject option (`acp::option`). A harness
+  asks only what its own permission mode makes it ask, and the hub does
+  not choose that mode yet (#27): checked on real engines, Codex's adapter
+  starts in "Auto review" and its own reviewer decides, Claude Code follows
+  the user's `permissions.defaultMode` (and keeps a resumed session's
+  mode), opencode asks for what its rules say, omp never asks;
 - an error → one `Problem` message with a `ProblemKind`, classified in
   `problem.rs`, with the raw error kept in `problems.jsonl`.
 
