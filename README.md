@@ -365,6 +365,7 @@ sign-ins, so a bot never sees a token. The hub ships a catalogue:
 | `todoist` | tasks | [Todoist's MCP server](https://github.com/Doist/todoist-ai) | `https://ai.todoist.net/mcp` | a sign-in |
 | `brave-search` | search | [Brave Search MCP server](https://github.com/brave/brave-search-mcp-server) (MIT) | `npx -y @brave/brave-search-mcp-server@2.2.0` on the hub's machine; needs Node.js | a Brave Search API key |
 | `github` | code | [GitHub's MCP server](https://github.com/github/github-mcp-server) (MIT) | `https://api.githubcopilot.com/mcp/` | a fine-grained personal access token |
+| `browser` | browser | [Playwright MCP](https://github.com/microsoft/playwright-mcp) (Apache-2.0) | `npx -y @playwright/mcp@0.0.87` on the hub's machine, per bot, driving a headless Chromium of the bot's own; needs Node.js 20 and Chrome, Edge or Chromium | nothing |
 
 ```sh
 mph connectors                  # the catalogue and where each stands
@@ -387,6 +388,33 @@ renewed by the hub and handed only to the connector's server. Miniphant
 ships no OAuth client secrets: Notion and Todoist let the hub register
 itself, and for Google you create a client in your own Google Cloud project
 (the hub tells you where).
+
+#### A browser of the bot's own
+
+The `browser` connector gives each bot that may use it a browser of its own
+for pages that have no other way in. The hub starts Chrome, Edge or
+Chromium headless on the bot's own profile in `~/.mphant/browsers/<bot>/`
+(never your own browser's profile), when the bot first uses it, and closes
+it after 15 idle minutes; sites you signed in to there stay signed in. It
+uses the browser named by `MPHANT_BROWSER`, else Chrome, Edge or Chromium
+where they are usually installed, else Playwright's Chromium
+(`npx playwright install chromium`); it installs nothing itself, and
+`mph connector check browser` says what is missing. Every click and
+keystroke is judged by the element it lands on: paying, typing into a
+password, card or bank field, and running code in the page are refused;
+submitting a form and clicking anything that sends, posts, books, signs or
+deletes waits for your approval, which shows the page, the element and what
+the form holds.
+
+```sh
+mph bot browser pal --watch frames/        # a picture per change, as JPEG files
+mph bot browser pal --take-over            # use it yourself: click X Y, type TEXT, key Enter, open URL
+mph bot browser pal --forget               # close it and delete its profile
+```
+
+While you have the browser, the bot waits. That is how you sign in to a site
+for the bot or type a card number. The apps do not show the browser yet; see
+[docs/computer-use.md](docs/computer-use.md).
 
 `~/.mphant/connectors.toml`, in the shape of the built-in
 [catalogue](crates/mphantd/connectors.toml), adds connectors or replaces
@@ -613,6 +641,12 @@ protocol.
 - **Apps**: credentials stay in the hub's vault and are given only to the
   app's own server process. Calls that reach other people or destroy data
   need your approval each time, and bots cannot approve.
+- **Bots' browsers**: each runs on a profile of its own under the hub's
+  directory, never your own browser's, with the system keychain, sync and
+  extensions off. Its DevTools connection is a pipe only the hub holds;
+  Playwright MCP reaches it through a loopback WebSocket whose path is a
+  256-bit secret. A harness runs as your user and can still read that
+  profile like any of your files.
 - **Harness bots**: Miniphant starts each harness it knows in the most
   careful setting in which it still works, and sets its mode again on
   every session (`session/set_mode`), so what the harness asks about

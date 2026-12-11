@@ -216,6 +216,7 @@ async fn main() -> Result<()> {
         transcripts: mphantd::transcript::Roots::of(std::path::Path::new(
             &std::env::var_os("HOME").context("HOME is not set")?,
         )),
+        browser: std::env::var_os("MPHANT_BROWSER").map(Into::into),
     };
     let listener = TcpListener::bind(&listen)
         .await

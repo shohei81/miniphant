@@ -1,13 +1,15 @@
 //! A hub connection that stays up: it reconnects with backoff and reports
 //! what it sees to an observer. This is what the native apps hold.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mphant_protocol::relay::valid_host;
-use mphant_protocol::{Approval, Bot, ChatMessage, Command, PairingLink, ServerMessage, Session};
+use mphant_protocol::{
+    Approval, Bot, BrowserFrame, ChatMessage, Command, PairingLink, ServerMessage, Session,
+};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
@@ -121,6 +123,18 @@ pub trait Observer: Send + Sync + 'static {
     /// relay. The client already uses it from its next connection on.
     fn relay_changed(&self, link: PairingLink) {
         let _ = link;
+    }
+    /// A picture of the bot's browser this connection watches
+    /// ([`Command::WatchBrowser`]), as a JPEG. Show it, then send
+    /// [`Command::FrameSeen`] with its `seq` for the next one.
+    fn browser_frame(&self, frame: BrowserFrame, jpeg: Vec<u8>) {
+        let _ = (frame, jpeg);
+    }
+    /// No more frames of the bot's browser come: it was closed, or the
+    /// connection was lost. Watch again once connected, if it is still
+    /// open ([`Bot::browser`]).
+    fn browser_closed(&self, bot: String) {
+        let _ = bot;
     }
 }
 
@@ -353,6 +367,10 @@ async fn pump(
     // The request that asked for a call, and whether the call is on.
     let mut calling: Option<u64> = None;
     let mut in_call = false;
+    // The bot whose browser this connection watches, and those it took
+    // over: like a call, they live and end with the connection.
+    let mut watching: Option<String> = None;
+    let mut holding: HashSet<String> = HashSet::new();
     // When the hub is next to be pinged, or found silent; and when it was
     // pinged, while that ping is unanswered.
     let check = sleep(keep_alive.after);
@@ -390,6 +408,8 @@ async fn pump(
                 // Moving would end the call or lose an answer on the way.
                 if let Ok(direct) = tried
                     && !in_call
+                    && watching.is_none()
+                    && holding.is_empty()
                     && calling.is_none()
                     && waiting.is_empty()
                 {
@@ -399,6 +419,7 @@ async fn pump(
             received = hub.receive() => match received {
                 Err(e) => break e,
                 Ok(Received::Audio(audio)) => observer.call_audio(audio),
+                Ok(Received::Frame { frame, jpeg }) => observer.browser_frame(frame, jpeg),
                 Ok(Received::Chunk { id, data }) => {
                     if let Some(caller) = waiting.remove(&id) {
                         let bytes = data.len() as u32;
@@ -407,6 +428,12 @@ async fn pump(
                 }
                 Ok(Received::Message(message)) => match message {
                     ServerMessage::CallInterrupted => observer.call_interrupted(),
+                    ServerMessage::BrowserClosed { bot } => {
+                        if watching.as_ref() == Some(&bot) {
+                            watching = None;
+                        }
+                        observer.browser_closed(bot);
+                    }
                     ServerMessage::CallEnded { reason } => {
                         in_call = false;
                         observer.call_ended(reason);
@@ -464,8 +491,17 @@ async fn pump(
                 }
                 Some((command, data, reply)) => {
                     let starts = matches!(command, Command::StartCall { .. });
-                    if matches!(command, Command::EndCall) {
-                        in_call = false;
+                    match &command {
+                        Command::EndCall => in_call = false,
+                        Command::WatchBrowser { bot } => watching = Some(bot.clone()),
+                        Command::LeaveBrowser { bot } if watching.as_ref() == Some(bot) => watching = None,
+                        Command::TakeOver { bot } => {
+                            holding.insert(bot.clone());
+                        }
+                        Command::HandBack { bot } => {
+                            holding.remove(bot);
+                        }
+                        _ => {}
                     }
                     match hub.send_with(command, data).await {
                         Ok(id) => {
@@ -491,6 +527,9 @@ async fn pump(
     // A call does not outlive its connection; say so rather than go silent.
     if in_call {
         observer.call_ended(Some("the connection to the machine was lost".into()));
+    }
+    if let Some(bot) = watching {
+        observer.browser_closed(bot);
     }
     Ended::Lost(error)
 }

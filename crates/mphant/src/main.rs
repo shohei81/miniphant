@@ -1,3 +1,4 @@
+mod browser;
 mod connectors;
 mod mcp;
 
@@ -73,6 +74,15 @@ const USAGE: &str = "usage: mph <command>
   connector check <name>     start it and see that it works
   connector remove <name> [--forget]
                              stop using it; --forget also drops its keys and sign-in
+  bot browser <bot> --watch <dir> [--frames N]
+                             save the bot's open browser as pictures in <dir>, one
+                             per change, until it closes (or N were saved)
+  bot browser <bot> --take-over [--watch <dir>]
+                             use the bot's browser yourself, e.g. to sign in for it:
+                             type `click X Y`, `type TEXT`, `key KEY`, `scroll X Y DY`
+                             or `open URL` (X, Y in the pictures' pixels); the end of
+                             the input hands it back
+  bot browser <bot> --forget close the bot's browser and delete its profile
   bot connectors <bot> [<name>... | --all | --none]
                              show or choose the connectors and apps a bot may use
   apps                       list the apps on the hub: connectors and apps.toml
@@ -653,7 +663,7 @@ async fn voice_call(bot: &str) -> Result<()> {
                     };
                     eprintln!("{who}: {}", message.text.trim_end());
                 }
-                Received::Message(_) | Received::Chunk { .. } => {}
+                Received::Message(_) | Received::Chunk { .. } | Received::Frame { .. } => {}
             },
             () = &mut hang_up, if !open => {
                 call(&mut hub, Command::EndCall).await?;
@@ -932,6 +942,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             connectors::remove(name, options).await?
         }
         ["bot", "connectors", bot, ref names @ ..] => connectors::for_bot(bot, names).await?,
+        ["bot", "browser", bot, ref options @ ..] => browser::run(bot, options).await?,
         ["apps"] => {
             if let Some(names) = call(&mut connect().await?, Command::Apps).await? {
                 println!("{names}");

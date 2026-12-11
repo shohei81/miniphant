@@ -1,0 +1,62 @@
+# What the hub looks for in a bot's browser before it lets an action
+# happen; see `src/screen.rs` and docs/computer-use.md. Matching ignores
+# case. A phrase of Latin letters matches whole words ("pay" matches "Pay
+# now", not "Display"); any other phrase matches anywhere in the name.
+
+# An element named like this is never clicked or activated for a bot.
+paying = [
+  "pay", "pay now", "buy", "buy now", "purchase", "checkout", "check out",
+  "place order", "place your order", "complete order", "order and pay",
+  "subscribe", "donate", "top up", "add funds", "transfer", "send money",
+  # German, French, Spanish, Italian, Portuguese, Dutch
+  "bezahlen", "jetzt kaufen", "kaufen", "zahlungspflichtig bestellen",
+  "kostenpflichtig bestellen", "zur kasse", "payer", "acheter",
+  "passer la commande", "pagar", "comprar", "pagare", "acquista",
+  "afrekenen", "betalen", "kopen",
+  # Japanese, Chinese, Korean
+  "支払", "購入", "決済", "注文を確定", "注文する", "支付", "付款", "购买",
+  "結帳", "结账", "下单", "결제", "구매",
+]
+
+# An element named like this waits for the user before it is clicked or
+# activated: it sends, posts, shares, books, signs or deletes something.
+outward = [
+  "send", "submit", "post", "publish", "share", "reply", "comment",
+  "invite", "book", "reserve", "sign", "sign up", "register",
+  "confirm", "delete", "remove", "cancel", "unsubscribe", "upload",
+  "senden", "absenden", "abschicken", "veröffentlichen", "teilen",
+  "buchen", "löschen", "stornieren", "kündigen", "envoyer", "publier",
+  "partager", "réserver", "supprimer", "annuler", "enviar", "publicar",
+  "compartir", "reservar", "eliminar", "borrar", "cancelar",
+  "送信", "投稿", "公開", "共有", "予約", "削除", "取り消", "キャンセル",
+  "申し込", "发送", "提交", "发布", "分享", "预订", "删除", "取消",
+]
+
+# Phrases that contain an outward word but do nothing outward.
+harmless = ["sign in", "sign-in", "signin", "sign out", "sign-out", "log in", "log out"]
+
+# A field named like this is for a secret only the user types: a password,
+# a card or a bank account.
+secret_fields = [
+  "password", "passcode", "passwort", "mot de passe", "contraseña",
+  "パスワード", "密码", "비밀번호",
+  "card number", "credit card", "debit card", "cardnumber", "card no",
+  "name on card", "cvc", "cvv", "csc", "cvc2", "security code", "expiry",
+  "expiration", "kartennummer", "kreditkarte", "prüfnummer",
+  "numéro de carte", "número de tarjeta", "カード番号", "セキュリティコード",
+  "有効期限", "卡号", "安全码", "카드번호",
+  "iban", "account number", "routing number", "sort code", "bank account",
+  "kontonummer", "bankverbindung",
+]
+
+# Sites whose pages take payments: every click and every keystroke on a
+# page from one of them, or with a frame from one of them, is refused. A
+# host matches itself and its subdomains.
+payment_hosts = [
+  "stripe.com", "stripe.network", "paypal.com", "pay.google.com",
+  "pay.shopify.com", "checkout.shopify.com", "adyen.com",
+  "braintreegateway.com", "squareup.com", "squarecdn.com", "klarna.com",
+  "pay.amazon.com", "payments.amazon.com", "razorpay.com", "checkout.com",
+  "paddle.com", "2checkout.com", "mollie.com", "worldpay.com",
+  "authorize.net", "payu.com", "alipay.com", "wise.com",
+]

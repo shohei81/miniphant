@@ -26,6 +26,8 @@ use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::timeout;
 
+#[path = "hub/browser.rs"]
+mod browser;
 #[path = "hub/conformance.rs"]
 mod conformance;
 
@@ -63,6 +65,8 @@ fn config(home: &Path) -> Config {
             omp: home.join("user/.omp/agent/sessions"),
             opencode: home.join("user/.local/share/opencode/opencode.db"),
         },
+        // Written by the tests that open a bot's browser.
+        browser: Some(home.join("fake-chrome")),
     }
 }
 

@@ -70,6 +70,7 @@ fn config(home: &Path) -> Config {
             omp: home.join("u/.omp"),
             opencode: home.join("u/opencode.db"),
         },
+        browser: None,
     }
 }
 

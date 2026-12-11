@@ -643,6 +643,15 @@ impl Hub {
         Ok(self.chat(bot)?.state.clone())
     }
 
+    /// Adds a line about what happened to the bot's conversation, e.g. that
+    /// the user took over its browser. The bot does not answer it.
+    pub(crate) fn note(self: &Arc<Self>, bot: &Definition, text: &str) -> Result<()> {
+        let chat = self.chat(bot)?;
+        let line = compose(&chat.state, Role::Action, text, true);
+        self.show(&bot.name, &bot.dir, &chat.state, &line);
+        Ok(())
+    }
+
     /// Hands a task from a voice call to the bot's engine and waits for
     /// what it answers. The work shows in the chat like any other turn.
     pub(crate) async fn hand_over(

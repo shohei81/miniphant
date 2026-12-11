@@ -2,7 +2,9 @@
 
 Many things a personal assistant should do have no API: a form on a
 website, a booking page, a desktop app. A bot has to see a screen and act
-on it. This is the design; nothing of it is built yet.
+on it. This is the design. Milestone 1 is built in the hub, `mph` and the
+client core ([as built](#milestone-1-as-built), #37); the apps and the
+later milestones are not.
 
 ## What it has to do
 
@@ -269,6 +271,124 @@ number, or solves a captcha. Frames are not stored.
   a read-only device can watch and not take over.
 - The bot's profile is under `<home>/browsers/<bot>/`, is not in an export,
   and the CDP endpoint refuses a connection without the token.
+
+## Milestone 1 as built
+
+Where the build differs from the plan above, or settles what it left open.
+
+- **Pieces.** `crates/mphantd/src/browser.rs` runs each bot's browser and
+  its server, `cdp.rs` the pipe and the endpoint, `screen.rs` the rules;
+  the word lists and payment sites are data in
+  `crates/mphantd/screen.toml`. The connector is in the built-in catalogue
+  as `browser`, pinned to `@playwright/mcp@0.0.87`, and added like any
+  other (`mph connector add browser`).
+- **Finding the browser.** `MPHANT_BROWSER` if set, else Chrome, Chromium
+  or Edge where they are installed (`/Applications` and `~/Applications`
+  on macOS, `PATH` elsewhere), else the newest Chromium in Playwright's
+  cache (`PLAYWRIGHT_BROWSERS_PATH`, `~/Library/Caches/ms-playwright`,
+  `~/.cache/ms-playwright`). The hub downloads nothing itself: a missing
+  browser makes `mph connector check browser` and every call say "Browser
+  needs Chrome, Edge or Chromium on the machine Miniphant runs on. Install
+  one there, or run `npx playwright install chromium`." A missing Node.js
+  shows as "`npx` is not installed", as for any connector. The catalogue's
+  `requires` names both.
+- **When it runs.** Playwright MCP starts per bot when the bot's tools are
+  listed (a provider's turn, `mph mcp`); it does not touch the browser
+  until a call. The browser starts at the bot's first browser call, or when
+  a device takes it over. Both close after 15 minutes without a call,
+  unless watched or held, and with the bot (removal, replacement by an
+  import, `ForgetBrowser`). A browser that dies takes its server along; the
+  next call starts both.
+- **Profile.** `<home>/browsers/<bot>/profile` is Chromium's user data
+  directory and `<home>/browsers/<bot>/files` is Playwright MCP's working
+  and output directory (snapshots, at most 50 MB). Both are owner-only.
+  Playwright MCP uses the browser's default context, so cookies persist.
+  Always headless: showing it on the hub's screen is not built.
+- **Server flags.** `--cdp-endpoint`, `--snapshot-boxes`, `--image-responses
+  omit` (the hub's tool path carries text only, for every engine), and
+  also `--no-webmcp` (0.0.87 exposes tools that pages register, which would
+  go around the rules), `--codegen none`, `--output-dir`. `--caps=vision`
+  is never given, so coordinate tools do not exist.
+- **Snapshots.** In 0.0.87 only `browser_snapshot` answers with the
+  snapshot inline; other actions write it to a file in the output
+  directory and link it. The hub reads that file (only inside the bot's
+  files directory) to keep its view of the page.
+- **Elements.** A tool must name its element by a ref of the snapshot
+  (`e5`, `f1e5`); a selector is refused, since the hub could not tell what
+  it matches. Besides the snapshot's role and name, the hub asks the page
+  itself through its own session, in an isolated world the page's scripts
+  cannot change: it finds the elements with that role and name
+  (`Accessibility.queryAXTree`) and reads their type, `autocomplete`,
+  form, whether they submit it, and what the form holds. Where that fails
+  the rules go by the snapshot alone and are stricter (Enter in any text
+  field asks).
+- **Rules, settled.** A field is secret by its name, `type="password"`,
+  an `autocomplete` of `cc-*` or `*-password`, or its attributes; text that
+  is a card number (Luhn) or an IBAN (mod 97) is refused in any field. A
+  page whose snapshot has a card or bank field, whose host or any frame's
+  host is a payment site, is not acted on, but may be read and left. A
+  form sent with GET that is a search, or has one text field, is a lookup
+  and is not asked about. `javascript:` and other non-web addresses are
+  refused, as are `browser_network_request` (it shows request headers,
+  cookies included) and every tool the hub does not know; those are not
+  even listed to the bot. Accepting a page's dialog and uploading files
+  ask. The connector's own `ask` and `refuse` lists apply on top. The bot's
+  instructions state the rules.
+- **Approvals.** Title `browser: Submit "Request a quote" on <host>`; the
+  detail has the page's address, the element and the form's fields
+  (password and card fields as `•••`). No picture yet: that comes with the
+  apps' approval card.
+- **Endpoint.** One client at a time; a new one replaces the old, whose
+  sessions are detached. A client only sees and uses its own sessions; the
+  hub's session is refused to it.
+- **Protocol 9.** `WatchBrowser`, `LeaveBrowser`, `FrameSeen`, `TakeOver`,
+  `BrowserInput` (pointer, wheel, key, text, and `navigate` to an http(s)
+  address, which a sign-in needs), `HandBack`, `ForgetBrowser`;
+  `BrowserFrame { bot, seq, width, height, url, title, bytes }` before each
+  JPEG, `BrowserClosed { bot }`, and `Bot::browser` while it is open. A
+  connection watches one browser at a time. The hub acknowledges the
+  browser's frames at once and keeps the newest; each connection gets the
+  newest after its `FrameSeen`. The client core reports frames and their
+  end to its observer, and the FFI has `watch_browser` with a
+  `BrowserListener`, `frame_seen`, `leave_browser`, `take_over`,
+  `browser_input`, `hand_back` and `forget_browser`.
+- **`mph`.** `mph bot browser <bot> --watch <dir> [--frames N]` saves each
+  frame as a file; `--take-over` reads `click X Y`, `type TEXT`, `key
+  KEY`, `scroll X Y DY` and `open URL` lines and hands back at the end of
+  its input; `--forget` deletes the profile.
+- **Tests.** `cargo test -p mphantd --test hub browser::` runs the rules,
+  the endpoint, watching and taking over against a scripted Playwright MCP
+  and a scripted Chromium (`crates/mphantd/tests/fixtures/browser/`), and
+  the scripted task: a text-only scripted model behind chat completions
+  reads the page, types a name and clicks "Request a quote", which waits
+  for approval. `cargo test -p mphant --test mcp` has a scripted harness do
+  the same through the real `mph mcp`. `browser::real` (ignored; run with
+  `--ignored`) runs the real Playwright MCP 0.0.87 and a headless Chrome
+  against a local page: a read, a refusal on a field marked `cc-csc`, an
+  approval on submit with the typed name, a refusal on a card field and a
+  pay button, a frame to a watching device, and a take-over whose typing
+  the bot then sees.
+- **Export.** The profile is outside the bot's directory, so an export
+  cannot contain it; no test checks an archive for it.
+
+### What the apps must do (milestone 2)
+
+- Show Watch in a bot's chat while `Bot::browser` is true; on Watch, call
+  `watch_browser` with a listener, draw each JPEG, call `frame_seen` with
+  its `seq` once drawn, and `leave_browser` when the view closes. Watch
+  again after a reconnection (`closed` is called when it is lost).
+- Offer Take over on control devices only (`Machine::control`), call
+  `take_over`, then turn taps, drags, scrolls and the keyboard into
+  `browser_input` in the frame's pixel coordinates (scale from the view
+  to `BrowserFrame::width`/`height`), with an address field for
+  `Navigate`; Hand back calls `hand_back`. Show the chat line "You took
+  over the browser."
+- Show browser approvals like other approvals; the page picture with the
+  element marked needs the hub to send one, not built yet.
+- Offer "Forget this browser" (`forget_browser`) in a bot's settings, and
+  "Sign in to a site for this bot" as a take-over started by the user.
+- Check the hub's protocol (9) before offering any of it; older hubs refuse
+  these commands with "too old".
 
 ## Later milestones
 

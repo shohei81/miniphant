@@ -17,11 +17,14 @@ pub mod vault;
 
 mod acp;
 mod archive;
+mod browser;
+mod cdp;
 mod chat;
 mod family;
 mod handover;
 mod problem;
 mod provider;
+mod screen;
 mod seen;
 mod transfer;
 mod voice;
@@ -40,9 +43,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
-    Approval, Bot, BotRole, ChatMessage, Command, Connector, EngineChoice, FEATURE_RELAY,
-    MAX_ARCHIVE_BYTES, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, PairingCode, PairingLink, Refusal,
-    Request, Role, ServerMessage, Session, VoiceSettings,
+    Approval, Bot, BotRole, BrowserFrame, ChatMessage, Command, Connector, EngineChoice,
+    FEATURE_RELAY, MAX_ARCHIVE_BYTES, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, PairingCode,
+    PairingLink, Refusal, Request, Role, ServerMessage, Session, VoiceSettings,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -91,7 +94,7 @@ const EVENT_BACKLOG: usize = 512;
 /// Pieces of call audio that may wait in either direction.
 const CALL_BACKLOG: usize = 64;
 /// How long a request waits for the user's decision before it fails.
-const APPROVAL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+pub(crate) const APPROVAL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Characters of a request's detail shown to the user.
 const MAX_APPROVAL_DETAIL: usize = 2000;
 /// How often a followed session's transcript is read.
@@ -113,6 +116,9 @@ pub struct Config {
     pub vault: vault::Backend,
     /// Where the harnesses of sessions keep their transcripts.
     pub transcripts: transcript::Roots,
+    /// The program bots' browsers run: Chrome, Edge or Chromium. Looked for
+    /// on the machine when absent.
+    pub browser: Option<PathBuf>,
 }
 
 /// What clients currently see.
@@ -181,6 +187,8 @@ struct Hub {
     next_transfer: AtomicU64,
     /// Notices sent, and which of them were seen.
     notices: Mutex<seen::Notices>,
+    /// Each bot's browser.
+    browsers: browser::Browsers,
 }
 
 struct Running {
@@ -300,6 +308,9 @@ fn permit(device: &Device, command: &Command) -> Result<()> {
             | Command::EndTransfer { .. }
             | Command::Seen { .. }
             | Command::SeenNotice { .. }
+            | Command::WatchBrowser { .. }
+            | Command::LeaveBrowser { .. }
+            | Command::FrameSeen { .. }
     );
     if !device.control && !reads {
         bail!("this device is paired read-only");
@@ -382,6 +393,7 @@ impl Hub {
                     routines: bot.routines.clone(),
                     connectors: bot.connectors.clone(),
                     role: bot.role.clone(),
+                    browser: self.browsers.open(&bot.name),
                 })
                 .collect()
         };
@@ -631,6 +643,9 @@ impl Hub {
 
     /// Stops the app's server, if it runs; the next use starts it again.
     async fn stop_app(&self, name: &str) {
+        if name == browser::NAME {
+            return self.close_browsers().await;
+        }
         let slot = self.apps.lock().await.remove(name);
         if let Some(slot) = slot {
             *slot.lock().await = None;
@@ -720,6 +735,9 @@ impl Hub {
 
     async fn app_tool_list(&self, bot: Option<&str>, name: &str) -> Result<Vec<apps::Tool>> {
         let (app, slot) = self.app(bot, name).await?;
+        if name == browser::NAME {
+            return self.browser_tools(bot, &app).await;
+        }
         let mut running = slot.lock().await;
         let server = self.server(&app, &mut running).await?;
         Ok(server.tools.clone())
@@ -774,6 +792,9 @@ impl Hub {
             .filter(Value::is_object)
             .context("the arguments must be a JSON object")?;
         let (app, slot) = self.app(bot, name).await?;
+        if name == browser::NAME {
+            return self.browser_call(bot, &app, tool, &arguments).await;
+        }
         let rule = {
             let mut running = slot.lock().await;
             let server = self.server(&app, &mut running).await?;
@@ -969,6 +990,9 @@ impl Hub {
         }
         if replaced {
             let _ = fs::remove_dir_all(&aside);
+            // Neither does the bot that comes get the browser of the one
+            // that was there.
+            self.forget_browser(&name).await?;
             // The login of the bot that was there went with its files.
             let device = format!("bot:{name}");
             if devices::list(home)?.iter().any(|d| d.name == device) {
@@ -1196,7 +1220,12 @@ impl Hub {
                     return Ok(Outcome::Text(warning));
                 }
             }
-            Command::RemoveBot { bot } => self.remove_bot(&bot)?,
+            Command::RemoveBot { bot } => {
+                self.remove_bot(&bot)?;
+                // Sites it was signed in to are not handed to a later bot of
+                // the same name.
+                self.forget_browser(&bot).await?;
+            }
             Command::Say { bot, text } => self.say(&bot, Role::User, &text, None)?,
             Command::History { bot, limit } => {
                 return self.history(&bot, limit as usize).map(Outcome::History);
@@ -1423,6 +1452,19 @@ impl Hub {
             Command::Seen { bot, seq } => self.seen(device, &bot, seq)?,
             Command::SeenNotice { notice } => self.seen_notice(device, notice)?,
             Command::FollowRelay => bail!("following the relay belongs to a connection"),
+            Command::WatchBrowser { .. }
+            | Command::LeaveBrowser { .. }
+            | Command::FrameSeen { .. }
+            | Command::TakeOver { .. }
+            | Command::BrowserInput { .. }
+            | Command::HandBack { .. } => {
+                bail!("a browser is watched and taken over on a connection");
+            }
+            Command::ForgetBrowser { bot } => {
+                no_bot(device, "forget a browser")?;
+                bots::load(home, &bot)?;
+                self.forget_browser(&bot).await?;
+            }
             Command::ExportBot { .. }
             | Command::Pull { .. }
             | Command::Upload { .. }
@@ -1619,6 +1661,10 @@ impl Hub {
         // request and transfer of a piece that was announced.
         let mut transfer: Option<Transfer> = None;
         let mut pushing: Option<(u64, u64)> = None;
+        // The bot's browser this connection watches, and those it took over.
+        let connection = self.browsers.connection();
+        let mut watching: Option<browser::Watching> = None;
+        let mut holding: HashMap<String, browser::Hold> = HashMap::new();
         let welcome = ServerMessage::Welcome {
             control: device.control,
             herdr_socket: self.config.herdr_socket.display().to_string(),
@@ -1729,6 +1775,43 @@ impl Hub {
                         sink.send(Message::text(json)).await?;
                     }
                 },
+                changed = async {
+                    match &mut watching {
+                        Some(watched) => watched.screen.changed().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    let watched = watching.as_mut().expect("a browser is watched");
+                    match changed.ok().and_then(|()| watched.next()) {
+                        None => {
+                            let bot = watched.bot.clone();
+                            watching = None;
+                            let json = serde_json::to_string(&ServerMessage::BrowserClosed { bot })?;
+                            sink.send(Message::text(json)).await?;
+                        }
+                        // The newest frame goes once the last was seen.
+                        Some(None) => {}
+                        Some(Some(shot)) if watched.unseen.is_some() || shot.seq <= watched.sent => {}
+                        Some(Some(shot)) => {
+                            let frame = ServerMessage::BrowserFrame {
+                                frame: BrowserFrame {
+                                    bot: watched.bot.clone(),
+                                    seq: shot.seq,
+                                    width: shot.width,
+                                    height: shot.height,
+                                    url: shot.url.clone(),
+                                    title: shot.title.clone(),
+                                },
+                                bytes: shot.jpeg.len() as u32,
+                            };
+                            watched.unseen = Some(shot.seq);
+                            watched.sent = shot.seq;
+                            // Back to back: nothing else is sent in between.
+                            sink.send(Message::text(serde_json::to_string(&frame)?)).await?;
+                            sink.send(Message::binary(shot.jpeg.clone())).await?;
+                        }
+                    }
+                }
                 incoming = source.next() => match incoming {
                     None | Some(Ok(Message::Close(_))) => return Ok(()),
                     Some(Ok(Message::Text(text))) => {
@@ -1780,6 +1863,48 @@ impl Hub {
                                 let done = serde_json::to_string(&ServerMessage::Done { id })?;
                                 sink.send(Message::text(done)).await?;
                                 serde_json::to_string(&ServerMessage::Relay { host })?
+                            }
+                            Command::WatchBrowser { bot } => match self.watch_browser(&device, &bot) {
+                                Ok(started) => {
+                                    watching = Some(started);
+                                    serde_json::to_string(&ServerMessage::Done { id })?
+                                }
+                                Err(e) => failed(id, format!("{e:#}")),
+                            },
+                            Command::LeaveBrowser { bot } => {
+                                if watching.as_ref().is_some_and(|w| w.bot == bot) {
+                                    watching = None;
+                                }
+                                serde_json::to_string(&ServerMessage::Done { id })?
+                            }
+                            Command::FrameSeen { bot, seq } => {
+                                if let Some(watched) = watching.as_mut().filter(|w| w.bot == bot && w.unseen == Some(seq)) {
+                                    watched.unseen = None;
+                                    // A newer frame may be waiting.
+                                    watched.screen.mark_changed();
+                                }
+                                serde_json::to_string(&ServerMessage::Done { id })?
+                            }
+                            Command::TakeOver { bot } => match self.take_over(&device, connection, &bot).await {
+                                Ok(hold) => {
+                                    holding.insert(bot, hold);
+                                    serde_json::to_string(&ServerMessage::Done { id })?
+                                }
+                                Err(e) => failed(id, format!("{e:#}")),
+                            },
+                            Command::BrowserInput { bot, input } => {
+                                let put = match holding.get(&bot) {
+                                    Some(hold) => self.browser_input(hold, input).await,
+                                    None => Err(anyhow::anyhow!("this device has not taken over the browser of `{bot}`")),
+                                };
+                                match put {
+                                    Ok(()) => serde_json::to_string(&ServerMessage::Done { id })?,
+                                    Err(e) => failed(id, format!("{e:#}")),
+                                }
+                            }
+                            Command::HandBack { bot } => {
+                                holding.remove(&bot);
+                                serde_json::to_string(&ServerMessage::Done { id })?
                             }
                             Command::AppCall { .. }
                             | Command::BotTools
@@ -1930,6 +2055,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         next_approval: AtomicU64::new(1),
         next_transfer: AtomicU64::new(1),
         notices: Mutex::new(seen::Notices::new()),
+        browsers: browser::Browsers::default(),
     });
     hub.reload_bots()?;
     hub.publish_approvals();
@@ -1945,6 +2071,10 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     tokio::spawn({
         let hub = hub.clone();
         async move { hub.run_routines().await }
+    });
+    tokio::spawn({
+        let hub = hub.clone();
+        async move { hub.close_idle_browsers().await }
     });
 
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));

@@ -128,6 +128,11 @@ pub struct App {
     pub ask: Vec<String>,
     #[serde(default)]
     pub refuse: Vec<String>,
+    /// Where a command runs; where the hub runs when absent. Not read from
+    /// a file: the hub sets it for servers it starts in a place of their
+    /// own.
+    #[serde(skip)]
+    pub cwd: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -294,6 +299,8 @@ pub enum Fault {
     Unauthorized,
     /// A key is missing, or the user has to sign in (again).
     SignIn,
+    /// No browser to run a bot's browser with is on this machine.
+    NoBrowser,
 }
 
 impl fmt::Display for Fault {
@@ -307,6 +314,7 @@ impl fmt::Display for Fault {
             Self::Unreachable => f.write_str("the server could not be reached"),
             Self::Unauthorized => f.write_str("the service did not accept the key or sign-in"),
             Self::SignIn => f.write_str("the service has to be signed in to first"),
+            Self::NoBrowser => f.write_str("Chrome, Edge or Chromium is not installed"),
         }
     }
 }
@@ -337,6 +345,9 @@ impl Fault {
                 format!("{title} did not accept the key or sign-in it was given.")
             }
             Some(Self::SignIn) => format!("{title} has to be signed in to again."),
+            Some(Self::NoBrowser) => format!(
+                "{title} needs Chrome, Edge or Chromium on the machine Miniphant runs on. Install one there, or run `npx playwright install chromium`."
+            ),
             None => format!("{title} did not start. The hub's log says more."),
         }
     }
@@ -1057,6 +1068,9 @@ impl Server {
         };
         let Some(url) = &app.url else {
             let mut command = Command::new(&app.command[0]);
+            if let Some(dir) = &app.cwd {
+                command.current_dir(dir);
+            }
             command
                 .args(&app.command[1..])
                 .stdin(Stdio::piped())

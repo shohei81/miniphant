@@ -1187,6 +1187,18 @@ pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result
              reach the same end another way.\n",
         );
     }
+    if apps.iter().any(|app| app == crate::browser::NAME) {
+        text.push_str(
+            "\nThe `browser` app is a web browser of your own; the user can watch it. \
+             Read a page with `browser_snapshot` and act on its elements by their \
+             `ref`. Paying, typing passwords or card and bank numbers, and running \
+             code are refused: ask the user to take over the browser for those. \
+             Submitting a form and clicking anything that sends, posts, books, \
+             signs or deletes waits for the user's approval. Before a step whose \
+             button does not say what it does (a \"Continue\" that books), tell the \
+             user what it will do.\n",
+        );
+    }
     Ok(text)
 }
 

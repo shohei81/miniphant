@@ -162,3 +162,20 @@ key = "token"
 label = "Personal access token"
 help = "On GitHub: Settings → Developer settings → Fine-grained tokens → Generate new token. Choose the repositories, and grant read (and if bots may change things, write) access to Contents, Issues and Pull requests."
 link = "https://github.com/settings/personal-access-tokens/new"
+
+# A browser of the bot's own: Playwright MCP driving a Chromium that the hub
+# starts per bot on a profile in `<home>/browsers/<bot>/`. The hub adds what
+# the server is started with, and judges every click and keystroke by the
+# element it lands on (docs/computer-use.md): paying, card fields and running
+# code are refused, submitting and sending wait for the user. The version is
+# the one the hub was tested with.
+[[connector]]
+name = "browser"
+title = "Browser"
+description = "A web browser of the bot's own, for pages and forms that have no other way in. You can watch it and take it over."
+kind = "browser"
+source = "https://github.com/microsoft/playwright-mcp"
+requires = "Node.js 20 or later (`npx`), and Chrome, Edge or Chromium (or `npx playwright install chromium`)"
+command = ["npx", "-y", "@playwright/mcp@0.0.87"]
+ask = ["browser_file_upload", "browser_drop"]
+allow = ["browser_*"]

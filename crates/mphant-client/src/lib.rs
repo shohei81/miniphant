@@ -16,7 +16,7 @@ use std::time::Duration;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
-    Command, MAX_MESSAGE_BYTES, PairingCode, PairingLink, Request, ServerMessage,
+    BrowserFrame, Command, MAX_MESSAGE_BYTES, PairingCode, PairingLink, Request, ServerMessage,
 };
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
@@ -180,6 +180,22 @@ pub enum Received {
         id: u64,
         data: Vec<u8>,
     },
+    /// A picture of a bot's browser this connection watches, and the JPEG.
+    Frame {
+        frame: BrowserFrame,
+        jpeg: Vec<u8>,
+    },
+}
+
+/// What the next binary message from the hub is.
+enum Announced {
+    /// The piece of an archive the request `id` asked for, `bytes` long.
+    Chunk { id: u64, bytes: u32 },
+    /// A frame's picture, `bytes` long. Boxed: it is rarer and larger.
+    Frame {
+        frame: Box<BrowserFrame>,
+        bytes: u32,
+    },
 }
 
 /// What a command was answered with, and the bytes that came with the
@@ -206,9 +222,8 @@ pub struct Connection {
     protocol: u32,
     features: Vec<String>,
     route: Route,
-    /// The request whose piece of an archive is the next binary message,
-    /// and how long the hub said it is.
-    announced: Option<(u64, u32)>,
+    /// What the next binary message is, if the hub announced one.
+    announced: Option<Announced>,
     /// When the hub last sent anything, a pong included.
     last_heard: Instant,
 }
@@ -410,26 +425,38 @@ impl Connection {
                 Some(Ok(Message::Text(text))) => {
                     if self.announced.is_some() {
                         return Err(Error::Protocol(
-                            "a piece of an archive did not follow".into(),
+                            "what the hub announced did not follow".into(),
                         ));
                     }
                     match serde_json::from_str(&text).map_err(|e| Error::Protocol(e.to_string()))? {
                         // Kept here rather than awaited, so a caller that
                         // stops waiting in between loses nothing.
-                        ServerMessage::Chunk { id, bytes } => self.announced = Some((id, bytes)),
+                        ServerMessage::Chunk { id, bytes } => {
+                            self.announced = Some(Announced::Chunk { id, bytes });
+                        }
+                        ServerMessage::BrowserFrame { frame, bytes } => {
+                            let frame = Box::new(frame);
+                            self.announced = Some(Announced::Frame { frame, bytes });
+                        }
                         message => return Ok(Received::Message(message)),
                     }
                 }
                 Some(Ok(Message::Binary(data))) => match self.announced.take() {
-                    Some((id, bytes)) if data.len() == bytes as usize => {
+                    Some(Announced::Chunk { id, bytes }) if data.len() == bytes as usize => {
                         return Ok(Received::Chunk {
                             id,
                             data: data.into(),
                         });
                     }
+                    Some(Announced::Frame { frame, bytes }) if data.len() == bytes as usize => {
+                        return Ok(Received::Frame {
+                            frame: *frame,
+                            jpeg: data.into(),
+                        });
+                    }
                     Some(_) => {
                         return Err(Error::Protocol(
-                            "a piece of an archive has the wrong size".into(),
+                            "what the hub announced has the wrong size".into(),
                         ));
                     }
                     None => return Ok(Received::Audio(data.into())),

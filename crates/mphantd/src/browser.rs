@@ -1,0 +1,1095 @@
+//! A browser of each bot's own (docs/computer-use.md, milestone 1). The
+//! connector `browser` is Playwright MCP, started per bot and pointed at a
+//! Chromium the hub starts on the bot's profile in `<home>/browsers/<bot>/`.
+//! Every call passes [`crate::screen`]'s rules first. Devices watch the
+//! browser and take it over through the hub's own connection to it.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use mphant_protocol::{BrowserInput, MAX_MESSAGE_BYTES, PointerAction, PointerButton};
+use serde_json::{Value, json};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep, timeout};
+
+use crate::apps::{self, App, Fault, Outcome, Rule, Server};
+use crate::cdp::{Chrome, Endpoint};
+use crate::devices::Device;
+use crate::screen::{self, Facts, Judgement, Page, Plan, Target};
+use crate::{APPROVAL_TIMEOUT, Denied, Hub, Verdict};
+
+/// The connector that is a bot's browser.
+pub(crate) const NAME: &str = "browser";
+/// A browser nobody used for this long is closed, like an engine.
+const IDLE: Duration = Duration::from_secs(15 * 60);
+/// How often idle browsers are looked for.
+const IDLE_CHECK: Duration = Duration::from_secs(60);
+/// The longest a device holds a bot's browser.
+const TAKEOVER: Duration = Duration::from_secs(15 * 60);
+/// The widest frame sent to devices.
+const FRAME_WIDTH: u32 = 1280;
+/// How long the hub asks the page about an element before it judges
+/// without the page's word.
+const FACTS_TIMEOUT: Duration = Duration::from_secs(5);
+/// Elements of the same role and name looked at for one action.
+const MAX_MATCHES: usize = 5;
+
+/// What a device watching a bot's browser sees.
+#[derive(Clone)]
+pub(crate) enum Screen {
+    Closed,
+    Open(Option<Arc<Shot>>),
+}
+
+/// One frame of a bot's browser.
+pub(crate) struct Shot {
+    pub(crate) seq: u64,
+    pub(crate) jpeg: Vec<u8>,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) url: String,
+    pub(crate) title: String,
+    /// Page pixels per frame pixel, across and down.
+    scale: (f64, f64),
+}
+
+/// The Playwright MCP server of one bot, and where it reaches the browser.
+struct Run {
+    app: App,
+    server: Server,
+    endpoint: Endpoint,
+}
+
+/// Who holds a bot's browser: the connection that took it over, and which
+/// take-over that was.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Taken {
+    connection: u64,
+    take: u64,
+}
+
+/// Everything of one bot's browser.
+pub(crate) struct Slot {
+    bot: String,
+    run: tokio::sync::Mutex<Option<Run>>,
+    chrome: Mutex<Option<Arc<Chrome>>>,
+    /// The page as the bot last saw it.
+    page: Mutex<Page>,
+    /// The hub's sessions with the browser's tabs, by target.
+    sessions: Mutex<HashMap<String, String>>,
+    screen: watch::Sender<Screen>,
+    next_frame: AtomicU64,
+    watchers: AtomicUsize,
+    /// The tab being sent to watchers, and the task that sends it.
+    screencast: Mutex<Option<(String, JoinHandle<()>)>>,
+    taken: watch::Sender<Option<Taken>>,
+    used: Mutex<Instant>,
+}
+
+impl Slot {
+    fn new(bot: &str) -> Self {
+        Self {
+            bot: bot.to_owned(),
+            run: tokio::sync::Mutex::new(None),
+            chrome: Mutex::new(None),
+            page: Mutex::new(Page::default()),
+            sessions: Mutex::new(HashMap::new()),
+            screen: watch::Sender::new(Screen::Closed),
+            next_frame: AtomicU64::new(1),
+            watchers: AtomicUsize::new(0),
+            screencast: Mutex::new(None),
+            taken: watch::Sender::new(None),
+            used: Mutex::new(Instant::now()),
+        }
+    }
+
+    fn chrome(&self) -> Option<Arc<Chrome>> {
+        self.chrome
+            .lock()
+            .expect("chrome lock")
+            .clone()
+            .filter(|c| c.alive())
+    }
+
+    fn touch(&self) {
+        *self.used.lock().expect("used lock") = Instant::now();
+    }
+
+    fn stop_screencast(&self) {
+        if let Some((_, task)) = self.screencast.lock().expect("screencast lock").take() {
+            task.abort();
+        }
+    }
+
+    /// Closes the browser and its server; the profile stays.
+    async fn close(&self) {
+        *self.run.lock().await = None;
+        self.stop_screencast();
+        let chrome = self.chrome.lock().expect("chrome lock").take();
+        self.sessions.lock().expect("sessions lock").clear();
+        if let Some(chrome) = chrome {
+            chrome.close().await;
+        }
+        self.screen.send_replace(Screen::Closed);
+    }
+}
+
+/// Every bot's browser.
+#[derive(Default)]
+pub(crate) struct Browsers {
+    slots: Mutex<HashMap<String, Arc<Slot>>>,
+    next_take: AtomicU64,
+    next_connection: AtomicU64,
+}
+
+impl Browsers {
+    fn slot(&self, bot: &str) -> Arc<Slot> {
+        self.slots
+            .lock()
+            .expect("browsers lock")
+            .entry(bot.to_owned())
+            .or_insert_with(|| Arc::new(Slot::new(bot)))
+            .clone()
+    }
+
+    fn existing(&self, bot: &str) -> Option<Arc<Slot>> {
+        self.slots.lock().expect("browsers lock").get(bot).cloned()
+    }
+
+    /// Whether the bot's browser is open.
+    pub(crate) fn open(&self, bot: &str) -> bool {
+        self.existing(bot)
+            .is_some_and(|slot| slot.chrome().is_some())
+    }
+
+    /// A number for a connection, to tell who took a browser over.
+    pub(crate) fn connection(&self) -> u64 {
+        self.next_connection.fetch_add(1, Ordering::Relaxed) + 1
+    }
+}
+
+/// A connection's look at a bot's browser. Dropping it stops the frames
+/// once nobody watches.
+pub(crate) struct Watching {
+    pub(crate) bot: String,
+    pub(crate) screen: watch::Receiver<Screen>,
+    /// The frame sent and not yet seen.
+    pub(crate) unseen: Option<u64>,
+    /// The last frame sent.
+    pub(crate) sent: u64,
+    slot: Arc<Slot>,
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        if self.slot.watchers.fetch_sub(1, Ordering::Relaxed) == 1 {
+            self.slot.stop_screencast();
+        }
+    }
+}
+
+/// A connection's hold on a bot's browser it took over. Dropping it hands
+/// the browser back.
+pub(crate) struct Hold {
+    slot: Arc<Slot>,
+    taken: Taken,
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let taken = self.taken;
+        self.slot
+            .taken
+            .send_if_modified(|held| match *held == Some(taken) {
+                true => {
+                    *held = None;
+                    true
+                }
+                false => false,
+            });
+    }
+}
+
+/// The browser program bots' browsers run: the configured one, else
+/// Chrome, Edge or Chromium where they are usually installed, else the
+/// Chromium of Playwright (`npx playwright install chromium`).
+pub(crate) fn find(configured: Option<&Path>) -> Option<PathBuf> {
+    if let Some(program) = configured {
+        return program.is_file().then(|| program.to_owned());
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if cfg!(target_os = "macos") {
+        let apps = [
+            "Google Chrome.app/Contents/MacOS/Google Chrome",
+            "Chromium.app/Contents/MacOS/Chromium",
+            "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        ];
+        for app in apps {
+            candidates.push(Path::new("/Applications").join(app));
+            if let Some(home) = &home {
+                candidates.push(home.join("Applications").join(app));
+            }
+        }
+    } else {
+        let names = [
+            "google-chrome",
+            "google-chrome-stable",
+            "chromium",
+            "chromium-browser",
+            "microsoft-edge",
+            "microsoft-edge-stable",
+        ];
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        for dir in std::env::split_paths(&path) {
+            candidates.extend(names.iter().map(|name| dir.join(name)));
+        }
+    }
+    let cache = std::env::var_os("PLAYWRIGHT_BROWSERS_PATH")
+        .map(PathBuf::from)
+        .or_else(|| {
+            let home = home.as_ref()?;
+            Some(match cfg!(target_os = "macos") {
+                true => home.join("Library/Caches/ms-playwright"),
+                false => home.join(".cache/ms-playwright"),
+            })
+        });
+    if let Some(cache) = cache
+        && let Ok(entries) = std::fs::read_dir(&cache)
+    {
+        let mut builds: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("chromium-"))
+            })
+            .collect();
+        // The newest first.
+        builds.sort();
+        for build in builds.iter().rev() {
+            for inside in [
+                "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+                "chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+                "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+                "chrome-linux64/chrome",
+                "chrome-linux/chrome",
+            ] {
+                candidates.push(build.join(inside));
+            }
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Width and height of a JPEG, from its frame header.
+fn jpeg_size(data: &[u8]) -> Option<(u32, u32)> {
+    let mut at = 2;
+    while at + 9 < data.len() {
+        if data[at] != 0xFF {
+            return None;
+        }
+        let marker = data[at + 1];
+        let length = usize::from(u16::from_be_bytes([data[at + 2], data[at + 3]]));
+        let frame = matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC);
+        if frame {
+            let height = u16::from_be_bytes([data[at + 5], data[at + 6]]);
+            let width = u16::from_be_bytes([data[at + 7], data[at + 8]]);
+            return Some((u32::from(width), u32::from(height)));
+        }
+        at += 2 + length;
+    }
+    None
+}
+
+/// The tab the bot uses: the one showing the page it last saw, else the
+/// first.
+async fn current_tab(chrome: &Chrome, url: &str) -> Result<String> {
+    let targets = chrome
+        .send(Some(&chrome.session), "Target.getTargets", json!({}))
+        .await?;
+    let pages: Vec<&Value> = targets["targetInfos"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["type"] == "page")
+        .collect();
+    pages
+        .iter()
+        .rev()
+        .find(|t| t["url"] == url)
+        .or(pages.first())
+        .and_then(|t| t["targetId"].as_str())
+        .map(str::to_owned)
+        .context("the browser has no tab open")
+}
+
+/// The hub's session with a tab, attached once.
+async fn session(slot: &Slot, chrome: &Chrome, target: &str) -> Result<String> {
+    if let Some(session) = slot.sessions.lock().expect("sessions lock").get(target) {
+        return Ok(session.clone());
+    }
+    let attached = chrome
+        .send(
+            Some(&chrome.session),
+            "Target.attachToTarget",
+            json!({ "targetId": target, "flatten": true }),
+        )
+        .await?;
+    let session = attached["sessionId"]
+        .as_str()
+        .context("the browser gave no session for the tab")?
+        .to_owned();
+    chrome
+        .send(Some(&session), "Page.enable", json!({}))
+        .await?;
+    slot.sessions
+        .lock()
+        .expect("sessions lock")
+        .insert(target.to_owned(), session.clone());
+    Ok(session)
+}
+
+/// What the page says about the elements a call acts on, and whether a
+/// frame of it comes from a site that takes payments. What cannot be
+/// learnt is left out; the rules then go by the snapshot alone.
+async fn ask_page(
+    slot: &Slot,
+    chrome: &Chrome,
+    page: &Page,
+    plan: &Plan,
+) -> (Vec<Vec<Facts>>, bool) {
+    let Plan::Acts(acts) = plan else {
+        return (Vec::new(), false);
+    };
+    let looked = timeout(FACTS_TIMEOUT, async {
+        let target = current_tab(chrome, &page.url).await?;
+        let tab = match session(slot, chrome, &target).await {
+            Ok(tab) => tab,
+            Err(_) => {
+                // The tab went away and another took its place.
+                slot.sessions.lock().expect("sessions lock").remove(&target);
+                session(slot, chrome, &target).await?
+            }
+        };
+        let frames = chrome.send(Some(&tab), "Page.getFrameTree", json!({})).await?;
+        let payment = frame_urls(&frames["frameTree"])
+            .iter()
+            .any(|url| screen::host(url).is_some_and(screen::payment_host));
+        let world = chrome
+            .send(
+                Some(&tab),
+                "Page.createIsolatedWorld",
+                json!({ "frameId": frames["frameTree"]["frame"]["id"], "worldName": "miniphant" }),
+            )
+            .await?;
+        let context = world["executionContextId"].clone();
+        let mut all = Vec::new();
+        for (target, _) in acts {
+            let objects = match target {
+                Target::Ref(r) => match page.element(r) {
+                    Some(element) if !element.name.is_empty() => {
+                        by_role_and_name(chrome, &tab, &context, &element.role, &element.name)
+                            .await
+                            .unwrap_or_default()
+                    }
+                    _ => Vec::new(),
+                },
+                Target::Focused => {
+                    let focused = chrome
+                        .send(
+                            Some(&tab),
+                            "Runtime.evaluate",
+                            json!({ "expression": "document.activeElement", "contextId": context }),
+                        )
+                        .await?;
+                    focused["result"]["objectId"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .into_iter()
+                        .collect()
+                }
+            };
+            let mut facts = Vec::new();
+            for object in objects {
+                let called = chrome
+                    .send(
+                        Some(&tab),
+                        "Runtime.callFunctionOn",
+                        json!({ "objectId": object, "functionDeclaration": screen::FACTS_JS, "returnByValue": true }),
+                    )
+                    .await?;
+                if let Ok(found) = serde_json::from_value(called["result"]["value"].clone()) {
+                    facts.push(found);
+                }
+            }
+            all.push(facts);
+        }
+        anyhow::Ok((all, payment))
+    })
+    .await;
+    match looked {
+        Ok(Ok(found)) => found,
+        Ok(Err(e)) => {
+            eprintln!(
+                "mphd: cannot ask the page of `{}` about it: {e:#}",
+                slot.bot
+            );
+            (Vec::new(), false)
+        }
+        Err(_) => (Vec::new(), false),
+    }
+}
+
+/// The addresses of a frame tree's frames.
+fn frame_urls(tree: &Value) -> Vec<String> {
+    let mut urls = vec![tree["frame"]["url"].as_str().unwrap_or_default().to_owned()];
+    for child in tree["childFrames"].as_array().into_iter().flatten() {
+        urls.extend(frame_urls(child));
+    }
+    urls
+}
+
+/// The elements of the tab with that role and accessible name, as objects
+/// of the hub's world.
+async fn by_role_and_name(
+    chrome: &Chrome,
+    tab: &str,
+    context: &Value,
+    role: &str,
+    name: &str,
+) -> Result<Vec<String>> {
+    let document = chrome
+        .send(Some(tab), "DOM.getDocument", json!({ "depth": 0 }))
+        .await?;
+    let found = chrome
+        .send(
+            Some(tab),
+            "Accessibility.queryAXTree",
+            json!({ "backendNodeId": document["root"]["backendNodeId"], "accessibleName": name, "role": role }),
+        )
+        .await?;
+    let mut objects = Vec::new();
+    for node in found["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(MAX_MATCHES)
+    {
+        let Some(backend) = node["backendDOMNodeId"].as_u64() else {
+            continue;
+        };
+        let resolved = chrome
+            .send(
+                Some(tab),
+                "DOM.resolveNode",
+                json!({ "backendNodeId": backend, "executionContextId": context }),
+            )
+            .await?;
+        if let Some(object) = resolved["object"]["objectId"].as_str() {
+            objects.push(object.to_owned());
+        }
+    }
+    Ok(objects)
+}
+
+/// Sends the tab's frames to whoever watches, until stopped.
+async fn screencast(slot: Arc<Slot>, chrome: Arc<Chrome>, target: String) {
+    let mut events = chrome.events();
+    let cast = async {
+        let tab = session(&slot, &chrome, &target).await?;
+        chrome
+            .send(
+                Some(&tab),
+                "Page.startScreencast",
+                json!({ "format": "jpeg", "quality": 70, "maxWidth": FRAME_WIDTH, "maxHeight": FRAME_WIDTH }),
+            )
+            .await?;
+        loop {
+            let event = match events.recv().await {
+                Ok(event) => event,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => return anyhow::Ok(()),
+            };
+            if event["method"] != "Page.screencastFrame" || event["sessionId"] != tab.as_str() {
+                continue;
+            }
+            let params = &event["params"];
+            // Acknowledged at once: frames only come when the page changes,
+            // and each watcher takes the newest when it is ready.
+            let ack = json!({ "sessionId": params["sessionId"] });
+            chrome
+                .send(Some(&tab), "Page.screencastFrameAck", ack)
+                .await?;
+            let Ok(jpeg) = STANDARD.decode(params["data"].as_str().unwrap_or_default()) else {
+                continue;
+            };
+            // One a device could not take is left out; the next may fit.
+            if jpeg.len() > MAX_MESSAGE_BYTES {
+                continue;
+            }
+            let Some((width, height)) = jpeg_size(&jpeg) else {
+                continue;
+            };
+            let metadata = &params["metadata"];
+            let across = metadata["deviceWidth"].as_f64().unwrap_or(f64::from(width));
+            let down = metadata["deviceHeight"]
+                .as_f64()
+                .unwrap_or(f64::from(height));
+            let info = chrome
+                .send(
+                    Some(&chrome.session),
+                    "Target.getTargetInfo",
+                    json!({ "targetId": target }),
+                )
+                .await
+                .unwrap_or_default();
+            let shot = Shot {
+                seq: slot.next_frame.fetch_add(1, Ordering::Relaxed),
+                jpeg,
+                width,
+                height,
+                url: info["targetInfo"]["url"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                title: info["targetInfo"]["title"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                scale: (across / f64::from(width), down / f64::from(height)),
+            };
+            slot.screen.send_replace(Screen::Open(Some(Arc::new(shot))));
+        }
+    };
+    if let Err(e) = cast.await {
+        eprintln!("mphd: cannot show the browser of `{}`: {e:#}", slot.bot);
+    }
+}
+
+/// Sends the bot's tab to watchers, moving to another tab when the bot did.
+async fn follow_tab(slot: &Arc<Slot>) {
+    if slot.watchers.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let Some(chrome) = slot.chrome() else {
+        return;
+    };
+    let url = slot.page.lock().expect("page lock").url.clone();
+    let Ok(target) = current_tab(&chrome, &url).await else {
+        return;
+    };
+    let mut cast = slot.screencast.lock().expect("screencast lock");
+    if cast
+        .as_ref()
+        .is_some_and(|(t, task)| *t == target && !task.is_finished())
+    {
+        return;
+    }
+    if let Some((_, task)) = cast.take() {
+        task.abort();
+    }
+    let task = tokio::spawn(screencast(slot.clone(), chrome, target.clone()));
+    *cast = Some((target, task));
+}
+
+/// The key code a key has in the browser's input events.
+fn key_code(key: &str) -> (i64, Option<&str>) {
+    match key {
+        "Enter" => (13, Some("\r")),
+        "Backspace" => (8, None),
+        "Tab" => (9, None),
+        "Escape" => (27, None),
+        "Delete" => (46, None),
+        "ArrowLeft" => (37, None),
+        "ArrowUp" => (38, None),
+        "ArrowRight" => (39, None),
+        "ArrowDown" => (40, None),
+        "Home" => (36, None),
+        "End" => (35, None),
+        "PageUp" => (33, None),
+        "PageDown" => (34, None),
+        " " | "Space" => (32, Some(" ")),
+        single => {
+            let code = single
+                .chars()
+                .next()
+                .filter(|c| c.is_ascii_alphanumeric() && single.len() == 1)
+                .map_or(0, |c| i64::from(c.to_ascii_uppercase() as u8));
+            (code, (single.chars().count() == 1).then_some(single))
+        }
+    }
+}
+
+impl Hub {
+    /// Where the bot's browser keeps its profile and files.
+    fn browser_dir(&self, bot: &str) -> PathBuf {
+        self.config.home.join("browsers").join(bot)
+    }
+
+    fn browser_program(&self) -> Result<PathBuf> {
+        find(self.config.browser.as_deref()).ok_or_else(|| Fault::NoBrowser.into())
+    }
+
+    /// The Playwright MCP server of `app` as a bot's browser is run: on
+    /// `endpoint`, without images (the hub passes text only), without the
+    /// tools pages may offer, writing its files into `files`.
+    fn browser_app(app: &App, endpoint: &str, files: &Path) -> App {
+        let mut app = app.clone();
+        let files = files.display().to_string();
+        app.command.extend(
+            [
+                "--cdp-endpoint",
+                endpoint,
+                "--snapshot-boxes",
+                "--image-responses",
+                "omit",
+                "--no-webmcp",
+                "--codegen",
+                "none",
+                "--output-dir",
+                &files,
+                "--output-max-size",
+                "50000000",
+            ]
+            .map(str::to_owned),
+        );
+        app.cwd = Some(files.into());
+        app
+    }
+
+    /// The bot's browser server, started if it is not running or was
+    /// started from another configuration.
+    async fn browser_run<'a>(
+        &self,
+        slot: &Slot,
+        app: &App,
+        run: &'a mut Option<Run>,
+    ) -> Result<&'a mut Server> {
+        let now = chrono::Utc::now().timestamp();
+        if run
+            .as_ref()
+            .is_none_or(|r| r.app != *app || r.server.spent(now))
+        {
+            *run = None;
+            let files = self.browser_dir(&slot.bot).join("files");
+            crate::store::create_private_dir(&files)?;
+            let endpoint = Endpoint::bind().await?;
+            endpoint.attach(slot.chrome());
+            let started = Self::browser_app(app, &endpoint.url, &files);
+            let server = match Server::start(&started, &self.vault(), &self.http).await {
+                Ok(server) => {
+                    crate::connectors::note(&self.config.home, NAME, None)?;
+                    server
+                }
+                Err(e) => {
+                    let sentence = Fault::sentence(&self.app_title(NAME), &e);
+                    crate::connectors::note(&self.config.home, NAME, Some(sentence))?;
+                    return Err(e.context("the browser"));
+                }
+            };
+            *run = Some(Run {
+                app: app.clone(),
+                server,
+                endpoint,
+            });
+        }
+        Ok(&mut run.as_mut().expect("the server was just started").server)
+    }
+
+    /// The bot's browser, started on its profile if it is not open.
+    async fn browser_open(self: &Arc<Self>, slot: &Arc<Slot>) -> Result<Arc<Chrome>> {
+        if let Some(chrome) = slot.chrome() {
+            return Ok(chrome);
+        }
+        let program = self.browser_program()?;
+        let profile = self.browser_dir(&slot.bot).join("profile");
+        let chrome = Chrome::start(&program, &profile, true).await?;
+        *slot.chrome.lock().expect("chrome lock") = Some(chrome.clone());
+        slot.sessions.lock().expect("sessions lock").clear();
+        slot.screen.send_replace(Screen::Open(None));
+        if let Some(run) = slot.run.try_lock().ok().as_ref().and_then(|r| r.as_ref()) {
+            run.endpoint.attach(Some(chrome.clone()));
+        }
+        self.publish_bots();
+        // A browser that closes by itself takes its server along: what that
+        // server knew of it is gone.
+        let (hub, held, watched) = (self.clone(), slot.clone(), chrome.clone());
+        tokio::spawn(async move {
+            watched.closed().await;
+            let current = held.chrome.lock().expect("chrome lock").clone();
+            if current.is_some_and(|c| Arc::ptr_eq(&c, &watched)) {
+                held.close().await;
+            }
+            hub.publish_bots();
+        });
+        Ok(chrome)
+    }
+
+    /// The tools of the bot's browser. Without a bot, the connector is only
+    /// checked: a browser program is there and the server starts.
+    pub(crate) async fn browser_tools(
+        &self,
+        bot: Option<&str>,
+        app: &App,
+    ) -> Result<Vec<apps::Tool>> {
+        let tools = match bot {
+            None => {
+                self.browser_program()?;
+                let files = std::env::temp_dir();
+                let started = Self::browser_app(app, "ws://127.0.0.1:9/unused", &files);
+                Server::start(&started, &self.vault(), &self.http)
+                    .await?
+                    .tools
+            }
+            Some(bot) => {
+                let slot = self.browsers.slot(bot);
+                let mut run = slot.run.lock().await;
+                self.browser_run(&slot, app, &mut run).await?.tools.clone()
+            }
+        };
+        Ok(tools
+            .into_iter()
+            .filter(|t| screen::known(&t.name))
+            .collect())
+    }
+
+    /// Waits while a device holds the bot's browser.
+    async fn browser_free(&self, slot: &Slot) -> Result<()> {
+        let mut taken = slot.taken.subscribe();
+        timeout(TAKEOVER + IDLE_CHECK, taken.wait_for(Option::is_none))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .context("the user is still using the browser")?;
+        Ok(())
+    }
+
+    /// Calls a tool of the bot's browser, judged by the rules for screen
+    /// actions.
+    pub(crate) async fn browser_call(
+        self: &Arc<Self>,
+        bot: Option<&str>,
+        app: &App,
+        tool: &str,
+        arguments: &Value,
+    ) -> Result<String> {
+        let bot = bot.context("a browser belongs to a bot; only a bot's own login uses it")?;
+        let slot = self.browsers.slot(bot);
+        self.browser_free(&slot).await?;
+        let rule = app.rule(tool, None);
+        if rule == Rule::Refuse {
+            bail!("`{tool}` is never done for a bot; ask the user to do it themselves");
+        }
+        let judgement = {
+            let mut run = slot.run.lock().await;
+            let plan = screen::plan(tool, arguments).map_err(anyhow::Error::msg)?;
+            let server = self.browser_run(&slot, app, &mut run).await?;
+            if !server.tools.iter().any(|t| t.name == tool) {
+                bail!("the browser has no tool `{tool}`");
+            }
+            let chrome = self.browser_open(&slot).await?;
+            let page = slot.page.lock().expect("page lock").clone();
+            let (facts, payment) = ask_page(&slot, &chrome, &page, &plan).await;
+            match screen::judge(&plan, &page, &facts, payment) {
+                Judgement::Allow if rule == Rule::Ask => Judgement::Ask {
+                    title: tool.to_owned(),
+                    detail: serde_json::to_string_pretty(arguments)?,
+                },
+                judgement => judgement,
+            }
+        };
+        match judgement {
+            Judgement::Allow => {}
+            Judgement::Refuse(why) => bail!(why),
+            // The browser is not held while the user thinks.
+            Judgement::Ask { title, detail } => {
+                match self
+                    .ask(Some(bot), format!("{NAME}: {title}"), detail)
+                    .await
+                {
+                    Verdict::Allowed => {}
+                    Verdict::Denied => return Err(Denied.into()),
+                    Verdict::Unanswered => bail!(
+                        "the user did not answer within {} minutes",
+                        APPROVAL_TIMEOUT.as_secs() / 60
+                    ),
+                }
+                self.browser_free(&slot).await?;
+            }
+        }
+        let text = {
+            let mut run = slot.run.lock().await;
+            let chrome = self.browser_open(&slot).await?;
+            self.browser_run(&slot, app, &mut run).await?;
+            let run = run.as_mut().expect("the server runs");
+            run.endpoint.attach(Some(chrome));
+            match run.server.call(tool, arguments, None).await? {
+                Outcome::Text(text) => text,
+                Outcome::Confirm(_) => bail!("the browser asked something the hub cannot answer"),
+            }
+        };
+        slot.touch();
+        let files = self.browser_dir(bot).join("files");
+        slot.page.lock().expect("page lock").take(&text, |path| {
+            let path = files.join(path);
+            let real = path.canonicalize().ok()?;
+            let root = files.canonicalize().ok()?;
+            real.starts_with(&root)
+                .then(|| std::fs::read_to_string(real).ok())
+                .flatten()
+        });
+        follow_tab(&slot).await;
+        Ok(text)
+    }
+
+    /// Starts sending the bot's browser to a connection.
+    pub(crate) fn watch_browser(&self, device: &Device, bot: &str) -> Result<Watching> {
+        if device.name.starts_with("bot:") {
+            bail!("bots cannot watch a browser");
+        }
+        let slot = self
+            .browsers
+            .existing(bot)
+            .filter(|slot| slot.chrome().is_some())
+            .with_context(|| format!("the browser of `{bot}` is not open"))?;
+        let mut screen = slot.screen.subscribe();
+        // What is there already is the first frame.
+        screen.mark_changed();
+        slot.watchers.fetch_add(1, Ordering::Relaxed);
+        let watching = Watching {
+            bot: bot.to_owned(),
+            screen,
+            unseen: None,
+            sent: 0,
+            slot: slot.clone(),
+        };
+        tokio::spawn(async move { follow_tab(&slot).await });
+        Ok(watching)
+    }
+
+    /// Gives the bot's browser to the user on `connection`, opening it if
+    /// it is closed. The bot's calls wait until the hold is dropped or
+    /// [`TAKEOVER`] passes.
+    pub(crate) async fn take_over(
+        self: &Arc<Self>,
+        device: &Device,
+        connection: u64,
+        bot: &str,
+    ) -> Result<Hold> {
+        if !device.control {
+            bail!("this device is paired read-only");
+        }
+        if device.name.starts_with("bot:") {
+            bail!("bots cannot take over a browser");
+        }
+        let definition = crate::bots::load(&self.config.home, bot)?;
+        let slot = self.browsers.slot(bot);
+        let taken = Taken {
+            connection,
+            take: self.browsers.next_take.fetch_add(1, Ordering::Relaxed) + 1,
+        };
+        let took = slot.taken.send_if_modified(|held| match held {
+            Some(other) if other.connection != connection => false,
+            _ => {
+                *held = Some(taken);
+                true
+            }
+        });
+        if !took {
+            bail!("another device has the browser of `{bot}`");
+        }
+        let hold = Hold {
+            slot: slot.clone(),
+            taken,
+        };
+        self.browser_open(&slot).await?;
+        slot.touch();
+        let held = slot.clone();
+        tokio::spawn(async move {
+            sleep(TAKEOVER).await;
+            drop(Hold { slot: held, taken });
+        });
+        self.note(&definition, "You took over the browser.")?;
+        Ok(hold)
+    }
+
+    /// Puts what the user does on a device into the browser they took
+    /// over.
+    pub(crate) async fn browser_input(&self, hold: &Hold, input: BrowserInput) -> Result<()> {
+        let slot = &hold.slot;
+        if *slot.taken.borrow() != Some(hold.taken) {
+            bail!("the browser was handed back");
+        }
+        let chrome = slot.chrome().context("the browser is closed")?;
+        slot.touch();
+        let url = slot.page.lock().expect("page lock").url.clone();
+        let tab = session(slot, &chrome, &current_tab(&chrome, &url).await?).await?;
+        let scale = match &*slot.screen.borrow() {
+            Screen::Open(Some(shot)) => shot.scale,
+            _ => (1.0, 1.0),
+        };
+        let at = |x: i32, y: i32| (f64::from(x) * scale.0, f64::from(y) * scale.1);
+        let send = |method: &'static str, params: Value| chrome.send(Some(&tab), method, params);
+        match input {
+            BrowserInput::Pointer {
+                action,
+                x,
+                y,
+                button,
+                clicks,
+            } => {
+                let kind = match action {
+                    PointerAction::Down => "mousePressed",
+                    PointerAction::Up => "mouseReleased",
+                    PointerAction::Move => "mouseMoved",
+                };
+                let button = match button {
+                    PointerButton::Left => "left",
+                    PointerButton::Middle => "middle",
+                    PointerButton::Right => "right",
+                    PointerButton::None => "none",
+                };
+                let (x, y) = at(x, y);
+                send(
+                    "Input.dispatchMouseEvent",
+                    json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": clicks }),
+                )
+                .await?;
+            }
+            BrowserInput::Wheel { x, y, dx, dy } => {
+                let (x, y) = at(x, y);
+                send(
+                    "Input.dispatchMouseEvent",
+                    json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": dx, "deltaY": dy }),
+                )
+                .await?;
+            }
+            BrowserInput::Key { key } => {
+                let (code, text) = key_code(&key);
+                let mut down =
+                    json!({ "type": "keyDown", "key": key, "windowsVirtualKeyCode": code });
+                if let Some(text) = text {
+                    down["text"] = text.into();
+                }
+                send("Input.dispatchKeyEvent", down).await?;
+                send(
+                    "Input.dispatchKeyEvent",
+                    json!({ "type": "keyUp", "key": key, "windowsVirtualKeyCode": code }),
+                )
+                .await?;
+            }
+            BrowserInput::Text { text } => {
+                send("Input.insertText", json!({ "text": text })).await?;
+            }
+            BrowserInput::Navigate { url } => {
+                let lower = url.to_lowercase();
+                if !lower.starts_with("https://") && !lower.starts_with("http://") {
+                    bail!("only http and https addresses can be opened");
+                }
+                send("Page.navigate", json!({ "url": url })).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Closes the bot's browser and deletes its profile.
+    pub(crate) async fn forget_browser(&self, bot: &str) -> Result<()> {
+        let slot = self
+            .browsers
+            .slots
+            .lock()
+            .expect("browsers lock")
+            .remove(bot);
+        if let Some(slot) = slot {
+            slot.close().await;
+        }
+        let dir = self.browser_dir(bot);
+        match std::fs::remove_dir_all(&dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("cannot delete {}", dir.display()));
+            }
+            _ => {}
+        }
+        self.publish_bots();
+        Ok(())
+    }
+
+    /// Closes every bot's browser, e.g. when the connector is removed.
+    pub(crate) async fn close_browsers(&self) {
+        let slots: Vec<Arc<Slot>> = self
+            .browsers
+            .slots
+            .lock()
+            .expect("browsers lock")
+            .values()
+            .cloned()
+            .collect();
+        for slot in slots {
+            slot.close().await;
+        }
+        self.publish_bots();
+    }
+
+    /// Closes the browsers nobody used for [`IDLE`], watched or held by
+    /// nobody.
+    pub(crate) async fn close_idle_browsers(self: &Arc<Self>) {
+        loop {
+            sleep(IDLE_CHECK).await;
+            let idle: Vec<Arc<Slot>> = self
+                .browsers
+                .slots
+                .lock()
+                .expect("browsers lock")
+                .values()
+                .filter(|slot| {
+                    slot.used.lock().expect("used lock").elapsed() >= IDLE
+                        && slot.watchers.load(Ordering::Relaxed) == 0
+                        && slot.taken.borrow().is_none()
+                        && (slot.chrome().is_some()
+                            || slot.run.try_lock().is_ok_and(|r| r.is_some()))
+                })
+                .cloned()
+                .collect();
+            for slot in idle {
+                slot.close().await;
+            }
+            self.publish_bots();
+        }
+    }
+}
+
+impl Watching {
+    /// What the screen shows now: `None` once closed, else the latest
+    /// frame if there is one yet.
+    pub(crate) fn next(&mut self) -> Option<Option<Arc<Shot>>> {
+        match &*self.screen.borrow_and_update() {
+            Screen::Closed => None,
+            Screen::Open(shot) => Some(shot.clone()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_jpeg_tells_its_size() {
+        // SOI, an APP0 of 4 bytes, then a baseline frame header.
+        let jpeg = [
+            0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x02,
+            0xD0, 0x05, 0x00, 0x03, 0x01, 0x22, 0x00,
+        ];
+        assert_eq!(jpeg_size(&jpeg), Some((1280, 720)));
+        assert_eq!(jpeg_size(b"not a picture"), None);
+    }
+}

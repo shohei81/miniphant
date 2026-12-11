@@ -130,6 +130,8 @@ async fn start_hub(home: &Path) -> String {
             omp: home.join("user/.omp/agent/sessions"),
             opencode: home.join("user/.local/share/opencode/opencode.db"),
         },
+        // Written by the test that opens a bot's browser.
+        browser: Some(home.join("fake-chrome")),
     };
     tokio::spawn(async move { mphantd::run(config, listener).await });
     addr
@@ -248,4 +250,127 @@ async fn a_harness_uses_the_bots_tools_through_mph_mcp_and_the_hub_judges_them()
         ],
     );
     assert_eq!(calls(), "read_note\n");
+}
+
+/// The scripted Chromium and Playwright MCP of the hub's tests.
+const FAKE_CHROME: &str = include_str!("../../mphantd/tests/fixtures/browser/chrome.py");
+const FAKE_PLAYWRIGHT: &str = include_str!("../../mphantd/tests/fixtures/browser/playwright.py");
+
+/// What the harness does with the browser: reads the page, types a name
+/// into the field the snapshot calls "Name", and clicks "Request a quote".
+const BROWSER_CALLS: &str = r#"    import re
+    page = request(3, "tools/call", {"name": "browser__browser_snapshot", "arguments": {}})
+    page = page["result"]["content"][0]["text"]
+    def ref(role, name):
+        return re.search(role + ' "' + name + '"[^\n]*\[ref=(\w+)\]', page).group(1)
+    say("browser__browser_snapshot read " + ref("textbox", "Name") + "\n")
+    calls = [("browser__browser_type", {"element": "Name", "target": ref("textbox", "Name"), "text": "Ann"}),
+             ("browser__browser_click", {"element": "Request a quote", "target": ref("button", "Request a quote")})]
+"#;
+
+#[tokio::test]
+async fn a_harness_fills_in_a_form_in_the_bots_browser_and_waits_at_the_submit() {
+    let home = Home(std::env::temp_dir().join(format!("mph-mcp-browser-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&home.0);
+    std::fs::create_dir_all(&home.0).unwrap();
+    let home = &home.0;
+    let chrome = home.join("fake-chrome");
+    std::fs::write(&chrome, FAKE_CHROME).unwrap();
+    std::fs::set_permissions(&chrome, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::write(home.join("fake_playwright.py"), FAKE_PLAYWRIGHT).unwrap();
+    let catalogue = format!(
+        "[[connector]]\nname = \"browser\"\ntitle = \"Browser\"\ndescription = \"A browser\"\nkind = \"browser\"\ncommand = [\"python3\", {:?}, {:?}]\nallow = [\"browser_*\"]\n",
+        home.join("fake_playwright.py"),
+        home,
+    );
+    std::fs::write(home.join("connectors.toml"), catalogue).unwrap();
+    let harness = FAKE_HARNESS.replace(
+        "    calls = [(\"mail__read_note\", {\"id\": 1}), (\"mail__send_mail\", {\"to\": \"boss@example.com\"})]\n",
+        BROWSER_CALLS,
+    );
+    assert_ne!(harness, FAKE_HARNESS);
+    std::fs::write(home.join("fake_harness.py"), harness).unwrap();
+    let addr = start_hub(home).await;
+    let mut user = connect(home, &addr, "laptop").await;
+    let mut watcher = connect(home, &addr, "phone").await;
+    let add = Command::AddConnector {
+        connector: "browser".into(),
+    };
+    assert!(matches!(
+        user.call(add).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
+    let create = Command::CreateBot {
+        name: "pal".into(),
+        title: "Pal".into(),
+        engine: "opencode".into(),
+        model: None,
+        cwd: None,
+        instructions: "Help.".into(),
+    };
+    assert!(matches!(
+        user.call(create).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
+    let manifest = format!(
+        "title = \"Pal\"\nengine = \"fake\"\ncommand = [\"python3\", {:?}]\n",
+        home.join("fake_harness.py"),
+    );
+    std::fs::write(home.join("bots/pal/bot.toml"), manifest).unwrap();
+    let say = Command::Say {
+        bot: "pal".into(),
+        text: "Ask for a quote.".into(),
+    };
+    assert!(matches!(
+        user.call(say).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
+
+    let approval = timeout(WAIT, async {
+        loop {
+            if let ServerMessage::Approvals { mut approvals } = watcher.recv().await.unwrap()
+                && let Some(approval) = approvals.pop()
+            {
+                return approval;
+            }
+        }
+    })
+    .await
+    .expect("submitting did not ask the user");
+    assert_eq!(
+        approval.title,
+        "browser: Submit \"Request a quote\" on shop.example"
+    );
+    assert!(approval.detail.contains("Name: Ann"), "{}", approval.detail);
+    let calls = || std::fs::read_to_string(home.join("playwright-calls.log")).unwrap_or_default();
+    assert!(!calls().contains("browser_click"));
+
+    let allow = Command::Decide {
+        approval: approval.id,
+        allow: true,
+    };
+    assert!(matches!(
+        user.call(allow).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
+    let said = answer(&mut user).await;
+    let lines: Vec<&str> = said.lines().collect();
+    assert!(
+        lines[1].contains("browser__browser_click") && !lines[1].contains("evaluate"),
+        "{said}"
+    );
+    assert_eq!(
+        lines[2..5],
+        [
+            "browser__browser_snapshot read e4",
+            "browser__browser_type ok: done browser_type",
+            "browser__browser_click ok: ### Page",
+        ],
+        "{said}"
+    );
+    assert!(
+        said.contains("Page URL: https://shop.example/sent"),
+        "{said}"
+    );
+    assert!(calls().contains("browser_click"));
 }

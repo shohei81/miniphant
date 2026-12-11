@@ -64,6 +64,109 @@ pub struct Bot {
     /// The `BotRole::name` the bot was made from; absent for a bot made
     /// otherwise.
     pub role: Option<String>,
+    /// Whether the bot's browser is open: offer to watch it
+    /// ([`Hub::watch_browser`]).
+    pub browser: bool,
+}
+
+/// One picture of a bot's browser, delivered to a [`BrowserListener`].
+#[derive(uniffi::Record)]
+pub struct BrowserFrame {
+    pub bot: String,
+    /// Pass it to [`Hub::frame_seen`] once the picture is shown.
+    pub seq: u64,
+    /// The picture's size in pixels; [`BrowserInput`] uses these
+    /// coordinates.
+    pub width: u32,
+    pub height: u32,
+    /// The page shown.
+    pub url: String,
+    pub title: String,
+}
+
+/// What a pointer did.
+#[derive(uniffi::Enum)]
+pub enum PointerAction {
+    Down,
+    Up,
+    Move,
+}
+
+/// Which button a pointer used.
+#[derive(uniffi::Enum)]
+pub enum PointerButton {
+    Left,
+    Middle,
+    Right,
+    /// A move with no button held.
+    None,
+}
+
+/// Input into a bot's browser the user took over, in the pixels of the
+/// latest [`BrowserFrame`].
+#[derive(uniffi::Enum)]
+pub enum BrowserInput {
+    /// `clicks` is 2 on the second press of a double click, else 1.
+    Pointer {
+        action: PointerAction,
+        x: i32,
+        y: i32,
+        button: PointerButton,
+        clicks: u32,
+    },
+    Wheel {
+        x: i32,
+        y: i32,
+        dx: i32,
+        dy: i32,
+    },
+    /// A key named as the web's `KeyboardEvent.key`: `Enter`, `Backspace`,
+    /// `Tab`, `Escape`, `ArrowLeft`, `a`, …
+    Key {
+        key: String,
+    },
+    /// Text typed where the focus is.
+    Text {
+        text: String,
+    },
+    /// Opens an `https://` or `http://` address in the tab shown.
+    Navigate {
+        url: String,
+    },
+}
+
+impl From<BrowserInput> for mphant_protocol::BrowserInput {
+    fn from(input: BrowserInput) -> Self {
+        use mphant_protocol::{PointerAction as A, PointerButton as B};
+        match input {
+            BrowserInput::Pointer {
+                action,
+                x,
+                y,
+                button,
+                clicks,
+            } => Self::Pointer {
+                action: match action {
+                    PointerAction::Down => A::Down,
+                    PointerAction::Up => A::Up,
+                    PointerAction::Move => A::Move,
+                },
+                x,
+                y,
+                button: match button {
+                    PointerButton::Left => B::Left,
+                    PointerButton::Middle => B::Middle,
+                    PointerButton::Right => B::Right,
+                    PointerButton::None => B::None,
+                },
+                clicks,
+            },
+            BrowserInput::Wheel { x, y, dx, dy } => Self::Wheel { x, y, dx, dy },
+            BrowserInput::Key { key } => Self::Key { key },
+            BrowserInput::Text { text } => Self::Text { text },
+            BrowserInput::Navigate { url } => Self::Navigate { url },
+        }
+    }
 }
 
 /// A template for a new bot: what it is for, its instructions, the
@@ -603,12 +706,28 @@ pub trait SessionChatListener: Send + Sync {
     fn cleared(&self);
 }
 
+/// Implemented by the app for the bot's browser it shows, passed to
+/// [`Hub::watch_browser`]. Called on a background thread.
+#[uniffi::export(with_foreign)]
+pub trait BrowserListener: Send + Sync {
+    /// A new picture of the browser, as a JPEG. Show it, then call
+    /// [`Hub::frame_seen`] for the next.
+    fn frame(&self, frame: BrowserFrame, jpeg: Vec<u8>);
+    /// No more pictures come: the browser was closed, or the connection was
+    /// lost. Watch again once connected if [`Bot::browser`] is still true.
+    fn closed(&self);
+}
+
 /// The listener of each session this connection follows.
 type Listeners = Arc<Mutex<HashMap<String, Arc<dyn SessionChatListener>>>>;
+
+/// The bot whose browser this connection shows, and who shows it.
+type Watcher = Arc<Mutex<Option<(String, Arc<dyn BrowserListener>)>>>;
 
 struct Bridge {
     observer: Arc<dyn HubObserver>,
     listeners: Listeners,
+    watcher: Watcher,
 }
 
 impl Bridge {
@@ -672,6 +791,7 @@ impl Observer for Bridge {
                     busy: b.busy,
                     connectors: b.connectors,
                     role: b.role,
+                    browser: b.browser,
                     routines: b.routines.into_iter().map(Routine::from).collect(),
                 })
                 .collect(),
@@ -748,6 +868,35 @@ impl Observer for Bridge {
     fn call_ended(&self, reason: Option<String>) {
         self.observer.call_ended(reason);
     }
+
+    fn browser_frame(&self, frame: mphant_protocol::BrowserFrame, jpeg: Vec<u8>) {
+        let watcher = self.watcher.lock().expect("watcher lock").clone();
+        if let Some((bot, listener)) = watcher
+            && bot == frame.bot
+        {
+            listener.frame(
+                BrowserFrame {
+                    bot: frame.bot,
+                    seq: frame.seq,
+                    width: frame.width,
+                    height: frame.height,
+                    url: frame.url,
+                    title: frame.title,
+                },
+                jpeg,
+            );
+        }
+    }
+
+    fn browser_closed(&self, bot: String) {
+        let mut watcher = self.watcher.lock().expect("watcher lock");
+        if watcher.as_ref().is_some_and(|(watched, _)| *watched == bot)
+            && let Some((_, listener)) = watcher.take()
+        {
+            drop(watcher);
+            listener.closed();
+        }
+    }
 }
 
 /// Samples per second of call audio, in both directions.
@@ -799,6 +948,7 @@ pub enum Route {
 pub struct Hub {
     client: Client,
     listeners: Listeners,
+    watcher: Watcher,
 }
 
 impl Hub {
@@ -822,13 +972,16 @@ impl Hub {
         let link: PairingLink = link.parse().map_err(|_| HubError::InvalidLink)?;
         let _runtime = RUNTIME.enter();
         let listeners = Listeners::default();
+        let watcher = Watcher::default();
         let bridge = Bridge {
             observer,
             listeners: listeners.clone(),
+            watcher: watcher.clone(),
         };
         Ok(Arc::new(Self {
             client: Client::start(link, Arc::new(bridge)),
             listeners,
+            watcher,
         }))
     }
 
@@ -1358,6 +1511,79 @@ impl Hub {
     /// from an async context. To mute, stop calling it.
     pub fn send_call_audio(&self, audio: Vec<u8>) {
         self.client.send_audio(audio);
+    }
+
+    /// Shows the bot's open browser: `listener` gets its pictures, one at a
+    /// time, the next after [`frame_seen`](Self::frame_seen), until
+    /// [`leave_browser`](Self::leave_browser), until the browser closes or
+    /// the connection is lost ([`BrowserListener::closed`]). One browser at
+    /// a time per hub; read-only devices may watch. Fails with "the hub is
+    /// too old" before protocol 9.
+    pub async fn watch_browser(
+        &self,
+        bot: String,
+        listener: Arc<dyn BrowserListener>,
+    ) -> Result<(), HubError> {
+        *self.watcher.lock().expect("watcher lock") = Some((bot.clone(), listener));
+        let watched = self.call(Command::WatchBrowser { bot: bot.clone() }).await;
+        if watched.is_err() {
+            let mut watcher = self.watcher.lock().expect("watcher lock");
+            if watcher.as_ref().is_some_and(|(b, _)| *b == bot) {
+                *watcher = None;
+            }
+        }
+        watched.map(|_| ())
+    }
+
+    /// Stops the pictures of the bot's browser.
+    pub async fn leave_browser(&self, bot: String) -> Result<(), HubError> {
+        {
+            let mut watcher = self.watcher.lock().expect("watcher lock");
+            if watcher.as_ref().is_some_and(|(b, _)| *b == bot) {
+                *watcher = None;
+            }
+        }
+        self.call(Command::LeaveBrowser { bot }).await?;
+        Ok(())
+    }
+
+    /// The picture `seq` was shown; the next may come.
+    pub async fn frame_seen(&self, bot: String, seq: u64) -> Result<(), HubError> {
+        self.call(Command::FrameSeen { bot, seq }).await?;
+        Ok(())
+    }
+
+    /// Takes the bot's browser over, opening it if it is closed: the bot
+    /// waits until [`hand_back`](Self::hand_back), until the connection is
+    /// lost, or for at most 15 minutes. For signing in to a site for the
+    /// bot, typing a card number, solving a captcha. Watch it to see what
+    /// you do.
+    pub async fn take_over(&self, bot: String) -> Result<(), HubError> {
+        self.call(Command::TakeOver { bot }).await?;
+        Ok(())
+    }
+
+    /// Puts what the user does into the browser they took over.
+    pub async fn browser_input(&self, bot: String, input: BrowserInput) -> Result<(), HubError> {
+        self.call(Command::BrowserInput {
+            bot,
+            input: input.into(),
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// Gives the browser back to the bot.
+    pub async fn hand_back(&self, bot: String) -> Result<(), HubError> {
+        self.call(Command::HandBack { bot }).await?;
+        Ok(())
+    }
+
+    /// Closes the bot's browser and deletes its profile: the sites it was
+    /// signed in to forget it.
+    pub async fn forget_browser(&self, bot: String) -> Result<(), HubError> {
+        self.call(Command::ForgetBrowser { bot }).await?;
+        Ok(())
     }
 
     /// Shows a notice on every device connected to this hub.

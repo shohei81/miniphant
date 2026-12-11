@@ -31,7 +31,10 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// - 8: the hub tells devices which relay it uses
 ///   ([`Command::FollowRelay`], [`ServerMessage::Relay`]), so it can move
 ///   to another relay without pairing them again.
-pub const PROTOCOL_VERSION: u32 = RELAY_HOSTS_SINCE;
+/// - 9: a bot's browser: watching it ([`Command::WatchBrowser`]), taking
+///   it over ([`Command::TakeOver`]) and forgetting it
+///   ([`Command::ForgetBrowser`]).
+pub const PROTOCOL_VERSION: u32 = BROWSER_SINCE;
 
 /// The version that brought [`Command::Roles`] and
 /// [`Command::CreateBotFromRole`].
@@ -42,6 +45,9 @@ const BOT_TOOLS_SINCE: u32 = 7;
 
 /// The version that brought [`Command::FollowRelay`].
 const RELAY_HOSTS_SINCE: u32 = 8;
+
+/// The version that brought the commands about a bot's browser.
+const BROWSER_SINCE: u32 = 9;
 
 /// Named in [`ServerMessage::Welcome`] by hubs that can be reached through
 /// a relay (`mphd relay`).
@@ -408,6 +414,80 @@ pub struct Bot {
     /// otherwise, and from hubs older than roles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+    /// Whether the bot's browser is open: a device may watch it
+    /// ([`Command::WatchBrowser`]). Absent from hubs before protocol 9.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub browser: bool,
+}
+
+/// One picture of a bot's browser, sent as [`ServerMessage::BrowserFrame`]
+/// and followed by the JPEG itself as one binary message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserFrame {
+    pub bot: String,
+    /// Counts the frames of the bot's browser; [`Command::FrameSeen`]
+    /// names it.
+    pub seq: u64,
+    /// The picture's size in pixels; [`BrowserInput`] uses these
+    /// coordinates.
+    pub width: u32,
+    pub height: u32,
+    /// The page shown.
+    pub url: String,
+    pub title: String,
+}
+
+/// Which mouse button a [`BrowserInput::Pointer`] uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerButton {
+    #[default]
+    Left,
+    Middle,
+    Right,
+    /// A move with no button held.
+    None,
+}
+
+/// What a pointer did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerAction {
+    Down,
+    Up,
+    Move,
+}
+
+/// Input from the device that took over a bot's browser
+/// ([`Command::BrowserInput`]). Coordinates are pixels of the latest
+/// [`BrowserFrame`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BrowserInput {
+    /// A press, release or move of the pointer. `clicks` counts the clicks
+    /// of a double click on its second press, 1 otherwise.
+    Pointer {
+        action: PointerAction,
+        x: i32,
+        y: i32,
+        #[serde(default)]
+        button: PointerButton,
+        #[serde(default = "one")]
+        clicks: u32,
+    },
+    /// Scrolls by `dx`, `dy` pixels at `x`, `y`.
+    Wheel { x: i32, y: i32, dx: i32, dy: i32 },
+    /// Presses and releases a key named as in the web's `KeyboardEvent.key`:
+    /// `Enter`, `Backspace`, `Tab`, `Escape`, `ArrowLeft`, `a`, …
+    Key { key: String },
+    /// Types text where the focus is.
+    Text { text: String },
+    /// Opens an address in the tab shown: `https://` or `http://` only.
+    Navigate { url: String },
+}
+
+fn one() -> u32 {
+    1
 }
 
 /// A template for a new bot: what it is for, its instructions, the
@@ -1138,6 +1218,48 @@ pub enum Command {
     /// changes, with [`ServerMessage::Relay`] for as long as this
     /// connection lasts. Any device may ask.
     FollowRelay,
+    /// Shows the bot's open browser on this connection: the tab it uses,
+    /// as [`ServerMessage::BrowserFrame`]s each followed by its JPEG. The
+    /// next frame comes only after [`Command::FrameSeen`] for this one, so
+    /// a slow device gets fewer frames, never a queue. Ends with
+    /// [`Command::LeaveBrowser`], [`ServerMessage::BrowserClosed`] or the
+    /// connection; a connection watches one browser at a time. Read-only
+    /// devices may watch; bots may not.
+    WatchBrowser {
+        bot: String,
+    },
+    /// Stops the frames of the bot's browser on this connection.
+    LeaveBrowser {
+        bot: String,
+    },
+    /// The frame `seq` of the bot's browser was shown; the next may come.
+    FrameSeen {
+        bot: String,
+        seq: u64,
+    },
+    /// Takes the bot's browser over, opening it if it is closed: the bot's
+    /// browser calls wait until [`Command::HandBack`], until this
+    /// connection ends, or for at most 15 minutes. How the user signs in
+    /// to a site for the bot, types a card number, or solves a captcha.
+    /// Bots cannot.
+    TakeOver {
+        bot: String,
+    },
+    /// Input into the bot's browser, from the connection that took it
+    /// over.
+    BrowserInput {
+        bot: String,
+        input: BrowserInput,
+    },
+    /// Gives the browser back to the bot.
+    HandBack {
+        bot: String,
+    },
+    /// Closes the bot's browser and deletes its profile: every site it was
+    /// signed in to forgets it. Bots cannot.
+    ForgetBrowser {
+        bot: String,
+    },
 }
 
 impl Command {
@@ -1170,6 +1292,13 @@ impl Command {
             Self::Roles | Self::CreateBotFromRole { .. } => ROLES_SINCE,
             Self::BotTools | Self::BotTool { .. } => BOT_TOOLS_SINCE,
             Self::FollowRelay => RELAY_HOSTS_SINCE,
+            Self::WatchBrowser { .. }
+            | Self::LeaveBrowser { .. }
+            | Self::FrameSeen { .. }
+            | Self::TakeOver { .. }
+            | Self::BrowserInput { .. }
+            | Self::HandBack { .. }
+            | Self::ForgetBrowser { .. } => BROWSER_SINCE,
             _ => 0,
         }
     }
@@ -1363,6 +1492,19 @@ pub enum ServerMessage {
         bot: String,
         notes: Vec<String>,
     },
+    /// One picture of a bot's browser this connection watches
+    /// ([`Command::WatchBrowser`]). The next binary message on the
+    /// connection is the JPEG, `bytes` long.
+    BrowserFrame {
+        #[serde(flatten)]
+        frame: BrowserFrame,
+        bytes: u32,
+    },
+    /// The bot's browser this connection watched was closed; no more
+    /// frames come.
+    BrowserClosed {
+        bot: String,
+    },
     /// Answers [`Command::SignIn`]. Open `url` in a browser.
     ///
     /// With `code`, the page asks for that code and nothing else is needed:
@@ -1449,6 +1591,8 @@ impl ServerMessage {
             | Self::CallInterrupted
             | Self::CallEnded { .. }
             | Self::Notice { .. }
+            | Self::BrowserFrame { .. }
+            | Self::BrowserClosed { .. }
             | Self::Seen { .. }
             | Self::NoticesSeen { .. }
             | Self::Relay { .. } => None,
@@ -1851,6 +1995,51 @@ mod tests {
             panic!("not a sign-in");
         };
         assert_eq!((code.as_deref(), redirect), (Some("WDJB-MJHT"), None));
+    }
+
+    #[test]
+    fn the_browser_is_understood_across_versions() {
+        // A bot whose browser is closed looks as it did to older clients.
+        let old = r#"{"name":"pal","title":"Pal","engine":"opencode","model":null,"cwd":null,"busy":false,"routines":[]}"#;
+        let mut bot: Bot = serde_json::from_str(old).unwrap();
+        assert!(!bot.browser);
+        assert_eq!(serde_json::to_string(&bot).unwrap(), old);
+        bot.browser = true;
+        assert!(
+            serde_json::to_string(&bot)
+                .unwrap()
+                .ends_with(r#","browser":true}"#)
+        );
+
+        // A frame names the bot and the picture's size beside its length.
+        let frame = r#"{"type":"browser_frame","bot":"pal","seq":3,"width":1280,"height":713,"url":"https://shop.example/","title":"Shop","bytes":12188}"#;
+        let ServerMessage::BrowserFrame {
+            frame: shown,
+            bytes,
+        } = serde_json::from_str(frame).unwrap()
+        else {
+            panic!("not a frame");
+        };
+        assert_eq!((shown.seq, shown.width, bytes), (3, 1280, 12188));
+
+        // A click needs no button or count.
+        let click = r#"{"type":"browser_input","bot":"pal","input":{"kind":"pointer","action":"down","x":10,"y":20}}"#;
+        let Command::BrowserInput { input, .. } = serde_json::from_str(click).unwrap() else {
+            panic!("not input");
+        };
+        let expected = BrowserInput::Pointer {
+            action: PointerAction::Down,
+            x: 10,
+            y: 20,
+            button: PointerButton::Left,
+            clicks: 1,
+        };
+        assert_eq!(input, expected);
+
+        // None of the browser's commands goes to a hub before them.
+        let take = Command::TakeOver { bot: "pal".into() };
+        assert!(take.since() > Command::FollowRelay.since());
+        assert_eq!(take.since(), PROTOCOL_VERSION);
     }
 
     #[test]
