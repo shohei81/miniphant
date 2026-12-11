@@ -6,6 +6,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use mphant_protocol::relay::valid_host;
 use mphant_protocol::{Approval, Bot, ChatMessage, Command, PairingLink, ServerMessage, Session};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -114,6 +115,13 @@ pub trait Observer: Send + Sync + 'static {
     fn notices_seen(&self, notices: Vec<u64>) {
         let _ = notices;
     }
+    /// The hub moved to another relay, or stopped using one: `link` is the
+    /// pairing link with the relay it named. Store it in place of the
+    /// link the client was started with, so the next start tries that
+    /// relay. The client already uses it from its next connection on.
+    fn relay_changed(&self, link: PairingLink) {
+        let _ = link;
+    }
 }
 
 type Reply = oneshot::Sender<Result<Answer>>;
@@ -126,9 +134,18 @@ const AUDIO_BACKLOG: usize = 64;
 pub struct Client {
     commands: mpsc::Sender<Queued>,
     audio: mpsc::Sender<Vec<u8>>,
-    retry_now: Arc<Notify>,
-    route: Arc<Mutex<Option<Route>>>,
+    shared: Arc<Shared>,
     task: JoinHandle<()>,
+}
+
+/// What the client's handle and its background task both see.
+#[derive(Default)]
+struct Shared {
+    retry_now: Notify,
+    route: Mutex<Option<Route>>,
+    /// The relay the user chose for this machine, over the one the hub
+    /// names.
+    relay: Mutex<Option<String>>,
 }
 
 impl Client {
@@ -147,22 +164,19 @@ impl Client {
     ) -> Self {
         let (commands, queue) = mpsc::channel(16);
         let (audio, heard) = mpsc::channel(AUDIO_BACKLOG);
-        let retry_now = Arc::new(Notify::new());
-        let route = Arc::new(Mutex::new(None));
+        let shared = Arc::new(Shared::default());
         let task = tokio::spawn(run(
             link,
             observer,
             queue,
             heard,
-            retry_now.clone(),
             keep_alive,
-            route.clone(),
+            shared.clone(),
         ));
         Self {
             commands,
             audio,
-            retry_now,
-            route,
+            shared,
             task,
         }
     }
@@ -172,13 +186,23 @@ impl Client {
     /// the direct address instead and moves over when it answers, unless a
     /// call is on or a command is waiting for its answer.
     pub fn reconnect(&self) {
-        self.retry_now.notify_waiters();
+        self.shared.retry_now.notify_waiters();
+    }
+
+    /// Reaches the hub through the relay `host` from the next connection
+    /// attempt on, whatever relay the link or the hub names; `None` goes
+    /// back to those. For a hub whose relay moved while this device was
+    /// away. Like the link's relay, the host is trusted with nothing but
+    /// carrying the pinned session.
+    pub fn set_relay(&self, host: Option<String>) {
+        *self.shared.relay.lock().expect("relay lock") = host;
+        self.reconnect();
     }
 
     /// How the client reaches the hub right now; `None` while not
     /// connected.
     pub fn route(&self) -> Option<Route> {
-        *self.route.lock().expect("route lock")
+        *self.shared.route.lock().expect("route lock")
     }
 
     /// Sends a command and waits for its reply. Fails at once while
@@ -221,14 +245,23 @@ fn refuse(reply: Reply) {
     let _ = reply.send(Err(Error::Closed("not connected".into())));
 }
 
+/// The link to connect with: the one the client holds, through the relay
+/// the user chose instead of its own if they chose one.
+fn chosen(link: &PairingLink, shared: &Shared) -> PairingLink {
+    let mut link = link.clone();
+    if let Some(relay) = shared.relay.lock().expect("relay lock").clone() {
+        link.relay = Some(relay);
+    }
+    link
+}
+
 async fn run(
-    link: PairingLink,
+    mut link: PairingLink,
     observer: Arc<dyn Observer>,
     mut queue: mpsc::Receiver<Queued>,
     mut heard: mpsc::Receiver<Vec<u8>>,
-    retry_now: Arc<Notify>,
     keep_alive: KeepAlive,
-    route: Arc<Mutex<Option<Route>>>,
+    shared: Arc<Shared>,
 ) {
     let mut retry = FIRST_RETRY;
     // A direct connection found while on the relay, taken over at once.
@@ -238,21 +271,21 @@ async fn run(
             Some(hub) => Ok(hub),
             None => {
                 observer.status_changed(Status::Connecting);
-                Connection::open(&link).await
+                Connection::open(&chosen(&link, &shared)).await
             }
         };
         let error = match attempt {
             Ok(mut hub) => {
-                *route.lock().expect("route lock") = Some(hub.route());
+                *shared.route.lock().expect("route lock") = Some(hub.route());
                 observer.status_changed(Status::Connected);
                 retry = FIRST_RETRY;
                 // Nothing recorded before this connection belongs on it.
                 while heard.try_recv().is_ok() {}
                 let ended = pump(
-                    &mut hub, &link, &*observer, &mut queue, &mut heard, &retry_now, keep_alive,
+                    &mut hub, &mut link, &*observer, &mut queue, &mut heard, &shared, keep_alive,
                 )
                 .await;
-                *route.lock().expect("route lock") = None;
+                *shared.route.lock().expect("route lock") = None;
                 match ended {
                     Ended::Moved(direct) => {
                         moved = Some(direct);
@@ -274,7 +307,7 @@ async fn run(
         let hurried = loop {
             tokio::select! {
                 () = &mut wait, if !fatal => break false,
-                () = retry_now.notified(), if !fatal => break true,
+                () = shared.retry_now.notified(), if !fatal => break true,
                 queued = queue.recv() => match queued {
                     Some((_, _, reply)) => refuse(reply),
                     None => return,
@@ -302,13 +335,20 @@ type Probe = Pin<Box<dyn Future<Output = Result<Connection>> + Send>>;
 /// Relays messages both ways until the connection fails.
 async fn pump(
     hub: &mut Connection,
-    link: &PairingLink,
+    link: &mut PairingLink,
     observer: &dyn Observer,
     queue: &mut mpsc::Receiver<Queued>,
     heard: &mut mpsc::Receiver<Vec<u8>>,
-    retry_now: &Notify,
+    shared: &Shared,
     keep_alive: KeepAlive,
 ) -> Ended {
+    // The relay a hub moves to reaches this device while it is connected
+    // in any way; a hub too old to say keeps the link's.
+    if hub.supports(&Command::FollowRelay)
+        && let Err(e) = hub.send(Command::FollowRelay).await
+    {
+        return Ended::Lost(e);
+    }
     let mut waiting: HashMap<u64, Reply> = HashMap::new();
     // The request that asked for a call, and whether the call is on.
     let mut calling: Option<u64> = None;
@@ -341,7 +381,7 @@ async fn pump(
                     check.as_mut().reset(heard + keep_alive.after);
                 }
             }
-            () = retry_now.notified(), if hub.route() == Route::Relay && !link.addr.is_empty() && probe.is_none() => {
+            () = shared.retry_now.notified(), if hub.route() == Route::Relay && !link.addr.is_empty() && probe.is_none() => {
                 let (addr, code) = (link.addr.clone(), link.code.clone());
                 probe = Some(Box::pin(async move { Connection::connect(&addr, &code).await }));
             }
@@ -387,6 +427,17 @@ async fn pump(
                     }
                     ServerMessage::Seen { bot, seq } => observer.chat_seen(bot, seq),
                     ServerMessage::NoticesSeen { notices } => observer.notices_seen(notices),
+                    ServerMessage::Relay { host } => {
+                        // A link must keep some way to the hub.
+                        let usable = match &host {
+                            Some(host) => valid_host(host),
+                            None => !link.addr.is_empty(),
+                        };
+                        if usable && link.relay != host {
+                            link.relay = host;
+                            observer.relay_changed(link.clone());
+                        }
+                    }
                     ServerMessage::Chat { bot, message } => observer.chat_message(bot, message),
                     ServerMessage::Answered { bot, seq } => observer.chat_answered(bot, seq),
                     ServerMessage::Cleared { bot } => observer.chat_cleared(bot),

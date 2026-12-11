@@ -584,6 +584,11 @@ pub trait HubObserver: Send + Sync {
     /// their notifications. On connect for the notices seen most recently,
     /// so ids the app does not know are to be ignored.
     fn notices_seen(&self, notices: Vec<u64>);
+    /// The hub moved to another relay, or stopped using one. `link` is the
+    /// pairing link with the relay it named: store it in place of the
+    /// machine's link (it is as much a credential), so the next start
+    /// tries that relay. The connection already uses it.
+    fn relay_changed(&self, link: String);
 }
 
 /// Implemented by the app for one session's chat, passed to
@@ -704,6 +709,10 @@ impl Observer for Bridge {
         self.observer.notices_seen(notices);
     }
 
+    fn relay_changed(&self, link: PairingLink) {
+        self.observer.relay_changed(link.to_string());
+    }
+
     fn chat_message(&self, bot: String, message: mphant_protocol::ChatMessage) {
         self.observer.chat_message(bot, message.into());
     }
@@ -764,6 +773,13 @@ pub fn pairing_link_address(link: String) -> Result<String, HubError> {
 pub fn pairing_link_relay(link: String) -> Result<Option<String>, HubError> {
     let link: PairingLink = link.parse().map_err(|_| HubError::InvalidLink)?;
     Ok(link.relay)
+}
+
+/// A relay host as the user typed it, cleaned up (`wss://`, `https://` and
+/// a trailing `/` dropped), or `None` when it is not one.
+#[uniffi::export]
+pub fn relay_host(text: String) -> Option<String> {
+    mphant_protocol::relay::host(&text)
 }
 
 /// How a hub is reached right now.
@@ -832,6 +848,27 @@ impl Hub {
             Some(mphant_client::Route::Direct) => Route::Direct,
             Some(mphant_client::Route::Relay) => Route::Relay,
         }
+    }
+
+    /// Reaches the hub through the relay `host` (see [`relay_host`]) from
+    /// the next attempt on, instead of the one the link or the hub names;
+    /// `None` goes back to those. For a hub that moved to another relay
+    /// while this device could not hear it. Store the choice beside the
+    /// machine and set it again after every [`Hub::connect`]. The relay
+    /// only ever carries the pinned session.
+    pub fn set_relay(&self, host: Option<String>) -> Result<(), HubError> {
+        let host = match host {
+            Some(text) => {
+                Some(
+                    mphant_protocol::relay::host(&text).ok_or_else(|| HubError::Refused {
+                        message: format!("`{text}` is not a relay host"),
+                    })?,
+                )
+            }
+            None => None,
+        };
+        self.client.set_relay(host);
+        Ok(())
     }
 
     /// Submits a prompt to the session's agent.

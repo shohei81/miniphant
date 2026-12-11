@@ -158,11 +158,12 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         ["relay", host] => {
-            relay::configure(&home, Some(host))?;
+            let host = relay::configure(&home, Some(host))?.unwrap_or_default();
             eprintln!(
                 "The hub registers at {host} within a few seconds; check with `mphd relay status`.\n\
-                 Links from `mphd pair` now name the relay. Devices paired before keep reaching the\n\
-                 hub at its address only; pair them again to give them the relay too.\n\
+                 Links from `mphd pair` now name the relay. Devices that connect to the hub, at its\n\
+                 address or through the relay it used before, are told the new one and use it from\n\
+                 then on; a device that cannot reach the hub at all can be given it in its settings.\n\
                  A relay you deployed yourself serves only the hubs in its HUBS list; this hub's id\n\
                  is {}.",
                 hex::encode(&mphantd::fingerprint(&home)?)

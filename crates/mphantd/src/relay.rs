@@ -39,6 +39,9 @@ const FIRST_RETRY: Duration = Duration::from_secs(1);
 const SLOWEST_RETRY: Duration = Duration::from_secs(30);
 /// How often `relay.toml` is looked at for a change.
 const WATCH: Duration = Duration::from_secs(1);
+/// How long the link to a relay the hub moved away from stays up, so that
+/// devices connected through it hear the new relay before it goes.
+const MOVE_GRACE: Duration = Duration::from_secs(3);
 
 #[derive(Serialize, Deserialize)]
 struct Settings {
@@ -73,27 +76,24 @@ pub fn configured(home: &Path) -> Result<Option<String>> {
     Ok(Some(settings.host))
 }
 
-/// Makes the hub use the relay at `host`, or none. A running hub follows
-/// within a second.
-pub fn configure(home: &Path, host: Option<&str>) -> Result<()> {
+/// Makes the hub use the relay at `host`, or none, and returns the host as
+/// stored. A running hub follows within a second.
+pub fn configure(home: &Path, host: Option<&str>) -> Result<Option<String>> {
     let path = config_path(home);
     match host {
-        Some(host) => {
-            if !wire::valid_host(host) {
-                bail!(
-                    "`{host}` is not a relay host; give a host name with an optional port, without `wss://`"
-                );
-            }
-            let text = toml::to_string(&Settings {
-                host: host.to_owned(),
+        Some(typed) => {
+            let host = wire::host(typed).with_context(|| {
+                format!("`{typed}` is not a relay host; give a host name with an optional port")
             })?;
-            store::write_private(&path, text.as_bytes())
+            let text = toml::to_string(&Settings { host: host.clone() })?;
+            store::write_private(&path, text.as_bytes())?;
+            Ok(Some(host))
         }
         None => match fs::remove_file(&path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                 Err(e).with_context(|| format!("cannot remove {}", path.display()))
             }
-            _ => Ok(()),
+            _ => Ok(None),
         },
     }
 }
@@ -194,10 +194,24 @@ impl Hub {
                         None
                     }
                 };
+                // Devices hear a new relay first, through the old one too,
+                // which stays up a little longer for that. Two links to the
+                // same relay would take the registration from each other.
+                let moved = self.relay.send_if_modified(|relay| {
+                    let changed = *relay != host;
+                    relay.clone_from(&host);
+                    changed
+                });
                 if let Some(running) = link.take() {
-                    running.abort();
+                    if moved {
+                        tokio::spawn(async move {
+                            sleep(MOVE_GRACE).await;
+                            running.abort();
+                        });
+                    } else {
+                        running.abort();
+                    }
                 }
-                *self.relay.lock().expect("relay lock") = host.clone();
                 match host {
                     Some(host) => {
                         let hub = self.clone();

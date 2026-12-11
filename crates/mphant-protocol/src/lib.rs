@@ -28,7 +28,10 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///   sentence.
 /// - 7: a bot's tools for its harness's MCP client ([`Command::BotTools`],
 ///   [`Command::BotTool`]).
-pub const PROTOCOL_VERSION: u32 = BOT_TOOLS_SINCE;
+/// - 8: the hub tells devices which relay it uses
+///   ([`Command::FollowRelay`], [`ServerMessage::Relay`]), so it can move
+///   to another relay without pairing them again.
+pub const PROTOCOL_VERSION: u32 = RELAY_HOSTS_SINCE;
 
 /// The version that brought [`Command::Roles`] and
 /// [`Command::CreateBotFromRole`].
@@ -36,6 +39,9 @@ const ROLES_SINCE: u32 = 5;
 
 /// The version that brought [`Command::BotTools`] and [`Command::BotTool`].
 const BOT_TOOLS_SINCE: u32 = 7;
+
+/// The version that brought [`Command::FollowRelay`].
+const RELAY_HOSTS_SINCE: u32 = 8;
 
 /// Named in [`ServerMessage::Welcome`] by hubs that can be reached through
 /// a relay (`mphd relay`).
@@ -258,6 +264,19 @@ pub mod relay {
             && host
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-.:[]".contains(&b))
+    }
+
+    /// A relay host as a person may type it: around spaces, with
+    /// `wss://` or `https://` in front or `/` behind, which are dropped.
+    /// `None` if what is left is not a [`valid_host`].
+    pub fn host(text: &str) -> Option<String> {
+        let text = text.trim();
+        let text = ["wss://", "https://"]
+            .iter()
+            .find_map(|scheme| text.strip_prefix(scheme))
+            .unwrap_or(text);
+        let host = text.trim_end_matches('/').to_ascii_lowercase();
+        valid_host(&host).then_some(host)
     }
 
     /// Where the relay `host` serves `path`. A relay on this machine is
@@ -1115,6 +1134,10 @@ pub enum Command {
     SeenNotice {
         notice: u64,
     },
+    /// Asks the hub to say which relay it uses, now and whenever that
+    /// changes, with [`ServerMessage::Relay`] for as long as this
+    /// connection lasts. Any device may ask.
+    FollowRelay,
 }
 
 impl Command {
@@ -1146,6 +1169,7 @@ impl Command {
             Self::Seen { .. } | Self::SeenNotice { .. } => 4,
             Self::Roles | Self::CreateBotFromRole { .. } => ROLES_SINCE,
             Self::BotTools | Self::BotTool { .. } => BOT_TOOLS_SINCE,
+            Self::FollowRelay => RELAY_HOSTS_SINCE,
             _ => 0,
         }
     }
@@ -1217,6 +1241,15 @@ pub enum ServerMessage {
     /// again whenever it changes.
     Approvals {
         approvals: Vec<Approval>,
+    },
+    /// The relay the hub uses (`mphd relay`), `host` or `host:port`; none
+    /// when it uses none. Sent after [`Command::FollowRelay`] and again
+    /// whenever it changes. The device tries it when the hub's address does
+    /// not answer. A relay only ever carries the pinned session, so the
+    /// host is trusted with nothing but availability.
+    Relay {
+        #[serde(default)]
+        host: Option<String>,
     },
     /// A new message in a bot's conversation, or a newer version of one
     /// already sent: a message with a known `seq` replaces the old one.
@@ -1417,7 +1450,8 @@ impl ServerMessage {
             | Self::CallEnded { .. }
             | Self::Notice { .. }
             | Self::Seen { .. }
-            | Self::NoticesSeen { .. } => None,
+            | Self::NoticesSeen { .. }
+            | Self::Relay { .. } => None,
         }
     }
 }
@@ -1559,6 +1593,17 @@ mod tests {
             "ws://localhost:8787/v1/x"
         );
         assert_eq!(relay::url("[::1]:8787", "x"), "ws://[::1]:8787/v1/x");
+        // What a person pastes from a browser or a deploy log.
+        assert_eq!(
+            relay::host(" https://Miniphant-Relay.me.workers.dev/ ").as_deref(),
+            Some("miniphant-relay.me.workers.dev")
+        );
+        assert_eq!(
+            relay::host("wss://r.example:8443").as_deref(),
+            Some("r.example:8443")
+        );
+        assert_eq!(relay::host("https://r.example/v1"), None);
+        assert_eq!(relay::host(""), None);
         assert_eq!(
             relay::url("localhost.evil.example", "x"),
             "wss://localhost.evil.example/v1/x"

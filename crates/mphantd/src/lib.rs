@@ -144,8 +144,9 @@ struct Hub {
     identity: Identity,
     acceptor: TlsAcceptor,
     /// The relay the hub is registered at or trying to be, from
-    /// `relay.toml`.
-    relay: Mutex<Option<String>>,
+    /// `relay.toml`. Devices that follow it ([`Command::FollowRelay`]) hear
+    /// every change.
+    relay: watch::Sender<Option<String>>,
     state: watch::Sender<Arc<Published>>,
     /// Token digests of the currently paired devices.
     paired: watch::Sender<Arc<HashSet<String>>>,
@@ -1421,6 +1422,7 @@ impl Hub {
             Command::SetUserNotes { text } => bots::write_user_notes(home, &text)?,
             Command::Seen { bot, seq } => self.seen(device, &bot, seq)?,
             Command::SeenNotice { notice } => self.seen_notice(device, notice)?,
+            Command::FollowRelay => bail!("following the relay belongs to a connection"),
             Command::ExportBot { .. }
             | Command::Pull { .. }
             | Command::Upload { .. }
@@ -1606,6 +1608,9 @@ impl Hub {
         let mut events = self.events.subscribe();
         let mut approvals = self.approvals_json.subscribe();
         let mut session_events = self.session_events.subscribe();
+        let mut relay = self.relay.subscribe();
+        // Whether this device asked to hear which relay the hub uses.
+        let mut follows_relay = false;
         // The sessions this connection follows, each with the number of
         // the last update its history already held.
         let mut following: HashMap<String, (Arc<transcript::Follower>, u64)> = HashMap::new();
@@ -1620,8 +1625,7 @@ impl Hub {
             protocol: PROTOCOL_VERSION,
             features: self
                 .relay
-                .lock()
-                .expect("relay lock")
+                .borrow()
                 .iter()
                 .map(|_| FEATURE_RELAY.to_owned())
                 .collect(),
@@ -1680,6 +1684,12 @@ impl Hub {
                     changed?;
                     let json = state.borrow_and_update().json.clone();
                     sink.send(Message::text(&*json)).await?;
+                }
+                changed = relay.changed(), if follows_relay => {
+                    changed?;
+                    let host = relay.borrow_and_update().clone();
+                    let json = serde_json::to_string(&ServerMessage::Relay { host })?;
+                    sink.send(Message::text(json)).await?;
                 }
                 changed = bots.changed() => {
                     changed?;
@@ -1763,6 +1773,13 @@ impl Hub {
                             Command::LeaveSessionChat { session } => {
                                 following.remove(&session);
                                 serde_json::to_string(&ServerMessage::Done { id })?
+                            }
+                            Command::FollowRelay => {
+                                follows_relay = true;
+                                let host = relay.borrow_and_update().clone();
+                                let done = serde_json::to_string(&ServerMessage::Done { id })?;
+                                sink.send(Message::text(done)).await?;
+                                serde_json::to_string(&ServerMessage::Relay { host })?
                             }
                             Command::AppCall { .. }
                             | Command::BotTools
@@ -1884,7 +1901,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         fingerprint,
         identity,
         acceptor,
-        relay: Mutex::new(relay),
+        relay: watch::Sender::new(relay),
         state: watch::Sender::new(Arc::new(Published {
             json: offline.into(),
             online: false,

@@ -516,6 +516,8 @@ fn verify(cert: &[u8], message: &[u8], signature: &[u8]) -> bool {
 #[derive(Debug)]
 enum Seen {
     Status(Status),
+    /// The hub named another relay; the link to store.
+    Relay(PairingLink),
 }
 
 struct Recorder(mpsc::UnboundedSender<Seen>);
@@ -536,6 +538,35 @@ impl Observer for Recorder {
     fn call_audio(&self, _: Vec<u8>) {}
     fn call_interrupted(&self) {}
     fn call_ended(&self, _: Option<String>) {}
+    fn relay_changed(&self, link: PairingLink) {
+        let _ = self.0.send(Seen::Relay(link));
+    }
+}
+
+/// Waits for the client to be connected, and returns what it heard of a
+/// relay on the way.
+async fn connected(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Option<PairingLink> {
+    let mut relay = None;
+    timeout(WAIT, async {
+        loop {
+            match seen.recv().await.unwrap() {
+                Seen::Status(Status::Connected) => return,
+                Seen::Relay(link) => relay = Some(link),
+                Seen::Status(_) => {}
+            }
+        }
+    })
+    .await
+    .expect("never connected");
+    relay
+}
+
+async fn notified(client: &Client, body: &str) -> bool {
+    let said = client.call(Command::Notify {
+        title: "t".into(),
+        body: body.into(),
+    });
+    matches!(said.await, Ok(ServerMessage::Done { .. }))
 }
 
 async fn notify(hub: &mut Connection, body: &str) -> ServerMessage {
@@ -709,7 +740,7 @@ async fn a_relay_that_hands_the_device_to_another_hub_learns_nothing_and_changes
         match timeout(WAIT, seen.recv()).await.unwrap().unwrap() {
             Seen::Status(Status::Retrying(Error::Unreachable(_))) => retries += 1,
             Seen::Status(Status::Stopped(e)) => panic!("stopped: {e}"),
-            Seen::Status(_) => {}
+            Seen::Status(_) | Seen::Relay(_) => {}
         }
     }
 }
@@ -938,9 +969,10 @@ async fn the_keep_alive_notices_a_relay_that_went_silent() {
         Arc::new(Recorder(events)),
         keep_alive,
     );
-    let status = async |seen: &mut mpsc::UnboundedReceiver<Seen>| {
-        let Seen::Status(status) = timeout(WAIT, seen.recv()).await.unwrap().unwrap();
-        status
+    let status = async |seen: &mut mpsc::UnboundedReceiver<Seen>| loop {
+        if let Seen::Status(status) = timeout(WAIT, seen.recv()).await.unwrap().unwrap() {
+            break status;
+        }
     };
     while !matches!(status(&mut seen).await, Status::Connected) {}
     assert_eq!(client.route(), Some(Route::Relay));
@@ -982,4 +1014,77 @@ async fn the_keep_alive_notices_a_relay_that_went_silent() {
             .unwrap(),
         ServerMessage::Done { .. }
     ));
+}
+
+#[tokio::test]
+async fn a_hub_that_moves_to_another_relay_keeps_its_devices_without_new_links() {
+    let home = Home::new("move");
+    let old = Relay::start(Mode::Honest).await;
+    let new = Relay::start(Mode::Honest).await;
+    let addr = start_hub(&home.0, &old).await;
+    let id = mphantd::fingerprint(&home.0).unwrap();
+    let phone = pair_relayed(&home.0, &old, "phone").await;
+    let laptop = pair_relayed(&home.0, &old, "laptop").await;
+    let tablet = pair_relayed(&home.0, &old, "tablet").await;
+
+    // The phone reaches the hub through the old relay only, the laptop at
+    // its address. Neither hears of a relay while nothing changes.
+    let (events, mut phone_seen) = mpsc::unbounded_channel();
+    let on_relay = Client::start(link("", &old, &phone), Arc::new(Recorder(events)));
+    assert!(connected(&mut phone_seen).await.is_none());
+    assert_eq!(on_relay.route(), Some(Route::Relay));
+    let (events, mut laptop_seen) = mpsc::unbounded_channel();
+    let direct = Client::start(link(&addr, &old, &laptop), Arc::new(Recorder(events)));
+    assert!(connected(&mut laptop_seen).await.is_none());
+    assert_eq!(direct.route(), Some(Route::Direct));
+
+    // The hub moves. Both hear the new relay, the phone through the old one
+    // before it goes.
+    mphantd::relay::configure(&home.0, Some(&new.host)).unwrap();
+    new.until(|r| r.hubs.contains_key(&id)).await;
+    let told = async |seen: &mut mpsc::UnboundedReceiver<Seen>| loop {
+        if let Seen::Relay(link) = timeout(WAIT, seen.recv()).await.unwrap().unwrap() {
+            break link;
+        }
+    };
+    let phone_link = told(&mut phone_seen).await;
+    assert_eq!(phone_link, link("", &new, &phone));
+    let laptop_link = told(&mut laptop_seen).await;
+    assert_eq!(laptop_link, link(&addr, &new, &laptop));
+
+    // The old relay drops the hub; the phone comes back through the new one
+    // with the link it was given, and so does a fresh start from it.
+    old.until(|r| !r.hubs.contains_key(&id)).await;
+    connected(&mut phone_seen).await;
+    assert_eq!(on_relay.route(), Some(Route::Relay));
+    assert!(new.with(|r| r.device_connects) >= 1);
+    assert!(notified(&on_relay, "moved").await);
+    let reopened = Connection::open(&phone_link).await.unwrap();
+    assert_eq!(reopened.route(), Route::Relay);
+
+    // The laptop leaves home: its stored link reaches the hub through the
+    // new relay.
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let away = PairingLink {
+        addr: closed.local_addr().unwrap().to_string(),
+        ..laptop_link
+    };
+    drop(closed);
+    assert_eq!(Connection::open(&away).await.unwrap().route(), Route::Relay);
+
+    // A device that was away during the move still has the old relay; the
+    // user gives it the new one by hand, and the session is pinned as ever.
+    let (events, mut tablet_seen) = mpsc::unbounded_channel();
+    let away = Client::start(link("", &old, &tablet), Arc::new(Recorder(events)));
+    timeout(WAIT, async {
+        while !matches!(
+            tablet_seen.recv().await,
+            Some(Seen::Status(Status::Retrying(_)))
+        ) {}
+    })
+    .await
+    .unwrap();
+    away.set_relay(Some(new.host.clone()));
+    assert!(connected(&mut tablet_seen).await.is_none());
+    assert!(notified(&away, "by hand").await);
 }
