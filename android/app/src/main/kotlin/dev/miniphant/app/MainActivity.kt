@@ -45,7 +45,12 @@ class MainActivity : ComponentActivity() {
                 // Someone is looking: do not make them wait out a backoff.
                 app.hubs.reconnect()
                 app.hubs.machines.map { it.isNotEmpty() }.distinctUntilChanged().collect { paired ->
-                    if (paired) HubService.start(this@MainActivity)
+                    if (paired) {
+                        HubService.start(this@MainActivity)
+                        CatchUpJob.schedule(this@MainActivity)
+                    } else {
+                        CatchUpJob.cancel(this@MainActivity)
+                    }
                 }
             }
         }

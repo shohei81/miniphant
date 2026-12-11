@@ -31,8 +31,8 @@ class MiniphantApp : Application() {
     override fun onCreate() {
         super.onCreate()
         appearance = Appearance(this)
-        notifier = Notifier(this)
         hubs = HubRepository(MachineStore(this), scope)
+        notifier = Notifier(this, hubs, scope)
         calls = Calls(this, hubs)
         scope.launch { hubs.machines.collect(notifier::machinesChanged) }
         scope.launch {
@@ -41,7 +41,7 @@ class MiniphantApp : Application() {
                     is HubEvent.Noticed -> notifier.notice(event.machineId, event.notice)
                     // On a call the answer is heard; a notification would only sound over it.
                     is HubEvent.Answered -> if (!calls.current.value.isWith(event.bot)) {
-                        notifier.answered(event.bot, hubs.chats.value[event.bot].orEmpty())
+                        notifier.answered(event.bot, event.seq, hubs.chats.value[event.bot].orEmpty())
                     }
                 }
             }

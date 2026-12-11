@@ -120,5 +120,18 @@ class HubService : Service() {
         fun start(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, HubService::class.java))
         }
+
+        /**
+         * Starts the service from the background where Android allows it,
+         * e.g. for an app exempt from battery optimisation; does nothing
+         * where it does not.
+         */
+        fun startIfAllowed(context: Context) {
+            try {
+                start(context)
+            } catch (e: IllegalStateException) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || e !is ForegroundServiceStartNotAllowedException) throw e
+            }
+        }
     }
 }

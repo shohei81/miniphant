@@ -250,6 +250,65 @@ A sidebar with two tabs, the same on macOS and Android.
 A session's main pane shows the real terminal on macOS and a text rendering
 on Android. A bot's main pane is the same chat everywhere.
 
+## Notifications on Android
+
+The phone is told about six kinds of things, each in a notification channel of
+its own so that Android's settings can switch it off (Settings › Notifications
+lists them): an approval, with Allow and Deny; a session that starts waiting,
+with the end of its terminal (usually the question) and the keys 1, 2 and 3; a
+session that finishes; a bot's reply while its chat is not open; a routine's
+result; a notice (`mph notify`). Each opens what it is about. An approval and
+a waiting or finished session are withdrawn as soon as the hub reports them
+answered or looked at, from this phone or any other device; a reply, a routine
+result and a notice go away when their chat is opened here, because the hub
+does not say when they were read elsewhere.
+
+There is no push service. Everything arrives over the one TLS connection per
+hub that `HubService`, a foreground service of type `connectedDevice`, keeps
+open in the background. A process in that state is exempt from Doze's network
+block, so as long as the service runs and the connection is alive, a
+notification is as fast asleep as awake. If Android stops the service and does
+not let it come back, a periodic job (`CatchUpJob`, every 15 minutes, with
+network) reconnects, which makes each hub report what waits, and puts the
+service back in the foreground where Android allows that. Jobs only run in
+Doze's maintenance windows, which come one, two, four and then up to six
+hours apart in deep sleep.
+
+Measured on the Android 17 emulator (API 37) against a test hub on the same
+Mac: the app in the background, screen off, on battery, deep Doze forced with
+`dumpsys deviceidle force-idle`; after the idle time an approval is raised with
+`mph app call` and the notification shade is polled every 0.3 s.
+
+| Situation | Idle | Delay |
+| --- | --- | --- |
+| Service running | 1, 10 and 30 min | 0.4 s each |
+| Service running, standby bucket `restricted` | 10 min | 0.4 s |
+| Hub down for 60 s during the idle time | 10 min | 0.4 s (reconnected within the 30 s backoff) |
+| Process killed 30 s or 10 min into the idle time | 3, 12, 16 min | 0.4 s (Android restarted the service in the foreground) |
+| The same with the battery-optimisation exemption | 3 min | 0.4 s |
+| Service stopped 30 s into the idle time | 17 min | nothing while deep idle lasted; 3.9 s after the next maintenance window opened, through the catch-up job. Without the job (the build before it): nothing then either |
+| Battery use set to Restricted by the user, process killed | 18 min | never: not within 120 s, nor in the next maintenance window |
+
+So the exemption from battery optimisation changes nothing measurable and the
+app does not ask for it. What the emulator cannot show is the network: a real
+phone sleeps its radio, and Wi-Fi access points, carrier NAT and firewalls drop
+a TCP connection that has been quiet for minutes to hours. The connection has
+no keep-alive, so such a drop goes unnoticed until the hub next writes, the
+network changes or the app is opened; whatever happened meanwhile is reported
+on the next connection, late. Phone makers' own battery managers, and a user
+who restricts the app's battery use, stop the service with no way back until
+the app is opened. A foreground notification for the connection is also the
+price of this way of delivering at all.
+
+The real fix is push: the relay's push gateway ([relay.md](relay.md) §4)
+sends an encrypted high-priority message through FCM when the device has no
+live connection, which Android delivers from Doze and from a stopped app, with
+the content in the message so nothing has to connect first. A client
+keep-alive (a ping every few minutes with a reply timeout, in the client core)
+would shorten the silent-drop case for the connection that exists now.
+UnifiedPush through a self-hosted ntfy is the documented alternative for
+phones without Google services; neither is built.
+
 ## Verified against herdr 0.9.5
 
 - `herdr api snapshot` returns workspaces, tabs, panes, and agents with label,

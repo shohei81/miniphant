@@ -245,6 +245,7 @@ fun App(
             Screen.Settings -> SettingsScreen(
                 machines = machines,
                 appearance = appearance,
+                notifier = notifier,
                 onRename = hubs::rename,
                 onRemove = hubs::remove,
                 onPair = { replaces -> backStack += Screen.Pairing(replaces) },

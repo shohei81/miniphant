@@ -21,6 +21,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.Appearance
 import dev.miniphant.app.MachineState
+import dev.miniphant.app.NotificationKind
+import dev.miniphant.app.Notifier
 import dev.miniphant.app.R
 import dev.miniphant.app.ThemeChoice
 import dev.miniphant.app.describeStatus
@@ -37,6 +39,7 @@ import uniffi.mphant_ffi.Status
 fun SettingsScreen(
     machines: List<MachineState>,
     appearance: Appearance,
+    notifier: Notifier,
     onRename: (id: String, localName: String?) -> Unit,
     onRemove: (id: String) -> Unit,
     onPair: (replaces: String?) -> Unit,
@@ -87,6 +90,7 @@ fun SettingsScreen(
                     }
                 }
             }
+            if (machines.isNotEmpty()) NotificationsGroup(notifier)
             if (declined.isNotEmpty()) {
                 val context = LocalContext.current
                 SettingsGroup(stringResource(R.string.permissions)) {
@@ -127,6 +131,45 @@ fun SettingsScreen(
             },
             onDismiss = { removing = null },
         )
+    }
+}
+
+/**
+ * Each kind of notification, whether it shows, and the way to Android's own
+ * switch for it. The switches live in the system settings, so they are read
+ * again on every return to the screen.
+ */
+@Composable
+private fun NotificationsGroup(notifier: Notifier) {
+    val context = LocalContext.current
+    var showing by remember { mutableStateOf(emptySet<NotificationKind>()) }
+    LifecycleResumeEffect(Unit) {
+        showing = NotificationKind.told.filter(notifier::shows).toSet()
+        onPauseOrDispose {}
+    }
+    SettingsGroup(stringResource(R.string.notifications)) {
+        for (kind in NotificationKind.told) {
+            row {
+                val label = stringResource(kind.label)
+                SettingsRow(
+                    label,
+                    second = stringResource(if (kind in showing) kind.description else R.string.notifications_kind_off),
+                ) {
+                    PillButton(
+                        stringResource(R.string.change),
+                        onClick = {
+                            context.startActivity(
+                                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    .putExtra(Settings.EXTRA_CHANNEL_ID, kind.channel),
+                            )
+                        },
+                        small = true,
+                        spoken = stringResource(R.string.change_named, label),
+                    )
+                }
+            }
+        }
     }
 }
 

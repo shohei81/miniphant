@@ -68,8 +68,8 @@ sealed interface HubEvent {
     /** A bot or device on [machineId] wants the user to see [notice]. */
     class Noticed(val machineId: String, val notice: Notice) : HubEvent
 
-    /** [bot] finished answering; everything it said is in its chat. */
-    class Answered(val bot: BotKey) : HubEvent
+    /** [bot] finished answering its message numbered [seq]; everything it said is in its chat. */
+    class Answered(val bot: BotKey, val seq: ULong) : HubEvent
 }
 
 /** The receiving end of a voice call. Called on the client core's threads. */
@@ -433,7 +433,7 @@ class HubRepository(
         }
 
         override fun chatAnswered(bot: String, seq: ULong) {
-            incoming.tryEmit(HubEvent.Answered(BotKey(id, bot)))
+            incoming.tryEmit(HubEvent.Answered(BotKey(id, bot), seq))
         }
 
         override fun chatCleared(bot: String) {

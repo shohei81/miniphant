@@ -23,6 +23,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Keeps the job that catches up with the machines scheduled after the
+         phone restarts. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Scanning is optional: a pairing link can also be pasted. -->
     <uses-feature
@@ -55,12 +58,17 @@
         </activity>
 
         <receiver
-            android:name=".ApprovalReceiver"
+            android:name=".AnswerReceiver"
             android:exported="false" />
 
         <service
             android:name=".HubService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice|microphone" />
+
+        <service
+            android:name=".CatchUpJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>

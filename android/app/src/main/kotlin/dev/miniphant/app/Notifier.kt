@@ -5,22 +5,27 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import androidx.annotation.StringRes
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import dev.miniphant.app.call.CallState
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.mphant_ffi.Approval
 import uniffi.mphant_ffi.ChatMessage
 import uniffi.mphant_ffi.ChatRole
+import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.Notice
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.Status
 
 /** What the user is looking at, so they are not notified about it as well. */
 sealed interface Visible {
-    /** The list of every session, where one that starts waiting shows. */
+    /** The list of every session, where one that starts waiting or finishes shows. */
     data object Sessions : Visible
 
     /** The list of everything that waits: sessions and approvals. */
@@ -32,20 +37,119 @@ sealed interface Visible {
     data class Chat(val bot: BotKey) : Visible
 }
 
+/**
+ * The kinds of notification, each in a channel of its own so that Android's
+ * settings can switch each off. The order is the one Settings lists them in.
+ */
+enum class NotificationKind(
+    val channel: String,
+    val importance: Int,
+    @param:StringRes val label: Int,
+    @param:StringRes val description: Int,
+) {
+    Approvals(
+        "approvals",
+        NotificationManagerCompat.IMPORTANCE_HIGH,
+        R.string.channel_approvals,
+        R.string.channel_approvals_description,
+    ),
+    Waiting(
+        "waiting",
+        NotificationManagerCompat.IMPORTANCE_HIGH,
+        R.string.channel_waiting,
+        R.string.channel_waiting_description,
+    ),
+    Finished(
+        "finished",
+        NotificationManagerCompat.IMPORTANCE_DEFAULT,
+        R.string.channel_finished,
+        R.string.channel_finished_description,
+    ),
+    Replies(
+        "replies",
+        NotificationManagerCompat.IMPORTANCE_DEFAULT,
+        R.string.channel_replies,
+        R.string.channel_replies_description,
+    ),
+    Routines(
+        "routines",
+        NotificationManagerCompat.IMPORTANCE_DEFAULT,
+        R.string.channel_routines,
+        R.string.channel_routines_description,
+    ),
+    Notices(
+        "notices",
+        NotificationManagerCompat.IMPORTANCE_HIGH,
+        R.string.channel_notices,
+        R.string.channel_notices_description,
+    ),
+
+    /** The ongoing notification that keeps the connections up; not something to be told about. */
+    Connection(
+        "connection",
+        NotificationManagerCompat.IMPORTANCE_LOW,
+        R.string.channel_connection,
+        R.string.channel_connection_description,
+    ),
+
+    /** Low, so that the call's own notification makes no sound over the call. */
+    Calls(
+        "calls",
+        NotificationManagerCompat.IMPORTANCE_LOW,
+        R.string.channel_calls,
+        R.string.channel_calls_description,
+    ),
+    ;
+
+    companion object {
+        /** What the user is told about, and can switch off one by one. */
+        val told = listOf(Approvals, Waiting, Finished, Replies, Routines, Notices)
+    }
+}
+
 /** How much of a bot's reply a notification carries. */
 private const val REPLY_PREVIEW_CHARS = 300
 
+/** How much of a waiting session's terminal is read for its notification, and how much of that is shown. */
+private const val QUESTION_LINES = 12u
+private const val QUESTION_SHOWN = 6
+
+/** How long the notification about a waiting session waits for its terminal before it goes without. */
+private const val QUESTION_MILLIS = 5_000L
+
 /**
- * Posts the app's notifications: one per session or approval that starts
- * waiting for the user, one per reply of a bot nobody is looking at, and
- * one per notice.
+ * The answers a waiting session's notification offers: the numbered choices
+ * agents ask with, which its terminal, shown above them, names.
  */
-class Notifier(private val context: Context) {
+private val answers = listOf("1", "2", "3")
+
+/**
+ * Posts the app's notifications: one per approval and per session that
+ * starts waiting for the user, one per session that finishes, one per reply
+ * or routine result of a bot nobody is looking at, and one per notice. Each
+ * goes away once what it is about is answered, here or anywhere else, or is
+ * on screen.
+ */
+class Notifier(
+    private val context: Context,
+    private val hubs: HubRepository,
+    private val scope: CoroutineScope,
+) {
     private val manager = NotificationManagerCompat.from(context)
     private var machines = emptyList<MachineState>()
     private var blocked = emptySet<SessionKey>()
     private var asked = emptySet<ApprovalKey>()
+
+    /**
+     * How each session stood at the last report. A session counts as having
+     * finished only when it was seen doing something else before: what had
+     * finished before the app started is not news.
+     */
+    private var statuses = emptyMap<SessionKey, SessionStatus>()
     private var visible: Visible? = null
+
+    /** The end of each waiting session's terminal, read when it started waiting: usually its question. */
+    private val questions = HashMap<SessionKey, String>()
 
     // Notices do not replace each other, so each gets an id of its own;
     // starting from the clock keeps a restarted process from reusing the
@@ -53,32 +157,54 @@ class Notifier(private val context: Context) {
     private val noticeIds = AtomicInteger(SystemClock.elapsedRealtime().toInt())
 
     init {
-        val low = NotificationManagerCompat.IMPORTANCE_LOW
-        val normal = NotificationManagerCompat.IMPORTANCE_DEFAULT
-        val high = NotificationManagerCompat.IMPORTANCE_HIGH
-        channel(CHANNEL_CONNECTION, low, R.string.channel_connection, R.string.channel_connection_description)
-        channel(CHANNEL_WAITING, high, R.string.channel_waiting, R.string.channel_waiting_description)
-        channel(CHANNEL_APPROVALS, high, R.string.channel_approvals, R.string.channel_approvals_description)
-        channel(CHANNEL_REPLIES, normal, R.string.channel_replies, R.string.channel_replies_description)
-        channel(CHANNEL_NOTICES, high, R.string.channel_notices, R.string.channel_notices_description)
-        // Low, so that the call's own notification makes no sound over the call.
-        channel(CHANNEL_CALLS, low, R.string.channel_calls, R.string.channel_calls_description)
+        for (kind in NotificationKind.entries) {
+            manager.createNotificationChannel(
+                NotificationChannelCompat.Builder(kind.channel, kind.importance)
+                    .setName(context.getString(kind.label))
+                    .setDescription(context.getString(kind.description))
+                    .setShowBadge(kind != NotificationKind.Connection && kind != NotificationKind.Calls)
+                    .build(),
+            )
+        }
     }
+
+    /** Whether notifications of [kind] can show: the app's are on, and so is that channel. */
+    fun shows(kind: NotificationKind): Boolean =
+        manager.areNotificationsEnabled() &&
+            manager.getNotificationChannelCompat(kind.channel)?.importance != NotificationManagerCompat.IMPORTANCE_NONE
 
     /**
      * Notifies about sessions and approvals that wait now and did not at the
-     * last call, and withdraws the notifications of those no longer waiting.
+     * last call, and sessions that finished since, and withdraws the
+     * notifications of those no longer waiting or finished.
      */
     @Synchronized
     fun machinesChanged(machines: List<MachineState>) {
         this.machines = machines
         val blockedNow = HashSet<SessionKey>()
         val askedNow = HashSet<ApprovalKey>()
+        val statusesNow = HashMap<SessionKey, SessionStatus>()
         for (machine in machines) {
-            for (session in machine.blocked) {
+            for (session in machine.sessions) {
                 val key = SessionKey(machine.id, session.id)
-                blockedNow += key
-                if (key !in blocked && !sees(key)) post(key, machine, session)
+                val now = session.kind
+                val before = statuses[key]
+                statusesNow[key] = now
+                when (now) {
+                    SessionStatus.Blocked -> {
+                        blockedNow += key
+                        if (key !in blocked && !sees(key)) {
+                            post(key, machine, session, problem = null)
+                            readQuestion(key)
+                        }
+                    }
+
+                    SessionStatus.Done -> if (before != null && before != now && !sees(key)) finished(key, machine, session)
+
+                    else -> {}
+                }
+                // Looked at in herdr, or started again.
+                if (before == SessionStatus.Done && now != before) manager.cancel(key.tag, FINISHED_ID)
             }
             for (approval in machine.approvals) {
                 val key = ApprovalKey(machine.id, approval.id)
@@ -86,10 +212,17 @@ class Notifier(private val context: Context) {
                 if (key !in asked && !sees(machine, approval)) post(key, machine, approval, problem = null)
             }
         }
-        for (answered in blocked - blockedNow) manager.cancel(answered.tag, WAITING_ID)
+        for (answered in blocked - blockedNow) {
+            manager.cancel(answered.tag, WAITING_ID)
+            questions -= answered
+        }
+        for (gone in statuses.keys - statusesNow.keys) manager.cancel(gone.tag, FINISHED_ID)
         for (decided in asked - askedNow) manager.cancel(decided.tag, APPROVAL_ID)
         blocked = blockedNow
         asked = askedNow
+        // A machine that is not connected says nothing about its sessions;
+        // what it last said stands, so its reconnecting is not a change.
+        statuses = statusesNow
     }
 
     /** Withdraws the notifications about what the user now has in front of them. */
@@ -97,15 +230,21 @@ class Notifier(private val context: Context) {
     fun setVisible(visible: Visible?) {
         this.visible = visible
         for (machine in machines) {
-            for (session in machine.blocked) {
+            for (session in machine.sessions) {
                 val key = SessionKey(machine.id, session.id)
-                if (sees(key)) manager.cancel(key.tag, WAITING_ID)
+                if (sees(key)) {
+                    manager.cancel(key.tag, WAITING_ID)
+                    manager.cancel(key.tag, FINISHED_ID)
+                }
             }
             for (approval in machine.approvals) {
                 if (sees(machine, approval)) manager.cancel(ApprovalKey(machine.id, approval.id).tag, APPROVAL_ID)
             }
         }
-        if (visible is Visible.Chat) manager.cancel(visible.bot.tag, REPLY_ID)
+        if (visible is Visible.Chat) {
+            manager.cancel(visible.bot.tag, REPLY_ID)
+            manager.cancel(visible.bot.tag, ROUTINE_ID)
+        }
     }
 
     /** Says on the approval's notification why the answer given there did not reach the hub. */
@@ -116,26 +255,37 @@ class Notifier(private val context: Context) {
         post(key, machine, approval, problem)
     }
 
+    /** Says on the waiting session's notification why the answer given there did not reach it. */
+    @Synchronized
+    fun unanswered(key: SessionKey, problem: String) {
+        val machine = machines.find { it.id == key.machineId } ?: return
+        val session = machine.sessions.find { it.id == key.sessionId } ?: return
+        if (key in blocked) post(key, machine, session, problem)
+    }
+
     /**
-     * Shows the end of [bot]'s answer, unless its chat is on screen. Tapping
-     * it opens the chat.
+     * Shows the end of [bot]'s answer to the message numbered [seq], unless
+     * its chat is on screen: as a routine's result when a routine asked.
+     * Tapping it opens the chat.
      */
     @Synchronized
-    fun answered(bot: BotKey, conversation: List<ChatMessage>) {
+    fun answered(bot: BotKey, seq: ULong, conversation: List<ChatMessage>) {
         if (!manager.areNotificationsEnabled()) return
         if (visible == Visible.Chat(bot)) return
         val reply = conversation.lastOrNull { it.role == ChatRole.BOT || it.role == ChatRole.PROBLEM } ?: return
-        val text = if (reply.role == ChatRole.BOT) Markdown.plain(reply.text) else reply.text
-        val notification = NotificationCompat.Builder(context, CHANNEL_REPLIES)
-            .setSmallIcon(R.drawable.ic_notification)
+        val text = (if (reply.role == ChatRole.BOT) Markdown.plain(reply.text) else reply.text).take(REPLY_PREVIEW_CHARS)
+        val routine = conversation.find { it.seq == seq }?.takeIf { it.role == ChatRole.ROUTINE }
+        val kind = if (routine != null) NotificationKind.Routines else NotificationKind.Replies
+        val notification = builder(kind)
             .setContentTitle(title(bot))
-            .setContentText(text.take(REPLY_PREVIEW_CHARS))
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text.take(REPLY_PREVIEW_CHARS)))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setSubText(routine?.let { context.getString(R.string.notification_routine, it.text) })
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentIntent(open(Destination.Chat(bot), bot.hashCode()))
             .setAutoCancel(true)
             .build()
-        manager.notify(bot.tag, REPLY_ID, notification)
+        manager.notify(bot.tag, if (routine != null) ROUTINE_ID else REPLY_ID, notification)
     }
 
     /** Shows what a bot or device on [machineId] wants the user to see. Tapping it opens the bot's chat. */
@@ -144,8 +294,7 @@ class Notifier(private val context: Context) {
         if (!manager.areNotificationsEnabled()) return
         val bot = notice.bot?.let { BotKey(machineId, it) }
         val id = noticeIds.incrementAndGet()
-        val notification = NotificationCompat.Builder(context, CHANNEL_NOTICES)
-            .setSmallIcon(R.drawable.ic_notification)
+        val notification = builder(NotificationKind.Notices)
             .setContentTitle(notice.title)
             .setContentText(notice.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(notice.body))
@@ -171,8 +320,7 @@ class Notifier(private val context: Context) {
             } else {
                 resources.getQuantityString(R.plurals.notification_watching, sessions, sessions)
             }
-        return NotificationCompat.Builder(context, CHANNEL_CONNECTION)
-            .setSmallIcon(R.drawable.ic_notification)
+        return builder(NotificationKind.Connection)
             .setContentTitle(title)
             .setContentText(
                 resources.getQuantityString(R.plurals.notification_machines, machines.size, connected, machines.size),
@@ -190,7 +338,7 @@ class Notifier(private val context: Context) {
      */
     fun call(call: CallState, end: PendingIntent): Notification {
         val bot = Person.Builder().setName(title(call.bot)).setImportant(true).build()
-        return NotificationCompat.Builder(context, CHANNEL_CALLS)
+        return NotificationCompat.Builder(context, NotificationKind.Calls.channel)
             .setSmallIcon(R.drawable.ic_call)
             .setStyle(NotificationCompat.CallStyle.forOngoingCall(bot, end))
             .setContentText(context.getString(call.phase.label))
@@ -202,15 +350,8 @@ class Notifier(private val context: Context) {
             .build()
     }
 
-    private fun channel(id: String, importance: Int, name: Int, description: Int) {
-        manager.createNotificationChannel(
-            NotificationChannelCompat.Builder(id, importance)
-                .setName(context.getString(name))
-                .setDescription(context.getString(description))
-                .setShowBadge(id != CHANNEL_CONNECTION)
-                .build(),
-        )
-    }
+    private fun builder(kind: NotificationKind): NotificationCompat.Builder =
+        NotificationCompat.Builder(context, kind.channel).setSmallIcon(R.drawable.ic_notification)
 
     private fun sees(session: SessionKey): Boolean =
         when (val visible = visible) {
@@ -230,17 +371,71 @@ class Notifier(private val context: Context) {
     private fun title(bot: BotKey): String =
         machines.find { it.id == bot.machineId }?.bots?.find { it.name == bot.name }?.title ?: bot.name
 
-    private fun post(key: SessionKey, machine: MachineState, session: Session) {
+    /**
+     * Reads what the waiting session's terminal ends with, which is what it
+     * asks, and shows it on its notification. The notification is up
+     * already; it is not held back for this.
+     */
+    private fun readQuestion(key: SessionKey) {
+        scope.launch {
+            val text = withTimeoutOrNull(QUESTION_MILLIS) {
+                try {
+                    hubs.read(key, QUESTION_LINES)
+                } catch (_: HubException) {
+                    null
+                }
+            } ?: return@launch
+            val question = text.lines().filter { it.isNotBlank() }.takeLast(QUESTION_SHOWN).joinToString("\n")
+            if (question.isNotEmpty()) asked(key, question)
+        }
+    }
+
+    @Synchronized
+    private fun asked(key: SessionKey, question: String) {
+        if (key !in blocked || sees(key)) return
+        val machine = machines.find { it.id == key.machineId } ?: return
+        val session = machine.sessions.find { it.id == key.sessionId } ?: return
+        questions[key] = question
+        post(key, machine, session, problem = null)
+    }
+
+    /**
+     * A waiting session can be answered from its notification with the keys
+     * that answer most questions; what it asks is shown when it could be
+     * read. [problem] is why an answer given there did not arrive.
+     */
+    private fun post(key: SessionKey, machine: MachineState, session: Session, problem: String?) {
         if (!manager.areNotificationsEnabled()) return
-        val notification = NotificationCompat.Builder(context, CHANNEL_WAITING)
-            .setSmallIcon(R.drawable.ic_notification)
+        val place = listOfNotNull(session.title, session.workspace, machine.name).joinToString(" · ")
+        val text = problem ?: questions[key] ?: place
+        val builder = builder(NotificationKind.Waiting)
             .setContentTitle(context.getString(R.string.notification_blocked_title, session.agent))
-            .setContentText(listOfNotNull(session.title, session.workspace, machine.name).joinToString(" · "))
+            .setContentText(text.replace(Regex("\\s+"), " "))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setSubText(place.takeIf { text != place })
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentIntent(open(Destination.Session(key), key.hashCode()))
+            // Posted again once the question is read; that is not news.
+            .setOnlyAlertOnce(problem == null)
+            .setAutoCancel(true)
+        // A read-only phone can see what is asked but not answer it.
+        if (machine.snapshot?.control == true) {
+            for (answer in answers) builder.addAction(answer(key, answer))
+        }
+        manager.notify(key.tag, WAITING_ID, builder.build())
+    }
+
+    private fun finished(key: SessionKey, machine: MachineState, session: Session) {
+        if (!manager.areNotificationsEnabled()) return
+        val notification = builder(NotificationKind.Finished)
+            .setContentTitle(context.getString(R.string.notification_finished_title, session.agent))
+            .setContentText(listOfNotNull(session.title, session.workspace, machine.name).joinToString(" · "))
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setContentIntent(open(Destination.Session(key), key.hashCode()))
+            .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .build()
-        manager.notify(key.tag, WAITING_ID, notification)
+        manager.notify(key.tag, FINISHED_ID, notification)
     }
 
     /**
@@ -252,8 +447,7 @@ class Notifier(private val context: Context) {
         val asker = approval.bot?.let { title(BotKey(machine.id, it)) }
             ?: context.getString(R.string.approval_from_device)
         val text = problem ?: approval.detail
-        val builder = NotificationCompat.Builder(context, CHANNEL_APPROVALS)
-            .setSmallIcon(R.drawable.ic_notification)
+        val builder = builder(NotificationKind.Approvals)
             .setContentTitle(approval.title)
             // Folded, a notification has one line: the detail, often laid-out JSON, is run together for it.
             .setContentText(text.replace(Regex("\\s+"), " "))
@@ -270,19 +464,22 @@ class Notifier(private val context: Context) {
     }
 
     private fun decision(key: ApprovalKey, allow: Boolean): NotificationCompat.Action {
-        val intent = PendingIntent.getBroadcast(
-            context,
-            0,
-            ApprovalReceiver.intent(context, key, allow),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
         val label = context.getString(if (allow) R.string.allow else R.string.deny)
-        return NotificationCompat.Action.Builder(null, label, intent)
+        return NotificationCompat.Action.Builder(null, label, broadcast(AnswerReceiver.decision(context, key, allow)))
             // Allowing lets a bot act for the user, so a locked phone asks
             // who is holding it first. Anyone may say no.
             .setAuthenticationRequired(allow)
             .build()
     }
+
+    /** Answering an agent's question can let it run a command, so a locked phone asks who is holding it. */
+    private fun answer(key: SessionKey, answer: String): NotificationCompat.Action =
+        NotificationCompat.Action.Builder(null, answer, broadcast(AnswerReceiver.keys(context, key, answer)))
+            .setAuthenticationRequired(true)
+            .build()
+
+    private fun broadcast(intent: Intent): PendingIntent =
+        PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
     private fun open(destination: Destination, requestCode: Int): PendingIntent =
         activity(destination.intent(context), requestCode)
@@ -303,15 +500,11 @@ class Notifier(private val context: Context) {
     private val BotKey.tag: String get() = "reply/$machineId/$name"
 
     private companion object {
-        const val CHANNEL_CONNECTION = "connection"
-        const val CHANNEL_WAITING = "waiting"
-        const val CHANNEL_APPROVALS = "approvals"
-        const val CHANNEL_REPLIES = "replies"
-        const val CHANNEL_NOTICES = "notices"
-        const val CHANNEL_CALLS = "calls"
         const val WAITING_ID = 1
         const val APPROVAL_ID = 3
         const val REPLY_ID = 4
+        const val FINISHED_ID = 5
+        const val ROUTINE_ID = 6
         const val NOTICE_TAG = "notice"
     }
 }
