@@ -3,9 +3,11 @@
 
 pub mod apps;
 pub mod bots;
+pub mod connectors;
 pub mod devices;
 pub mod herdr;
 pub mod identity;
+pub mod oauth;
 pub mod routines;
 pub mod store;
 pub mod transcript;
@@ -35,9 +37,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
-    Approval, Bot, ChatMessage, Command, EngineChoice, MAX_ARCHIVE_BYTES, MAX_MESSAGE_BYTES,
-    PROTOCOL_VERSION, PairingCode, PairingLink, Request, Role, ServerMessage, Session,
-    VoiceSettings,
+    Approval, Bot, ChatMessage, Command, Connector, EngineChoice, MAX_ARCHIVE_BYTES,
+    MAX_MESSAGE_BYTES, PROTOCOL_VERSION, PairingCode, PairingLink, Request, Role, ServerMessage,
+    Session, VoiceSettings,
 };
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast::error::RecvError;
@@ -56,7 +58,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
-use apps::{App, Rule, Server};
+use apps::{App, Fault, Rule, Server};
 use archive::Unpacked;
 use bots::Definition;
 use chrono::Local;
@@ -158,6 +160,10 @@ struct Hub {
     /// Running app servers by app name. Each has its own lock, so a slow
     /// call to one app does not hold up another.
     apps: tokio::sync::Mutex<HashMap<String, Slot>>,
+    /// Reaches the services of apps and signs in to them.
+    http: reqwest::Client,
+    /// Sign-ins the user is in the middle of, by app.
+    signins: oauth::SignIns,
     /// App calls waiting for the user's decision.
     waiting: Mutex<BTreeMap<u64, Waiting>>,
     /// A serialized [`ServerMessage::Approvals`].
@@ -227,6 +233,8 @@ enum Outcome {
     Engines(Vec<EngineChoice>),
     Voice(Option<VoiceSettings>),
     Retrying(u64),
+    Connectors(Vec<Connector>),
+    SignIn(oauth::Started),
 }
 
 /// The answer to a command that ran beside its connection, and the
@@ -271,12 +279,21 @@ fn permit(device: &Device, command: &Command) -> Result<()> {
             | Command::Voice
             | Command::Memory { .. }
             | Command::UserNotes
+            | Command::Connectors
             | Command::ExportBot { .. }
             | Command::Pull { .. }
             | Command::EndTransfer { .. }
     );
     if !device.control && !reads {
         bail!("this device is paired read-only");
+    }
+    Ok(())
+}
+
+/// Refuses what only a person may do: a bot's own login cannot.
+fn no_bot(device: &Device, what: &str) -> Result<()> {
+    if device.name.starts_with("bot:") {
+        bail!("bots cannot {what}");
     }
     Ok(())
 }
@@ -346,6 +363,7 @@ impl Hub {
                     cwd: bot.cwd.as_ref().map(|p| p.display().to_string()),
                     busy: busy.contains(&bot.name),
                     routines: bot.routines.clone(),
+                    connectors: bot.connectors.clone(),
                 })
                 .collect()
         };
@@ -569,8 +587,14 @@ impl Hub {
         self.approvals_json.send_replace(json.into());
     }
 
-    /// The app's configuration and the slot its server runs in.
-    async fn app(&self, name: &str) -> Result<(App, Slot)> {
+    /// The app's configuration and the slot its server runs in. A bot gets
+    /// only the apps chosen for it.
+    async fn app(&self, bot: Option<&str>, name: &str) -> Result<(App, Slot)> {
+        if let Some(bot) = bot
+            && !self.may_use(bot, name)
+        {
+            bail!("`{name}` is not one of the apps this bot may use");
+        }
         let app = apps::load(&self.config.home)?
             .into_iter()
             .find(|a| a.name == name)
@@ -585,23 +609,84 @@ impl Hub {
         Ok((app, slot))
     }
 
+    /// Stops the app's server, if it runs; the next use starts it again.
+    async fn stop_app(&self, name: &str) {
+        let slot = self.apps.lock().await.remove(name);
+        if let Some(slot) = slot {
+            *slot.lock().await = None;
+        }
+    }
+
+    /// Whether the bot may use the app, by the bot's definition.
+    fn may_use(&self, bot: &str, app: &str) -> bool {
+        let bots = self.bots.lock().expect("bots lock");
+        bots.iter()
+            .find(|b| b.name == bot)
+            .is_some_and(|b| b.may_use(app))
+    }
+
+    /// The app `name`, which is signed in to in a browser, once everything
+    /// the user has to type in for that is there.
+    fn signed_in_app(&self, name: &str) -> Result<App> {
+        let home = &self.config.home;
+        let app = apps::load(home)?
+            .into_iter()
+            .find(|a| a.name == name)
+            .with_context(|| format!("`{name}` is not added; add it first"))?;
+        let oauth = app
+            .oauth
+            .as_ref()
+            .with_context(|| format!("`{name}` is not signed in to in a browser"))?;
+        let vault = self.vault();
+        if oauth.secrets().any(|secret| !vault.has(secret)) {
+            bail!("type in what `{name}` asks for first; see `mph connectors`");
+        }
+        Ok(app)
+    }
+
+    /// After a sign-in: the app starts again with it, and is worth a try.
+    async fn signed_in(&self, name: &str) -> Result<()> {
+        self.stop_app(name).await;
+        connectors::note(&self.config.home, name, None)
+    }
+
+    /// What people call the app: its title in the catalogue, or its name.
+    fn app_title(&self, name: &str) -> String {
+        connectors::entry(&self.config.home, name)
+            .map_or_else(|_| name.to_owned(), |entry| entry.title)
+    }
+
     /// The app's server, started now if it is not running, has exited, or
-    /// was started from a configuration that has since changed.
+    /// was started from a configuration that has since changed. Whether it
+    /// started is noted for the list of connectors.
     async fn server<'a>(
         &self,
         app: &App,
         running: &'a mut Option<Running>,
     ) -> Result<&'a mut Server> {
+        let now = chrono::Utc::now().timestamp();
         if running
             .as_ref()
-            .is_none_or(|r| r.app != *app || r.server.exited)
+            .is_none_or(|r| r.app != *app || r.server.spent(now))
         {
             // Stop the old one first: two servers of one app may fight over
             // the same files or ports.
             *running = None;
-            let server = Server::start(app, &self.vault())
-                .await
-                .with_context(|| format!("app `{}`", app.name))?;
+            let home = &self.config.home;
+            let server = match Server::start(app, &self.vault(), &self.http).await {
+                Ok(server) => {
+                    connectors::note(home, &app.name, None)?;
+                    server
+                }
+                Err(e) => {
+                    // Missing a key or a sign-in is a state of its own.
+                    if Fault::of(&e) != Some(&Fault::SignIn) {
+                        let sentence = Fault::sentence(&self.app_title(&app.name), &e);
+                        connectors::note(home, &app.name, Some(sentence))?;
+                    }
+                    return Err(e.context(format!("app `{}`", app.name)));
+                }
+            };
             *running = Some(Running {
                 app: app.clone(),
                 server,
@@ -613,8 +698,8 @@ impl Hub {
             .server)
     }
 
-    async fn app_tool_list(&self, name: &str) -> Result<Vec<apps::Tool>> {
-        let (app, slot) = self.app(name).await?;
+    async fn app_tool_list(&self, bot: Option<&str>, name: &str) -> Result<Vec<apps::Tool>> {
+        let (app, slot) = self.app(bot, name).await?;
         let mut running = slot.lock().await;
         let server = self.server(&app, &mut running).await?;
         Ok(server.tools.clone())
@@ -668,7 +753,7 @@ impl Hub {
             .ok()
             .filter(Value::is_object)
             .context("the arguments must be a JSON object")?;
-        let (app, slot) = self.app(name).await?;
+        let (app, slot) = self.app(bot, name).await?;
         let rule = {
             let mut running = slot.lock().await;
             let server = self.server(&app, &mut running).await?;
@@ -701,11 +786,38 @@ impl Hub {
                 bail!("`{tool}` is never done for a bot; ask the user to do it themselves")
             }
         }
-        let mut running = slot.lock().await;
-        self.server(&app, &mut running)
-            .await?
-            .call(tool, arguments)
-            .await
+        let mut answer = None;
+        loop {
+            let outcome = {
+                let mut running = slot.lock().await;
+                self.server(&app, &mut running)
+                    .await?
+                    .call(tool, &arguments, answer.as_ref())
+                    .await?
+            };
+            let confirm = match outcome {
+                apps::Outcome::Text(text) => return Ok(text),
+                apps::Outcome::Confirm(_) if answer.is_some() => {
+                    bail!("`{name}` asked again after it had its answer; the call was not made")
+                }
+                apps::Outcome::Confirm(confirm) => confirm,
+            };
+            // The service asks before it acts. Where the user already
+            // approved this very call, that is their answer; otherwise they
+            // are asked now, in the service's words.
+            let allow = match rule {
+                Rule::Ask => true,
+                _ => {
+                    let title = format!("{name}: {tool}");
+                    let detail = match confirm.question.is_empty() {
+                        true => confirm.message.clone(),
+                        false => format!("{}\n\n{}", confirm.message, confirm.question),
+                    };
+                    self.ask(bot, title, detail).await == Verdict::Allowed
+                }
+            };
+            answer = Some(confirm.answer(allow));
+        }
     }
 
     fn decide(&self, device: &Device, id: u64, allow: bool) -> Result<()> {
@@ -1119,11 +1231,18 @@ impl Hub {
                 self.reload_bots()?;
             }
             Command::Apps => {
-                let names: Vec<String> = apps::load(home)?.into_iter().map(|a| a.name).collect();
+                let bot = device.name.strip_prefix("bot:");
+                let names: Vec<String> = apps::load(home)?
+                    .into_iter()
+                    .map(|a| a.name)
+                    .filter(|name| bot.is_none_or(|bot| self.may_use(bot, name)))
+                    .collect();
                 return Ok(Outcome::Text(names.join("\n")));
             }
             Command::AppTools { app } => {
-                let tools = self.app_tool_list(&app).await?;
+                let tools = self
+                    .app_tool_list(device.name.strip_prefix("bot:"), &app)
+                    .await?;
                 return Ok(Outcome::Text(serde_json::to_string_pretty(&tools)?));
             }
             Command::AppCall {
@@ -1138,6 +1257,79 @@ impl Hub {
                     .map(Outcome::Text);
             }
             Command::Decide { approval, allow } => self.decide(device, approval, allow)?,
+            Command::Connectors => {
+                return connectors::list(home, &self.vault()).map(Outcome::Connectors);
+            }
+            Command::AddConnector { connector } => {
+                no_bot(device, "add connectors")?;
+                connectors::add(home, &connector)?;
+            }
+            Command::RemoveConnector { connector, forget } => {
+                no_bot(device, "remove connectors")?;
+                oauth::cancel(&self.signins, &connector);
+                connectors::remove(home, &self.vault(), &connector, forget)?;
+                self.stop_app(&connector).await;
+            }
+            Command::SetConnectorSecret {
+                connector,
+                key,
+                secret,
+            } => {
+                // A bot that could change a key could point a connector at
+                // an account of its choosing.
+                no_bot(device, "change secrets")?;
+                connectors::set_secret(home, &self.vault(), &connector, &key, &secret)?;
+                self.stop_app(&connector).await;
+            }
+            Command::SignIn { connector } => {
+                no_bot(device, "sign in")?;
+                let app = self.signed_in_app(&connector)?;
+                return oauth::start(&self.http, &self.vault(), &app, &self.signins)
+                    .await
+                    .map(Outcome::SignIn);
+            }
+            Command::FinishSignIn {
+                connector,
+                redirect,
+            } => {
+                no_bot(device, "sign in")?;
+                oauth::finish(
+                    &self.http,
+                    &self.vault(),
+                    &self.signins,
+                    &connector,
+                    &redirect,
+                )
+                .await?;
+                self.signed_in(&connector).await?;
+            }
+            Command::AwaitSignIn { connector } => {
+                no_bot(device, "sign in")?;
+                oauth::wait(&self.vault(), &self.signins, &connector).await?;
+                self.signed_in(&connector).await?;
+            }
+            Command::CheckConnector { connector } => {
+                no_bot(device, "check connectors")?;
+                self.stop_app(&connector).await;
+                if let Err(e) = self.app_tool_list(None, &connector).await {
+                    bail!(Fault::sentence(&self.app_title(&connector), &e));
+                }
+            }
+            Command::SetBotConnectors { bot, connectors } => {
+                no_bot(device, "choose connectors")?;
+                if let Some(chosen) = &connectors {
+                    let known: Vec<String> = connectors::catalogue(home)?
+                        .into_iter()
+                        .map(|entry| entry.name().to_owned())
+                        .chain(apps::written(home)?.into_iter().map(|app| app.name))
+                        .collect();
+                    if let Some(unknown) = chosen.iter().find(|name| !known.contains(name)) {
+                        bail!("there is no connector or app `{unknown}`");
+                    }
+                }
+                bots::set_connectors(home, &bot, connectors)?;
+                self.reload_bots()?;
+            }
             Command::Memory { bot } => return bots::read_memory(home, &bot).map(Outcome::Text),
             Command::SetMemory { bot, text } => bots::write_memory(home, &bot, &text)?,
             Command::UserNotes => return bots::read_user_notes(home).map(Outcome::Text),
@@ -1286,6 +1478,14 @@ impl Hub {
             Ok(Outcome::Engines(engines)) => ServerMessage::Engines { id, engines },
             Ok(Outcome::Voice(voice)) => ServerMessage::Voice { id, voice },
             Ok(Outcome::Retrying(seq)) => ServerMessage::Retrying { id, seq },
+            Ok(Outcome::Connectors(connectors)) => ServerMessage::Connectors { id, connectors },
+            Ok(Outcome::SignIn(started)) => ServerMessage::SignIn {
+                id,
+                url: started.url,
+                code: started.code,
+                redirect: started.redirect,
+                expires: started.expires,
+            },
             Err(e) => ServerMessage::Failed {
                 id,
                 message: format!("{e:#}"),
@@ -1458,7 +1658,11 @@ impl Hub {
                                 following.remove(&session);
                                 serde_json::to_string(&ServerMessage::Done { id })?
                             }
-                            Command::AppCall { .. } => {
+                            Command::AppCall { .. }
+                            | Command::SignIn { .. }
+                            | Command::FinishSignIn { .. }
+                            | Command::AwaitSignIn { .. }
+                            | Command::CheckConnector { .. } => {
                                 // An app call may wait minutes for the user. It
                                 // runs beside the connection so everything else
                                 // keeps flowing, and ends with the connection.
@@ -1585,6 +1789,13 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         busy: Mutex::new(HashSet::new()),
         skipped: Mutex::new(Vec::new()),
         apps: tokio::sync::Mutex::new(HashMap::new()),
+        // A sign-in is not sent on to another address: what was posted
+        // there is for that one.
+        http: reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .context("cannot set up HTTP")?,
+        signins: Mutex::new(HashMap::new()),
         waiting: Mutex::new(BTreeMap::new()),
         approvals_json: watch::Sender::new("".into()),
         next_approval: AtomicU64::new(1),

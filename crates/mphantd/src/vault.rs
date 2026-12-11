@@ -3,6 +3,10 @@
 //! The names of the stored secrets are kept in `vault.json`, so they can be
 //! listed without unlocking anything. The secrets themselves go to a
 //! [`Backend`].
+//!
+//! A name is 1 to 64 of `a-z`, `0-9`, `-` and `.`. Names with a dot are the
+//! hub's own: `<connector>.<key>` is what a connector was given, and
+//! `<connector>.oauth` its sign-in.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -11,7 +15,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::bots::valid_name;
 use crate::store;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +57,7 @@ impl Backend {
     }
 }
 
+#[derive(Clone)]
 pub struct Vault {
     pub home: PathBuf,
     pub backend: Backend,
@@ -68,9 +72,18 @@ fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T>
     }
 }
 
+/// Whether `name` can name a secret.
+pub fn valid_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && !name.starts_with(['-', '.'])
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+}
+
 fn check(name: &str) -> Result<()> {
     if !valid_name(name) {
-        bail!("secret names are 1 to 32 of a-z, 0-9 and `-`");
+        bail!("secret names are 1 to 64 of a-z, 0-9, `-` and `.`");
     }
     Ok(())
 }
@@ -181,6 +194,11 @@ impl Vault {
                 .remove(name)
                 .context("the secret is missing from vault-secrets.json"),
         }
+    }
+
+    /// Whether a secret named `name` is stored. Unlocks nothing.
+    pub fn has(&self, name: &str) -> bool {
+        self.names().is_ok_and(|names| names.contains(name))
     }
 
     pub fn remove(&self, name: &str) -> Result<()> {

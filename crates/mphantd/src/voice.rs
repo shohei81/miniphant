@@ -307,9 +307,9 @@ fn instructions(hub: &Hub, bot: &Definition, recent: &[ChatMessage]) -> Result<S
 
 /// The bot's tools in the shape the realtime protocol wants, plus the one
 /// that reaches the bot's engine.
-async fn tools(hub: &Hub) -> Vec<Value> {
+async fn tools(hub: &Hub, bot: &Definition) -> Vec<Value> {
     let mut tools: Vec<Value> = hub
-        .tools_for_models()
+        .tools_for_models(bot)
         .await
         .into_iter()
         .map(|mut tool| {
@@ -414,7 +414,7 @@ pub(crate) async fn call(
     let state = hub.call_state(&bot)?;
     let recent = hub.history(&bot.name, RECALLED_MESSAGES)?;
     let told = instructions(&hub, &bot, &recent)?;
-    for update in session(&line, &told, tools(&hub).await) {
+    for update in session(&line, &told, tools(&hub, &bot).await) {
         sink.send(Message::text(update.to_string())).await?;
     }
 

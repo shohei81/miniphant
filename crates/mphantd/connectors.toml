@@ -1,0 +1,164 @@
+# The connectors a hub offers. A file of the same shape at
+# `<home>/connectors.toml` adds entries, and replaces those of the same name.
+#
+# Each entry takes the fields of an app in `apps.toml`, plus:
+#   title, description, kind   what people see
+#   source                     the server's project or documentation page
+#   requires                   what has to be installed on the hub's machine
+#   [[connector.secret]]       what the user types in: key, label, help, link,
+#                              optional
+# `secret:<key>` in `env`, `headers`, `oauth.client_id` and
+# `oauth.client_secret` stands for what the user typed for that key, kept in
+# the vault as `<connector>.<key>`.
+#
+# Approvals: paying is always refused, and a tool that sends, shares, posts,
+# deletes or says it destroys something waits for the user. `ask`, `allow`
+# and `refuse` tune that per connector; the strictest match wins.
+
+# Google's own MCP servers for Workspace. Google signs in only clients that
+# are registered with it, and an open project cannot ship one: the user
+# creates a "Desktop app" OAuth client in their own Google Cloud project.
+# Google's sign-in by code does not cover these scopes, so the browser has to
+# come back to the hub: on the hub's machine that happens by itself, from a
+# phone the app hands the address back.
+
+[[connector]]
+name = "gmail"
+title = "Gmail"
+description = "Read, search, draft and label mail in a Gmail account."
+kind = "mail"
+source = "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server"
+url = "https://gmailmcp.googleapis.com/mcp/v1"
+# Gmail asks itself before it sends or deletes: the user's answer here is
+# passed on for that one call only.
+confirm = "ALLOW_ONCE"
+ask = ["*send*", "*trash*", "*delete*", "*modify*", "*label*"]
+refuse = ["*forward*"]
+[connector.oauth]
+client_id = "secret:client-id"
+client_secret = "secret:client-secret"
+scopes = [
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/gmail.compose",
+  "https://www.googleapis.com/auth/gmail.labels",
+]
+params = { access_type = "offline", prompt = "consent" }
+[[connector.secret]]
+key = "client-id"
+label = "OAuth client ID"
+help = "In Google Cloud: enable the Gmail API and the Gmail MCP API, configure the OAuth consent screen with yourself as a test user, then Credentials → Create credentials → OAuth client ID → Desktop app. Paste its client ID."
+link = "https://console.cloud.google.com/apis/credentials"
+[[connector.secret]]
+key = "client-secret"
+label = "OAuth client secret"
+help = "The client secret shown next to that client ID. For a desktop client it is not truly secret, but it is still kept only in the vault."
+link = "https://console.cloud.google.com/apis/credentials"
+
+[[connector]]
+name = "google-calendar"
+title = "Google Calendar"
+description = "See the calendar, find free time, create and change events."
+kind = "calendar"
+source = "https://developers.google.com/workspace/guides/configure-mcp-servers"
+url = "https://calendarmcp.googleapis.com/mcp/v1"
+confirm = "ALLOW_ONCE"
+ask = ["create_*", "update_*", "*delete*", "*respond*"]
+[connector.oauth]
+client_id = "secret:client-id"
+client_secret = "secret:client-secret"
+scopes = ["https://www.googleapis.com/auth/calendar"]
+params = { access_type = "offline", prompt = "consent" }
+[[connector.secret]]
+key = "client-id"
+label = "OAuth client ID"
+help = "In Google Cloud: enable the Google Calendar API and the Calendar MCP API, configure the OAuth consent screen with yourself as a test user, then Credentials → Create credentials → OAuth client ID → Desktop app. The client made for Gmail works too."
+link = "https://console.cloud.google.com/apis/credentials"
+[[connector.secret]]
+key = "client-secret"
+label = "OAuth client secret"
+help = "The client secret shown next to that client ID."
+link = "https://console.cloud.google.com/apis/credentials"
+
+[[connector]]
+name = "google-drive"
+title = "Google Drive"
+description = "Find, read and create files in Google Drive."
+kind = "files"
+source = "https://developers.google.com/workspace/guides/configure-mcp-servers"
+url = "https://drivemcp.googleapis.com/mcp/v1"
+confirm = "ALLOW_ONCE"
+ask = ["create_*", "update_*", "*share*", "*permission*", "*move*"]
+refuse = ["*delete*"]
+[connector.oauth]
+client_id = "secret:client-id"
+client_secret = "secret:client-secret"
+scopes = ["https://www.googleapis.com/auth/drive"]
+params = { access_type = "offline", prompt = "consent" }
+[[connector.secret]]
+key = "client-id"
+label = "OAuth client ID"
+help = "In Google Cloud: enable the Google Drive API and the Drive MCP API, configure the OAuth consent screen with yourself as a test user, then Credentials → Create credentials → OAuth client ID → Desktop app. The client made for Gmail works too."
+link = "https://console.cloud.google.com/apis/credentials"
+[[connector.secret]]
+key = "client-secret"
+label = "OAuth client secret"
+help = "The client secret shown next to that client ID."
+link = "https://console.cloud.google.com/apis/credentials"
+
+# Notion's hosted server. It describes its own sign-in and lets Miniphant
+# register itself, so there is nothing to type in.
+[[connector]]
+name = "notion"
+title = "Notion"
+description = "Search, read and write pages and databases in a Notion workspace."
+kind = "notes"
+source = "https://developers.notion.com/docs/mcp"
+url = "https://mcp.notion.com/mcp"
+ask = ["*create*", "*update*", "*move*", "*duplicate*", "*comment*"]
+[connector.oauth]
+
+# Doist's hosted Todoist server; signed in to like Notion.
+[[connector]]
+name = "todoist"
+title = "Todoist"
+description = "See, add, complete and reschedule tasks and projects in Todoist."
+kind = "tasks"
+source = "https://github.com/Doist/todoist-ai"
+url = "https://ai.todoist.net/mcp"
+ask = ["*delete*", "*share*", "*assign*"]
+[connector.oauth]
+
+# Brave's server for its Search API, run on the hub's machine.
+[[connector]]
+name = "brave-search"
+title = "Brave Search"
+description = "Search the web, news, images and videos with the Brave Search API."
+kind = "search"
+source = "https://github.com/brave/brave-search-mcp-server"
+requires = "Node.js 22 or later (`npx`)"
+command = ["npx", "-y", "@brave/brave-search-mcp-server@2.2.0"]
+env = { BRAVE_API_KEY = "secret:api-key", BRAVE_MCP_TRANSPORT = "stdio" }
+[[connector.secret]]
+key = "api-key"
+label = "API key"
+help = "Sign up for the Brave Search API (it has a free plan), then create a key under API Keys."
+link = "https://api-dashboard.search.brave.com/app/keys"
+
+# GitHub's hosted server. GitHub's own sign-in needs an OAuth app with a
+# secret; a fine-grained personal access token does the same with less
+# setup and lets the user choose exactly which repositories it reaches.
+[[connector]]
+name = "github"
+title = "GitHub"
+description = "Read code, issues and pull requests, and open or comment on them."
+kind = "code"
+source = "https://github.com/github/github-mcp-server"
+url = "https://api.githubcopilot.com/mcp/"
+headers = { Authorization = "Bearer secret:token" }
+ask = ["create_*", "update_*", "add_*", "merge_*", "push_*", "assign_*", "request_*", "fork_*", "*comment*"]
+refuse = ["delete_*"]
+[[connector.secret]]
+key = "token"
+label = "Personal access token"
+help = "On GitHub: Settings → Developer settings → Fine-grained tokens → Generate new token. Choose the repositories, and grant read (and if bots may change things, write) access to Contents, Issues and Pull requests."
+link = "https://github.com/settings/personal-access-tokens/new"

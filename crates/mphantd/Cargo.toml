@@ -33,6 +33,7 @@ flate2 = "1.1.11"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 
 [dev-dependencies]
+reqwest = { version = "0.13.5", default-features = false }
 base64 = "0.23.1"
 futures-util = "0.3.34"
 mphant-client = { path = "../mphant-client" }

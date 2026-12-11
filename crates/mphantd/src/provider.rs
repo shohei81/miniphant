@@ -242,7 +242,7 @@ impl Model {
             None => None,
         };
         let system = json!({"role": "system", "content": bots::instructions(home, bot, None)?});
-        let tools = hub.tools_for_models().await;
+        let tools = hub.tools_for_models(bot).await;
         let url = format!("{base_url}/chat/completions");
 
         let mut context = self.context.clone();
@@ -427,9 +427,10 @@ impl Model {
 }
 
 impl Hub {
-    /// Every tool a model may call: the bot's own and those of the apps.
-    /// An app that does not start is left out and reported in the log.
-    pub(crate) async fn tools_for_models(&self) -> Vec<Value> {
+    /// Every tool a model may call as `bot`: its own and those of the apps
+    /// it may use. An app that does not start is left out and reported in
+    /// the log.
+    pub(crate) async fn tools_for_models(&self, bot: &Definition) -> Vec<Value> {
         let mut tools = own_tools();
         let apps = match apps::load(&self.config.home) {
             Ok(apps) => apps,
@@ -438,8 +439,8 @@ impl Hub {
                 return tools;
             }
         };
-        for app in apps {
-            let listed = match self.app_tool_list(&app.name).await {
+        for app in apps.into_iter().filter(|app| bot.may_use(&app.name)) {
+            let listed = match self.app_tool_list(Some(&bot.name), &app.name).await {
                 Ok(listed) => listed,
                 Err(e) => {
                     eprintln!("mphd: {e:#}");

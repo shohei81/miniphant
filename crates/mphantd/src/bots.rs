@@ -240,6 +240,9 @@ struct Manifest {
     /// The vault secret holding the key for `base_url`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<String>,
+    /// The connectors and apps the bot may use; all when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    connectors: Option<Vec<String>>,
 }
 
 /// What makes a harness ask the user, through the hub, before it runs a
@@ -320,9 +323,18 @@ pub struct Definition {
     /// Where the bot works; `dir` when absent.
     pub cwd: Option<PathBuf>,
     pub routines: Vec<Routine>,
+    /// The connectors and apps the bot may use; every one when `None`.
+    pub connectors: Option<Vec<String>>,
 }
 
 impl Definition {
+    /// Whether the bot may use the connector or app `app`.
+    pub fn may_use(&self, app: &str) -> bool {
+        self.connectors
+            .as_ref()
+            .is_none_or(|chosen| chosen.iter().any(|c| c == app))
+    }
+
     pub fn workdir(&self) -> &Path {
         self.cwd.as_deref().unwrap_or(&self.dir)
     }
@@ -371,7 +383,7 @@ impl Definition {
 }
 
 /// Only loopback addresses may be reached without TLS.
-fn encrypted_or_local(base_url: &str) -> bool {
+pub(crate) fn encrypted_or_local(base_url: &str) -> bool {
     let local = |rest: &str| {
         let host = rest.split(['/', ':']).next().unwrap_or_default();
         matches!(host, "127.0.0.1" | "localhost") || rest.starts_with("[::1]")
@@ -498,6 +510,7 @@ pub fn load(home: &Path, name: &str) -> Result<Definition> {
         engine_name: manifest.engine,
         model: manifest.model,
         cwd: manifest.cwd,
+        connectors: manifest.connectors,
     })
 }
 
@@ -575,6 +588,8 @@ fn manifest(
         bail!("a bot needs a title");
     }
     let engine_name = engine_name.trim();
+    // Which connectors it may use does not depend on the engine.
+    let connectors = old.as_ref().and_then(|old| old.connectors.clone());
     let old = old.filter(|old| old.engine == engine_name);
     let (command, asking_mode, base_url, key) = match old {
         Some(old) => (old.command, old.asking_mode, old.base_url, old.key),
@@ -589,6 +604,7 @@ fn manifest(
         asking_mode,
         base_url,
         key,
+        connectors,
     };
     engine(&manifest)?;
     Ok(manifest)
@@ -618,6 +634,18 @@ pub fn edit(
     let manifest = manifest(title, engine_name, model, cwd, Some(old))?;
     store::write_private(&path, toml::to_string(&manifest)?.as_bytes())?;
     write_instructions(&dir, &manifest.title, instructions)
+}
+
+/// Chooses the connectors and apps the bot may use; `None` for all.
+pub fn set_connectors(home: &Path, name: &str, connectors: Option<Vec<String>>) -> Result<()> {
+    let path = dir(home, name)?.join("bot.toml");
+    let mut manifest = read_manifest(&path, name)?;
+    manifest.connectors = connectors.map(|mut chosen| {
+        chosen.sort();
+        chosen.dedup();
+        chosen
+    });
+    store::write_private(&path, toml::to_string(&manifest)?.as_bytes())
 }
 
 pub fn read_instructions(home: &Path, name: &str) -> Result<String> {
@@ -853,7 +881,11 @@ pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result
          plain replies. What you remember is the only thing you keep when a \
          conversation is started over.\n\n"
     ));
-    let apps: Vec<String> = apps::load(home)?.into_iter().map(|a| a.name).collect();
+    let apps: Vec<String> = apps::load(home)?
+        .into_iter()
+        .map(|a| a.name)
+        .filter(|name| bot.may_use(name))
+        .collect();
     match cli {
         Some(cli) => {
             let cli = cli.display();
@@ -950,6 +982,7 @@ mod tests {
             asking_mode: None,
             base_url: None,
             key: None,
+            connectors: None,
         }
     }
 
