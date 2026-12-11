@@ -555,9 +555,90 @@ fn trimmed_folder(folder: &str) -> &str {
     }
 }
 
+/// Accented Latin letters and the plain letters they fold to, for
+/// [`bot_name`]: Latin-1 and Latin Extended-A, as Unicode decomposes them.
+const ACCENTED: &str = "ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝàáâãäåçèéêëìíîïñòóôõöùúûüýÿĀāĂăĄąĆćĈĉĊċČčĎďĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĨĩĪīĬĭĮįİĴĵĶķĹĺĻļĽľŃńŅņŇňŌōŎŏŐőŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽž";
+const PLAIN: &str = "aaaaaaceeeeiiiinooooouuuuyaaaaaaceeeeiiiinooooouuuuyyaaaaaaccccccccddeeeeeeeeeegggggggghhiiiiiiiiijjkkllllllnnnnnnoooooorrrrrrssssssssttttuuuuuuuuuuuuwwyyyzzzzzz";
+
+/// The name a bot titled `title` gets on the hub, as the hub allows bot
+/// names: 1 to 32 of `a-z`, `0-9` and `-`, not starting with `-`. Letters
+/// lose their accents and case; every run of anything else becomes one `-`.
+/// `None` when nothing of `title` is allowed, e.g. a title in Japanese: the
+/// hub then names the bot after its role. The Android app's rule.
+pub fn bot_name(title: &str) -> Option<String> {
+    let mut name = String::new();
+    for c in title.chars() {
+        let c = ACCENTED
+            .chars()
+            .position(|a| a == c)
+            .and_then(|i| PLAIN.chars().nth(i))
+            .unwrap_or(c)
+            .to_ascii_lowercase();
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            name.push(c);
+        } else if !name.is_empty() && !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    name.truncate(32);
+    let name = name.trim_end_matches('-');
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// What stops a new bot titled `title` on a machine whose bots are named
+/// `taken`: no name, or the name of a bot there, which it says.
+pub fn name_problem<'a>(
+    title: &str,
+    mut taken: impl Iterator<Item = &'a str>,
+) -> Option<NameProblem> {
+    if title.trim().is_empty() {
+        return Some(NameProblem::Empty);
+    }
+    let name = bot_name(title.trim())?;
+    taken.any(|t| t == name).then_some(NameProblem::Taken(name))
+}
+
+/// Why a new bot cannot be titled so, before the hub is asked.
+#[derive(Debug, PartialEq)]
+pub enum NameProblem {
+    Empty,
+    Taken(String),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bot_is_named_from_its_title_as_the_hub_allows() {
+        assert_eq!(bot_name("Pal").as_deref(), Some("pal"));
+        assert_eq!(
+            bot_name("  Café Crème! 2 ").as_deref(),
+            Some("cafe-creme-2")
+        );
+        assert_eq!(bot_name("--Ünïcode__bot--").as_deref(), Some("unicode-bot"));
+        assert_eq!(bot_name("秘書"), None);
+        assert_eq!(bot_name(&"a".repeat(40)).map(|n| n.len()), Some(32));
+        assert_eq!(
+            bot_name(&format!("{} b", "a".repeat(31))).as_deref(),
+            Some(&*"a".repeat(31))
+        );
+    }
+
+    #[test]
+    fn a_title_whose_name_a_bot_has_is_refused() {
+        let taken = ["pal", "scribe"];
+        assert_eq!(
+            name_problem(" ", taken.into_iter()),
+            Some(NameProblem::Empty)
+        );
+        assert_eq!(
+            name_problem("PAL", taken.into_iter()),
+            Some(NameProblem::Taken("pal".into()))
+        );
+        assert_eq!(name_problem("Pal 2", taken.into_iter()), None);
+        assert_eq!(name_problem("秘書", taken.into_iter()), None);
+    }
 
     #[test]
     fn new_session_offers_recent_folders_first_each_once() {

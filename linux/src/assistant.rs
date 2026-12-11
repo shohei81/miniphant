@@ -15,7 +15,7 @@ use mphant_protocol::{
 };
 
 use crate::app::App;
-use crate::model::{BotRef, MachineId};
+use crate::model::{BotRef, MachineId, NameProblem, bot_name, name_problem};
 use crate::widgets::{self, Pill, Sheet};
 use crate::{browser, connectors, sheets, transfer};
 
@@ -117,14 +117,18 @@ struct FirstRun {
     machines: Vec<(MachineId, String)>,
     roles: RefCell<Vec<BotRole>>,
     role: RefCell<Option<BotRole>>,
+    /// The name the user gave it, its title.
+    title: RefCell<String>,
+    /// What the user said it should be like, in their own words.
     about: RefCell<Option<String>>,
     routines: RefCell<Vec<String>>,
     /// An engine was chosen in the first run: failures stay on that step.
     tried_engine: Cell<bool>,
 }
 
-/// New bot: what do you want help with, then the role's connectors, what
-/// it will do by itself, and Start. Blank, last, keeps the form.
+/// New bot: its name and what it should be like, then a role to start from
+/// if any, the role's connectors, what it will do by itself, and Start.
+/// Blank, last among the roles, keeps the form.
 pub fn new_bot(app: &Rc<App>) {
     let state = app.state.borrow();
     let machines: Vec<(MachineId, String)> = state
@@ -162,6 +166,7 @@ pub fn new_bot(app: &Rc<App>) {
         roles: RefCell::default(),
         role: RefCell::default(),
         about: RefCell::default(),
+        title: RefCell::default(),
         routines: RefCell::default(),
         tried_engine: Cell::new(false),
     });
@@ -170,7 +175,7 @@ pub fn new_bot(app: &Rc<App>) {
         held.borrow_mut().take();
     });
     run.sheet.present(&app.window);
-    run.load_roles(app);
+    run.name_step(app);
 }
 
 impl FirstRun {
@@ -204,27 +209,10 @@ impl FirstRun {
         self.sheet.fail("");
     }
 
-    fn load_roles(self: &Rc<Self>, app: &Rc<App>) {
-        self.step("What do you want help with?");
-        self.sheet
-            .content
-            .append(&widgets::loading_line("Asking the hub what it offers"));
-        self.sheet.cancel("Cancel");
-        let weak = Rc::downgrade(self);
-        app.call(&self.machine(), Command::Roles, move |app, answer| {
-            let Some(run) = weak.upgrade() else { return };
-            match answer {
-                Ok(ServerMessage::Roles { roles, .. }) => *run.roles.borrow_mut() = roles,
-                // A hub before roles: the form, as before.
-                _ => run.roles.borrow_mut().clear(),
-            }
-            run.choose_role(app);
-        });
-    }
-
-    /// Step 1: one row per role, then Something else and Blank.
-    fn choose_role(self: &Rc<Self>, app: &Rc<App>) {
-        self.step("What do you want help with?");
+    /// Step 1: what it should be called and, optionally, be like. A name a
+    /// bot on the machine has is refused here, before the hub is asked.
+    fn name_step(self: &Rc<Self>, app: &Rc<App>) {
+        self.step("What should your bot be called?");
         let content = &self.sheet.content;
         if self.machines.len() > 1 {
             let names: Vec<String> = self.machines.iter().map(|(_, n)| n.clone()).collect();
@@ -241,37 +229,128 @@ impl FirstRun {
                 };
                 if let Some((id, _)) = run.machines.get(select.selected() as usize) {
                     *run.machine.borrow_mut() = id.clone();
-                    run.load_roles(&app);
+                    run.name_step(&app);
                 }
             });
-            content.append(&group(&[widgets::settings_row(
-                "Machine",
-                "",
-                Some(select.upcast_ref()),
-            )]));
+            content.append(&widgets::field("Machine", &select, None));
         }
+        let name = widgets::entry("Pal");
+        name.set_text(&self.title.borrow());
+        content.append(&widgets::field("Name", &name, None));
+        let taken = widgets::error_line("");
+        taken.set_visible(false);
+        content.append(&taken);
+        let like = widgets::entry("");
+        like.set_text(self.about.borrow().as_deref().unwrap_or_default());
+        content.append(&widgets::field(
+            "What should it be like? (optional)",
+            &like,
+            None,
+        ));
+        self.sheet.cancel("Cancel");
+        let next = widgets::pill("Continue", Pill::Primary);
+        let bots: Vec<String> = app
+            .state
+            .borrow()
+            .machine(&self.machine())
+            .map(|m| m.bots.iter().map(|b| b.name.clone()).collect())
+            .unwrap_or_default();
+        let check = {
+            let (next, taken) = (next.clone(), taken.clone());
+            move |title: &str| {
+                let problem = name_problem(title, bots.iter().map(String::as_str));
+                // Said once there is a name to say it about.
+                let said = match &problem {
+                    Some(NameProblem::Taken(name)) => {
+                        format!("A bot called “{name}” is already there. Choose another name.")
+                    }
+                    _ => String::new(),
+                };
+                taken.set_text(&said);
+                taken.set_visible(!said.is_empty());
+                next.set_sensitive(problem.is_none());
+            }
+        };
+        check(&name.text());
+        let weak = Rc::downgrade(self);
+        name.connect_changed(move |e| {
+            check(&e.text());
+            if let Some(run) = weak.upgrade() {
+                *run.title.borrow_mut() = e.text().to_string();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        like.connect_changed(move |e| {
+            if let Some(run) = weak.upgrade() {
+                let words = e.text().trim().to_owned();
+                *run.about.borrow_mut() = (!words.is_empty()).then_some(words);
+            }
+        });
+        widgets::submits(&next, &[name.upcast_ref(), like.upcast_ref()]);
+        let (weak, app_weak) = (Rc::downgrade(self), Rc::downgrade(app));
+        next.connect_clicked(move |_| {
+            if let (Some(run), Some(app)) = (weak.upgrade(), app_weak.upgrade()) {
+                run.load_roles(&app);
+            }
+        });
+        self.sheet.actions.append(&next);
+        name.grab_focus();
+    }
+
+    fn load_roles(self: &Rc<Self>, app: &Rc<App>) {
+        self.step("Start from a role?");
+        self.sheet
+            .content
+            .append(&widgets::loading_line("Asking the hub what it offers"));
+        self.sheet.cancel("Cancel");
+        let weak = Rc::downgrade(self);
+        app.call(&self.machine(), Command::Roles, move |app, answer| {
+            let Some(run) = weak.upgrade() else { return };
+            match answer {
+                Ok(ServerMessage::Roles { roles, .. }) => *run.roles.borrow_mut() = roles,
+                // A hub before roles: the form, as before.
+                _ => run.roles.borrow_mut().clear(),
+            }
+            run.choose_role(app);
+        });
+    }
+
+    /// Step 2, optional: a role to start from, No starting point for just
+    /// the name and the user's words, or Blank.
+    fn choose_role(self: &Rc<Self>, app: &Rc<App>) {
+        self.step("Start from a role?");
+        let content = &self.sheet.content;
         let roles = self.roles.borrow().clone();
-        let mut rows: Vec<gtk::Widget> = Vec::new();
-        for role in &roles {
-            let (weak, app_weak, chosen) = (Rc::downgrade(self), Rc::downgrade(app), role.clone());
-            rows.push(choice_row(&role.title, &role.summary, move || {
-                if let (Some(run), Some(app)) = (weak.upgrade(), app_weak.upgrade()) {
-                    *run.about.borrow_mut() = None;
-                    run.chose(&app, chosen.clone());
-                }
-            }));
+        let title = self.title.borrow().trim().to_owned();
+        if !roles.is_empty() {
+            content.append(&widgets::text(
+                &format!(
+                    "Optional: a role gives {title} instructions, connectors and routines to start from."
+                ),
+                &["detail"],
+            ));
         }
-        if let Some(assistant) = roles.iter().find(|r| r.name == "assistant").cloned() {
+        let mut rows: Vec<gtk::Widget> = Vec::new();
+        // The role that takes the user's own words.
+        if let Some(own) = roles.iter().find(|r| r.name == "assistant").cloned() {
             let (weak, app_weak) = (Rc::downgrade(self), Rc::downgrade(app));
             rows.push(choice_row(
-                "Something else",
-                "Say in a few words what it should help with",
+                "No starting point",
+                "Just its name and what it should be like",
                 move || {
                     if let (Some(run), Some(app)) = (weak.upgrade(), app_weak.upgrade()) {
-                        run.something_else(&app, assistant.clone());
+                        run.chose(&app, own.clone());
                     }
                 },
             ));
+        }
+        for role in roles.iter().filter(|r| r.name != "assistant") {
+            let (weak, app_weak, chosen) = (Rc::downgrade(self), Rc::downgrade(app), role.clone());
+            rows.push(choice_row(&role.title, &role.summary, move || {
+                if let (Some(run), Some(app)) = (weak.upgrade(), app_weak.upgrade()) {
+                    run.chose(&app, chosen.clone());
+                }
+            }));
         }
         let (weak, app_weak) = (Rc::downgrade(self), Rc::downgrade(app));
         rows.push(choice_row(
@@ -294,39 +373,15 @@ impl FirstRun {
             ));
         }
         content.append(&group(&rows));
-        self.sheet.cancel("Cancel");
-    }
-
-    fn something_else(self: &Rc<Self>, app: &Rc<App>, role: BotRole) {
-        self.step("Something else");
-        let entry = widgets::entry("e.g. my parents' paperwork");
-        self.sheet.content.append(&widgets::field(
-            "In a few words, what should it help with?",
-            &entry,
-            None,
-        ));
         let back = widgets::pill("Back", Pill::Normal);
         let (weak, app_weak) = (Rc::downgrade(self), Rc::downgrade(app));
         back.connect_clicked(move |_| {
             if let (Some(run), Some(app)) = (weak.upgrade(), app_weak.upgrade()) {
-                run.choose_role(&app);
+                run.name_step(&app);
             }
         });
         self.sheet.actions.append(&back);
-        let next = widgets::pill("Continue", Pill::Primary);
-        next.set_sensitive(false);
-        let button = next.clone();
-        entry.connect_changed(move |e| button.set_sensitive(!e.text().trim().is_empty()));
-        widgets::submits(&next, &[entry.upcast_ref()]);
-        let (weak, app_weak, typed) = (Rc::downgrade(self), Rc::downgrade(app), entry.clone());
-        next.connect_clicked(move |_| {
-            if let (Some(run), Some(app)) = (weak.upgrade(), app_weak.upgrade()) {
-                *run.about.borrow_mut() = Some(typed.text().trim().to_owned());
-                run.chose(&app, role.clone());
-            }
-        });
-        self.sheet.actions.append(&next);
-        entry.grab_focus();
+        self.sheet.cancel("Cancel");
     }
 
     fn chose(self: &Rc<Self>, app: &Rc<App>, role: BotRole) {
@@ -345,7 +400,7 @@ impl FirstRun {
         let Some(role) = self.role.borrow().clone() else {
             return;
         };
-        self.step(&format!("{} works best with", role.title));
+        self.step(&format!("{} works best with", self.title.borrow().trim()));
         let list = widgets::vbox(0);
         list.append(&widgets::loading_line("Asking the hub where each stands"));
         self.sheet.content.append(&list);
@@ -513,8 +568,8 @@ impl FirstRun {
         let chosen = self.routines.borrow().clone();
         let command = Command::CreateBotFromRole {
             role: role.name.clone(),
-            name: None,
-            title: None,
+            name: bot_name(self.title.borrow().trim()),
+            title: Some(self.title.borrow().trim().to_owned()),
             engine,
             model,
             about: self.about.borrow().clone(),
