@@ -15,12 +15,17 @@
 #   MPH_LISTEN    the address the hub listens on; default 127.0.0.1:4747,
 #                 which only this machine reaches. A Tailscale address
 #                 (100.x.y.z:4747) lets your other devices reach it.
+#   MPH_VAULT     where the hub keeps app secrets: file (the default), an
+#                 owner-only file in ~/.mphant, or secret-service, the
+#                 desktop's keyring (GNOME Keyring, KWallet; needs
+#                 secret-tool). Secrets stay where they were stored.
 #   MPH_NO_SERVICE=1  install the programs only.
 set -eu
 
 repo=https://github.com/shohei81/miniphant
 bin=${MPH_BIN:-$HOME/.local/bin}
 listen=${MPH_LISTEN:-127.0.0.1:4747}
+vault=${MPH_VAULT:-file}
 unit_dir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 unit=$unit_dir/mphd.service
 
@@ -41,6 +46,11 @@ need() {
 need curl
 need tar
 need sha256sum
+case $vault in
+file) ;;
+secret-service) need secret-tool ;;
+*) fail "MPH_VAULT is file or secret-service, not $vault" ;;
+esac
 
 case $(uname -m) in
 x86_64 | amd64) arch=x86_64 ;;
@@ -105,6 +115,7 @@ Wants=network-online.target
 [Service]
 ExecStart=$bin/mphd
 Environment=MPHANT_LISTEN=$listen
+Environment=MPHANT_VAULT=$vault
 # The hub starts the bots' harnesses, which it finds on this PATH.
 Environment=PATH=$bin:/usr/local/bin:/usr/bin:/bin
 Restart=on-failure
@@ -117,7 +128,14 @@ systemctl --user daemon-reload
 systemctl --user enable mphd.service >/dev/null
 systemctl --user restart mphd.service
 say "mphd runs as a systemd user service, listening on $listen."
-say "It starts when you log in. For it to run while you are logged out:"
-say "  loginctl enable-linger $(id -un)"
+if [ "$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null)" != yes ]; then
+    say "It starts when you log in. For it to run while you are logged out:"
+    say "  loginctl enable-linger $(id -un)"
+fi
+# A hub on every address is paired at the one the device reaches it by.
+case $listen in
+0.0.0.0:* | \[::\]:*) addr="<this machine's address>:${listen##*:}" ;;
+*) addr=$listen ;;
+esac
 say "Pair a device with it:"
-say "  $bin/mphd pair phone --addr $listen"
+say "  $bin/mphd pair phone --addr $addr"

@@ -128,8 +128,22 @@ commands of its `install` and `test` blocks were run by hand instead.
 On Linux, `install.sh` downloads the release's archive for the machine,
 checks it against `SHA256SUMS`, puts `mphd` and `mph` in `~/.local/bin` and
 runs the hub as a systemd user service (`~/.config/systemd/user/mphd.service`).
-`MPH_LISTEN` sets the address. It has been checked with `shellcheck` but
-not run. Neither the hub nor the CLI has been run on Linux yet.
+`MPH_LISTEN` sets the address, `MPH_VAULT=secret-service` keeps app secrets
+in the desktop's keyring instead of a file.
+
+`packaging/linux/test/try.sh <dir>` tries this in a Debian 13 container
+with systemd as init, from a directory with an archive and `SHA256SUMS`
+served the way GitHub serves a release: `install.sh` installs the programs,
+writes and starts the unit, the hub keeps a provider's key in GNOME
+Keyring, a herdr server runs a stand-in agent, and the hub is published on
+the Mac at `127.0.0.1:4790`. Tried on arm64: the CLI on the Mac paired
+with that hub, listed and prompted the session, chatted with a bot on a
+scripted provider, and systemd restarted the hub after it was killed. On
+x86_64, `cargo test` and `cargo clippy` ran with the programs built on
+arm64 for x86_64 and run by Docker's emulator, which cannot run `rustc`
+itself; two hub tests fail there and only there, because the emulator
+reports a missing program as one that started and exited 127. The
+service has not run on x86_64.
 
 ## The Android app
 

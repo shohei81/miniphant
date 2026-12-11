@@ -89,8 +89,9 @@ including what an unsigned build means for updates.
 
 ### From source
 
-You need a Rust toolchain. Miniphant is developed and tested on macOS (Apple
-silicon); the hub and CLI should build on Linux, which is untested.
+You need a Rust toolchain. Miniphant is developed on macOS (Apple silicon).
+The hub and CLI are tested on Linux too: Debian 13 on arm64, and on x86_64
+built for it and tested under emulation.
 
 ```sh
 git clone https://github.com/shohei81/miniphant && cd miniphant
@@ -300,7 +301,11 @@ mph app call mail search '{"query": "from:landlord"}'
 ```
 
 Secrets live in the macOS Keychain, or with `MPHANT_VAULT=file` in an
-owner-only file in the hub's directory (the default on other systems).
+owner-only file in the hub's directory (the default on other systems). On
+Linux, `MPHANT_VAULT=secret-service` keeps them in the desktop's keyring
+(GNOME Keyring, KWallet) through `secret-tool`; it encrypts them with the
+login password, but unlike the Keychain it hands them to any program of the
+same user while it is unlocked.
 
 Before the hub makes a call it decides who has to agree:
 

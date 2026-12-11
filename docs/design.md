@@ -210,7 +210,8 @@ sessions, and manage its own routines. A provider bot gets the same as tools.
   runs. The bot calls `mph app call`; the hub looks up the tool, applies
   the approval rule, and makes the call. Going through the CLI keeps this the
   same for every harness and lets the hub name the bot that asked.
-- **Vault**: app secrets, in the macOS Keychain or an owner-only file. They
+- **Vault**: app secrets, in the macOS Keychain, the Secret Service on
+  Linux (by choice: a server has none), or an owner-only file. They
   enter only the environment of the app's server process.
 - **Approvals**: paying is always refused; sending, sharing, posting,
   publishing and deleting (by tool name or the tool's `destructiveHint`) wait
