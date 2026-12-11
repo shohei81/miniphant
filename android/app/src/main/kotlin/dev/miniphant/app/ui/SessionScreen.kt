@@ -41,11 +41,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.roundToInt
+import dev.miniphant.app.Appearance
 import dev.miniphant.app.CHAT_LIMIT
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
 import dev.miniphant.app.SessionKey
+import dev.miniphant.app.SessionView
 import dev.miniphant.app.SessionStatus
 import dev.miniphant.app.describeStatus
 import dev.miniphant.app.kind
@@ -92,16 +94,11 @@ private val keys = listOf(
     QuickKey("down", "↓", R.string.key_down),
 ) + digits + listOf(QuickKey("y", "y"), QuickKey("n", "n"))
 
-/** How a session is shown: as its conversation, or as its terminal. */
-private enum class SessionView(@param:StringRes val label: Int) {
-    Chat(R.string.bot_chat),
-    Terminal(R.string.session_terminal),
-}
-
 /** One session on a screen of its own. */
 @Composable
 fun SessionScreen(
     hubs: HubRepository,
+    appearance: Appearance,
     machine: MachineState?,
     key: SessionKey,
     onBack: () -> Unit,
@@ -120,10 +117,11 @@ fun SessionScreen(
     var menuOpen by remember { mutableStateOf(false) }
     val search = rememberSearch()
     BackHandler(enabled = search.open, onBack = search::close)
-    // The conversation is the way in wherever the hub can read it; the terminal stays one tap away.
-    var chosen by rememberSaveable { mutableStateOf(SessionView.Chat) }
+    // What the settings say sessions open in; the other view stays one tap away.
+    var chosen by rememberSaveable { mutableStateOf<SessionView?>(null) }
+    val opening by appearance.sessionView.collectAsStateWithLifecycle()
     val chat = known?.chat == true
-    val view = if (chat) chosen else SessionView.Terminal
+    val view = SessionView.shown(chosen, opening, chat)
     val loaded = hubs.sessionChats.collectAsStateWithLifecycle().value[key].orEmpty().size
     // One draft for both views, so switching between them keeps what was typed.
     var prompt by rememberSaveable(key) { mutableStateOf("") }
@@ -161,6 +159,14 @@ fun SessionScreen(
                                     menuOpen = false
                                     search.show()
                                 },
+                            )
+                            MenuItem(
+                                stringResource(R.string.open_herdr_pane),
+                                onClick = {
+                                    menuOpen = false
+                                    commands.send { hubs.openPane(key) }
+                                },
+                                enabled = current != null && machine.controllable,
                             )
                             MenuLabel(stringResource(R.string.keys))
                             for (quick in keys) {

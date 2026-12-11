@@ -613,6 +613,35 @@ async fn control_device_drives_the_session_by_pane() {
 }
 
 #[tokio::test]
+async fn a_shell_opens_beside_the_session_in_its_folder() {
+    let home = Home::new("open-pane");
+    let mut herdr = start_herdr(&home.0);
+    let addr = start_hub(&home.0).await;
+    let code = pair(&home.0, "laptop", true);
+    let mut hub = Connection::connect(&addr, &code).await.unwrap();
+    let session = online_session_id(&mut hub).await;
+
+    let open = Command::OpenPane { session };
+    let ServerMessage::Done { .. } = hub.call(open).await.unwrap() else {
+        panic!("the pane did not open");
+    };
+    let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
+    assert_eq!(sent["method"], "pane.split");
+    assert_eq!(
+        sent["params"],
+        json!({ "target_pane_id": "w1:p2", "direction": "right", "cwd": "/src", "focus": true })
+    );
+
+    let gone = Command::OpenPane {
+        session: "term_gone".into(),
+    };
+    let ServerMessage::Failed { message, .. } = hub.call(gone).await.unwrap() else {
+        panic!("a pane opened beside no session");
+    };
+    assert_eq!(message, "no such session");
+}
+
+#[tokio::test]
 async fn a_new_session_opens_in_herdr_with_its_harness() {
     let home = Home::new("new-session");
     let mut herdr = start_herdr(&home.0);

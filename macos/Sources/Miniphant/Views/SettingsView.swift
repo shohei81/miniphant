@@ -1,6 +1,7 @@
 import AppKit
 import MphantFFI
 import NotificationRules
+import SessionRules
 import SwiftUI
 
 /// The app's settings, in the place of the pane beside the sidebar: the
@@ -93,6 +94,13 @@ private struct GeneralPage: View {
                 detail: "How much of Claude’s and Codex’s usage windows is left, below the list"
             ) {
                 Switch(label: "Usage limits", isOn: $model.showsUsage)
+            }
+        }
+        SettingsSection(label: "Sessions") {
+            SettingsRow(label: "Open sessions in") {
+                Select(
+                    label: "Open sessions in", selection: $model.sessionOpening,
+                    options: SessionView.allCases.map { SelectOption(value: $0, title: $0.label) })
             }
         }
         if model.localHub.available {

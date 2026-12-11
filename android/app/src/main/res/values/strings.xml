@@ -45,6 +45,7 @@
     <string name="session_working">%1$s is working</string>
     <string name="send">Send</string>
     <string name="keys">Keys</string>
+    <string name="open_herdr_pane">Open a new herdr pane</string>
     <string name="key_up">Up</string>
     <string name="key_down">Down</string>
 
@@ -70,6 +71,7 @@
     <string name="theme">Theme</string>
     <string name="usage_limits">Usage limits</string>
     <string name="usage_limits_hint">How much of Claude’s and Codex’s usage windows is left, on the Sessions tab</string>
+    <string name="open_sessions_in">Open sessions in</string>
     <string name="theme_system">Follow system</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>

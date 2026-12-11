@@ -239,6 +239,16 @@ pub async fn close_workspace(socket: &Path, workspace: &str) -> Result<()> {
     Ok(())
 }
 
+/// Opens a shell in a new pane to the right of `pane`, in `cwd` when it is
+/// known, and focuses it.
+pub async fn split_pane(socket: &Path, pane: &str, cwd: Option<&str>) -> Result<()> {
+    let params = json!({
+        "target_pane_id": pane, "direction": "right", "cwd": cwd, "focus": true,
+    });
+    request::<Value>(socket, "pane.split", params).await?;
+    Ok(())
+}
+
 /// Launches the harness `kind` as the agent `name` in a pane that sits at
 /// its shell prompt. herdr answers once the agent is ready for input, or
 /// with `agent_not_ready` when it stopped on a question while starting.

@@ -37,7 +37,8 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// - 10: opening a new session in herdr ([`Command::NewSession`]).
 /// - 11: how much of each engine's usage windows is used
 ///   ([`Command::Usage`]).
-pub const PROTOCOL_VERSION: u32 = USAGE_SINCE;
+/// - 12: opening a shell beside a session in herdr ([`Command::OpenPane`]).
+pub const PROTOCOL_VERSION: u32 = OPEN_PANE_SINCE;
 
 /// The version that brought [`Command::Roles`] and
 /// [`Command::CreateBotFromRole`].
@@ -57,6 +58,9 @@ const NEW_SESSION_SINCE: u32 = 10;
 
 /// The version that brought [`Command::Usage`].
 const USAGE_SINCE: u32 = 11;
+
+/// The version that brought [`Command::OpenPane`].
+const OPEN_PANE_SINCE: u32 = 12;
 
 /// Named in [`ServerMessage::Welcome`] by hubs that can be reached through
 /// a relay (`mphd relay`).
@@ -989,6 +993,11 @@ pub enum Command {
         session: String,
         lines: u32,
     },
+    /// Opens a shell in a new herdr pane to the right of the session's
+    /// pane, in its workspace and working directory, and focuses it.
+    OpenPane {
+        session: String,
+    },
     /// Defines a bot. `engine` names a harness (`opencode`, `codex`, ...) or
     /// a model provider (`openai`, `ollama`, ...); a provider needs `model`.
     /// `cwd` must be an existing absolute directory. Answered with
@@ -1420,6 +1429,7 @@ impl Command {
             | Self::ForgetBrowser { .. } => BROWSER_SINCE,
             Self::NewSession { .. } => NEW_SESSION_SINCE,
             Self::Usage => USAGE_SINCE,
+            Self::OpenPane { .. } => OPEN_PANE_SINCE,
             _ => 0,
         }
     }

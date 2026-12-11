@@ -28,6 +28,7 @@ import dev.miniphant.app.MachineState
 import dev.miniphant.app.NotificationKind
 import dev.miniphant.app.Notifier
 import dev.miniphant.app.R
+import dev.miniphant.app.SessionView
 import dev.miniphant.app.ThemeChoice
 import dev.miniphant.app.describeStatus
 import dev.miniphant.app.hasLocalNetworkAccess
@@ -66,6 +67,9 @@ fun SettingsScreen(
             SettingsGroup(stringResource(R.string.appearance)) {
                 row { SettingsRow(stringResource(R.string.theme)) { ThemeSelect(appearance) } }
                 row { UsageSwitch(appearance) }
+            }
+            SettingsGroup(stringResource(R.string.sessions)) {
+                row { SettingsRow(stringResource(R.string.open_sessions_in)) { SessionViewSelect(appearance) } }
             }
             SettingsGroup(stringResource(R.string.machines)) {
                 for (machine in machines) {
@@ -246,6 +250,23 @@ private fun ThemeSelect(appearance: Appearance) {
                 onClick = {
                     choosing = false
                     appearance.setTheme(choice)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SessionViewSelect(appearance: Appearance) {
+    val view by appearance.sessionView.collectAsStateWithLifecycle()
+    var choosing by remember { mutableStateOf(false) }
+    Select(stringResource(view.label), expanded = choosing, onExpanded = { choosing = it }) {
+        for (choice in SessionView.entries) {
+            MenuItem(
+                stringResource(choice.label),
+                onClick = {
+                    choosing = false
+                    appearance.setSessionView(choice)
                 },
             )
         }

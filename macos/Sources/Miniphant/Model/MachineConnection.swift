@@ -319,6 +319,11 @@ final class MachineConnection: Identifiable {
         try await liveHub().newSession(cwd: folder, harness: harness)
     }
 
+    /// Opens a shell in a new herdr pane beside the session's, in its folder.
+    func openPane(beside session: String) async throws {
+        try await liveHub().openPane(session: session)
+    }
+
     func removeBot(_ name: String) async throws {
         try await liveHub().removeBot(bot: name)
     }

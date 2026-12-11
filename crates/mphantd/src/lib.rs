@@ -1307,6 +1307,17 @@ impl Hub {
             Command::Keys { session, keys } => {
                 herdr::send_keys(socket, &self.pane(&session)?, &keys).await?;
             }
+            Command::OpenPane { session } => {
+                no_bot(device, "open panes")?;
+                // Fresh from herdr: the pane as it is now, and where it works.
+                let snapshot = herdr::snapshot(socket).await?;
+                let agent = snapshot
+                    .agents
+                    .iter()
+                    .find(|a| a.terminal_id == session)
+                    .context("no such session")?;
+                herdr::split_pane(socket, &agent.pane_id, agent.cwd.as_deref()).await?;
+            }
             Command::NewSession { cwd, harness } => {
                 no_bot(device, "open sessions")?;
                 return self

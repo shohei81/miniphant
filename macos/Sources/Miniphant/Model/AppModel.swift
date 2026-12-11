@@ -146,6 +146,10 @@ final class AppModel {
     var showsUsage: Bool {
         didSet { defaults.set(showsUsage, forKey: DefaultsKey.showsUsage) }
     }
+    /// What a session shows first when a pane opens it.
+    var sessionOpening: SessionView {
+        didSet { defaults.set(sessionOpening.rawValue, forKey: DefaultsKey.sessionOpening) }
+    }
     /// The settings page on show; `nil` while the settings are closed.
     var settings: SettingsPage? {
         didSet { frontChanged() }
@@ -194,9 +198,6 @@ final class AppModel {
         let id = UUID()
     }
 
-    /// Sessions shown as their conversation rather than their terminal,
-    /// which is what a session shows first.
-    private(set) var chatSessions: Set<SessionRef> = []
     /// The key a problem message asks for, while the sheet that takes it
     /// is open.
     var addingKey: KeyRequest?
@@ -293,6 +294,9 @@ final class AppModel {
         tab = defaults.string(forKey: DefaultsKey.tab).flatMap(SidebarTab.init) ?? .sessions
         themeChoice = ThemeChoice.stored
         showsUsage = defaults.object(forKey: DefaultsKey.showsUsage) as? Bool ?? true
+        sessionOpening =
+            defaults.string(forKey: DefaultsKey.sessionOpening).flatMap(SessionView.init)
+            ?? .terminal
         themeChoice.apply()
         machines = loadRecords().map { record in
             MachineConnection(
@@ -615,13 +619,52 @@ final class AppModel {
         settings = .voice
     }
 
-    /// Shows a session as its conversation, or as its terminal.
-    func showChat(_ chat: Bool, of ref: SessionRef) {
-        if chat {
-            chatSessions.insert(ref)
-        } else {
-            chatSessions.remove(ref)
-        }
+    /// What a pane shows of its session.
+    func view(in pane: UUID, of session: Session) -> SessionView {
+        SessionView.shown(
+            chosen: panes.pane(pane)?.view, opening: sessionOpening, chat: session.chat)
+    }
+
+    /// Switches a pane between its session's conversation and its terminal.
+    func show(_ view: SessionView, in pane: UUID) {
+        panes.show(view, in: pane)
+        savePanes()
+    }
+
+    /// What the focused pane shows of the selected session, when the hub
+    /// can show it as a conversation.
+    var focusedView: SessionView? {
+        guard let ref = chatCapableSession,
+            let session = machine(id: ref.machine)?.session(id: ref.session)
+        else { return nil }
+        return view(in: panes.focused, of: session)
+    }
+
+    /// The selected session's conversation in its pane and, in a new pane
+    /// to its right, its terminal: the two side by side.
+    func openTerminalBeside() {
+        guard let ref = chatCapableSession, canPerform(.split(.right)) else { return }
+        show(.chat, in: panes.focused)
+        perform(.split(.right))
+        session = ref
+        show(.terminal, in: panes.focused)
+    }
+
+    /// Whether the selected session's machine can open a herdr pane for it.
+    var canOpenHerdrPane: Bool {
+        guard tab == .sessions, settings == nil, let ref = session,
+            let machine = machine(id: ref.machine)
+        else { return false }
+        return machine.control && machine.state == .connected
+            && machine.session(id: ref.session) != nil
+    }
+
+    /// Opens a shell in a new herdr pane beside the selected session, on
+    /// its machine, in its folder.
+    func openHerdrPane() {
+        guard canOpenHerdrPane, let ref = session, let machine = machine(id: ref.machine)
+        else { return }
+        Task { await report { try await machine.openPane(beside: ref.session) } }
     }
 
     /// The selected session, when the hub can show it as a conversation.
@@ -1179,6 +1222,8 @@ final class AppModel {
         static let notificationsOff = "notificationsOff"
         /// Whether the sidebar shows the engines' usage windows.
         static let showsUsage = "showsUsage"
+        /// What a session shows first: its chat or its terminal.
+        static let sessionOpening = "sessionOpening"
         /// The folders sessions were last opened in on a machine.
         static func sessionFolders(_ machine: UUID) -> String { "sessionFolders.\(machine)" }
     }

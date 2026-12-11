@@ -1,4 +1,5 @@
 import MphantFFI
+import SessionRules
 import SwiftUI
 
 /// The pane beside the sidebar: what the chosen tab shows, or one line
@@ -106,25 +107,36 @@ struct SessionContentView: View {
     let model: AppModel
     let machine: MachineConnection
     let session: Session
+    @Environment(\.pane) private var pane
+
     var body: some View {
         if session.chat {
             // The hub can read this session's conversation: a switch
-            // between it and the terminal, the terminal first.
-            let ref = SessionRef(machine: machine.id, session: session.id)
-            let chat = model.chatSessions.contains(ref)
+            // between it and the terminal, in each pane on its own.
+            let paneID = pane.id ?? model.panes.focused
+            let view = model.view(in: paneID, of: session)
             VStack(spacing: 0) {
                 PaneHeader(name: session.name, detail: session.detail) {
                     Tabs(
                         selection: Binding(
-                            get: { chat },
-                            set: { model.showChat($0, of: ref) }),
-                        items: [
-                            TabItem(value: true, title: "Chat"),
-                            TabItem(value: false, title: "Terminal"),
-                        ])
+                            get: { view },
+                            set: { model.show($0, in: paneID) }),
+                        items: SessionView.allCases.map { TabItem(value: $0, title: $0.label) })
+                    IconMenu(symbol: "ellipsis", label: "More") {
+                        [
+                            .item("Open terminal beside") {
+                                model.focusPane(paneID)
+                                model.openTerminalBeside()
+                            },
+                            .item("Open a new herdr pane", enabled: machine.control) {
+                                model.focusPane(paneID)
+                                model.openHerdrPane()
+                            },
+                        ]
+                    }
                 }
                 .dimmedUnlessFocused()
-                if chat {
+                if view == .chat {
                     SessionChatView(model: model, machine: machine, session: session)
                         .dimmedUnlessFocused()
                 } else {

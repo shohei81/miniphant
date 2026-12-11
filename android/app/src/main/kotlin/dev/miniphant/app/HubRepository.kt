@@ -290,6 +290,10 @@ class HubRepository(
     suspend fun keys(session: SessionKey, keys: List<String>) =
         hub(session.machineId).keys(session.sessionId, keys)
 
+    /** Opens a shell in a new herdr pane beside [session]'s, in its folder, on its machine. */
+    @Throws(HubException::class)
+    suspend fun openPane(session: SessionKey) = hub(session.machineId).openPane(session.sessionId)
+
     /** A view shows [session]'s conversation from now on; pair with [unwatchSession]. */
     fun watchSession(session: SessionKey) {
         synchronized(lock) { watched[session] = (watched[session] ?: 0) + 1 }

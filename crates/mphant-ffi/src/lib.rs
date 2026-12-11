@@ -1087,6 +1087,14 @@ impl Hub {
         }
     }
 
+    /// Opens a shell in a new herdr pane beside the session's, in its
+    /// folder, in front of herdr on the hub's machine. Needs a hub of
+    /// protocol 12.
+    pub async fn open_pane(&self, session: String) -> Result<(), HubError> {
+        self.call(Command::OpenPane { session }).await?;
+        Ok(())
+    }
+
     /// The last `lines` lines of the session's terminal.
     pub async fn read(&self, session: String, lines: u32) -> Result<String, HubError> {
         Ok(self

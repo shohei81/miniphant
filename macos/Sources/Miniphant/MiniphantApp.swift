@@ -1,4 +1,5 @@
 import AppKit
+import SessionRules
 import SwiftUI
 
 @main
@@ -61,7 +62,7 @@ struct MiniphantApp: App {
                 Divider()
                 PaneMenuItems(model: model)
                 Divider()
-                SessionViewMenuItem(model: model)
+                SessionViewMenuItems(model: model)
                 Divider()
                 Button("Focus prompt") { model.focusPrompt() }
                     .keyboardShortcut("l")
@@ -337,18 +338,22 @@ private struct PaneMenuItems: View {
     }
 }
 
-/// Switches the selected session between its conversation and its terminal.
-private struct SessionViewMenuItem: View {
+/// Switches the focused pane between its session's conversation and its
+/// terminal, or shows both side by side; and opens a herdr pane beside it.
+private struct SessionViewMenuItems: View {
     let model: AppModel
 
     var body: some View {
-        let ref = model.chatCapableSession
-        let chat = ref.map(model.chatSessions.contains) ?? false
-        Button(chat ? "Show terminal" : "Show chat") {
-            if let ref { model.showChat(!chat, of: ref) }
+        let view = model.focusedView
+        Button(view == .chat ? "Show terminal" : "Show chat") {
+            model.show(view == .chat ? .terminal : .chat, in: model.panes.focused)
         }
         .keyboardShortcut("t", modifiers: [.command, .shift])
-        .disabled(ref == nil)
+        .disabled(view == nil)
+        Button("Open terminal beside") { model.openTerminalBeside() }
+            .disabled(view == nil)
+        Button("Open a new herdr pane") { model.openHerdrPane() }
+            .disabled(!model.canOpenHerdrPane)
     }
 }
 

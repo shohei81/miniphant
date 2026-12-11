@@ -228,6 +228,7 @@ fun App(
 
             is Screen.Session -> SessionScreen(
                 hubs = hubs,
+                appearance = appearance,
                 machine = machines.find { it.id == screen.key.machineId },
                 key = screen.key,
                 onBack = ::back,
