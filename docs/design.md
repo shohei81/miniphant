@@ -265,6 +265,10 @@ sessions, and manage its own routines. A provider bot gets the same as tools.
 - **Engine conformance suite**: the engine contract and capabilities are
   in [engines.md](engines.md); the suite is planned there.
 - **Skills**: named procedures in `SKILL.md` format, shared across bots.
+- **Computer use**: a browser of the bot's own, driven through Playwright
+  MCP as a built-in connector, with approvals for what a click would send
+  or pay, and watching and taking over from any device. Designed in
+  [computer-use.md](computer-use.md).
 - **Hosted sign-in broker** (with the relay, issue #5): Google signs in only
   registered clients, and an open-source project cannot keep a client
   secret, so today each user registers their own Google client. A broker
