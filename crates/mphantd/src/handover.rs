@@ -16,7 +16,7 @@
 //! digest, about 2,500 tokens of English together and under 10,000 tokens
 //! of the densest scripts.
 
-use mphant_protocol::{ChatMessage, Role};
+use mphant_protocol::{ChatMessage, Mark, Role};
 
 /// Characters of the newest messages handed over word for word.
 pub(crate) const RECENT_CHARS: usize = 8_000;
@@ -60,16 +60,18 @@ fn shortened(text: &str, keep: usize) -> String {
 
 /// The lines worth handing over, oldest first. A message that got no word
 /// in reply is left out, like the failed turn it belongs to, and so are
-/// problems and the hub's own lines.
+/// problems and the hub's own lines, but for what the user denied.
 fn lines(messages: &[ChatMessage]) -> Vec<Line> {
     let mut lines = Vec::new();
     // Where the lines of the exchange in progress start.
     let mut exchange = 0;
     let mut answered = true;
     for message in messages {
-        if !message.done || message.mark.is_some() || message.text.trim().is_empty() {
+        let denied = message.mark == Some(Mark::Denied);
+        if !message.done || (message.mark.is_some() && !denied) || message.text.trim().is_empty() {
             continue;
         }
+        let mut text = message.text.trim();
         let who = match message.role {
             Role::User | Role::Routine => {
                 if !answered {
@@ -86,13 +88,17 @@ fn lines(messages: &[ChatMessage]) -> Vec<Line> {
                 answered = true;
                 "You"
             }
+            Role::Action if denied => {
+                text = text.strip_prefix("You denied ").unwrap_or(text);
+                "The user denied"
+            }
             Role::Action if message.failed => "You tried and failed to",
             Role::Action => "You did",
             Role::Problem => continue,
         };
         lines.push(Line {
             who,
-            text: message.text.trim().to_owned(),
+            text: text.to_owned(),
             said: message.role != Role::Action,
         });
     }
@@ -193,18 +199,24 @@ mod tests {
             message(8, Role::User, "What is my cat called?"),
         ];
         said[1].failed = true;
+        let mut denied = message(9, Role::Action, "You denied rm -rf build");
+        denied.mark = Some(Mark::Denied);
+        let mut changed = message(10, Role::Action, "Now answered by X.");
+        changed.mark = Some(Mark::EngineChanged);
+        said.splice(3..3, [denied, changed]);
         let text = compose(&said).unwrap();
         let expected = "\nThe latest messages, word for word:\n\
                         User: My cat is called Miso.\n\
                         You tried and failed to: Remember a fact\n\
                         You: Noted: Miso.\n\
+                        The user denied: rm -rf build\n\
                         User (through a routine): Feed reminder\n\
                         You: Time to feed Miso.\n)";
         assert!(text.ends_with(expected), "{text}");
         assert!(!text.contains("in short"), "{text}");
 
         // Without an answer in it there is no conversation to hand over.
-        assert_eq!(compose(&said[3..5]), None);
+        assert_eq!(compose(&said[5..7]), None);
         assert_eq!(compose(&[]), None);
     }
 

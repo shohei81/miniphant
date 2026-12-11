@@ -1516,6 +1516,9 @@ async fn harness_permission_request_is_decided_by_the_user() {
         client.call(decide).await.unwrap();
         assert_eq!(bot_says(&mut seen).await, ["Action: You denied rm -rf build"], "{asked}");
     }
+    // Marked, so an engine taking over reads it as the user's decision.
+    let denials = history(&client).await.into_iter().filter(|m| m.text.starts_with("You denied"));
+    assert!(denials.clone().count() == 3 && denials.clone().all(|m| m.mark == Some(Mark::Denied)));
     let problems: Vec<_> = history(&client).await.into_iter().filter(|m| m.role == Role::Problem).collect();
     assert!(problems.is_empty(), "{problems:?}");
     // The conversation goes on with the same harness.

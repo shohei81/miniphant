@@ -58,10 +58,11 @@ Everything becomes `ChatMessage`s through `chat::Reply`:
   asks only what its permission mode makes it ask; the hub chooses that
   mode where it can ([Asking before acting](#asking-before-acting)). An
   action the user denied, a harness's or a provider bot's tool call,
-  becomes one done `Action` "You denied
-  …", not failed, whatever the harness reports about it afterwards
-  (`Reply::deny`); a turn that then ends as `cancelled` or with that step
-  failed is the user's decision, not a problem;
+  becomes one done `Action` "You denied …", not failed, whatever the
+  harness reports about it afterwards (`Reply::deny`), marked `denied`
+  so that an engine taking over reads it as the user's decision
+  (`handover.rs`); a turn that then ends as `cancelled` or with that
+  step failed is the user's decision, not a problem;
 - an error → one `Problem` message with a `ProblemKind`, classified in
   `problem.rs`, with the raw error kept in `problems.jsonl`.
 

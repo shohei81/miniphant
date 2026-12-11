@@ -329,6 +329,10 @@ pub enum Mark {
     /// e.g. `Now answered by DeepSeek (deepseek-flash).` The conversation
     /// goes on: the new engine was given what was said so far.
     EngineChanged,
+    /// The user denied what the bot asked to do; the text says what, e.g.
+    /// `You denied rm -rf build`. It is the user's decision, not a failed
+    /// action, and older clients show it as a done action.
+    Denied,
     #[serde(other)]
     Other,
 }

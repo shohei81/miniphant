@@ -360,6 +360,7 @@ impl<'a> Reply<'a> {
         message.text = format!("You denied {title}");
         message.done = true;
         message.failed = false;
+        message.mark = Some(Mark::Denied);
         self.show(&message);
         self.denied.push((id.to_owned(), title.to_owned()));
     }
