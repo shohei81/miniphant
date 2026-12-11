@@ -4216,11 +4216,13 @@ async fn bot_moves_to_another_hub_with_what_it_keeps() {
     assert_eq!(longer.len(), 8);
     assert!(longer.windows(2).all(|pair| pair[0].seq < pair[1].seq));
 
-    // The name is taken now. The archive comes in under another name, or
-    // takes the bot's place when told to.
+    // The name is taken now, which the hub says in so many words and as
+    // a reason the app acts on. The archive comes in under another name,
+    // or takes the bot's place when told to.
     let again = import(&there, &file, trusting.clone()).await;
     assert!(
-        matches!(&again, Err(TransferError::Refused(why)) if why.starts_with("a bot named `pal` already exists")),
+        matches!(&again, Err(TransferError::NameTaken { name, message })
+            if name == "pal" && message.starts_with("a bot named `pal` already exists")),
         "{again:?}"
     );
     assert_eq!(history(&there).await.len(), 8);

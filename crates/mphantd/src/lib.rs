@@ -41,8 +41,8 @@ use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
     Approval, Bot, BotRole, ChatMessage, Command, Connector, EngineChoice, FEATURE_RELAY,
-    MAX_ARCHIVE_BYTES, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, PairingCode, PairingLink, Request,
-    Role, ServerMessage, Session, VoiceSettings,
+    MAX_ARCHIVE_BYTES, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, PairingCode, PairingLink, Refusal,
+    Request, Role, ServerMessage, Session, VoiceSettings,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -271,6 +271,7 @@ fn failed(id: u64, error: impl std::fmt::Display) -> String {
     let reply = ServerMessage::Failed {
         id,
         message: error.to_string(),
+        refusal: None,
     };
     serde_json::to_string(&reply).expect("replies serialize")
 }
@@ -1056,6 +1057,11 @@ impl Hub {
                         Err(e) => ServerMessage::Failed {
                             id,
                             message: format!("{e:#}"),
+                            refusal: e.downcast_ref::<archive::NameTaken>().map(|taken| {
+                                Refusal::NameTaken {
+                                    name: taken.0.clone(),
+                                }
+                            }),
                         },
                     };
                     Finished {
@@ -1545,6 +1551,7 @@ impl Hub {
             Err(e) => ServerMessage::Failed {
                 id,
                 message: format!("{e:#}"),
+                refusal: None,
             },
         };
         let json = serde_json::to_string(&reply).expect("replies serialize");
@@ -1702,7 +1709,7 @@ impl Hub {
                                         call = Some(started);
                                         ServerMessage::Done { id }
                                     }
-                                    Err(e) => ServerMessage::Failed { id, message: format!("{e:#}") },
+                                    Err(e) => ServerMessage::Failed { id, message: format!("{e:#}"), refusal: None },
                                 };
                                 serde_json::to_string(&reply)?
                             }

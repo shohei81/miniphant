@@ -193,6 +193,7 @@ pub(crate) fn unknown_to_hub() -> ServerMessage {
     ServerMessage::Failed {
         id: 0,
         message: "the hub on that machine is too old for this; update Miniphant there".into(),
+        refusal: None,
     }
 }
 

@@ -10,7 +10,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use mphant_protocol::{Command, MAX_ARCHIVE_BYTES, ServerMessage, TRANSFER_CHUNK_BYTES};
+use mphant_protocol::{Command, MAX_ARCHIVE_BYTES, Refusal, ServerMessage, TRANSFER_CHUNK_BYTES};
 
 use crate::{Answer, Client, Connection, Error};
 
@@ -44,6 +44,10 @@ pub enum TransferError {
     Hub(Error),
     /// The hub refused, for the reason it gives.
     Refused(String),
+    /// Nothing was imported: the hub has a bot named `name`, and the
+    /// choices did not say to replace it. `message` is the hub's sentence.
+    /// Hubs before protocol 6 say [`TransferError::Refused`] instead.
+    NameTaken { name: String, message: String },
     /// The file on this device could not be read or written.
     File(String),
 }
@@ -52,7 +56,11 @@ impl fmt::Display for TransferError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Hub(e) => e.fmt(f),
-            Self::Refused(reason) | Self::File(reason) => f.write_str(reason),
+            Self::Refused(reason)
+            | Self::File(reason)
+            | Self::NameTaken {
+                message: reason, ..
+            } => f.write_str(reason),
         }
     }
 }
@@ -243,7 +251,10 @@ pub async fn import_bot(
         trust: choices.trust,
     };
     let imported = match upload(hub, transfer, from, file, bytes, progress).await {
-        Ok(()) => ask(hub, import, None).await,
+        Ok(()) => hub
+            .exchange(import, None)
+            .await
+            .map_err(TransferError::from),
         Err(e) => Err(e),
     };
     // Importing uses the upload up; anything that ended before leaves it.
@@ -251,6 +262,12 @@ pub async fn import_bot(
     match imported?.0 {
         ServerMessage::Imported { bot, notes, .. } => Ok(Imported::Bot { name: bot, notes }),
         ServerMessage::Untrusted { reasons, .. } => Ok(Imported::Untrusted { reasons }),
+        ServerMessage::Failed {
+            message,
+            refusal: Some(Refusal::NameTaken { name }),
+            ..
+        } => Err(TransferError::NameTaken { name, message }),
+        ServerMessage::Failed { message, .. } => Err(TransferError::Refused(message)),
         _ => Err(unexpected()),
     }
 }

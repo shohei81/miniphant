@@ -165,7 +165,10 @@ send these commands to a hub that announced less):
   immediately by one binary message, and `ImportBot { transfer, name,
   replace, trust }` checks the archive, unpacks it next to the upload and
   moves it into place in one rename. The answer is `Imported` with notes for
-  the user, or `Untrusted` with what the archive asks for.
+  the user, or `Untrusted` with what the archive asks for. When the name is
+  taken and `replace` was not asked, it is `Failed` with
+  `refusal: NameTaken { name }` beside the sentence (protocol 6; older hubs
+  send only the sentence), so an app offers another name or replacing.
 
 Binary messages are call audio unless the text message right before them
 said otherwise, which keeps a call and a transfer apart on one connection.

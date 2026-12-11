@@ -1443,6 +1443,10 @@ impl Hub {
     /// Pass `trust: false` first. If the outcome is `NeedsTrust`, nothing
     /// was imported: show the user its reasons, and only if they agree call
     /// again with `trust: true`.
+    ///
+    /// The outcome is `NameTaken` when the hub has a bot with that name and
+    /// `replace` is false. Hubs before protocol 6 refuse with the sentence
+    /// ``a bot named `<name>` already exists`` instead.
     pub async fn import_bot(
         &self,
         path: String,
@@ -1459,10 +1463,12 @@ impl Hub {
             trust,
         };
         let imported =
-            mphant_client::import_bot(&mut hub, Path::new(&path), choices, &mut progress).await?;
+            mphant_client::import_bot(&mut hub, Path::new(&path), choices, &mut progress).await;
         Ok(match imported {
-            Imported::Bot { name, notes } => ImportOutcome::Imported { bot: name, notes },
-            Imported::Untrusted { reasons } => ImportOutcome::NeedsTrust { reasons },
+            Ok(Imported::Bot { name, notes }) => ImportOutcome::Imported { bot: name, notes },
+            Ok(Imported::Untrusted { reasons }) => ImportOutcome::NeedsTrust { reasons },
+            Err(TransferError::NameTaken { name, .. }) => ImportOutcome::NameTaken { name },
+            Err(e) => return Err(e.into()),
         })
     }
 }
@@ -1504,6 +1510,9 @@ pub enum ImportOutcome {
     /// files for a harness to work among. Importing again with `trust`
     /// accepts them.
     NeedsTrust { reasons: Vec<String> },
+    /// Nothing was imported: the hub has a bot named `name`. Offer another
+    /// name, or replacing that bot, and import again with the choice.
+    NameTaken { name: String },
 }
 
 /// Why an export or import did not happen. Crosses the boundary as its
@@ -1515,8 +1524,9 @@ pub enum ArchiveError {
     /// status is connected.
     Connection { message: String },
     /// The hub refused; `message` says why, e.g. that no such bot exists,
-    /// that a bot with the name exists already, or what is wrong with the
-    /// archive.
+    /// that a bot with the name exists already (from hubs before protocol
+    /// 6; newer ones answer `ImportOutcome::NameTaken`), or what is wrong
+    /// with the archive.
     Refused { message: String },
     /// The file on this device could not be read or written.
     File { message: String },
@@ -1538,7 +1548,9 @@ impl From<TransferError> for ArchiveError {
             TransferError::Hub(e) => Self::Connection {
                 message: e.to_string(),
             },
-            TransferError::Refused(message) => Self::Refused { message },
+            TransferError::Refused(message) | TransferError::NameTaken { message, .. } => {
+                Self::Refused { message }
+            }
             TransferError::File(message) => Self::File { message },
         }
     }

@@ -384,6 +384,23 @@ pub(crate) enum Unpacked {
     Untrusted(Vec<String>),
 }
 
+/// Nothing was unpacked: a bot with the name is there, and the choices did
+/// not say to replace it.
+#[derive(Debug)]
+pub(crate) struct NameTaken(pub(crate) String);
+
+impl std::fmt::Display for NameTaken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "a bot named `{}` already exists; give this one another name, or have it replace that one",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for NameTaken {}
+
 /// The path of an archive's entry, if it names a place inside the bot.
 fn inside(name: &str) -> Result<&str> {
     let path = name.strip_suffix('/').unwrap_or(name);
@@ -521,9 +538,7 @@ pub(crate) fn unpack<R: Read + Seek>(
     let name = choices.name.as_deref().unwrap_or(&label.name);
     let taken = fs::symlink_metadata(bots::dir(home, name)?).is_ok();
     if taken && !choices.replace {
-        bail!(
-            "a bot named `{name}` already exists; give this one another name, or have it replace that one"
-        );
+        return Err(NameTaken(name.to_owned()).into());
     }
     let definition = text(&mut zip, &found, "bot.toml", MAX_DEFINITION_BYTES)?
         .context("the archive has no bot.toml")?;
@@ -1098,12 +1113,14 @@ Summarize my inbox.
         let entries: [(&str, &[u8]); 2] = [(LABEL, LABEL_TEXT), ("bot.toml", MODEL_BOT)];
         let refused = try_unpack(&scratch, archive(&entries), &careful())
             .err()
-            .unwrap()
-            .to_string();
+            .unwrap();
         assert!(
-            refused.starts_with("a bot named `mail` already exists"),
+            refused
+                .to_string()
+                .starts_with("a bot named `mail` already exists"),
             "{refused}"
         );
+        assert_eq!(refused.downcast_ref::<NameTaken>().unwrap().0, "mail");
         let replacing = Choices {
             replace: true,
             ..careful()

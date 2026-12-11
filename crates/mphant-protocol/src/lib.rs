@@ -23,11 +23,17 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// - 4: what was seen on a device ([`Command::Seen`],
 ///   [`Command::SeenNotice`]), so the others clear their notifications.
 /// - 5: roles: bots made from a template for what they help with.
-pub const PROTOCOL_VERSION: u32 = ROLES_SINCE;
+/// - 6: why a command was refused, where a client acts on the reason
+///   ([`Refusal`]): a taken name on import.
+pub const PROTOCOL_VERSION: u32 = REFUSALS_SINCE;
 
 /// The version that brought [`Command::Roles`] and
 /// [`Command::CreateBotFromRole`].
 const ROLES_SINCE: u32 = 5;
+
+/// The first version whose [`ServerMessage::Failed`] carries a
+/// [`Refusal`]. Older hubs only say why, in a sentence.
+const REFUSALS_SINCE: u32 = 6;
 
 /// Named in [`ServerMessage::Welcome`] by hubs that can be reached through
 /// a relay (`mphd relay`).
@@ -1340,7 +1346,26 @@ pub enum ServerMessage {
     Failed {
         id: u64,
         message: String,
+        /// The reason, for a client to act on, when it is one of these;
+        /// `message` still says it. Absent from hubs before protocol 6.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refusal: Option<Refusal>,
     },
+}
+
+/// Why a command was refused, beside the sentence in
+/// [`ServerMessage::Failed`], where a client does something other than
+/// show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Refusal {
+    /// Answers [`Command::ImportBot`]: a bot named `name` exists, and the
+    /// command did not ask to replace it. Nothing was imported; the user
+    /// may choose another name or replace that bot.
+    NameTaken { name: String },
+    /// A reason added after this client; the message says it.
+    #[serde(other)]
+    Unknown,
 }
 
 impl ServerMessage {
@@ -1688,6 +1713,39 @@ mod tests {
         };
         assert_eq!(seen.since(), 4);
         assert_eq!(Command::SeenNotice { notice: 1 }.since(), 4);
+
+        // A refusal from a hub before protocol 6 is only a sentence, and
+        // one from a later hub, for a reason this client does not know,
+        // is still a refusal.
+        let sentence = r#"{"type":"failed","id":7,"message":"no"}"#;
+        let ServerMessage::Failed { refusal, .. } = serde_json::from_str(sentence).unwrap() else {
+            panic!("not a refusal");
+        };
+        assert_eq!(refusal, None);
+        let later =
+            r#"{"type":"failed","id":7,"message":"no","refusal":{"kind":"tuesday","day":2}}"#;
+        let ServerMessage::Failed { refusal, .. } = serde_json::from_str(later).unwrap() else {
+            panic!("not a refusal");
+        };
+        assert_eq!(refusal, Some(Refusal::Unknown));
+        // A refusal without a reason looks to an older client as before.
+        let plain = ServerMessage::Failed {
+            id: 7,
+            message: "no".into(),
+            refusal: None,
+        };
+        assert_eq!(serde_json::to_string(&plain).unwrap(), sentence);
+        let taken = ServerMessage::Failed {
+            id: 7,
+            message: "taken".into(),
+            refusal: Some(Refusal::NameTaken { name: "pal".into() }),
+        };
+        let json = serde_json::to_string(&taken).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"failed","id":7,"message":"taken","refusal":{"kind":"name_taken","name":"pal"}}"#
+        );
+        assert_eq!(serde_json::from_str::<ServerMessage>(&json).unwrap(), taken);
     }
 
     #[test]

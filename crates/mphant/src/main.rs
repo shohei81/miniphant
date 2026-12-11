@@ -674,7 +674,7 @@ async fn chat(bot: &str, text: &str) -> Result<()> {
     let mut mine = None;
     loop {
         match hub.recv().await? {
-            ServerMessage::Failed { id, message } if id == said => bail!(message),
+            ServerMessage::Failed { id, message, .. } if id == said => bail!(message),
             ServerMessage::Chat { bot: from, message } if from == bot && message.done => {
                 if mine.is_none() && message.role == Role::User && message.text == text.trim() {
                     mine = Some(message.seq);
@@ -704,7 +704,7 @@ async fn retry(bot: &str) -> Result<()> {
     let mut answering = None;
     loop {
         match hub.recv().await? {
-            ServerMessage::Failed { id, message } if id == asked => bail!(message),
+            ServerMessage::Failed { id, message, .. } if id == asked => bail!(message),
             ServerMessage::Retrying { id, seq } if id == asked => answering = Some(seq),
             ServerMessage::Chat { bot: from, message }
                 if from == bot && message.done && answering.is_some() =>
