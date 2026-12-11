@@ -68,6 +68,27 @@ pinned, and a device can be revoked in one command.
 
 ## Get started
 
+### On a Mac, without a terminal
+
+1. Download the disk image from the
+   [Releases page](https://github.com/shohei81/miniphant/releases) (none is
+   published yet; until then, build the app as below). It is for Apple
+   silicon.
+2. Drag Miniphant to Applications and open it. The builds are not signed by
+   a known developer yet, so macOS refuses the first time: open it from
+   System Settings › Privacy & Security › Open Anyway.
+3. Choose **Run the hub**. The app starts the hub on this Mac, from then on
+   at every login, and connects to it.
+4. Choose **New bot**, pick an engine you use, and say something.
+
+To use it from a phone, Settings › Devices › Pair a phone shows a code for
+the Android app; the same page says what the phone needs to reach this Mac.
+Settings › General can stop the hub, install the `mph` and `mphd` commands,
+or uninstall the hub. [docs/packaging.md](docs/packaging.md) has the details,
+including what an unsigned build means for updates.
+
+### From source
+
 You need a Rust toolchain. Miniphant is developed and tested on macOS (Apple
 silicon); the hub and CLI should build on Linux, which is untested.
 
@@ -106,9 +127,10 @@ mph keys w1:p2 1 enter    # answer one
 mph prompt w1:p2 run the tests
 ```
 
-### The apps
+### The apps from source
 
-Neither app is signed or published yet, so both are built from source.
+Neither app is signed or published yet. Built from source, the Mac app
+carries the hub and `mph` like a downloaded one.
 
 ```sh
 cd macos && ./build-app.sh && open build/Miniphant.app   # Apple silicon, Swift 6
@@ -128,6 +150,11 @@ mphd pair phone --addr 100.64.0.7:4747
 ```
 
 Run a hub on every machine you want to see, and pair your devices with each.
+On a machine without the Mac app, a release has the hub on its own: a
+Homebrew formula (meant for `brew install shohei81/tap/miniphant` and
+`brew services start miniphant`, once it is in that tap), archives for
+macOS and Linux, and an `install.sh` that sets the hub up as a systemd user
+service on Linux.
 
 ## Bots
 
@@ -457,7 +484,9 @@ Early. Nobody uses it day to day yet.
   show the design the apps are being moved to.
 - Voice calls have only run against a scripted provider, never a real one or
   a real microphone.
-- The apps are unsigned and unpublished; there is no iOS app.
+- The apps are unsigned and unpublished; a tag builds a draft release
+  (`.github/workflows/release.yml`), which has not run yet. There is no iOS
+  app.
 
 ## Development
 
@@ -474,6 +503,7 @@ scripted model provider.
 | `macos` | The macOS app (Swift, embedded Ghostty terminal). |
 | `android` | The Android app (Kotlin, Jetpack Compose). |
 | `design` | The icon and the app design. |
+| `packaging` | The Mac disk image, the Homebrew formula and the Linux installer. |
 
 ## License
 

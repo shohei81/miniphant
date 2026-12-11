@@ -1,0 +1,164 @@
+# Packaging and releases
+
+How Miniphant gets onto a machine without a developer's tools, what a
+release contains, and what an owner has to supply to sign it.
+
+## What a release contains
+
+A tag `v1.2.3` runs `.github/workflows/release.yml`, which leaves a draft
+release with:
+
+| File | What it is |
+| --- | --- |
+| `Miniphant-1.2.3.dmg` | The Mac app (Apple silicon), carrying the hub and `mph`. |
+| `Miniphant-1.2.3.apk` | The Android app; `-debug-signed` in the name when no release key was given. |
+| `miniphant-hub-1.2.3-macos-arm64.tar.gz` | `mphd` and `mph` for a Mac without the app. |
+| `miniphant-hub-1.2.3-linux-x86_64.tar.gz`, `…-linux-arm64.tar.gz` | The same for Linux. |
+| `install.sh` | Installs the Linux archive for the user and runs the hub under systemd. |
+| `miniphant.rb` | The Homebrew formula, with the tag's source address and checksum filled in. |
+| `SHA256SUMS` | Checksums of all of the above. |
+
+The owner reads the draft and publishes it. `.github/workflows/ci.yml` runs
+`cargo clippy` and `cargo test` on every push, on macOS and Linux.
+
+The workflows have been checked with `actionlint` but not yet run on GitHub.
+
+## The Mac app
+
+`macos/build-app.sh` builds the app and puts release builds of `mphd` and
+`mph` in `Contents/Helpers`. Every piece of code in the bundle is signed
+with the hardened runtime, inside out, so what runs on a developer's Mac is
+what a notarized build runs. The app's only entitlement is the microphone
+(`com.apple.security.device.audio-input`), for voice calls; libghostty,
+the Rust client core and the hub need no exception from the hardened
+runtime (no JIT, no unsigned libraries, no library validation exemption).
+
+`packaging/macos/release.sh` builds the app into a disk image. Given
+
+- `MPH_SIGN_IDENTITY`, a "Developer ID Application" identity, it signs
+  everything with it and a secure timestamp, and signs the image;
+- `MPH_NOTARY_PROFILE` as well, a profile stored with
+  `xcrun notarytool store-credentials`, it notarizes the app and the image
+  and staples both, so they open without a network connection.
+
+Without them it builds an ad-hoc signed image. That has been tried; the
+signed and notarized path has not, for want of an identity.
+
+### What an ad-hoc signed app means for a user
+
+- **Gatekeeper.** macOS does not know who made the app and will not open it
+  with a double click. The first time, the user opens it from System
+  Settings › Privacy & Security › Open Anyway (or Control-clicks it and
+  chooses Open), and confirms.
+- **The Keychain asks after every update.** The app keeps its pairing links
+  in the login keychain, and the hub keeps app secrets there. The Keychain
+  lets the program that stored an item read it without asking, and an
+  ad-hoc signature changes with every build. After an update, macOS
+  therefore asks for the login password once per item ("Miniphant wants to
+  use your confidential information…"); Always Allow answers it until the
+  next update.
+- A Developer ID signature removes both: Gatekeeper opens a notarized app,
+  and the Keychain recognises every signed version as the same program.
+
+### The hub the app runs
+
+With no machine paired, the app offers to run a hub on this Mac. It copies
+`mphd` and `mph` to `~/Library/Application Support/<bundle id>/bin` and
+installs a launch agent `<bundle id>.hub` in `~/Library/LaunchAgents`
+(`dev.miniphant.app.hub` for the released app) that starts at login and
+restarts the hub if it fails. Then it pairs itself with the hub through the
+bundled `mphd pair` and puts the link straight into the Keychain.
+
+- **Why not `SMAppService`.** It works for an ad-hoc signed app: tried on
+  macOS 27 with a test bundle, its agent registered without a prompt, kept
+  running after the bundle was moved and after it was rebuilt in place.
+  But the agent runs the program inside the bundle wherever that is: from
+  the disk image when the app is opened there, from a translocated copy, and
+  not at all once the image is ejected or the app deleted. The copy under
+  Application Support does not depend on where the app runs from, and the
+  app decides when it is replaced.
+- **Updates.** Each time it starts, the app compares the bundled programs
+  with the copies. If they differ it puts the new ones in place and starts
+  the hub again.
+- **A hub the user runs.** If no agent is installed but the hub's
+  directory says a hub listens and something answers there, the app pairs
+  with that hub and leaves it alone: it does not start a second one.
+- **Uninstall** (Settings › General) stops the hub and removes the agent,
+  the copies, the hub's log and the command line links. `~/.mphant`, with
+  the bots and their conversations, stays.
+- **The command line**, on request, is two symbolic links in
+  `/usr/local/bin` when that is writable, otherwise in `~/.local/bin`. A file
+  that is already there is never replaced.
+
+The address the hub listens on is a choice in Settings › General: this Mac
+only (`127.0.0.1:4747`), or this Mac's Tailscale address when Tailscale is
+on. Pair a phone (Settings › Devices) explains which one a phone can reach.
+
+### Updates
+
+The app asks GitHub for the newest release once a day (and when asked in
+Settings › General) and, when one is newer, offers to open its page. It
+downloads and installs nothing itself.
+
+What remains, for when releases are signed: installing updates in the app
+with [Sparkle](https://sparkle-project.org). Sparkle checks each download
+against an EdDSA key whose public half is in the app, and replaces the app
+in place; it needs an appcast feed published with each release and is
+only worth adding once the app has a Developer ID signature, since an
+ad-hoc signed update would bring the Keychain questions above every time.
+
+## The hub alone
+
+On another Mac, `packaging/homebrew/miniphant.rb` builds `mphd` and `mph`
+from the tagged source, and `brew services` runs the hub:
+
+```sh
+brew install shohei81/tap/miniphant
+brew services start miniphant
+```
+
+Homebrew installs formulae from taps only, so each release's
+`miniphant.rb` (with the tag's address and checksum filled in) is to be
+copied into the owner's tap, `shohei81/homebrew-tap`; it is not there yet.
+The formula has passed `brew style` apart from the Sorbet and frozen
+string comments that apply only outside a tap. It has not been installed
+with `brew`, which would have needed a tap on this machine's Homebrew; the
+commands of its `install` and `test` blocks were run by hand instead.
+
+On Linux, `install.sh` downloads the release's archive for the machine,
+checks it against `SHA256SUMS`, puts `mphd` and `mph` in `~/.local/bin` and
+runs the hub as a systemd user service (`~/.config/systemd/user/mphd.service`).
+`MPH_LISTEN` sets the address. It has been checked with `shellcheck` but
+not run. Neither the hub nor the CLI has been run on Linux yet.
+
+## The Android app
+
+`./gradlew assembleRelease` signs with the key in `MPH_ANDROID_KEYSTORE`
+(a keystore file), `MPH_ANDROID_KEYSTORE_PASSWORD`, `MPH_ANDROID_KEY_ALIAS`
+and `MPH_ANDROID_KEY_PASSWORD`. Without them it signs with the SDK's debug
+key and adds `-debug-signed` to the version name. Such an APK installs and
+runs, but a properly signed version cannot replace it later: the user has
+to uninstall it first, which drops the app's pairings.
+
+`MPH_VERSION` (the tag) sets the version name; the version code is
+`major × 10000 + minor × 100 + patch`.
+
+## Secrets for the release workflow
+
+All are optional; each group turns one thing on.
+
+| Secret | Used for |
+| --- | --- |
+| `MAC_CERTIFICATE_P12` | The Developer ID Application certificate and key, exported as .p12 and base64-encoded. |
+| `MAC_CERTIFICATE_PASSWORD` | The .p12's password. |
+| `MAC_SIGN_IDENTITY` | The identity's name, `Developer ID Application: Name (TEAMID)`. |
+| `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | Notarization: the Apple ID, the team, and an app-specific password. |
+| `ANDROID_KEYSTORE` | The release keystore, base64-encoded. |
+| `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | Its password, the key's alias and the key's password. |
+
+## Building unsigned by hand
+
+```sh
+packaging/macos/release.sh            # packaging/macos/out/Miniphant-<version>.dmg, ad-hoc
+cd android && ./build-rust.sh && ./gradlew assembleRelease   # debug-signed APK
+```
