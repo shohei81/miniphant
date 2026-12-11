@@ -721,7 +721,10 @@ async fn retry(bot: &str) -> Result<()> {
 async fn notices() -> Result<()> {
     let mut hub = connect().await?;
     loop {
-        if let ServerMessage::Notice { bot, title, body } = hub.recv().await? {
+        if let ServerMessage::Notice {
+            bot, title, body, ..
+        } = hub.recv().await?
+        {
             println!("[{}] {title}: {body}", bot.as_deref().unwrap_or("device"));
         }
     }
@@ -980,6 +983,11 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // Asked for, the usage is the answer: on stdout, and not a failure.
+    if matches!(args[..], ["--help" | "-h" | "help"]) {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     match dispatch(&args).await {
         Ok(Some(())) => ExitCode::SUCCESS,
         Ok(None) => {

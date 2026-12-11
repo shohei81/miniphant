@@ -11,9 +11,20 @@ targets="aarch64-linux-android x86_64-linux-android"
 # Keep in step with minSdk in app/build.gradle.kts.
 min_sdk=26
 
+# A target directory given relative to where the script was started from
+# is made absolute, since the script runs cargo from two other directories.
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    case $CARGO_TARGET_DIR in
+    /*) ;;
+    *) CARGO_TARGET_DIR="$(pwd)/$CARGO_TARGET_DIR" ;;
+    esac
+    export CARGO_TARGET_DIR
+fi
+
 cd "$(dirname "$0")"
 android=$(pwd)
 repo=$(cd .. && pwd)
+target_dir=${CARGO_TARGET_DIR:-$repo/target}
 jni_libs="$android/app/src/main/jniLibs"
 bindings="$android/app/src/bindings/kotlin"
 
@@ -70,8 +81,8 @@ CARGO_PROFILE_RELEASE_STRIP=symbols cargo ndk $ndk_targets --platform "$min_sdk"
 cd "$repo"
 cargo build --package mphant-ffi
 case "$(uname -s)" in
-Darwin) host_lib=target/debug/libmphant_ffi.dylib ;;
-*) host_lib=target/debug/libmphant_ffi.so ;;
+Darwin) host_lib=$target_dir/debug/libmphant_ffi.dylib ;;
+*) host_lib=$target_dir/debug/libmphant_ffi.so ;;
 esac
 cargo run --package mphant-ffi --bin uniffi-bindgen -- generate "$host_lib" \
     --language kotlin --no-format \

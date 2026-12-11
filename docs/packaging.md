@@ -101,11 +101,14 @@ on. Pair a phone (Settings › Devices) explains which one a phone can reach.
 
 ### Updates
 
-The app asks GitHub for the newest release once a day (and when asked in
-Settings › General) and, when one is newer, offers to open its page. It
-downloads and installs nothing itself. GitHub's newest release leaves out
-pre-releases, so while every release is one (0.1.0 is), the app finds no
-update.
+The app asks GitHub for the project's releases once a day (and when asked
+in Settings › General) and, when one is newer, offers to open its page. It
+downloads and installs nothing itself. Someone running a pre-release is
+offered newer pre-releases as well as releases; someone running a release
+only releases. The app runs a pre-release when its version has a suffix
+(`0.2.0-beta.1`) or when its own release on GitHub is marked as one, as
+0.1.0 is. A version with a suffix comes before the same version without
+one.
 
 What remains, for when releases are signed: installing updates in the app
 with [Sparkle](https://sparkle-project.org). Sparkle checks each download
