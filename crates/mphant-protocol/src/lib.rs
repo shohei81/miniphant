@@ -262,14 +262,30 @@ pub mod relay {
         STANDARD.decode(text).ok()
     }
 
-    /// A relay as it may appear in a pairing link: a host name or IP
-    /// address, with an optional port.
+    /// A relay as it may appear in a pairing link: a host name, an IPv4
+    /// address or a bracketed IPv6 one, with an optional port from 1 to
+    /// 65535.
     pub fn valid_host(host: &str) -> bool {
-        !host.is_empty()
-            && host.len() <= 253
-            && host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-.:[]".contains(&b))
+        if host.is_empty() || host.len() > 253 {
+            return false;
+        }
+        let (name, port) = split(host);
+        let name_ok = match name.strip_prefix('[').and_then(|ip| ip.strip_suffix(']')) {
+            Some(ip) => ip.parse::<std::net::Ipv6Addr>().is_ok(),
+            None => {
+                !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b))
+            }
+        };
+        name_ok && port.is_none_or(|port| port_number(port).is_some())
+    }
+
+    /// A port as written after a host: digits, from 1 to 65535.
+    fn port_number(text: &str) -> Option<u16> {
+        let port = text.parse::<u16>().ok()?;
+        (text.bytes().all(|b| b.is_ascii_digit()) && port != 0).then_some(port)
     }
 
     /// A relay host as a person may type it: around spaces, with
@@ -290,11 +306,10 @@ pub mod relay {
         }
         let (name, port) = split(&host);
         let default = if loopback(name) { 80 } else { 443 };
-        match port.map(|port| (port.is_empty(), port.parse::<u16>())) {
-            Some((true, _)) => Some(name.to_owned()),
-            Some((_, Ok(port))) if port == default => Some(name.to_owned()),
-            Some((_, Ok(port))) => Some(format!("{name}:{port}")),
-            _ => Some(host),
+        match port.and_then(port_number) {
+            Some(port) if port == default => Some(name.to_owned()),
+            Some(port) => Some(format!("{name}:{port}")),
+            None => Some(host),
         }
     }
 
@@ -1774,7 +1789,6 @@ mod tests {
         for (typed, host) in [
             ("r.example:443", "r.example"),
             ("wss://R.example:443/", "r.example"),
-            ("r.example:", "r.example"),
             ("r.example:0443", "r.example"),
             ("r.example:80", "r.example:80"),
             ("r.example:08443", "r.example:8443"),
@@ -1783,8 +1797,26 @@ mod tests {
             ("localhost:80", "localhost"),
             ("127.0.0.1:443", "127.0.0.1:443"),
             ("localhost:8787", "localhost:8787"),
+            ("r.example:65535", "r.example:65535"),
         ] {
             assert_eq!(relay::host(typed).as_deref(), Some(host), "{typed}");
+        }
+        // Not an address: a port that is no number, 0, or too large, or
+        // brackets around what is no IPv6 address.
+        for typed in [
+            "r.example:abc",
+            "r.example:",
+            "r.example:0",
+            "r.example:65536",
+            "r.example:+443",
+            "r.example:443:443",
+            ":443",
+            "[r.example]:443",
+            "[::1",
+            "::1",
+            "r.ex]ample",
+        ] {
+            assert_eq!(relay::host(typed), None, "{typed}");
         }
         assert_eq!(
             relay::url("localhost.evil.example", "x"),
