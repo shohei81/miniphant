@@ -17,6 +17,8 @@ struct BotPageView: View {
     @ViewState private var addingRoutine = false
     @ViewState private var changing: RoutineRef?
     @ViewState private var setUp: ConnectorRef?
+    @ViewState private var aboutYou = false
+    @ViewState private var connectors = false
 
     /// A routine of the bot, for the sheet that changes it.
     private struct RoutineRef: Identifiable {
@@ -60,6 +62,12 @@ struct BotPageView: View {
         .sheet(item: $setUp) { ref in
             ConnectorSheet(machine: machine, name: ref.name)
         }
+        .sheet(isPresented: $aboutYou) {
+            AboutYouSheet(machine: machine)
+        }
+        .sheet(isPresented: $connectors) {
+            ConnectorsSheet(machine: machine)
+        }
     }
 
     private var ref: BotRef {
@@ -78,12 +86,9 @@ struct BotPageView: View {
                 label: "About you",
                 detail: "Shared by every bot on “\(machine.name)”"
             ) {
-                Button("Open") {
-                    model.settingsMachine = machine.id
-                    model.settings = .aboutYou
-                }
-                .buttonStyle(.pill(height: Size.smallButton))
-                .accessibilityLabel("Open About you")
+                Button("Open") { aboutYou = true }
+                    .buttonStyle(.pill(height: Size.smallButton))
+                    .accessibilityLabel("Open About you")
             }
             SettingsRow(label: "What it remembers", detail: memoryLine) {
                 Button("Open") { model.memory = ref }
@@ -143,6 +148,16 @@ struct BotPageView: View {
             } else {
                 SettingsGroup {
                     SettingsRow(label: "Asking “\(machine.name)”") { Spinner() }
+                }
+            }
+            SettingsGroup {
+                SettingsRow(
+                    label: "Connectors on “\(machine.name)”",
+                    detail: "Shared by every bot on it: add them, sign in, remove them"
+                ) {
+                    Button("Open") { connectors = true }
+                        .buttonStyle(.pill(height: Size.smallButton))
+                        .accessibilityLabel("Open the connectors on “\(machine.name)”")
                 }
             }
         }

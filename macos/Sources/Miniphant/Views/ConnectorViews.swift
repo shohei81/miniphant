@@ -32,11 +32,28 @@ struct ConnectorRef: Identifiable, Hashable {
     var id: String { name }
 }
 
-// MARK: - Settings › Connectors
+// MARK: - A machine's connectors
+
+/// The connectors of a machine's hub, opened from a bot's page: every bot
+/// on the machine may reach services with them.
+struct ConnectorsSheet: View {
+    let machine: MachineConnection
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        SheetFrame(title: "Connectors on “\(machine.name)”", width: Size.wideSheet) {
+            ConnectorsForm(machine: machine)
+        } actions: {
+            Button("Close") { dismiss() }
+                .buttonStyle(.pill(.primary))
+                .keyboardShortcut(.defaultAction)
+        }
+    }
+}
 
 /// The catalogue of one machine's hub: what is added and how it stands,
 /// then what can be added. Each opens its own sheet to set it up.
-struct ConnectorsForm: View {
+private struct ConnectorsForm: View {
     let machine: MachineConnection
 
     @ViewState private var open: ConnectorRef?
@@ -143,8 +160,8 @@ struct ConnectorsForm: View {
 // MARK: - One connector
 
 /// Sets up one connector of a machine: adds it, takes its keys, signs in to
-/// it in the browser, checks it, and removes it. The same sheet serves the
-/// settings, a new bot's first run and the bot page.
+/// it in the browser, checks it, and removes it. The same sheet serves a
+/// machine's connectors, a new bot's first run and the bot page.
 struct ConnectorSheet: View {
     let machine: MachineConnection
     let name: String

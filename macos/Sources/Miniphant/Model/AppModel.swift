@@ -56,18 +56,16 @@ final class AppModel {
     }
 
     private(set) var machines: [MachineConnection] = []
-    /// The pages of the settings.
+    /// The pages of the settings: what is the app's, not one bot's.
     enum SettingsPage: String, CaseIterable, Identifiable {
-        case general, notifications, connectors, voice, aboutYou, devices
+        case general, notifications, voice, devices
 
         var id: String { rawValue }
         var title: String {
             switch self {
             case .general: "General"
             case .notifications: "Notifications"
-            case .connectors: "Connectors"
             case .voice: "Voice"
-            case .aboutYou: "About you"
             case .devices: "Devices"
             }
         }
@@ -145,8 +143,7 @@ final class AppModel {
     var settings: SettingsPage? {
         didSet { frontChanged() }
     }
-    /// The machine the pages of the settings that belong to one machine
-    /// are about: Voice, About you.
+    /// The machine the Voice page of the settings is about.
     var settingsMachine: UUID?
     /// True when a call the hub has no voice model for led to the Voice page.
     var voiceForCall = false

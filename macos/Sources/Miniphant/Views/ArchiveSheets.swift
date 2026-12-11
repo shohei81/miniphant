@@ -354,6 +354,60 @@ struct MemorySheet: View {
     }
 }
 
+/// What every bot on a machine is told about the user: its hub's `USER.md`.
+/// Opened from a bot's page; a device paired read-only reads it.
+struct AboutYouSheet: View {
+    let machine: MachineConnection
+
+    @Environment(\.dismiss) private var dismiss
+    @ViewState private var notes = NotesEditor()
+
+    var body: some View {
+        let connected = machine.state == .connected
+        let canEdit = connected && machine.control
+        SheetFrame(
+            title: "About you",
+            message:
+                "What every bot on “\(machine.name)” knows about you: your name, how you like to be answered, what you work on. Bots read it with every conversation; it stays on the machine.",
+            width: Size.wideSheet
+        ) {
+            NotesField(
+                label: "About you", notes: notes, editable: canEdit,
+                readOnly: connected && !machine.control)
+            if !connected {
+                DetailText("“\(machine.name)” is not connected")
+            }
+        } actions: {
+            if notes.loading || notes.saving {
+                Spinner()
+            }
+            if canEdit {
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(.pill)
+                    .keyboardShortcut(.cancelAction)
+                Button(notes.conflict ? "Save anyway" : "Save") {
+                    Task { if await notes.save(), !notes.conflict { dismiss() } }
+                }
+                .buttonStyle(.pill(.primary))
+                .keyboardShortcut(.defaultAction)
+                .disabled(!notes.canSave)
+            } else {
+                Button("Close") { dismiss() }
+                    .buttonStyle(.pill(.primary))
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        // Again when the connection comes back.
+        .task(id: connected) {
+            guard connected else { return }
+            notes.bind(
+                read: { try await machine.userNotes() },
+                write: { try await machine.setUserNotes($0) })
+            await notes.load()
+        }
+    }
+}
+
 /// A notes file on a hub being edited: what was read, what is typed, and
 /// whether the hub's copy changed meanwhile. Saving reads the hub's copy
 /// again first, so what the bot added since is not lost unnoticed.

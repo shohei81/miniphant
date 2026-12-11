@@ -48,9 +48,7 @@ struct SettingsView: View {
                             switch page {
                             case .general: GeneralPage(model: model)
                             case .notifications: NotificationsPage(model: model)
-                            case .connectors: ConnectorsPage(model: model)
                             case .voice: VoicePage(model: model)
-                            case .aboutYou: AboutYouPage(model: model)
                             case .devices: DevicesPage(model: model)
                             }
                         }
@@ -231,83 +229,6 @@ private struct MachinePage<Content: View>: View {
             ?? model.selectedMachine
             ?? model.machines.first(where: \.canChangeVoice)
             ?? model.machines.first
-    }
-}
-
-// MARK: - Connectors
-
-/// The connectors of a machine's hub, which its bots reach services with.
-private struct ConnectorsPage: View {
-    @Bindable var model: AppModel
-
-    var body: some View {
-        MachinePage(model: model, label: "Connectors on") { machine in
-            ConnectorsForm(machine: machine)
-        }
-    }
-}
-
-// MARK: - About you
-
-/// What every bot on a machine is told about the user: its hub's `USER.md`.
-private struct AboutYouPage: View {
-    @Bindable var model: AppModel
-
-    var body: some View {
-        MachinePage(model: model, label: "For the bots on") { machine in
-            UserNotesForm(machine: machine)
-        }
-    }
-}
-
-private struct UserNotesForm: View {
-    let machine: MachineConnection
-    @ViewState private var notes = NotesEditor()
-
-    var body: some View {
-        let connected = machine.state == .connected
-        let canEdit = connected && machine.control
-        VStack(alignment: .leading, spacing: Space.x12) {
-            VStack(alignment: .leading, spacing: Space.x8) {
-                DetailText("What every bot on “\(machine.name)” knows about you", style: .label)
-                    .padding(.horizontal, Space.x4)
-                    .accessibilityAddTraits(.isHeader)
-                NotesField(
-                    label: "About you", notes: notes, editable: canEdit,
-                    readOnly: connected && !machine.control)
-            }
-            DetailText(
-                "Your name, how you like to be answered, what you work on. Bots read it with every conversation; it stays on the machine."
-            )
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, Space.x4)
-            if !connected {
-                DetailText("“\(machine.name)” is not connected")
-                    .padding(.horizontal, Space.x4)
-            }
-            if canEdit {
-                HStack(spacing: Space.x8) {
-                    if notes.loading || notes.saving {
-                        Spinner()
-                    }
-                    Spacer(minLength: 0)
-                    Button(notes.conflict ? "Save anyway" : "Save") {
-                        Task { await notes.save() }
-                    }
-                    .buttonStyle(.pill(.primary))
-                    .disabled(!notes.canSave)
-                }
-            }
-        }
-        // Again when the connection comes back: the page may be opened
-        // before the hub is reached.
-        .task(id: connected) {
-            guard connected else { return }
-            notes.bind(
-                read: { try await machine.userNotes() },
-                write: { try await machine.setUserNotes($0) })
-            await notes.load()
-        }
     }
 }
 
