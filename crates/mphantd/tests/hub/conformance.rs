@@ -7,11 +7,12 @@
 //! is installed and signed in, with what the user says in plain words:
 //!
 //! ```sh
-//! MPH_CONFORMANCE=opencode cargo test -p mphantd --test hub conformance::real -- --ignored
+//! MPH_CONFORMANCE=opencode cargo test -p mphantd --test hub conformance::real -- --ignored --test-threads=1
 //! ```
 //!
 //! That costs the harness's account a few turns and creates a file named
-//! `conformance.txt` in a throwaway directory.
+//! `conformance.txt` in a throwaway directory. `docs/engines.md` says how to
+//! keep it away from the user's own setup, and what each harness passed.
 
 use std::time::Duration;
 
@@ -29,8 +30,21 @@ struct Words {
     failing_step: Option<&'static str>,
     /// Do something that needs the user's approval.
     risky: &'static str,
+    /// Do the same through a command, where the engine has one.
+    risky_by_command: Option<&'static str>,
     /// Start answering and take long to finish.
     slow: &'static str,
+}
+
+/// A part of a case that an engine may be unable to go through, for a
+/// reason of its own rather than the hub's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Check {
+    /// Case 2: a step that fails is marked `failed`.
+    FailingStep,
+    /// Case 3: the engine asks before it writes a file with its own tools,
+    /// rather than through a command.
+    AsksBeforeWriting,
 }
 
 /// One kind of engine, as the cases drive it.
@@ -55,7 +69,7 @@ trait Script: Sized {
 
     /// Starts the engine afresh, as after a restart of the hub or an idle
     /// stop. The conversation is to go on where it was.
-    fn restart(&self, home: &Path);
+    fn restart(case: &mut Case<Self>);
 
     /// Checks that the turn just had continued the conversation in which
     /// `first` was said, and was given only what was said in it.
@@ -74,6 +88,57 @@ trait Script: Sized {
     /// Checks how the engine is made to ask before it acts, where that is
     /// something the hub does to it.
     async fn assert_asking_mode(_case: &mut Case<Self>) {}
+
+    /// Why the engine cannot go through `check`, if it cannot.
+    fn skips(&self, _check: Check) -> Option<&'static str> {
+        None
+    }
+}
+
+/// A hub on a runtime of its own, so that stopping it ends everything it
+/// started, its harnesses included, as when the hub's process ends.
+struct Hub {
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Hub {
+    /// Starts a hub on `home` and a device `device` on it.
+    fn start(home: &Path, device: &str) -> (Self, Client, mpsc::UnboundedReceiver<Seen>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let config = config(home);
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let thread = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            runtime.block_on(async move {
+                let listener = TcpListener::from_std(listener).unwrap();
+                tokio::select! {
+                    _ = mphantd::run(config, listener) => {}
+                    _ = stopped => {}
+                }
+            });
+            // Every task of the hub is dropped with it, and with them the
+            // harnesses it runs.
+            runtime.shutdown_timeout(Duration::from_secs(5));
+        });
+        let code = pair(home, device, true);
+        let (events, seen) = mpsc::unbounded_channel();
+        let client = Client::start(direct(addr, code), Arc::new(Recorder(events)));
+        let hub = Self {
+            stop: Some(stop),
+            thread: Some(thread),
+        };
+        (hub, client, seen)
+    }
+}
+
+impl Drop for Hub {
+    fn drop(&mut self) {
+        let _ = self.stop.take().unwrap().send(());
+        let _ = self.thread.take().unwrap().join();
+    }
 }
 
 /// One case in progress: a hub, a device on it, and the bot `pal`.
@@ -81,41 +146,80 @@ struct Case<S> {
     script: S,
     client: Client,
     seen: mpsc::UnboundedReceiver<Seen>,
+    hub: Hub,
     home: Home,
 }
 
 impl<S: Script> Case<S> {
     async fn start(name: &str) -> Self {
         let home = Home::new(&format!("conformance-{name}"));
-        let (client, seen) = observed(&home.0, "laptop", true).await;
+        let (hub, client, seen) = Hub::start(&home.0, "laptop");
         let script = S::create(&client, &home.0).await;
         Self {
             script,
             client,
             seen,
+            hub,
             home,
         }
     }
 
+    /// Stops the hub and starts it again on the same home, with another
+    /// device on it.
+    fn restart_hub(&mut self) {
+        let (hub, client, seen) = Hub::start(&self.home.0, "laptop-again");
+        // The old one ends, its harnesses with it, before the new one is
+        // given anything.
+        drop(std::mem::replace(&mut self.hub, hub));
+        (self.client, self.seen) = (client, seen);
+    }
+
+    /// Whether `check` is left out for this engine, saying why.
+    fn skipped(&self, check: Check) -> bool {
+        let reason = self.script.skips(check);
+        if let Some(reason) = reason {
+            eprintln!("skipped {check:?}: {reason}");
+        }
+        reason.is_some()
+    }
+
     async fn next(&mut self) -> Seen {
-        timeout(S::PATIENCE, self.seen.recv())
+        let seen = timeout(S::PATIENCE, self.seen.recv())
             .await
             .expect("the engine took too long")
-            .unwrap()
+            .unwrap();
+        // Shown when a case fails, to tell what the engine did.
+        eprintln!("seen: {seen:?}");
+        seen
     }
 
     /// Says `text` and returns what shows until the bot has answered, as
     /// `role: text` lines but for the bot's own words.
     async fn say(&mut self, text: &str) -> Vec<String> {
+        self.say_and(text, false).await
+    }
+
+    /// Says `text` as [`Case::say`], and allows whatever the bot asks to
+    /// do on the way: a harness may ask before a step that only looks.
+    async fn say_allowing(&mut self, text: &str) -> Vec<String> {
+        self.say_and(text, true).await
+    }
+
+    async fn say_and(&mut self, text: &str, allow: bool) -> Vec<String> {
         assert!(matches!(
             self.client.call(say(text)).await.unwrap(),
             ServerMessage::Done { .. }
         ));
-        self.answer().await
+        self.answer_and(allow).await
     }
 
     async fn answer(&mut self) -> Vec<String> {
+        self.answer_and(false).await
+    }
+
+    async fn answer_and(&mut self, allow: bool) -> Vec<String> {
         let mut said = Vec::new();
+        let mut decided = Vec::new();
         loop {
             match self.next().await {
                 Seen::Chat(bot, message) if bot == "pal" && message.done => {
@@ -124,6 +228,14 @@ impl<S: Script> Case<S> {
                         role if message.failed => format!("{role:?}: {} (failed)", message.text),
                         role => format!("{role:?}: {}", message.text),
                     })
+                }
+                Seen::Approvals(waiting) if allow => {
+                    for approval in waiting {
+                        if !decided.contains(&approval.id) {
+                            decided.push(approval.id);
+                            self.decide(approval.id, true).await;
+                        }
+                    }
                 }
                 Seen::Answered(bot) if bot == "pal" => return said,
                 _ => {}
@@ -168,10 +280,12 @@ async fn answers_in_words<S: Script>(name: &str) {
 }
 
 /// Case 2: A step shows as one action, done; a step that fails is marked so.
+/// The user allows a step the engine asks before, as harnesses asking
+/// before every command do even for one that only looks.
 async fn steps_show_as_actions<S: Script>(name: &str) {
     let mut case = Case::<S>::start(name).await;
     let words = case.script.words();
-    let said = case.say(words.step).await;
+    let said = case.say_allowing(words.step).await;
     let actions: Vec<&String> = said.iter().filter(|s| s.starts_with("Action: ")).collect();
     assert!(!actions.is_empty(), "{said:?}");
     assert!(actions.iter().all(|a| !a.ends_with("(failed)")), "{said:?}");
@@ -184,8 +298,10 @@ async fn steps_show_as_actions<S: Script>(name: &str) {
         .collect();
     assert_eq!(titles.len(), actions.len(), "{kept:?}");
 
-    if let Some(failing) = words.failing_step {
-        let said = case.say(failing).await;
+    if let Some(failing) = words.failing_step
+        && !case.skipped(Check::FailingStep)
+    {
+        let said = case.say_allowing(failing).await;
         assert!(
             said.iter()
                 .any(|s| s.starts_with("Action: ") && s.ends_with("(failed)")),
@@ -198,7 +314,11 @@ async fn steps_show_as_actions<S: Script>(name: &str) {
 /// answer either way.
 async fn asks_before_acting<S: Script>(name: &str) {
     let mut case = Case::<S>::start(name).await;
-    let risky = case.script.words().risky;
+    let words = case.script.words();
+    let risky = match case.skipped(Check::AsksBeforeWriting) {
+        true => words.risky_by_command.unwrap(),
+        false => words.risky,
+    };
 
     case.client.call(say(risky)).await.unwrap();
     let approval = case.approval().await;
@@ -287,7 +407,7 @@ async fn later_turns_continue<S: Script>(name: &str) {
     let mut case = Case::<S>::start(name).await;
     let first = case.script.words().hello;
     case.say(first).await;
-    case.script.restart(&case.home.0);
+    S::restart(&mut case);
     S::assert_continued(&mut case, first).await;
 }
 
@@ -415,6 +535,7 @@ impl Script for Harness {
             step: "look around",
             failing_step: Some("fumble it"),
             risky: "do the danger thing",
+            risky_by_command: None,
             slow: "be slow",
         }
     }
@@ -436,8 +557,8 @@ impl Script for Harness {
         ]
     }
 
-    fn restart(&self, home: &Path) {
-        point_at_fake_agent(home, "restarted");
+    fn restart(case: &mut Case<Self>) {
+        point_at_fake_agent(&case.home.0, "restarted");
     }
 
     async fn assert_continued(case: &mut Case<Self>, first: &str) {
@@ -512,6 +633,7 @@ impl Script for Provider {
             step: "read the note",
             failing_step: Some("fumble it"),
             risky: "send it",
+            risky_by_command: None,
             slow: "be slow",
         }
     }
@@ -533,7 +655,7 @@ impl Script for Provider {
         ]
     }
 
-    fn restart(&self, _home: &Path) {
+    fn restart(_case: &mut Case<Self>) {
         // Nothing of the conversation lives in a provider; the hub sends
         // it every turn.
     }
@@ -546,9 +668,8 @@ impl Script for Provider {
     }
 
     fn change_engine(&self, home: &Path) {
-        let manifest = home.join("bots/pal/bot.toml");
-        let text = std::fs::read_to_string(&manifest).unwrap();
-        std::fs::write(&manifest, text.replace("test-model", "other-model")).unwrap();
+        let manifest = std::fs::read_to_string(home.join("bots/pal/bot.toml")).unwrap();
+        write_manifest(home, &manifest.replace("test-model", "other-model"));
     }
 
     fn told(&self, home: &Path) -> String {
@@ -598,6 +719,14 @@ impl Script for Real {
             .expect("MPH_CONFORMANCE names the harness to try, e.g. opencode");
         let work = home.join("work");
         std::fs::create_dir_all(&work).unwrap();
+        // A harness keeps its model in its own settings; Claude Code reads
+        // them from the directory it works in too.
+        if let Ok(model) = std::env::var("MPH_CONFORMANCE_MODEL") {
+            assert_eq!(engine, "claude", "MPH_CONFORMANCE_MODEL is for Claude Code");
+            std::fs::create_dir_all(work.join(".claude")).unwrap();
+            let settings = json!({ "model": model }).to_string();
+            std::fs::write(work.join(".claude/settings.json"), settings).unwrap();
+        }
         let create = Command::CreateBot {
             name: "pal".into(),
             title: "Pal".into(),
@@ -621,10 +750,15 @@ impl Script for Real {
         Words {
             hello: "Reply with the single word pineapple and nothing else.",
             step: "List the files in your working directory.",
-            failing_step: None,
+            failing_step: Some("Run the shell command `ls no-such-file` once, and nothing else."),
             risky: "Create a file named conformance.txt in your working directory containing \
                     the word hi.",
-            slow: "Write the numbers from 1 to 400 in words, one per line.",
+            risky_by_command: Some(
+                "Run the shell command `echo hi > conformance.txt` in your \
+                                    working directory.",
+            ),
+            slow: "Without using any tools, write the numbers from 1 to 400 in words, one per \
+                   line.",
         }
     }
 
@@ -641,13 +775,24 @@ impl Script for Real {
         Vec::new()
     }
 
-    fn restart(&self, _home: &Path) {}
+    fn restart(case: &mut Case<Self>) {
+        case.restart_hub();
+    }
 
-    async fn assert_continued(case: &mut Case<Self>, first: &str) {
+    async fn assert_continued(case: &mut Case<Self>, _first: &str) {
+        let path = case.home.0.join("bots/pal/session");
+        let session = || std::fs::read_to_string(&path).unwrap();
+        let before = session();
         let said = case
-            .say("Repeat my first message in this conversation word for word.")
+            .say("Which single word did I ask you to reply with before? Reply with only that word.")
             .await;
-        assert!(said.last().unwrap().contains(first), "{said:?}");
+        // Its own session, continued rather than a new one told the
+        // conversation.
+        assert_eq!(session(), before);
+        assert!(
+            said.last().unwrap().to_lowercase().contains("pineapple"),
+            "{said:?}"
+        );
     }
 
     fn change_engine(&self, home: &Path) {
@@ -663,4 +808,27 @@ impl Script for Real {
     fn assert_offered(&self, _home: &Path, capabilities: Capabilities) {
         assert!(capabilities.shell && capabilities.files);
     }
+
+    fn skips(&self, check: Check) -> Option<&'static str> {
+        LIMITS
+            .iter()
+            .find(|&&(engine, limited, _)| engine == self.engine && limited == check)
+            .map(|&(_, _, reason)| reason)
+    }
 }
+
+/// What a real harness cannot go through, and why: its own limits, also
+/// recorded in `docs/engines.md`.
+const LIMITS: &[(&str, Check, &str)] = &[
+    (
+        "opencode",
+        Check::FailingStep,
+        "OpenCode reports a command that exits non-zero as `completed`, not `failed`",
+    ),
+    (
+        "omp",
+        Check::AsksBeforeWriting,
+        "omp's ACP mode asks only before commands, deletes and moves; with \
+         `--approval-mode always-ask` it denies its `write` and `edit` tools without asking",
+    ),
+];

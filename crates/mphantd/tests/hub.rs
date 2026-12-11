@@ -1561,16 +1561,24 @@ fn point_at_fake_agent_as(home: &Path, engine: &str, extra: &str) {
         home.join("fake_agent.py"),
         home.join("agent.log"),
     );
-    std::fs::write(home.join("bots/pal/bot.toml"), manifest).unwrap();
+    write_manifest(home, &manifest);
 }
 
 /// Makes the fake harness the bot's engine, declared to ask before acting
 /// in its mode `careful`.
 fn point_at_careful_fake_agent(home: &Path, extra: &str) {
     point_at_fake_agent(home, extra);
+    let manifest = std::fs::read_to_string(home.join("bots/pal/bot.toml")).unwrap();
+    write_manifest(home, &(manifest + "asking_mode = \"careful\"\n"));
+}
+
+/// Replaces `pal`'s `bot.toml` at once, as an editor saving it does, so that
+/// a hub rereading it meanwhile never reads half of it.
+fn write_manifest(home: &Path, manifest: &str) {
     let path = home.join("bots/pal/bot.toml");
-    let manifest = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(path, manifest + "asking_mode = \"careful\"\n").unwrap();
+    let new = path.with_extension("toml.new");
+    std::fs::write(&new, manifest).unwrap();
+    std::fs::rename(new, path).unwrap();
 }
 
 /// Waits for the line that says another engine answers now.
@@ -2648,7 +2656,7 @@ async fn create_model_bot(client: &Client, home: &Path) -> tokio::process::Child
         "title = \"Pal\"\nengine = \"mine\"\nmodel = \"test-model\"\nkey = \"llm\"\nbase_url = \"http://127.0.0.1:{}/v1\"\n",
         port.trim()
     );
-    std::fs::write(home.join("bots/pal/bot.toml"), manifest).unwrap();
+    write_manifest(home, &manifest);
     let vault = Vault {
         home: home.to_owned(),
         backend: Backend::File,

@@ -147,8 +147,11 @@ Why these, from the harnesses' own source and documentation:
   outside the directory ask too.
 - **omp**: its documentation, "Tool approval mode", "ACP sessions":
   `--approval-mode` overrides the settings; `always-ask` asks over
-  `session/request_permission` before every `write` and `exec` tool
-  (commands, edits, deletes, subagents, MCP tools). Without the flag omp
+  `session/request_permission` before `bash`, `delete` and `move` (and an
+  `edit` that deletes or moves). Its `write` tool and content `edit`s are
+  not asked over ACP: under `always-ask` they are denied without asking
+  ("Tool call denied by user: write", found by the conformance suite, #40),
+  so an omp bot changes files only through commands. Without the flag omp
   19.4.11 already asked before `rm` (checked), but not before an edit, and
   a user's `tools.approvalMode: yolo` would silence it.
 
@@ -324,7 +327,7 @@ case runs as a test of its own per script, e.g.
 | # | Case | Checked |
 | --- | --- | --- |
 | 1 | `answers_in_words` | the answer is the bot's words, every message ends `done` |
-| 2 | `steps_show_as_actions` | one `Action` per step, not failed; a failing step is marked `failed` |
+| 2 | `steps_show_as_actions` | one `Action` per step, not failed, the user allowing any step the engine asks before; a failing step is marked `failed` |
 | 3 | `asks_before_acting` | an approval waits; denied, nothing happens and the chat shows the user's decision (`Mark::Denied`, no problem); allowed, it happens. A harness the hub can make ask is in its asking mode before its first prompt, and one that refuses the mode is given nothing |
 | 4 | `stops_cleanly` | the bot is seen writing; stopped, the turn ends in a `Stopped` problem with no half message, and the next turn works |
 | 5 | `troubles_are_told_by_kind` | each way the engine can be made to fail gives its own `ProblemKind`: harness sign-in, network, cut short, quota; provider key, network, cut short, quota |
@@ -342,16 +345,65 @@ more words came, so a model that paused after its first words looked silent
 until it went on (`provider.rs` now shows them after `FLUSH` like a
 harness's).
 
+### Running it against a real harness
+
 `Real` takes a harness installed and signed in on the machine running the
 tests, and speaks to it in plain words. Its cases are ignored unless asked
-for:
+for; run one harness at a time, one case at a time:
 
 ```sh
-MPH_CONFORMANCE=opencode cargo test -p mphantd --test hub conformance::real -- --ignored
+export TMPDIR=/tmp/mph-conformance HERDR_SOCKET_PATH=/tmp/mph-conformance/no-herdr.sock
+mkdir -p "$TMPDIR"
+MPH_CONFORMANCE=opencode cargo test -p mphantd --test hub conformance::real \
+  -- --ignored --test-threads=1
 ```
 
-It costs the harness's account a few turns, creates `conformance.txt` in a
-throwaway directory once allowed, and leaves out case 5, since a real
-harness cannot be made to fail on purpose; case 7 hands its conversation to
-the scripted harness, so what it said is checked as the next engine got it.
-Not yet run against a real harness.
+`MPH_CONFORMANCE` is the engine's name in `bots.rs` `HARNESSES` (`opencode`,
+`claude`, `codex`, `omp`, …). Each case makes a hub of its own under
+`TMPDIR` and a bot `pal` working in a throwaway directory there; the hub's
+herdr socket is in that directory too, and `HERDR_SOCKET_PATH` keeps the
+harness away from the user's herdr. Claude Code takes its model from the
+working directory's settings: `MPH_CONFORMANCE_MODEL=sonnet` writes
+`.claude/settings.json` there, for when the account's default model is
+over its limit. A failing case prints every event the device saw.
+
+It costs the harness's account a few short turns, creates `conformance.txt`
+in the throwaway directory once allowed, and leaves out case 5, since a
+real harness cannot be made to fail on purpose. Case 6 stops the hub, with
+the harness it runs (each case's hub has a runtime of its own), starts it
+again on the same home, and checks that the harness's saved session was
+continued, not replaced. Case 7 hands the conversation to the scripted
+harness, so what it said is checked as the next engine got it.
+
+A harness that cannot go through part of a case for a reason of its own is
+listed in `LIMITS` in `conformance.rs` with the reason, which the case
+prints when it leaves that part out:
+
+| Harness | Left out | Why | Instead |
+| --- | --- | --- | --- |
+| OpenCode | case 2, the failing step | a command that exits non-zero is reported `completed`, not `failed` | — |
+| omp | case 3 with omp's own file tools | in ACP, omp asks only before `bash`, `delete` and `move`; under `--approval-mode always-ask` its `write` and content `edit` are denied without asking (#40) | the same file written by a shell command, which asks |
+
+Run on 2026-12-11 (OpenCode 1.19.6, Claude Code through `claude-agent-acp`
+0.117.0 on `sonnet`, Codex through `codex-acp` 2.13.0, omp 19.4.11):
+
+| Case | OpenCode | Claude Code | Codex | omp |
+| --- | --- | --- | --- | --- |
+| 1 `answers_in_words` | pass | pass | pass | pass |
+| 2 `steps_show_as_actions` | pass, failing step left out | pass | pass | pass |
+| 3 `asks_before_acting` | pass | pass | pass | pass, by a shell command |
+| 4 `stops_cleanly` | pass | pass | pass | pass |
+| 5 `troubles_are_told_by_kind` | left out | left out | left out | left out |
+| 6 `later_turns_continue` | pass | pass | pass | pass |
+| 7 `another_engine_is_handed_the_conversation` | pass | pass | pass | pass |
+| 8 `capabilities_hold` | pass | pass | pass | pass |
+
+What the first run found, besides the two limits: the suite expected a
+step that only looks (listing the directory) to run unasked, but OpenCode
+asks before every command, `ls` included; and OpenCode's slow answer once
+never showed as writing within five minutes, which a single rerun did not
+repeat. The step case now allows what it is asked, and the slow answer is
+asked for without tools. Case 6 did not restart anything for a real
+harness; it now restarts the hub. With the first hub left running, Codex
+refused to continue the session ("in use by another Codex client") and the
+hub rightly started a new one with the conversation handed over.
