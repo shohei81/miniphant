@@ -14,7 +14,7 @@ use mphant_client::{
 };
 use mphant_protocol::{
     Approval, Bot, ChatMessage, Command, Connector, ConnectorState, Fix, MAX_ARCHIVE_BYTES,
-    MAX_NOTES_BYTES, Mark, PairingCode, PairingLink, Problem, ProblemKind, Role, Routine,
+    MAX_NOTES_BYTES, Mark, PairingCode, PairingLink, Problem, ProblemKind, Refusal, Role, Routine,
     ServerMessage, Session,
 };
 use mphantd::transcript::Roots;
@@ -5662,7 +5662,7 @@ async fn a_bot_made_from_a_role_brings_its_instructions_connectors_and_routines(
     assert!(text.starts_with("You are my secretary."), "{text}");
     assert!(
         text.trim_end()
-            .ends_with("What I want help with, in my words: my parents' paperwork"),
+            .ends_with("What I want from you, in my words: my parents' paperwork"),
         "{text}"
     );
 
@@ -5685,6 +5685,23 @@ async fn a_bot_made_from_a_role_brings_its_instructions_connectors_and_routines(
     let refused = refusal(&client, lunch).await;
     assert!(refused.contains("has no routine `lunch`"), "{refused}");
     assert!(!home.0.join("bots/secretary-3").exists());
+
+    // A name the user chose is theirs: a taken one is refused as taken, for
+    // the device to ask for another, not changed into a free one.
+    let mut named = role_bot("assistant", Some("opencode"), None, false);
+    if let Command::CreateBotFromRole { name, .. } = &mut named {
+        *name = Some("secretary".into());
+    }
+    let ServerMessage::Failed { refusal: why, .. } = client.call(named).await.unwrap() else {
+        panic!("a taken name was given to a new bot");
+    };
+    assert_eq!(
+        why,
+        Some(Refusal::NameTaken {
+            name: "secretary".into()
+        })
+    );
+    assert!(!home.0.join("bots/assistant").exists());
 
     // The hub's own file adds roles; one that names a connector the hub
     // does not know cannot make a bot.

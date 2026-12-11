@@ -1738,7 +1738,11 @@ impl Hub {
             Err(e) => ServerMessage::Failed {
                 id,
                 message: format!("{e:#}"),
-                refusal: None,
+                refusal: e
+                    .downcast_ref::<archive::NameTaken>()
+                    .map(|taken| Refusal::NameTaken {
+                        name: taken.0.clone(),
+                    }),
             },
         };
         let json = serde_json::to_string(&reply).expect("replies serialize");

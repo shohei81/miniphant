@@ -43,15 +43,15 @@ final class AppModel {
     enum BotSheetRequest: Identifiable {
         /// A new bot, from the roles, or blank.
         case create
-        /// A new bot from a role chosen in the first run on a machine;
-        /// `nil` for the user's own words.
-        case fromRole(machine: UUID, role: String?)
+        /// A new bot named in the first run on a machine, `like` what the
+        /// user said it should be like; its role comes next.
+        case named(machine: UUID, title: String, like: String)
         case edit(BotRef)
 
         var id: String {
             switch self {
             case .create: "create"
-            case .fromRole(let machine, let role): "role/\(machine)/\(role ?? "")"
+            case .named(let machine, let title, _): "named/\(machine)/\(title)"
             case .edit(let ref): "edit/\(ref.machine)/\(ref.bot)"
             }
         }

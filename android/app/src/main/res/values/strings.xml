@@ -346,10 +346,14 @@
         <item quantity="other">Connected to %1$d of %2$d machines</item>
     </plurals>
     <!-- New bot from a role -->
-    <string name="new_bot_help">What do you want help with?</string>
-    <string name="new_bot_else">Something else</string>
-    <string name="new_bot_else_second">Say in a few words what it should help with</string>
-    <string name="new_bot_about">In a few words, what should it help with?</string>
+    <string name="new_bot_name">What should your bot be called?</string>
+    <string name="new_bot_name_field">Name</string>
+    <string name="new_bot_like">What should it be like? (optional)</string>
+    <string name="new_bot_name_taken">A bot called “%1$s” is already there. Choose another name.</string>
+    <string name="new_bot_role">Start from a role?</string>
+    <string name="new_bot_role_hint">Optional: a role gives %1$s instructions, connectors and routines to start from.</string>
+    <string name="new_bot_no_role">No starting point</string>
+    <string name="new_bot_no_role_second">Just its name and what it should be like</string>
     <string name="new_bot_blank">Blank</string>
     <string name="new_bot_blank_second">Write its instructions yourself</string>
     <string name="new_bot_no_roles">%1$s offers no roles. Update Miniphant there to start from one.</string>

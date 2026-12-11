@@ -1,32 +1,35 @@
+import ImportRules
 import MphantFFI
 import SwiftUI
 
-/// The first thing a machine without bots shows in the Bots pane: what the
-/// user wants help with, one row per role and "Something else" last. A
-/// choice goes on in `NewBotSheet`.
+/// The first thing a machine without bots shows in the Bots pane: the
+/// bot's name, and what it should be like if the user wants to say. The
+/// roles come next, in `NewBotSheet`, as optional starting points.
 struct RolePickerView: View {
     let model: AppModel
     let machine: MachineConnection
 
-    @ViewState private var failure: String?
+    @ViewState private var title = ""
+    @ViewState private var like = ""
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.x16) {
-                Text("What do you want help with?")
+                Text("What should your bot be called?")
                     .text(.title, .semibold)
-                    .padding(.horizontal, Space.x10)
                     .accessibilityAddTraits(.isHeader)
-                if let roles = machine.roles {
-                    RoleRows(roles: roles, blank: false) { role in
-                        model.botSheet = .fromRole(machine: machine.id, role: role)
+                NameFields(title: $title, like: $like, problem: problem)
+                HStack {
+                    Spacer()
+                    Button("Continue") {
+                        model.botSheet = .named(
+                            machine: machine.id,
+                            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                            like: like.trimmingCharacters(in: .whitespacesAndNewlines))
                     }
-                } else if let failure {
-                    ErrorLine(message: failure)
-                        .padding(.horizontal, Space.x10)
-                } else {
-                    LoadingLine(text: "Asking “\(machine.name)”")
-                        .padding(.horizontal, Space.x10)
+                    .buttonStyle(.pill(.primary))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(problem != nil)
                 }
             }
             .padding(Space.x24)
@@ -34,19 +37,39 @@ struct RolePickerView: View {
             .frame(maxWidth: .infinity)
         }
         .frame(maxHeight: .infinity)
-        .task(id: machine.state == .connected) {
-            do {
-                try await machine.loadRoles()
-                failure = nil
-            } catch {
-                failure = error.userMessage
-            }
+    }
+
+    private var problem: String? {
+        botNameProblem(title, taken: Set(machine.bots.map(\.name)))
+    }
+}
+
+/// The first question of a new bot: its name, checked against the bots the
+/// machine has, and, optionally, what it should be like.
+private struct NameFields: View {
+    @Binding var title: String
+    @Binding var like: String
+    let problem: String?
+
+    var body: some View {
+        Field(label: "Name") {
+            TextBox(label: "Name", prompt: "e.g. Pal", text: $title)
+        }
+        // Said once there is a name to say it about.
+        if let problem, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            ErrorLine(message: problem)
+        }
+        Field(label: "What should it be like?", note: "Optional") {
+            TextBox(
+                label: "What should it be like?", prompt: "e.g. brief, cheerful, plain words",
+                text: $like)
         }
     }
 }
 
-/// The roles as rows, then "Something else", then, for New bot, "Blank".
-/// `choose` hears a role's name, `nil` for something else, or "" for blank.
+/// The roles as rows, then "No starting point", then, for New bot,
+/// "Blank". `choose` hears a role's name, `nil` for no starting point, or ""
+/// for blank.
 private struct RoleRows: View {
     let roles: [BotRole]
     let blank: Bool
@@ -54,10 +77,11 @@ private struct RoleRows: View {
 
     var body: some View {
         VStack(spacing: Space.x2) {
-            ForEach(roles, id: \.name) { role in
+            // "No starting point" is the role that takes the user's words.
+            ForEach(roles.filter { $0.name != NewBotSheet.ownWords }, id: \.name) { role in
                 Row(name: role.title, detail: role.summary) { choose(role.name) }
             }
-            Row(name: "Something else", detail: "Say in a few words what it should help with") {
+            Row(name: "No starting point", detail: "Just its name and what it should be like") {
                 choose(nil)
             }
             if blank {
@@ -69,8 +93,8 @@ private struct RoleRows: View {
     }
 }
 
-/// Makes a bot from a role, one step at a time, each with one primary
-/// button: the role, the connectors it works best with, what it will do by
+/// Makes a bot, one step at a time, each with one primary button: its name
+/// and what it should be like, a role to start from if any, the connectors it works best with, what it will do by
 /// itself, then Start, which has the hub make it and do its first thing in
 /// its chat. The engine shows only when nothing on the machine can answer.
 /// "Blank" leads to the form for a bot of one's own.
@@ -80,9 +104,10 @@ struct NewBotSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @ViewState private var machineID: UUID?
-    @ViewState private var step = Step.roles
+    @ViewState private var step = Step.name
     @ViewState private var roleName: String?
-    /// The user's own words, for "Something else".
+    @ViewState private var botTitle = ""
+    /// What the user said it should be like, in their own words.
     @ViewState private var about = ""
     /// The role's routines switched off.
     @ViewState private var routinesOff: Set<String> = []
@@ -99,12 +124,12 @@ struct NewBotSheet: View {
     @ViewState private var started = false
 
     private enum Step {
-        case roles, about, connect, routines, engines, blank, made
+        case name, roles, connect, routines, engines, blank, made
     }
 
-    /// The role behind "Something else": the user's words go into its
-    /// instructions.
-    private static let ownWords = "assistant"
+    /// The role behind "No starting point": what the user said it should be
+    /// like goes into its instructions.
+    static let ownWords = "assistant"
 
     var body: some View {
         Group {
@@ -144,8 +169,8 @@ struct NewBotSheet: View {
     private func frame(_ machine: MachineConnection) -> some View {
         SheetFrame(title: title, message: message(machine), width: Size.wideSheet) {
             switch step {
+            case .name: nameStep(machine)
             case .roles: rolesStep(machine)
-            case .about: aboutStep
             case .connect: connectStep(machine)
             case .routines: routinesStep
             case .engines: enginesStep(machine)
@@ -165,7 +190,7 @@ struct NewBotSheet: View {
     }
 
     @ViewBuilder
-    private func rolesStep(_ machine: MachineConnection) -> some View {
+    private func nameStep(_ machine: MachineConnection) -> some View {
         if model.machinesForNewBot.count > 1 {
             Field(label: "On") {
                 Select(
@@ -176,29 +201,25 @@ struct NewBotSheet: View {
                     wide: true)
             }
         }
+        NameFields(title: $botTitle, like: $about, problem: nameProblem(on: machine))
+    }
+
+    @ViewBuilder
+    private func rolesStep(_ machine: MachineConnection) -> some View {
         if let roles = machine.roles {
             RoleRows(roles: roles, blank: true) { name in
                 switch name {
                 case "": step = .blank
                 case nil:
                     roleName = Self.ownWords
-                    step = .about
+                    afterRole()
                 case let name?:
                     roleName = name
-                    about = ""
                     afterRole()
                 }
             }
         } else if failure == nil {
             LoadingLine(text: "Asking “\(machine.name)”")
-        }
-    }
-
-    private var aboutStep: some View {
-        Field(label: "In a few words, what should it help with?") {
-            TextBox(
-                label: "In a few words, what should it help with?",
-                prompt: "e.g. my parents' paperwork", text: $about, lines: 2...4)
         }
     }
 
@@ -294,17 +315,21 @@ struct NewBotSheet: View {
     @ViewBuilder
     private func actions(_ machine: MachineConnection) -> some View {
         switch step {
-        case .roles, .blank:
+        case .name:
             Button("Cancel") { dismiss() }
                 .buttonStyle(.pill)
                 .keyboardShortcut(.cancelAction)
-        case .about:
-            Button("Back") { step = .roles }
-                .buttonStyle(.pill(.plain))
-            Button("Continue") { afterRole() }
+            Button("Continue") { step = .roles }
                 .buttonStyle(.pill(.primary))
                 .keyboardShortcut(.defaultAction)
-                .disabled(about.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(nameProblem(on: machine) != nil)
+        case .roles:
+            Button("Back") { step = .name }
+                .buttonStyle(.pill(.plain))
+        case .blank:
+            Button("Cancel") { dismiss() }
+                .buttonStyle(.pill)
+                .keyboardShortcut(.cancelAction)
         case .connect:
             Button("Skip") { step = .routines }
                 .buttonStyle(.pill(.plain))
@@ -346,23 +371,33 @@ struct NewBotSheet: View {
 
     private var title: String {
         switch step {
-        case .roles: "What do you want help with?"
-        case .about: "Something else"
-        case .connect, .routines: role?.title ?? "New bot"
+        case .name: "New bot"
+        case .roles: "Start from a role?"
+        case .connect, .routines: trimmedTitle
         case .engines: "Choose what answers"
-        case .made: "\(role?.title ?? "The bot") is ready"
+        case .made: "\(trimmedTitle) is ready"
         case .blank: "New bot"
         }
     }
 
     private func message(_ machine: MachineConnection) -> String? {
         switch step {
-        case .roles, .about, .blank, .made: nil
-        case .connect: "\(role?.title ?? "It") works best with:"
+        case .name, .blank, .made: nil
+        case .roles:
+            "Optional: a role gives “\(trimmedTitle)” instructions, connectors and routines to start from."
+        case .connect: "\(trimmedTitle) works best with:"
         case .routines: "It will also do this by itself:"
         case .engines:
             "Nothing on “\(machine.name)” can answer for it yet. Choose what should; it can be changed later on its page."
         }
+    }
+
+    private var trimmedTitle: String {
+        botTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func nameProblem(on machine: MachineConnection) -> String? {
+        botNameProblem(botTitle, taken: Set(machine.bots.map(\.name)))
     }
 
     private var chosen: EngineChoice? {
@@ -400,8 +435,8 @@ struct NewBotSheet: View {
         }
     }
 
-    /// Where the request leads first: the roles, or the role the first run
-    /// chose.
+    /// Where the request leads first: the name, or, after the first run
+    /// named the bot, the roles.
     private func begin() {
         switch request {
         case .create, .edit:
@@ -409,10 +444,11 @@ struct NewBotSheet: View {
                 model.machinesForNewBot.first { $0.id == selected.id }
             }
             machineID = (preferred ?? model.machinesForNewBot.first)?.id
-        case .fromRole(let machine, let role):
+        case .named(let machine, let title, let like):
             machineID = machine
-            roleName = role ?? Self.ownWords
-            step = role == nil ? .about : .connect
+            botTitle = title
+            about = like
+            step = .roles
         }
         Task { await loadEngines() }
     }
@@ -463,7 +499,8 @@ struct NewBotSheet: View {
                 }
                 let kept = role.routines.map(\.name).filter { !routinesOff.contains($0) }
                 let created = try await machine.createBot(
-                    fromRole: role.name, about: words.isEmpty ? nil : words,
+                    fromRole: role.name, name: botName(for: trimmedTitle), title: trimmedTitle,
+                    about: words.isEmpty ? nil : words,
                     routines: routinesOff.isEmpty ? nil : kept, engine: chosen?.name,
                     model: chosen?.provider == true
                         ? modelName.trimmingCharacters(in: .whitespaces) : nil)

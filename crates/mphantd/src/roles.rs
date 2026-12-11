@@ -14,6 +14,7 @@ use anyhow::{Context, Result, bail};
 use mphant_protocol::{BotRole, ConnectorState, Routine};
 use serde::Deserialize;
 
+use crate::archive::NameTaken;
 use crate::bots::{self, Definition, valid_name};
 use crate::vault::Vault;
 use crate::{connectors, routines};
@@ -191,6 +192,10 @@ pub fn create(
     };
 
     let name = match request.name {
+        // The user chose it, so it is not changed into another.
+        Some(name) if bots::valid_name(&name) && home.join("bots").join(&name).exists() => {
+            return Err(NameTaken(name).into());
+        }
         Some(name) => name,
         None => free_name(home, &role.name)?,
     };
@@ -202,7 +207,7 @@ pub fn create(
         .map(str::trim)
         .filter(|a| !a.is_empty())
     {
-        instructions.push_str(&format!("\n\nWhat I want help with, in my words: {about}"));
+        instructions.push_str(&format!("\n\nWhat I want from you, in my words: {about}"));
     }
     let engine = request
         .engine

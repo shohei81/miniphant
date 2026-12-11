@@ -447,14 +447,15 @@ final class MachineConnection: Identifiable {
         roles?.first { $0.name == name }
     }
 
-    /// Makes a bot from a role and has it do its first thing. The hub names
-    /// it, titles it, and chooses its engine unless `engine` is given.
+    /// Makes a bot from a role and has it do its first thing. The hub
+    /// chooses its engine unless `engine` is given, and names it after the
+    /// role when `name` is `nil`.
     func createBot(
-        fromRole role: String, about: String?, routines: [String]?, engine: String?,
-        model: String?
+        fromRole role: String, name: String?, title: String, about: String?,
+        routines: [String]?, engine: String?, model: String?
     ) async throws -> CreatedBot {
         try await liveHub().createBotFromRole(
-            role: role, name: nil, title: nil, engine: engine, model: model, about: about,
+            role: role, name: name, title: title, engine: engine, model: model, about: about,
             routines: routines, start: true)
     }
 

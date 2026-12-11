@@ -94,7 +94,7 @@ struct BotSheet: View {
     @ViewBuilder
     private var identity: some View {
         switch request {
-        case .create, .fromRole:
+        case .create, .named:
             if model.machinesForNewBot.count > 1 {
                 Field(label: "Machine") {
                     Select(
@@ -165,14 +165,14 @@ struct BotSheet: View {
 
     private var heading: String {
         switch request {
-        case .create, .fromRole: "New bot"
+        case .create, .named: "New bot"
         case .edit(let ref): "Edit “\(editedBot?.title ?? ref.bot)”"
         }
     }
 
     private var machine: MachineConnection? {
         switch request {
-        case .create, .fromRole: model.machinesForNewBot.first { $0.id == machineID }
+        case .create, .named: model.machinesForNewBot.first { $0.id == machineID }
         case .edit(let ref): model.machine(id: ref.machine)
         }
     }
@@ -201,7 +201,7 @@ struct BotSheet: View {
 
     private func prefill() {
         switch request {
-        case .create, .fromRole:
+        case .create, .named:
             // The machine in front of the user, if a bot can be made there.
             let preferred = model.selectedMachine.flatMap { selected in
                 model.machinesForNewBot.first { $0.id == selected.id }
@@ -253,7 +253,7 @@ struct BotSheet: View {
                     apiKey = ""
                 }
                 switch request {
-                case .create, .fromRole:
+                case .create, .named:
                     let name = name.trimmingCharacters(in: .whitespaces)
                     try await machine.createBot(
                         name: name, title: title, engine: engine,

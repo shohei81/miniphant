@@ -433,19 +433,21 @@ class HubRepository(
     suspend fun roles(machineId: String): List<BotRole> = hub(machineId).roles()
 
     /**
-     * Makes a bot from [role]; the hub names and titles it and chooses what
-     * answers, unless [engine] says. [routines] are those of the role left
+     * Makes a bot from [role], titled [title] and named [name] (after the
+     * role when null); the hub chooses what answers, unless [engine] says. [routines] are those of the role left
      * on; with [start] the bot does the role's first thing at once.
      */
     @Throws(HubException::class)
     suspend fun createBotFromRole(
         machineId: String,
         role: String,
+        name: String?,
+        title: String,
         engine: String?,
         about: String?,
         routines: List<String>,
         start: Boolean,
-    ): CreatedBot = hub(machineId).createBotFromRole(role, null, null, engine, null, about, routines, start)
+    ): CreatedBot = hub(machineId).createBotFromRole(role, name, title, engine, null, about, routines, start)
 
     @Throws(HubException::class)
     suspend fun createBot(

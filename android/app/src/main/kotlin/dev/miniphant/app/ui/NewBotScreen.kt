@@ -27,8 +27,11 @@ import androidx.compose.ui.semantics.Role
 import dev.miniphant.app.BotKey
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
+import dev.miniphant.app.NameProblem
 import dev.miniphant.app.R
+import dev.miniphant.app.botName
 import dev.miniphant.app.describeStatus
+import dev.miniphant.app.nameProblem
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.mphant_ffi.BotRole
@@ -36,20 +39,20 @@ import uniffi.mphant_ffi.ConnectorState
 import uniffi.mphant_ffi.EngineChoice
 import uniffi.mphant_ffi.Status
 
-/** The role whose instructions take the user's own words: "Something else" in the list. */
+/** The role whose instructions take the user's own words: "No starting point" in the list. */
 private const val OWN_WORDS_ROLE = "assistant"
 
 /** How long the new bot may take to show in the machine's list before its chat opens anyway. */
 private const val LISTED_WAIT_MILLIS = 5_000L
 
-private enum class Step { Role, OwnWords, Connect, ByItself }
+private enum class Step { Name, Role, Connect, ByItself }
 
 /**
- * A new bot on [machine], started from a role: what it should help with,
- * the role's connectors, the routines it does by itself, and then its chat
- * on the first thing it does. The hub names it, titles it and chooses what
- * answers; only where nothing can answer yet is that asked. [onBlank]
- * leads to the form for a bot written from nothing.
+ * A new bot on [machine]: its name and, optionally, what it should be like,
+ * then a role to start from if any, the role's connectors, the routines it
+ * does by itself, and then its chat on the first thing it does. The hub
+ * chooses what answers; only where nothing can answer yet is that asked.
+ * [onBlank] leads to the form for a bot written from nothing.
  */
 @Composable
 fun NewBotScreen(
@@ -66,8 +69,10 @@ fun NewBotScreen(
     }
     val commands = rememberCommands()
     val connected = machine.status is Status.Connected
-    var step by rememberSaveable { mutableStateOf(Step.Role) }
+    var step by rememberSaveable { mutableStateOf(Step.Name) }
     var roleName by rememberSaveable { mutableStateOf<String?>(null) }
+    var botTitle by rememberSaveable { mutableStateOf("") }
+    // What the user said it should be like, in their own words.
     var about by rememberSaveable { mutableStateOf("") }
     // The role's routines switched off, comma-separated so that it saves as it is.
     var off by rememberSaveable { mutableStateOf("") }
@@ -89,18 +94,16 @@ fun NewBotScreen(
 
     fun previous() {
         step = when (step) {
-            Step.Role -> return onBack()
-            Step.OwnWords -> Step.Role
-            Step.Connect -> if (roleName == OWN_WORDS_ROLE) Step.OwnWords else Step.Role
-            Step.ByItself -> if (role?.connectors.isNullOrEmpty()) {
-                if (roleName == OWN_WORDS_ROLE) Step.OwnWords else Step.Role
-            } else Step.Connect
+            Step.Name -> return onBack()
+            Step.Role -> Step.Name
+            Step.Connect -> Step.Role
+            Step.ByItself -> if (role?.connectors.isNullOrEmpty()) Step.Role else Step.Connect
         }
     }
     fun connectOrOn(chosen: BotRole) {
         step = if (chosen.connectors.isEmpty()) Step.ByItself else Step.Connect
     }
-    BackHandler(enabled = step != Step.Role && created == null, onBack = ::previous)
+    BackHandler(enabled = step != Step.Name && created == null, onBack = ::previous)
 
     // The chat opens once the machine lists the bot, which it does right after answering.
     val current by rememberUpdatedState(machine)
@@ -115,21 +118,49 @@ fun NewBotScreen(
         }
     }
 
+    val named = botTitle.trim()
     val title = when (step) {
-        Step.Role, Step.OwnWords -> stringResource(R.string.new_bot_help)
-        Step.Connect -> stringResource(R.string.new_bot_works_with, role?.title.orEmpty())
+        Step.Name -> stringResource(R.string.new_bot_name)
+        Step.Role -> stringResource(R.string.new_bot_role)
+        Step.Connect -> stringResource(R.string.new_bot_works_with, named)
         Step.ByItself -> stringResource(R.string.new_bot_by_itself)
     }
     Page(
-        top = { DetailBar(title, ::previous, second = machine.name.takeIf { step == Step.Role }) },
+        top = { DetailBar(title, ::previous, second = machine.name.takeIf { step == Step.Name }) },
         commands = commands,
         keyboard = true,
     ) { padding ->
         val list = roles
         when {
+            step == Step.Name -> Form(padding) {
+                val problem = nameProblem(botTitle, machine.bots.orEmpty().map { it.name })
+                Field(
+                    value = botTitle,
+                    onValueChange = { botTitle = it },
+                    label = stringResource(R.string.new_bot_name_field),
+                    placeholder = "Pal",
+                )
+                // Said once there is a name to say it about.
+                if (problem is NameProblem.Taken) {
+                    FormText(stringResource(R.string.new_bot_name_taken, problem.name), problem = true)
+                }
+                Field(
+                    value = about,
+                    onValueChange = { about = it },
+                    label = stringResource(R.string.new_bot_like),
+                )
+                PillButton(
+                    stringResource(R.string.continue_),
+                    onClick = { step = Step.Role },
+                    Modifier.fillMaxWidth(),
+                    kind = ButtonKind.Primary,
+                    enabled = problem == null,
+                )
+            }
             list == null && !connected -> Problem(machine.describeStatus(LocalResources.current), Modifier.padding(padding))
             list == null -> Loading(stringResource(R.string.notes_loading), Modifier.padding(padding))
             step == Step.Role -> LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+                item { Note(stringResource(R.string.new_bot_role_hint, named)) }
                 if (list.isEmpty()) item { Note(stringResource(R.string.new_bot_no_roles, machine.name)) }
                 items(list.filter { it.name != OWN_WORDS_ROLE }, key = { it.name }) { offered ->
                     ListRow(offered.title, offered.summary, onClick = {
@@ -137,14 +168,14 @@ fun NewBotScreen(
                         connectOrOn(offered)
                     })
                 }
-                if (list.any { it.name == OWN_WORDS_ROLE }) {
+                list.find { it.name == OWN_WORDS_ROLE }?.let { own ->
                     item {
                         ListRow(
-                            stringResource(R.string.new_bot_else),
-                            stringResource(R.string.new_bot_else_second),
+                            stringResource(R.string.new_bot_no_role),
+                            stringResource(R.string.new_bot_no_role_second),
                             onClick = {
                                 roleName = OWN_WORDS_ROLE
-                                step = Step.OwnWords
+                                connectOrOn(own)
                             },
                         )
                     }
@@ -152,22 +183,6 @@ fun NewBotScreen(
                 item { ListRow(stringResource(R.string.new_bot_blank), stringResource(R.string.new_bot_blank_second), onClick = onBlank) }
             }
             role == null -> Loading(stringResource(R.string.notes_loading), Modifier.padding(padding))
-            step == Step.OwnWords -> Form(padding) {
-                Field(
-                    value = about,
-                    onValueChange = { about = it },
-                    label = stringResource(R.string.new_bot_about),
-                    singleLine = false,
-                    minLines = 3,
-                )
-                PillButton(
-                    stringResource(R.string.continue_),
-                    onClick = { connectOrOn(role) },
-                    Modifier.fillMaxWidth(),
-                    kind = ButtonKind.Primary,
-                    enabled = about.isNotBlank(),
-                )
-            }
             step == Step.Connect -> Connect(hubs, machine, role, commands, onConnector, padding) { step = Step.ByItself }
             else -> Form(padding) {
                 val offList = off.split(',').filter { it.isNotEmpty() }
@@ -211,8 +226,10 @@ fun NewBotScreen(
                             val bot = hubs.createBotFromRole(
                                 machine.id,
                                 role.name,
+                                name = botName(named),
+                                title = named,
                                 engine = engine.takeIf { noneReady },
-                                about = about.trim().takeIf { role.name == OWN_WORDS_ROLE && it.isNotEmpty() },
+                                about = about.trim().ifEmpty { null },
                                 routines = role.routines.map { it.name } - offList.toSet(),
                                 start = true,
                             )
@@ -232,7 +249,7 @@ fun NewBotScreen(
 
     created?.takeIf { notes.isNotEmpty() }?.let {
         Sheet(
-            title = role?.title.orEmpty(),
+            title = named,
             onDismiss = { notes = "" },
             text = notes,
             buttons = {

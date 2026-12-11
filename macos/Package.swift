@@ -37,8 +37,8 @@ let package = Package(
         .testTarget(
             name: "NotificationRulesTests", dependencies: ["NotificationRules"],
             path: "Tests/NotificationRulesTests"),
-        // Which bot an archive's import names, so `swift test` can check
-        // that replacing names the bot the user confirmed.
+        // Which bot an archive's import names, and the name a new bot gets
+        // from its title, so `swift test` can check them.
         .target(name: "ImportRules", path: "Sources/ImportRules"),
         .testTarget(
             name: "ImportRulesTests", dependencies: ["ImportRules"],

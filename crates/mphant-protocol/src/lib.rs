@@ -1249,10 +1249,12 @@ pub enum Command {
     /// connectors it may use and the routines named in `routines` (every
     /// one of the role's when absent). `name` is the role's name when
     /// absent, with `-2`, `-3`, … when that is taken; `title` the role's
-    /// title. Without `engine` the hub chooses one: the engine (and model)
+    /// title. A `name` that a bot has is refused with
+    /// [`Refusal::NameTaken`] (protocol 10; before, the sentence alone said
+    /// so). Without `engine` the hub chooses one: the engine (and model)
     /// most bots on the hub have, if it is ready, else an installed harness
     /// that asks before it acts; it fails when none is. `about` is what the
-    /// user said they want help with, in their own words, added to the
+    /// user said they want from it, in their own words, added to the
     /// instructions. With `start`, the hub then says [`BotRole::first`] to
     /// the bot as the user. Answered with [`ServerMessage::BotCreated`].
     CreateBotFromRole {
@@ -1636,7 +1638,9 @@ pub enum ServerMessage {
 pub enum Refusal {
     /// Answers [`Command::ImportBot`]: a bot named `name` exists, and the
     /// command did not ask to replace it. Nothing was imported; the user
-    /// may choose another name or replace that bot.
+    /// may choose another name or replace that bot. Also answers
+    /// [`Command::CreateBotFromRole`] with a `name` a bot has: nothing was
+    /// made.
     NameTaken { name: String },
     /// A reason added after this client; the message says it.
     #[serde(other)]
