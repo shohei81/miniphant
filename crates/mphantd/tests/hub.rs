@@ -4106,6 +4106,31 @@ async fn import(
 }
 
 #[tokio::test]
+async fn export_leaves_other_files_beside_the_archive_alone() {
+    let home = Home::new("export-beside");
+    let (client, _seen) = observed(&home.0, "laptop", true).await;
+    create_fake_bot(&client, &home.0).await;
+    let dir = home.0.join("exports");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("pal.zip.part"), "the user's own").unwrap();
+
+    let mut hub = &client;
+    mphant_client::export_bot(&mut hub, "pal", &dir.join("pal.zip"), &mut |_, _| {})
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("pal.zip.part")).unwrap(),
+        "the user's own"
+    );
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["pal.zip", "pal.zip.part"]);
+}
+
+#[tokio::test]
 async fn bot_moves_to_another_hub_with_what_it_keeps() {
     let home = Home::new("export");
     let (client, mut seen) = observed(&home.0, "laptop", true).await;

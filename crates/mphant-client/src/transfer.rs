@@ -5,10 +5,12 @@
 //! than one piece in memory, and everything else on the connection keeps
 //! flowing between two pieces.
 
+use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use mphant_protocol::{Command, MAX_ARCHIVE_BYTES, Refusal, ServerMessage, TRANSFER_CHUNK_BYTES};
 
@@ -124,14 +126,35 @@ impl Drop for Partial {
     }
 }
 
-/// Creates a file only its owner can read: an archive holds a private
-/// conversation.
-fn create_private(path: &Path) -> std::io::Result<File> {
+/// Creates the file a download is written to until it is whole: next to
+/// `to`, so moving it there is one rename, and only its owner can read it,
+/// as an archive holds a private conversation. Its name is one no file has
+/// yet, so nothing already there is replaced, or removed if the download
+/// fails.
+fn stage(to: &Path) -> Result<(Partial, File)> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = to
+        .file_name()
+        .ok_or_else(|| TransferError::File(format!("{} is not a file name", to.display())))?;
     let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)
+    loop {
+        let mut staged = OsString::from(".");
+        staged.push(name);
+        staged.push(format!(
+            ".{}-{}.part",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let path = to.with_file_name(staged);
+        match options.open(&path) {
+            Ok(file) => return Ok((Partial(path), file)),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(file_error(&path, e)),
+        }
+    }
 }
 
 async fn download(
@@ -141,15 +164,9 @@ async fn download(
     to: &Path,
     progress: &mut (dyn FnMut(u64, u64) + Send),
 ) -> Result<()> {
-    let mut name = to
-        .file_name()
-        .ok_or_else(|| TransferError::File(format!("{} is not a file name", to.display())))?
-        .to_owned();
-    name.push(".part");
     // Under another name until it is whole, so a broken download never
     // looks like an archive.
-    let part = Partial(to.with_file_name(name));
-    let mut file = create_private(&part.0).map_err(|e| file_error(&part.0, e))?;
+    let (part, mut file) = stage(to)?;
     let mut done = 0;
     progress(done, bytes);
     while done < bytes {
