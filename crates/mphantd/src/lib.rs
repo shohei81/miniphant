@@ -8,6 +8,7 @@ pub mod devices;
 pub mod herdr;
 pub mod identity;
 pub mod oauth;
+pub mod relay;
 pub mod roles;
 pub mod routines;
 pub mod store;
@@ -39,11 +40,12 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
-    Approval, Bot, BotRole, ChatMessage, Command, Connector, EngineChoice, MAX_ARCHIVE_BYTES,
-    MAX_MESSAGE_BYTES, PROTOCOL_VERSION, PairingCode, PairingLink, Request, Role, ServerMessage,
-    Session, VoiceSettings,
+    Approval, Bot, BotRole, ChatMessage, Command, Connector, EngineChoice, FEATURE_RELAY,
+    MAX_ARCHIVE_BYTES, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, PairingCode, PairingLink, Request,
+    Role, ServerMessage, Session, VoiceSettings,
 };
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpListener;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Semaphore, broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
@@ -139,7 +141,11 @@ struct Hub {
     /// Where bots on this machine reach the hub.
     addr: SocketAddr,
     fingerprint: [u8; 32],
+    identity: Identity,
     acceptor: TlsAcceptor,
+    /// The relay the hub is registered at or trying to be, from
+    /// `relay.toml`.
+    relay: Mutex<Option<String>>,
     state: watch::Sender<Arc<Published>>,
     /// Token digests of the currently paired devices.
     paired: watch::Sender<Arc<HashSet<String>>>,
@@ -506,10 +512,10 @@ impl Hub {
 
     /// TLS, then a WebSocket upgrade that only a paired device's bearer
     /// secret completes.
-    async fn handshake(
-        &self,
-        stream: TcpStream,
-    ) -> Result<(WebSocketStream<TlsStream<TcpStream>>, Device)> {
+    async fn handshake<S>(&self, stream: S) -> Result<(WebSocketStream<TlsStream<S>>, Device)>
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
         let tls = self
             .acceptor
             .accept(stream)
@@ -867,8 +873,10 @@ impl Hub {
         if devices::list(home)?.iter().any(|d| d.name == device) {
             devices::revoke(home, &device)?;
         }
+        // Bots run on this machine and never go through a relay.
         let link = PairingLink {
             addr,
+            relay: None,
             code: PairingCode {
                 fingerprint: self.fingerprint,
                 secret: devices::pair(home, &device, true)?,
@@ -1547,7 +1555,12 @@ impl Hub {
         json
     }
 
-    async fn serve(self: &Arc<Self>, stream: TcpStream, peer: SocketAddr) -> Result<()> {
+    /// Serves one device on `stream`: a TCP connection, or a pipe through
+    /// the relay.
+    async fn serve<S>(self: &Arc<Self>, stream: S, peer: impl std::fmt::Display) -> Result<()>
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
         let (ws, device) = timeout(HANDSHAKE_TIMEOUT, self.handshake(stream))
             .await
             .context("handshake timed out")??;
@@ -1571,6 +1584,13 @@ impl Hub {
             control: device.control,
             herdr_socket: self.config.herdr_socket.display().to_string(),
             protocol: PROTOCOL_VERSION,
+            features: self
+                .relay
+                .lock()
+                .expect("relay lock")
+                .iter()
+                .map(|_| FEATURE_RELAY.to_owned())
+                .collect(),
         };
         sink.send(Message::text(serde_json::to_string(&welcome)?))
             .await?;
@@ -1802,6 +1822,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     let identity = Identity::load_or_create(&config.home)?;
     let fingerprint = identity.fingerprint();
     let acceptor = TlsAcceptor::from(identity.server_config()?);
+    let relay = relay::configured(&config.home)?;
     // Bots run on this machine; a hub bound to every interface is reached
     // over loopback.
     let mut addr = listener.local_addr()?;
@@ -1824,7 +1845,9 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         config,
         addr,
         fingerprint,
+        identity,
         acceptor,
+        relay: Mutex::new(relay),
         state: watch::Sender::new(Arc::new(Published {
             json: offline.into(),
             online: false,
@@ -1871,6 +1894,11 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     });
 
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    tokio::spawn({
+        let hub = hub.clone();
+        let connections = connections.clone();
+        async move { hub.follow_relay(connections).await }
+    });
     loop {
         let (stream, peer) = listener.accept().await?;
         let Ok(permit) = connections.clone().try_acquire_owned() else {

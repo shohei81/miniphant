@@ -73,6 +73,15 @@ async fn start_hub(home: &Path) -> String {
     addr
 }
 
+/// A link to the hub at `addr` without a relay.
+fn direct(addr: String, code: PairingCode) -> PairingLink {
+    PairingLink {
+        addr,
+        relay: None,
+        code,
+    }
+}
+
 fn pair(home: &Path, name: &str, control: bool) -> PairingCode {
     PairingCode {
         fingerprint: mphantd::fingerprint(home).unwrap(),
@@ -731,7 +740,7 @@ async fn client_connects_once_the_hub_appears() {
     drop(listener);
 
     let (events, mut seen) = mpsc::unbounded_channel();
-    let _client = Client::start(addr.to_string(), code, Arc::new(Recorder(events)));
+    let _client = Client::start(direct(addr.to_string(), code), Arc::new(Recorder(events)));
     wait_for(&mut seen, |s| {
         matches!(s, Seen::Status(Status::Retrying(Error::Unreachable(_))))
     })
@@ -758,7 +767,7 @@ async fn client_stops_for_good_once_revoked() {
     let addr = start_hub(&home.0).await;
     let code = pair(&home.0, "phone", true);
     let (events, mut seen) = mpsc::unbounded_channel();
-    let client = Client::start(addr, code, Arc::new(Recorder(events)));
+    let client = Client::start(direct(addr, code), Arc::new(Recorder(events)));
     wait_for(&mut seen, |s| matches!(s, Seen::Machine(_))).await;
 
     devices::revoke(&home.0, "phone").unwrap();
@@ -782,7 +791,10 @@ async fn observed(
     let addr = start_hub(home).await;
     let code = pair(home, device, control);
     let (events, seen) = mpsc::unbounded_channel();
-    (Client::start(addr, code, Arc::new(Recorder(events))), seen)
+    (
+        Client::start(direct(addr, code), Arc::new(Recorder(events))),
+        seen,
+    )
 }
 
 async fn refusal(client: &Client, command: Command) -> String {
@@ -855,7 +867,7 @@ async fn bots_created_at_the_same_moment_are_all_made() {
     for n in 0..8 {
         let (events, _) = mpsc::unbounded_channel();
         let code = pair(&home.0, &format!("device{n}"), true);
-        let client = Client::start(addr.clone(), code, Arc::new(Recorder(events)));
+        let client = Client::start(direct(addr.clone(), code), Arc::new(Recorder(events)));
         // Connected before the bots are asked for, so they are asked at once.
         let engines = client.call(Command::Engines).await.unwrap();
         assert!(
@@ -1810,7 +1822,7 @@ async fn what_one_device_saw_clears_the_notifications_of_all() {
     let watch = |device: &str, control: bool| {
         let (events, seen) = mpsc::unbounded_channel();
         let code = pair(&home.0, device, control);
-        let client = Client::start(addr.clone(), code, Arc::new(Recorder(events)));
+        let client = Client::start(direct(addr.clone(), code), Arc::new(Recorder(events)));
         (client, seen)
     };
     // Seeing is reading: a read-only phone may say what it showed.
@@ -1979,7 +1991,7 @@ async fn a_connection_the_network_dropped_silently_is_noticed_and_made_again() {
     };
     let (events, mut seen) = mpsc::unbounded_channel();
     let code = pair(&home.0, "phone", true);
-    let client = Client::start_with(addr, code, Arc::new(Recorder(events)), keep_alive);
+    let client = Client::start_with(direct(addr, code), Arc::new(Recorder(events)), keep_alive);
     wait_for(&mut seen, |s| matches!(s, Seen::Approvals(_))).await;
 
     // A quiet connection that works stays up, ping after ping.
@@ -3781,8 +3793,7 @@ async fn memory_is_read_and_replaced_from_a_device() {
     let addr = start_hub(&home.0).await;
     let (events, mut seen) = mpsc::unbounded_channel();
     let client = Client::start(
-        addr.clone(),
-        pair(&home.0, "laptop", true),
+        direct(addr.clone(), pair(&home.0, "laptop", true)),
         Arc::new(Recorder(events)),
     );
     create_fake_bot(&client, &home.0).await;
@@ -4504,8 +4515,7 @@ async fn connector_is_added_given_its_key_used_and_removed() {
 
     // A read-only device may look, and change nothing.
     let viewer = Client::start(
-        addr.clone(),
-        pair(&home.0, "tablet", false),
+        direct(addr.clone(), pair(&home.0, "tablet", false)),
         Arc::new(Recorder(mpsc::unbounded_channel().0)),
     );
     while viewer.call(Command::Connectors).await.is_err() {
@@ -5103,8 +5113,7 @@ async fn a_bot_made_from_a_role_brings_its_instructions_connectors_and_routines(
     let addr = start_hub(&home.0).await;
     let (events, mut seen) = mpsc::unbounded_channel();
     let client = Client::start(
-        addr.clone(),
-        pair(&home.0, "laptop", true),
+        direct(addr.clone(), pair(&home.0, "laptop", true)),
         Arc::new(Recorder(events)),
     );
 
@@ -5235,8 +5244,7 @@ first_alone = "b"
 
     // A read-only device may look at the roles and make no bot.
     let viewer = Client::start(
-        addr,
-        pair(&home.0, "tablet", false),
+        direct(addr, pair(&home.0, "tablet", false)),
         Arc::new(Recorder(mpsc::unbounded_channel().0)),
     );
     while viewer.call(Command::Roles).await.is_err() {

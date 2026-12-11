@@ -14,3 +14,8 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_
 tokio-tungstenite = "0.30.0"
 futures-util = "0.3.34"
 sha2 = "0.11.3"
+bytes = "1.12.2"
+webpki-roots = "1.0.12"
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["io-util"] }

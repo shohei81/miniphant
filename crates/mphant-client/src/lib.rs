@@ -2,6 +2,8 @@
 //! a hub. The CLI and the native apps all connect through this crate.
 
 mod client;
+pub mod pipe;
+pub mod relay;
 mod transfer;
 
 pub use client::{Client, KeepAlive, Machine, Notice, Observer, Status};
@@ -13,14 +15,16 @@ use std::time::Duration;
 
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use mphant_protocol::{Command, MAX_MESSAGE_BYTES, PairingCode, Request, ServerMessage};
+use mphant_protocol::{
+    Command, MAX_MESSAGE_BYTES, PairingCode, PairingLink, Request, ServerMessage,
+};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, SignatureScheme};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, sleep, timeout};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::WebSocketStream;
@@ -28,6 +32,8 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{StatusCode, header::AUTHORIZATION};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+
+use crate::relay::Io;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -128,7 +134,40 @@ impl ServerCertVerifier for Pinned {
     }
 }
 
-type Socket = WebSocketStream<TlsStream<TcpStream>>;
+type Socket = WebSocketStream<TlsStream<Box<dyn Io>>>;
+
+/// How long a link with both an address and a relay gives the direct
+/// attempt before trying the relay too.
+pub const RELAY_DELAY: Duration = Duration::from_millis(1500);
+
+/// How a connection reaches its hub.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// Straight to the hub's address.
+    Direct,
+    /// Through the relay in the pairing link, with the same pinned session
+    /// inside.
+    Relay,
+}
+
+/// The more telling of two failed attempts. A refusal by the hub itself
+/// and a certificate mismatch on the direct path keep their meaning.
+fn either(direct: Error, relayed: Error) -> Error {
+    match (direct, relayed) {
+        (Error::Rejected, _) | (_, Error::Rejected) => Error::Rejected,
+        (untrusted @ Error::Untrusted(_), _) => untrusted,
+        (direct, relayed) => {
+            Error::Unreachable(format!("{}; {}", detail(&direct), detail(&relayed)))
+        }
+    }
+}
+
+fn detail(error: &Error) -> String {
+    match error {
+        Error::Unreachable(e) => e.clone(),
+        other => other.to_string(),
+    }
+}
 
 /// What the hub sent.
 pub enum Received {
@@ -164,6 +203,8 @@ pub struct Connection {
     control: bool,
     herdr_socket: String,
     protocol: u32,
+    features: Vec<String>,
+    route: Route,
     /// The request whose piece of an archive is the next binary message,
     /// and how long the hub said it is.
     announced: Option<(u64, u32)>,
@@ -175,6 +216,78 @@ impl Connection {
     /// Connects to the hub at `addr` (`host:port`) as the device `code` was
     /// issued to.
     pub async fn connect(addr: &str, code: &PairingCode) -> Result<Self> {
+        let direct = async {
+            let tcp = TcpStream::connect(addr)
+                .await
+                .map_err(|e| Error::Unreachable(e.to_string()))?;
+            let _ = tcp.set_nodelay(true);
+            Ok(Box::new(tcp) as Box<dyn Io>)
+        };
+        Self::through(direct, addr, code, Route::Direct).await
+    }
+
+    /// Connects to the hub of `code` through the relay `relay_host`.
+    pub async fn connect_relay(relay_host: &str, code: &PairingCode) -> Result<Self> {
+        let pipe = async {
+            relay::connect(relay_host, code)
+                .await
+                .map(|pipe| Box::new(pipe) as Box<dyn Io>)
+                .map_err(|e| Error::Unreachable(format!("through the relay: {e}")))
+        };
+        Self::through(pipe, "mphantd", code, Route::Relay).await
+    }
+
+    /// Connects the way a pairing link says: directly when it has an
+    /// address, and through its relay [`RELAY_DELAY`] later, or at once
+    /// when there is no address or the direct attempt failed. The first to
+    /// be welcomed by the hub wins; the other is dropped.
+    pub async fn open(link: &PairingLink) -> Result<Self> {
+        let code = &link.code;
+        let Some(relay_host) = link.relay.as_deref() else {
+            return Self::connect(&link.addr, code).await;
+        };
+        if link.addr.is_empty() {
+            return Self::connect_relay(relay_host, code).await;
+        }
+        let direct = Self::connect(&link.addr, code);
+        tokio::pin!(direct);
+        let failed = tokio::select! {
+            result = &mut direct => match result {
+                Err(e) if !matches!(e, Error::Rejected) => e,
+                done => return done,
+            },
+            () = sleep(RELAY_DELAY) => {
+                let relayed = Self::connect_relay(relay_host, code);
+                tokio::pin!(relayed);
+                return tokio::select! {
+                    result = &mut direct => match result {
+                        Err(e) if !matches!(e, Error::Rejected) => {
+                            relayed.await.map_err(|r| either(e, r))
+                        }
+                        done => done,
+                    },
+                    result = &mut relayed => match result {
+                        Err(r) if !matches!(r, Error::Rejected) => {
+                            direct.await.map_err(|e| either(e, r))
+                        }
+                        done => done,
+                    },
+                };
+            }
+        };
+        Self::connect_relay(relay_host, code)
+            .await
+            .map_err(|r| either(failed, r))
+    }
+
+    /// TLS pinned to the code's certificate over what `stream` opens, then
+    /// the WebSocket upgrade with the device's secret.
+    async fn through(
+        stream: impl Future<Output = Result<Box<dyn Io>>>,
+        host: &str,
+        code: &PairingCode,
+        route: Route,
+    ) -> Result<Self> {
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let tls = ClientConfig::builder_with_provider(provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13])
@@ -186,7 +299,7 @@ impl Connection {
             }))
             .with_no_client_auth();
 
-        let mut upgrade = format!("wss://{addr}/")
+        let mut upgrade = format!("wss://{host}/")
             .into_client_request()
             .map_err(|e| Error::Unreachable(e.to_string()))?;
         let bearer = format!("Bearer {}", code.secret)
@@ -198,15 +311,18 @@ impl Connection {
             .max_frame_size(Some(MAX_MESSAGE_BYTES));
 
         let handshake = async {
-            let tcp = TcpStream::connect(addr)
-                .await
-                .map_err(|e| Error::Unreachable(e.to_string()))?;
+            let stream = stream.await?;
             // The name is not checked; the verifier pins the certificate.
             let name = ServerName::try_from("mphantd").expect("static name is valid");
             let tls = TlsConnector::from(Arc::new(tls))
-                .connect(name, tcp)
+                .connect(name, stream)
                 .await
-                .map_err(|e| Error::Untrusted(e.to_string()))?;
+                .map_err(|e| match route {
+                    Route::Direct => Error::Untrusted(e.to_string()),
+                    // A relay can always break the handshake; that must not
+                    // make the app ask for a new pairing.
+                    Route::Relay => Error::Unreachable(format!("through the relay: {e}")),
+                })?;
             tokio_tungstenite::client_async_with_config(upgrade, tls, Some(limits))
                 .await
                 .map_err(|e| match e {
@@ -225,6 +341,8 @@ impl Connection {
             control: false,
             herdr_socket: String::new(),
             protocol: 0,
+            features: Vec::new(),
+            route,
             announced: None,
             last_heard: Instant::now(),
         };
@@ -235,6 +353,7 @@ impl Connection {
             control,
             herdr_socket,
             protocol,
+            features,
         } = welcome
         else {
             return Err(Error::Protocol("the hub did not introduce itself".into()));
@@ -242,7 +361,18 @@ impl Connection {
         hub.control = control;
         hub.herdr_socket = herdr_socket;
         hub.protocol = protocol;
+        hub.features = features;
         Ok(hub)
+    }
+
+    /// How this connection reaches the hub.
+    pub fn route(&self) -> Route {
+        self.route
+    }
+
+    /// Whether the hub named `feature` when it welcomed this connection.
+    pub fn has_feature(&self, feature: &str) -> bool {
+        self.features.iter().any(|f| f == feature)
     }
 
     /// Whether this device may send prompts and keys and manage bots.

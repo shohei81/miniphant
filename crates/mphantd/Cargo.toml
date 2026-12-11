@@ -31,12 +31,14 @@ libc = "0.2.191"
 base64 = "0.23.1"
 flate2 = "1.1.11"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+aws-lc-rs = "1.19.0"
+bytes = "1.12.2"
+mphant-client = { path = "../mphant-client" }
 
 [dev-dependencies]
 reqwest = { version = "0.13.5", default-features = false }
 base64 = "0.23.1"
 futures-util = "0.3.34"
-mphant-client = { path = "../mphant-client" }
 tokio-tungstenite = "0.30.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]

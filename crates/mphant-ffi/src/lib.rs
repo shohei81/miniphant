@@ -748,11 +748,34 @@ pub fn call_sample_rate() -> u32 {
 }
 
 /// The hub address inside a pairing link, for showing which machine a
-/// scanned code belongs to before saving it.
+/// scanned code belongs to before saving it. For a link that reaches the
+/// hub through a relay only, the relay's host.
 #[uniffi::export]
 pub fn pairing_link_address(link: String) -> Result<String, HubError> {
     let link: PairingLink = link.parse().map_err(|_| HubError::InvalidLink)?;
-    Ok(link.addr)
+    match link.relay {
+        Some(relay) if link.addr.is_empty() => Ok(relay),
+        _ => Ok(link.addr),
+    }
+}
+
+/// The relay a pairing link names (`?relay=`), if any.
+#[uniffi::export]
+pub fn pairing_link_relay(link: String) -> Result<Option<String>, HubError> {
+    let link: PairingLink = link.parse().map_err(|_| HubError::InvalidLink)?;
+    Ok(link.relay)
+}
+
+/// How a hub is reached right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Route {
+    /// Not connected.
+    None,
+    /// Straight to the hub's address.
+    Direct,
+    /// Through the relay in the pairing link; the session inside is the
+    /// same pinned one.
+    Relay,
 }
 
 /// A live connection to one machine's hub.
@@ -774,8 +797,9 @@ impl Hub {
 
 #[uniffi::export]
 impl Hub {
-    /// Starts connecting with a pairing link (`mphant://host:port/code`) and
-    /// keeps reconnecting until the object is released. Store the link in the
+    /// Starts connecting with a pairing link (`mphant://host:port/code`,
+    /// possibly with `?relay=host`, or with the relay only) and keeps
+    /// reconnecting until the object is released. Store the link in the
     /// platform's secure storage; it is a credential.
     #[uniffi::constructor]
     pub fn connect(link: String, observer: Arc<dyn HubObserver>) -> Result<Arc<Self>, HubError> {
@@ -787,15 +811,27 @@ impl Hub {
             listeners: listeners.clone(),
         };
         Ok(Arc::new(Self {
-            client: Client::start(link.addr, link.code, Arc::new(bridge)),
+            client: Client::start(link, Arc::new(bridge)),
             listeners,
         }))
     }
 
     /// Retries a failed connection now instead of after the backoff, e.g.
-    /// when the device's network came back. Does nothing while connected.
+    /// when the device's network came back. While connected through the
+    /// relay, tries the direct address and moves over when it answers and
+    /// no call is on; otherwise does nothing while connected.
     pub fn reconnect(&self) {
         self.client.reconnect();
+    }
+
+    /// How the hub is reached right now. Read it again when the status
+    /// changes.
+    pub fn route(&self) -> Route {
+        match self.client.route() {
+            None => Route::None,
+            Some(mphant_client::Route::Direct) => Route::Direct,
+            Some(mphant_client::Route::Relay) => Route::Relay,
+        }
     }
 
     /// Submits a prompt to the session's agent.

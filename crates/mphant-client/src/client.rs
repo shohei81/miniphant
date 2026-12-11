@@ -2,15 +2,16 @@
 //! what it sees to an observer. This is what the native apps hold.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use mphant_protocol::{Approval, Bot, ChatMessage, Command, PairingCode, ServerMessage, Session};
+use mphant_protocol::{Approval, Bot, ChatMessage, Command, PairingLink, ServerMessage, Session};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 
-use crate::{Answer, Connection, Error, Received, Result, unknown_to_hub};
+use crate::{Answer, Connection, Error, Received, Result, Route, unknown_to_hub};
 
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const SLOWEST_RETRY: Duration = Duration::from_secs(30);
@@ -126,48 +127,58 @@ pub struct Client {
     commands: mpsc::Sender<Queued>,
     audio: mpsc::Sender<Vec<u8>>,
     retry_now: Arc<Notify>,
+    route: Arc<Mutex<Option<Route>>>,
     task: JoinHandle<()>,
 }
 
 impl Client {
     /// Starts connecting in the background. Must be called inside a Tokio
     /// runtime. Dropping the client closes the connection.
-    pub fn start(addr: String, code: PairingCode, observer: Arc<dyn Observer>) -> Self {
-        Self::start_with(addr, code, observer, KeepAlive::default())
+    pub fn start(link: PairingLink, observer: Arc<dyn Observer>) -> Self {
+        Self::start_with(link, observer, KeepAlive::default())
     }
 
     /// Like [`start`](Self::start), checking a quiet connection as
     /// `keep_alive` says.
     pub fn start_with(
-        addr: String,
-        code: PairingCode,
+        link: PairingLink,
         observer: Arc<dyn Observer>,
         keep_alive: KeepAlive,
     ) -> Self {
         let (commands, queue) = mpsc::channel(16);
         let (audio, heard) = mpsc::channel(AUDIO_BACKLOG);
         let retry_now = Arc::new(Notify::new());
+        let route = Arc::new(Mutex::new(None));
         let task = tokio::spawn(run(
-            addr,
-            code,
+            link,
             observer,
             queue,
             heard,
             retry_now.clone(),
             keep_alive,
+            route.clone(),
         ));
         Self {
             commands,
             audio,
             retry_now,
+            route,
             task,
         }
     }
 
     /// Ends the wait before the next connection attempt, e.g. when the
-    /// device's network came back. Does nothing while connected.
+    /// device's network came back. While connected through the relay, tries
+    /// the direct address instead and moves over when it answers, unless a
+    /// call is on or a command is waiting for its answer.
     pub fn reconnect(&self) {
         self.retry_now.notify_waiters();
+    }
+
+    /// How the client reaches the hub right now; `None` while not
+    /// connected.
+    pub fn route(&self) -> Option<Route> {
+        *self.route.lock().expect("route lock")
     }
 
     /// Sends a command and waits for its reply. Fails at once while
@@ -211,24 +222,44 @@ fn refuse(reply: Reply) {
 }
 
 async fn run(
-    addr: String,
-    code: PairingCode,
+    link: PairingLink,
     observer: Arc<dyn Observer>,
     mut queue: mpsc::Receiver<Queued>,
     mut heard: mpsc::Receiver<Vec<u8>>,
     retry_now: Arc<Notify>,
     keep_alive: KeepAlive,
+    route: Arc<Mutex<Option<Route>>>,
 ) {
     let mut retry = FIRST_RETRY;
+    // A direct connection found while on the relay, taken over at once.
+    let mut moved = None;
     loop {
-        observer.status_changed(Status::Connecting);
-        let error = match Connection::connect(&addr, &code).await {
+        let attempt = match moved.take() {
+            Some(hub) => Ok(hub),
+            None => {
+                observer.status_changed(Status::Connecting);
+                Connection::open(&link).await
+            }
+        };
+        let error = match attempt {
             Ok(mut hub) => {
+                *route.lock().expect("route lock") = Some(hub.route());
                 observer.status_changed(Status::Connected);
                 retry = FIRST_RETRY;
                 // Nothing recorded before this connection belongs on it.
                 while heard.try_recv().is_ok() {}
-                pump(&mut hub, &*observer, &mut queue, &mut heard, keep_alive).await
+                let ended = pump(
+                    &mut hub, &link, &*observer, &mut queue, &mut heard, &retry_now, keep_alive,
+                )
+                .await;
+                *route.lock().expect("route lock") = None;
+                match ended {
+                    Ended::Moved(direct) => {
+                        moved = Some(direct);
+                        continue;
+                    }
+                    Ended::Lost(e) => e,
+                }
             }
             Err(e) => e,
         };
@@ -258,14 +289,26 @@ async fn run(
     }
 }
 
+/// How a connection ended.
+enum Ended {
+    Lost(Error),
+    /// The hub answered directly while this connection went through the
+    /// relay; the direct connection replaces it.
+    Moved(Connection),
+}
+
+type Probe = Pin<Box<dyn Future<Output = Result<Connection>> + Send>>;
+
 /// Relays messages both ways until the connection fails.
 async fn pump(
     hub: &mut Connection,
+    link: &PairingLink,
     observer: &dyn Observer,
     queue: &mut mpsc::Receiver<Queued>,
     heard: &mut mpsc::Receiver<Vec<u8>>,
+    retry_now: &Notify,
     keep_alive: KeepAlive,
-) -> Error {
+) -> Ended {
     let mut waiting: HashMap<u64, Reply> = HashMap::new();
     // The request that asked for a call, and whether the call is on.
     let mut calling: Option<u64> = None;
@@ -275,6 +318,8 @@ async fn pump(
     let check = sleep(keep_alive.after);
     tokio::pin!(check);
     let mut pinged: Option<Instant> = None;
+    // A try of the direct address while on the relay.
+    let mut probe: Option<Probe> = None;
     let error = loop {
         tokio::select! {
             () = &mut check => {
@@ -294,6 +339,21 @@ async fn pump(
                     check.as_mut().reset(now + keep_alive.within);
                 } else {
                     check.as_mut().reset(heard + keep_alive.after);
+                }
+            }
+            () = retry_now.notified(), if hub.route() == Route::Relay && !link.addr.is_empty() && probe.is_none() => {
+                let (addr, code) = (link.addr.clone(), link.code.clone());
+                probe = Some(Box::pin(async move { Connection::connect(&addr, &code).await }));
+            }
+            tried = async { probe.as_mut().expect("probe is running").await }, if probe.is_some() => {
+                probe = None;
+                // Moving would end the call or lose an answer on the way.
+                if let Ok(direct) = tried
+                    && !in_call
+                    && calling.is_none()
+                    && waiting.is_empty()
+                {
+                    return Ended::Moved(direct);
                 }
             }
             received = hub.receive() => match received {
@@ -381,5 +441,5 @@ async fn pump(
     if in_call {
         observer.call_ended(Some("the connection to the machine was lost".into()));
     }
-    error
+    Ended::Lost(error)
 }

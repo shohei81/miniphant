@@ -29,6 +29,10 @@ pub const PROTOCOL_VERSION: u32 = ROLES_SINCE;
 /// [`Command::CreateBotFromRole`].
 const ROLES_SINCE: u32 = 5;
 
+/// Named in [`ServerMessage::Welcome`] by hubs that can be reached through
+/// a relay (`mphd relay`).
+pub const FEATURE_RELAY: &str = "relay";
+
 /// Largest piece of an archive carried by one message.
 pub const TRANSFER_CHUNK_BYTES: usize = 256 * 1024;
 
@@ -113,19 +117,31 @@ impl FromStr for PairingCode {
     }
 }
 
-/// A pairing code together with the address to reach its hub:
-/// `mphant://<host:port>/<code>`. This is what `mphd pair` prints and
-/// encodes as a QR code.
+/// A pairing code together with where to reach its hub:
+/// `mphant://<host:port>/<code>`, optionally followed by `?relay=<host>`
+/// when the hub is also reachable through a relay, in which case the
+/// address may be left out (`mphant:///<code>?relay=<host>`). This is what
+/// `mphd pair` prints and encodes as a QR code.
+///
+/// Clients from before relays reject the forms with a relay as not a
+/// pairing code rather than misreading them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairingLink {
-    /// `host:port`.
+    /// `host:port`, or empty when the hub is reached through the relay
+    /// only.
     pub addr: String,
+    /// The relay's `host` or `host:port`; see [`relay`].
+    pub relay: Option<String>,
     pub code: PairingCode,
 }
 
 impl fmt::Display for PairingLink {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "mphant://{}/{}", self.addr, self.code)
+        write!(f, "mphant://{}/{}", self.addr, self.code)?;
+        if let Some(relay) = &self.relay {
+            write!(f, "?relay={relay}")?;
+        }
+        Ok(())
     }
 }
 
@@ -133,18 +149,189 @@ impl FromStr for PairingLink {
     type Err = InvalidPairingCode;
 
     fn from_str(link: &str) -> Result<Self, Self::Err> {
-        let (addr, code) = link
+        let (addr, rest) = link
             .trim()
             .strip_prefix("mphant://")
             .and_then(|rest| rest.split_once('/'))
             .ok_or(InvalidPairingCode)?;
-        if addr.is_empty() {
+        let (code, query) = rest.split_once('?').unwrap_or((rest, ""));
+        // Parameters this version does not know are ignored.
+        let relay = query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("relay="))
+            .map(|host| {
+                relay::valid_host(host)
+                    .then(|| host.to_owned())
+                    .ok_or(InvalidPairingCode)
+            })
+            .transpose()?;
+        if addr.is_empty() && relay.is_none() {
             return Err(InvalidPairingCode);
         }
         Ok(Self {
             addr: addr.to_owned(),
+            relay,
             code: code.parse()?,
         })
+    }
+}
+
+/// What a hub and its devices say to a relay, which joins a device to a hub
+/// it cannot reach directly. The relay carries the device's pinned TLS
+/// session as opaque bytes; see `docs/relay.md`.
+pub mod relay {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use serde::{Deserialize, Serialize};
+    use sha2::{Digest, Sha256};
+
+    /// The version of the relay protocol, in every path as `/v1/`.
+    pub const VERSION: u32 = 1;
+
+    /// Binary message types on a pipe. Between the hub and the relay each
+    /// message starts with the connection id, a `u32` big-endian; between
+    /// a device and the relay it does not.
+    pub const DATA: u8 = 0;
+    /// Payload: a `u32` big-endian, the bytes the receiver of this frame
+    /// may now send on top of what it was allowed so far.
+    pub const CREDIT: u8 = 1;
+    /// The most TLS bytes in one [`DATA`] frame.
+    pub const MAX_DATA: usize = 64 * 1024;
+    /// What each direction of a pipe may send before the first
+    /// [`CREDIT`].
+    pub const WINDOW: u32 = 256 * 1024;
+    /// The receiver grants more credit once it has consumed this much.
+    pub const GRANT: u32 = 64 * 1024;
+
+    const ADMIT_CONTEXT: &[u8] = b"mphant-relay-admit-v1\0";
+    const REGISTER_CONTEXT: &[u8] = b"mphant-relay-register-v1\0";
+
+    /// What a device presents to the relay: derived one way from the
+    /// SHA-256 of its pairing secret, which is all the hub stores. It
+    /// opens nothing at the hub.
+    pub fn admission(digest: &[u8; 32]) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        hash.update(ADMIT_CONTEXT);
+        hash.update(digest);
+        hash.finalize().into()
+    }
+
+    /// What the hub gives the relay for each device it admits.
+    pub fn verifier(admission: &[u8; 32]) -> [u8; 32] {
+        Sha256::digest(admission).into()
+    }
+
+    /// The device's `Authorization` header value at the relay.
+    pub fn bearer(secret: &str) -> String {
+        let digest: [u8; 32] = Sha256::digest(secret.as_bytes()).into();
+        format!("Bearer {}", URL_SAFE_NO_PAD.encode(admission(&digest)))
+    }
+
+    /// What the hub signs with its certificate's key to register at the
+    /// relay `host`: the relay's challenge, bound to the relay's name so it
+    /// cannot be passed on to another relay.
+    pub fn registration(host: &str, hub: &[u8; 32], nonce: &[u8]) -> Vec<u8> {
+        [REGISTER_CONTEXT, host.as_bytes(), b"\0", hub, nonce].concat()
+    }
+
+    pub fn encode(bytes: &[u8]) -> String {
+        STANDARD.encode(bytes)
+    }
+
+    pub fn decode(text: &str) -> Option<Vec<u8>> {
+        STANDARD.decode(text).ok()
+    }
+
+    /// A relay as it may appear in a pairing link: a host name or IP
+    /// address, with an optional port.
+    pub fn valid_host(host: &str) -> bool {
+        !host.is_empty()
+            && host.len() <= 253
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-.:[]".contains(&b))
+    }
+
+    /// Where the relay `host` serves `path`. A relay on this machine is
+    /// spoken to without TLS, for trying one locally; everything else is
+    /// `wss`, checked against the web's root certificates. The device's
+    /// session runs pinned inside either way.
+    pub fn url(host: &str, path: &str) -> String {
+        let name = match host.rsplit_once(':') {
+            Some((name, port)) if !port.contains(']') => name,
+            _ => host,
+        };
+        let loopback = name == "localhost"
+            || name == "[::1]"
+            || name
+                .parse::<std::net::Ipv4Addr>()
+                .is_ok_and(|ip| ip.is_loopback());
+        let scheme = if loopback { "ws" } else { "wss" };
+        format!("{scheme}://{host}/v{VERSION}/{path}")
+    }
+
+    /// Text messages between the hub and the relay. Unknown ones are
+    /// ignored, and so are unknown fields.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(tag = "t", rename_all = "snake_case")]
+    pub enum Control {
+        /// relay → hub, first: sign this.
+        Challenge {
+            /// 32 bytes, base64.
+            nonce: String,
+            #[serde(default)]
+            v: u32,
+        },
+        /// hub → relay: the answer to the challenge and the devices to
+        /// admit.
+        Register {
+            v: u32,
+            /// The hub's certificate, DER, base64.
+            cert: String,
+            /// ECDSA over [`registration`], `r || s`, base64.
+            sig: String,
+            /// [`verifier`]s, base64.
+            admit: Vec<String>,
+        },
+        /// relay → hub: registration accepted.
+        Registered {
+            #[serde(default)]
+            limits: Limits,
+        },
+        /// hub → relay: the devices that may connect now; replaces the
+        /// list.
+        Admit { set: Vec<String> },
+        /// relay → hub: a device was admitted as connection `c`.
+        Open { c: u32 },
+        /// either way: connection `c` is over.
+        Close { c: u32 },
+        #[serde(other)]
+        Unknown,
+    }
+
+    /// What the relay enforces, as it says at registration.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct Limits {
+        #[serde(default)]
+        pub pipes: u32,
+        #[serde(default)]
+        pub frame: u32,
+        #[serde(default)]
+        pub rate: u32,
+    }
+
+    /// Close codes the relay uses.
+    pub mod close {
+        /// A frame over the limit.
+        pub const TOO_LARGE: u16 = 4400;
+        /// The hub's registration failed.
+        pub const UNREGISTERED: u16 = 4401;
+        /// The device is no longer admitted.
+        pub const REVOKED: u16 = 4403;
+        /// A newer registration of the same hub took over.
+        pub const REPLACED: u16 = 4409;
+        /// A pipe went over its rate.
+        pub const RATE: u16 = 4429;
     }
 }
 
@@ -956,6 +1143,10 @@ pub enum ServerMessage {
         /// The hub's [`PROTOCOL_VERSION`]; 0 from hubs older than the field.
         #[serde(default)]
         protocol: u32,
+        /// What the hub can do beyond its [`PROTOCOL_VERSION`], by name,
+        /// e.g. [`FEATURE_RELAY`]. Empty from hubs older than the field.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<String>,
     },
     /// The full session list of the hub's machine, ordered by workspace.
     /// Sent on connect and again whenever it changes. `online` is false while
@@ -1254,6 +1445,113 @@ mod tests {
         ] {
             assert_eq!(bad.parse::<PairingLink>(), Err(InvalidPairingCode), "{bad}");
         }
+
+        // The pre-relay parser finds text after the secret in these, or
+        // no address; this one reads them.
+        let both = format!("mphant://192.168.1.20:4747/mph1.{FP}.{SECRET}?relay=relay.example");
+        let link: PairingLink = both.parse().unwrap();
+        assert_eq!(
+            (link.addr.as_str(), link.relay.as_deref()),
+            ("192.168.1.20:4747", Some("relay.example"))
+        );
+        assert_eq!(link.to_string(), both);
+        let only = format!("mphant:///mph1.{FP}.{SECRET}?relay=relay.example:8443");
+        let link: PairingLink = only.parse().unwrap();
+        assert_eq!(
+            (link.addr.as_str(), link.relay.as_deref()),
+            ("", Some("relay.example:8443"))
+        );
+        assert_eq!(link.to_string(), only);
+        // Parameters from a later version are left alone.
+        let later = format!("mphant://h:1/mph1.{FP}.{SECRET}?hint=x&relay=r.example");
+        assert_eq!(
+            later.parse::<PairingLink>().unwrap().relay.as_deref(),
+            Some("r.example")
+        );
+        let unknown = format!("mphant://h:1/mph1.{FP}.{SECRET}?hint=x");
+        assert_eq!(unknown.parse::<PairingLink>().unwrap().relay, None);
+        for bad in [
+            format!("mphant:///mph1.{FP}.{SECRET}?hint=x"),
+            format!("mphant:///mph1.{FP}.{SECRET}?relay="),
+            format!("mphant:///mph1.{FP}.{SECRET}?relay=evil.example/path"),
+            format!("mphant:///mph1.{FP}.{SECRET}?relay=a@b"),
+        ] {
+            assert_eq!(bad.parse::<PairingLink>(), Err(InvalidPairingCode), "{bad}");
+        }
+    }
+
+    #[test]
+    fn relay_admission_and_addresses() {
+        use base64::Engine as _;
+        use sha2::Digest as _;
+
+        let digest = [7u8; 32];
+        let admit = relay::admission(&digest);
+        assert_ne!(admit, digest);
+        assert_eq!(
+            relay::verifier(&admit),
+            <[u8; 32]>::from(sha2::Sha256::digest(admit))
+        );
+        // The device's header carries the admission value of its secret's
+        // digest, never the secret.
+        let bearer = relay::bearer(SECRET);
+        let digest: [u8; 32] = sha2::Sha256::digest(SECRET.as_bytes()).into();
+        let encoded = bearer.strip_prefix("Bearer ").unwrap();
+        assert!(!encoded.contains(SECRET) && !encoded.contains('='));
+        assert_eq!(
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(encoded)
+                .unwrap(),
+            relay::admission(&digest)
+        );
+
+        assert_eq!(
+            relay::url("relay.example", "hub/ab"),
+            "wss://relay.example/v1/hub/ab"
+        );
+        assert_eq!(
+            relay::url("127.0.0.1:8787", "x"),
+            "ws://127.0.0.1:8787/v1/x"
+        );
+        assert_eq!(
+            relay::url("localhost:8787", "x"),
+            "ws://localhost:8787/v1/x"
+        );
+        assert_eq!(relay::url("[::1]:8787", "x"), "ws://[::1]:8787/v1/x");
+        assert_eq!(
+            relay::url("localhost.evil.example", "x"),
+            "wss://localhost.evil.example/v1/x"
+        );
+        assert_eq!(
+            relay::url("127.evil.example", "x"),
+            "wss://127.evil.example/v1/x"
+        );
+
+        let signed = relay::registration("r.example", &[1; 32], &[2; 32]);
+        assert!(signed.starts_with(b"mphant-relay-register-v1\0r.example\0"));
+        assert_eq!(signed.len(), 25 + 9 + 1 + 64);
+    }
+
+    #[test]
+    fn relay_control_messages_tolerate_what_they_do_not_know() {
+        let open: relay::Control = serde_json::from_str(r#"{"t":"open","c":7,"extra":1}"#).unwrap();
+        assert_eq!(open, relay::Control::Open { c: 7 });
+        let later: relay::Control = serde_json::from_str(r#"{"t":"stats","n":1}"#).unwrap();
+        assert_eq!(later, relay::Control::Unknown);
+        let registered: relay::Control = serde_json::from_str(r#"{"t":"registered"}"#).unwrap();
+        assert_eq!(
+            registered,
+            relay::Control::Registered {
+                limits: relay::Limits::default()
+            }
+        );
+        assert_eq!(
+            serde_json::to_string(&relay::Control::Admit {
+                set: vec!["a".into()]
+            })
+            .unwrap(),
+            r#"{"t":"admit","set":["a"]}"#
+        );
     }
 
     #[test]

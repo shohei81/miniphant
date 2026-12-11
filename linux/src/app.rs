@@ -818,11 +818,7 @@ impl App {
         };
         let client = {
             let _inside = self.rt.enter();
-            Arc::new(Client::start(
-                link.addr.clone(),
-                link.code.clone(),
-                Arc::new(forward),
-            ))
+            Arc::new(Client::start(link.clone(), Arc::new(forward)))
         };
         machine.reset_for(&link, client, generation);
         drop(state);

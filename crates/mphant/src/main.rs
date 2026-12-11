@@ -120,9 +120,12 @@ async fn connect() -> Result<Connection> {
     let link: PairingLink = saved
         .parse()
         .with_context(|| format!("{} is not valid", path.display()))?;
-    Connection::connect(&link.addr, &link.code)
-        .await
-        .with_context(|| format!("hub at {}", link.addr))
+    let place = match (link.addr.as_str(), &link.relay) {
+        ("", Some(relay)) => format!("hub through {relay}"),
+        (addr, Some(relay)) => format!("hub at {addr} or through {relay}"),
+        (addr, None) => format!("hub at {addr}"),
+    };
+    Connection::open(&link).await.with_context(|| place)
 }
 
 struct Machine {

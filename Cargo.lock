@@ -1124,6 +1124,7 @@ dependencies = [
 name = "mphant-client"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "futures-util",
  "mphant-protocol",
  "rustls",
@@ -1132,6 +1133,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -1148,8 +1150,10 @@ dependencies = [
 name = "mphant-protocol"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -1157,7 +1161,9 @@ name = "mphantd"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "base64",
+ "bytes",
  "chrono",
  "flate2",
  "futures-util",

@@ -3,9 +3,9 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use mphant_protocol::{DEFAULT_ADDR, PairingCode, PairingLink};
+use mphant_protocol::{DEFAULT_ADDR, PairingCode, PairingLink, hex};
 use mphantd::vault::{Backend, Vault};
-use mphantd::{Config, devices, herdr, store};
+use mphantd::{Config, devices, herdr, relay, store};
 use qrcode::QrCode;
 use qrcode::render::unicode::Dense1x2;
 use tokio::net::TcpListener;
@@ -15,6 +15,10 @@ const USAGE: &str = "usage: mphd [command]
   pair <device> [--read-only] [--addr host:port]  pair a device
   revoke <device>                               unpair a device
   devices                                       list paired devices
+  relay <host>                                  also be reachable through the relay at host
+  relay off                                     stop using the relay
+  relay status                                  show the relay and whether the hub is registered
+  relay id                                      print this hub's id, for a relay's HUBS list
   vault set <name>                              store a secret for apps (read from stdin)
   vault remove <name>                           delete a secret
   vault list                                    list secret names";
@@ -26,6 +30,35 @@ async fn machine_name() -> Result<String> {
         .await
         .context("failed to run `hostname`")?;
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+fn relay_status(home: &std::path::Path) -> Result<()> {
+    let id = hex::encode(&mphantd::fingerprint(home)?);
+    let Some(host) = relay::configured(home)? else {
+        println!("No relay. Set one with `mphd relay <host>`.\nHub id: {id}");
+        return Ok(());
+    };
+    println!("Relay: {host}\nHub id: {id}");
+    let since = |at: std::time::SystemTime| {
+        chrono::DateTime::<chrono::Local>::from(at)
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string()
+    };
+    match relay::state(home) {
+        Some(state) if state.host == host && state.registered => {
+            println!(
+                "Registered since {}, as the hub last reported.",
+                since(state.since)
+            );
+        }
+        Some(state) if state.host == host => println!(
+            "Not registered at {}: {}",
+            since(state.since),
+            state.reason.as_deref().unwrap_or("no reason given")
+        ),
+        _ => println!("The hub has not reported on this relay yet; is it running?"),
+    }
+    Ok(())
 }
 
 #[tokio::main]
@@ -52,20 +85,35 @@ async fn main() -> Result<()> {
                 other => bail!("unknown option `{other}`\n{USAGE}"),
             }
         }
+        let relay = relay::configured(&home)?;
         // Prefer where the running hub actually listens over what this
         // process was configured with.
         let running = std::fs::read_to_string(home.join("listen")).ok();
-        let addr = addr.or(running.as_deref()).unwrap_or(&listen);
-        if addr
-            .parse::<SocketAddr>()
-            .is_ok_and(|a| a.ip().is_unspecified())
-        {
-            bail!(
-                "the hub listens on every interface; say which address the device should use with --addr host:port"
-            );
-        }
+        let addr = match addr {
+            Some(addr) => addr.to_owned(),
+            None => {
+                let listening = running.as_deref().unwrap_or(&listen);
+                let ip = listening.parse::<SocketAddr>().ok().map(|a| a.ip());
+                match (ip, &relay) {
+                    // No other device reaches a hub on loopback; through
+                    // the relay they can.
+                    (Some(ip), Some(_)) if ip.is_loopback() => String::new(),
+                    (Some(ip), Some(_)) if ip.is_unspecified() => {
+                        eprintln!(
+                            "The hub listens on every interface; the link goes through the relay only. Add --addr host:port to let the device try that address first."
+                        );
+                        String::new()
+                    }
+                    (Some(ip), None) if ip.is_unspecified() => bail!(
+                        "the hub listens on every interface; say which address the device should use with --addr host:port"
+                    ),
+                    _ => listening.to_owned(),
+                }
+            }
+        };
         let link = PairingLink {
-            addr: addr.to_owned(),
+            addr,
+            relay,
             code: PairingCode {
                 fingerprint: mphantd::fingerprint(&home)?,
                 secret: devices::pair(&home, name, control)?,
@@ -99,6 +147,28 @@ async fn main() -> Result<()> {
         [] => {}
         ["pair", name, ref options @ ..] => return pair(name, options),
         ["revoke", name] => return devices::revoke(&home, name),
+        ["relay", "id"] => {
+            println!("{}", hex::encode(&mphantd::fingerprint(&home)?));
+            return Ok(());
+        }
+        ["relay", "status"] => return relay_status(&home),
+        ["relay", "off"] => {
+            relay::configure(&home, None)?;
+            eprintln!("The hub no longer uses a relay; devices reach it at its address only.");
+            return Ok(());
+        }
+        ["relay", host] => {
+            relay::configure(&home, Some(host))?;
+            eprintln!(
+                "The hub registers at {host} within a few seconds; check with `mphd relay status`.\n\
+                 Links from `mphd pair` now name the relay. Devices paired before keep reaching the\n\
+                 hub at its address only; pair them again to give them the relay too.\n\
+                 A relay you deployed yourself serves only the hubs in its HUBS list; this hub's id\n\
+                 is {}.",
+                hex::encode(&mphantd::fingerprint(&home)?)
+            );
+            return Ok(());
+        }
         ["devices"] => {
             for device in devices::list(&home)? {
                 let access = if device.control {
