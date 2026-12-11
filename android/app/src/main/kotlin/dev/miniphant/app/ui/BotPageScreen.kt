@@ -75,6 +75,7 @@ fun BotPageScreen(
     onConnector: (name: String) -> Unit,
     onEdit: () -> Unit,
     onExport: (title: String) -> Unit,
+    onBrowser: (takeOver: Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     val bot = machine?.bots?.find { it.name == name }
@@ -111,6 +112,7 @@ fun BotPageScreen(
     var showing by rememberSaveable { mutableStateOf<String?>(null) }
     var removingRoutine by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by rememberSaveable { mutableStateOf(false) }
+    var forgetting by rememberSaveable { mutableStateOf(false) }
     val title = bot?.title ?: name
 
     Page(top = { DetailBar(title, onBack, second = stringResource(R.string.bot_page)) }, commands = commands) { padding ->
@@ -159,6 +161,34 @@ fun BotPageScreen(
                 }
             }
             connectors?.let { list -> MayTouch(hubs, machine, bot, list, commands, askAgain, onConnector) }
+            SettingsGroup(stringResource(R.string.browser)) {
+                row {
+                    SettingsRow(
+                        stringResource(R.string.browser_watch),
+                        Modifier.clickable { onBrowser(false) },
+                        second = stringResource(if (bot.browser) R.string.browser_open else R.string.browser_closed),
+                    )
+                }
+                // Taking over and forgetting are this machine's control devices' to do.
+                if (able) {
+                    row {
+                        SettingsRow(
+                            stringResource(R.string.browser_sign_in),
+                            second = stringResource(R.string.browser_sign_in_second),
+                        ) {
+                            PillButton(stringResource(R.string.browser_take_over), { onBrowser(true) }, small = true)
+                        }
+                    }
+                    row {
+                        SettingsRow(
+                            stringResource(R.string.browser_forget),
+                            second = stringResource(R.string.browser_forget_second),
+                        ) {
+                            PillButton(stringResource(R.string.forget), { forgetting = true }, small = true)
+                        }
+                    }
+                }
+            }
             SettingsGroup(stringResource(R.string.bot_instructions)) {
                 row {
                     SettingsRow(
@@ -249,6 +279,18 @@ fun BotPageScreen(
                 removingRoutine = null
             },
             onDismiss = { removingRoutine = null },
+        )
+    }
+    if (forgetting) {
+        ConfirmDialog(
+            title = stringResource(R.string.browser_forget_title, title),
+            text = stringResource(R.string.browser_forget_body),
+            confirm = stringResource(R.string.forget),
+            onConfirm = {
+                commands.send { hubs.forgetBrowser(key) }
+                forgetting = false
+            },
+            onDismiss = { forgetting = false },
         )
     }
     if (removing) {

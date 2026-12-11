@@ -71,6 +71,7 @@ fun ChatPane(
     commands: Commands,
     onEdit: () -> Unit,
     onVoice: () -> Unit,
+    onBrowser: () -> Unit,
     search: Search,
     modifier: Modifier = Modifier,
 ) {
@@ -117,7 +118,14 @@ fun ChatPane(
             moved = bot.busy,
             newest = {
                 items(approvals.asReversed(), key = { "approval/${it.id}" }) { approval ->
-                    ApprovalCard(hubs, machine, approval, commands, Modifier.padding(top = Theme.space.x14))
+                    ApprovalCard(
+                        hubs,
+                        machine,
+                        approval,
+                        commands,
+                        Modifier.padding(top = Theme.space.x14),
+                        onBrowser = onBrowser,
+                    )
                 }
             },
         ) { message, modifier, highlight ->

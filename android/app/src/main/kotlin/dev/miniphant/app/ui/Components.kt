@@ -106,6 +106,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.miniphant.app.ApprovalKey
+import dev.miniphant.app.BrowserAsk
+import dev.miniphant.app.browserAsk
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
@@ -1113,7 +1115,9 @@ fun Well(
 /**
  * Something a bot, or a device, wants to do and may only do once the user
  * allows it. [approval]'s detail is what exactly would be done, so it is
- * shown in full, in a block that scrolls. [onOpen] leads to the bot's chat.
+ * shown in full, in a block that scrolls; for the bot's browser, as the
+ * page, the element and what was typed into the form, with [onBrowser]
+ * leading to the browser while it is open. [onOpen] leads to the bot's chat.
  */
 @Composable
 fun ApprovalCard(
@@ -1123,14 +1127,24 @@ fun ApprovalCard(
     commands: Commands,
     modifier: Modifier = Modifier,
     onOpen: (() -> Unit)? = null,
+    onBrowser: (() -> Unit)? = null,
 ) {
-    val asker = machine.bots?.find { it.name == approval.bot }?.title
+    val bot = machine.bots?.find { it.name == approval.bot }
+    val asker = bot?.title
         ?: approval.bot
         ?: stringResource(R.string.approval_from_device)
     val key = ApprovalKey(machine.id, approval.id)
+    val browser = remember(approval.title, approval.detail) { browserAsk(approval.title, approval.detail) }
     Card(modifier) {
         CardHeader(approval.title, stringResource(R.string.approval_asks, asker), onOpen)
-        if (approval.detail.isNotEmpty()) Well(approval.detail, maxHeight = Theme.size.wellMax)
+        if (browser != null) {
+            BrowserAskParts(browser)
+            if (onBrowser != null && bot?.browser == true) {
+                PillButton(stringResource(R.string.browser_watch), onBrowser, kind = ButtonKind.Plain, small = true)
+            }
+        } else if (approval.detail.isNotEmpty()) {
+            Well(approval.detail, maxHeight = Theme.size.wellMax)
+        }
         if (machine.readOnly) {
             // As in its notification: what cannot be answered from this phone offers no answers.
             Text(stringResource(R.string.read_only), style = Theme.type.label, color = Theme.colors.secondary)
@@ -1150,6 +1164,28 @@ fun ApprovalCard(
                     kind = ButtonKind.Primary,
                     enabled = enabled,
                 )
+            }
+        }
+    }
+}
+
+/** The page, the element and the form's values of something a bot asks to do in its browser. */
+@Composable
+private fun BrowserAskParts(ask: BrowserAsk) {
+    @Composable
+    fun Part(label: String, text: String) {
+        Column {
+            Text(label, style = Theme.type.label, color = Theme.colors.secondary)
+            SelectionContainer { Text(text, style = Theme.type.second) }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(Theme.space.x10)) {
+        Part(stringResource(R.string.browser_page), ask.page)
+        ask.element?.let { Part(stringResource(R.string.browser_element), it) }
+        ask.form?.let {
+            Column(verticalArrangement = Arrangement.spacedBy(Theme.space.x4)) {
+                Text(stringResource(R.string.browser_typed), style = Theme.type.label, color = Theme.colors.secondary)
+                Well(it, maxHeight = Theme.size.wellMax)
             }
         }
     }

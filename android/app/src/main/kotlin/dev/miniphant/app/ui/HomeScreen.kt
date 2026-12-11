@@ -67,6 +67,7 @@ fun HomeScreen(
     onTab: (HomeTab) -> Unit,
     onOpenSession: (SessionKey) -> Unit,
     onOpenBot: (BotKey) -> Unit,
+    onOpenBrowser: (BotKey) -> Unit,
     onNewBot: (machineId: String) -> Unit,
     onImport: (machineId: String, archive: Uri) -> Unit,
     onPair: (replaces: String?) -> Unit,
@@ -92,7 +93,7 @@ fun HomeScreen(
             }
             tab == HomeTab.Sessions -> SessionsTab(machines, named, onOpenSession, onPair, padding)
             tab == HomeTab.Bots -> BotsTab(calls, machines, named, onOpenBot, onPair, onNewBot, padding)
-            else -> InboxTab(hubs, machines, commands, onOpenSession, onOpenBot, padding)
+            else -> InboxTab(hubs, machines, commands, onOpenSession, onOpenBot, onOpenBrowser, padding)
         }
     }
 }

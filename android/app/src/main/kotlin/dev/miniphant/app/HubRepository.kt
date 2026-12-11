@@ -16,6 +16,8 @@ import kotlinx.coroutines.sync.withLock
 import uniffi.mphant_ffi.Approval
 import uniffi.mphant_ffi.ArchiveException
 import uniffi.mphant_ffi.Bot
+import uniffi.mphant_ffi.BrowserInput
+import uniffi.mphant_ffi.BrowserListener
 import uniffi.mphant_ffi.BotRole
 import uniffi.mphant_ffi.ChatMessage
 import uniffi.mphant_ffi.CreatedBot
@@ -134,6 +136,14 @@ class HubRepository(
     /** Following and leaving a session take turns, so a late leave cannot undo a follow. */
     private val sessionTurns = Mutex()
 
+    /** The listener of each bot's browser a view shows. Guarded by [lock]. */
+    private val browserViews = HashMap<BotKey, BrowserListener>()
+
+    /** Watching and leaving a browser take turns, so a late leave cannot undo a watch. */
+    private val browserTurns = Mutex()
+
+    private val holding = MutableStateFlow(emptySet<BotKey>())
+
     // The hub reports these once, so a few are buffered rather than lost
     // while the collector is busy with an earlier one.
     private val incoming = MutableSharedFlow<HubEvent>(extraBufferCapacity = 16)
@@ -155,6 +165,9 @@ class HubRepository(
      */
     val sessionChats: StateFlow<Map<SessionKey, List<ChatMessage>>> = sessionConversations.asStateFlow()
     val events: SharedFlow<HubEvent> = incoming.asSharedFlow()
+
+    /** The bots' browsers this phone took over and has not handed back; the hub lets go when the connection ends. */
+    val takenOver: StateFlow<Set<BotKey>> = holding.asStateFlow()
 
     /** Where a call's sound and its end are delivered. Audio is too frequent and too urgent for a flow. */
     @Volatile
@@ -462,6 +475,75 @@ class HubRepository(
     suspend fun removeBot(bot: BotKey) = hub(bot.machineId).removeBot(bot.name)
 
     /**
+     * Shows [bot]'s open browser: [listener] gets its pictures, the next one
+     * after [frameSeen]. One browser per machine at a time; pair with
+     * [leaveBrowser]. Call again after a reconnect.
+     */
+    @Throws(HubException::class)
+    suspend fun watchBrowser(bot: BotKey, listener: BrowserListener) {
+        browserTurns.withLock {
+            synchronized(lock) { browserViews[bot] = listener }
+            hub(bot.machineId).watchBrowser(bot.name, listener)
+        }
+    }
+
+    /** The view that showed [bot]'s browser with [listener] is gone; unless another took its place, the pictures stop. */
+    fun leaveBrowser(bot: BotKey, listener: BrowserListener) {
+        scope.launch {
+            browserTurns.withLock {
+                val hub = synchronized(lock) {
+                    if (browserViews[bot] !== listener) return@withLock
+                    browserViews.remove(bot)
+                    connections[bot.machineId]?.hub
+                } ?: return@withLock
+                try {
+                    hub.leaveBrowser(bot.name)
+                } catch (_: HubException) {
+                    // Gone with the connection, which ends the watching as well.
+                }
+            }
+        }
+    }
+
+    /** The picture numbered [seq] of [bot]'s browser is on screen; the next may come. */
+    @Throws(HubException::class)
+    suspend fun frameSeen(bot: BotKey, seq: ULong) = hub(bot.machineId).frameSeen(bot.name, seq)
+
+    /** Takes [bot]'s browser over, opening it if it is closed; the bot waits until [handBack]. */
+    @Throws(HubException::class)
+    suspend fun takeOver(bot: BotKey) {
+        hub(bot.machineId).takeOver(bot.name)
+        holding.value += bot
+    }
+
+    /** Puts a tap, a scroll, a key, text or an address into the browser taken over. */
+    @Throws(HubException::class)
+    suspend fun browserInput(bot: BotKey, input: BrowserInput) = hub(bot.machineId).browserInput(bot.name, input)
+
+    /**
+     * Gives [bot]'s browser back to it, also when the view that had it is
+     * already gone. The hub always takes it back; a connection that is down
+     * gave it back already.
+     */
+    fun handBack(bot: BotKey) {
+        holding.value -= bot
+        scope.launch {
+            try {
+                hub(bot.machineId).handBack(bot.name)
+            } catch (_: HubException) {
+                // As said above.
+            }
+        }
+    }
+
+    /** Closes [bot]'s browser and deletes its profile: the sites it was signed in to forget it. */
+    @Throws(HubException::class)
+    suspend fun forgetBrowser(bot: BotKey) {
+        hub(bot.machineId).forgetBrowser(bot.name)
+        holding.value -= bot
+    }
+
+    /**
      * Fetches the end of [bot]'s conversation into [chats]. Messages the hub
      * pushed while the answer was on its way are kept on top of it.
      */
@@ -586,6 +668,7 @@ class HubRepository(
         conversations.value = conversations.value.filterKeys { it.machineId != machineId }
         sessionConversations.value = sessionConversations.value.filterKeys { it.machineId != machineId }
         followers.keys.removeAll { it.machineId == machineId }
+        holding.value = holding.value.filterTo(HashSet()) { it.machineId != machineId }
     }
 
     /** The conversation with [message] in it: added in its place, or replacing the one with its number. */
@@ -671,6 +754,8 @@ class HubRepository(
                     )
                 }
                 if (over) forgetChats(id)
+                // The hub lets go of a browser taken over when the connection ends.
+                if (status !is Status.Connected) holding.value = holding.value.filterTo(HashSet()) { it.machineId != id }
             }
         }
 

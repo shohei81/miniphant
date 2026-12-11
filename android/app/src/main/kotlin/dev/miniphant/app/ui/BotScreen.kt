@@ -32,6 +32,7 @@ fun BotScreen(
     onPage: () -> Unit,
     onEdit: () -> Unit,
     onCall: () -> Unit,
+    onBrowser: () -> Unit,
     onVoice: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -64,6 +65,9 @@ fun BotScreen(
                         },
                     )
                 } else DetailBar(title, onBack, onTitle = stringResource(R.string.bot_page_open) to onPage) {
+                    if (bot?.browser == true) {
+                        IconAction(R.drawable.ic_browser, stringResource(R.string.browser_watch), onBrowser)
+                    }
                     CallButton(
                         machine,
                         commands,
@@ -121,6 +125,7 @@ fun BotScreen(
                 commands,
                 onEdit = onEdit,
                 onVoice = onVoice,
+                onBrowser = onBrowser,
                 search = search,
                 modifier = modifier,
             )

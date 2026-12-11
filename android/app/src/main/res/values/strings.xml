@@ -388,4 +388,30 @@
     <string name="bot_answered_by">Answered by</string>
     <string name="bot_working_folder">Working folder</string>
     <string name="bot_working_folder_own">Its own</string>
+    <!-- The bot's browser -->
+    <string name="browser">Browser</string>
+    <string name="browser_watch">Watch the browser</string>
+    <string name="browser_open">Open</string>
+    <string name="browser_closed">Closed</string>
+    <string name="browser_closed_note">The browser is closed. It opens when the bot uses it.</string>
+    <string name="browser_opening">Waiting for the page</string>
+    <string name="browser_take_over">Take over</string>
+    <string name="browser_hand_back">Hand back</string>
+    <string name="browser_taken_over">The bot waits while you use the browser. Tap the page to click, drag it to scroll.</string>
+    <string name="browser_address">Address</string>
+    <string name="browser_type">Type into the page</string>
+    <string name="browser_key_enter">Enter</string>
+    <string name="browser_key_backspace">Delete</string>
+    <string name="browser_key_tab">Tab</string>
+    <string name="browser_page_picture">The page in %1$s\'s browser</string>
+    <string name="browser_sign_in">Sign in to a site for this bot</string>
+    <string name="browser_sign_in_second">Take over its browser and sign in; the bot then uses the site as you</string>
+    <string name="browser_forget">Forget this browser</string>
+    <string name="browser_forget_second">Its sign-ins, cookies and history</string>
+    <string name="forget">Forget</string>
+    <string name="browser_forget_title">Forget %1$s\'s browser?</string>
+    <string name="browser_forget_body">The browser closes and its profile is deleted from the machine: every site it was signed in to forgets it.</string>
+    <string name="browser_page">Page</string>
+    <string name="browser_element">Element</string>
+    <string name="browser_typed">Typed into the form</string>
 </resources>

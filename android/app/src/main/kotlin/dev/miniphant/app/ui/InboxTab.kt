@@ -35,6 +35,7 @@ fun InboxTab(
     commands: Commands,
     onOpenSession: (SessionKey) -> Unit,
     onOpenBot: (BotKey) -> Unit,
+    onOpenBrowser: (BotKey) -> Unit,
     padding: PaddingValues,
 ) {
     if (machines.waiting == 0) {
@@ -61,6 +62,7 @@ fun InboxTab(
                         approval,
                         commands,
                         onOpen = bot?.let { { onOpenBot(BotKey(machine.id, it)) } },
+                        onBrowser = bot?.let { { onOpenBrowser(BotKey(machine.id, it)) } },
                     )
                 }
             }

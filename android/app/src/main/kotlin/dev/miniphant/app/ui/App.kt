@@ -51,6 +51,9 @@ private sealed interface Screen {
     /** What the bot knows, does by itself and may touch. */
     data class BotPage(val bot: BotKey) : Screen
 
+    /** The bot's browser, live; with [takeOver] it is taken over as the screen opens. */
+    data class Browser(val bot: BotKey, val takeOver: Boolean) : Screen
+
     /** [replaces] is the machine being paired again, if any. */
     data class Pairing(val replaces: String?) : Screen
 
@@ -81,6 +84,7 @@ private sealed interface Screen {
             is NewRoutine -> "new-routine|${bot.machineId}|${bot.name}"
             is NewBot -> "new-bot|$machineId"
             is BotPage -> "bot-page|${bot.machineId}|${bot.name}"
+            is Browser -> "${if (takeOver) "browser-take" else "browser"}|${bot.machineId}|${bot.name}"
             is Session -> "session|${key.machineId}|${key.sessionId}"
         }
 
@@ -101,6 +105,8 @@ private sealed interface Screen {
                 "new-routine" -> NewRoutine(BotKey(parts[1], parts[2]))
                 "new-bot" -> NewBot(parts[1])
                 "bot-page" -> BotPage(BotKey(parts[1], parts[2]))
+                "browser" -> Browser(BotKey(parts[1], parts[2]), takeOver = false)
+                "browser-take" -> Browser(BotKey(parts[1], parts[2]), takeOver = true)
                 else -> Session(SessionKey(parts[1], parts[2]))
             }
         }
@@ -203,6 +209,7 @@ fun App(
                 onTab = { tab = it },
                 onOpenSession = { backStack += Screen.Session(it) },
                 onOpenBot = { backStack += Screen.Bot(it) },
+                onOpenBrowser = { backStack += Screen.Browser(it, takeOver = false) },
                 onNewBot = { backStack += Screen.NewBot(it) },
                 onImport = { machineId, uri ->
                     archives.import(machineId, uri, machines.find { it.id == machineId }?.name.orEmpty())
@@ -224,6 +231,7 @@ fun App(
                 name = screen.key.name,
                 onPage = { backStack += Screen.BotPage(screen.key) },
                 onEdit = { backStack += Screen.BotForm(screen.key.machineId, screen.key.name) },
+                onBrowser = { backStack += Screen.Browser(screen.key, takeOver = false) },
                 onCall = { backStack += Screen.Call(screen.key) },
                 onVoice = { backStack += Screen.Voice(screen.key.machineId) },
                 onBack = ::back,
@@ -239,6 +247,7 @@ fun App(
                 onConnector = { backStack += Screen.Connector(screen.bot.machineId, it) },
                 onEdit = { backStack += Screen.BotForm(screen.bot.machineId, screen.bot.name) },
                 onExport = { title -> archives.export(screen.bot, title) },
+                onBrowser = { takeOver -> backStack += Screen.Browser(screen.bot, takeOver) },
                 onBack = ::back,
             )
 
@@ -336,6 +345,14 @@ fun App(
                 signIns = signIns,
                 machine = machines.find { it.id == screen.machineId },
                 name = screen.name,
+                onBack = ::back,
+            )
+
+            is Screen.Browser -> BrowserScreen(
+                hubs = hubs,
+                machine = machines.find { it.id == screen.bot.machineId },
+                name = screen.bot.name,
+                takeOver = screen.takeOver,
                 onBack = ::back,
             )
 
