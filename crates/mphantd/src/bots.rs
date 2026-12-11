@@ -42,6 +42,10 @@ struct Harness {
     /// How it is told that the hub's own MCP tools need no asking of its
     /// own, where it asks before acting.
     trust: Trust,
+    /// Whether it asks before some actions in a form (ACP `elicitation`)
+    /// rather than a permission request, and refuses them unasked unless
+    /// the hub says it takes forms. Only omp: its `write` and `edit`.
+    forms: bool,
     /// Whether it was seen to take the hub's MCP server from `session/new`
     /// and use its tools ("Tools over MCP" in `docs/engines.md`). The
     /// others are given the server too, but told the `mph` command line.
@@ -74,7 +78,8 @@ const CLAUDE_TRUSTS: &str = r#"{"claudeCode":{"options":{"allowedTools":["mcp__m
 ///   ask before making changes", whatever `permissions.defaultMode` the
 ///   user's settings or a resumed session had; or `plan`, which changes
 ///   nothing and asks to leave.
-/// - omp: `--approval-mode always-ask`, over its settings.
+/// - omp: `--approval-mode always-ask`, over its settings. Its own `write`
+///   and `edit` ask in a form, the rest by permission request (`forms`).
 /// - Gemini CLI, Hermes and Kimi Code are not made to ask: not checked.
 ///
 /// Each is also told, where it needs telling, that the tools of `mph mcp`
@@ -89,6 +94,7 @@ const HARNESSES: &[Harness] = &[
         modes: &[],
         env: &[("OPENCODE_PERMISSION", OPENCODE_ASKS)],
         trust: Trust::Nothing,
+        forms: false,
         mcp: true,
     },
     Harness {
@@ -99,6 +105,7 @@ const HARNESSES: &[Harness] = &[
         modes: &["read-only"],
         env: &[("INITIAL_AGENT_MODE", "read-only")],
         trust: Trust::Nothing,
+        forms: false,
         mcp: true,
     },
     Harness {
@@ -109,6 +116,7 @@ const HARNESSES: &[Harness] = &[
         modes: &["default", "plan"],
         env: &[],
         trust: Trust::Meta(CLAUDE_TRUSTS),
+        forms: false,
         mcp: true,
     },
     Harness {
@@ -119,6 +127,7 @@ const HARNESSES: &[Harness] = &[
         modes: &[],
         env: &[],
         trust: Trust::Nothing,
+        forms: false,
         mcp: false,
     },
     Harness {
@@ -129,6 +138,7 @@ const HARNESSES: &[Harness] = &[
         modes: &[],
         env: &[],
         trust: Trust::ApprovalOverlay,
+        forms: true,
         mcp: true,
     },
     Harness {
@@ -139,6 +149,7 @@ const HARNESSES: &[Harness] = &[
         modes: &[],
         env: &[],
         trust: Trust::Nothing,
+        forms: false,
         mcp: false,
     },
     Harness {
@@ -149,6 +160,7 @@ const HARNESSES: &[Harness] = &[
         modes: &[],
         env: &[],
         trust: Trust::Nothing,
+        forms: false,
         mcp: false,
     },
 ];
@@ -318,6 +330,9 @@ pub struct Asking {
     /// How it is told that the hub's own MCP tools need no asking of its
     /// own.
     pub trust: Trust,
+    /// Whether it is told it may ask in a form, which the hub shows the
+    /// user as it shows a permission request.
+    pub forms: bool,
 }
 
 /// How a harness that asks before acting is told that the tools of the
@@ -557,6 +572,7 @@ fn engine(manifest: &Manifest) -> Result<Engine> {
             modes: vec![mode],
             env: Vec::new(),
             trust: Trust::Nothing,
+            forms: false,
         });
         // Nor is it known to take the hub's MCP server.
         return Ok(Engine::Harness {
@@ -577,6 +593,7 @@ fn engine(manifest: &Manifest) -> Result<Engine> {
                 .map(|&(key, value)| (key.to_owned(), value.to_owned()))
                 .collect(),
             trust: known.trust,
+            forms: known.forms,
         });
         return Ok(Engine::Harness {
             command: known.command.iter().map(|&part| part.to_owned()).collect(),
@@ -1289,6 +1306,10 @@ mod tests {
             panic!("omp is a harness");
         };
         assert_eq!(command[2..], ["--approval-mode", "always-ask"]);
+        // Only omp asks before its own edits in a form, refusing them
+        // unasked when it is not told forms are taken.
+        assert!(asking("omp").unwrap().forms);
+        assert!(!asking("claude").unwrap().forms && !asking("codex").unwrap().forms);
 
         // A program of the user's own asks only in the mode it names.
         let mut own = manifest("mine", None);

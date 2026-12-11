@@ -1434,7 +1434,8 @@ async fn a_bot_toml_written_in_place_keeps_the_bot_meanwhile() {
 }
 
 /// A harness speaking ACP. It logs what it is asked and answers by keyword:
-/// "slow" waits to be cancelled, "danger" asks for permission first,
+/// "slow" waits to be cancelled, "danger" asks for permission first, "jot"
+/// asks for approval in a form, as omp does before it writes a file,
 /// "drift" leaves its mode, and "refuse", "tiny", "fumble" and "explode"
 /// end the turn badly. Started with the extra argument `locked` it wants
 /// the user to sign in first, with `forgetful` it cannot load a session it
@@ -1557,6 +1558,31 @@ while True:
             if asked.get("method") == "session/set_mode":
                 set_mode(asked)
             chunk(session, "still here")
+            reply({"stopReason": "end_turn"})
+        elif "jot" in said:
+            update(session, {"sessionUpdate": "tool_call", "toolCallId": "t3",
+                             "title": "write: notes.txt", "kind": "edit", "status": "pending",
+                             "rawInput": {"path": "notes.txt", "content": "hi"}})
+            # A form that asks the user something else comes first.
+            send({"jsonrpc": "2.0", "id": 901, "method": "elicitation/create",
+                  "params": {"mode": "form", "sessionId": session, "message": "Which file?",
+                             "requestedSchema": {"type": "object", "properties": {
+                                 "value": {"type": "string", "enum": ["notes.txt", "todo.txt"]}}}}})
+            note("question", read()["result"]["action"])
+            send({"jsonrpc": "2.0", "id": 902, "method": "elicitation/create",
+                  "params": {"mode": "form", "sessionId": session,
+                             "message": "Allow tool: write\nPath: notes.txt\nContent:\nhi",
+                             "requestedSchema": {"type": "object", "properties": {"value": {
+                                 "type": "string",
+                                 "enum": ["Approve", "Approve write for this session", "Deny"]}},
+                                 "required": ["value"]}}})
+            answer = read()["result"]
+            allowed = answer.get("content", {}).get("value") == "Approve"
+            if allowed:
+                open("notes.txt", "w").write("hi")
+            update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "t3",
+                             "status": "completed" if allowed else "failed"})
+            chunk(session, "written" if allowed else "not written")
             reply({"stopReason": "end_turn"})
         elif "danger" in said:
             update(session, {"sessionUpdate": "tool_call", "toolCallId": "t1",
@@ -2154,6 +2180,50 @@ async fn harness_permission_request_is_decided_by_the_user() {
             .filter(|entry| entry[0] == "new")
             .count(),
         1
+    );
+}
+
+#[tokio::test]
+async fn harness_approval_form_is_decided_by_the_user() {
+    let home = Home::new("chatform");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    create_fake_bot(&client, &home.0).await;
+
+    for (allow, outcome) in [
+        (
+            false,
+            ["Action: You denied write: notes.txt", "not written"],
+        ),
+        (true, ["Action: write: notes.txt", "written"]),
+    ] {
+        client.call(say("jot it down")).await.unwrap();
+        let approval = waiting_approval(&mut seen).await;
+        assert_eq!(approval.bot.as_deref(), Some("pal"));
+        assert_eq!(approval.title, "write: notes.txt");
+        // What the call is given, rather than the form's words.
+        assert!(
+            approval.detail.contains("\"content\": \"hi\""),
+            "{}",
+            approval.detail
+        );
+        let decide = Command::Decide {
+            approval: approval.id,
+            allow,
+        };
+        client.call(decide).await.unwrap();
+        let said = bot_says(&mut seen).await;
+        assert_eq!(said[said.len() - 2..], outcome);
+        let written = home.0.join("bots/pal/notes.txt").exists();
+        assert_eq!(written, allow);
+    }
+    // A form asking anything else is declined, the user never asked.
+    let questions: Vec<_> = agent_log(&home.0)
+        .into_iter()
+        .filter(|entry| entry[0] == "question")
+        .collect();
+    assert_eq!(
+        questions,
+        [["question", "decline"], ["question", "decline"]]
     );
 }
 

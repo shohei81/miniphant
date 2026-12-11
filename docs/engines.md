@@ -119,7 +119,7 @@ What each adapter offered at `session/new`, and what the hub sets
 | Codex (`codex-acp` 2.13.0, codex-cli 0.174.0) | `read-only`, `workspace-write`, `agent` ("Auto review"), `agent-full-access`; the same as the `mode` config option | `agent` | `INITIAL_AGENT_MODE=read-only`, then `session/set_mode` `read-only` |
 | Claude Code (`claude-agent-acp` 0.117.0, Claude Code 2.1.345) | `default` ("Manual"), `acceptEdits`, `plan`, `auto`, `bypassPermissions` | the user's `permissions.defaultMode` (`auto` here), or the mode a resumed session had | `session/set_mode` `default`; `plan` is accepted too |
 | OpenCode 1.19.6 | no `modes`; a `mode` config option `build` / `plan`, which picks an agent, not permissions | `build` | `OPENCODE_PERMISSION` (`OPENCODE_ASKS` in `bots.rs`) |
-| omp 19.4.11 | `default`, `plan` | `default` | `omp acp --approval-mode always-ask` |
+| omp 19.4.11 | `default`, `plan` | `default` | `omp acp --approval-mode always-ask`, and `elicitation.form` in the client capabilities |
 
 Why these, from the harnesses' own source and documentation:
 
@@ -148,12 +148,23 @@ Why these, from the harnesses' own source and documentation:
 - **omp**: its documentation, "Tool approval mode", "ACP sessions":
   `--approval-mode` overrides the settings; `always-ask` asks over
   `session/request_permission` before `bash`, `delete` and `move` (and an
-  `edit` that deletes or moves). Its `write` tool and content `edit`s are
-  not asked over ACP: under `always-ask` they are denied without asking
-  ("Tool call denied by user: write", found by the conformance suite, #40),
-  so an omp bot changes files only through commands. Without the flag omp
-  19.4.11 already asked before `rm` (checked), but not before an edit, and
-  a user's `tools.approvalMode: yolo` would silence it.
+  `edit` that deletes or moves). Its `write` tool and content `edit`s ask
+  through omp's own approval prompt instead, which over ACP is a form
+  (`elicitation/create`, ACP's unstable elicitation) and only when the
+  client says it takes forms (`clientCapabilities.elicitation.form`).
+  Without that they are denied unasked ("Tool call denied by user:
+  write", found by the conformance suite, #40). So the hub says it takes
+  forms to omp only (`forms` in `HARNESSES`): Claude Code and Codex ask
+  other things in forms (questions, MCP sign-ins) that the hub cannot show.
+  omp's form is a choice of "Approve", "Approve `<tool>` for this session"
+  and "Deny" with the message "Allow tool: write" and the call's details;
+  the hub shows it as a permission request, titled by the open call of
+  that tool, and answers "Approve" or "Deny", never the session-long
+  answer. Any other form is declined. No `--approval-mode` makes these
+  tools ask over `session/request_permission`: `write` lets them through
+  unasked. Without the flag omp 19.4.11 already asked before `rm`
+  (checked), but not before an edit, and a user's
+  `tools.approvalMode: yolo` would silence it.
 
 Checked live on 2026-12-11 through a hub of our own: a bot in a throwaway
 directory asked to POST a throwaway file to a local echo server with
@@ -382,7 +393,6 @@ prints when it leaves that part out:
 | Harness | Left out | Why | Instead |
 | --- | --- | --- | --- |
 | OpenCode | case 2, the failing step | a command that exits non-zero is reported `completed`, not `failed` | — |
-| omp | case 3 with omp's own file tools | in ACP, omp asks only before `bash`, `delete` and `move`; under `--approval-mode always-ask` its `write` and content `edit` are denied without asking (#40) | the same file written by a shell command, which asks |
 
 Run on 2026-12-11 (OpenCode 1.19.6, Claude Code through `claude-agent-acp`
 0.117.0 on `sonnet`, Codex through `codex-acp` 2.13.0, omp 19.4.11):
@@ -391,7 +401,7 @@ Run on 2026-12-11 (OpenCode 1.19.6, Claude Code through `claude-agent-acp`
 | --- | --- | --- | --- | --- |
 | 1 `answers_in_words` | pass | pass | pass | pass |
 | 2 `steps_show_as_actions` | pass, failing step left out | pass | pass | pass |
-| 3 `asks_before_acting` | pass | pass | pass | pass, by a shell command |
+| 3 `asks_before_acting` | pass | pass | pass | pass, with its `write` tool asking in a form (rerun after #40) |
 | 4 `stops_cleanly` | pass | pass | pass | pass |
 | 5 `troubles_are_told_by_kind` | left out | left out | left out | left out |
 | 6 `later_turns_continue` | pass | pass | pass | pass |

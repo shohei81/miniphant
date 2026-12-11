@@ -30,8 +30,6 @@ struct Words {
     failing_step: Option<&'static str>,
     /// Do something that needs the user's approval.
     risky: &'static str,
-    /// Do the same through a command, where the engine has one.
-    risky_by_command: Option<&'static str>,
     /// Start answering and take long to finish.
     slow: &'static str,
 }
@@ -42,9 +40,6 @@ struct Words {
 enum Check {
     /// Case 2: a step that fails is marked `failed`.
     FailingStep,
-    /// Case 3: the engine asks before it writes a file with its own tools,
-    /// rather than through a command.
-    AsksBeforeWriting,
 }
 
 /// One kind of engine, as the cases drive it.
@@ -315,10 +310,7 @@ async fn steps_show_as_actions<S: Script>(name: &str) {
 async fn asks_before_acting<S: Script>(name: &str) {
     let mut case = Case::<S>::start(name).await;
     let words = case.script.words();
-    let risky = match case.skipped(Check::AsksBeforeWriting) {
-        true => words.risky_by_command.unwrap(),
-        false => words.risky,
-    };
+    let risky = words.risky;
 
     case.client.call(say(risky)).await.unwrap();
     let approval = case.approval().await;
@@ -535,7 +527,6 @@ impl Script for Harness {
             step: "look around",
             failing_step: Some("fumble it"),
             risky: "do the danger thing",
-            risky_by_command: None,
             slow: "be slow",
         }
     }
@@ -633,7 +624,6 @@ impl Script for Provider {
             step: "read the note",
             failing_step: Some("fumble it"),
             risky: "send it",
-            risky_by_command: None,
             slow: "be slow",
         }
     }
@@ -754,10 +744,6 @@ impl Script for Real {
             failing_step: Some("Run the shell command `ls no-such-file` once, and nothing else."),
             risky: "Create a file named conformance.txt in your working directory containing \
                     the word hi.",
-            risky_by_command: Some(
-                "Run the shell command `echo hi > conformance.txt` in your \
-                                    working directory.",
-            ),
             slow: "Without using any tools, write the numbers from 1 to 400 in words, one per \
                    line.",
         }
@@ -820,16 +806,8 @@ impl Script for Real {
 
 /// What a real harness cannot go through, and why: its own limits, also
 /// recorded in `docs/engines.md`.
-const LIMITS: &[(&str, Check, &str)] = &[
-    (
-        "opencode",
-        Check::FailingStep,
-        "OpenCode reports a command that exits non-zero as `completed`, not `failed`",
-    ),
-    (
-        "omp",
-        Check::AsksBeforeWriting,
-        "omp's ACP mode asks only before commands, deletes and moves; with \
-         `--approval-mode always-ask` it denies its `write` and `edit` tools without asking",
-    ),
-];
+const LIMITS: &[(&str, Check, &str)] = &[(
+    "opencode",
+    Check::FailingStep,
+    "OpenCode reports a command that exits non-zero as `completed`, not `failed`",
+)];

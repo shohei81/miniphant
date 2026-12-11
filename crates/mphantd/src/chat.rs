@@ -371,6 +371,19 @@ impl<'a> Reply<'a> {
         !self.denied.is_empty()
     }
 
+    /// The id and title of the one action still open that calls the tool
+    /// `tool`, titled `tool` or `tool: …` as omp titles its calls.
+    fn open_call(&self, tool: &str) -> Option<(String, String)> {
+        let mut open = self.actions.iter().filter(|(_, message)| {
+            let rest = message.text.strip_prefix(tool);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(": "))
+        });
+        match (open.next(), open.next()) {
+            (Some((id, message)), None) => Some((id.clone(), message.text.clone())),
+            _ => None,
+        }
+    }
+
     /// Takes back the message the bot is writing when it only repeats
     /// `error`: some harnesses say their error as a message before they fail
     /// the turn with it (claude-agent-acp on a usage limit). The problem
@@ -432,12 +445,16 @@ fn describe(params: &Value, reply: &Reply, inputs: &HashMap<String, Value>) -> (
         Value::Null => inputs.get(id).unwrap_or(&Value::Null),
         given => given,
     };
-    let detail = match input {
+    (title, shown(input))
+}
+
+/// What a tool call is given, for the user to read.
+fn shown(input: &Value) -> String {
+    match input {
         Value::Null => String::new(),
         Value::String(text) => text.clone(),
         input => serde_json::to_string_pretty(input).unwrap_or_default(),
-    };
-    (title, detail)
+    }
 }
 
 impl Hub {
@@ -1125,7 +1142,8 @@ impl Hub {
             }
         };
         let log = bot.dir.join("engine.log");
-        let mut agent = acp::Agent::start(&command, bot.workdir(), &env, &log).await?;
+        let forms = asking.is_some_and(|asking| asking.forms);
+        let mut agent = acp::Agent::start(&command, bot.workdir(), &env, &log, forms).await?;
         // A harness may start its MCP servers with an environment of its own,
         // so the server is told which login is the bot's.
         let servers = json!([{
@@ -1302,6 +1320,40 @@ impl Hub {
                         }
                         None => {
                             agent.permit(&id, None).await?;
+                            agent.notify("session/cancel", cancel.clone()).await?;
+                            deadline = Some(Instant::now() + STOP_GRACE);
+                        }
+                    }
+                }
+                // The same question in a form, which names no tool call; the
+                // open call of the tool it names is taken to be the one.
+                Incoming::Approval { id, form } => {
+                    if deadline.is_some() {
+                        agent.approve(&id, &form, None).await?;
+                        continue;
+                    }
+                    reply.close_text();
+                    let (call, title) = reply
+                        .open_call(&form.title)
+                        .unwrap_or_else(|| (String::new(), form.title.clone()));
+                    // What the call is given says more than the form, which
+                    // names only the file an `edit` changes.
+                    let detail = inputs
+                        .get(&call)
+                        .map(shown)
+                        .filter(|detail| !detail.is_empty())
+                        .unwrap_or_else(|| form.detail.clone());
+                    let asked = self.ask(Some(&bot.name), title.clone(), detail);
+                    let verdict = tokio::select! {
+                        verdict = asked => Some(verdict),
+                        () = stopped.as_mut() => None,
+                    };
+                    let allowed = verdict.map(|verdict| verdict == Verdict::Allowed);
+                    agent.approve(&id, &form, allowed).await?;
+                    match allowed {
+                        Some(true) => {}
+                        Some(false) => reply.deny(&call, &title),
+                        None => {
                             agent.notify("session/cancel", cancel.clone()).await?;
                             deadline = Some(Instant::now() + STOP_GRACE);
                         }

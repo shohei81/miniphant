@@ -34,6 +34,10 @@ pub enum Incoming {
     /// The agent asks whether it may run a tool call. Answer with
     /// [`Agent::permit`].
     Permission { id: Value, params: Value },
+    /// The agent asks whether it may act in a form (`elicitation/create`)
+    /// rather than a permission request, as omp does for its own `write`
+    /// and `edit`. Answer with [`Agent::approve`].
+    Approval { id: Value, form: Form },
     /// The answer to the request with this id.
     Reply { id: u64, result: Result<Value> },
     /// Something this client has no use for.
@@ -52,12 +56,14 @@ pub struct Agent {
 
 impl Agent {
     /// Starts the harness and agrees on the protocol. Its error output
-    /// goes to `log`.
+    /// goes to `log`. With `forms` the agent is told it may ask in a form
+    /// (ACP's unstable `elicitation`), which only an approval may use.
     pub async fn start(
         command: &[String],
         cwd: &Path,
         env: &[(&str, &str)],
         log: &Path,
+        forms: bool,
     ) -> Result<Self> {
         let (program, args) = command.split_first().context("the engine has no command")?;
         // What a harness prints may quote the conversation.
@@ -100,7 +106,7 @@ impl Agent {
         };
         // The hub offers the agent neither its files nor a terminal: a
         // harness has its own, and the hub's are not the bot's to use.
-        let hello = json!({
+        let mut hello = json!({
             "protocolVersion": PROTOCOL_VERSION,
             "clientCapabilities": {
                 "fs": { "readTextFile": false, "writeTextFile": false },
@@ -112,6 +118,9 @@ impl Agent {
                 "version": env!("CARGO_PKG_VERSION"),
             },
         });
+        if forms {
+            hello["clientCapabilities"]["elicitation"] = json!({ "form": {} });
+        }
         let reply = timeout(START_TIMEOUT, agent.request("initialize", hello))
             .await
             .with_context(|| format!("`{program}` did not start in time"))?
@@ -174,6 +183,16 @@ impl Agent {
                     id,
                     params: message["params"].take(),
                 },
+                ("elicitation/create", false) => match Form::approval(&message["params"]) {
+                    Some(form) => Incoming::Approval { id, form },
+                    // The hub has nowhere to show any other form.
+                    None => {
+                        let declined = json!({"action": "decline"});
+                        self.write(json!({"jsonrpc": "2.0", "id": id, "result": declined}))
+                            .await?;
+                        Incoming::Other
+                    }
+                },
                 (_, true) => Incoming::Other,
                 (_, false) => {
                     let error = json!({"code": METHOD_NOT_FOUND, "message": "not supported"});
@@ -193,6 +212,7 @@ impl Agent {
             match self.read().await? {
                 Incoming::Reply { id, result } if id == sent => return result,
                 Incoming::Permission { id, .. } => self.permit(&id, None).await?,
+                Incoming::Approval { id, form } => self.approve(&id, &form, None).await?,
                 _ => {}
             }
         }
@@ -206,6 +226,14 @@ impl Agent {
             None => json!({"outcome": "cancelled"}),
         };
         self.write(json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": outcome}}))
+            .await
+    }
+
+    /// Answers an approval form: allowed or denied this once, or cancelled
+    /// when `allow` is `None`.
+    pub async fn approve(&mut self, id: &Value, form: &Form, allow: Option<bool>) -> Result<()> {
+        let result = form.answer(allow);
+        self.write(json!({"jsonrpc": "2.0", "id": id, "result": result}))
             .await
     }
 
@@ -312,6 +340,65 @@ pub fn option(params: &Value, allow: bool) -> Option<&str> {
     })
 }
 
+/// The answers an approval form must offer. omp 19.4.11 asks with
+/// "Approve", "Approve `<tool>` for this session" and "Deny"; the hub picks
+/// only the first or the last, so the user is asked every time.
+const APPROVE: &str = "Approve";
+const DENY: &str = "Deny";
+
+/// A form (`elicitation/create`) asking the user to approve an action: one
+/// field, a choice with [`APPROVE`] and [`DENY`] among its answers.
+pub struct Form {
+    /// What it asks to do, from the first line of the form's message
+    /// (omp: "Allow tool: write").
+    pub title: String,
+    /// The rest of the message: what the action is given.
+    pub detail: String,
+    field: String,
+}
+
+impl Form {
+    /// The approval `params` ask for, if that is what they ask for.
+    fn approval(params: &Value) -> Option<Self> {
+        if params.get("mode").is_some_and(|mode| mode != "form") {
+            return None;
+        }
+        let mut fields = params["requestedSchema"]["properties"].as_object()?.iter();
+        let (Some((field, choice)), None) = (fields.next(), fields.next()) else {
+            return None;
+        };
+        let answers = choice["enum"].as_array()?;
+        let offered = |answer: &str| answers.iter().any(|a| a == answer);
+        if !offered(APPROVE) || !offered(DENY) {
+            return None;
+        }
+        let message = params["message"].as_str().unwrap_or_default();
+        let (first, rest) = message.split_once('\n').unwrap_or((message, ""));
+        let first = first.strip_prefix("Allow tool: ").unwrap_or(first).trim();
+        Some(Self {
+            title: if first.is_empty() {
+                "Use a tool"
+            } else {
+                first
+            }
+            .to_owned(),
+            detail: rest.trim().to_owned(),
+            field: field.clone(),
+        })
+    }
+
+    /// The result that allows or denies once, or cancels with `None`.
+    fn answer(&self, allow: Option<bool>) -> Value {
+        let Some(allow) = allow else {
+            return json!({"action": "cancel"});
+        };
+        let mut content = serde_json::Map::new();
+        let answer = if allow { APPROVE } else { DENY };
+        content.insert(self.field.clone(), answer.into());
+        json!({"action": "accept", "content": content})
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,6 +413,37 @@ mod tests {
         assert_eq!(option(&params, true), Some("once"));
         assert_eq!(option(&params, false), Some("never"));
         assert_eq!(option(&json!({"options": []}), true), None);
+    }
+
+    #[test]
+    fn only_a_form_choosing_approve_or_deny_is_an_approval() {
+        // As omp 19.4.11 asks before its `write` tool.
+        let asked = json!({"mode": "form", "sessionId": "s", "message": "Allow tool: write\nPath: hello.txt\nContent:\nhi",
+            "requestedSchema": {"type": "object", "properties": {"value": {"type": "string",
+                "enum": ["Approve", "Approve write for this session", "Deny"]}}, "required": ["value"]}});
+        let form = Form::approval(&asked).unwrap();
+        assert_eq!(form.title, "write");
+        assert_eq!(form.detail, "Path: hello.txt\nContent:\nhi");
+        assert_eq!(
+            form.answer(Some(true)),
+            json!({"action": "accept", "content": {"value": "Approve"}})
+        );
+        assert_eq!(
+            form.answer(Some(false)),
+            json!({"action": "accept", "content": {"value": "Deny"}})
+        );
+        assert_eq!(form.answer(None), json!({"action": "cancel"}));
+
+        // A question for the user, a second field, a link: not approvals.
+        let question = json!({"mode": "form", "message": "Which colour?", "requestedSchema": {
+            "type": "object", "properties": {"value": {"type": "string", "enum": ["Red", "Blue"]}}}});
+        assert!(Form::approval(&question).is_none());
+        let mut two = asked.clone();
+        two["requestedSchema"]["properties"]["why"] = json!({"type": "string"});
+        assert!(Form::approval(&two).is_none());
+        let mut link = asked.clone();
+        link["mode"] = json!("url");
+        assert!(Form::approval(&link).is_none());
     }
 
     #[test]
