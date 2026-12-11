@@ -523,6 +523,8 @@ enum Seen {
     Status(Status),
     /// The hub named another relay; the link to store.
     Relay(PairingLink),
+    SessionChat(String, ChatMessage),
+    SessionCleared(String),
 }
 
 struct Recorder(mpsc::UnboundedSender<Seen>);
@@ -538,8 +540,12 @@ impl Observer for Recorder {
     fn chat_message(&self, _: String, _: ChatMessage) {}
     fn chat_answered(&self, _: String, _: u64) {}
     fn chat_cleared(&self, _: String) {}
-    fn session_chat_message(&self, _: String, _: ChatMessage) {}
-    fn session_chat_cleared(&self, _: String) {}
+    fn session_chat_message(&self, session: String, message: ChatMessage) {
+        let _ = self.0.send(Seen::SessionChat(session, message));
+    }
+    fn session_chat_cleared(&self, session: String) {
+        let _ = self.0.send(Seen::SessionCleared(session));
+    }
     fn call_audio(&self, _: Vec<u8>) {}
     fn call_interrupted(&self) {}
     fn call_ended(&self, _: Option<String>) {}
@@ -557,7 +563,7 @@ async fn connected(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Option<PairingLi
             match seen.recv().await.unwrap() {
                 Seen::Status(Status::Connected) => return,
                 Seen::Relay(link) => relay = Some(link),
-                Seen::Status(_) => {}
+                _ => {}
             }
         }
     })
@@ -745,7 +751,7 @@ async fn a_relay_that_hands_the_device_to_another_hub_learns_nothing_and_changes
         match timeout(WAIT, seen.recv()).await.unwrap().unwrap() {
             Seen::Status(Status::Retrying(Error::Unreachable(_))) => retries += 1,
             Seen::Status(Status::Stopped(e)) => panic!("stopped: {e}"),
-            Seen::Status(_) | Seen::Relay(_) => {}
+            _ => {}
         }
     }
 }
@@ -973,6 +979,117 @@ async fn direct_comes_first_and_the_relay_takes_over_when_it_fails() {
             .unwrap(),
         ServerMessage::Done { .. }
     ));
+}
+
+/// Answers like herdr with one omp session, `omp1`, whose transcript is
+/// `transcript`.
+fn start_herdr(home: &Path, transcript: &Path) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let listener = tokio::net::UnixListener::bind(common::herdr_socket(home)).unwrap();
+    let agent = serde_json::json!({
+        "agent": "omp", "agent_status": "idle", "workspace_id": "w1",
+        "pane_id": "w1:omp1", "terminal_id": "omp1", "cwd": "/work/proj",
+        "agent_session": { "agent": "omp", "kind": "path", "value": transcript },
+    });
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let agent = agent.clone();
+            tokio::spawn(async move {
+                let mut stream = BufReader::new(stream);
+                let mut line = String::new();
+                stream.read_line(&mut line).await.unwrap();
+                let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+                let result = match request["method"].as_str().unwrap() {
+                    "session.snapshot" => serde_json::json!({ "snapshot": {
+                        "workspaces": [{ "workspace_id": "w1", "label": "work" }],
+                        "agents": [agent],
+                    }}),
+                    _ => serde_json::json!({ "type": "ok" }),
+                };
+                let reply = serde_json::json!({ "id": request["id"], "result": result });
+                let stream = stream.get_mut();
+                let _ = stream.write_all(format!("{reply}\n").as_bytes()).await;
+                // An event subscription stays open, quiet.
+                if request["method"] == "events.subscribe" {
+                    std::future::pending::<()>().await;
+                }
+            });
+        }
+    });
+}
+
+#[tokio::test]
+async fn a_followed_session_keeps_following_when_the_client_moves_to_direct() {
+    let home = Home::new("follow-move");
+    let transcript = home.0.join("u/.omp/agent/sessions/-work-proj/s1.jsonl");
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    let omp = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sessions/omp.jsonl"),
+    )
+    .unwrap();
+    let marker = omp.find(r#""name":"ask""#).unwrap();
+    let (asked, answered) = omp.split_at(omp[marker..].find('\n').unwrap() + marker + 1);
+    std::fs::write(&transcript, asked).unwrap();
+    start_herdr(&home.0, &transcript);
+    let relay = Relay::start(Mode::Honest).await;
+    let addr = start_hub(&home.0, &relay).await;
+    let phone = pair_relayed(&home.0, &relay, "phone").await;
+
+    // Following the session through the relay.
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let away = closed.local_addr().unwrap().to_string();
+    drop(closed);
+    let (events, mut seen) = mpsc::unbounded_channel();
+    let client = Client::start(link(&away, &relay, &phone), Arc::new(Recorder(events)));
+    connected(&mut seen).await;
+    assert_eq!(client.route(), Some(Route::Relay));
+    let question = timeout(WAIT, async {
+        loop {
+            let follow = Command::SessionChat {
+                session: "omp1".into(),
+                limit: 10,
+            };
+            // The hub may not have read herdr yet.
+            match client.call(follow).await.unwrap() {
+                ServerMessage::SessionHistory { messages, .. } => {
+                    break messages.last().unwrap().seq;
+                }
+                _ => sleep(Duration::from_millis(50)).await,
+            }
+        }
+    })
+    .await
+    .unwrap();
+
+    // The direct address answers again; the client moves, the app none
+    // the wiser.
+    let listener = TcpListener::bind(&away).await.unwrap();
+    tokio::spawn(forward(listener, addr));
+    client.reconnect();
+    connected(&mut seen).await;
+    assert_eq!(client.route(), Some(Route::Direct));
+
+    // What the session writes next still arrives, after the conversation
+    // read anew, which replaces what the app held.
+    std::fs::write(&transcript, format!("{asked}{answered}")).unwrap();
+    let mut read_anew = false;
+    timeout(WAIT, async {
+        loop {
+            match seen.recv().await.unwrap() {
+                Seen::SessionCleared(session) if session == "omp1" => read_anew = true,
+                Seen::SessionChat(session, message)
+                    if session == "omp1" && message.seq == question && message.done =>
+                {
+                    assert!(read_anew, "an update before the conversation was read anew");
+                    break;
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the session's conversation stopped on the move");
 }
 
 #[tokio::test]

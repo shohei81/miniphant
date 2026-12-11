@@ -100,8 +100,9 @@ pub trait Observer: Send + Sync + 'static {
     /// follows ([`Command::SessionChat`]), or a newer version of the message
     /// with the same `seq`.
     fn session_chat_message(&self, session: String, message: ChatMessage);
-    /// The followed session went on in another conversation: forget its
-    /// messages.
+    /// The followed session went on in another conversation, or the client
+    /// read it anew on a new connection: forget its messages; the ones
+    /// that follow are the conversation.
     fn session_chat_cleared(&self, session: String);
     /// What the bot says on the voice call, to be played in order: raw
     /// audio at the call's sample rate, mono, 16-bit little-endian.
@@ -282,6 +283,9 @@ async fn run(
     shared: Arc<Shared>,
 ) {
     let mut retry = FIRST_RETRY;
+    // The sessions followed, with how many messages were asked for. A hub
+    // follows them per connection, so each new one follows them again.
+    let mut following = HashMap::new();
     // A direct connection found while on the relay, taken over at once.
     let mut moved = None;
     loop {
@@ -300,7 +304,14 @@ async fn run(
                 // Nothing recorded before this connection belongs on it.
                 while heard.try_recv().is_ok() {}
                 let ended = pump(
-                    &mut hub, &mut link, &*observer, &mut queue, &mut heard, &shared, keep_alive,
+                    &mut hub,
+                    &mut link,
+                    &mut following,
+                    &*observer,
+                    &mut queue,
+                    &mut heard,
+                    &shared,
+                    keep_alive,
                 )
                 .await;
                 *shared.route.lock().expect("route lock") = None;
@@ -351,9 +362,11 @@ enum Ended {
 type Probe = Pin<Box<dyn Future<Output = Result<Connection>> + Send>>;
 
 /// Relays messages both ways until the connection fails.
+#[allow(clippy::too_many_arguments)]
 async fn pump(
     hub: &mut Connection,
     link: &mut PairingLink,
+    following: &mut HashMap<String, u32>,
     observer: &dyn Observer,
     queue: &mut mpsc::Receiver<Queued>,
     heard: &mut mpsc::Receiver<Vec<u8>>,
@@ -367,6 +380,25 @@ async fn pump(
     {
         return Ended::Lost(e);
     }
+    // The sessions followed on an earlier connection, followed on this one
+    // by the request with each id. A new connection may come without the
+    // app noticing, as on a move from the relay to the direct address, so
+    // the history that answers is passed on as the conversation read anew.
+    let mut resumed: HashMap<u64, String> = HashMap::new();
+    for (session, &limit) in following.iter() {
+        let follow = Command::SessionChat {
+            session: session.clone(),
+            limit,
+        };
+        match hub.send(follow).await {
+            Ok(id) => {
+                resumed.insert(id, session.clone());
+            }
+            Err(e) => return Ended::Lost(e),
+        }
+    }
+    // The app's requests to follow a session, by id, until answered.
+    let mut asked: HashMap<u64, String> = HashMap::new();
     let mut waiting: HashMap<u64, Reply> = HashMap::new();
     // The request that asked for a call, and whether the call is on.
     let mut calling: Option<u64> = None;
@@ -479,6 +511,29 @@ async fn pump(
                     ServerMessage::SessionCleared { session } => observer.session_chat_cleared(session),
                     reply => {
                         let id = reply.reply_id();
+                        if let Some(session) = id.and_then(|id| resumed.remove(&id)) {
+                            match reply {
+                                // Unless the app left it meanwhile.
+                                ServerMessage::SessionHistory { messages, .. }
+                                    if following.contains_key(&session) =>
+                                {
+                                    observer.session_chat_cleared(session.clone());
+                                    for message in messages {
+                                        observer.session_chat_message(session.clone(), message);
+                                    }
+                                }
+                                ServerMessage::SessionHistory { .. } => {}
+                                _ => {
+                                    following.remove(&session);
+                                }
+                            }
+                            continue;
+                        }
+                        if let Some(session) = id.and_then(|id| asked.remove(&id))
+                            && !matches!(reply, ServerMessage::SessionHistory { .. })
+                        {
+                            following.remove(&session);
+                        }
                         if id.is_some() && id == calling.take_if(|asked| Some(*asked) == id) {
                             in_call = matches!(reply, ServerMessage::Done { .. });
                         }
@@ -496,7 +551,17 @@ async fn pump(
                 }
                 Some((command, data, reply)) => {
                     let starts = matches!(command, Command::StartCall { .. });
+                    let follows = match &command {
+                        Command::SessionChat { session, .. } => Some(session.clone()),
+                        _ => None,
+                    };
                     match &command {
+                        Command::SessionChat { session, limit } => {
+                            following.insert(session.clone(), *limit);
+                        }
+                        Command::LeaveSessionChat { session } => {
+                            following.remove(session);
+                        }
                         Command::EndCall => in_call = false,
                         Command::WatchBrowser { bot } => watching = Some(bot.clone()),
                         Command::LeaveBrowser { bot } if watching.as_ref() == Some(bot) => watching = None,
@@ -512,6 +577,9 @@ async fn pump(
                         Ok(id) => {
                             if starts {
                                 calling = Some(id);
+                            }
+                            if let Some(session) = follows {
+                                asked.insert(id, session);
                             }
                             waiting.insert(id, reply);
                         }
