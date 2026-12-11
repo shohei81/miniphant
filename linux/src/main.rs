@@ -29,7 +29,8 @@ use gtk::{gio, glib};
 pub const APP_ID: &str = "dev.miniphant.Miniphant";
 
 fn main() -> glib::ExitCode {
-    gio::resources_register_include!("resources.gresource").expect("the app's resources are built in");
+    gio::resources_register_include!("resources.gresource")
+        .expect("the app's resources are built in");
     // The hub connections run here; the interface stays on GTK's thread.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -48,7 +49,10 @@ fn main() -> glib::ExitCode {
     let ensure = {
         let shared = shared.clone();
         move |application: &adw::Application| -> Rc<app::App> {
-            shared.borrow_mut().get_or_insert_with(|| app::App::new(application, handle.clone())).clone()
+            shared
+                .borrow_mut()
+                .get_or_insert_with(|| app::App::new(application, handle.clone()))
+                .clone()
         }
     };
     let activate = ensure.clone();
@@ -57,7 +61,11 @@ fn main() -> glib::ExitCode {
     application.connect_open(move |application, files, _| {
         let app = ensure(application);
         app.present();
-        if let Some(link) = files.iter().map(|f| f.uri().to_string()).find(|u| u.starts_with("mphant://")) {
+        if let Some(link) = files
+            .iter()
+            .map(|f| f.uri().to_string())
+            .find(|u| u.starts_with("mphant://"))
+        {
             sheets::pairing(&app, None, Some(link));
         }
     });

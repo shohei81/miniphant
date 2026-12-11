@@ -27,7 +27,11 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 3] = [SettingsPage::General, SettingsPage::Voice, SettingsPage::Devices];
+    pub const ALL: [SettingsPage; 3] = [
+        SettingsPage::General,
+        SettingsPage::Voice,
+        SettingsPage::Devices,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -72,7 +76,10 @@ impl State {
     /// Who asks for an approval: the bot's title, or a device paired with the hub.
     pub fn asker(&self, machine: &Machine, approval: &Approval) -> String {
         match &approval.bot {
-            Some(bot) => machine.bot(bot).map(|b| b.title.clone()).unwrap_or_else(|| bot.clone()),
+            Some(bot) => machine
+                .bot(bot)
+                .map(|b| b.title.clone())
+                .unwrap_or_else(|| bot.clone()),
             None => "A device".to_owned(),
         }
     }
@@ -81,12 +88,20 @@ impl State {
     pub fn waiting(&self) -> Vec<(&Machine, &mphant_protocol::Session)> {
         self.machines
             .iter()
-            .flat_map(|m| m.sessions.iter().filter(|s| s.status == "blocked").map(move |s| (m, s)))
+            .flat_map(|m| {
+                m.sessions
+                    .iter()
+                    .filter(|s| s.status == "blocked")
+                    .map(move |s| (m, s))
+            })
             .collect()
     }
 
     pub fn approvals(&self) -> Vec<(&Machine, &Approval)> {
-        self.machines.iter().flat_map(|m| m.approvals.iter().map(move |a| (m, a))).collect()
+        self.machines
+            .iter()
+            .flat_map(|m| m.approvals.iter().map(move |a| (m, a)))
+            .collect()
     }
 
     pub fn inbox_count(&self) -> usize {
@@ -97,7 +112,10 @@ impl State {
     /// machine has a bot or a session.
     pub fn is_new(&self) -> bool {
         self.machines.iter().any(Machine::connected)
-            && self.machines.iter().all(|m| m.bots.is_empty() && m.sessions.is_empty())
+            && self
+                .machines
+                .iter()
+                .all(|m| m.bots.is_empty() && m.sessions.is_empty())
     }
 
     /// The machine of the selected session or bot.
@@ -169,7 +187,11 @@ impl App {
             .height_request(480)
             .build();
         let (events, received) = async_channel::unbounded();
-        let machines = saved.machines.iter().map(|r| Machine::new(r.id.clone(), r.name.clone())).collect();
+        let machines = saved
+            .machines
+            .iter()
+            .map(|r| Machine::new(r.id.clone(), r.name.clone()))
+            .collect();
         let this = Rc::new(Self {
             app: app.clone(),
             window,
@@ -230,7 +252,14 @@ impl App {
         stack.set_transition_type(gtk::StackTransitionType::Crossfade);
         stack.add_named(&main, Some("main"));
         self.window.set_content(Some(&stack));
-        *self.ui.borrow_mut() = Some(Ui { stack, sidebar, pane, key: None, page: Page::Other, settings: None });
+        *self.ui.borrow_mut() = Some(Ui {
+            stack,
+            sidebar,
+            pane,
+            key: None,
+            page: Page::Other,
+            settings: None,
+        });
         let weak = Rc::downgrade(self);
         self.window.connect_is_active_notify(move |window| {
             // What arrived while the window was away is seen now.
@@ -306,12 +335,19 @@ impl App {
         match state.tab {
             Tab::Inbox => PaneKey::Inbox,
             Tab::Sessions => {
-                let Some(r) = &state.session else { return nothing("No session selected") };
-                let Some(machine) = state.machine(&r.machine) else { return nothing("No session selected") };
+                let Some(r) = &state.session else {
+                    return nothing("No session selected");
+                };
+                let Some(machine) = state.machine(&r.machine) else {
+                    return nothing("No session selected");
+                };
                 if machine.is_stopped() {
                     PaneKey::Stopped(machine.id.clone())
                 } else if machine.session(&r.session).is_some() {
-                    PaneKey::Session { session: r.clone(), local: machine.is_local() && machine.control }
+                    PaneKey::Session {
+                        session: r.clone(),
+                        local: machine.is_local() && machine.control,
+                    }
                 } else if !machine.herdr_online {
                     PaneKey::Note(format!("herdr is not running on “{}”", machine.name()))
                 } else if machine.connected() {
@@ -321,8 +357,12 @@ impl App {
                 }
             }
             Tab::Bots => {
-                let Some(r) = &state.bot else { return nothing("No bot selected") };
-                let Some(machine) = state.machine(&r.machine) else { return nothing("No bot selected") };
+                let Some(r) = &state.bot else {
+                    return nothing("No bot selected");
+                };
+                let Some(machine) = state.machine(&r.machine) else {
+                    return nothing("No bot selected");
+                };
                 if machine.is_stopped() {
                     PaneKey::Stopped(machine.id.clone())
                 } else if machine.bot(&r.bot).is_some() {
@@ -403,13 +443,22 @@ impl App {
             PaneKey::NoMachines => {
                 // With a hub on this computer, this app pairs with it by itself.
                 let local = localhub::mphd().is_some() && localhub::address().is_some();
-                let add = widgets::pill("Add machine", if local { widgets::Pill::Plain } else { widgets::Pill::Primary });
+                let add = widgets::pill(
+                    "Add machine",
+                    if local {
+                        widgets::Pill::Plain
+                    } else {
+                        widgets::Pill::Primary
+                    },
+                );
                 add.set_action_name(Some("win.add-machine"));
                 let note = if local {
-                    let note = widgets::empty_note("No machines yet. A hub runs on this computer.", None);
+                    let note =
+                        widgets::empty_note("No machines yet. A hub runs on this computer.", None);
                     let buttons = widgets::hbox(8);
                     buttons.set_halign(gtk::Align::Center);
-                    let here = widgets::pill("Use the hub on this computer", widgets::Pill::Primary);
+                    let here =
+                        widgets::pill("Use the hub on this computer", widgets::Pill::Primary);
                     let weak = Rc::downgrade(self);
                     here.connect_clicked(move |button| {
                         if let Some(app) = weak.upgrade() {
@@ -422,7 +471,10 @@ impl App {
                     note.append(&buttons);
                     note
                 } else {
-                    widgets::empty_note("No machines yet. Pair one with the link “mphd pair” prints on it.", Some(add))
+                    widgets::empty_note(
+                        "No machines yet. Pair one with the link “mphd pair” prints on it.",
+                        Some(add),
+                    )
                 };
                 (self.note_page(note), Page::Other)
             }
@@ -456,12 +508,17 @@ impl App {
 
     fn connecting_page(&self, id: &str) -> gtk::Widget {
         let state = self.state.borrow();
-        let Some(machine) = state.machine(id) else { return self.note_page(widgets::empty_note("", None)) };
+        let Some(machine) = state.machine(id) else {
+            return self.note_page(widgets::empty_note("", None));
+        };
         let note = widgets::vbox(8);
         note.set_valign(gtk::Align::Center);
         note.set_halign(gtk::Align::Center);
         note.set_vexpand(true);
-        note.append(&widgets::loading_line(&format!("Connecting to “{}”", machine.name())));
+        note.append(&widgets::loading_line(&format!(
+            "Connecting to “{}”",
+            machine.name()
+        )));
         if let ConnState::Retrying(reason) = &machine.state {
             let line = widgets::error_line(reason);
             line.set_max_width_chars(60);
@@ -473,7 +530,9 @@ impl App {
     /// Why a machine's hub connection ended for good, and what to do.
     fn stopped_page(&self, id: &str) -> gtk::Widget {
         let state = self.state.borrow();
-        let Some(machine) = state.machine(id) else { return self.note_page(widgets::empty_note("", None)) };
+        let Some(machine) = state.machine(id) else {
+            return self.note_page(widgets::empty_note("", None));
+        };
         let name = machine.name();
         let pair_again = || {
             let button = widgets::pill("Pair again", widgets::Pill::Primary);
@@ -489,7 +548,8 @@ impl App {
                 note.set_valign(gtk::Align::Center);
                 note.set_halign(gtk::Align::Center);
                 note.set_vexpand(true);
-                let error = widgets::error_line(&format!("“{name}” is not the hub you paired with"));
+                let error =
+                    widgets::error_line(&format!("“{name}” is not the hub you paired with"));
                 error.set_xalign(0.5);
                 note.append(&error);
                 let explanation = widgets::text(
@@ -531,7 +591,10 @@ impl App {
             (Target::Approval(..), PaneKey::Inbox) => true,
             (Target::Approval(machine, id), PaneKey::Bot(bot)) => {
                 let state = self.state.borrow();
-                state.machine(machine).and_then(|m| m.approvals.iter().find(|a| a.id == *id)).and_then(|a| a.bot.as_ref())
+                state
+                    .machine(machine)
+                    .and_then(|m| m.approvals.iter().find(|a| a.id == *id))
+                    .and_then(|a| a.bot.as_ref())
                     == Some(&bot.bot)
                     && &bot.machine == machine
             }
@@ -542,8 +605,13 @@ impl App {
     /// Notifications about what the window shows now are of no more use.
     fn withdraw_shown(&self) {
         match self.pane_key() {
-            PaneKey::Bot(bot) => notify::withdraw(&self.app, &notify::reply_id(&bot.machine, &bot.bot)),
-            PaneKey::Session { session, .. } => notify::withdraw(&self.app, &notify::blocked_id(&session.machine, &session.session)),
+            PaneKey::Bot(bot) => {
+                notify::withdraw(&self.app, &notify::reply_id(&bot.machine, &bot.bot))
+            }
+            PaneKey::Session { session, .. } => notify::withdraw(
+                &self.app,
+                &notify::blocked_id(&session.machine, &session.session),
+            ),
             _ => {}
         }
     }
@@ -608,7 +676,10 @@ impl App {
     }
 
     pub fn select_session(self: &Rc<Self>, session: SessionRef) {
-        notify::withdraw(&self.app, &notify::blocked_id(&session.machine, &session.session));
+        notify::withdraw(
+            &self.app,
+            &notify::blocked_id(&session.machine, &session.session),
+        );
         let mut state = self.state.borrow_mut();
         state.session = Some(session);
         state.tab = Tab::Sessions;
@@ -641,7 +712,9 @@ impl App {
         match target {
             Some(Target::Session(session)) => self.select_session(session),
             Some(Target::Bot(bot)) => self.select_bot(bot),
-            Some(Target::Approval(machine, id)) => self.focus_inbox(InboxItem::Approval(machine, id)),
+            Some(Target::Approval(machine, id)) => {
+                self.focus_inbox(InboxItem::Approval(machine, id))
+            }
             None => {}
         }
         self.present();
@@ -671,7 +744,10 @@ impl App {
             machines: state
                 .machines
                 .iter()
-                .map(|m| store::Record { id: m.id.clone(), name: m.custom_name.clone() })
+                .map(|m| store::Record {
+                    id: m.id.clone(),
+                    name: m.custom_name.clone(),
+                })
                 .collect(),
             session: state.session.clone(),
             bot: state.bot.clone(),
@@ -711,11 +787,15 @@ impl App {
 
     /// Replaces a machine's hub connection with one for `link`.
     fn connect(self: &Rc<Self>, id: &str, link: &str) -> Result<(), String> {
-        let link: PairingLink = link.parse().map_err(|_| "Not a Miniphant pairing link.".to_owned())?;
+        let link: PairingLink = link
+            .parse()
+            .map_err(|_| "Not a Miniphant pairing link.".to_owned())?;
         let generation = self.generations.get() + 1;
         self.generations.set(generation);
         let mut state = self.state.borrow_mut();
-        let machine = state.machine_mut(id).ok_or("The machine is no longer paired.")?;
+        let machine = state
+            .machine_mut(id)
+            .ok_or("The machine is no longer paired.")?;
         let forward = Forward {
             machine: id.to_owned(),
             generation,
@@ -724,7 +804,11 @@ impl App {
         };
         let client = {
             let _inside = self.rt.enter();
-            Arc::new(Client::start(link.addr.clone(), link.code.clone(), Arc::new(forward)))
+            Arc::new(Client::start(
+                link.addr.clone(),
+                link.code.clone(),
+                Arc::new(forward),
+            ))
         };
         machine.reset_for(&link, client, generation);
         drop(state);
@@ -734,14 +818,21 @@ impl App {
 
     /// Pairs a new machine. The link goes to the keyring before anything
     /// connects, so a machine never exists without its stored credential.
-    pub fn add_machine(self: &Rc<Self>, link: String, name: Option<String>, done: impl FnOnce(Result<(), String>) + 'static) {
+    pub fn add_machine(
+        self: &Rc<Self>,
+        link: String,
+        name: Option<String>,
+        done: impl FnOnce(Result<(), String>) + 'static,
+    ) {
         let Ok(parsed) = link.parse::<PairingLink>() else {
             done(Err("Not a Miniphant pairing link.".to_owned()));
             return;
         };
         let id = store::new_id();
         let label = name.clone().unwrap_or_else(|| parsed.addr.clone());
-        let task = self.rt.spawn(store::store_link(id.clone(), label, link.clone()));
+        let task = self
+            .rt
+            .spawn(store::store_link(id.clone(), label, link.clone()));
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let stored = task.await.unwrap_or_else(|e| Err(e.to_string()));
@@ -750,7 +841,10 @@ impl App {
                 done(Err(why));
                 return;
             }
-            app.state.borrow_mut().machines.push(Machine::new(id.clone(), name));
+            app.state
+                .borrow_mut()
+                .machines
+                .push(Machine::new(id.clone(), name));
             let connected = app.connect(&id, &link);
             app.save();
             done(connected);
@@ -758,13 +852,25 @@ impl App {
     }
 
     /// Gives an existing machine a new pairing link, e.g. after a revoke.
-    pub fn repair(self: &Rc<Self>, id: &str, link: String, done: impl FnOnce(Result<(), String>) + 'static) {
+    pub fn repair(
+        self: &Rc<Self>,
+        id: &str,
+        link: String,
+        done: impl FnOnce(Result<(), String>) + 'static,
+    ) {
         if link.parse::<PairingLink>().is_err() {
             done(Err("Not a Miniphant pairing link.".to_owned()));
             return;
         }
-        let name = self.state.borrow().machine(id).map(Machine::name).unwrap_or_default();
-        let task = self.rt.spawn(store::store_link(id.to_owned(), name, link.clone()));
+        let name = self
+            .state
+            .borrow()
+            .machine(id)
+            .map(Machine::name)
+            .unwrap_or_default();
+        let task = self
+            .rt
+            .spawn(store::store_link(id.to_owned(), name, link.clone()));
         let weak = Rc::downgrade(self);
         let id = id.to_owned();
         glib::spawn_future_local(async move {
@@ -785,7 +891,9 @@ impl App {
 
     pub fn remove_machine(self: &Rc<Self>, id: &str) {
         let mut state = self.state.borrow_mut();
-        let Some(index) = state.machines.iter().position(|m| m.id == id) else { return };
+        let Some(index) = state.machines.iter().position(|m| m.id == id) else {
+            return;
+        };
         if state.call.as_ref().is_some_and(|c| c.machine == id) {
             drop(state);
             self.end_call();
@@ -836,7 +944,11 @@ impl App {
             // A name already paired is taken by an earlier install of the app.
             let mut last = Err(String::new());
             for n in 1..10 {
-                let name = if n == 1 { format!("{host}-app") } else { format!("{host}-app-{n}") };
+                let name = if n == 1 {
+                    format!("{host}-app")
+                } else {
+                    format!("{host}-app-{n}")
+                };
                 last = localhub::pair(&name, Some(&addr));
                 if !last.as_ref().is_err_and(|e| e.contains("already paired")) {
                     break;
@@ -883,9 +995,16 @@ impl App {
         command: Command,
         done: impl FnOnce(&Rc<App>, Result<ServerMessage, String>) + 'static,
     ) {
-        let client = self.state.borrow().machine(machine).and_then(|m| m.client.clone());
+        let client = self
+            .state
+            .borrow()
+            .machine(machine)
+            .and_then(|m| m.client.clone());
         let Some(client) = client else {
-            done(self, Err("This device is not paired with the machine.".to_owned()));
+            done(
+                self,
+                Err("This device is not paired with the machine.".to_owned()),
+            );
             return;
         };
         let task = self.rt.spawn(async move { client.call(command).await });
@@ -917,7 +1036,9 @@ impl App {
     /// reconnect from here on; live messages are applied on top.
     pub fn load_history(self: &Rc<Self>, machine: &str, bot: &str) {
         let mut state = self.state.borrow_mut();
-        let Some(m) = state.machine_mut(machine) else { return };
+        let Some(m) = state.machine_mut(machine) else {
+            return;
+        };
         let chat = m.chat(bot);
         chat.followed = true;
         if !m.connected() {
@@ -926,16 +1047,25 @@ impl App {
         m.chat(bot).begin_loading();
         drop(state);
         let (id, name) = (machine.to_owned(), bot.to_owned());
-        self.call(machine, Command::History { bot: bot.to_owned(), limit: 200 }, move |app, answer| {
-            if let Some(m) = app.state.borrow_mut().machine_mut(&id) {
-                match answer {
-                    Ok(ServerMessage::History { messages, .. }) => m.chat(&name).finish_loading(messages),
-                    Ok(_) => m.chat(&name).finish_loading(Vec::new()),
-                    Err(why) => m.chat(&name).fail_loading(why),
+        self.call(
+            machine,
+            Command::History {
+                bot: bot.to_owned(),
+                limit: 200,
+            },
+            move |app, answer| {
+                if let Some(m) = app.state.borrow_mut().machine_mut(&id) {
+                    match answer {
+                        Ok(ServerMessage::History { messages, .. }) => {
+                            m.chat(&name).finish_loading(messages)
+                        }
+                        Ok(_) => m.chat(&name).finish_loading(Vec::new()),
+                        Err(why) => m.chat(&name).fail_loading(why),
+                    }
                 }
-            }
-            app.pane_changed();
-        });
+                app.pane_changed();
+            },
+        );
     }
 
     pub fn decide(self: &Rc<Self>, machine: &str, approval: u64, allow: bool) {
@@ -944,37 +1074,57 @@ impl App {
             return;
         }
         self.changed();
-        self.call(machine, Command::Decide { approval, allow }, move |app, answer| {
-            app.state.borrow_mut().deciding.remove(&key);
-            if let Err(why) = answer {
-                sheets::failure(app, &why);
-            }
-            app.changed();
-        });
+        self.call(
+            machine,
+            Command::Decide { approval, allow },
+            move |app, answer| {
+                app.state.borrow_mut().deciding.remove(&key);
+                if let Err(why) = answer {
+                    sheets::failure(app, &why);
+                }
+                app.changed();
+            },
+        );
     }
 
     pub fn stop_bot(self: &Rc<Self>, bot: &BotRef) {
-        self.report(&bot.machine, Command::Stop { bot: bot.bot.clone() });
+        self.report(
+            &bot.machine,
+            Command::Stop {
+                bot: bot.bot.clone(),
+            },
+        );
     }
 
     pub fn new_chat(self: &Rc<Self>, bot: &BotRef) {
-        self.report(&bot.machine, Command::NewChat { bot: bot.bot.clone() });
+        self.report(
+            &bot.machine,
+            Command::NewChat {
+                bot: bot.bot.clone(),
+            },
+        );
     }
 
     pub fn remove_bot(self: &Rc<Self>, bot: &BotRef) {
         let removed = bot.clone();
-        self.call(&bot.machine, Command::RemoveBot { bot: bot.bot.clone() }, move |app, answer| match answer {
-            Ok(_) => {
-                let mut state = app.state.borrow_mut();
-                if state.bot.as_ref() == Some(&removed) {
-                    state.bot = None;
+        self.call(
+            &bot.machine,
+            Command::RemoveBot {
+                bot: bot.bot.clone(),
+            },
+            move |app, answer| match answer {
+                Ok(_) => {
+                    let mut state = app.state.borrow_mut();
+                    if state.bot.as_ref() == Some(&removed) {
+                        state.bot = None;
+                    }
+                    drop(state);
+                    app.save();
+                    app.changed();
                 }
-                drop(state);
-                app.save();
-                app.changed();
-            }
-            Err(why) => sheets::failure(app, &why),
-        });
+                Err(why) => sheets::failure(app, &why),
+            },
+        );
     }
 
     // MARK: - Calls
@@ -982,7 +1132,9 @@ impl App {
     pub fn start_call(self: &Rc<Self>, bot: BotRef) {
         {
             let state = self.state.borrow();
-            let Some(machine) = state.machine(&bot.machine) else { return };
+            let Some(machine) = state.machine(&bot.machine) else {
+                return;
+            };
             if !machine.connected() || !machine.control {
                 return;
             }
@@ -993,7 +1145,12 @@ impl App {
         let wanted = bot.clone();
         self.call(&bot.machine, Command::Voice, move |app, answer| {
             // Unless the user has moved on while the hub answered.
-            let current = app.state.borrow().call.as_ref().is_some_and(|c| c.bot == wanted);
+            let current = app
+                .state
+                .borrow()
+                .call
+                .as_ref()
+                .is_some_and(|c| c.bot == wanted);
             if !current {
                 return;
             }
@@ -1016,8 +1173,12 @@ impl App {
 
     fn handle(self: &Rc<Self>, (id, generation, event): Envelope) {
         let mut state = self.state.borrow_mut();
-        let Some(machine) = state.machine_mut(&id) else { return };
-        if machine.generation != generation || machine.client.is_none() && !matches!(event, Event::Status(_)) {
+        let Some(machine) = state.machine_mut(&id) else {
+            return;
+        };
+        if machine.generation != generation
+            || machine.client.is_none() && !matches!(event, Event::Status(_))
+        {
             return;
         }
         let mut redraw = EVERYTHING;
@@ -1027,8 +1188,12 @@ impl App {
                 machine.state = ConnState::Connected;
                 // What was said while the connection was down is only in
                 // the history.
-                let followed: Vec<String> =
-                    machine.chats.iter().filter(|(_, c)| c.followed).map(|(b, _)| b.clone()).collect();
+                let followed: Vec<String> = machine
+                    .chats
+                    .iter()
+                    .filter(|(_, c)| c.followed)
+                    .map(|(b, _)| b.clone())
+                    .collect();
                 drop(state);
                 for bot in followed {
                     self.load_history(&id, &bot);
@@ -1036,7 +1201,9 @@ impl App {
                 self.changed();
                 return;
             }
-            Event::Status(Status::Retrying(e)) => machine.state = ConnState::Retrying(hub::message(&e)),
+            Event::Status(Status::Retrying(e)) => {
+                machine.state = ConnState::Retrying(hub::message(&e))
+            }
             Event::Status(Status::Stopped(e)) => {
                 let stopped = match e {
                     mphant_client::Error::Untrusted(why) => ConnState::Untrusted(why),
@@ -1061,7 +1228,10 @@ impl App {
             Event::Bots(bots) => {
                 machine.apply_bots(bots);
                 let lost = state.call.as_ref().is_some_and(|c| {
-                    c.machine == id && state.machine(&id).is_some_and(|m| m.bot(&c.bot.bot).is_none())
+                    c.machine == id
+                        && state
+                            .machine(&id)
+                            .is_some_and(|m| m.bot(&c.bot.bot).is_none())
                 });
                 drop(state);
                 // A call cannot go on without its bot.
@@ -1080,12 +1250,28 @@ impl App {
             }
             Event::Notice(notice) => {
                 let subtitle = match &notice.bot {
-                    Some(bot) => machine.bot(bot).map(|b| b.title.clone()).unwrap_or_else(|| bot.clone()),
+                    Some(bot) => machine
+                        .bot(bot)
+                        .map(|b| b.title.clone())
+                        .unwrap_or_else(|| bot.clone()),
                     None => machine.name(),
                 };
-                let target = notice.bot.as_ref().map(|bot| Target::Bot(BotRef { machine: id.clone(), bot: bot.clone() }));
+                let target = notice.bot.as_ref().map(|bot| {
+                    Target::Bot(BotRef {
+                        machine: id.clone(),
+                        bot: bot.clone(),
+                    })
+                });
                 drop(state);
-                notify::post(self, &notify::notice_id(), &notice.title, &subtitle, &notice.body, target, false);
+                notify::post(
+                    self,
+                    &notify::notice_id(),
+                    &notice.title,
+                    &subtitle,
+                    &notice.body,
+                    target,
+                    false,
+                );
                 return;
             }
             Event::Chat(bot, message) => {
@@ -1114,12 +1300,20 @@ impl App {
         self.mark(redraw);
     }
 
-    fn announce_blocked(self: &Rc<Self>, machine: &str, machine_name: &str, change: crate::model::BlockedChange) {
+    fn announce_blocked(
+        self: &Rc<Self>,
+        machine: &str,
+        machine_name: &str,
+        change: crate::model::BlockedChange,
+    ) {
         for session in change.ended {
             notify::withdraw(&self.app, &notify::blocked_id(machine, &session));
         }
         for session in change.began {
-            let target = Target::Session(SessionRef { machine: machine.to_owned(), session: session.id.clone() });
+            let target = Target::Session(SessionRef {
+                machine: machine.to_owned(),
+                session: session.id.clone(),
+            });
             notify::post(
                 self,
                 &notify::blocked_id(machine, &session.id),
@@ -1137,36 +1331,78 @@ impl App {
             notify::withdraw(&self.app, &notify::approval_id(machine, approval));
         }
         let state = self.state.borrow();
-        let Some(m) = state.machine(machine) else { return };
+        let Some(m) = state.machine(machine) else {
+            return;
+        };
         let posts: Vec<_> = added
             .iter()
-            .map(|a| (a.id, format!("{} asks: {}", state.asker(m, a), a.title), m.name(), a.detail.clone(), m.control))
+            .map(|a| {
+                (
+                    a.id,
+                    format!("{} asks: {}", state.asker(m, a), a.title),
+                    m.name(),
+                    a.detail.clone(),
+                    m.control,
+                )
+            })
             .collect();
         drop(state);
         for (id, title, subtitle, body, control) in posts {
             let target = Target::Approval(machine.to_owned(), id);
             // A read-only device can look but not answer.
-            notify::post(self, &notify::approval_id(machine, id), &title, &subtitle, &body, Some(target), control);
+            notify::post(
+                self,
+                &notify::approval_id(machine, id),
+                &title,
+                &subtitle,
+                &body,
+                Some(target),
+                control,
+            );
         }
     }
 
     fn announce_reply(self: &Rc<Self>, machine: &str, bot: &str) {
-        let bot_ref = BotRef { machine: machine.to_owned(), bot: bot.to_owned() };
+        let bot_ref = BotRef {
+            machine: machine.to_owned(),
+            bot: bot.to_owned(),
+        };
         // On a call with the bot the user hears what comes of it.
-        if self.state.borrow().call.as_ref().is_some_and(|c| c.bot == bot_ref) {
+        if self
+            .state
+            .borrow()
+            .call
+            .as_ref()
+            .is_some_and(|c| c.bot == bot_ref)
+        {
             return;
         }
         if self.is_in_front(&Target::Bot(bot_ref.clone())) {
             return;
         }
         let mut state = self.state.borrow_mut();
-        let Some(m) = state.machine_mut(machine) else { return };
-        let Some(reply) = m.chat(bot).last_reply().map(|r| r.text.clone()) else { return };
-        let title = m.bot(bot).map(|b| b.title.clone()).unwrap_or_else(|| bot.to_owned());
+        let Some(m) = state.machine_mut(machine) else {
+            return;
+        };
+        let Some(reply) = m.chat(bot).last_reply().map(|r| r.text.clone()) else {
+            return;
+        };
+        let title = m
+            .bot(bot)
+            .map(|b| b.title.clone())
+            .unwrap_or_else(|| bot.to_owned());
         let subtitle = m.name();
         drop(state);
         let body = crate::markdown::plain(&reply, 240);
-        notify::post(self, &notify::reply_id(machine, bot), &title, &subtitle, &body, Some(Target::Bot(bot_ref)), false);
+        notify::post(
+            self,
+            &notify::reply_id(machine, bot),
+            &title,
+            &subtitle,
+            &body,
+            Some(Target::Bot(bot_ref)),
+            false,
+        );
     }
 }
 

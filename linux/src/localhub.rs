@@ -23,9 +23,14 @@ fn listen() -> Option<String> {
             .args(["-c", r#"cat "${MPHANT_HOME:-$HOME/.mphant}/listen""#])
             .output()
             .ok()?;
-        return output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned());
+        return output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).into_owned());
     }
-    let home = std::env::var_os("MPHANT_HOME").map(PathBuf::from).unwrap_or_else(|| gtk::glib::home_dir().join(".mphant"));
+    let home = std::env::var_os("MPHANT_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| gtk::glib::home_dir().join(".mphant"));
     std::fs::read_to_string(home.join("listen")).ok()
 }
 
@@ -44,10 +49,15 @@ pub fn address() -> Option<String> {
 
 fn run(args: &[&str]) -> Result<String, String> {
     let mphd = mphd().ok_or("mphd is not installed on this computer.")?;
-    let output = host::command(&mphd).args(args).output().map_err(|e| format!("Cannot run mphd: {e}"))?;
+    let output = host::command(&mphd)
+        .args(args)
+        .output()
+        .map_err(|e| format!("Cannot run mphd: {e}"))?;
     if !output.status.success() {
         let said = String::from_utf8_lossy(&output.stderr);
-        return Err(crate::hub::sentence(said.trim().trim_start_matches("Error: ")));
+        return Err(crate::hub::sentence(
+            said.trim().trim_start_matches("Error: "),
+        ));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -72,7 +82,10 @@ pub fn devices() -> Result<Vec<Device>, String> {
         .lines()
         .filter_map(|line| {
             let (name, access) = line.split_once('\t')?;
-            Some(Device { name: name.to_owned(), control: access == "control" })
+            Some(Device {
+                name: name.to_owned(),
+                control: access == "control",
+            })
         })
         .collect())
 }

@@ -49,13 +49,23 @@ impl SessionPage {
         let root = widgets::vbox(0);
         let header = widgets::pane_header("", "", &[]);
         let strip = header.child().and_downcast::<gtk::Box>().expect("a strip");
-        let name = strip.first_child().and_downcast::<gtk::Label>().expect("a name");
-        let detail = name.next_sibling().and_downcast::<gtk::Label>().expect("a detail");
+        let name = strip
+            .first_child()
+            .and_downcast::<gtk::Label>()
+            .expect("a name");
+        let detail = name
+            .next_sibling()
+            .and_downcast::<gtk::Label>()
+            .expect("a detail");
         root.append(&header);
         let (pane, socket) = {
             let state = app.state.borrow();
-            let machine = state.machine(&session.machine).expect("the page is for a known machine");
-            let found = machine.session(&session.session).expect("the page is for a known session");
+            let machine = state
+                .machine(&session.machine)
+                .expect("the page is for a known machine");
+            let found = machine
+                .session(&session.session)
+                .expect("the page is for a known session");
             (found.pane_id.clone(), machine.herdr_socket.clone())
         };
         let view = match (local, host::find("herdr")) {
@@ -65,7 +75,13 @@ impl SessionPage {
                 View::Terminal(terminal)
             }
             (true, None) => {
-                let remote = Remote::new(app, session, Some("herdr was not found on this computer, so this shows the hub's view of the terminal."));
+                let remote = Remote::new(
+                    app,
+                    session,
+                    Some(
+                        "herdr was not found on this computer, so this shows the hub's view of the terminal.",
+                    ),
+                );
                 root.append(&remote.root);
                 View::Remote(remote)
             }
@@ -75,15 +91,25 @@ impl SessionPage {
                 View::Remote(remote)
             }
         };
-        let page = Rc::new(Self { root, session: session.clone(), name, detail, view });
+        let page = Rc::new(Self {
+            root,
+            session: session.clone(),
+            name,
+            detail,
+            view,
+        });
         page.update(app);
         page
     }
 
     pub fn update(&self, app: &Rc<App>) {
         let state = app.state.borrow();
-        let Some(machine) = state.machine(&self.session.machine) else { return };
-        let Some(session) = machine.session(&self.session.session) else { return };
+        let Some(machine) = state.machine(&self.session.machine) else {
+            return;
+        };
+        let Some(session) = machine.session(&self.session.session) else {
+            return;
+        };
         self.name.set_text(&model::session_name(session));
         self.detail.set_text(&model::session_detail(session));
         if let View::Remote(remote) = &self.view {
@@ -111,7 +137,13 @@ struct Terminal {
 }
 
 impl Terminal {
-    fn new(app: &Rc<App>, _session: &SessionRef, herdr: std::path::PathBuf, pane: String, socket: String) -> Rc<Self> {
+    fn new(
+        app: &Rc<App>,
+        _session: &SessionRef,
+        herdr: std::path::PathBuf,
+        pane: String,
+        socket: String,
+    ) -> Rc<Self> {
         let root = widgets::vbox(0);
         root.set_vexpand(true);
         let detached = widgets::hbox(8);
@@ -131,7 +163,9 @@ impl Terminal {
         vte.set_scrollback_lines(10_000);
         vte.set_margin_start(16);
         vte.set_margin_top(8);
-        vte.set_font(Some(&gtk::pango::FontDescription::from_string("Monospace 11")));
+        vte.set_font(Some(&gtk::pango::FontDescription::from_string(
+            "Monospace 11",
+        )));
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(&vte));
         overlay.set_vexpand(true);
@@ -157,7 +191,14 @@ impl Terminal {
             );
             search.root.set_visible(false);
             overlay.add_overlay(&search.root);
-            Self { root, vte, detached, search, searching: Cell::new(false), attach: RefCell::new(None) }
+            Self {
+                root,
+                vte,
+                detached,
+                search,
+                searching: Cell::new(false),
+                attach: RefCell::new(None),
+            }
         });
         page.follow_theme();
         let weak = Rc::downgrade(&page);
@@ -207,7 +248,12 @@ impl Terminal {
         let mut argv: Vec<String> = Vec::new();
         let mut env: Vec<String> = std::env::vars().map(|(k, v)| format!("{k}={v}")).collect();
         if host::sandboxed() {
-            argv.extend(["flatpak-spawn".into(), "--host".into(), format!("--env=HERDR_SOCKET_PATH={socket}"), "--env=TERM=xterm-256color".into()]);
+            argv.extend([
+                "flatpak-spawn".into(),
+                "--host".into(),
+                format!("--env=HERDR_SOCKET_PATH={socket}"),
+                "--env=TERM=xterm-256color".into(),
+            ]);
         } else {
             env.retain(|e| !e.starts_with("HERDR_SOCKET_PATH="));
             env.push(format!("HERDR_SOCKET_PATH={socket}"));
@@ -239,7 +285,11 @@ impl Terminal {
     /// are VTE's own.
     fn follow_theme(&self) {
         let dark = adw::StyleManager::default().is_dark();
-        let (fg, bg) = if dark { ("#f5f5f5", "#000000") } else { ("#0d0d0d", "#ffffff") };
+        let (fg, bg) = if dark {
+            ("#f5f5f5", "#000000")
+        } else {
+            ("#0d0d0d", "#ffffff")
+        };
         let fg = gtk::gdk::RGBA::parse(fg).expect("a colour");
         let bg = gtk::gdk::RGBA::parse(bg).expect("a colour");
         self.vte.set_colors(Some(&fg), Some(&bg), &[]);
@@ -416,26 +466,40 @@ impl Remote {
 
         let (weak, to, back) = (Rc::downgrade(app), session.clone(), Rc::downgrade(&page));
         page.composer.on_send(move |text| {
-            let (Some(app), Some(page)) = (weak.upgrade(), back.upgrade()) else { return };
+            let (Some(app), Some(page)) = (weak.upgrade(), back.upgrade()) else {
+                return;
+            };
             let said = text.clone();
             let back = Rc::downgrade(&page);
-            app.call(&to.machine, Command::Prompt { session: to.session.clone(), text }, move |_, answer| {
-                if let Some(page) = back.upgrade() {
-                    if answer.is_err() && page.composer.draft().is_empty() {
-                        page.composer.set_draft(&said);
+            app.call(
+                &to.machine,
+                Command::Prompt {
+                    session: to.session.clone(),
+                    text,
+                },
+                move |_, answer| {
+                    if let Some(page) = back.upgrade() {
+                        if answer.is_err() && page.composer.draft().is_empty() {
+                            page.composer.set_draft(&said);
+                        }
+                        page.show_failure(answer.err());
                     }
-                    page.show_failure(answer.err());
-                }
-            });
+                },
+            );
         });
         let mut child = page.keys.first_child();
         for (key, _) in KEYS {
-            let Some(button) = child.and_downcast::<gtk::Button>() else { break };
+            let Some(button) = child.and_downcast::<gtk::Button>() else {
+                break;
+            };
             let (weak, to, back) = (Rc::downgrade(app), session.clone(), Rc::downgrade(&page));
             button.connect_clicked(move |_| {
                 let Some(app) = weak.upgrade() else { return };
                 let back = back.clone();
-                let command = Command::Keys { session: to.session.clone(), keys: vec![key.to_owned()] };
+                let command = Command::Keys {
+                    session: to.session.clone(),
+                    keys: vec![key.to_owned()],
+                };
                 app.call(&to.machine, command, move |_, answer| {
                     if let Some(page) = back.upgrade() {
                         page.show_failure(answer.err());
@@ -457,13 +521,22 @@ impl Remote {
     fn poll(self: &Rc<Self>, app: &Rc<App>) {
         let (page, app) = (Rc::downgrade(self), Rc::downgrade(app));
         let read = move || {
-            let (Some(page), Some(app)) = (page.upgrade(), app.upgrade()) else { return glib::ControlFlow::Break };
-            let connected = app.state.borrow().machine(&page.session.machine).is_some_and(|m| m.connected());
+            let (Some(page), Some(app)) = (page.upgrade(), app.upgrade()) else {
+                return glib::ControlFlow::Break;
+            };
+            let connected = app
+                .state
+                .borrow()
+                .machine(&page.session.machine)
+                .is_some_and(|m| m.connected());
             if !connected {
                 return glib::ControlFlow::Continue;
             }
             let back = Rc::downgrade(&page);
-            let command = Command::Read { session: page.session.session.clone(), lines: 200 };
+            let command = Command::Read {
+                session: page.session.session.clone(),
+                lines: 200,
+            };
             app.call(&page.session.machine, command, move |app, answer| {
                 let Some(page) = back.upgrade() else { return };
                 match answer {
@@ -514,7 +587,9 @@ impl Remote {
                 }
             }
             model::ConnState::Connecting => self.notes.append(&widgets::loading_line("Connecting")),
-            model::ConnState::Retrying(why) => self.notes.append(&widgets::error_line(&format!("Not connected: {why}"))),
+            model::ConnState::Retrying(why) => self
+                .notes
+                .append(&widgets::error_line(&format!("Not connected: {why}"))),
             _ => {}
         }
         self.composer.set_placeholder(&if machine.control {
@@ -572,7 +647,10 @@ impl Remote {
         let offset = |byte: usize| text[..byte].chars().count() as i32;
         for (index, (start, end)) in found.iter().enumerate() {
             let current = index == total - 1 - at;
-            let (mut from, mut to) = (buffer.iter_at_offset(offset(*start)), buffer.iter_at_offset(offset(*end)));
+            let (mut from, mut to) = (
+                buffer.iter_at_offset(offset(*start)),
+                buffer.iter_at_offset(offset(*end)),
+            );
             buffer.apply_tag_by_name(if current { "current" } else { "match" }, &from, &to);
             if current {
                 self.screen.scroll_to_iter(&mut from, 0.2, false, 0.0, 0.5);
@@ -586,7 +664,11 @@ impl Remote {
 /// on ink, the others on a fill.
 fn paint_matches(buffer: &gtk::TextBuffer) {
     let dark = adw::StyleManager::default().is_dark();
-    let (ink, paper, fill) = if dark { ("#f5f5f5", "#000000", "#3a3a3a") } else { ("#0d0d0d", "#ffffff", "#e8e8e8") };
+    let (ink, paper, fill) = if dark {
+        ("#f5f5f5", "#000000", "#3a3a3a")
+    } else {
+        ("#0d0d0d", "#ffffff", "#e8e8e8")
+    };
     let tags = buffer.tag_table();
     if let Some(tag) = tags.lookup("match") {
         tag.set_background(Some(fill));

@@ -15,7 +15,11 @@ pub enum Block {
     /// A fenced code block, or a table kept as the text it was typed as.
     Code(String),
     /// A list item; `depth` counts levels of nesting.
-    Item { marker: String, depth: usize, text: String },
+    Item {
+        marker: String,
+        depth: usize,
+        text: String,
+    },
     Quote(String),
     Rule,
 }
@@ -30,7 +34,10 @@ fn heading(line: &str) -> Option<&str> {
 }
 
 fn is_rule(line: &str) -> bool {
-    line.len() >= 3 && ["-", "*", "_"].iter().any(|c| line.chars().all(|x| x.to_string() == *c))
+    line.len() >= 3
+        && ["-", "*", "_"]
+            .iter()
+            .any(|c| line.chars().all(|x| x.to_string() == *c))
 }
 
 /// `(indent, marker, text)` of a list item line.
@@ -68,7 +75,10 @@ pub fn blocks(source: &str) -> Vec<Block> {
         if trimmed.starts_with("```") {
             end_paragraph(&mut blocks, &mut paragraph);
             // Still open while the bot is writing: everything so far is code.
-            let code: Vec<&str> = lines.by_ref().take_while(|next| !next.trim().starts_with("```")).collect();
+            let code: Vec<&str> = lines
+                .by_ref()
+                .take_while(|next| !next.trim().starts_with("```"))
+                .collect();
             blocks.push(Block::Code(code.join("\n")));
         } else if trimmed.is_empty() {
             end_paragraph(&mut blocks, &mut paragraph);
@@ -80,7 +90,11 @@ pub fn blocks(source: &str) -> Vec<Block> {
             blocks.push(Block::Rule);
         } else if let Some((indent, marker, text)) = item(line) {
             end_paragraph(&mut blocks, &mut paragraph);
-            blocks.push(Block::Item { marker, depth: indent / 2, text: text.to_owned() });
+            blocks.push(Block::Item {
+                marker,
+                depth: indent / 2,
+                text: text.to_owned(),
+            });
         } else if let Some(quoted) = trimmed.strip_prefix('>') {
             end_paragraph(&mut blocks, &mut paragraph);
             let quoted = quoted.trim();
@@ -100,7 +114,10 @@ pub fn blocks(source: &str) -> Vec<Block> {
                 }
                 _ => blocks.push(Block::Code(trimmed.to_owned())),
             }
-        } else if paragraph.is_empty() && line.starts_with(' ') && matches!(blocks.last(), Some(Block::Item { .. })) {
+        } else if paragraph.is_empty()
+            && line.starts_with(' ')
+            && matches!(blocks.last(), Some(Block::Item { .. }))
+        {
             // An indented line right after a list item continues it.
             if let Some(Block::Item { text, .. }) = blocks.last_mut() {
                 text.push('\n');
@@ -157,12 +174,19 @@ pub fn plain(source: &str, limit: usize) -> String {
     let pieces: Vec<String> = blocks(source)
         .iter()
         .map(|block| match block {
-            Block::Paragraph(text) | Block::Heading(text) | Block::Quote(text) | Block::Item { text, .. } => unmarked(text),
+            Block::Paragraph(text)
+            | Block::Heading(text)
+            | Block::Quote(text)
+            | Block::Item { text, .. } => unmarked(text),
             Block::Code(code) => code.clone(),
             Block::Rule => String::new(),
         })
         .collect();
-    let joined = pieces.iter().flat_map(|piece| piece.split_whitespace()).collect::<Vec<_>>().join(" ");
+    let joined = pieces
+        .iter()
+        .flat_map(|piece| piece.split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ");
     if joined.chars().count() > limit {
         format!("{}…", joined.chars().take(limit).collect::<String>())
     } else {
@@ -184,11 +208,18 @@ pub fn render(block: &Block) -> (gtk::Widget, Option<gtk::Label>) {
         }
         Block::Code(code) => {
             let well = widgets::well(code);
-            let label = well.child().and_then(|c| c.downcast::<gtk::Viewport>().ok()).and_then(|v| v.child());
+            let label = well
+                .child()
+                .and_then(|c| c.downcast::<gtk::Viewport>().ok())
+                .and_then(|v| v.child());
             let label = label.and_then(|l| l.downcast::<gtk::Label>().ok());
             (well.upcast(), label)
         }
-        Block::Item { marker, depth, text } => {
+        Block::Item {
+            marker,
+            depth,
+            text,
+        } => {
             let line = widgets::hbox(8);
             line.set_margin_start(*depth as i32 * 16);
             let mark = widgets::label(marker, &["chat", "detail"]);
@@ -225,8 +256,16 @@ mod tests {
             [
                 Block::Heading("Plan".into()),
                 Block::Paragraph("One **bold** step.".into()),
-                Block::Item { marker: "•".into(), depth: 0, text: "first\nmore of it".into() },
-                Block::Item { marker: "2.".into(), depth: 0, text: "second".into() },
+                Block::Item {
+                    marker: "•".into(),
+                    depth: 0,
+                    text: "first\nmore of it".into()
+                },
+                Block::Item {
+                    marker: "2.".into(),
+                    depth: 0,
+                    text: "second".into()
+                },
                 Block::Quote("said\nagain".into()),
                 Block::Rule,
                 Block::Code("| a | b |\n| 1 | 2 |".into()),
@@ -238,12 +277,18 @@ mod tests {
     #[test]
     fn a_notification_keeps_the_blocks_apart() {
         let source = "## Release notes\n\nThe hub runs on **Linux**:\n\n```\ncurl -fsSL x | sh\n```\n\n- one\n- two";
-        assert_eq!(plain(source, 240), "Release notes The hub runs on Linux: curl -fsSL x | sh one two");
+        assert_eq!(
+            plain(source, 240),
+            "Release notes The hub runs on Linux: curl -fsSL x | sh one two"
+        );
         assert_eq!(plain(source, 13), "Release notes…");
     }
 
     #[test]
     fn inline_markup_is_escaped_pango() {
-        assert_eq!(inline("a **b** `<c>` [d](https://e)"), "a <b>b</b> <tt>&lt;c&gt;</tt> <a href=\"https://e\">d</a>");
+        assert_eq!(
+            inline("a **b** `<c>` [d](https://e)"),
+            "a <b>b</b> <tt>&lt;c&gt;</tt> <a href=\"https://e\">d</a>"
+        );
     }
 }

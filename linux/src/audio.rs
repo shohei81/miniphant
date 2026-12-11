@@ -3,9 +3,9 @@
 //! 16-bit little-endian), and the sound server (PulseAudio, or PipeWire
 //! through pipewire-pulse) converts to and from the devices.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
@@ -19,7 +19,11 @@ use mphant_protocol::CALL_SAMPLE_RATE;
 const PIECE_BYTES: usize = CALL_SAMPLE_RATE as usize / 50 * 2;
 
 fn spec() -> Spec {
-    Spec { format: Format::S16le, channels: 1, rate: CALL_SAMPLE_RATE }
+    Spec {
+        format: Format::S16le,
+        channels: 1,
+        rate: CALL_SAMPLE_RATE,
+    }
 }
 
 /// Opens a stream that holds about `buffered` bytes in the sound server:
@@ -33,15 +37,32 @@ fn open(direction: Direction, stream: &str, buffered: u32) -> Result<Simple, Str
         minreq: u32::MAX,
         fragsize: buffered,
     };
-    Simple::new(None, "Miniphant", direction, None, stream, &spec(), None, Some(&attr))
-        .map_err(|e| format!("The sound server refused the {stream}: {e}"))
+    Simple::new(
+        None,
+        "Miniphant",
+        direction,
+        None,
+        stream,
+        &spec(),
+        None,
+        Some(&attr),
+    )
+    .map_err(|e| format!("The sound server refused the {stream}: {e}"))
 }
 
 /// How loud a piece of audio is, from 0 to 1.
 fn level(piece: &[u8]) -> f32 {
-    let samples = piece.as_chunks::<2>().0.iter().map(|s| i16::from_le_bytes(*s) as f32 / 32768.0);
+    let samples = piece
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|s| i16::from_le_bytes(*s) as f32 / 32768.0);
     let (sum, count) = samples.fold((0.0, 0), |(sum, n), s| (sum + s * s, n + 1));
-    if count == 0 { 0.0 } else { ((sum / count as f32).sqrt() * 4.0).min(1.0) }
+    if count == 0 {
+        0.0
+    } else {
+        ((sum / count as f32).sqrt() * 4.0).min(1.0)
+    }
 }
 
 /// Plays what the bot says, in order. Dropping it stops the sound.
@@ -67,7 +88,12 @@ impl Player {
             .name("call playback".into())
             .spawn(move || play(stream, pieces, now))
             .map_err(|e| e.to_string())?;
-        Ok(Self { queue, epoch, started: Instant::now(), heard_by: AtomicU64::new(0) })
+        Ok(Self {
+            queue,
+            epoch,
+            started: Instant::now(),
+            heard_by: AtomicU64::new(0),
+        })
     }
 
     fn now(&self) -> u64 {
@@ -143,7 +169,11 @@ impl Recorder {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { stop, muted, level: level_bits })
+        Ok(Self {
+            stop,
+            muted,
+            level: level_bits,
+        })
     }
 
     pub fn level(&self) -> f32 {
@@ -164,7 +194,9 @@ mod tests {
     #[test]
     fn silence_has_no_level_and_a_full_swing_has_the_most() {
         assert_eq!(level(&[0; 960]), 0.0);
-        let loud: Vec<u8> = (0..480).flat_map(|i| if i % 2 == 0 { i16::MAX } else { i16::MIN }.to_le_bytes()).collect();
+        let loud: Vec<u8> = (0..480)
+            .flat_map(|i| if i % 2 == 0 { i16::MAX } else { i16::MIN }.to_le_bytes())
+            .collect();
         assert_eq!(level(&loud), 1.0);
     }
 }

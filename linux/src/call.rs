@@ -61,7 +61,9 @@ impl Call {
 /// Places the call once the hub is known to have a voice model.
 pub fn start(app: &Rc<App>, bot: &BotRef) {
     let mut state = app.state.borrow_mut();
-    let Some(machine) = state.machine_mut(&bot.machine) else { return };
+    let Some(machine) = state.machine_mut(&bot.machine) else {
+        return;
+    };
     let since = machine.chat(&bot.bot).messages.last().map_or(0, |m| m.seq);
     // The bot may speak first, so its voice has somewhere to go before the
     // hub is asked.
@@ -82,53 +84,71 @@ pub fn start(app: &Rc<App>, bot: &BotRef) {
         return;
     }
     let wanted = bot.clone();
-    app.call(&bot.machine, Command::StartCall { bot: bot.bot.clone() }, move |app, answer| {
-        let mut state = app.state.borrow_mut();
-        let ours = state.call.as_ref().is_some_and(|c| c.bot == wanted && c.phase == Phase::Connecting);
-        if let Err(why) = answer {
-            drop(state);
-            if ours {
-                finish(app, Some(why));
+    app.call(
+        &bot.machine,
+        Command::StartCall {
+            bot: bot.bot.clone(),
+        },
+        move |app, answer| {
+            let mut state = app.state.borrow_mut();
+            let ours = state
+                .call
+                .as_ref()
+                .is_some_and(|c| c.bot == wanted && c.phase == Phase::Connecting);
+            if let Err(why) = answer {
+                drop(state);
+                if ours {
+                    finish(app, Some(why));
+                }
+                return;
             }
-            return;
-        }
-        if !ours {
-            // Ended while the hub answered: it has the call now, and is told.
-            drop(state);
-            app.report(&wanted.machine, Command::EndCall);
-            return;
-        }
-        let client = state.machine(&wanted.machine).and_then(|m| m.client.clone());
-        let Some(client) = client else { return };
-        let recorder = Recorder::start(move |audio| client.send_audio(audio));
-        let call = state.call.as_mut().expect("checked above");
-        call.placed = true;
-        match recorder {
-            Ok(recorder) => {
-                call.recorder = Some(recorder);
-                call.phase = Phase::Live;
-                call.started = Some(Instant::now());
-                let weak = Rc::downgrade(app);
-                call.meter = Some(glib::timeout_add_local(Duration::from_millis(80), move || {
-                    let Some(app) = weak.upgrade() else { return glib::ControlFlow::Break };
-                    let mut state = app.state.borrow_mut();
-                    let Some(call) = state.call.as_mut() else { return glib::ControlFlow::Break };
-                    let level = call.recorder.as_ref().map_or(0.0, Recorder::level);
-                    call.levels.rotate_left(1);
-                    call.levels[5] = level;
+            if !ours {
+                // Ended while the hub answered: it has the call now, and is told.
+                drop(state);
+                app.report(&wanted.machine, Command::EndCall);
+                return;
+            }
+            let client = state
+                .machine(&wanted.machine)
+                .and_then(|m| m.client.clone());
+            let Some(client) = client else { return };
+            let recorder = Recorder::start(move |audio| client.send_audio(audio));
+            let call = state.call.as_mut().expect("checked above");
+            call.placed = true;
+            match recorder {
+                Ok(recorder) => {
+                    call.recorder = Some(recorder);
+                    call.phase = Phase::Live;
+                    call.started = Some(Instant::now());
+                    let weak = Rc::downgrade(app);
+                    call.meter = Some(glib::timeout_add_local(
+                        Duration::from_millis(80),
+                        move || {
+                            let Some(app) = weak.upgrade() else {
+                                return glib::ControlFlow::Break;
+                            };
+                            let mut state = app.state.borrow_mut();
+                            let Some(call) = state.call.as_mut() else {
+                                return glib::ControlFlow::Break;
+                            };
+                            let level = call.recorder.as_ref().map_or(0.0, Recorder::level);
+                            call.levels.rotate_left(1);
+                            call.levels[5] = level;
+                            drop(state);
+                            app.pane_changed();
+                            glib::ControlFlow::Continue
+                        },
+                    ));
                     drop(state);
-                    app.pane_changed();
-                    glib::ControlFlow::Continue
-                }));
-                drop(state);
+                }
+                Err(why) => {
+                    drop(state);
+                    finish(app, Some(why));
+                }
             }
-            Err(why) => {
-                drop(state);
-                finish(app, Some(why));
-            }
-        }
-        app.changed();
-    });
+            app.changed();
+        },
+    );
 }
 
 /// The user ends the call.
@@ -158,7 +178,9 @@ fn hang_up(app: &Rc<App>, mut call: Call) {
 /// The call cannot go on, for `reason`; the bar says so until closed.
 pub fn finish(app: &Rc<App>, reason: Option<String>) {
     let mut state = app.state.borrow_mut();
-    let Some(call) = state.call.as_mut() else { return };
+    let Some(call) = state.call.as_mut() else {
+        return;
+    };
     if !call.is_up() {
         return;
     }
@@ -198,7 +220,9 @@ pub fn toggle_mute(app: &Rc<App>) {
     if let Some(call) = state.call.as_mut() {
         call.muted = !call.muted;
         if let Some(recorder) = &call.recorder {
-            recorder.muted.store(call.muted, std::sync::atomic::Ordering::Relaxed);
+            recorder
+                .muted
+                .store(call.muted, std::sync::atomic::Ordering::Relaxed);
         }
     }
     drop(state);
@@ -219,7 +243,9 @@ impl CallBar {
     pub fn new(app: &Rc<App>, title: &str) -> Self {
         let root = widgets::hbox(8);
         root.add_css_class("composer");
-        root.update_property(&[gtk::accessible::Property::Label(&format!("Call with {title}"))]);
+        root.update_property(&[gtk::accessible::Property::Label(&format!(
+            "Call with {title}"
+        ))]);
         let meter = widgets::hbox(2);
         meter.set_valign(gtk::Align::Center);
         let bars: Vec<gtk::Box> = (0..6)
@@ -256,17 +282,31 @@ impl CallBar {
             }
         });
         root.append(&end_button);
-        Self { root, bars, word, elapsed, mute }
+        Self {
+            root,
+            bars,
+            word,
+            elapsed,
+            mute,
+        }
     }
 
     pub fn update(&self, app: &Rc<App>, call: &Call) {
         let state = app.state.borrow();
         let machine = state.machine(&call.machine);
-        let speaking = machine.is_some_and(|m| m.player.lock().unwrap().as_ref().is_some_and(Player::playing));
+        let speaking = machine.is_some_and(|m| {
+            m.player
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(Player::playing)
+        });
         let working = machine.is_some_and(|m| {
             m.bot(&call.bot.bot).is_some_and(|b| b.busy)
                 || m.chats.get(&call.bot.bot).is_some_and(|c| {
-                    c.messages.iter().any(|x| x.seq > call.since && x.role == Role::Action && !x.done)
+                    c.messages
+                        .iter()
+                        .any(|x| x.seq > call.since && x.role == Role::Action && !x.done)
                 })
         });
         let word = match &call.phase {
@@ -278,12 +318,18 @@ impl CallBar {
             Phase::Live => "Listening",
         };
         self.word.set_text(word);
-        self.elapsed.set_text(&call.started.map_or(String::new(), |s| {
-            let seconds = s.elapsed().as_secs();
-            format!("{}:{:02}", seconds / 60, seconds % 60)
+        self.elapsed
+            .set_text(&call.started.map_or(String::new(), |s| {
+                let seconds = s.elapsed().as_secs();
+                format!("{}:{:02}", seconds / 60, seconds % 60)
+            }));
+        self.mute
+            .set_label(if call.muted { "Unmute" } else { "Mute" });
+        self.mute.set_tooltip_text(Some(if call.muted {
+            "Let the bot hear you again"
+        } else {
+            "Stop the bot from hearing you"
         }));
-        self.mute.set_label(if call.muted { "Unmute" } else { "Mute" });
-        self.mute.set_tooltip_text(Some(if call.muted { "Let the bot hear you again" } else { "Stop the bot from hearing you" }));
         for (bar, level) in self.bars.iter().zip(call.levels) {
             bar.set_size_request(3, 4 + (level * 14.0) as i32);
         }

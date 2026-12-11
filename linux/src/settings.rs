@@ -88,11 +88,20 @@ impl Settings {
             glib::Propagation::Proceed
         });
         root.add_controller(keys);
-        Rc::new(Self { root, nav, title, content, shown: Cell::new(None), voice: RefCell::new(None) })
+        Rc::new(Self {
+            root,
+            nav,
+            title,
+            content,
+            shown: Cell::new(None),
+            voice: RefCell::new(None),
+        })
     }
 
     pub fn update(&self, app: &Rc<App>) {
-        let Some(page) = app.state.borrow().settings else { return };
+        let Some(page) = app.state.borrow().settings else {
+            return;
+        };
         for (item, button) in &self.nav {
             if *item == page {
                 button.add_css_class("selected");
@@ -118,7 +127,10 @@ impl Settings {
     fn general(&self, app: &Rc<App>) {
         let state = app.state.borrow();
         let themes: Vec<String> = Theme::ALL.iter().map(|t| t.label().to_owned()).collect();
-        let chosen = Theme::ALL.iter().position(|t| *t == state.theme).unwrap_or(0);
+        let chosen = Theme::ALL
+            .iter()
+            .position(|t| *t == state.theme)
+            .unwrap_or(0);
         let theme = widgets::select(&themes, chosen);
         let weak = Rc::downgrade(app);
         theme.connect_selected_notify(move |dropdown| {
@@ -129,26 +141,38 @@ impl Settings {
                 }
             }
         });
-        self.content.append(&widgets::settings_section("Appearance", &[widgets::settings_row("Theme", "", Some(theme.upcast_ref()))]));
+        self.content.append(&widgets::settings_section(
+            "Appearance",
+            &[widgets::settings_row("Theme", "", Some(theme.upcast_ref()))],
+        ));
 
         let mut rows: Vec<gtk::Widget> = Vec::new();
         for machine in &state.machines {
             let place = if machine.is_local() {
                 "This computer".to_owned()
             } else {
-                machine.address.clone().unwrap_or_else(|| "No pairing link".to_owned())
+                machine
+                    .address
+                    .clone()
+                    .unwrap_or_else(|| "No pairing link".to_owned())
             };
             let detail = match &machine.state {
                 ConnState::Connected if machine.control => place,
                 ConnState::Connected => format!("{place} · read-only"),
                 ConnState::Connecting | ConnState::Retrying(_) => format!("{place} · offline"),
-                ConnState::Rejected | ConnState::LinkMissing(_) => format!("{place} · must be paired again"),
+                ConnState::Rejected | ConnState::LinkMissing(_) => {
+                    format!("{place} · must be paired again")
+                }
                 ConnState::Untrusted(_) => format!("{place} · not the hub it was paired with"),
             };
             let remove = widgets::small_pill("Remove", Pill::Normal);
             remove.set_action_name(Some("win.remove-machine"));
             remove.set_action_target_value(Some(&machine.id.to_variant()));
-            rows.push(widgets::settings_row(&machine.name(), &detail, Some(remove.upcast_ref())));
+            rows.push(widgets::settings_row(
+                &machine.name(),
+                &detail,
+                Some(remove.upcast_ref()),
+            ));
         }
         let add = widgets::small_pill("Add", Pill::Normal);
         add.set_action_name(Some("win.add-machine"));
@@ -157,7 +181,8 @@ impl Settings {
             "With the pairing link that “mphd pair” prints on it",
             Some(add.upcast_ref()),
         ));
-        self.content.append(&widgets::settings_section("Machines", &rows));
+        self.content
+            .append(&widgets::settings_section("Machines", &rows));
     }
 
     fn devices(&self, app: &Rc<App>) {
@@ -181,7 +206,10 @@ impl Settings {
             })
             .collect();
         if !rows.is_empty() {
-            self.content.append(&widgets::settings_section("This computer is paired with", &rows));
+            self.content.append(&widgets::settings_section(
+                "This computer is paired with",
+                &rows,
+            ));
         }
         drop(state);
         if localhub::mphd().is_some() {
@@ -209,17 +237,27 @@ impl Settings {
         let Some(machine) = machine else {
             drop(state);
             widgets::clear(&self.content);
-            self.content.append(&widgets::label("No machines yet", &["detail"]));
+            self.content
+                .append(&widgets::label("No machines yet", &["detail"]));
             *self.voice.borrow_mut() = None;
             return;
         };
         let id = machine.id.clone();
         let same = self.voice.borrow().as_ref().is_some_and(|(m, _)| *m == id);
-        let machines: Vec<(String, String)> = state.machines.iter().map(|m| (m.id.clone(), m.name())).collect();
+        let machines: Vec<(String, String)> = state
+            .machines
+            .iter()
+            .map(|m| (m.id.clone(), m.name()))
+            .collect();
         let for_call = state.voice_for_call;
         drop(state);
         if same && !switched {
-            let form = self.voice.borrow().as_ref().map(|(_, f)| f.clone()).expect("checked");
+            let form = self
+                .voice
+                .borrow()
+                .as_ref()
+                .map(|(_, f)| f.clone())
+                .expect("checked");
             form.update(app);
             return;
         }
@@ -238,7 +276,11 @@ impl Settings {
             });
             self.content.append(&widgets::settings_section(
                 "Machine",
-                &[widgets::settings_row("Voice calls with bots on", "", Some(select.upcast_ref()))],
+                &[widgets::settings_row(
+                    "Voice calls with bots on",
+                    "",
+                    Some(select.upcast_ref()),
+                )],
             ));
         }
         let form = VoiceForm::new(app, &id, for_call);
@@ -284,8 +326,16 @@ fn hub_devices(app: &Rc<App>) -> gtk::Box {
                             sheets::revoke_device(&app, &name);
                         }
                     });
-                    let access = if device.control { "Can control" } else { "Read-only" };
-                    group.append(&widgets::settings_row(&device.name, access, Some(revoke.upcast_ref())));
+                    let access = if device.control {
+                        "Can control"
+                    } else {
+                        "Read-only"
+                    };
+                    group.append(&widgets::settings_row(
+                        &device.name,
+                        access,
+                        Some(revoke.upcast_ref()),
+                    ));
                 }
             }
             Err(why) => group.append(&widgets::settings_row("Devices", &why, None)),
@@ -296,7 +346,10 @@ fn hub_devices(app: &Rc<App>) -> gtk::Box {
 
 /// The providers a hub knows by name, each with a model and a voice of its
 /// own to start from.
-const KNOWN: [(&str, &str, &str); 2] = [("xai", "grok-voice-latest", "eve"), ("openai", "gpt-realtime-2.1", "marin")];
+const KNOWN: [(&str, &str, &str); 2] = [
+    ("xai", "grok-voice-latest", "eve"),
+    ("openai", "gpt-realtime-2.1", "marin"),
+];
 
 /// The speech-to-speech model a machine's hub uses for voice calls.
 pub struct VoiceForm {
@@ -331,7 +384,11 @@ impl VoiceForm {
         let key = gtk::PasswordEntry::new();
         key.set_show_peek_icon(true);
         key.set_width_request(260);
-        let key_row = widgets::settings_row("API key", "Goes to the hub's vault, not kept on this computer", Some(key.upcast_ref()));
+        let key_row = widgets::settings_row(
+            "API key",
+            "Goes to the hub's vault, not kept on this computer",
+            Some(key.upcast_ref()),
+        );
         let rows = [
             widgets::settings_row("Provider", "", Some(provider.upcast_ref())),
             widgets::settings_row("Model", "", Some(model.upcast_ref())),
@@ -415,17 +472,28 @@ impl VoiceForm {
     }
 
     fn engine(&self) -> String {
-        self.providers.borrow().get(self.provider.selected() as usize).cloned().unwrap_or_default()
+        self.providers
+            .borrow()
+            .get(self.provider.selected() as usize)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// What the hub has, when it is a provider it does not know by name.
     fn custom(&self) -> Option<VoiceSettings> {
-        self.saved.borrow().clone().filter(|s| !KNOWN.iter().any(|(e, _, _)| *e == s.engine))
+        self.saved
+            .borrow()
+            .clone()
+            .filter(|s| !KNOWN.iter().any(|(e, _, _)| *e == s.engine))
     }
 
     fn is_ready(&self) -> Option<bool> {
         let engine = self.engine();
-        self.engines.borrow().iter().find(|e| e.name == engine).map(|e| e.ready)
+        self.engines
+            .borrow()
+            .iter()
+            .find(|e| e.name == engine)
+            .map(|e| e.ready)
     }
 
     fn edited(&self) -> VoiceSettings {
@@ -445,7 +513,10 @@ impl VoiceForm {
         let engine = self.engine();
         let saved = self.saved.borrow().clone().filter(|s| s.engine == engine);
         let fitting = saved.map(|s| (s.model, s.voice)).or_else(|| {
-            KNOWN.iter().find(|(e, _, _)| *e == engine).map(|(_, m, v)| (m.to_string(), v.to_string()))
+            KNOWN
+                .iter()
+                .find(|(e, _, _)| *e == engine)
+                .map(|(_, m, v)| (m.to_string(), v.to_string()))
         });
         if let Some((model, voice)) = fitting {
             self.model.set_text(&model);
@@ -462,19 +533,38 @@ impl VoiceForm {
         let labels: Vec<String> = names
             .iter()
             .map(|n| {
-                let ready = self.engines.borrow().iter().find(|e| &e.name == n).map(|e| e.ready);
-                if ready == Some(false) { format!("{n} — needs an API key") } else { n.clone() }
+                let ready = self
+                    .engines
+                    .borrow()
+                    .iter()
+                    .find(|e| &e.name == n)
+                    .map(|e| e.ready);
+                if ready == Some(false) {
+                    format!("{n} — needs an API key")
+                } else {
+                    n.clone()
+                }
             })
             .collect();
         let strings: Vec<&str> = labels.iter().map(String::as_str).collect();
-        let chosen = self.saved.borrow().as_ref().and_then(|s| names.iter().position(|n| *n == s.engine)).unwrap_or(0);
+        let chosen = self
+            .saved
+            .borrow()
+            .as_ref()
+            .and_then(|s| names.iter().position(|n| *n == s.engine))
+            .unwrap_or(0);
         *self.providers.borrow_mut() = names;
-        self.provider.set_model(Some(&gtk::StringList::new(&strings)));
+        self.provider
+            .set_model(Some(&gtk::StringList::new(&strings)));
         self.provider.set_selected(chosen as u32);
     }
 
     fn load(self: &Rc<Self>, app: &Rc<App>) {
-        let can = app.state.borrow().machine(&self.machine).is_some_and(|m| m.can_change_voice());
+        let can = app
+            .state
+            .borrow()
+            .machine(&self.machine)
+            .is_some_and(|m| m.can_change_voice());
         if !can {
             self.loading.set(false);
             self.update(app);
@@ -487,7 +577,10 @@ impl VoiceForm {
             let Some(form) = weak.upgrade() else { return };
             match answer {
                 Ok(ServerMessage::Engines { engines, .. }) => {
-                    *form.engines.borrow_mut() = engines.into_iter().filter(|e| e.kind == EngineKind::Provider).collect();
+                    *form.engines.borrow_mut() = engines
+                        .into_iter()
+                        .filter(|e| e.kind == EngineKind::Provider)
+                        .collect();
                 }
                 Ok(_) => {}
                 Err(why) => *form.failure.borrow_mut() = Some(why),
@@ -525,27 +618,34 @@ impl VoiceForm {
         let set_voice = move |app: &Rc<App>, choice: Option<VoiceSettings>| {
             let Some(form) = weak.upgrade() else { return };
             let back = Rc::downgrade(&form);
-            app.call(&form.machine, Command::SetVoice { voice: choice }, move |app, answer| {
-                let Some(form) = back.upgrade() else { return };
-                form.busy.set(false);
-                match answer {
-                    Ok(_) => {
-                        *form.failure.borrow_mut() = None;
-                        // What the hub has now, and whether its providers have keys.
-                        form.load(app);
+            app.call(
+                &form.machine,
+                Command::SetVoice { voice: choice },
+                move |app, answer| {
+                    let Some(form) = back.upgrade() else { return };
+                    form.busy.set(false);
+                    match answer {
+                        Ok(_) => {
+                            *form.failure.borrow_mut() = None;
+                            // What the hub has now, and whether its providers have keys.
+                            form.load(app);
+                        }
+                        Err(why) => {
+                            *form.failure.borrow_mut() = Some(why);
+                            form.update(app);
+                        }
                     }
-                    Err(why) => {
-                        *form.failure.borrow_mut() = Some(why);
-                        form.update(app);
-                    }
-                }
-            });
+                },
+            );
         };
         match choice {
             Some(choice) if self.is_ready() == Some(false) && !typed.is_empty() => {
                 // The provider's key is the vault secret named like it.
                 let weak = Rc::downgrade(self);
-                let command = Command::SetSecret { name: choice.engine.clone(), secret: typed };
+                let command = Command::SetSecret {
+                    name: choice.engine.clone(),
+                    secret: typed,
+                };
                 app.call(&self.machine, command, move |app, answer| {
                     let Some(form) = weak.upgrade() else { return };
                     match answer {
@@ -567,21 +667,27 @@ impl VoiceForm {
 
     fn update(&self, app: &Rc<App>) {
         let state = app.state.borrow();
-        let Some(machine) = state.machine(&self.machine) else { return };
+        let Some(machine) = state.machine(&self.machine) else {
+            return;
+        };
         let can = machine.can_change_voice();
         let custom = self.custom().filter(|c| c.engine == self.engine());
         let enabled = can && !self.loading.get() && !self.busy.get();
         self.provider.set_sensitive(enabled);
         self.model.set_sensitive(enabled && custom.is_none());
         self.voice.set_sensitive(enabled && custom.is_none());
-        self.key_row.set_visible(custom.is_none() && self.is_ready() == Some(false));
-        self.spinner.set_visible(can && (self.loading.get() || self.busy.get()));
+        self.key_row
+            .set_visible(custom.is_none() && self.is_ready() == Some(false));
+        self.spinner
+            .set_visible(can && (self.loading.get() || self.busy.get()));
         let edited = self.edited();
         let complete = !edited.model.is_empty() && !edited.voice.is_empty();
         // Nothing is sent to the hub unless something here differs from what it has.
-        let changed = Some(&edited) != self.saved.borrow().as_ref() || !self.key.text().trim().is_empty();
+        let changed =
+            Some(&edited) != self.saved.borrow().as_ref() || !self.key.text().trim().is_empty();
         self.save.set_sensitive(enabled && complete && changed);
-        self.turn_off.set_sensitive(enabled && self.saved.borrow().is_some());
+        self.turn_off
+            .set_sensitive(enabled && self.saved.borrow().is_some());
 
         widgets::clear(&self.notes);
         if !can {
@@ -592,7 +698,10 @@ impl VoiceForm {
             };
             self.notes.append(&widgets::label(&why, &["detail"]));
         } else if self.for_call && self.saved.borrow().is_none() && !self.loading.get() {
-            self.notes.append(&widgets::text("No voice model is chosen for this machine yet. Choose one to call its bots.", &["body"]));
+            self.notes.append(&widgets::text(
+                "No voice model is chosen for this machine yet. Choose one to call its bots.",
+                &["body"],
+            ));
         }
         self.notes.append(&widgets::text(
             "A voice call connects this computer's microphone and speaker to a speech-to-speech model. The hub holds the connection to the provider and keeps its key.",

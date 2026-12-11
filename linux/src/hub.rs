@@ -36,7 +36,9 @@ pub struct Forward {
 impl Forward {
     fn post(&self, event: Event) {
         // Unbounded: sending never waits, and fails only once the app is gone.
-        let _ = self.events.try_send((self.machine.clone(), self.generation, event));
+        let _ = self
+            .events
+            .try_send((self.machine.clone(), self.generation, event));
     }
 }
 

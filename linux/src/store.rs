@@ -34,11 +34,16 @@ pub struct Record {
 }
 
 fn path() -> PathBuf {
-    gtk::glib::user_config_dir().join("miniphant").join("app.json")
+    gtk::glib::user_config_dir()
+        .join("miniphant")
+        .join("app.json")
 }
 
 pub fn load() -> Saved {
-    fs::read(path()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    fs::read(path())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
 /// Written beside and renamed over the old file, owner-only.
@@ -47,7 +52,12 @@ pub fn save(saved: &Saved) -> std::io::Result<()> {
     let dir = path.parent().expect("the file has a directory");
     fs::create_dir_all(dir)?;
     let temporary = dir.join(".app.json.new");
-    let mut file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&temporary)?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temporary)?;
     file.write_all(&serde_json::to_vec_pretty(saved)?)?;
     file.sync_all()?;
     fs::rename(temporary, path)
@@ -72,20 +82,33 @@ fn keyring_error(e: oo7::Error) -> String {
 pub async fn link(id: String) -> Result<Option<String>, String> {
     let keyring = oo7::Keyring::new().await.map_err(keyring_error)?;
     keyring.unlock().await.map_err(keyring_error)?;
-    let items = keyring.search_items(&attributes(&id)).await.map_err(keyring_error)?;
-    let Some(item) = items.first() else { return Ok(None) };
+    let items = keyring
+        .search_items(&attributes(&id))
+        .await
+        .map_err(keyring_error)?;
+    let Some(item) = items.first() else {
+        return Ok(None);
+    };
     let secret = item.secret().await.map_err(keyring_error)?;
-    Ok(std::str::from_utf8(secret.as_bytes()).ok().map(str::to_owned))
+    Ok(std::str::from_utf8(secret.as_bytes())
+        .ok()
+        .map(str::to_owned))
 }
 
 pub async fn store_link(id: String, name: String, link: String) -> Result<(), String> {
     let keyring = oo7::Keyring::new().await.map_err(keyring_error)?;
     keyring.unlock().await.map_err(keyring_error)?;
     let label = format!("Miniphant pairing: {name}");
-    keyring.create_item(&label, &attributes(&id), link.as_bytes(), true).await.map_err(keyring_error)
+    keyring
+        .create_item(&label, &attributes(&id), link.as_bytes(), true)
+        .await
+        .map_err(keyring_error)
 }
 
 pub async fn remove_link(id: String) -> Result<(), String> {
     let keyring = oo7::Keyring::new().await.map_err(keyring_error)?;
-    keyring.delete(&attributes(&id)).await.map_err(keyring_error)
+    keyring
+        .delete(&attributes(&id))
+        .await
+        .map_err(keyring_error)
 }

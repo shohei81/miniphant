@@ -106,11 +106,24 @@ impl ChatPage {
         app::menu_item(&removal, "Remove bot…", "win.remove-bot", &target);
         menu.append_section(None, &removal);
         let more = widgets::icon_menu("mph-more-symbolic", "More", &menu);
-        let header =
-            widgets::pane_header("", "", &[call_button.clone().upcast(), routines.upcast(), more.upcast()]);
+        let header = widgets::pane_header(
+            "",
+            "",
+            &[
+                call_button.clone().upcast(),
+                routines.upcast(),
+                more.upcast(),
+            ],
+        );
         let strip = header.child().and_downcast::<gtk::Box>().expect("a strip");
-        let name = strip.first_child().and_downcast::<gtk::Label>().expect("a name");
-        let detail = name.next_sibling().and_downcast::<gtk::Label>().expect("a detail");
+        let name = strip
+            .first_child()
+            .and_downcast::<gtk::Label>()
+            .expect("a name");
+        let detail = name
+            .next_sibling()
+            .and_downcast::<gtk::Label>()
+            .expect("a detail");
         root.append(&header);
 
         let failure = widgets::error_line("");
@@ -238,31 +251,49 @@ impl ChatPage {
         let wanted = bot.clone();
         call_button.connect_clicked(move |_| {
             let Some(app) = weak.upgrade() else { return };
-            let on_call = app.state.borrow().call.as_ref().is_some_and(|c| c.bot == wanted && c.is_up());
-            if on_call { app.end_call() } else { app.start_call(wanted.clone()) }
+            let on_call = app
+                .state
+                .borrow()
+                .call
+                .as_ref()
+                .is_some_and(|c| c.bot == wanted && c.is_up());
+            if on_call {
+                app.end_call()
+            } else {
+                app.start_call(wanted.clone())
+            }
         });
         let weak = Rc::downgrade(app);
         let to = bot.clone();
         let page_weak = Rc::downgrade(&page);
         page.composer.on_send(move |text| {
-            let (Some(app), Some(page)) = (weak.upgrade(), page_weak.upgrade()) else { return };
+            let (Some(app), Some(page)) = (weak.upgrade(), page_weak.upgrade()) else {
+                return;
+            };
             page.at_bottom.set(true);
             let (said, back) = (text.clone(), page_weak.clone());
             // The hub takes a message even while the bot is busy and queues it.
-            app.call(&to.machine, Command::Say { bot: to.bot.clone(), text }, move |_, answer| {
-                let Some(page) = back.upgrade() else { return };
-                match answer {
-                    Ok(_) => page.send_error.set_visible(false),
-                    Err(why) => {
-                        // Give the words back rather than lose them.
-                        if page.composer.draft().is_empty() {
-                            page.composer.set_draft(&said);
+            app.call(
+                &to.machine,
+                Command::Say {
+                    bot: to.bot.clone(),
+                    text,
+                },
+                move |_, answer| {
+                    let Some(page) = back.upgrade() else { return };
+                    match answer {
+                        Ok(_) => page.send_error.set_visible(false),
+                        Err(why) => {
+                            // Give the words back rather than lose them.
+                            if page.composer.draft().is_empty() {
+                                page.composer.set_draft(&said);
+                            }
+                            page.send_error.set_text(&why);
+                            page.send_error.set_visible(true);
                         }
-                        page.send_error.set_text(&why);
-                        page.send_error.set_visible(true);
                     }
-                }
-            });
+                },
+            );
         });
         let weak = Rc::downgrade(app);
         let to = bot.clone();
@@ -282,13 +313,18 @@ impl ChatPage {
 
     pub fn update(&self, app: &Rc<App>) {
         let state = app.state.borrow();
-        let Some(machine) = state.machine(&self.bot.machine) else { return };
-        let Some(bot) = machine.bot(&self.bot.bot) else { return };
+        let Some(machine) = state.machine(&self.bot.machine) else {
+            return;
+        };
+        let Some(bot) = machine.bot(&self.bot.bot) else {
+            return;
+        };
         self.name.set_text(&bot.title);
         self.detail.set_text(&model::engine_label(bot));
         let call = state.call.as_ref().filter(|c| c.bot == self.bot);
         let on_call = call.is_some_and(|c| c.is_up());
-        self.call_button.set_sensitive(machine.control && machine.connected());
+        self.call_button
+            .set_sensitive(machine.control && machine.connected());
         if on_call {
             self.call_button.add_css_class("on");
             self.call_button.set_tooltip_text(Some("End call"));
@@ -299,7 +335,11 @@ impl ChatPage {
 
         let empty_chat = machine.chats.get(&self.bot.bot);
         let messages: &[ChatMessage] = empty_chat.map_or(&[], |c| &c.messages);
-        let approvals: Vec<_> = machine.approvals.iter().filter(|a| a.bot.as_deref() == Some(&bot.name)).collect();
+        let approvals: Vec<_> = machine
+            .approvals
+            .iter()
+            .filter(|a| a.bot.as_deref() == Some(&bot.name))
+            .collect();
         let loaded = empty_chat.is_some_and(|c| c.loaded);
         let failure = empty_chat.and_then(|c| c.failure.clone());
         let nothing = loaded && messages.is_empty() && approvals.is_empty() && failure.is_none();
@@ -314,19 +354,33 @@ impl ChatPage {
         self.draw_entries(app, machine, messages);
 
         let signature = hash(&(
-            approvals.iter().map(|a| (a.id, &a.title, &a.detail)).collect::<Vec<_>>(),
+            approvals
+                .iter()
+                .map(|a| (a.id, &a.title, &a.detail))
+                .collect::<Vec<_>>(),
             machine.control,
-            approvals.iter().map(|a| state.deciding.contains(&(machine.id.clone(), a.id))).collect::<Vec<_>>(),
+            approvals
+                .iter()
+                .map(|a| state.deciding.contains(&(machine.id.clone(), a.id)))
+                .collect::<Vec<_>>(),
         ));
         if self.approvals_drawn.replace(signature) != signature {
             widgets::clear(&self.approvals);
             for (index, approval) in approvals.iter().enumerate() {
-                self.approvals.append(&approval_card(app, &state, machine, approval, index == 0, false));
+                self.approvals.append(&approval_card(
+                    app,
+                    &state,
+                    machine,
+                    approval,
+                    index == 0,
+                    false,
+                ));
             }
         }
         // Before the first word or step of a turn there is nothing else to
         // show that the bot is at it.
-        self.busy.set_visible(bot.busy && messages.iter().all(|m| m.done));
+        self.busy
+            .set_visible(bot.busy && messages.iter().all(|m| m.done));
 
         // The dock: a call's bar in the composer's place while it lasts.
         let title = bot.title.clone();
@@ -356,14 +410,15 @@ impl ChatPage {
                 bar.update(app, call);
             }
             None => {
-                if call_bar.take().is_some() || self.dock.first_child().is_none() || ended.is_some() {
+                if call_bar.take().is_some() || self.dock.first_child().is_none() || ended.is_some()
+                {
                     widgets::clear(&self.dock);
                     // What the hub also wrote into the conversation is shown
                     // there, with what can be done about it.
                     if let Some(why) = ended
-                        && !messages.iter().any(|m| {
-                            m.problem.as_ref().is_some_and(|p| p.voice) && m.text == why
-                        })
+                        && !messages
+                            .iter()
+                            .any(|m| m.problem.as_ref().is_some_and(|p| p.voice) && m.text == why)
                     {
                         let line = widgets::hbox(8);
                         let error = widgets::error_line(&why);
@@ -393,19 +448,34 @@ impl ChatPage {
         let mut changed = false;
         for (index, entry) in entries.iter().enumerate() {
             let signature = signature(entry, machine, bot.busy, chat.map(|c| &c.fixed));
-            if drawn.get(index).is_some_and(|d| d.first == entry.first() && d.signature == signature) {
+            if drawn
+                .get(index)
+                .is_some_and(|d| d.first == entry.first() && d.signature == signature)
+            {
                 continue;
             }
-            let (widget, labels) = draw(app, machine, bot, entry, chat.is_some_and(|c| {
-                matches!(entry, Entry::Message(m) if c.fixed.contains(&m.seq))
-            }));
+            let (widget, labels) = draw(
+                app,
+                machine,
+                bot,
+                entry,
+                chat.is_some_and(
+                    |c| matches!(entry, Entry::Message(m) if c.fixed.contains(&m.seq)),
+                ),
+            );
             widget.set_tooltip_text(Some(&time_of(match entry {
                 Entry::Message(m) => m,
                 Entry::Steps(steps) => steps[0],
             })));
-            let fresh = Drawn { first: entry.first(), signature, widget, labels };
+            let fresh = Drawn {
+                first: entry.first(),
+                signature,
+                widget,
+                labels,
+            };
             if let Some(old) = drawn.get_mut(index) {
-                self.entries.insert_child_after(&fresh.widget, Some(&old.widget));
+                self.entries
+                    .insert_child_after(&fresh.widget, Some(&old.widget));
                 self.entries.remove(&old.widget);
                 *old = fresh;
             } else {
@@ -490,8 +560,16 @@ impl ChatPage {
         let current = (total > 0).then(|| total - 1 - at);
         self.search_field.show_count(total, current.map(|_| at));
         let dark = adw::StyleManager::default().is_dark();
-        let (ink, fill) = if dark { ((0xf5f5, 0xf5f5, 0xf5f5), (0x3a3a, 0x3a3a, 0x3a3a)) } else { ((0x0d0d, 0x0d0d, 0x0d0d), (0xe8e8, 0xe8e8, 0xe8e8)) };
-        let (paper,) = if dark { ((0, 0, 0),) } else { ((0xffff, 0xffff, 0xffff),) };
+        let (ink, fill) = if dark {
+            ((0xf5f5, 0xf5f5, 0xf5f5), (0x3a3a, 0x3a3a, 0x3a3a))
+        } else {
+            ((0x0d0d, 0x0d0d, 0x0d0d), (0xe8e8, 0xe8e8, 0xe8e8))
+        };
+        let (paper,) = if dark {
+            ((0, 0, 0),)
+        } else {
+            ((0xffff, 0xffff, 0xffff),)
+        };
         let mut lists: Vec<(gtk::Label, pango::AttrList)> = Vec::new();
         for (index, (label, (start, end))) in found.iter().enumerate() {
             let list = match lists.iter().position(|(l, _)| l == label) {
@@ -525,10 +603,12 @@ impl ChatPage {
             self.at_bottom.set(false);
             glib::idle_add_local_once(move || {
                 if let Some(child) = scroller.child()
-                    && let Some(point) = label.compute_point(&child, &gtk::graphene::Point::new(0.0, 0.0))
+                    && let Some(point) =
+                        label.compute_point(&child, &gtk::graphene::Point::new(0.0, 0.0))
                 {
                     let adjustment = scroller.vadjustment();
-                    adjustment.set_value((point.y() as f64 - adjustment.page_size() / 3.0).max(0.0));
+                    adjustment
+                        .set_value((point.y() as f64 - adjustment.page_size() / 3.0).max(0.0));
                 }
             });
         }
@@ -542,14 +622,22 @@ fn hash(value: &impl Hash) -> u64 {
 }
 
 /// What an entry is drawn from; a change draws it again.
-fn signature(entry: &Entry, machine: &Machine, busy: bool, fixed: Option<&std::collections::HashSet<u64>>) -> u64 {
+fn signature(
+    entry: &Entry,
+    machine: &Machine,
+    busy: bool,
+    fixed: Option<&std::collections::HashSet<u64>>,
+) -> u64 {
     let messages: Vec<&ChatMessage> = match entry {
         Entry::Message(m) => vec![m],
         Entry::Steps(steps) => steps.clone(),
     };
     let problem = messages.iter().any(|m| m.role == Role::Problem);
     hash(&(
-        messages.iter().map(|m| (m.seq, &m.text, m.done, m.failed)).collect::<Vec<_>>(),
+        messages
+            .iter()
+            .map(|m| (m.seq, &m.text, m.done, m.failed))
+            .collect::<Vec<_>>(),
         problem && busy,
         problem && fixed.is_some_and(|f| messages.iter().any(|m| f.contains(&m.seq))),
         problem && machine.control,
@@ -564,7 +652,13 @@ fn time_of(message: &ChatMessage) -> String {
         .unwrap_or_default()
 }
 
-fn draw(app: &Rc<App>, machine: &Machine, bot: &mphant_protocol::Bot, entry: &Entry, fixed: bool) -> (gtk::Widget, Vec<gtk::Label>) {
+fn draw(
+    app: &Rc<App>,
+    machine: &Machine,
+    bot: &mphant_protocol::Bot,
+    entry: &Entry,
+    fixed: bool,
+) -> (gtk::Widget, Vec<gtk::Label>) {
     match entry {
         Entry::Steps(steps) => {
             let block = widgets::vbox(0);
@@ -592,7 +686,9 @@ fn draw(app: &Rc<App>, machine: &Machine, bot: &mphant_protocol::Bot, entry: &En
                 block.append(&bubble);
                 (block.upcast(), vec![label])
             }
-            Role::Bot if message.text.is_empty() && !message.done => (widgets::spinner().upcast(), Vec::new()),
+            Role::Bot if message.text.is_empty() && !message.done => {
+                (widgets::spinner().upcast(), Vec::new())
+            }
             Role::Bot => {
                 let block = widgets::vbox(8);
                 let mut labels = Vec::new();
@@ -642,7 +738,13 @@ fn step_line(message: &ChatMessage) -> (gtk::Box, gtk::Label) {
     label.set_selectable(true);
     label.set_focusable(false);
     line.append(&label);
-    let state = if !message.done { "working" } else if message.failed { "failed" } else { "" };
+    let state = if !message.done {
+        "working"
+    } else if message.failed {
+        "failed"
+    } else {
+        ""
+    };
     line.update_property(&[gtk::accessible::Property::Description(state)]);
     (line, label)
 }
@@ -650,37 +752,58 @@ fn step_line(message: &ChatMessage) -> (gtk::Box, gtk::Label) {
 /// Why a bot could not answer: the hub's sentence and, under it, what can be
 /// done about it from here. Trying again, when that can help; the one fix
 /// the hub names, when this app can apply it; and the error itself.
-fn problem_line(app: &Rc<App>, machine: &Machine, bot: &mphant_protocol::Bot, message: &ChatMessage, fixed: bool) -> (gtk::Widget, Vec<gtk::Label>) {
+fn problem_line(
+    app: &Rc<App>,
+    machine: &Machine,
+    bot: &mphant_protocol::Bot,
+    message: &ChatMessage,
+    fixed: bool,
+) -> (gtk::Widget, Vec<gtk::Label>) {
     let block = widgets::vbox(8);
     let sentence = widgets::error_line(&message.text);
     sentence.add_css_class("chat");
     block.append(&sentence);
-    let Some(problem) = &message.problem else { return (block.upcast(), vec![sentence]) };
+    let Some(problem) = &message.problem else {
+        return (block.upcast(), vec![sentence]);
+    };
     let failure = widgets::error_line("");
     failure.set_visible(false);
     let actions = widgets::hbox(8);
     let usable = machine.control && machine.connected();
-    let bot_ref = BotRef { machine: machine.id.clone(), bot: bot.name.clone() };
+    let bot_ref = BotRef {
+        machine: machine.id.clone(),
+        bot: bot.name.clone(),
+    };
     // A problem that ended a voice call left no message to answer again,
     // and the engine it is about is the voice model.
     if !problem.voice && (problem.retry || fixed) {
         let retry = widgets::small_pill("Try again", Pill::Normal);
         retry.set_tooltip_text(Some("Have the bot answer the same message again"));
         retry.set_sensitive(usable && !bot.busy);
-        let (weak, to, seq, failed) = (Rc::downgrade(app), bot_ref.clone(), message.seq, failure.clone());
+        let (weak, to, seq, failed) = (
+            Rc::downgrade(app),
+            bot_ref.clone(),
+            message.seq,
+            failure.clone(),
+        );
         retry.connect_clicked(move |button| {
             let Some(app) = weak.upgrade() else { return };
             button.set_sensitive(false);
             let failed = failed.clone();
-            app.call(&to.machine, Command::Retry { bot: to.bot.clone(), problem: Some(seq) }, move |_, answer| {
-                match answer {
+            app.call(
+                &to.machine,
+                Command::Retry {
+                    bot: to.bot.clone(),
+                    problem: Some(seq),
+                },
+                move |_, answer| match answer {
                     Ok(ServerMessage::Retrying { .. }) | Ok(_) => failed.set_visible(false),
                     Err(why) => {
                         failed.set_text(&why);
                         failed.set_visible(true);
                     }
-                }
-            });
+                },
+            );
         });
         actions.append(&retry);
     }
@@ -690,7 +813,8 @@ fn problem_line(app: &Rc<App>, machine: &Machine, bot: &mphant_protocol::Bot, me
         let add = widgets::small_pill("Add key", Pill::Normal);
         add.set_tooltip_text(Some("Store the key in the hub's vault"));
         add.set_sensitive(usable);
-        let (weak, id, sentence_text) = (Rc::downgrade(app), machine.id.clone(), message.text.clone());
+        let (weak, id, sentence_text) =
+            (Rc::downgrade(app), machine.id.clone(), message.text.clone());
         let bot_name = bot.name.clone();
         add.connect_clicked(move |_| {
             if let Some(app) = weak.upgrade() {
@@ -701,12 +825,20 @@ fn problem_line(app: &Rc<App>, machine: &Machine, bot: &mphant_protocol::Bot, me
     }
     if problem.fix == Some(Fix::ChangeEngine) {
         let change = widgets::small_pill("Change engine", Pill::Normal);
-        change.set_tooltip_text(Some(if problem.voice { "Open the voice settings" } else { "Open the bot's settings" }));
+        change.set_tooltip_text(Some(if problem.voice {
+            "Open the voice settings"
+        } else {
+            "Open the bot's settings"
+        }));
         change.set_sensitive(usable);
         let (weak, to, voice) = (Rc::downgrade(app), bot_ref.clone(), problem.voice);
         change.connect_clicked(move |_| {
             let Some(app) = weak.upgrade() else { return };
-            if voice { app.show_voice_settings(&to.machine, false) } else { sheets::bot_sheet(&app, Some(to.clone())) }
+            if voice {
+                app.show_voice_settings(&to.machine, false)
+            } else {
+                sheets::bot_sheet(&app, Some(to.clone()))
+            }
         });
         actions.append(&change);
     }
@@ -738,15 +870,28 @@ pub fn approval_card(
     let card = widgets::card();
     let asker = state.asker(machine, approval);
     // In the bot's own chat its machine is already known.
-    let asker = if opens_chat && state.machines.len() > 1 { format!("{asker} on {}", machine.name()) } else { asker };
-    card.append(&widgets::card_title(&approval.title, &format!("{asker} asks before it does this")));
+    let asker = if opens_chat && state.machines.len() > 1 {
+        format!("{asker} on {}", machine.name())
+    } else {
+        asker
+    };
+    card.append(&widgets::card_title(
+        &approval.title,
+        &format!("{asker} asks before it does this"),
+    ));
     if !approval.detail.is_empty() {
         card.append(&widgets::well(&approval.detail));
     }
     let actions = widgets::hbox(8);
     if opens_chat && let Some(bot) = &approval.bot {
         let open = widgets::pill("Open chat", Pill::Plain);
-        let (weak, to) = (Rc::downgrade(app), BotRef { machine: machine.id.clone(), bot: bot.clone() });
+        let (weak, to) = (
+            Rc::downgrade(app),
+            BotRef {
+                machine: machine.id.clone(),
+                bot: bot.clone(),
+            },
+        );
         open.connect_clicked(move |_| {
             if let Some(app) = weak.upgrade() {
                 app.select_bot(to.clone());
@@ -755,12 +900,22 @@ pub fn approval_card(
         actions.append(&open);
     }
     if !machine.control {
-        actions.append(&widgets::label("This device is paired read-only", &["detail"]));
+        actions.append(&widgets::label(
+            "This device is paired read-only",
+            &["detail"],
+        ));
     }
     actions.append(&widgets::spacer());
     let deciding = state.deciding.contains(&(machine.id.clone(), approval.id));
     for (text, allow) in [("Deny", false), ("Allow", true)] {
-        let button = widgets::pill(text, if allow && primary { Pill::Primary } else { Pill::Normal });
+        let button = widgets::pill(
+            text,
+            if allow && primary {
+                Pill::Primary
+            } else {
+                Pill::Normal
+            },
+        );
         button.set_sensitive(machine.control && !deciding);
         let (weak, id, approval_id) = (Rc::downgrade(app), machine.id.clone(), approval.id);
         button.connect_clicked(move |_| {
@@ -771,6 +926,9 @@ pub fn approval_card(
         actions.append(&button);
     }
     card.append(&actions);
-    card.update_property(&[gtk::accessible::Property::Label(&format!("Approval: {}", approval.title))]);
+    card.update_property(&[gtk::accessible::Property::Label(&format!(
+        "Approval: {}",
+        approval.title
+    ))]);
     card
 }

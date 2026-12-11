@@ -9,9 +9,9 @@ use gtk::glib;
 use mphant_protocol::{Command, EngineChoice, EngineKind, PairingLink, Routine, ServerMessage};
 
 use crate::app::App;
+use crate::localhub;
 use crate::model::BotRef;
 use crate::widgets::{self, Pill, Sheet};
-use crate::localhub;
 
 /// A hub's refusal or failure, in its own words, for an action that has no
 /// form to show it in.
@@ -29,10 +29,24 @@ pub fn failure(app: &Rc<App>, message: &str) {
 
 /// A question with two answers. `destructive` makes the confirming button
 /// the danger one; that is the only place a destructive action is red.
-fn confirm(app: &Rc<App>, title: &str, message: &str, action: &str, destructive: bool, run: impl Fn(&Rc<App>) + 'static) {
+fn confirm(
+    app: &Rc<App>,
+    title: &str,
+    message: &str,
+    action: &str,
+    destructive: bool,
+    run: impl Fn(&Rc<App>) + 'static,
+) {
     let sheet = Sheet::new(title, message, 380);
     sheet.cancel("Cancel");
-    let button = widgets::pill(action, if destructive { Pill::Danger } else { Pill::Primary });
+    let button = widgets::pill(
+        action,
+        if destructive {
+            Pill::Danger
+        } else {
+            Pill::Primary
+        },
+    );
     let (weak, dialog) = (Rc::downgrade(app), sheet.dialog.clone());
     button.connect_clicked(move |_| {
         if let Some(app) = weak.upgrade() {
@@ -47,7 +61,9 @@ fn confirm(app: &Rc<App>, title: &str, message: &str, action: &str, destructive:
 /// Pairs a new machine with a link from `mphd pair`, or gives `repair` a
 /// new one.
 pub fn pairing(app: &Rc<App>, repair: Option<String>, link: Option<String>) {
-    let name_of = repair.as_ref().and_then(|id| app.state.borrow().machine(id).map(|m| m.name()));
+    let name_of = repair
+        .as_ref()
+        .and_then(|id| app.state.borrow().machine(id).map(|m| m.name()));
     let (title, message) = match &name_of {
         Some(name) => (
             format!("Pair “{name}” again"),
@@ -70,15 +86,30 @@ pub fn pairing(app: &Rc<App>, repair: Option<String>, link: Option<String>) {
     let line = widgets::hbox(8);
     line.append(&link_entry);
     line.append(&paste);
-    sheet.content.append(&widgets::field("Pairing link", &line, None));
+    sheet
+        .content
+        .append(&widgets::field("Pairing link", &line, None));
     let address = widgets::label("Shown once a link is pasted", &["detail"]);
-    sheet.content.append(&widgets::field("Hub address", &address, None));
+    sheet
+        .content
+        .append(&widgets::field("Hub address", &address, None));
     let name = widgets::entry("");
     if repair.is_none() {
-        sheet.content.append(&widgets::field("Name", &name, Some("Optional; the hub's name otherwise")));
+        sheet.content.append(&widgets::field(
+            "Name",
+            &name,
+            Some("Optional; the hub's name otherwise"),
+        ));
     }
     sheet.cancel("Cancel");
-    let pair = widgets::pill(if repair.is_some() { "Pair again" } else { "Add" }, Pill::Primary);
+    let pair = widgets::pill(
+        if repair.is_some() {
+            "Pair again"
+        } else {
+            "Add"
+        },
+        Pill::Primary,
+    );
     pair.set_sensitive(false);
     sheet.actions.append(&pair);
     widgets::submits(&pair, &[link_entry.upcast_ref(), name.upcast_ref()]);
@@ -109,11 +140,13 @@ pub fn pairing(app: &Rc<App>, repair: Option<String>, link: Option<String>) {
     let (entry, focus) = (link_entry.clone(), link_entry.clone());
     paste.connect_clicked(move |button| {
         let entry = entry.clone();
-        button.clipboard().read_text_async(None::<&gtk::gio::Cancellable>, move |text| {
-            if let Ok(Some(text)) = text {
-                entry.set_text(text.trim());
-            }
-        });
+        button
+            .clipboard()
+            .read_text_async(None::<&gtk::gio::Cancellable>, move |text| {
+                if let Ok(Some(text)) = text {
+                    entry.set_text(text.trim());
+                }
+            });
     });
     let sheet = Rc::new(sheet);
     let (weak, held) = (Rc::downgrade(app), sheet.clone());
@@ -142,8 +175,17 @@ pub fn pairing(app: &Rc<App>, repair: Option<String>, link: Option<String>) {
 }
 
 pub fn rename(app: &Rc<App>, machine: &str) {
-    let current = app.state.borrow().machine(machine).and_then(|m| m.custom_name.clone()).unwrap_or_default();
-    let sheet = Sheet::new("Rename machine", "The name is only used in this app. Leave it empty to use the hub's name.", 380);
+    let current = app
+        .state
+        .borrow()
+        .machine(machine)
+        .and_then(|m| m.custom_name.clone())
+        .unwrap_or_default();
+    let sheet = Sheet::new(
+        "Rename machine",
+        "The name is only used in this app. Leave it empty to use the hub's name.",
+        380,
+    );
     let name = widgets::entry("");
     name.set_text(&current);
     sheet.content.append(&widgets::field("Name", &name, None));
@@ -163,7 +205,12 @@ pub fn rename(app: &Rc<App>, machine: &str) {
 }
 
 pub fn remove_machine(app: &Rc<App>, machine: &str) {
-    let name = app.state.borrow().machine(machine).map(|m| m.name()).unwrap_or_default();
+    let name = app
+        .state
+        .borrow()
+        .machine(machine)
+        .map(|m| m.name())
+        .unwrap_or_default();
     let id = machine.to_owned();
     confirm(
         app,
@@ -176,7 +223,13 @@ pub fn remove_machine(app: &Rc<App>, machine: &str) {
 }
 
 pub fn new_conversation(app: &Rc<App>, bot: BotRef) {
-    let title = app.state.borrow().machine(&bot.machine).and_then(|m| m.bot(&bot.bot)).map(|b| b.title.clone()).unwrap_or_default();
+    let title = app
+        .state
+        .borrow()
+        .machine(&bot.machine)
+        .and_then(|m| m.bot(&bot.bot))
+        .map(|b| b.title.clone())
+        .unwrap_or_default();
     confirm(
         app,
         &format!("Start over with “{title}”?"),
@@ -188,7 +241,13 @@ pub fn new_conversation(app: &Rc<App>, bot: BotRef) {
 }
 
 pub fn remove_bot(app: &Rc<App>, bot: BotRef) {
-    let title = app.state.borrow().machine(&bot.machine).and_then(|m| m.bot(&bot.bot)).map(|b| b.title.clone()).unwrap_or_default();
+    let title = app
+        .state
+        .borrow()
+        .machine(&bot.machine)
+        .and_then(|m| m.bot(&bot.bot))
+        .map(|b| b.title.clone())
+        .unwrap_or_default();
     confirm(
         app,
         &format!("Remove “{title}”?"),
@@ -236,7 +295,9 @@ pub fn pair_phone(app: &Rc<App>) {
     ));
     let name = widgets::entry("phone");
     name.set_text("phone");
-    sheet.content.append(&widgets::field("Device name", &name, None));
+    sheet
+        .content
+        .append(&widgets::field("Device name", &name, None));
     let code_box = widgets::vbox(12);
     sheet.content.append(&code_box);
     sheet.cancel("Close");
@@ -260,7 +321,10 @@ pub fn pair_phone(app: &Rc<App>) {
                     copy.set_halign(gtk::Align::Center);
                     copy.connect_clicked(move |button| button.clipboard().set_text(&link));
                     code_box.append(&copy);
-                    code_box.append(&widgets::text("The code and the link are a credential, shown once.", &["detail"]));
+                    code_box.append(&widgets::text(
+                        "The code and the link are a credential, shown once.",
+                        &["detail"],
+                    ));
                     button.set_visible(false);
                 }
                 Err(why) => {
@@ -281,9 +345,15 @@ fn qr_code(text: &str) -> gtk::DrawingArea {
     area.set_content_height(220);
     area.set_halign(gtk::Align::Center);
     area.update_property(&[gtk::accessible::Property::Label("Pairing code")]);
-    let Ok(code) = qrcode::QrCode::new(text.as_bytes()) else { return area };
+    let Ok(code) = qrcode::QrCode::new(text.as_bytes()) else {
+        return area;
+    };
     let width = code.width();
-    let dark: Vec<bool> = code.to_colors().iter().map(|c| *c == qrcode::Color::Dark).collect();
+    let dark: Vec<bool> = code
+        .to_colors()
+        .iter()
+        .map(|c| *c == qrcode::Color::Dark)
+        .collect();
     area.set_draw_func(move |_, cairo, w, h| {
         let quiet = 2.0;
         let cell = w.min(h) as f64 / (width as f64 + 2.0 * quiet);
@@ -311,11 +381,17 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
         .filter(|m| m.connected() && m.control)
         .map(|m| (m.id.clone(), m.name()))
         .collect();
-    let edited = editing.as_ref().and_then(|r| state.machine(&r.machine)).and_then(|m| editing.as_ref().and_then(|r| m.bot(&r.bot)).cloned());
+    let edited = editing
+        .as_ref()
+        .and_then(|r| state.machine(&r.machine))
+        .and_then(|m| editing.as_ref().and_then(|r| m.bot(&r.bot)).cloned());
     let preferred = state.selected_machine().map(|m| m.id.clone());
     drop(state);
     if editing.is_none() && choices.is_empty() {
-        failure(app, "No machine this device may make a bot on is connected.");
+        failure(
+            app,
+            "No machine this device may make a bot on is connected.",
+        );
         return;
     }
     let heading = match &edited {
@@ -327,12 +403,17 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
         "A bot keeps its instructions, memory and conversation whichever engine answers for it.",
         520,
     ));
-    let machine_select = widgets::select(&choices.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>(), 0);
+    let machine_select = widgets::select(
+        &choices.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>(),
+        0,
+    );
     if editing.is_none() && choices.len() > 1 {
         if let Some(index) = preferred.and_then(|p| choices.iter().position(|(id, _)| *id == p)) {
             machine_select.set_selected(index as u32);
         }
-        sheet.content.append(&widgets::field("Machine", &machine_select, None));
+        sheet
+            .content
+            .append(&widgets::field("Machine", &machine_select, None));
     }
     let name = widgets::entry("a-z, 0-9 and -");
     if editing.is_none() {
@@ -342,24 +423,48 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
     sheet.content.append(&widgets::field("Title", &title, None));
     let engine = widgets::select(&[], 0);
     engine.set_hexpand(true);
-    sheet.content.append(&widgets::field("Engine", &engine, None));
+    sheet
+        .content
+        .append(&widgets::field("Engine", &engine, None));
     let model = widgets::entry("The provider's name for it");
     let model_field = widgets::field("Model", &model, None);
     sheet.content.append(&model_field);
     let key = gtk::PasswordEntry::new();
     key.set_show_peek_icon(true);
-    let key_field = widgets::field("API key", &key, Some("Goes to the hub's vault, not kept on this computer"));
+    let key_field = widgets::field(
+        "API key",
+        &key,
+        Some("Goes to the hub's vault, not kept on this computer"),
+    );
     sheet.content.append(&key_field);
     let cwd = widgets::entry("");
-    sheet.content.append(&widgets::field("Working directory", &cwd, Some("Optional; the bot's own directory otherwise")));
+    sheet.content.append(&widgets::field(
+        "Working directory",
+        &cwd,
+        Some("Optional; the bot's own directory otherwise"),
+    ));
     let (instructions_box, instructions) = widgets::text_area("", 120);
-    sheet.content.append(&widgets::field("Instructions", &instructions_box, None));
+    sheet
+        .content
+        .append(&widgets::field("Instructions", &instructions_box, None));
     let spinner = widgets::spinner();
     sheet.actions.append(&spinner);
     sheet.cancel("Cancel");
-    let submit = widgets::pill(if editing.is_some() { "Save" } else { "Create" }, Pill::Primary);
+    let submit = widgets::pill(
+        if editing.is_some() { "Save" } else { "Create" },
+        Pill::Primary,
+    );
     sheet.actions.append(&submit);
-    widgets::submits(&submit, &[name.upcast_ref(), title.upcast_ref(), model.upcast_ref(), key.upcast_ref(), cwd.upcast_ref()]);
+    widgets::submits(
+        &submit,
+        &[
+            name.upcast_ref(),
+            title.upcast_ref(),
+            model.upcast_ref(),
+            key.upcast_ref(),
+            cwd.upcast_ref(),
+        ],
+    );
     if let Some(bot) = &edited {
         title.set_text(&bot.title);
         model.set_text(bot.model.as_deref().unwrap_or(""));
@@ -369,33 +474,51 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
     let engines: Rc<RefCell<Vec<EngineChoice>>> = Rc::default();
     let names: Rc<RefCell<Vec<String>>> = Rc::default();
     let machine_id = {
-        let (choices, editing, machine_select) = (choices.clone(), editing.clone(), machine_select.clone());
+        let (choices, editing, machine_select) =
+            (choices.clone(), editing.clone(), machine_select.clone());
         move || match &editing {
             Some(r) => Some(r.machine.clone()),
-            None => choices.get(machine_select.selected() as usize).map(|(id, _)| id.clone()),
+            None => choices
+                .get(machine_select.selected() as usize)
+                .map(|(id, _)| id.clone()),
         }
     };
     let selected = {
         let (engines, names, engine) = (engines.clone(), names.clone(), engine.clone());
         move || {
-            let name = names.borrow().get(engine.selected() as usize).cloned().unwrap_or_default();
+            let name = names
+                .borrow()
+                .get(engine.selected() as usize)
+                .cloned()
+                .unwrap_or_default();
             let choice = engines.borrow().iter().find(|e| e.name == name).cloned();
             (name, choice)
         }
     };
     let was_provider = edited.as_ref().is_some_and(|b| b.model.is_some());
     let refresh = {
-        let (selected, model_field, key_field, submit, name, title, model) =
-            (selected.clone(), model_field.clone(), key_field.clone(), submit.clone(), name.clone(), title.clone(), model.clone());
+        let (selected, model_field, key_field, submit, name, title, model) = (
+            selected.clone(),
+            model_field.clone(),
+            key_field.clone(),
+            submit.clone(),
+            name.clone(),
+            title.clone(),
+            model.clone(),
+        );
         let creating = editing.is_none();
         move || {
             let (engine, choice) = selected();
-            let provider = choice.as_ref().map_or(was_provider, |c| c.kind == EngineKind::Provider);
+            let provider = choice
+                .as_ref()
+                .map_or(was_provider, |c| c.kind == EngineKind::Provider);
             model_field.set_visible(provider);
             key_field.set_visible(provider && choice.as_ref().is_some_and(|c| !c.ready));
             let named = !creating || !name.text().trim().is_empty();
             let modelled = !provider || !model.text().trim().is_empty();
-            submit.set_sensitive(named && modelled && !engine.is_empty() && !title.text().trim().is_empty());
+            submit.set_sensitive(
+                named && modelled && !engine.is_empty() && !title.text().trim().is_empty(),
+            );
         }
     };
     for entry in [&name, &title, &model] {
@@ -424,9 +547,21 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
             let Some(machine) = machine_id() else { return };
             spinner.set_visible(true);
             let instructions_sheet = sheet.clone();
-            let (sheet, engines, names, engine, refresh, spinner, edited_engine) =
-                (sheet.clone(), engines.clone(), names.clone(), engine.clone(), refresh.clone(), spinner.clone(), edited_engine.clone());
-            let machine_name = app.state.borrow().machine(&machine).map(|m| m.name()).unwrap_or_default();
+            let (sheet, engines, names, engine, refresh, spinner, edited_engine) = (
+                sheet.clone(),
+                engines.clone(),
+                names.clone(),
+                engine.clone(),
+                refresh.clone(),
+                spinner.clone(),
+                edited_engine.clone(),
+            );
+            let machine_name = app
+                .state
+                .borrow()
+                .machine(&machine)
+                .map(|m| m.name())
+                .unwrap_or_default();
             app.call(&machine, Command::Engines, move |_, answer| {
                 spinner.set_visible(false);
                 let list = match answer {
@@ -439,14 +574,24 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
                 };
                 // Harnesses first, then model providers; an engine the hub
                 // does not offer by name stays as it was typed.
-                let mut ordered: Vec<EngineChoice> = list.iter().filter(|e| e.kind == EngineKind::Harness).cloned().collect();
-                ordered.extend(list.iter().filter(|e| e.kind == EngineKind::Provider).cloned());
+                let mut ordered: Vec<EngineChoice> = list
+                    .iter()
+                    .filter(|e| e.kind == EngineKind::Harness)
+                    .cloned()
+                    .collect();
+                ordered.extend(
+                    list.iter()
+                        .filter(|e| e.kind == EngineKind::Provider)
+                        .cloned(),
+                );
                 let mut labels: Vec<String> = ordered
                     .iter()
                     .map(|c| match (c.ready, c.kind) {
                         (true, _) => c.name.clone(),
                         (false, EngineKind::Provider) => format!("{} — needs an API key", c.name),
-                        (false, EngineKind::Harness) => format!("{} — not installed on {machine_name}", c.name),
+                        (false, EngineKind::Harness) => {
+                            format!("{} — not installed on {machine_name}", c.name)
+                        }
                     })
                     .collect();
                 let mut keys: Vec<String> = ordered.iter().map(|c| c.name.clone()).collect();
@@ -458,7 +603,9 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
                 }
                 let chosen = match &edited_engine {
                     Some(e) => keys.iter().position(|k| k == e),
-                    None => ordered.iter().position(|c| c.ready && c.kind == EngineKind::Harness),
+                    None => ordered
+                        .iter()
+                        .position(|c| c.ready && c.kind == EngineKind::Harness),
                 }
                 .unwrap_or(0);
                 *engines.borrow_mut() = ordered;
@@ -470,11 +617,19 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
             });
             if let Some(bot) = &editing {
                 let (sheet, instructions) = (instructions_sheet, instructions.clone());
-                app.call(&machine, Command::Instructions { bot: bot.bot.clone() }, move |_, answer| match answer {
-                    Ok(ServerMessage::Text { text, .. }) => instructions.buffer().set_text(&text),
-                    Ok(_) => {}
-                    Err(why) => sheet.fail(&why),
-                });
+                app.call(
+                    &machine,
+                    Command::Instructions {
+                        bot: bot.bot.clone(),
+                    },
+                    move |_, answer| match answer {
+                        Ok(ServerMessage::Text { text, .. }) => {
+                            instructions.buffer().set_text(&text)
+                        }
+                        Ok(_) => {}
+                        Err(why) => sheet.fail(&why),
+                    },
+                );
             }
         }
     };
@@ -483,13 +638,19 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
     machine_select.connect_selected_notify(move |_| reload());
     refresh();
 
-    let first_field = if editing.is_some() { title.clone() } else { name.clone() };
+    let first_field = if editing.is_some() {
+        title.clone()
+    } else {
+        name.clone()
+    };
     let (weak, held) = (Rc::downgrade(app), sheet.clone());
     submit.connect_clicked(move |button| {
         let Some(app) = weak.upgrade() else { return };
         let Some(machine) = machine_id() else { return };
         let (engine_name, choice) = selected();
-        let provider = choice.as_ref().map_or(was_provider, |c| c.kind == EngineKind::Provider);
+        let provider = choice
+            .as_ref()
+            .map_or(was_provider, |c| c.kind == EngineKind::Provider);
         let model_name = model.text().trim().to_owned();
         let cwd_text = cwd.text().trim().to_owned();
         let typed_key = key.text().trim().to_owned();
@@ -518,7 +679,10 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
         };
         button.set_sensitive(false);
         let (sheet, button, editing) = (held.clone(), button.clone(), editing.clone());
-        let created = BotRef { machine: machine.clone(), bot: name_text };
+        let created = BotRef {
+            machine: machine.clone(),
+            bot: name_text,
+        };
         let make = move |app: &Rc<App>| {
             let target = machine.clone();
             app.call(&target, command, move |app, answer| match answer {
@@ -544,10 +708,17 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
         };
         if provider && choice.as_ref().is_some_and(|c| !c.ready) && !typed_key.is_empty() {
             let (sheet, target) = (held.clone(), machine_id().unwrap_or_default());
-            app.call(&target, Command::SetSecret { name: engine_name, secret: typed_key }, move |app, answer| match answer {
-                Ok(_) => make(app),
-                Err(why) => sheet.fail(&why),
-            });
+            app.call(
+                &target,
+                Command::SetSecret {
+                    name: engine_name,
+                    secret: typed_key,
+                },
+                move |app, answer| match answer {
+                    Ok(_) => make(app),
+                    Err(why) => sheet.fail(&why),
+                },
+            );
         } else {
             make(&app);
         }
@@ -559,14 +730,21 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
 /// Takes the key a problem asks for and stores it in the hub's vault. The
 /// key goes to the hub and nowhere else, and is not kept.
 pub fn add_key(app: &Rc<App>, machine: &str, bot: &str, sentence: &str, secret: &str) {
-    let name = app.state.borrow().machine(machine).map(|m| m.name()).unwrap_or_default();
+    let name = app
+        .state
+        .borrow()
+        .machine(machine)
+        .map(|m| m.name())
+        .unwrap_or_default();
     let sheet = Rc::new(Sheet::new("Add key", sentence, 380));
     let key = gtk::PasswordEntry::new();
     key.set_show_peek_icon(true);
     sheet.content.append(&widgets::field(
         "API key",
         &key,
-        Some(&format!("Goes to the vault of the hub on “{name}” as “{secret}”, not kept on this computer")),
+        Some(&format!(
+            "Goes to the vault of the hub on “{name}” as “{secret}”, not kept on this computer"
+        )),
     ));
     sheet.cancel("Cancel");
     let add = widgets::pill("Add", Pill::Primary);
@@ -575,13 +753,28 @@ pub fn add_key(app: &Rc<App>, machine: &str, bot: &str, sentence: &str, secret: 
     widgets::submits(&add, &[key.upcast_ref()]);
     let button = add.clone();
     key.connect_changed(move |key| button.set_sensitive(!key.text().trim().is_empty()));
-    let (weak, held, machine, bot, secret) = (Rc::downgrade(app), sheet.clone(), machine.to_owned(), bot.to_owned(), secret.to_owned());
+    let (weak, held, machine, bot, secret) = (
+        Rc::downgrade(app),
+        sheet.clone(),
+        machine.to_owned(),
+        bot.to_owned(),
+        secret.to_owned(),
+    );
     let typed = key.clone();
     add.connect_clicked(move |button| {
         let Some(app) = weak.upgrade() else { return };
         button.set_sensitive(false);
-        let command = Command::SetSecret { name: secret.clone(), secret: typed.text().trim().to_owned() };
-        let (sheet, button, machine_id, bot, secret) = (held.clone(), button.clone(), machine.clone(), bot.clone(), secret.clone());
+        let command = Command::SetSecret {
+            name: secret.clone(),
+            secret: typed.text().trim().to_owned(),
+        };
+        let (sheet, button, machine_id, bot, secret) = (
+            held.clone(),
+            button.clone(),
+            machine.clone(),
+            bot.clone(),
+            secret.clone(),
+        );
         app.call(&machine, command, move |app, answer| match answer {
             Ok(_) => {
                 if let Some(m) = app.state.borrow_mut().machine_mut(&machine_id) {
@@ -602,7 +795,11 @@ pub fn add_key(app: &Rc<App>, machine: &str, bot: &str, sentence: &str, secret: 
 
 /// The error behind a problem message, as the hub kept it.
 pub fn problem_detail(app: &Rc<App>, bot: &BotRef, seq: u64) {
-    let sheet = Rc::new(Sheet::new("Details", "The error as the hub recorded it, with keys and tokens removed.", 520));
+    let sheet = Rc::new(Sheet::new(
+        "Details",
+        "The error as the hub recorded it, with keys and tokens removed.",
+        520,
+    ));
     let body = widgets::vbox(0);
     body.append(&widgets::loading_line("Fetching"));
     sheet.content.append(&body);
@@ -614,18 +811,25 @@ pub fn problem_detail(app: &Rc<App>, bot: &BotRef, seq: u64) {
     let held = detail.clone();
     copy.connect_clicked(move |button| button.clipboard().set_text(&held.borrow()));
     let (button, sheet_held) = (copy.clone(), sheet.clone());
-    app.call(&bot.machine, Command::ProblemDetail { bot: bot.bot.clone(), problem: Some(seq) }, move |_, answer| {
-        widgets::clear(&body);
-        match answer {
-            Ok(ServerMessage::Text { text, .. }) => {
-                body.append(&widgets::wrapping_well(&text));
-                *detail.borrow_mut() = text;
-                button.set_sensitive(true);
+    app.call(
+        &bot.machine,
+        Command::ProblemDetail {
+            bot: bot.bot.clone(),
+            problem: Some(seq),
+        },
+        move |_, answer| {
+            widgets::clear(&body);
+            match answer {
+                Ok(ServerMessage::Text { text, .. }) => {
+                    body.append(&widgets::wrapping_well(&text));
+                    *detail.borrow_mut() = text;
+                    button.set_sensitive(true);
+                }
+                Ok(_) => {}
+                Err(why) => sheet_held.fail(&why),
             }
-            Ok(_) => {}
-            Err(why) => sheet_held.fail(&why),
-        }
-    });
+        },
+    );
     sheet.present(&app.window);
 }
 
@@ -644,27 +848,45 @@ fn routine_detail(routine: &Routine) -> String {
 /// The bot's routines: what it does by itself, and when.
 pub fn routines(app: &Rc<App>, bot: BotRef) {
     let state = app.state.borrow();
-    let Some(machine) = state.machine(&bot.machine) else { return };
-    let Some(found) = machine.bot(&bot.bot) else { return };
+    let Some(machine) = state.machine(&bot.machine) else {
+        return;
+    };
+    let Some(found) = machine.bot(&bot.bot) else {
+        return;
+    };
     let control = machine.control;
     let routines = found.routines.clone();
     let title = found.title.clone();
     drop(state);
-    let sheet = Rc::new(Sheet::new("Routines", &format!("What {title} does by itself, and when"), 520));
+    let sheet = Rc::new(Sheet::new(
+        "Routines",
+        &format!("What {title} does by itself, and when"),
+        520,
+    ));
     if routines.is_empty() {
-        sheet.content.append(&widgets::label("No routines yet", &["detail"]));
+        sheet
+            .content
+            .append(&widgets::label("No routines yet", &["detail"]));
     } else {
         let rows: Vec<gtk::Widget> = routines
             .iter()
             .map(|routine| {
                 let remove = widgets::small_pill("Remove", Pill::Normal);
                 remove.set_sensitive(control);
-                let (weak, at, name, held) = (Rc::downgrade(app), bot.clone(), routine.name.clone(), sheet.clone());
+                let (weak, at, name, held) = (
+                    Rc::downgrade(app),
+                    bot.clone(),
+                    routine.name.clone(),
+                    sheet.clone(),
+                );
                 remove.connect_clicked(move |button| {
                     let Some(app) = weak.upgrade() else { return };
                     button.set_sensitive(false);
                     let (sheet, row) = (held.clone(), button.parent());
-                    let command = Command::RemoveRoutine { bot: at.bot.clone(), routine: name.clone() };
+                    let command = Command::RemoveRoutine {
+                        bot: at.bot.clone(),
+                        routine: name.clone(),
+                    };
                     app.call(&at.machine, command, move |_, answer| match answer {
                         Ok(_) => {
                             if let Some(row) = row {
@@ -674,7 +896,11 @@ pub fn routines(app: &Rc<App>, bot: BotRef) {
                         Err(why) => sheet.fail(&why),
                     });
                 });
-                widgets::settings_row(&routine.name, &routine_detail(routine), Some(remove.upcast_ref()))
+                widgets::settings_row(
+                    &routine.name,
+                    &routine_detail(routine),
+                    Some(remove.upcast_ref()),
+                )
             })
             .collect();
         let group = widgets::vbox(0);
@@ -685,7 +911,10 @@ pub fn routines(app: &Rc<App>, bot: BotRef) {
         sheet.content.append(&group);
     }
     if !control {
-        sheet.content.append(&widgets::label("This device is paired read-only", &["detail"]));
+        sheet.content.append(&widgets::label(
+            "This device is paired read-only",
+            &["detail"],
+        ));
     }
     let add = widgets::pill("Add routine", Pill::Normal);
     add.set_sensitive(control);
@@ -713,8 +942,13 @@ fn new_routine(app: &Rc<App>, bot: BotRef, title: String) {
     let name = widgets::entry("a-z, 0-9 and -");
     sheet.content.append(&widgets::field("Name", &name, None));
     let (what_box, what) = widgets::text_area("", 72);
-    sheet.content.append(&widgets::field("What", &what_box, None));
-    let timing = widgets::select(&["At a time of day".to_owned(), "On an interval".to_owned()], 0);
+    sheet
+        .content
+        .append(&widgets::field("What", &what_box, None));
+    let timing = widgets::select(
+        &["At a time of day".to_owned(), "On an interval".to_owned()],
+        0,
+    );
     sheet.content.append(&widgets::field("Runs", &timing, None));
     let time = widgets::entry("HH:MM");
     time.set_text("08:00");
@@ -725,7 +959,13 @@ fn new_routine(app: &Rc<App>, bot: BotRef, title: String) {
     let toggles: Vec<gtk::ToggleButton> = DAYS
         .iter()
         .map(|day| {
-            let toggle = gtk::ToggleButton::with_label(&day[..1].to_uppercase().chars().chain(day[1..].chars()).collect::<String>());
+            let toggle = gtk::ToggleButton::with_label(
+                &day[..1]
+                    .to_uppercase()
+                    .chars()
+                    .chain(day[1..].chars())
+                    .collect::<String>(),
+            );
             toggle.add_css_class("pill");
             toggle.add_css_class("small");
             days.append(&toggle);
@@ -747,10 +987,19 @@ fn new_routine(app: &Rc<App>, bot: BotRef, title: String) {
     let until = widgets::entry("YYYY-MM-DD");
     let group = widgets::vbox(0);
     group.add_css_class("group");
-    group.append(&widgets::settings_row("Report only", "Change nothing; only tell me what it found", Some(report.upcast_ref())));
-    group.append(&widgets::settings_row("Last day", "Optional", Some(until.upcast_ref())));
+    group.append(&widgets::settings_row(
+        "Report only",
+        "Change nothing; only tell me what it found",
+        Some(report.upcast_ref()),
+    ));
+    group.append(&widgets::settings_row(
+        "Last day",
+        "Optional",
+        Some(until.upcast_ref()),
+    ));
     sheet.content.append(&group);
-    let (time_field_held, days_held, every_held) = (time_field.clone(), days_field.clone(), every_field.clone());
+    let (time_field_held, days_held, every_held) =
+        (time_field.clone(), days_field.clone(), every_field.clone());
     timing.connect_selected_notify(move |timing| {
         let interval = timing.selected() == 1;
         time_field_held.set_visible(!interval);
@@ -760,7 +1009,10 @@ fn new_routine(app: &Rc<App>, bot: BotRef, title: String) {
     sheet.cancel("Cancel");
     let add = widgets::pill("Add", Pill::Primary);
     sheet.actions.append(&add);
-    widgets::submits(&add, &[name.upcast_ref(), time.upcast_ref(), until.upcast_ref()]);
+    widgets::submits(
+        &add,
+        &[name.upcast_ref(), time.upcast_ref(), until.upcast_ref()],
+    );
     let (weak, held) = (Rc::downgrade(app), sheet.clone());
     add.connect_clicked(move |button| {
         let Some(app) = weak.upgrade() else { return };
@@ -772,23 +1024,40 @@ fn new_routine(app: &Rc<App>, bot: BotRef, title: String) {
             days: if interval {
                 Vec::new()
             } else {
-                DAYS.iter().zip(&toggles).filter(|(_, t)| t.is_active()).map(|(d, _)| d.to_string()).collect()
+                DAYS.iter()
+                    .zip(&toggles)
+                    .filter(|(_, t)| t.is_active())
+                    .map(|(d, _)| d.to_string())
+                    .collect()
             },
-            every: interval.then(|| format!("{}{}", every.value() as u32, if unit.selected() == 1 { "h" } else { "m" })),
+            every: interval.then(|| {
+                format!(
+                    "{}{}",
+                    every.value() as u32,
+                    if unit.selected() == 1 { "h" } else { "m" }
+                )
+            }),
             report: report.is_active(),
             until: Some(until.text().trim().to_owned()).filter(|u| !u.is_empty()),
         };
         button.set_sensitive(false);
         let (sheet, button) = (held.clone(), button.clone());
-        app.call(&bot.machine, Command::SetRoutine { bot: bot.bot.clone(), routine }, move |_, answer| match answer {
-            Ok(_) => {
-                sheet.dialog.close();
-            }
-            Err(why) => {
-                sheet.fail(&why);
-                button.set_sensitive(true);
-            }
-        });
+        app.call(
+            &bot.machine,
+            Command::SetRoutine {
+                bot: bot.bot.clone(),
+                routine,
+            },
+            move |_, answer| match answer {
+                Ok(_) => {
+                    sheet.dialog.close();
+                }
+                Err(why) => {
+                    sheet.fail(&why);
+                    button.set_sensitive(true);
+                }
+            },
+        );
     });
     sheet.present(&app.window);
 }

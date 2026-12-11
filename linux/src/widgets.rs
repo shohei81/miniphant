@@ -90,7 +90,11 @@ pub fn mark(mark: Mark) -> gtk::Box {
                 dot.add_css_class("unseen");
             }
             slot.append(&dot);
-            let says = if mark == Mark::Attention { "waits for you" } else { "finished" };
+            let says = if mark == Mark::Attention {
+                "waits for you"
+            } else {
+                "finished"
+            };
             slot.update_property(&[gtk::accessible::Property::Description(says)]);
         }
     }
@@ -414,7 +418,9 @@ pub fn text_area(initial: &str, height: i32) -> (gtk::ScrolledWindow, gtk::TextV
 
 pub fn text_of(view: &gtk::TextView) -> String {
     let buffer = view.buffer();
-    buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()
+    buffer
+        .text(&buffer.start_iter(), &buffer.end_iter(), false)
+        .to_string()
 }
 
 /// A choice among a few options; returns the control and its index.
@@ -462,7 +468,12 @@ impl Sheet {
         actions.set_halign(gtk::Align::End);
         body.append(&actions);
         dialog.set_child(Some(&body));
-        Self { dialog, content, actions, failure }
+        Self {
+            dialog,
+            content,
+            actions,
+            failure,
+        }
     }
 
     pub fn fail(&self, message: &str) {
@@ -559,7 +570,9 @@ impl Composer {
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&composer);
         keys.connect_key_pressed(move |_, key, _, state| {
-            let Some(composer) = weak.upgrade() else { return glib::Propagation::Proceed };
+            let Some(composer) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
             let enter = matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter);
             if enter && !state.contains(gtk::gdk::ModifierType::SHIFT_MASK) {
                 composer.send();
@@ -617,11 +630,17 @@ impl Composer {
         let typed = !self.draft().trim().is_empty();
         self.placeholder.set_visible(self.draft().is_empty());
         let stop = self.can_stop.get() && !typed;
-        self.button.set_icon_name(if stop { "mph-stop-symbolic" } else { "mph-send-symbolic" });
+        self.button.set_icon_name(if stop {
+            "mph-stop-symbolic"
+        } else {
+            "mph-send-symbolic"
+        });
         let says = if stop { "Stop" } else { "Send" };
         self.button.set_tooltip_text(Some(says));
-        self.button.update_property(&[gtk::accessible::Property::Label(says)]);
-        self.button.set_sensitive(self.enabled.get() && (typed || stop));
+        self.button
+            .update_property(&[gtk::accessible::Property::Label(says)]);
+        self.button
+            .set_sensitive(self.enabled.get() && (typed || stop));
     }
 
     fn press(&self) {
@@ -703,7 +722,11 @@ impl SearchField {
         let closing = on_close.clone();
         keys.connect_key_pressed(move |_, key, _, state| match key {
             gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter => {
-                step(if state.contains(gtk::gdk::ModifierType::SHIFT_MASK) { -1 } else { 1 });
+                step(if state.contains(gtk::gdk::ModifierType::SHIFT_MASK) {
+                    -1
+                } else {
+                    1
+                });
                 glib::Propagation::Stop
             }
             gtk::gdk::Key::Escape => {
@@ -739,9 +762,14 @@ pub fn find_all(haystack: &str, needle: &str) -> Vec<(usize, usize)> {
     // Lowercasing can change byte lengths; only then is the text searched
     // as it is.
     if hay.len() != haystack.len() {
-        return haystack.match_indices(&needle).map(|(at, m)| (at, at + m.len())).collect();
+        return haystack
+            .match_indices(&needle)
+            .map(|(at, m)| (at, at + m.len()))
+            .collect();
     }
-    hay.match_indices(&needle).map(|(at, m)| (at, at + m.len())).collect()
+    hay.match_indices(&needle)
+        .map(|(at, m)| (at, at + m.len()))
+        .collect()
 }
 
 #[cfg(test)]
@@ -750,7 +778,10 @@ mod tests {
 
     #[test]
     fn search_ignores_case() {
-        assert_eq!(find_all("Mail mail MAIL", "mail"), [(0, 4), (5, 9), (10, 14)]);
+        assert_eq!(
+            find_all("Mail mail MAIL", "mail"),
+            [(0, 4), (5, 9), (10, 14)]
+        );
         assert_eq!(find_all("abc", ""), []);
     }
 }

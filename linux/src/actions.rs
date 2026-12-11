@@ -11,7 +11,12 @@ use crate::model::{BotRef, Tab};
 use crate::notify::Target;
 use crate::sheets;
 
-fn action(app: &Rc<App>, group: &impl IsA<gio::ActionMap>, name: &str, run: impl Fn(&Rc<App>) + 'static) {
+fn action(
+    app: &Rc<App>,
+    group: &impl IsA<gio::ActionMap>,
+    name: &str,
+    run: impl Fn(&Rc<App>) + 'static,
+) {
     let action = gio::SimpleAction::new(name, None);
     let weak = Rc::downgrade(app);
     action.connect_activate(move |_, _| {
@@ -22,7 +27,12 @@ fn action(app: &Rc<App>, group: &impl IsA<gio::ActionMap>, name: &str, run: impl
     group.add_action(&action);
 }
 
-fn action_with(app: &Rc<App>, group: &impl IsA<gio::ActionMap>, name: &str, run: impl Fn(&Rc<App>, String) + 'static) {
+fn action_with(
+    app: &Rc<App>,
+    group: &impl IsA<gio::ActionMap>,
+    name: &str,
+    run: impl Fn(&Rc<App>, String) + 'static,
+) {
     let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
     let weak = Rc::downgrade(app);
     action.connect_activate(move |_, value| {
@@ -35,15 +45,24 @@ fn action_with(app: &Rc<App>, group: &impl IsA<gio::ActionMap>, name: &str, run:
 
 fn bot_ref(value: &str) -> Option<BotRef> {
     let parts = app::parts(value);
-    let [machine, bot] = parts.as_slice() else { return None };
-    Some(BotRef { machine: machine.clone(), bot: bot.clone() })
+    let [machine, bot] = parts.as_slice() else {
+        return None;
+    };
+    Some(BotRef {
+        machine: machine.clone(),
+        bot: bot.clone(),
+    })
 }
 
 pub fn install(app: &Rc<App>) {
     let window = &app.window;
     action(app, window, "new-bot", |app| sheets::bot_sheet(app, None));
-    action(app, window, "add-machine", |app| sheets::pairing(app, None, None));
-    action(app, window, "settings", |app| app.open_settings(SettingsPage::General));
+    action(app, window, "add-machine", |app| {
+        sheets::pairing(app, None, None)
+    });
+    action(app, window, "settings", |app| {
+        app.open_settings(SettingsPage::General)
+    });
     action(app, window, "close-settings", |app| app.close_settings());
     action(app, window, "find", |app| app.find(0));
     action(app, window, "find-next", |app| app.find(1));
@@ -56,10 +75,18 @@ pub fn install(app: &Rc<App>) {
         };
         app.show_tab(tab);
     });
-    action_with(app, window, "pair-again", |app, machine| app.pair_again(&machine));
-    action_with(app, window, "rename-machine", |app, machine| sheets::rename(app, &machine));
-    action_with(app, window, "remove-machine", |app, machine| sheets::remove_machine(app, &machine));
-    action_with(app, window, "machine-voice", |app, machine| app.show_voice_settings(&machine, false));
+    action_with(app, window, "pair-again", |app, machine| {
+        app.pair_again(&machine)
+    });
+    action_with(app, window, "rename-machine", |app, machine| {
+        sheets::rename(app, &machine)
+    });
+    action_with(app, window, "remove-machine", |app, machine| {
+        sheets::remove_machine(app, &machine)
+    });
+    action_with(app, window, "machine-voice", |app, machine| {
+        app.show_voice_settings(&machine, false)
+    });
     action_with(app, window, "edit-bot", |app, bot| {
         if let Some(bot) = bot_ref(&bot) {
             sheets::bot_sheet(app, Some(bot));
@@ -82,7 +109,9 @@ pub fn install(app: &Rc<App>) {
     });
 
     let application = &app.app;
-    action_with(app, application, "open", |app, target| app.open(Target::decode(&target)));
+    action_with(app, application, "open", |app, target| {
+        app.open(Target::decode(&target))
+    });
     action_with(app, application, "decide", |app, value| {
         let parts = app::parts(&value);
         if let [machine, id, answer] = parts.as_slice()

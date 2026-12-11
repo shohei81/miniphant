@@ -113,14 +113,22 @@ pub fn session_title(session: &Session) -> String {
         return title.to_owned();
     }
     if let Some(cwd) = session.cwd.as_deref().filter(|c| !c.is_empty()) {
-        return cwd.rsplit('/').find(|p| !p.is_empty()).unwrap_or(cwd).to_owned();
+        return cwd
+            .rsplit('/')
+            .find(|p| !p.is_empty())
+            .unwrap_or(cwd)
+            .to_owned();
     }
     session.pane_id.clone()
 }
 
 /// What a row calls the session: its workspace.
 pub fn session_name(session: &Session) -> String {
-    if session.workspace.is_empty() { session_title(session) } else { session.workspace.clone() }
+    if session.workspace.is_empty() {
+        session_title(session)
+    } else {
+        session.workspace.clone()
+    }
 }
 
 /// A row's second line: the agent and where it works, the home directory
@@ -229,9 +237,13 @@ impl ChatLog {
         // A live message may be older than the history that crossed it on
         // the way; it must not take back text the history already has.
         for message in self.arrived_while_loading.take().unwrap_or_default() {
-            let stale = self.messages.iter().find(|m| m.seq == message.seq).is_some_and(|known| {
-                (known.done && !message.done) || known.text.len() > message.text.len()
-            });
+            let stale = self
+                .messages
+                .iter()
+                .find(|m| m.seq == message.seq)
+                .is_some_and(|known| {
+                    (known.done && !message.done) || known.text.len() > message.text.len()
+                });
             if !stale {
                 self.put(message);
             }
@@ -246,7 +258,12 @@ impl ChatLog {
     }
 
     fn put(&mut self, message: ChatMessage) {
-        if let Some(known) = self.messages.iter_mut().rev().find(|m| m.seq == message.seq) {
+        if let Some(known) = self
+            .messages
+            .iter_mut()
+            .rev()
+            .find(|m| m.seq == message.seq)
+        {
             *known = message;
         } else if let Some(next) = self.messages.iter().position(|m| m.seq > message.seq) {
             self.messages.insert(next, message);
@@ -326,7 +343,10 @@ impl Machine {
 
     /// True in the states that end the connection for good.
     pub fn is_stopped(&self) -> bool {
-        matches!(self.state, ConnState::Rejected | ConnState::Untrusted(_) | ConnState::LinkMissing(_))
+        matches!(
+            self.state,
+            ConnState::Rejected | ConnState::Untrusted(_) | ConnState::LinkMissing(_)
+        )
     }
 
     pub fn connected(&self) -> bool {
@@ -351,9 +371,14 @@ impl Machine {
 
     /// Where the machine's hub is and, if it cannot be reached, why.
     pub fn connection_detail(&self) -> String {
-        let address = self.address.clone().unwrap_or_else(|| "No pairing link".to_owned());
+        let address = self
+            .address
+            .clone()
+            .unwrap_or_else(|| "No pairing link".to_owned());
         match &self.state {
-            ConnState::Retrying(reason) | ConnState::Untrusted(reason) => format!("{address}\n{reason}"),
+            ConnState::Retrying(reason) | ConnState::Untrusted(reason) => {
+                format!("{address}\n{reason}")
+            }
             _ => address,
         }
     }
@@ -376,12 +401,20 @@ impl Machine {
     pub fn stop(&mut self, state: ConnState) -> BlockedChange {
         self.state = state;
         self.client = None;
-        let ended = self.sessions.iter().filter(|s| s.status == "blocked").map(|s| s.id.clone()).collect();
+        let ended = self
+            .sessions
+            .iter()
+            .filter(|s| s.status == "blocked")
+            .map(|s| s.id.clone())
+            .collect();
         self.sessions.clear();
         self.bots.clear();
         self.chats.clear();
         self.approvals.clear();
-        BlockedChange { began: Vec::new(), ended }
+        BlockedChange {
+            began: Vec::new(),
+            ended,
+        }
     }
 
     pub fn apply_machine(&mut self, machine: mphant_client::Machine) -> BlockedChange {
@@ -396,8 +429,11 @@ impl Machine {
         if !machine.online {
             return BlockedChange::default();
         }
-        let statuses: HashMap<String, String> =
-            self.sessions.iter().map(|s| (s.id.clone(), s.status.clone())).collect();
+        let statuses: HashMap<String, String> = self
+            .sessions
+            .iter()
+            .map(|s| (s.id.clone(), s.status.clone()))
+            .collect();
         let change = match &self.known_statuses {
             // The first update is the baseline: what is already blocked
             // shows in the inbox without a notification.
@@ -406,13 +442,17 @@ impl Machine {
                 began: self
                     .sessions
                     .iter()
-                    .filter(|s| s.status == "blocked" && known.get(&s.id).map(String::as_str) != Some("blocked"))
+                    .filter(|s| {
+                        s.status == "blocked"
+                            && known.get(&s.id).map(String::as_str) != Some("blocked")
+                    })
                     .cloned()
                     .collect(),
                 ended: known
                     .iter()
                     .filter(|(id, status)| {
-                        *status == "blocked" && statuses.get(*id).map(String::as_str) != Some("blocked")
+                        *status == "blocked"
+                            && statuses.get(*id).map(String::as_str) != Some("blocked")
                     })
                     .map(|(id, _)| id.clone())
                     .collect(),
@@ -424,14 +464,24 @@ impl Machine {
 
     pub fn apply_bots(&mut self, bots: Vec<Bot>) {
         // A removed bot's conversation is gone with it.
-        self.chats.retain(|name, _| bots.iter().any(|b| &b.name == name));
+        self.chats
+            .retain(|name, _| bots.iter().any(|b| &b.name == name));
         self.bots = bots;
     }
 
     /// Takes the approvals now waiting, and says which are new and which went.
     pub fn apply_approvals(&mut self, approvals: Vec<Approval>) -> (Vec<Approval>, Vec<u64>) {
-        let added = approvals.iter().filter(|a| !self.approvals.iter().any(|o| o.id == a.id)).cloned().collect();
-        let removed = self.approvals.iter().filter(|o| !approvals.iter().any(|a| a.id == o.id)).map(|o| o.id).collect();
+        let added = approvals
+            .iter()
+            .filter(|a| !self.approvals.iter().any(|o| o.id == a.id))
+            .cloned()
+            .collect();
+        let removed = self
+            .approvals
+            .iter()
+            .filter(|o| !approvals.iter().any(|a| a.id == o.id))
+            .map(|o| o.id)
+            .collect();
         self.approvals = approvals;
         (added, removed)
     }
@@ -447,7 +497,8 @@ pub fn is_loopback(address: &str) -> bool {
     if host.eq_ignore_ascii_case("localhost") {
         return true;
     }
-    host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    host.parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
 }
 
 #[cfg(test)]

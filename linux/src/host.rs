@@ -16,14 +16,24 @@ pub fn sandboxed() -> bool {
 pub fn find(program: &str) -> Option<PathBuf> {
     if sandboxed() {
         let script = r#"command -v "$1" || for dir in "$HOME/.local/bin" "$HOME/.cargo/bin" /usr/local/bin; do [ -x "$dir/$1" ] && exec echo "$dir/$1"; done"#;
-        let output = command(Path::new("sh")).args(["-c", script, "sh", program]).output().ok()?;
+        let output = command(Path::new("sh"))
+            .args(["-c", script, "sh", program])
+            .output()
+            .ok()?;
         let printed = String::from_utf8_lossy(&output.stdout);
-        return printed.lines().find(|line| line.starts_with('/')).map(PathBuf::from);
+        return printed
+            .lines()
+            .find(|line| line.starts_with('/'))
+            .map(PathBuf::from);
     }
     let home = glib::home_dir();
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
-        .chain([home.join(".local/bin"), home.join(".cargo/bin"), "/usr/local/bin".into()])
+        .chain([
+            home.join(".local/bin"),
+            home.join(".cargo/bin"),
+            "/usr/local/bin".into(),
+        ])
         .map(|dir| dir.join(program))
         .find(|candidate| candidate.is_file())
 }

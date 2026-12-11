@@ -15,8 +15,15 @@ use crate::model::{self, InboxItem, SessionRef};
 use crate::widgets::{self, Pill};
 
 /// The keys that answer what an agent asks, as the protocol names them.
-pub const ANSWERS: [(&str, &str); 7] =
-    [("1", "1"), ("2", "2"), ("3", "3"), ("y", "y"), ("n", "n"), ("enter", "Enter"), ("esc", "Esc")];
+pub const ANSWERS: [(&str, &str); 7] = [
+    ("1", "1"),
+    ("2", "2"),
+    ("3", "3"),
+    ("y", "y"),
+    ("n", "n"),
+    ("enter", "Enter"),
+    ("esc", "Esc"),
+];
 
 pub struct InboxPage {
     pub root: gtk::Box,
@@ -69,22 +76,39 @@ impl InboxPage {
     fn poll(self: &Rc<Self>, app: &Rc<App>) {
         let (page, app) = (Rc::downgrade(self), Rc::downgrade(app));
         let read = move || {
-            let (Some(page), Some(app)) = (page.upgrade(), app.upgrade()) else { return glib::ControlFlow::Break };
+            let (Some(page), Some(app)) = (page.upgrade(), app.upgrade()) else {
+                return glib::ControlFlow::Break;
+            };
             let waiting: Vec<(SessionRef, bool)> = app
                 .state
                 .borrow()
                 .waiting()
                 .iter()
-                .map(|(m, s)| (SessionRef { machine: m.id.clone(), session: s.id.clone() }, m.connected()))
+                .map(|(m, s)| {
+                    (
+                        SessionRef {
+                            machine: m.id.clone(),
+                            session: s.id.clone(),
+                        },
+                        m.connected(),
+                    )
+                })
                 .collect();
             for (session, connected) in waiting {
                 if !connected {
                     continue;
                 }
                 let (weak, at) = (Rc::downgrade(&page), session.clone());
-                let command = Command::Read { session: session.session.clone(), lines: 40 };
+                let command = Command::Read {
+                    session: session.session.clone(),
+                    lines: 40,
+                };
                 app.call(&session.machine, command, move |app, answer| {
-                    let (Some(page), Ok(ServerMessage::Text { text, .. })) = (weak.upgrade(), answer) else { return };
+                    let (Some(page), Ok(ServerMessage::Text { text, .. })) =
+                        (weak.upgrade(), answer)
+                    else {
+                        return;
+                    };
                     // The question is at the end; blank lines after it say nothing.
                     let lines: Vec<&str> = text.trim_end().lines().collect();
                     let end = lines[lines.len().saturating_sub(12)..].join("\n");
@@ -113,31 +137,60 @@ impl InboxPage {
             use std::hash::{Hash, Hasher};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             for (machine, approval) in &approvals {
-                (&machine.id, approval.id, &approval.title, machine.control, machine.name()).hash(&mut hasher);
-                state.deciding.contains(&(machine.id.clone(), approval.id)).hash(&mut hasher);
+                (
+                    &machine.id,
+                    approval.id,
+                    &approval.title,
+                    machine.control,
+                    machine.name(),
+                )
+                    .hash(&mut hasher);
+                state
+                    .deciding
+                    .contains(&(machine.id.clone(), approval.id))
+                    .hash(&mut hasher);
             }
             for (machine, session) in &waiting {
-                (&machine.id, &session.id, &session.workspace, machine.control).hash(&mut hasher);
+                (
+                    &machine.id,
+                    &session.id,
+                    &session.workspace,
+                    machine.control,
+                )
+                    .hash(&mut hasher);
             }
             for (key, value) in excerpts.iter() {
                 (key, value).hash(&mut hasher);
             }
             hasher.finish()
         };
-        self.empty.set_visible(approvals.is_empty() && waiting.is_empty());
+        self.empty
+            .set_visible(approvals.is_empty() && waiting.is_empty());
         self.scroller.set_visible(!self.empty.is_visible());
         if self.drawn.replace(signature) != signature {
             widgets::clear(&self.column);
             let mut cards = self.cards.borrow_mut();
             cards.clear();
             for (index, (machine, approval)) in approvals.iter().enumerate() {
-                let card = crate::chat::approval_card(app, &state, machine, approval, index == 0, true);
+                let card =
+                    crate::chat::approval_card(app, &state, machine, approval, index == 0, true);
                 self.column.append(&card);
-                cards.insert(InboxItem::Approval(machine.id.clone(), approval.id), card.upcast());
+                cards.insert(
+                    InboxItem::Approval(machine.id.clone(), approval.id),
+                    card.upcast(),
+                );
             }
             for (machine, session) in &waiting {
-                let r = SessionRef { machine: machine.id.clone(), session: session.id.clone() };
-                let card = waiting_card(app, machine, session, excerpts.get(&r).map(String::as_str).unwrap_or(""));
+                let r = SessionRef {
+                    machine: machine.id.clone(),
+                    session: session.id.clone(),
+                };
+                let card = waiting_card(
+                    app,
+                    machine,
+                    session,
+                    excerpts.get(&r).map(String::as_str).unwrap_or(""),
+                );
                 self.column.append(&card);
                 cards.insert(InboxItem::Session(r), card.upcast());
             }
@@ -150,7 +203,8 @@ impl InboxPage {
                 let scroller = self.scroller.clone();
                 glib::idle_add_local_once(move || {
                     if let Some(child) = scroller.child()
-                        && let Some(point) = card.compute_point(&child, &gtk::graphene::Point::new(0.0, 0.0))
+                        && let Some(point) =
+                            card.compute_point(&child, &gtk::graphene::Point::new(0.0, 0.0))
                     {
                         scroller.vadjustment().set_value(point.y() as f64);
                     }
@@ -162,18 +216,30 @@ impl InboxPage {
 
 /// A session that waits for an answer: the end of its terminal, the way to
 /// the session, and the keys that answer most questions.
-fn waiting_card(app: &Rc<App>, machine: &model::Machine, session: &mphant_protocol::Session, excerpt: &str) -> gtk::Box {
+fn waiting_card(
+    app: &Rc<App>,
+    machine: &model::Machine,
+    session: &mphant_protocol::Session,
+    excerpt: &str,
+) -> gtk::Box {
     let card = widgets::card();
     card.append(&widgets::card_title(
         &model::session_name(session),
-        &format!("{} on {} waits for an answer", session.agent, machine.name()),
+        &format!(
+            "{} on {} waits for an answer",
+            session.agent,
+            machine.name()
+        ),
     ));
     if !excerpt.is_empty() {
         card.append(&widgets::well(excerpt));
     }
     let actions = widgets::hbox(8);
     let open = widgets::pill("Open session", Pill::Plain);
-    let r = SessionRef { machine: machine.id.clone(), session: session.id.clone() };
+    let r = SessionRef {
+        machine: machine.id.clone(),
+        session: session.id.clone(),
+    };
     let (weak, to) = (Rc::downgrade(app), r.clone());
     open.connect_clicked(move |_| {
         if let Some(app) = weak.upgrade() {
@@ -182,7 +248,10 @@ fn waiting_card(app: &Rc<App>, machine: &model::Machine, session: &mphant_protoc
     });
     actions.append(&open);
     if !machine.control {
-        actions.append(&widgets::label("This device is paired read-only", &["detail"]));
+        actions.append(&widgets::label(
+            "This device is paired read-only",
+            &["detail"],
+        ));
     }
     actions.append(&widgets::spacer());
     let failure = widgets::error_line("");
@@ -196,7 +265,10 @@ fn waiting_card(app: &Rc<App>, machine: &model::Machine, session: &mphant_protoc
         button.connect_clicked(move |_| {
             let Some(app) = weak.upgrade() else { return };
             let failed = failed.clone();
-            let command = Command::Keys { session: to.session.clone(), keys: vec![key.to_owned()] };
+            let command = Command::Keys {
+                session: to.session.clone(),
+                keys: vec![key.to_owned()],
+            };
             app.call(&to.machine, command, move |_, answer| match answer {
                 Ok(_) => failed.set_visible(false),
                 Err(why) => {

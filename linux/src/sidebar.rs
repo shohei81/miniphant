@@ -109,7 +109,11 @@ impl Sidebar {
         if state.machines.len() < 2 {
             return;
         }
-        let title = if machine.connected() { machine.name() } else { format!("{} · offline", machine.name()) };
+        let title = if machine.connected() {
+            machine.name()
+        } else {
+            format!("{} · offline", machine.name())
+        };
         let header = widgets::label(&title, &["section-header"]);
         header.set_tooltip_text(Some(&machine.connection_detail()));
         if state.machines.first().is_some_and(|m| m.id != machine.id) {
@@ -179,7 +183,10 @@ impl Sidebar {
                 self.note("No sessions", false);
             }
             for session in &machine.sessions {
-                let r = SessionRef { machine: machine.id.clone(), session: session.id.clone() };
+                let r = SessionRef {
+                    machine: machine.id.clone(),
+                    session: session.id.clone(),
+                };
                 let row = widgets::row(
                     &model::session_name(session),
                     &model::session_detail(session),
@@ -206,18 +213,35 @@ impl Sidebar {
                 self.note("No bots yet", false);
             }
             for bot in &machine.bots {
-                let r = BotRef { machine: machine.id.clone(), bot: bot.name.clone() };
+                let r = BotRef {
+                    machine: machine.id.clone(),
+                    bot: bot.name.clone(),
+                };
                 let on_call = state.call.as_ref().is_some_and(|c| c.bot == r && c.is_up());
                 // Waiting for the user says more than working, and a row has one mark.
-                let mark = if machine.approvals.iter().any(|a| a.bot.as_deref() == Some(&bot.name)) {
+                let mark = if machine
+                    .approvals
+                    .iter()
+                    .any(|a| a.bot.as_deref() == Some(&bot.name))
+                {
                     Mark::Attention
                 } else if bot.busy {
                     Mark::Working
                 } else {
                     Mark::None
                 };
-                let detail = if on_call { "On a call".to_owned() } else { model::bot_detail(bot) };
-                let row = widgets::row(&bot.title, &detail, mark, state.bot.as_ref() == Some(&r), !machine.connected());
+                let detail = if on_call {
+                    "On a call".to_owned()
+                } else {
+                    model::bot_detail(bot)
+                };
+                let row = widgets::row(
+                    &bot.title,
+                    &detail,
+                    mark,
+                    state.bot.as_ref() == Some(&r),
+                    !machine.connected(),
+                );
                 if machine.control {
                     let target = app::target(&[&machine.id, &bot.name]);
                     let menu = gio::Menu::new();
@@ -256,7 +280,10 @@ impl Sidebar {
             self.list.append(&row);
         }
         for (machine, session) in state.waiting() {
-            let item = InboxItem::Session(SessionRef { machine: machine.id.clone(), session: session.id.clone() });
+            let item = InboxItem::Session(SessionRef {
+                machine: machine.id.clone(),
+                session: session.id.clone(),
+            });
             let row = widgets::row(
                 &model::session_name(session),
                 &format!("{} · {}", session.agent, machine.name()),
