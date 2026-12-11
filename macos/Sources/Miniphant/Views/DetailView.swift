@@ -59,10 +59,16 @@ struct DetailView: View {
     @ViewBuilder
     private func nothing(_ text: String) -> some View {
         if model.machines.isEmpty {
-            EmptyNote(text: "No machines yet") {
-                Button("Add machine") { model.pairing = .add }
-                    .buttonStyle(.pill)
+            if model.localHub.available {
+                FirstRunView(model: model)
+            } else {
+                EmptyNote(text: "No machines yet") {
+                    Button("Add machine") { model.pairing = .add }
+                        .buttonStyle(.pill)
+                }
             }
+        } else if model.tab != .inbox, model.isNew {
+            NextStepsView(model: model)
         } else {
             EmptyNote(text)
         }
@@ -177,7 +183,7 @@ struct StoppedMachineView: View {
 
     private func repair(_ explanation: String) -> some View {
         EmptyNote(text: explanation) {
-            Button("Pair again") { model.pairing = .repair(machine) }
+            Button("Pair again") { model.pairAgain(machine) }
                 .buttonStyle(.pill)
         }
     }

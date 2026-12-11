@@ -98,6 +98,29 @@ private struct RootView: View {
                 model.remove(machine)
             }
         }
+        .sheet(isPresented: $model.pairingPhone) {
+            PhoneSheet(model: model)
+        }
+        .sheet(isPresented: $model.uninstallingHub) {
+            ConfirmSheet(
+                title: "Uninstall the hub?",
+                message:
+                    "The hub is stopped and taken off this Mac, with the mph and mphd commands if you installed them. Your bots, their conversations and everything else in \(model.localHub.homeName) stay.",
+                confirm: "Uninstall", destructive: true
+            ) {
+                model.uninstallHub()
+            }
+        }
+        .sheet(item: $model.revoking) { device in
+            ConfirmSheet(
+                title: "Revoke “\(device.name)”?",
+                message:
+                    "The device can no longer reach the hub on this Mac, and its open connections are closed.",
+                confirm: "Revoke", destructive: true
+            ) {
+                model.revoke(device)
+            }
+        }
         .sheet(item: $model.removingBot) { ref in
             ConfirmSheet(
                 title: "Remove “\(title(of: ref))”?",
@@ -127,6 +150,7 @@ private struct RootView: View {
         .sheet(item: $model.failure) { failure in
             FailureSheet(failure: failure)
         }
+        .task { await model.start() }
         // A closed window keeps its views alive. The model is told, so the
         // pane can let go of its terminal until the window is back.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) {
@@ -307,7 +331,7 @@ private struct MachineMenuItems: View {
         Group {
             Button("Rename…") { model.renaming = model.selectedMachine }
             Button("Pair again…") {
-                model.pairing = model.selectedMachine.map(AppModel.PairingRequest.repair)
+                if let machine = model.selectedMachine { model.pairAgain(machine) }
             }
             Button("Voice…") { model.showVoiceSettings(for: model.selectedMachine) }
                 .disabled(model.selectedMachine?.canChangeVoice != true)

@@ -1313,6 +1313,62 @@ private struct OverlayScrollers: NSViewRepresentable {
     }
 }
 
+// MARK: - Codes
+
+/// A QR code for a camera to read. Dark on light in either theme: not every
+/// scanner reads a code that is light on dark.
+struct QRCode: View {
+    /// Rows of modules, true where one is dark; the quiet zone is not in them.
+    private let modules: [[Bool]]
+    /// The modules of quiet zone a scanner wants around a code.
+    private static let quiet = 4
+
+    init(text: String) {
+        modules = Self.modules(of: text)
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let side = size.width / CGFloat(modules.count + 2 * Self.quiet)
+            // One path for all of them, so neighbours leave no seam.
+            var dark = Path()
+            for (y, row) in modules.enumerated() {
+                for (x, module) in row.enumerated() where module {
+                    dark.addRect(
+                        CGRect(
+                            x: CGFloat(x + Self.quiet) * side, y: CGFloat(y + Self.quiet) * side,
+                            width: side, height: side))
+                }
+            }
+            context.fill(dark, with: .color(Theme.light.ink))
+        }
+        .background(Theme.light.background)
+        .frame(width: Size.code, height: Size.code)
+        .accessibilityLabel("QR code")
+    }
+
+    /// The platform draws the code one pixel per module, with a margin of
+    /// its own that is cut off here.
+    private static func modules(of text: String) -> [[Bool]] {
+        guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return [] }
+        filter.setValue(Data(text.utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let image = filter.outputImage else { return [] }
+        let (width, height) = (Int(image.extent.width), Int(image.extent.height))
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        CIContext().render(
+            image, toBitmap: &pixels, rowBytes: width, bounds: image.extent, format: .L8,
+            colorSpace: CGColorSpaceCreateDeviceGray())
+        let rows = (0..<height).map { y in (0..<width).map { x in pixels[y * width + x] < 128 } }
+        let used = rows.indices.filter { rows[$0].contains(true) }
+        guard let top = used.first, let bottom = used.last,
+            let left = rows.compactMap({ $0.firstIndex(of: true) }).min(),
+            let right = rows.compactMap({ $0.lastIndex(of: true) }).max()
+        else { return [] }
+        return rows[top...bottom].map { Array($0[left...right]) }
+    }
+}
+
 // MARK: - Sheets
 
 /// A sheet: a title, what it is for, its fields, and the buttons at the

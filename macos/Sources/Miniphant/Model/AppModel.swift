@@ -135,6 +135,19 @@ final class AppModel {
 
     /// What a hub answered to an action that has no form to show it in.
     var failure: Failure?
+    /// The hub on this Mac, as far as the app looks after it.
+    let localHub = LocalHub()
+    let updates = Updates()
+    /// The machine the app paired by itself, with the hub on this Mac.
+    private(set) var localMachine: UUID? {
+        didSet { defaults.set(localMachine?.uuidString, forKey: DefaultsKey.localMachine) }
+    }
+    /// True while the sheet that pairs a phone is showing.
+    var pairingPhone = false
+    /// True while the hub's uninstallation waits for confirmation.
+    var uninstallingHub = false
+    /// The device whose revocation waits for confirmation.
+    var revoking: LocalHub.Device?
 
     /// A hub's refusal or failure, in its own words.
     struct Failure: Identifiable {
@@ -172,6 +185,7 @@ final class AppModel {
     @ObservationIgnored private let notifier = UserNotifier()
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var reconnectTriggers: ReconnectTriggers?
+    @ObservationIgnored private var started = false
 
     init() {
         tab = defaults.string(forKey: DefaultsKey.tab).flatMap(SidebarTab.init) ?? .sessions
@@ -181,7 +195,11 @@ final class AppModel {
             MachineConnection(
                 id: record.id, customName: record.name, link: PairingStore.link(for: record.id))
         }
-        machines.forEach(observe)
+        localMachine = defaults.string(forKey: DefaultsKey.localMachine).flatMap(UUID.init)
+        machines.forEach { machine in
+            machine.onThisMac = machine.id == localMachine
+            observe(machine)
+        }
         session = load(DefaultsKey.session)
         bot = load(DefaultsKey.bot)
         notifier.onOpen = { [weak self] target in self?.open(target) }
@@ -192,6 +210,16 @@ final class AppModel {
             self?.machines.forEach { $0.reconnect() }
         }
         updateBadge()
+    }
+
+    /// What the app does once its window is up: the hub on this Mac gets
+    /// this version's binaries, and a newer release is looked for. Here and
+    /// not in `init`, which SwiftUI may run for models it then throws away.
+    func start() async {
+        guard !started else { return }
+        started = true
+        await localHub.launch()
+        await updates.checkIfDue()
     }
 
     // MARK: - Machines
@@ -212,7 +240,8 @@ final class AppModel {
 
     /// Pairs a new machine. The link goes to the keychain before anything
     /// connects, so a machine never exists without its stored credential.
-    func addMachine(link: String, name: String?) throws {
+    @discardableResult
+    func addMachine(link: String, name: String?) throws -> MachineConnection {
         let id = UUID()
         _ = try pairingLinkAddress(link: link)
         try PairingStore.save(link, for: id)
@@ -221,6 +250,7 @@ final class AppModel {
         machines.append(machine)
         saveRecords()
         notifier.requestAuthorization()
+        return machine
     }
 
     /// Gives an existing machine a new pairing link, e.g. after a revoke.
@@ -249,6 +279,7 @@ final class AppModel {
         if session?.machine == machine.id { session = nil }
         if bot?.machine == machine.id { bot = nil }
         if voiceMachine == machine.id { voiceMachine = nil }
+        if localMachine == machine.id { localMachine = nil }
         updateBadge()
     }
 
@@ -278,6 +309,115 @@ final class AppModel {
             if let call = self.call, call.machine === machine, call.ref.bot == bot { return }
             self.announceReply(of: bot, on: machine)
         }
+    }
+
+    // MARK: - This Mac
+
+    /// The connection to the hub on this Mac: the one the app paired by
+    /// itself, or one paired by hand with the hub that answers here.
+    var localConnection: MachineConnection? {
+        localMachine.flatMap(machine(id:))
+            ?? (localHub.canPair ? machines.first { $0.address == localHub.ownAddress } : nil)
+    }
+
+    /// True while nothing has been made yet: a hub is reached, and no
+    /// machine has a bot or a session.
+    var isNew: Bool {
+        machines.contains { $0.state == .connected }
+            && machines.allSatisfy { $0.bots.isEmpty && $0.sessions.isEmpty }
+    }
+
+    /// Sets up the hub on this Mac, or takes the one that runs here, and
+    /// pairs the app with it.
+    func setUpThisMac() {
+        changeHub {
+            try await self.localHub.setUp()
+            try await self.pairWithLocalHub()
+        }
+    }
+
+    func startHub() {
+        changeHub { try await self.localHub.start() }
+    }
+
+    func stopHub() {
+        changeHub { try await self.localHub.stop() }
+    }
+
+    func setHubStartsAtLogin(_ atLogin: Bool) {
+        changeHub { try await self.localHub.setStartsAtLogin(atLogin) }
+    }
+
+    /// Has the hub listen on another address, and the app follow it there.
+    func setHubListen(_ address: String) {
+        changeHub {
+            try await self.localHub.setListen(address)
+            try await self.pairWithLocalHub()
+        }
+    }
+
+    /// Removes the hub the app set up, and this Mac from the machines: its
+    /// bots stay in the hub's directory and are there again with a new hub.
+    func uninstallHub() {
+        changeHub {
+            try await self.localHub.uninstall()
+            if let machine = self.localMachine.flatMap(self.machine(id:)) { self.remove(machine) }
+        }
+    }
+
+    func installCommandLine() {
+        changeHub { try await self.localHub.installCommandLine() }
+    }
+
+    func removeCommandLine() {
+        changeHub { try self.localHub.removeCommandLine() }
+    }
+
+    func revoke(_ device: LocalHub.Device) {
+        changeHub { try await self.localHub.revoke(device) }
+    }
+
+    /// Pairs a machine again. With the hub on this Mac the app does it by
+    /// itself; for any other the user brings a new link.
+    func pairAgain(_ machine: MachineConnection) {
+        guard machine.id == localMachine, localHub.canPair else {
+            pairing = .repair(machine)
+            return
+        }
+        Task {
+            await report { try await self.pairWithLocalHub(anew: true) }
+        }
+    }
+
+    /// One change to the hub at a time; why one failed is kept by the hub's
+    /// model, which the views that offer the changes show. A connection
+    /// waiting out its backoff tries the hub again at once.
+    private func changeHub(_ change: @escaping () async throws -> Void) {
+        Task {
+            await localHub.perform(change)
+            localConnection?.reconnect()
+        }
+    }
+
+    /// Pairs the app with the hub on this Mac. The app has the hub's own
+    /// program make the link and puts it into the Keychain; nobody sees
+    /// it. A pairing that exists is kept, and follows the hub's address.
+    private func pairWithLocalHub(anew: Bool = false) async throws {
+        let address = localHub.ownAddress
+        let known = localConnection
+        if !anew, let known, let link = PairingStore.link(for: known.id) {
+            let old = "mphant://\(try pairingLinkAddress(link: link))/"
+            if known.address != address, link.hasPrefix(old) {
+                try repair(known, link: "mphant://\(address)/" + link.dropFirst(old.count))
+            }
+            return
+        }
+        let link = try await localHub.pair(
+            device: HubInstall.device, control: true, address: address, replacing: true)
+        let machine = try known ?? addMachine(link: link, name: nil)
+        if known != nil { try repair(machine, link: link) }
+        machine.onThisMac = true
+        localMachine = machine.id
     }
 
     // MARK: - Sessions
@@ -602,6 +742,7 @@ final class AppModel {
         static let session = "selectedSession"
         static let bot = "selectedBot"
         static let tab = "tab"
+        static let localMachine = "localMachine"
     }
 
     private func loadRecords() -> [MachineRecord] {

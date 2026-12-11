@@ -1,6 +1,18 @@
 #!/bin/sh
 # Builds macos/build/Miniphant.app with the Command Line Tools alone:
-# the Rust client core, its Swift bindings, libghostty, then the Swift package.
+# the Rust client core, its Swift bindings, the hub and the command line that
+# the app carries, libghostty, then the Swift package.
+#
+# Environment, all optional:
+#   MPH_SIGN_IDENTITY  what to sign with. Default `-`: an ad-hoc signature,
+#                      which is valid on this Mac and unknown to Gatekeeper.
+#                      A "Developer ID Application: ..." identity gives a
+#                      bundle that can be notarized (packaging/macos/release.sh).
+#   MPH_BUNDLE_ID      the bundle identifier. Default dev.miniphant.app. A copy
+#                      with another identifier has its own settings, Keychain
+#                      items, launch agent and hub files, so it can run beside
+#                      the installed app.
+#   MPH_APP            where the bundle is written. Default build/Miniphant.app.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -8,7 +20,9 @@ repo=$(dirname "$here")
 target_dir=${CARGO_TARGET_DIR:-$repo/target}
 generated=$here/Generated
 vendor=$here/vendor
-app=$here/build/Miniphant.app
+identity=${MPH_SIGN_IDENTITY:--}
+bundle_id=${MPH_BUNDLE_ID:-dev.miniphant.app}
+app=${MPH_APP:-$here/build/Miniphant.app}
 
 # libghostty comes prebuilt from Calyx (MIT), which keeps the arm64 static
 # archive of Ghostty 1.4.0 in git-lfs. Building it here would need Zig and the
@@ -50,13 +64,15 @@ fetch_ghostty() {
     echo "$calyx_commit" >"$vendor/.calyx-commit"
 }
 
-build_client_core() {
+build_rust() {
     # Matches the package's deployment target, so the C objects inside the
-    # Rust archive are not stamped with the build machine's OS version.
-    (cd "$repo" && MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --release -p mphant-ffi)
+    # Rust archive are not stamped with the build machine's OS version, and
+    # the hub runs on every macOS the app does.
+    (cd "$repo" && MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --release --locked \
+        -p mphant-ffi -p mphantd -p mphant)
     rm -rf "$generated"
     mkdir -p "$generated/MphantFFI" "$generated/mphant_ffiFFI" "$generated/lib" "$generated/bindgen"
-    (cd "$repo" && cargo run --release --quiet -p mphant-ffi --bin uniffi-bindgen -- generate \
+    (cd "$repo" && cargo run --release --locked --quiet -p mphant-ffi --bin uniffi-bindgen -- generate \
         --library "$target_dir/release/libmphant_ffi.dylib" \
         --language swift --out-dir "$generated/bindgen")
     mv "$generated/bindgen/mphant_ffi.swift" "$generated/MphantFFI/"
@@ -67,27 +83,47 @@ build_client_core() {
     cp "$target_dir/release/libmphant_ffi.a" "$generated/lib/"
 }
 
+# Signs one piece of code. The hardened runtime is on for every signature, so
+# what is tried here is what a notarized build runs as. A timestamp exists
+# only for a real identity; Apple's service refuses ad-hoc signatures.
+sign() {
+    if [ "$identity" = - ]; then
+        codesign --force --sign - --options runtime --timestamp=none "$@"
+    else
+        codesign --force --sign "$identity" --options runtime --timestamp "$@"
+    fi
+}
+
 assemble_app() {
     version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/Cargo.toml" | head -1)
     rm -rf "$app"
-    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/ghostty"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources/ghostty"
     cp "$here/.build/release/Miniphant" "$app/Contents/MacOS/"
+    # The hub and the command line. The hub starts `mph` from its own
+    # directory for a bot, so the two stay side by side.
+    cp "$target_dir/release/mphd" "$target_dir/release/mph" "$app/Contents/Helpers/"
     cp "$here/Resources/Info.plist" "$app/Contents/"
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" \
-        -c "Set :CFBundleVersion $version" "$app/Contents/Info.plist"
+        -c "Set :CFBundleVersion $version" \
+        -c "Set :CFBundleIdentifier $bundle_id" "$app/Contents/Info.plist"
     cp "$here/Resources/THIRD_PARTY_NOTICES.txt" "$app/Contents/Resources/"
     cp "$here/Resources/Miniphant.icns" "$app/Contents/Resources/"
     # libghostty derives TERMINFO from the parent of its resources directory.
     cp -R "$vendor/Resources/ghostty/terminfo" "$app/Contents/Resources/"
     cp -R "$vendor/Resources/ghostty/themes" "$app/Contents/Resources/ghostty/"
-    # The entitlement only matters under the hardened runtime, which a
-    # Developer ID signature needs; it is here so such a build can hear.
-    codesign --force --sign - --identifier dev.miniphant.app \
+    # Inside out: a bundle's signature seals the signatures of the code in
+    # it. The helpers keep fixed identifiers of their own, so the Keychain
+    # knows the hub as the same program whichever copy of the app carries it.
+    # They need no entitlement; the app's one is the microphone, for calls.
+    sign --identifier dev.miniphant.mphd "$app/Contents/Helpers/mphd"
+    sign --identifier dev.miniphant.mph "$app/Contents/Helpers/mph"
+    sign --identifier "$bundle_id" \
         --entitlements "$here/Resources/Miniphant.entitlements" "$app"
+    codesign --verify --strict --deep "$app"
 }
 
 fetch_ghostty
-build_client_core
+build_rust
 (cd "$here" && swift build -c release)
 assemble_app
 echo "Built $app"

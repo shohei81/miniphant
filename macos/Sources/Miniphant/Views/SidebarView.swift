@@ -216,7 +216,7 @@ struct SidebarView: View {
             .help(machine.connectionDetail)
             .contextMenu {
                 Button("Rename…") { model.renaming = machine }
-                Button("Pair again…") { model.pairing = .repair(machine) }
+                Button("Pair again…") { model.pairAgain(machine) }
                 Button("Voice…") { model.showVoiceSettings(for: machine) }
                     .disabled(!machine.canChangeVoice)
                 Divider()
@@ -289,7 +289,7 @@ private struct MachineNotice: View {
                 .padding(.vertical, Space.x6)
         case .rejected, .linkMissing:
             ListNote("This device must be paired again")
-            Button("Pair again") { model.pairing = .repair(machine) }
+            Button("Pair again") { model.pairAgain(machine) }
                 .buttonStyle(.pill(height: Size.smallButton))
                 .padding(.horizontal, Space.x10)
                 .padding(.bottom, Space.x6)

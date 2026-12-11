@@ -4,7 +4,9 @@ import Security
 /// Pairing links are credentials equivalent to shell access on their machine.
 /// The login keychain is the only place they are stored.
 enum PairingStore {
-    private static let service = "dev.miniphant.app.pairing-link"
+    /// Named after the bundle, so a copy of the app with another identifier
+    /// keeps links of its own.
+    private static let service = "\(HubInstall.appID).pairing-link"
 
     struct Failure: LocalizedError {
         let status: OSStatus

@@ -214,6 +214,8 @@ enum Size {
     static let searchText: CGFloat = 180
     /// How tall the fields of a sheet grow before they scroll.
     static let sheetFields: CGFloat = 600
+    /// A QR code, large enough for a phone held at arm's length.
+    static let code: CGFloat = 220
     static let window = CGSize(width: 1180, height: 760)
     static let minWindow = CGSize(width: 760, height: 480)
 }

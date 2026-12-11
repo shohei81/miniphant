@@ -28,6 +28,9 @@ final class MachineConnection: Identifiable {
     let id: UUID
     /// The name the user gave this machine; the hub's own name otherwise.
     var customName: String?
+    /// Set for the machine the app paired by itself with the hub on this
+    /// Mac, whatever address that hub listens on.
+    var onThisMac = false
     private(set) var state: State
     private(set) var address: String?
     private(set) var hubName: String?
@@ -81,7 +84,7 @@ final class MachineConnection: Identifiable {
     /// True when the hub runs on this Mac, so its sessions can be attached to
     /// directly through the local herdr.
     var isLocal: Bool {
-        address.map(HubAddress.isLoopback) ?? false
+        onThisMac || (address.map(HubAddress.isLoopback) ?? false)
     }
 
     /// True in the states that end the connection for good: nothing more

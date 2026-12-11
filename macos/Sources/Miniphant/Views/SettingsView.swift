@@ -77,6 +77,9 @@ private struct GeneralPage: View {
                     options: ThemeChoice.allCases.map { SelectOption(value: $0, title: $0.label) })
             }
         }
+        if model.localHub.available {
+            ThisMacSection(model: model)
+        }
         SettingsSection(label: "Machines") {
             ForEach(model.machines) { machine in
                 SettingsRow(label: machine.name, detail: detail(of: machine)) {
@@ -92,6 +95,7 @@ private struct GeneralPage: View {
                     .buttonStyle(.pill(height: Size.smallButton))
             }
         }
+        UpdatesSection(updates: model.updates)
     }
 
     /// Where the machine is, and what is the matter with it if anything is.
@@ -374,13 +378,16 @@ private struct DevicesPage: View {
         SettingsSection(label: "This Mac is paired with") {
             ForEach(model.machines) { machine in
                 SettingsRow(label: machine.name, detail: pairing(of: machine)) {
-                    Button("Pair again") { model.pairing = .repair(machine) }
+                    Button("Pair again") { model.pairAgain(machine) }
                         .buttonStyle(.pill(height: Size.smallButton))
                 }
             }
         }
+        if model.localHub.canPair {
+            HubDevicesSection(model: model)
+        }
         DetailText(
-            "A hub's devices are managed on its machine: “mphd pair <name>” prints a pairing link for a new device, “mphd devices” lists the paired ones, and “mphd revoke <name>” removes one."
+            "The devices of a hub on another machine are managed there: “mphd pair <name>” prints a pairing link for a new device, “mphd devices” lists the paired ones, and “mphd revoke <name>” removes one."
         )
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, Space.x4)
