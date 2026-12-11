@@ -33,6 +33,10 @@ final class MachineConnection: Identifiable {
     var onThisMac = false
     private(set) var state: State
     private(set) var address: String?
+    /// The relay the user chose for this machine, used over the hub's.
+    private(set) var relay: String?
+    /// The relay the machine's link names, which its hub keeps current.
+    private(set) var hubRelay: String?
     private(set) var hubName: String?
     /// False while the hub cannot reach herdr on its machine.
     private(set) var herdrOnline = true
@@ -80,9 +84,10 @@ final class MachineConnection: Identifiable {
     @ObservationIgnored private var knownStatuses: [String: SessionStatus]?
 
     /// `link` is `nil` when the keychain no longer holds one for this machine.
-    init(id: UUID, customName: String?, link: String?) {
+    init(id: UUID, customName: String?, link: String?, relay: String? = nil) {
         self.id = id
         self.customName = customName
+        self.relay = relay
         state = .linkMissing
         if let link {
             // A stored link that no longer parses is as good as none.
@@ -200,7 +205,9 @@ final class MachineConnection: Identifiable {
             self.handle(event)
         }
         hub = try Hub.connect(link: link, observer: observer)
+        if let relay { try? hub?.setRelay(host: relay) }
         self.address = address
+        hubRelay = try? pairingLinkRelay(link: link)
         state = .connecting
         sessions = []
         bots = []
@@ -223,6 +230,21 @@ final class MachineConnection: Identifiable {
     /// Retries a failed connection now instead of after the backoff.
     func reconnect() {
         hub?.reconnect()
+    }
+
+    /// Reaches the machine through the relay `host` instead of the one its
+    /// hub names, or through that one again when `host` is `nil` or empty.
+    func setRelay(_ host: String?) throws {
+        let typed = host?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var chosen: String?
+        if !typed.isEmpty {
+            guard let clean = relayHost(text: typed) else {
+                throw LocalHub.Problem(message: "“\(typed)” is not a relay host.")
+            }
+            chosen = clean
+        }
+        try hub?.setRelay(host: chosen)
+        relay = chosen
     }
 
     // MARK: - Commands
@@ -545,6 +567,10 @@ final class MachineConnection: Identifiable {
             onChatSeen?(bot, seq)
         case .noticesSeen(let ids):
             onNoticesSeen?(ids)
+        case .relayChanged(let link):
+            // Kept in place of the old link, so the next start goes there.
+            try? PairingStore.save(link, for: id)
+            hubRelay = try? pairingLinkRelay(link: link)
         }
         onChange?(change)
     }
@@ -624,6 +650,8 @@ private final class HubEvents: HubObserver {
         case chatCleared(String)
         case chatSeen(String, UInt64)
         case noticesSeen([UInt64])
+        /// The hub moved to the relay this pairing link names.
+        case relayChanged(String)
     }
 
     private let callAudio: Guarded<CallAudio?>
@@ -685,6 +713,10 @@ private final class HubEvents: HubObserver {
 
     func noticesSeen(notices: [UInt64]) {
         post(.noticesSeen(notices))
+    }
+
+    func relayChanged(link: String) {
+        post(.relayChanged(link))
     }
 
     private func post(_ event: Event) {

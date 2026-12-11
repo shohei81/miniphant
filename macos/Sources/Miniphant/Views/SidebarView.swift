@@ -222,6 +222,9 @@ struct SidebarView: View {
                 Button("Pair again…") { model.pairAgain(machine) }
                 Button("Voice…") { model.showVoiceSettings(for: machine) }
                     .disabled(!machine.canChangeVoice)
+                if !machine.isLocal {
+                    Button("Relay…") { model.relaying = machine }
+                }
                 Divider()
                 Button("Remove…") { model.removing = machine }
             }

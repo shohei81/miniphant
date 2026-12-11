@@ -123,6 +123,10 @@ final class AppModel {
     /// The machine whose rename sheet or removal confirmation is showing.
     var renaming: MachineConnection?
     var removing: MachineConnection?
+    /// The machine whose relay sheet is showing.
+    var relaying: MachineConnection?
+    /// True while the sheet for the relay of this Mac's hub is showing.
+    var changingHubRelay = false
     var botSheet: BotSheetRequest?
     /// The bot whose routines are on show.
     var routines: BotRef?
@@ -239,7 +243,8 @@ final class AppModel {
         themeChoice.apply()
         machines = loadRecords().map { record in
             MachineConnection(
-                id: record.id, customName: record.name, link: PairingStore.link(for: record.id))
+                id: record.id, customName: record.name, link: PairingStore.link(for: record.id),
+                relay: record.relay)
         }
         localMachine = defaults.string(forKey: DefaultsKey.localMachine).flatMap(UUID.init)
         machines.forEach { machine in
@@ -309,6 +314,13 @@ final class AppModel {
     func rename(_ machine: MachineConnection, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         machine.customName = name.isEmpty ? nil : name
+        saveRecords()
+    }
+
+    /// Reaches `machine` through the relay `host` instead of its hub's, or
+    /// through the hub's again when `host` is empty.
+    func setRelay(_ machine: MachineConnection, to host: String) throws {
+        try machine.setRelay(host)
         saveRecords()
     }
 
@@ -411,6 +423,12 @@ final class AppModel {
             try await self.localHub.setListen(address)
             try await self.pairWithLocalHub()
         }
+    }
+
+    /// Has the hub on this Mac use the relay `host`, or none. The devices
+    /// paired with it hear of the change and follow.
+    func setHubRelay(_ host: String?) {
+        changeHub { try await self.localHub.setRelay(host) }
     }
 
     /// Removes the hub the app set up, and this Mac from the machines: its
@@ -874,6 +892,8 @@ final class AppModel {
     private struct MachineRecord: Codable {
         let id: UUID
         var name: String?
+        /// The relay chosen for the machine in this app, over its hub's.
+        var relay: String?
     }
 
     private enum DefaultsKey {
@@ -890,7 +910,9 @@ final class AppModel {
     }
 
     private func saveRecords() {
-        let records = machines.map { MachineRecord(id: $0.id, name: $0.customName) }
+        let records = machines.map {
+            MachineRecord(id: $0.id, name: $0.customName, relay: $0.relay)
+        }
         defaults.set(try? JSONEncoder().encode(records), forKey: DefaultsKey.machines)
     }
 

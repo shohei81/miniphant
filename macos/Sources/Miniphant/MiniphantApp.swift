@@ -117,6 +117,12 @@ private struct RootView: View {
                 model.uninstallHub()
             }
         }
+        .sheet(item: $model.relaying) { machine in
+            RelaySheet(model: model, machine: machine)
+        }
+        .sheet(isPresented: $model.changingHubRelay) {
+            HubRelaySheet(model: model)
+        }
         .sheet(item: $model.revoking) { device in
             ConfirmSheet(
                 title: "Revoke “\(device.name)”?",
@@ -373,6 +379,8 @@ private struct MachineMenuItems: View {
             }
             Button("Voice…") { model.showVoiceSettings(for: model.selectedMachine) }
                 .disabled(model.selectedMachine?.canChangeVoice != true)
+            Button("Relay…") { model.relaying = model.selectedMachine }
+                .disabled(model.selectedMachine?.isLocal != false)
             Divider()
             Button("Remove…") { model.removing = model.selectedMachine }
         }

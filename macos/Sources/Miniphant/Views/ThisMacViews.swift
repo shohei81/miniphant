@@ -1,4 +1,5 @@
 import AppKit
+import MphantFFI
 import SwiftUI
 
 // MARK: - First run
@@ -152,6 +153,10 @@ struct ThisMacSection: View {
                             selection: Binding(
                                 get: { hub.listen }, set: { model.setHubListen($0) }),
                             options: addresses)
+                    }
+                    SettingsRow(label: "Relay", detail: relayDetail) {
+                        Button("Change") { model.changingHubRelay = true }
+                            .buttonStyle(.pill(height: Size.smallButton))
                     }
                     SettingsRow(
                         label: "Uninstall hub",
@@ -497,5 +502,79 @@ struct PhoneSheet: View {
             }
             busy = false
         }
+    }
+}
+
+extension ThisMacSection {
+    fileprivate var relayDetail: String {
+        let hub = model.localHub
+        guard let relay = hub.relay else {
+            return "Off. Devices reach this Mac at its address only"
+        }
+        return hub.relayRegistered
+            ? "\(relay), for devices that cannot reach this Mac's address"
+            : "\(relay), not registered there yet"
+    }
+}
+
+/// The relay the hub on this Mac uses for devices that cannot reach its
+/// address. Devices paired with it are told when it changes.
+struct HubRelaySheet: View {
+    /// The relay Miniphant runs, once it is deployed; offered when the hub
+    /// has none.
+    static let hosted: String? = nil
+
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @ViewState private var host = ""
+    @ViewState private var failure: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        SheetFrame(
+            title: "Relay",
+            message:
+                "A relay joins this Mac and a device that cannot reach its address, and carries only what they encrypt for each other. Use one you deployed (relay/README.md) that lists this hub. Devices paired with this Mac are told when it changes.",
+            width: Size.dialog
+        ) {
+            Field(label: "Relay host") {
+                TextBox(
+                    label: "Relay host", prompt: "miniphant-relay.your-subdomain.workers.dev",
+                    text: $host
+                )
+                .focused($focused)
+            }
+            if let failure { ErrorLine(message: failure) }
+        } actions: {
+            if model.localHub.relay != nil {
+                Button("Turn off") { save(nil) }
+                    .buttonStyle(.pill)
+            }
+            Spacer()
+            Button("Cancel") { dismiss() }
+                .buttonStyle(.pill)
+                .keyboardShortcut(.cancelAction)
+            Button("Use") { save(host) }
+                .buttonStyle(.pill(.primary))
+                .keyboardShortcut(.defaultAction)
+                .disabled(host.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+        .onAppear {
+            host = model.localHub.relay ?? Self.hosted ?? ""
+            focused = true
+        }
+    }
+
+    private func save(_ typed: String?) {
+        var chosen: String?
+        if let typed {
+            guard let clean = relayHost(text: typed) else {
+                failure = "“\(typed)” is not a relay host."
+                return
+            }
+            chosen = clean
+        }
+        model.setHubRelay(chosen)
+        dismiss()
     }
 }

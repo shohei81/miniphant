@@ -78,6 +78,10 @@ final class LocalHub {
     /// False when that directory is not on the shell's search path.
     private(set) var commandLineOnPath = true
     private(set) var devices: [Device] = []
+    /// The relay the hub uses (`mphd relay`), if any.
+    private(set) var relay: String?
+    /// Whether the hub is registered at that relay, as it last said.
+    private(set) var relayRegistered = false
     /// True while something the user asked for is under way.
     private(set) var busy = false
     /// Why the last thing the user asked for did not happen.
@@ -162,6 +166,7 @@ final class LocalHub {
         tailscale = LocalNetwork.tailscaleAddress
         startsAtLogin = files.fileExists(atPath: HubInstall.loginAgent.path)
         commandLine = linkedDirectory()
+        readRelay()
         if isInstalled {
             // Asked of launchd and the hub's files: a connection to the hub
             // would be a failed handshake in its log, every time.
@@ -209,6 +214,22 @@ final class LocalHub {
     private var runningAddress: String? {
         (try? String(contentsOf: home.appending(path: "listen"), encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// What `relay.toml` names, and what the running hub last wrote about
+    /// it in `relay-state`: the host, then `registered` or `waiting`.
+    private func readRelay() {
+        let settings = try? String(contentsOf: home.appending(path: "relay.toml"), encoding: .utf8)
+        relay =
+            settings?.split(whereSeparator: \.isNewline).lazy.compactMap { line in
+                let parts = line.split(separator: "=", maxSplits: 1)
+                guard parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == "host"
+                else { return nil }
+                return parts[1].trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
+            }.first
+        let state = try? String(contentsOf: home.appending(path: "relay-state"), encoding: .utf8)
+        let fields = state?.split(separator: "\t").map(String.init) ?? []
+        relayRegistered = relay.map { Array(fields.prefix(2)) == [$0, "registered"] } ?? false
     }
 
     // MARK: - What the user asks for
@@ -361,6 +382,16 @@ final class LocalHub {
             let fields = line.split(separator: "\t")
             guard fields.count == 2 else { return nil }
             return Device(name: String(fields[0]), control: fields[1] == "control")
+        }
+    }
+
+    /// Has the hub use the relay `host`, or none. The running hub follows
+    /// within a second, and tells its devices.
+    func setRelay(_ host: String?) async throws {
+        if let host {
+            try await hub(["relay", host])
+        } else {
+            try await hub(["relay", "off"])
         }
     }
 
