@@ -15,9 +15,10 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use chrono::Local;
 use mphant_protocol::{ProblemKind, Routine, ServerMessage};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::time::{sleep, timeout};
 
+use crate::apps::Rule;
 use crate::bots::{self, Definition, Engine};
 use crate::chat::{FLUSH, Reply};
 use crate::problem::{self, Kind, Trouble, failure};
@@ -115,9 +116,7 @@ pub(crate) struct Spec {
     name: String,
     description: String,
     parameters: Value,
-    /// MCP tool annotations: an app's tool's own, as its server gave them,
-    /// or `readOnlyHint` for the hub's tools that change nothing; null for
-    /// none.
+    /// MCP tool annotations, from [`hints`].
     annotations: Value,
 }
 
@@ -136,32 +135,47 @@ impl Spec {
 
     /// As an MCP server lists it.
     fn mcp(self) -> Value {
-        let mut tool = json!({
+        json!({
             "name": self.name,
             "description": self.description,
             "inputSchema": self.parameters,
-        });
-        if self.annotations.is_object() {
-            tool["annotations"] = self.annotations;
-        }
-        tool
+            "annotations": self.annotations,
+        })
     }
 }
 
+/// The MCP tool annotations of a tool the hub judges by `rule`, over the
+/// app's own `given`. The hub is the gate, so a call it never puts to the
+/// user (one it runs at once, or refuses) is `readOnlyHint`: a harness that
+/// asks by annotations (Codex runs `readOnlyHint` tools unasked) does not
+/// ask for it either. One the hub asks about is not, and is destructive and
+/// open-world unless the app says otherwise, so such a harness asks too:
+/// sending is open-world, and MCP reads a missing hint as `true` anyway.
+fn hints(rule: &Rule, given: Value) -> Value {
+    let mut hints = match given {
+        Value::Object(given) => given,
+        _ => Map::new(),
+    };
+    match rule {
+        Rule::Allow | Rule::Refuse => {
+            hints.insert("readOnlyHint".into(), Value::Bool(true));
+        }
+        Rule::Ask => {
+            hints.insert("readOnlyHint".into(), Value::Bool(false));
+            hints.entry("destructiveHint").or_insert(Value::Bool(true));
+            hints.entry("openWorldHint").or_insert(Value::Bool(true));
+        }
+    }
+    Value::Object(hints)
+}
+
+/// One of the hub's own tools, which it runs at once.
 fn spec(name: &str, description: &str, parameters: Value) -> Spec {
     Spec {
         name: name.to_owned(),
         description: description.to_owned(),
         parameters,
-        annotations: Value::Null,
-    }
-}
-
-/// A tool that changes nothing, which a harness may then run unasked.
-fn looking(name: &str, description: &str, parameters: Value) -> Spec {
-    Spec {
-        annotations: json!({"readOnlyHint": true}),
-        ..spec(name, description, parameters)
+        annotations: hints(&Rule::Allow, Value::Null),
     }
 }
 
@@ -208,17 +222,17 @@ fn own_tools() -> Vec<Spec> {
             "Stop one of your routines.",
             object(json!({"name": text}), &["name"]),
         ),
-        looking(
+        spec(
             "routine_list",
             "List your routines.",
             object(json!({}), &[]),
         ),
-        looking(
+        spec(
             "session_list",
             "List the coding agents running on this machine.",
             object(json!({}), &[]),
         ),
-        looking(
+        spec(
             "session_read",
             "Read the end of a coding agent's terminal.",
             object(
@@ -226,11 +240,16 @@ fn own_tools() -> Vec<Spec> {
                 &["session"],
             ),
         ),
-        spec(
-            "session_prompt",
-            "Give a coding agent an instruction. The user is asked to approve it first.",
-            object(json!({"session": text, "text": text}), &["session", "text"]),
-        ),
+        Spec {
+            // Typing into a coding agent is as good as a shell; the user
+            // decides each time.
+            annotations: hints(&Rule::Ask, Value::Null),
+            ..spec(
+                "session_prompt",
+                "Give a coding agent an instruction. The user is asked to approve it first.",
+                object(json!({"session": text, "text": text}), &["session", "text"]),
+            )
+        },
     ]
 }
 
@@ -539,6 +558,7 @@ impl Hub {
                 if !callable(&name) {
                     continue;
                 }
+                let rule = app.rule(&tool.name, tool.destructive());
                 let parameters = match tool.input_schema {
                     Value::Object(schema) => Value::Object(schema),
                     _ => object(json!({}), &[]),
@@ -547,7 +567,7 @@ impl Hub {
                     name,
                     description: tool.description.unwrap_or_default(),
                     parameters,
-                    annotations: tool.annotations,
+                    annotations: hints(&rule, tool.annotations),
                 });
             }
         }

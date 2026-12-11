@@ -33,7 +33,9 @@ the kind; everything else asks for capabilities.
   before acting, `session/set_mode` puts every session in it before the
   first prompt (see [Asking before acting](#asking-before-acting)). The
   first prompt of a fresh session carries the bot's instructions (`BOT.md`,
-  memory, user notes, its tools, how to call `mph` without them) and, after
+  memory, user notes, and its tools: a harness known to take the MCP server
+  (`mcp` in `HARNESSES`) is told about the server only, any other harness
+  how to call `mph`) and, after
   a change of engine or a fresh session, the conversation so far
   (`handover::compose`). Later prompts carry only the user's message.
   Environment: `MPHANT_HOME` and `MPHANT_BOT`, so the harness reaches the
@@ -217,11 +219,22 @@ connector the bot may use) as MCP tools: `session/new`, `session/load` and
   settings overlay (`<bot>/.mphant/approvals.yml`, `--config`) allowing each
   tool by the exact name omp gives it, written when the harness starts.
   Codex cannot be told through ACP (`codex-acp` replaces the server's whole
-  config table, so `default_tools_approval_mode` cannot be added): it runs
-  tools marked `readOnlyHint` without asking and asks for the others. The
-  hub marks its own tools that change nothing (`routine_list`,
-  `session_list`, `session_read`) and passes on each app's own annotations.
-- `mph app call` keeps working for a harness that takes no MCP servers.
+  config table, so `default_tools_approval_mode` cannot be added). It
+  decides by annotations: it runs a tool marked `readOnlyHint`, or one
+  marked neither destructive nor open-world, without asking, and asks for
+  the rest (`requires_mcp_tool_approval`, codex-rs 0.174). So the hub
+  annotates every tool by its own rule (`provider::hints`): a call the hub
+  never puts to the user, because it runs it at once (reads, `remember`,
+  `notify`, routines, an app's tools its rules or `allow` let through) or
+  refuses it (paying), is `readOnlyHint`; one the hub asks about
+  (`session_prompt`, sending, deleting) is not, and is destructive and
+  open-world unless the app says otherwise. The app's other annotations
+  are kept. Codex then asks itself exactly where the hub asks too.
+- **The instructions.** A harness known to take the server (OpenCode,
+  Codex, Claude Code, omp) is told its tools as a model is, about 1 KB
+  shorter than with the `mph` command line, which only the others are
+  told. `mph app call` keeps working for a harness that takes no MCP
+  servers.
 
 Checked live on 2026-12-11 with the harnesses above, through a hub of our
 own with a throwaway connector (`read_note`, and `send_mail`, which the hub
@@ -232,7 +245,7 @@ asks before): each bot was asked to read a note, then to send a mail.
 | OpenCode | yes | yes | no (before `miniphant_*`: yes) | no; the hub asks | yes | yes (before progress notifications: gave up at 60 s) |
 | Claude Code | yes | yes | no (before `allowedTools`: yes) | no; the hub asks | yes | yes |
 | omp | yes, as bash tool commands | yes | no (before the overlay: refused, see below) | no; the hub asks | yes | yes |
-| Codex | yes | yes | only for tools without `readOnlyHint` | yes, then the hub asks | yes | yes |
+| Codex | yes | yes | no, also for a tool the app gave no annotations (before the hub's hints: yes) | yes, then the hub asks | yes | yes |
 
 Before the overlay, omp in `always-ask` refused every MCP tool call as
 "denied by user" without a `session/request_permission`; by its
@@ -243,6 +256,17 @@ be longer than 64 characters gets a hash in it and is left out of the
 overlay, so omp refuses it; the bot then has `mph app call`. Tools of a
 connector added while the harness runs reach omp's overlay when the
 harness starts again. Gemini CLI, Hermes and Kimi Code were not checked.
+
+Checked again on 2026-12-11 with the instructions that name only the
+server, asked "Read my note 4 in the notes app": all four found and used
+the tool. Codex ran the read and `notify` without any prompt, and for
+`send_mail` asked once itself, then the hub asked once. That is the one
+double prompt left, and it is on purpose: Codex cannot be told through ACP
+to leave the tools to the hub, and the only way to keep it from asking is
+to mark sending read-only or not open-world, which would be false. omp ran
+the tool as a bash line of its own (`… || … --help`) that time, which omp's
+bash rules ask about like any compound command; a plain tool command line
+does not ask.
 
 ## Capabilities
 

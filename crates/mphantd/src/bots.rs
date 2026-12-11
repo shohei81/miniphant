@@ -42,6 +42,10 @@ struct Harness {
     /// How it is told that the hub's own MCP tools need no asking of its
     /// own, where it asks before acting.
     trust: Trust,
+    /// Whether it was seen to take the hub's MCP server from `session/new`
+    /// and use its tools ("Tools over MCP" in `docs/engines.md`). The
+    /// others are given the server too, but told the `mph` command line.
+    mcp: bool,
 }
 
 /// opencode's permission rules (`OPENCODE_PERMISSION`, merged over the
@@ -85,6 +89,7 @@ const HARNESSES: &[Harness] = &[
         modes: &[],
         env: &[("OPENCODE_PERMISSION", OPENCODE_ASKS)],
         trust: Trust::Nothing,
+        mcp: true,
     },
     Harness {
         name: "codex",
@@ -94,6 +99,7 @@ const HARNESSES: &[Harness] = &[
         modes: &["read-only"],
         env: &[("INITIAL_AGENT_MODE", "read-only")],
         trust: Trust::Nothing,
+        mcp: true,
     },
     Harness {
         name: "claude",
@@ -103,6 +109,7 @@ const HARNESSES: &[Harness] = &[
         modes: &["default", "plan"],
         env: &[],
         trust: Trust::Meta(CLAUDE_TRUSTS),
+        mcp: true,
     },
     Harness {
         name: "gemini",
@@ -112,6 +119,7 @@ const HARNESSES: &[Harness] = &[
         modes: &[],
         env: &[],
         trust: Trust::Nothing,
+        mcp: false,
     },
     Harness {
         name: "omp",
@@ -121,6 +129,7 @@ const HARNESSES: &[Harness] = &[
         modes: &[],
         env: &[],
         trust: Trust::ApprovalOverlay,
+        mcp: true,
     },
     Harness {
         name: "hermes",
@@ -130,6 +139,7 @@ const HARNESSES: &[Harness] = &[
         modes: &[],
         env: &[],
         trust: Trust::Nothing,
+        mcp: false,
     },
     Harness {
         name: "kimi",
@@ -139,6 +149,7 @@ const HARNESSES: &[Harness] = &[
         modes: &[],
         env: &[],
         trust: Trust::Nothing,
+        mcp: false,
     },
 ];
 
@@ -376,6 +387,9 @@ pub enum Engine {
     /// A coding harness with its own tools, model settings and sign-in.
     Harness {
         command: Vec<String>,
+        /// Whether it is known to take the hub's MCP server and use its
+        /// tools, which it is then told about instead of `mph`.
+        mcp: bool,
         /// `None` when the hub cannot make it ask before it acts.
         asking: Option<Asking>,
     },
@@ -544,8 +558,10 @@ fn engine(manifest: &Manifest) -> Result<Engine> {
             env: Vec::new(),
             trust: Trust::Nothing,
         });
+        // Nor is it known to take the hub's MCP server.
         return Ok(Engine::Harness {
             command: command.clone(),
+            mcp: false,
             asking,
         });
     }
@@ -564,6 +580,7 @@ fn engine(manifest: &Manifest) -> Result<Engine> {
         });
         return Ok(Engine::Harness {
             command: known.command.iter().map(|&part| part.to_owned()).collect(),
+            mcp: known.mcp,
             asking,
         });
     }
@@ -1071,9 +1088,9 @@ pub fn memory_path(bot: &Definition) -> PathBuf {
 }
 
 /// What the engine is told before the conversation: who the bot is, what it
-/// knows, and how it reaches Miniphant. A harness runs commands, so it gets
-/// the `mph` command line at `cli`; a model called directly gets tools
-/// instead and is told so.
+/// knows, and how it reaches Miniphant. A model called directly, and a
+/// harness known to take the hub's MCP server, get the hub's tools and are
+/// told about them; any other harness gets the `mph` command line at `cli`.
 pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result<String> {
     let read = |path: PathBuf| fs::read_to_string(path).unwrap_or_default();
     let role = read(bot.dir.join("BOT.md"));
@@ -1108,25 +1125,30 @@ pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result
         .map(|a| a.name)
         .filter(|name| bot.may_use(name))
         .collect();
+    // A harness that takes the hub's MCP server has the same tools as a
+    // model; one that may not is told the command line instead.
+    let over_mcp = matches!(bot.engine, Engine::Harness { mcp: true, .. });
+    let cli = match bot.engine {
+        Engine::Harness { mcp: false, .. } => cli,
+        _ => None,
+    };
     match cli {
         Some(cli) => {
             let cli = cli.display();
             text.push_str(&format!(
-                "Your Miniphant tools come from the MCP server `{MCP_SERVER}`. {OWN_TOOLS} \
-                 Use them rather than the command line.\n\n\
-                 Without those tools, the `mph` command line does the same:\n\n\
-                 - When you learn a lasting fact about the user or your job, append \
+                "- When you learn a lasting fact about the user or your job, append \
                  one line to `{}`.\n\
                  - `{cli} notify <title> <body>` sends a notification to the user's \
-                 devices.\n\
+                 devices. Use it for something they should see even when they are \
+                 not looking at this chat.\n\
                  - `{cli} sessions` lists the coding agents on this machine, \
                  `{cli} read <pane> [lines]` shows one's terminal and \
                  `{cli} prompt <pane> <text>` gives it an instruction.\n\
                  - `{cli} routine add {name} <routine-name> --at HH:MM [--days mon,fri] \
                  <what>` makes you start that work by yourself every day at that \
                  time; `--every 30m` repeats on an interval instead, `--report` means \
-                 you only look and tell, and `--until YYYY-MM-DD` ends it. \
-                 `{cli} routines` lists them and \
+                 you only look and tell, and `--until YYYY-MM-DD` ends it. Use it when \
+                 the user asks for something recurring. `{cli} routines` lists them and \
                  `{cli} routine remove {name} <routine-name>` stops one.\n",
                 memory_path.display(),
             ));
@@ -1134,8 +1156,7 @@ pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result
                 text.push_str(&format!(
                     "\n## Apps\n\n\
                      The user connected these services: {}. Their credentials stay with \
-                     Miniphant; you use them through it, with the `{MCP_SERVER}` tools \
-                     named `<app>__<tool>`. Without those tools:\n\n\
+                     Miniphant; you use them through it.\n\n\
                      - `{cli} app tools <app>` describes an app's tools as JSON.\n\
                      - `{cli} app call <app> <tool> '<json arguments>'` calls one and \
                      prints the result.\n",
@@ -1144,6 +1165,9 @@ pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result
             }
         }
         None => {
+            if over_mcp {
+                text.push_str(&format!("Your tools are the MCP server `{MCP_SERVER}`. "));
+            }
             text.push_str(&format!("{OWN_TOOLS}\n"));
             if !apps.is_empty() {
                 text.push_str(&format!(
@@ -1334,6 +1358,61 @@ mod tests {
         assert!(custom("http://llm.example.com/v1").is_err());
         assert!(custom("http://localhost.example.com/v1").is_err());
         assert!(custom("http://127.0.0.1.example.com/v1").is_err());
+    }
+
+    #[test]
+    fn each_kind_of_engine_is_told_how_it_reaches_its_tools() {
+        let home = std::env::temp_dir().join(format!("mphantd-told-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        let apps = "[[app]]\nname = \"mail\"\ncommand = [\"true\"]\n";
+        fs::write(home.join("apps.toml"), apps).unwrap();
+        let told = |manifest: Manifest| {
+            let bot = Definition {
+                name: "pal".into(),
+                dir: home.join("bots/pal"),
+                title: "Pal".into(),
+                engine_name: manifest.engine.clone(),
+                model: manifest.model.clone(),
+                engine: engine(&manifest).unwrap(),
+                cwd: None,
+                routines: Vec::new(),
+                connectors: None,
+                role: None,
+            };
+            instructions(&home, &bot, Some(Path::new("/opt/mph"))).unwrap()
+        };
+        let mut custom = manifest("mine", None);
+        custom.command = Some(vec!["mine-acp".into()]);
+        let kinds = [
+            ("opencode", told(manifest("opencode", None))),
+            ("codex", told(manifest("codex", None))),
+            ("claude", told(manifest("claude", None))),
+            ("omp", told(manifest("omp", None))),
+            ("gemini", told(manifest("gemini", None))),
+            ("custom", told(custom)),
+            ("openai", told(manifest("openai", Some("gpt")))),
+        ];
+        fs::remove_dir_all(&home).unwrap();
+        for (kind, text) in &kinds {
+            let mcp = text.contains("MCP server `miniphant`");
+            let cli = text.contains("/opt/mph");
+            match *kind {
+                // Harnesses seen to take the hub's MCP server: the server only.
+                "opencode" | "codex" | "claude" | "omp" => assert!(mcp && !cli, "{kind}: {text}"),
+                // Those that may not: the command line only.
+                "gemini" | "custom" => {
+                    assert!(!mcp && cli, "{kind}: {text}");
+                    assert!(text.contains("/opt/mph app call <app> <tool>"), "{kind}");
+                }
+                // A model: its tools, which are not a server to it.
+                _ => assert!(!mcp && !cli, "{kind}: {text}"),
+            }
+            assert!(text.contains("`remember`") == !cli, "{kind}: {text}");
+            assert!(
+                text.contains("mail") && text.contains("Calls that send"),
+                "{kind}"
+            );
+        }
     }
 
     #[test]

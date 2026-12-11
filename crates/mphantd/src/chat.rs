@@ -1015,7 +1015,9 @@ impl Hub {
             })
         };
         match &bot.engine {
-            Engine::Harness { command, asking } => {
+            Engine::Harness {
+                command, asking, ..
+            } => {
                 let wanted = (bot.engine.clone(), bot.workdir().to_owned());
                 if !matches!(running, Some(Running::Harness { made_for, .. }) if *made_for == wanted)
                 {

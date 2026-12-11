@@ -5136,14 +5136,18 @@ async fn a_harness_bot_gets_its_tools_over_mcp_judged_as_a_model_bots_are() {
         // A harness given by `command` is told nothing more.
         assert_eq!(open["_meta"], Value::Null);
     }
+    // Not known to take it, a harness given by `command` is told the
+    // command line instead.
     let instructions = &agent_log(&home.0)[1][1];
     assert!(
-        instructions.contains("MCP server `miniphant`") && instructions.contains("`<app>__<tool>`"),
+        !instructions.contains("MCP") && instructions.contains("/opt/mphant/bin/mph app call"),
         "{instructions}"
     );
 
     // `mph mcp`, with the bot's own login, lists what a model bot is
-    // offered, as MCP tools, with the app's own annotations.
+    // offered, as MCP tools. What the hub never puts to the user reads as
+    // read-only, so a harness that asks by annotations asks only where the
+    // hub does too; the app's own annotations are kept.
     let login = std::fs::read_to_string(bot_home.join("login")).unwrap();
     let login: PairingLink = login.parse().unwrap();
     assert_eq!(login.addr, addr);
@@ -5165,15 +5169,22 @@ async fn a_harness_bot_gets_its_tools_over_mcp_judged_as_a_model_bots_are() {
             "{name}: {text}"
         );
     }
-    assert_eq!(
-        tool("session_list").unwrap()["annotations"]["readOnlyHint"],
-        true
-    );
-    assert_eq!(tool("notify").unwrap().get("annotations"), None);
-    assert_eq!(
-        tool("mail__wipe").unwrap()["annotations"]["destructiveHint"],
-        true
-    );
+    let hints = |name: &str| tool(name).unwrap()["annotations"].clone();
+    for unasked in [
+        "session_list",
+        "notify",
+        "remember",
+        "mail__read_note",
+        "mail__pay_invoice",
+    ] {
+        assert_eq!(hints(unasked)["readOnlyHint"], true, "{unasked}");
+    }
+    for asked in ["session_prompt", "mail__send_mail", "mail__wipe"] {
+        let hints = hints(asked);
+        assert_eq!(hints["readOnlyHint"], false, "{asked}");
+        assert_eq!(hints["destructiveHint"], true, "{asked}");
+        assert_eq!(hints["openWorldHint"], true, "{asked}");
+    }
 
     // Reading and remembering run at once.
     let read = bot
