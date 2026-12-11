@@ -88,6 +88,12 @@ private struct GeneralPage: View {
                     label: "Theme", selection: $model.themeChoice,
                     options: ThemeChoice.allCases.map { SelectOption(value: $0, title: $0.label) })
             }
+            SettingsRow(
+                label: "Usage limits",
+                detail: "How much of Claude’s and Codex’s usage windows is left, below the list"
+            ) {
+                Switch(label: "Usage limits", isOn: $model.showsUsage)
+            }
         }
         if model.localHub.available {
             ThisMacSection(model: model)

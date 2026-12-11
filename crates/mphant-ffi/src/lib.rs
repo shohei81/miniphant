@@ -526,6 +526,32 @@ pub struct EngineChoice {
     pub capabilities: Capabilities,
 }
 
+/// One usage window of an engine's account, as the engine last recorded it
+/// on the hub's machine.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct UsageWindow {
+    /// How long the window runs: 300 for five hours, 10080 for a week.
+    pub minutes: u32,
+    /// The models it alone counts, e.g. `Opus`; none when it counts all.
+    pub models: Option<String>,
+    /// How much of it is used, in percent from 0 to 100.
+    pub used_percent: u8,
+    /// Unix seconds when it starts over, when known.
+    pub resets_at: Option<u64>,
+}
+
+/// What an engine last recorded of its account's usage windows.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EngineUsage {
+    /// As in [`EngineChoice::name`] and a session's agent: `claude`,
+    /// `codex`.
+    pub engine: String,
+    /// Unix seconds when the engine recorded these numbers.
+    pub as_of: u64,
+    /// Shortest window first.
+    pub windows: Vec<UsageWindow>,
+}
+
 /// What an engine can do for a bot. All false from hubs that do not say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct Capabilities {
@@ -1278,6 +1304,36 @@ impl Hub {
                 .collect()),
             ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
             _ => Ok(Vec::new()),
+        }
+    }
+
+    /// How much of each engine's usage windows is used, as the engines
+    /// last recorded it on the hub's machine; only engines that recorded
+    /// any. Nothing is asked of them, so it is cheap to ask again, e.g.
+    /// every minute while it is shown. Needs a hub of protocol 11.
+    pub async fn usage(&self) -> Result<Vec<EngineUsage>, HubError> {
+        match self.client.call(Command::Usage).await? {
+            ServerMessage::Usage { engines, .. } => Ok(engines
+                .into_iter()
+                .map(|e| EngineUsage {
+                    engine: e.engine,
+                    as_of: e.as_of,
+                    windows: e
+                        .windows
+                        .into_iter()
+                        .map(|w| UsageWindow {
+                            minutes: w.minutes,
+                            models: w.models,
+                            used_percent: w.used_percent,
+                            resets_at: w.resets_at,
+                        })
+                        .collect(),
+                })
+                .collect()),
+            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
+            other => Err(HubError::Refused {
+                message: format!("unexpected answer: {other:?}"),
+            }),
         }
     }
 

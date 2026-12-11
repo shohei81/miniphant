@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -14,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -63,6 +65,7 @@ fun SettingsScreen(
         Form(padding) {
             SettingsGroup(stringResource(R.string.appearance)) {
                 row { SettingsRow(stringResource(R.string.theme)) { ThemeSelect(appearance) } }
+                row { UsageSwitch(appearance) }
             }
             SettingsGroup(stringResource(R.string.machines)) {
                 for (machine in machines) {
@@ -220,6 +223,16 @@ private fun NotificationsGroup(notifier: Notifier) {
             }
         }
     }
+}
+
+@Composable
+private fun UsageSwitch(appearance: Appearance) {
+    val shown by appearance.showsUsage.collectAsStateWithLifecycle()
+    SettingsRow(
+        stringResource(R.string.usage_limits),
+        Modifier.toggleable(shown, role = Role.Switch, onValueChange = appearance::setShowsUsage),
+        second = stringResource(R.string.usage_limits_hint),
+    ) { Toggle(shown) }
 }
 
 @Composable

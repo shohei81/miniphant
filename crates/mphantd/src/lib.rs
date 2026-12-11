@@ -27,6 +27,7 @@ mod provider;
 mod screen;
 mod seen;
 mod transfer;
+mod usage;
 mod voice;
 mod zip;
 
@@ -44,8 +45,8 @@ use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
     Approval, Bot, BotRole, BrowserFrame, ChatMessage, Command, Connector, EngineChoice,
-    FEATURE_RELAY, MAX_ARCHIVE_BYTES, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, PairingCode,
-    PairingLink, Refusal, Request, Role, ServerMessage, Session, VoiceSettings,
+    EngineUsage, FEATURE_RELAY, MAX_ARCHIVE_BYTES, MAX_MESSAGE_BYTES, PROTOCOL_VERSION,
+    PairingCode, PairingLink, Refusal, Request, Role, ServerMessage, Session, VoiceSettings,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -251,6 +252,7 @@ enum Outcome {
     Text(String),
     History(Vec<ChatMessage>),
     Engines(Vec<EngineChoice>),
+    Usage(Vec<EngineUsage>),
     Voice(Option<VoiceSettings>),
     Retrying(u64),
     Connectors(Vec<Connector>),
@@ -300,6 +302,7 @@ fn permit(device: &Device, command: &Command) -> Result<()> {
             | Command::Instructions { .. }
             | Command::ProblemDetail { .. }
             | Command::Engines
+            | Command::Usage
             | Command::Voice
             | Command::Memory { .. }
             | Command::UserNotes
@@ -1381,6 +1384,12 @@ impl Hub {
                 return bots::read_instructions(home, &bot).map(Outcome::Text);
             }
             Command::Engines => return Ok(Outcome::Engines(bots::engines(&self.vault()))),
+            Command::Usage => {
+                let roots = self.config.transcripts.clone();
+                let now = chrono::Utc::now().timestamp().try_into().unwrap_or(0);
+                let read = tokio::task::spawn_blocking(move || usage::read(&roots, now));
+                return Ok(Outcome::Usage(read.await?));
+            }
             Command::SetSecret { name, secret } => {
                 // A bot that could change a key could point an app at an
                 // account of its choosing.
@@ -1722,6 +1731,7 @@ impl Hub {
             Ok(Outcome::Text(text)) => ServerMessage::Text { id, text },
             Ok(Outcome::History(messages)) => ServerMessage::History { id, messages },
             Ok(Outcome::Engines(engines)) => ServerMessage::Engines { id, engines },
+            Ok(Outcome::Usage(engines)) => ServerMessage::Usage { id, engines },
             Ok(Outcome::Voice(voice)) => ServerMessage::Voice { id, voice },
             Ok(Outcome::Retrying(seq)) => ServerMessage::Retrying { id, seq },
             Ok(Outcome::Connectors(connectors)) => ServerMessage::Connectors { id, connectors },

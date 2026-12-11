@@ -35,7 +35,9 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///   it over ([`Command::TakeOver`]) and forgetting it
 ///   ([`Command::ForgetBrowser`]).
 /// - 10: opening a new session in herdr ([`Command::NewSession`]).
-pub const PROTOCOL_VERSION: u32 = NEW_SESSION_SINCE;
+/// - 11: how much of each engine's usage windows is used
+///   ([`Command::Usage`]).
+pub const PROTOCOL_VERSION: u32 = USAGE_SINCE;
 
 /// The version that brought [`Command::Roles`] and
 /// [`Command::CreateBotFromRole`].
@@ -52,6 +54,9 @@ const BROWSER_SINCE: u32 = 9;
 
 /// The version that brought [`Command::NewSession`].
 const NEW_SESSION_SINCE: u32 = 10;
+
+/// The version that brought [`Command::Usage`].
+const USAGE_SINCE: u32 = 11;
 
 /// Named in [`ServerMessage::Welcome`] by hubs that can be reached through
 /// a relay (`mphd relay`).
@@ -911,6 +916,35 @@ pub struct VoiceSettings {
     pub voice: String,
 }
 
+/// One usage window of an engine's account, e.g. Claude's five hours, as
+/// the engine last recorded it on the hub's machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageWindow {
+    /// How long the window runs: 300 for five hours, 10080 for a week.
+    pub minutes: u32,
+    /// The models it alone counts, e.g. `Opus`; absent when it counts all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models: Option<String>,
+    /// How much of it is used, in percent from 0 to 100.
+    pub used_percent: u8,
+    /// Unix seconds when it starts over, when known. A window that started
+    /// over since the engine recorded it reads as unused, without this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<u64>,
+}
+
+/// What an engine last recorded of its account's usage windows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EngineUsage {
+    /// The engine as in [`EngineChoice::name`] and [`Session::agent`],
+    /// e.g. `claude` or `codex`.
+    pub engine: String,
+    /// Unix seconds when the engine recorded these numbers.
+    pub as_of: u64,
+    /// Shortest window first.
+    pub windows: Vec<UsageWindow>,
+}
+
 /// Sent by a client. The hub answers every request with exactly one
 /// [`ServerMessage::Done`], [`ServerMessage::Text`] or
 /// [`ServerMessage::Failed`] carrying the same `id`.
@@ -1031,6 +1065,11 @@ pub enum Command {
     },
     /// Lists the engines a bot on this hub can have.
     Engines,
+    /// Reads how much of each engine's usage windows is used, from what the
+    /// engines recorded on the hub's machine. Answered with
+    /// [`ServerMessage::Usage`]; nothing is asked of the engines to learn
+    /// it, so the numbers are as old as their last turn.
+    Usage,
     /// Stores a secret in the hub's vault, e.g. the API key of the provider
     /// with that name. Secrets cannot be read back. Bots cannot do this.
     SetSecret {
@@ -1380,6 +1419,7 @@ impl Command {
             | Self::HandBack { .. }
             | Self::ForgetBrowser { .. } => BROWSER_SINCE,
             Self::NewSession { .. } => NEW_SESSION_SINCE,
+            Self::Usage => USAGE_SINCE,
             _ => 0,
         }
     }
@@ -1506,6 +1546,11 @@ pub enum ServerMessage {
     Engines {
         id: u64,
         engines: Vec<EngineChoice>,
+    },
+    /// Answers [`Command::Usage`]: the engines that recorded any.
+    Usage {
+        id: u64,
+        engines: Vec<EngineUsage>,
     },
     /// Answers [`Command::Retry`]: the bot is answering the message `seq`
     /// again, and [`ServerMessage::Answered`] with that `seq` follows.
@@ -1656,6 +1701,7 @@ impl ServerMessage {
             | Self::History { id, .. }
             | Self::SessionHistory { id, .. }
             | Self::Engines { id, .. }
+            | Self::Usage { id, .. }
             | Self::Retrying { id, .. }
             | Self::Voice { id, .. }
             | Self::Transfer { id, .. }
@@ -2171,6 +2217,9 @@ mod tests {
             .since()
                 > take.since()
         );
+        // A hub before usage would close the connection on it.
+        assert!(Command::Usage.since() > NEW_SESSION_SINCE);
+        assert!(Command::Usage.since() <= PROTOCOL_VERSION);
     }
 
     #[test]

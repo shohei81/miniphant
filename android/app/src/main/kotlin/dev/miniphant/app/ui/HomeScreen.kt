@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +49,10 @@ import dev.miniphant.app.R
 import dev.miniphant.app.SessionKey
 import dev.miniphant.app.call.Calls
 import dev.miniphant.app.waiting
+import kotlinx.coroutines.delay
+import uniffi.mphant_ffi.EngineUsage
+import uniffi.mphant_ffi.HubException
+import uniffi.mphant_ffi.Status
 
 /** The app's top-level destinations. */
 enum class HomeTab(@param:StringRes val label: Int, @param:DrawableRes val icon: Int) {
@@ -63,6 +69,7 @@ fun HomeScreen(
     hubs: HubRepository,
     calls: Calls,
     machines: List<MachineState>,
+    showsUsage: Boolean,
     tab: HomeTab,
     onTab: (HomeTab) -> Unit,
     onOpenSession: (SessionKey) -> Unit,
@@ -75,6 +82,7 @@ fun HomeScreen(
     onSettings: () -> Unit,
 ) {
     val commands = rememberCommands()
+    val usage = rememberUsage(hubs, machines, shown = showsUsage && tab == HomeTab.Sessions)
     Page(
         top = {
             TopBar(stringResource(tab.label)) {
@@ -93,12 +101,43 @@ fun HomeScreen(
             machines.isEmpty() -> EmptyState(stringResource(R.string.no_machines_title), Modifier.padding(padding)) {
                 PillButton(stringResource(R.string.pair_machine), onClick = { onPair(null) })
             }
-            tab == HomeTab.Sessions -> SessionsTab(machines, named, onOpenSession, onPair, padding)
+            tab == HomeTab.Sessions -> SessionsTab(machines, usage, named, onOpenSession, onPair, padding)
             tab == HomeTab.Bots -> BotsTab(calls, machines, named, onOpenBot, onPair, onNewBot, padding)
             else -> InboxTab(hubs, machines, commands, onOpenSession, onOpenBot, onOpenBrowser, padding)
         }
     }
 }
+
+/**
+ * What each connected machine said of its engines' usage windows, asked
+ * again each minute while [shown]; nothing while not. Hubs before protocol
+ * 11 cannot say and have none.
+ */
+@Composable
+private fun rememberUsage(
+    hubs: HubRepository,
+    machines: List<MachineState>,
+    shown: Boolean,
+): Map<String, List<EngineUsage>> {
+    val usage = remember { mutableStateMapOf<String, List<EngineUsage>>() }
+    val connected = machines.filter { it.status is Status.Connected }.map { it.id }
+    LaunchedEffect(shown, connected) {
+        if (!shown) return@LaunchedEffect
+        while (true) {
+            for (id in connected) {
+                try {
+                    usage[id] = hubs.usage(id)
+                } catch (_: HubException) {
+                    // Kept as it was; asked again in a minute.
+                }
+            }
+            delay(USAGE_EVERY_MS)
+        }
+    }
+    return if (shown) usage.filterKeys { it in connected } else emptyMap()
+}
+
+private const val USAGE_EVERY_MS = 60_000L
 
 /**
  * Defines a bot, or imports one from an archive the system's file picker

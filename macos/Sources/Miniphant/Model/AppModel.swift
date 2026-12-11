@@ -141,6 +141,11 @@ final class AppModel {
     var themeChoice: ThemeChoice {
         didSet { themeChoice.apply() }
     }
+    /// Whether the sidebar shows how much of each engine's usage windows
+    /// is left.
+    var showsUsage: Bool {
+        didSet { defaults.set(showsUsage, forKey: DefaultsKey.showsUsage) }
+    }
     /// The settings page on show; `nil` while the settings are closed.
     var settings: SettingsPage? {
         didSet { frontChanged() }
@@ -287,6 +292,7 @@ final class AppModel {
     init() {
         tab = defaults.string(forKey: DefaultsKey.tab).flatMap(SidebarTab.init) ?? .sessions
         themeChoice = ThemeChoice.stored
+        showsUsage = defaults.object(forKey: DefaultsKey.showsUsage) as? Bool ?? true
         themeChoice.apply()
         machines = loadRecords().map { record in
             MachineConnection(
@@ -1171,6 +1177,8 @@ final class AppModel {
         static let localMachine = "localMachine"
         /// The kinds of notification switched off on this device.
         static let notificationsOff = "notificationsOff"
+        /// Whether the sidebar shows the engines' usage windows.
+        static let showsUsage = "showsUsage"
         /// The folders sessions were last opened in on a machine.
         static func sessionFolders(_ machine: UUID) -> String { "sessionFolders.\(machine)" }
     }

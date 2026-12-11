@@ -139,6 +139,7 @@ fun App(
     var tab by rememberSaveable { mutableStateOf(HomeTab.Sessions) }
     val savedStates = rememberSaveableStateHolder()
     val machines by hubs.machines.collectAsStateWithLifecycle()
+    val showsUsage by appearance.showsUsage.collectAsStateWithLifecycle()
     val screen = backStack.last()
 
     // A screen's saved state can only be dropped for good once the screen has
@@ -210,6 +211,7 @@ fun App(
                 hubs = hubs,
                 calls = calls,
                 machines = machines,
+                showsUsage = showsUsage,
                 tab = tab,
                 onTab = { tab = it },
                 onOpenSession = { backStack += Screen.Session(it) },

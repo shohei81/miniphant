@@ -1,5 +1,6 @@
 import MphantFFI
 import SwiftUI
+import UsageRules
 
 /// The left rail: the three tabs with the `+` menu beside them, the chosen
 /// tab's list, and the way into the settings.
@@ -67,6 +68,10 @@ struct SidebarView: View {
             .focused($focus, equals: .list)
             .onMoveCommand(perform: move)
 
+            if model.showsUsage {
+                UsageFooter(model: model)
+            }
+
             IconButton(symbol: "slider.horizontal.3", label: "Settings", on: model.settings != nil)
             {
                 model.settings = model.settings == nil ? .general : nil
@@ -86,6 +91,21 @@ struct SidebarView: View {
         .onChange(of: model.searchFocusRequests) {
             focus = .search
         }
+        // Asked again each minute while shown, and as soon as a machine
+        // connects.
+        .task(id: UsagePoll(shown: model.showsUsage, connected: connectedMachines)) {
+            guard model.showsUsage else { return }
+            while !Task.isCancelled {
+                for machine in model.machines where machine.state == .connected {
+                    await machine.refreshUsage()
+                }
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+    }
+
+    private var connectedMachines: [UUID] {
+        model.machines.filter { $0.state == .connected }.map(\.id)
     }
 
     // MARK: - Sessions
@@ -326,6 +346,63 @@ private struct MachineNotice: View {
             if forSessions, !machine.herdrOnline {
                 ListNote("herdr is not running on this machine")
             }
+        }
+    }
+}
+
+/// When the sidebar asks the hubs for their usage again.
+private struct UsagePoll: Hashable {
+    let shown: Bool
+    let connected: [UUID]
+}
+
+/// What is left of each engine's usage windows, a line per engine, below
+/// the list. With several machines, each line says which.
+private struct UsageFooter: View {
+    let model: AppModel
+
+    var body: some View {
+        let machines = model.machines.filter { $0.state == .connected && !$0.usage.isEmpty }
+        if !machines.isEmpty {
+            VStack(alignment: .leading, spacing: Space.x2) {
+                ForEach(machines) { machine in
+                    ForEach(machine.usage, id: \.engine) { engine in
+                        let name = usageEngineName(engine.engine)
+                        HStack(alignment: .firstTextBaseline, spacing: Space.x6) {
+                            Text(machines.count > 1 ? "\(name) on \(machine.name)" : name)
+                                .text(.detail, .semibold)
+                            DetailText(usageLine(engine.meters, time: Self.time))
+                        }
+                        .lineLimit(1)
+                        .help(Self.recorded(engine))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Space.x10)
+            .padding(.vertical, Space.x6)
+        }
+    }
+
+    private static func time(_ date: Date) -> String {
+        let today = Calendar.current.isDateInToday(date)
+        return date.formatted(
+            today ? .dateTime.hour().minute() : .dateTime.weekday().hour().minute())
+    }
+
+    private static func recorded(_ engine: EngineUsage) -> String {
+        let at = Date(timeIntervalSince1970: TimeInterval(engine.asOf))
+        let name = usageEngineName(engine.engine)
+        return "As \(name) last recorded it, \(at.formatted(.relative(presentation: .named)))"
+    }
+}
+
+extension EngineUsage {
+    var meters: [UsageMeter] {
+        windows.map {
+            UsageMeter(
+                minutes: $0.minutes, models: $0.models, usedPercent: $0.usedPercent,
+                resetsAt: $0.resetsAt)
         }
     }
 }

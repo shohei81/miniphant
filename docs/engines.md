@@ -326,6 +326,34 @@ Voice is not an engine capability: calls use the hub's voice model
 No engine is special-cased by its name in the hub. The apps should show
 capabilities instead of describing engines by kind.
 
+## Usage limits (#71)
+
+`Command::Usage` (protocol 11) answers with how much of each engine's
+usage windows is used, as `EngineUsage` per engine: the windows' length,
+the models a window alone counts, the percent used and when it starts
+over. `crates/mphantd/src/usage.rs` reads what the engines wrote down on
+the hub's machine. It sends no prompt and makes no request, so the numbers
+are as old as the engine's last turn or usage read. It reads only these
+numbers, and nothing leaves the hub but them. A window whose reset time
+has passed reads as unused. The Mac sidebar and the Android Sessions tab
+show them, asked again each minute, and both have a Usage limits switch
+in Settings.
+
+| Engine | Source | State |
+| --- | --- | --- |
+| Claude Code | `cachedUsageUtilization` in `.claude.json` (`$CLAUDE_CONFIG_DIR` or the home folder): the last usage read, which is what `/usage` shows. `five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet` | read |
+| Codex | the `rate_limits` of the last `token_count` event in the newest session files under `$CODEX_HOME/sessions` (`primary`, `secondary`; `limit_id` `codex`) | read |
+| Claude Code bots | `claude-agent-acp` also answers an unstable `quota/status` ACP request and pushes `quota/status_update`, but only while a bot's session runs. The state file has the same numbers. | not used |
+| Providers | `x-ratelimit-*` headers (OpenAI and compatible APIs) count requests and tokens per minute, not a subscription window. They come only on a reply to a prompt, so the hub would know them only after a bot's turn. | not read |
+| opencode | uses provider keys (see above); its database holds no usage window | none |
+| omp | its session files keep a provider's 429 when a limit is hit, but no window or reset time | none |
+| Gemini CLI | not checked: it was not installed where this was written | none |
+
+The fixtures in `crates/mphantd/tests/fixtures/usage` are cut down from
+real files, with no personal content. Each version of a harness may move
+these fields; a source that no longer parses drops out of the answer
+rather than failing it.
+
 ## Conformance suite
 
 `crates/mphantd/tests/hub/conformance.rs` (part of the `hub` test) runs a

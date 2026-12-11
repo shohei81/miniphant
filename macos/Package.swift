@@ -14,7 +14,7 @@ let package = Package(
             dependencies: [
                 "MphantFFI", "GhosttyKit", "NotificationRules", "ImportRules", "DeviceRules",
                 "CodeRules",
-                "SessionRules",
+                "SessionRules", "UsageRules",
             ],
             path: "Sources/Miniphant",
             linkerSettings: [
@@ -61,6 +61,12 @@ let package = Package(
         .testTarget(
             name: "SessionRulesTests", dependencies: ["SessionRules"],
             path: "Tests/SessionRulesTests"),
+        // What is left of each engine's usage windows, in words, so `swift
+        // test` can check them.
+        .target(name: "UsageRules", path: "Sources/UsageRules"),
+        .testTarget(
+            name: "UsageRulesTests", dependencies: ["UsageRules"],
+            path: "Tests/UsageRulesTests"),
         .target(
             name: "MphantFFI",
             dependencies: ["mphant_ffiFFI"],

@@ -64,6 +64,7 @@ fn config(home: &Path) -> Config {
             codex: home.join("user/.codex/sessions"),
             omp: home.join("user/.omp/agent/sessions"),
             opencode: home.join("user/.local/share/opencode/opencode.db"),
+            claude_state: home.join("user/.claude.json"),
         },
         // Written by the tests that open a bot's browser.
         browser: Some(home.join("fake-chrome")),
@@ -717,6 +718,46 @@ async fn read_only_device_can_read_but_not_control() {
     let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
     assert_eq!(sent["method"], "agent.read");
     assert!(herdr.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn usage_is_read_from_what_the_engines_recorded() {
+    let home = Home::new("usage");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/usage");
+    let user = home.0.join("user");
+    let sessions = user.join(".codex/sessions/2026/12/11");
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::copy(fixtures.join("claude.json"), user.join(".claude.json")).unwrap();
+    let rollout = "rollout-2026-12-11T06-45-45-00000000-0000-0000-0000-000000000002.jsonl";
+    std::fs::copy(
+        fixtures.join("codex/2026/12/11").join(rollout),
+        sessions.join(rollout),
+    )
+    .unwrap();
+    let addr = start_hub(&home.0).await;
+    // Reading usage is no control.
+    let code = pair(&home.0, "tablet", false);
+    let mut hub = Connection::connect(&addr, &code).await.unwrap();
+
+    let ServerMessage::Usage { engines, .. } = hub.call(Command::Usage).await.unwrap() else {
+        panic!("no usage");
+    };
+    let read: Vec<(&str, Vec<u32>)> = engines
+        .iter()
+        .map(|e| {
+            (
+                e.engine.as_str(),
+                e.windows.iter().map(|w| w.minutes).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("claude", vec![300, 10_080, 10_080]),
+            ("codex", vec![300, 10_080])
+        ]
+    );
 }
 
 /// Forwards everything a [`Client`] reports.

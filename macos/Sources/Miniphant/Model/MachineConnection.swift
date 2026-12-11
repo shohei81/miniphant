@@ -48,6 +48,9 @@ final class MachineConnection: Identifiable {
     private(set) var roles: [BotRole]?
     /// The bot's browser this connection shows; one at a time.
     private(set) var shownBrowser: BotBrowser?
+    /// How much of each engine's usage windows is used on the machine,
+    /// from `refreshUsage()`; empty from hubs that cannot say.
+    private(set) var usage: [EngineUsage] = []
 
     /// Runs after every hub event.
     @ObservationIgnored var onChange: (() -> Void)?
@@ -215,6 +218,7 @@ final class MachineConnection: Identifiable {
         approvals = []
         connectors = nil
         roles = nil
+        usage = []
         chats = [:]
         sessionChats = [:]
         herdrOnline = true
@@ -267,6 +271,13 @@ final class MachineConnection: Identifiable {
 
     func engines() async throws -> [EngineChoice] {
         try await liveHub().engines()
+    }
+
+    /// Asks the hub again how much of each engine's usage windows is used.
+    /// Keeps what it said last when it cannot answer now.
+    func refreshUsage() async {
+        guard state == .connected, let hub else { return }
+        if let usage = try? await hub.usage() { self.usage = usage }
     }
 
     /// Stores a secret in the hub's vault. Problems that asked for a key
@@ -418,7 +429,8 @@ final class MachineConnection: Identifiable {
     /// `progress` hears bytes done and the total, on the main actor. A
     /// read-only device may export.
     func export(
-        _ bot: String, to file: URL, progress: @escaping @MainActor @Sendable (UInt64, UInt64) -> Void
+        _ bot: String, to file: URL,
+        progress: @escaping @MainActor @Sendable (UInt64, UInt64) -> Void
     ) async throws -> UInt64 {
         try await liveHub().exportBot(
             bot: bot, path: file.path, observer: TransferEvents(progress))
@@ -718,7 +730,6 @@ extension MachineConnection {
         try await liveHub().browserInput(bot: bot, input: input)
     }
 }
-
 
 /// Receives hub callbacks on the client core's threads and replays them, in
 /// order, on the main actor.

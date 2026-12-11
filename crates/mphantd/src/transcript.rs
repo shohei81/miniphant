@@ -50,6 +50,9 @@ pub struct Roots {
     pub omp: PathBuf,
     /// opencode's database.
     pub opencode: PathBuf,
+    /// Claude Code's state file, `.claude.json`, where it keeps the last
+    /// usage it read. Only that is read out of it ([`crate::usage`]).
+    pub claude_state: PathBuf,
 }
 
 impl Roots {
@@ -61,8 +64,13 @@ impl Roots {
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         };
+        let claude = var("CLAUDE_CONFIG_DIR");
         Self {
-            claude: var("CLAUDE_CONFIG_DIR")
+            claude_state: claude
+                .clone()
+                .unwrap_or_else(|| home.to_path_buf())
+                .join(".claude.json"),
+            claude: claude
                 .unwrap_or_else(|| home.join(".claude"))
                 .join("projects"),
             codex: var("CODEX_HOME")
@@ -1478,6 +1486,7 @@ mod tests {
             codex: home.join("codex/sessions"),
             omp: home.join("omp/sessions"),
             opencode: home.join("opencode.db"),
+            claude_state: home.join("claude.json"),
         };
         let claude_file = roots.claude.join("-work-proj/d8282b37-d2b0.jsonl");
         let codex_file = roots

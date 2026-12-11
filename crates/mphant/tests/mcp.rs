@@ -129,6 +129,7 @@ async fn start_hub(home: &Path) -> String {
             codex: home.join("user/.codex/sessions"),
             omp: home.join("user/.omp/agent/sessions"),
             opencode: home.join("user/.local/share/opencode/opencode.db"),
+            claude_state: home.join("user/.claude.json"),
         },
         // Written by the test that opens a bot's browser.
         browser: Some(home.join("fake-chrome")),

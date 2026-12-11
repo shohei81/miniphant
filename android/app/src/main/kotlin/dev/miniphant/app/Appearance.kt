@@ -24,14 +24,25 @@ class Appearance(context: Context) {
     private val stored = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
     private val choice = MutableStateFlow(ThemeChoice.of(stored.getString(THEME, null)))
 
+    private val usage = MutableStateFlow(stored.getBoolean(USAGE, true))
+
     val theme: StateFlow<ThemeChoice> = choice.asStateFlow()
+
+    /** Whether the Sessions tab shows how much of each engine's usage windows is left. */
+    val showsUsage: StateFlow<Boolean> = usage.asStateFlow()
 
     fun setTheme(theme: ThemeChoice) {
         stored.edit { putString(THEME, theme.key) }
         choice.value = theme
     }
 
+    fun setShowsUsage(shown: Boolean) {
+        stored.edit { putBoolean(USAGE, shown) }
+        usage.value = shown
+    }
+
     private companion object {
         const val THEME = "theme"
+        const val USAGE = "usage"
     }
 }

@@ -68,6 +68,8 @@
     <string name="settings">Settings</string>
     <string name="appearance">Appearance</string>
     <string name="theme">Theme</string>
+    <string name="usage_limits">Usage limits</string>
+    <string name="usage_limits_hint">How much of Claude’s and Codex’s usage windows is left, on the Sessions tab</string>
     <string name="theme_system">Follow system</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>

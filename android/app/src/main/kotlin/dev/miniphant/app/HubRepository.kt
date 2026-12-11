@@ -23,6 +23,7 @@ import uniffi.mphant_ffi.ChatMessage
 import uniffi.mphant_ffi.CreatedBot
 import uniffi.mphant_ffi.Connector
 import uniffi.mphant_ffi.EngineChoice
+import uniffi.mphant_ffi.EngineUsage
 import uniffi.mphant_ffi.Hub
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.HubObserver
@@ -354,6 +355,9 @@ class HubRepository(
 
     @Throws(HubException::class)
     suspend fun engines(machineId: String): List<EngineChoice> = hub(machineId).engines()
+
+    /** How much of each engine's usage windows is used on the machine; refused by hubs before protocol 11. */
+    suspend fun usage(machineId: String): List<EngineUsage> = hub(machineId).usage()
 
     /** The machine's catalogue of connectors with where each stands, then the apps written by hand. */
     @Throws(HubException::class)
