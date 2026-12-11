@@ -206,18 +206,50 @@ sessions, and manage its own routines. A provider bot gets the same as tools.
 - **Routines**: the hub scheduler fires them. Each has four parts: what, when
   (time of day with optional weekdays, or an interval), does (act or report
   only), until.
-- **Apps**: third-party services reached through MCP servers that the hub
-  runs. The bot calls `mph app call`; the hub looks up the tool, applies
-  the approval rule, and makes the call. Going through the CLI keeps this the
-  same for every harness and lets the hub name the bot that asked.
-- **Vault**: app secrets, in the macOS Keychain, the Secret Service on
-  Linux (by choice: a server has none), or an owner-only file. They
-  enter only the environment of the app's server process.
+- **Connectors**: third-party services reached through MCP servers, which
+  the hub starts (stdio) or reaches over HTTP (Streamable HTTP, the
+  stateless 2026-07-28 revision where a server speaks it, the `initialize`
+  handshake otherwise). They come from a catalogue compiled into the hub
+  (`crates/mphantd/connectors.toml`), extended or overridden by
+  `<home>/connectors.toml`, and are added per hub; `connectors.json` keeps
+  which are added and why one last failed. Hand-written `apps.toml` entries
+  are connectors too, listed as custom. The bot calls `mph app call`; the
+  hub looks up the tool, applies the approval rule, and makes the call.
+  Going through the CLI keeps this the same for every harness and lets the
+  hub name the bot that asked.
+- **Per-bot connectors**: `connectors = [...]` in `bot.toml`, absent meaning
+  all (so existing bots are unchanged). The hub enforces it at the one place
+  every app call passes, for `mph` run as the bot and for the tools a
+  provider bot or a voice call is offered.
+- **Vault**: keys as `<connector>.<key>`, sign-ins as `<connector>.oauth`,
+  in the macOS Keychain, the Secret Service on Linux (by choice: a server
+  has none), or an owner-only file. They enter only the environment of a
+  connector's process or the headers of requests to its server, and are
+  taken out of anything a server answers.
+- **Sign-in (OAuth 2.1)**: the hub is the client. It finds the service's
+  authorization server from the MCP server (RFC 9728, RFC 8414) or the
+  connector names it; uses a client the user registered and typed in, or
+  registers itself (RFC 7591) where the service allows; requires PKCE
+  (S256); checks `state` and, where promised, `iss` (RFC 9207); takes each
+  answer once; asks for the token for the server's resource (RFC 8707);
+  renews it before it runs out; forgets it when the service refuses to
+  renew. The browser comes back to `http://127.0.0.1:<port>/callback` on
+  the hub's machine. A device elsewhere gets that address with the sign-in
+  and hands back the address the browser ended on (`FinishSignIn`): `mph`
+  and the apps listen on the same port on their own machine while the
+  browser is open, or the user pastes it. Where a connector asks for it and
+  the service has it, the device-code grant (RFC 8628) needs no hand-back.
+  Of the catalogue, Google's sign-in by code does not cover the Gmail,
+  Calendar and Drive scopes and GitHub is used with a token, so every
+  browser sign-in from a phone goes through the hand-back.
 - **Approvals**: paying is always refused; sending, sharing, posting,
   publishing and deleting (by tool name or the tool's `destructiveHint`) wait
-  for the user; per-app `allow`, `ask` and `refuse` lists adjust the rest.
-  Pending approvals are pushed to every device with the exact arguments. A
-  bot cannot answer one, and a request disappears when its caller does.
+  for the user; per-connector `allow`, `ask` and `refuse` lists adjust the
+  rest. A service that asks the user itself before acting (MCP form
+  elicitation, as Google's servers do) gets the connector's one-call choice
+  (`ALLOW_ONCE`) only after the user allowed that very call. Pending
+  approvals are pushed to every device with the exact arguments. A bot
+  cannot answer one, and a request disappears when its caller does.
   Harness permission prompts reach the inbox separately, as the blocked state.
 
 ### Not built yet
@@ -233,8 +265,13 @@ sessions, and manage its own routines. A provider bot gets the same as tools.
 - **Engine conformance suite**: the engine contract and capabilities are
   in [engines.md](engines.md); the suite is planned there.
 - **Skills**: named procedures in `SKILL.md` format, shared across bots.
-- **OAuth for apps**: an app that needs a browser sign-in has to be signed in
-  by its own server; the hub only passes stored secrets.
+- **Hosted sign-in broker** (with the relay, issue #5): Google signs in only
+  registered clients, and an open-source project cannot keep a client
+  secret, so today each user registers their own Google client. A broker
+  run by the project would hold one verified client, run the redirect on a
+  public address (so a phone needs no hand-back), and pass the tokens to
+  the hub end to end encrypted. It would also see who signs in to what and
+  becomes a service to operate. Open decision.
 
 ## Client layout
 

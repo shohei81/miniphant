@@ -313,12 +313,53 @@ themselves, so "do this every Monday" in a conversation is enough.
 
 Routines are stored in `routines.toml` in the bot's directory.
 
-### Apps and approvals
+### Connectors and approvals
 
-An app is a service a bot may use for you: mail, a calendar, a notes folder.
-The hub runs the app's [MCP](https://modelcontextprotocol.io) server and holds
-its credentials, so a bot never sees a token. Apps are listed in
-`~/.mphant/apps.toml`:
+A connector is a service a bot may use for you: mail, a calendar, notes,
+tasks, web search, GitHub. The hub runs or reaches the service's
+[MCP](https://modelcontextprotocol.io) server and holds its keys and
+sign-ins, so a bot never sees a token. The hub ships a catalogue:
+
+| Connector | Kind | Server | Runs | You provide |
+| --- | --- | --- | --- | --- |
+| `gmail` | mail | [Google's Gmail MCP server](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server) | `https://gmailmcp.googleapis.com/mcp/v1` | your own Google OAuth client (Desktop app), then a sign-in |
+| `google-calendar` | calendar | [Google's Calendar MCP server](https://developers.google.com/workspace/guides/configure-mcp-servers) | `https://calendarmcp.googleapis.com/mcp/v1` | the same, then a sign-in |
+| `google-drive` | files | [Google's Drive MCP server](https://developers.google.com/workspace/guides/configure-mcp-servers) | `https://drivemcp.googleapis.com/mcp/v1` | the same, then a sign-in |
+| `notion` | notes | [Notion MCP](https://developers.notion.com/docs/mcp) | `https://mcp.notion.com/mcp` | a sign-in |
+| `todoist` | tasks | [Todoist's MCP server](https://github.com/Doist/todoist-ai) | `https://ai.todoist.net/mcp` | a sign-in |
+| `brave-search` | search | [Brave Search MCP server](https://github.com/brave/brave-search-mcp-server) (MIT) | `npx -y @brave/brave-search-mcp-server@2.2.0` on the hub's machine; needs Node.js | a Brave Search API key |
+| `github` | code | [GitHub's MCP server](https://github.com/github/github-mcp-server) (MIT) | `https://api.githubcopilot.com/mcp/` | a fine-grained personal access token |
+
+```sh
+mph connectors                  # the catalogue and where each stands
+mph connector add brave-search  # asks for the key, checks that it works
+mph connector add notion        # prints the page to sign in on
+mph connector sign-in gmail     # sign in again
+mph connector remove github [--forget]   # --forget also drops its keys
+mph bot connectors pal gmail google-calendar   # pal may use only these
+mph bot connectors pal --all    # every one, now and later (the default)
+```
+
+Keys go into the hub's vault as `<connector>.<key>` and cannot be read back.
+A sign-in happens in a browser: on the hub's machine the browser comes back
+to the hub by itself. From another machine, `mph connector sign-in` catches
+the browser's return itself and hands it to the hub; from a phone, the app
+does the same, or you paste the address of the page that did not load.
+Google's sign-in by code does not cover Gmail, Calendar or Drive, so those
+need that hand-over; Notion and Todoist work the same way. The sign-in is
+renewed by the hub and handed only to the connector's server. Miniphant
+ships no OAuth client secrets: Notion and Todoist let the hub register
+itself, and for Google you create a client in your own Google Cloud project
+(the hub tells you where).
+
+`~/.mphant/connectors.toml`, in the shape of the built-in
+[catalogue](crates/mphantd/connectors.toml), adds connectors or replaces
+them by name.
+
+#### Apps written by hand
+
+Any other MCP server can be added in `~/.mphant/apps.toml`; it appears in
+`mph connectors` as custom:
 
 ```toml
 [[app]]
@@ -329,6 +370,13 @@ allow = ["send_read_receipt"]  # never ask for these
 refuse = ["empty_trash"]       # never do these
 [app.env]
 MAIL_TOKEN = "vault:mail"      # filled from the vault
+
+[[app]]
+name = "tracker"
+url = "https://mcp.tracker.example/mcp"  # MCP over HTTP
+[app.headers]
+Authorization = "Bearer vault:tracker"
+# or, for a server that describes its own sign-in: [app.oauth]
 ```
 
 ```sh
@@ -344,6 +392,8 @@ Linux, `MPHANT_VAULT=secret-service` keeps them in the desktop's keyring
 (GNOME Keyring, KWallet) through `secret-tool`; it encrypts them with the
 login password, but unlike the Keychain it hands them to any program of the
 same user while it is unlocked.
+A server that repeats a key or token in what it answers has it replaced by
+`[hidden]` before a bot or a device sees it.
 
 Before the hub makes a call it decides who has to agree:
 
@@ -352,6 +402,12 @@ Before the hub makes a call it decides who has to agree:
 | Pays, buys or transfers | Refused. The bot is told to hand it to you. No setting changes this. |
 | Sends, shares, posts, publishes, deletes, or the tool declares itself destructive | Waits until you allow or deny it on one of your devices (15 minutes at most). |
 | Anything else | Runs at once. |
+
+Each connector in the catalogue comes with its own `ask`, `allow` and
+`refuse` lists on top of these (GitHub never deletes, Gmail asks before
+changing labels, and so on). Where the service itself asks before it acts,
+as Google's servers do, the hub passes on "allow once" only for a call you
+allowed.
 
 `mph approvals` lists what is waiting with the exact arguments, and
 `mph approve <id>` or `mph deny <id>` answers. Bots cannot answer.
