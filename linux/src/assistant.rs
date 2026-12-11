@@ -1148,6 +1148,33 @@ impl BotPage {
             section.append(&heading);
             section.append(&group(&others));
         }
+        if control {
+            let open = widgets::small_pill("Open", Pill::Normal);
+            open.update_property(&[gtk::accessible::Property::Label(&format!(
+                "Open the connectors on “{machine}”"
+            ))]);
+            let (weak, app_weak, title) = (Rc::downgrade(self), Rc::downgrade(app), machine.to_owned());
+            open.connect_clicked(move |_| {
+                let (Some(page), Some(app)) = (weak.upgrade(), app_weak.upgrade()) else {
+                    return;
+                };
+                let weak = Rc::downgrade(&page);
+                let app_weak = Rc::downgrade(&app);
+                // What was added or removed there shows here when it closes.
+                connectors::machine_sheet(&app, &page.bot.machine, &title, move || {
+                    if let (Some(page), Some(app)) = (weak.upgrade(), app_weak.upgrade()) {
+                        page.load(&app, None);
+                    }
+                });
+            });
+            let row = widgets::settings_row(
+                &format!("Connectors on “{machine}”"),
+                "Shared by every bot there: add, set up or remove them",
+                Some(open.upcast_ref()),
+            );
+            row.set_margin_top(8);
+            section.append(&group(&[row]));
+        }
         section
     }
 

@@ -23,15 +23,13 @@ use crate::{browser, chat, inbox, localhub, session, settings, sheets, sidebar, 
 pub enum SettingsPage {
     General,
     Voice,
-    Connectors,
     Devices,
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 4] = [
+    pub const ALL: [SettingsPage; 3] = [
         SettingsPage::General,
         SettingsPage::Voice,
-        SettingsPage::Connectors,
         SettingsPage::Devices,
     ];
 
@@ -39,7 +37,6 @@ impl SettingsPage {
         match self {
             SettingsPage::General => "General",
             SettingsPage::Voice => "Voice",
-            SettingsPage::Connectors => "Connectors",
             SettingsPage::Devices => "Devices",
         }
     }

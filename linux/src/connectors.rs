@@ -1,5 +1,5 @@
-//! Connectors: the services the bots on a machine can reach. Settings ›
-//! Connectors lists a machine's, those in use first with what each still
+//! Connectors: the services the bots on a machine can reach. A bot's page
+//! opens its machine's connectors, those in use first with what each still
 //! needs; a connector's sheet adds it, takes its keys, signs in to its
 //! service, checks it and removes it; the bot form chooses which a bot may
 //! use. A read-only device sees the list and nothing more.
@@ -27,7 +27,7 @@ enum Listed {
 /// What runs when a connector's sheet closes.
 type Closed = Box<dyn Fn()>;
 
-/// Settings › Connectors for one machine.
+/// The connectors of one machine, in the sheet a bot's page opens.
 pub struct Page {
     pub root: gtk::Box,
     pub machine: MachineId,
@@ -650,6 +650,22 @@ impl Detail {
     }
 }
 
+/// The connectors of `machine`, which every bot on it shares: added, set
+/// up and removed here. `closed` runs when the sheet closes.
+pub fn machine_sheet(app: &Rc<App>, machine: &str, title: &str, closed: impl Fn() + 'static) {
+    let sheet = Sheet::new(&format!("Connectors on “{title}”"), "", 560);
+    growing(&sheet, 560);
+    let page = Page::new(app, machine);
+    sheet.content.append(&page.root);
+    sheet.cancel("Done");
+    let held = RefCell::new(Some(page));
+    sheet.dialog.connect_closed(move |_| {
+        held.borrow_mut().take();
+        closed();
+    });
+    sheet.present(&app.window);
+}
+
 /// A sheet whose content changes while it is open: a dialog keeps the
 /// height it opened with unless it follows what it holds.
 pub fn growing(sheet: &Sheet, width: i32) {
@@ -1058,7 +1074,7 @@ impl BotField {
                 .collect();
             if offered.is_empty() {
                 field.hint.set_text(&format!(
-                    "No connectors on {name} yet. Add them in Settings."
+                    "No connectors on {name} yet. Add them from a bot's page."
                 ));
             }
             *field.offered.borrow_mut() = Some(offered);
