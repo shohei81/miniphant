@@ -54,6 +54,8 @@ struct MiniphantApp: App {
                 Button("Next session") { model.selectSession(offset: 1) }
                     .keyboardShortcut(.downArrow, modifiers: [.command, .option])
                 Divider()
+                SessionViewMenuItem(model: model)
+                Divider()
                 Button("Focus prompt") { model.focusPrompt() }
                     .keyboardShortcut("l")
             }
@@ -254,6 +256,21 @@ private struct NewBotMenuItem: View {
         Button("New bot…") { model.botSheet = .create }
             .keyboardShortcut("n", modifiers: [.command, .shift])
             .disabled(model.machinesForNewBot.isEmpty)
+    }
+}
+
+/// Switches the selected session between its conversation and its terminal.
+private struct SessionViewMenuItem: View {
+    let model: AppModel
+
+    var body: some View {
+        let ref = model.chatCapableSession
+        let chat = ref.map(model.chatSessions.contains) ?? false
+        Button(chat ? "Show terminal" : "Show chat") {
+            if let ref { model.showChat(!chat, of: ref) }
+        }
+        .keyboardShortcut("t", modifiers: [.command, .shift])
+        .disabled(ref == nil)
     }
 }
 

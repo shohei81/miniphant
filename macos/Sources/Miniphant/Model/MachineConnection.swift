@@ -60,6 +60,8 @@ final class MachineConnection: Identifiable {
     @ObservationIgnored private let callAudio = Guarded<CallAudio?>(nil)
     /// Conversations by bot name, kept from the first message or first look.
     @ObservationIgnored private var chats: [String: ChatLog] = [:]
+    /// Conversations of the sessions a view follows, by session id.
+    @ObservationIgnored private var sessionChats: [String: ChatLog] = [:]
     @ObservationIgnored private var hub: Hub?
     /// Identifies the current hub so late events of a replaced one are dropped.
     @ObservationIgnored private var generation = 0
@@ -131,6 +133,52 @@ final class MachineConnection: Identifiable {
         }
     }
 
+    /// The conversation of a session this device follows; empty until
+    /// `follow(session:)` has loaded it.
+    func sessionChat(for session: String) -> ChatLog {
+        if let chat = sessionChats[session] { return chat }
+        let chat = ChatLog()
+        sessionChats[session] = chat
+        return chat
+    }
+
+    /// Has the hub send a session's conversation, now and after every
+    /// reconnect until `leave(session:)`: the end of it, then each change.
+    func follow(session: String) async {
+        let chat = sessionChat(for: session)
+        chat.followed = true
+        guard state == .connected, let hub else { return }
+        let generation = generation
+        let listener = SessionChatEvents { [weak self, weak chat] event in
+            guard let self, let chat, self.generation == generation,
+                self.sessionChats[session] === chat
+            else { return }
+            switch event {
+            case .message(let message): chat.apply(message)
+            case .cleared: chat.clear()
+            }
+        }
+        chat.beginLoading()
+        do {
+            let history = try await hub.followSession(
+                session: session, limit: 200, listener: listener)
+            // Left, or replaced by a new connection, while the hub answered.
+            guard sessionChats[session] === chat else { return }
+            chat.finishLoading(history)
+        } catch {
+            guard sessionChats[session] === chat else { return }
+            chat.failLoading(error.userMessage)
+        }
+    }
+
+    /// Stops following a session's conversation and forgets it: the hub
+    /// numbers its messages anew each time it is followed.
+    func leave(session: String) {
+        guard sessionChats.removeValue(forKey: session) != nil, state == .connected, let hub
+        else { return }
+        Task { try? await hub.leaveSession(session: session) }
+    }
+
     /// Replaces the hub connection with one for `link`.
     func connect(link: String) throws {
         let address = try pairingLinkAddress(link: link)
@@ -147,6 +195,7 @@ final class MachineConnection: Identifiable {
         bots = []
         approvals = []
         chats = [:]
+        sessionChats = [:]
         herdrOnline = true
         knownStatuses = nil
     }
@@ -338,6 +387,7 @@ final class MachineConnection: Identifiable {
         sessions = []
         bots = []
         chats = [:]
+        sessionChats = [:]
         apply([])
         return BlockedChange(ended: ended)
     }
@@ -349,10 +399,14 @@ final class MachineConnection: Identifiable {
         if !added.isEmpty || !removed.isEmpty { onApprovals?(added, removed) }
     }
 
-    /// What was said while the connection was down is only in the history.
+    /// What was said while the connection was down is only in the history;
+    /// a followed session is followed only as long as its connection lasts.
     private func reloadFollowedChats() {
         for (bot, chat) in chats where chat.followed {
             Task { await loadHistory(for: bot) }
+        }
+        for (session, chat) in sessionChats where chat.followed {
+            Task { await follow(session: session) }
         }
     }
 
@@ -455,6 +509,37 @@ private final class HubEvents: HubObserver {
 
     private func post(_ event: Event) {
         // The main queue is serial, which keeps events in the hub's order.
+        DispatchQueue.main.async { [deliver] in
+            MainActor.assumeIsolated { deliver(event) }
+        }
+    }
+}
+
+/// Hears one followed session's conversation on the client core's threads
+/// and replays it, in order, on the main actor.
+private final class SessionChatEvents: SessionChatListener {
+    enum Event: Sendable {
+        case message(ChatMessage)
+        case cleared
+    }
+
+    private let deliver: @MainActor @Sendable (Event) -> Void
+
+    init(deliver: @escaping @MainActor @Sendable (Event) -> Void) {
+        self.deliver = deliver
+    }
+
+    func message(message: ChatMessage) {
+        post(.message(message))
+    }
+
+    func cleared() {
+        post(.cleared)
+    }
+
+    private func post(_ event: Event) {
+        // The same serial queue as the hub's other events, so a message
+        // never overtakes the history it follows.
         DispatchQueue.main.async { [deliver] in
             MainActor.assumeIsolated { deliver(event) }
         }

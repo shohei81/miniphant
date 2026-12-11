@@ -14,197 +14,22 @@ struct BotChatView: View {
     /// Whether the end of the conversation is in view; only then does new
     /// text scroll it.
     @ViewState private var atBottom = true
-    /// The height of the message list, to tell its resizing from scrolling.
-    @ViewState private var viewport: CGFloat = 0
-    /// The height of the conversation, to tell its growing from scrolling.
-    @ViewState private var extent: CGFloat = 0
-    @ViewState private var search = ChatSearch()
-
-    private static let bottom = "bottom"
-    /// Read where the conversation is measured, which is off the main actor.
-    private nonisolated static let content = "content"
 
     private var ref: BotRef { BotRef(machine: machine.id, bot: bot.name) }
 
     var body: some View {
-        let chat = machine.chat(for: bot.name)
-        let approvals = machine.approvals.filter { $0.bot == bot.name }
-        let found = search.on ? search.matches(in: chat.messages) : []
-        // Matches are counted from the newest, the last in the conversation.
-        let current = found.isEmpty ? nil : min(search.at, found.count - 1)
-        let marks =
-            found.isEmpty
-            ? nil
-            : ChatMarks(needle: search.needle, match: current.map { found[found.count - 1 - $0] })
         VStack(spacing: 0) {
-            if chat.loaded, chat.messages.isEmpty, approvals.isEmpty, chat.failure == nil {
-                EmptyNote("Say something to \(bot.title)")
-            } else {
-                conversation(chat, approvals: approvals, marks: marks)
-            }
+            Conversation(
+                model: model, machine: machine, chat: machine.chat(for: bot.name), bot: bot,
+                approvals: machine.approvals.filter { $0.bot == bot.name }, busy: bot.busy,
+                empty: "Say something to \(bot.title)", atBottom: $atBottom
+            ) {}
             dock
-        }
-        .overlay(alignment: .topTrailing) {
-            if search.on {
-                SearchField(
-                    text: $search.needle, total: found.count, current: current,
-                    focusRequests: search.focusRequests,
-                    onNext: { search.step(1, in: chat.messages) },
-                    onPrevious: { search.step(-1, in: chat.messages) }, onClose: endFind
-                )
-                .padding(Space.x12)
-            }
         }
         // Again whenever the bot behind this view changes; reconnects reload
         // through the machine.
         .task(id: ref) { await machine.loadHistory(for: bot.name) }
         .onExitCommand(perform: stop)
-        .onChange(of: model.findRequest) { _, request in
-            switch request.kind {
-            case .open: search.open()
-            case .next: search.on ? search.step(1, in: chat.messages) : search.open()
-            case .previous: search.on ? search.step(-1, in: chat.messages) : search.open()
-            }
-        }
-        // A search starts at the newest match.
-        .onChange(of: search.needle) { search.show(0) }
-    }
-
-    /// Ends the search and gives the keyboard back to the composer.
-    private func endFind() {
-        search.on = false
-        model.focusPrompt()
-    }
-
-    // MARK: - Conversation
-
-    private func conversation(
-        _ chat: ChatLog, approvals: [Approval], marks: ChatMarks?
-    ) -> some View {
-        GeometryReader { pane in
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        column(chat, approvals: approvals, marks: marks)
-                        Color.clear
-                            .frame(height: Size.line)
-                            .id(Self.bottom)
-                            .onGeometryChange(for: Position.self) { marker in
-                                // Within a line or two of the end counts as at the end.
-                                let viewport = marker.bounds(of: .scrollView)?.height ?? 0
-                                return Position(
-                                    atBottom: marker.frame(in: .scrollView).maxY
-                                        <= viewport + Space.x48,
-                                    viewport: viewport,
-                                    extent: marker.frame(in: .named(Self.content)).maxY)
-                            } action: { position in
-                                let moved =
-                                    position.viewport != viewport || position.extent != extent
-                                viewport = position.viewport
-                                extent = position.extent
-                                if atBottom, !position.atBottom, moved {
-                                    // The conversation grew past its end, by a card
-                                    // or a long answer, or what sits below the list
-                                    // grew over it; nobody scrolled away.
-                                    proxy.scrollTo(Self.bottom, anchor: .bottom)
-                                } else {
-                                    atBottom = position.atBottom
-                                }
-                            }
-                    }
-                    .coordinateSpace(.named(Self.content))
-                    // A short conversation rests on the composer.
-                    .frame(maxWidth: .infinity, minHeight: pane.size.height, alignment: .bottom)
-                    .overlayScrollers()
-                }
-                // Nothing of the conversation shows through the header above it.
-                .clipped()
-                .onChange(of: Progress(chat, approvals: approvals.count, busy: bot.busy)) {
-                    if atBottom { proxy.scrollTo(Self.bottom, anchor: .bottom) }
-                }
-                .onChange(of: chat.loaded) {
-                    proxy.scrollTo(Self.bottom, anchor: .bottom)
-                }
-                .onAppear {
-                    proxy.scrollTo(Self.bottom, anchor: .bottom)
-                }
-                .onChange(of: search.scrollRequests) {
-                    guard let match = search.current(in: chat.messages),
-                        let entry = Entry.grouping(chat.messages).first(where: {
-                            $0.contains(match.seq)
-                        })
-                    else { return }
-                    // Whoever searches is looking elsewhere than at the end.
-                    atBottom = false
-                    // The list only builds the rows near what is in view:
-                    // first to the row, then to the place inside it.
-                    proxy.scrollTo(entry.id, anchor: .center)
-                    Task {
-                        try? await Task.sleep(for: .milliseconds(50))
-                        proxy.scrollTo(
-                            MessagePart(seq: match.seq, part: match.part), anchor: .center)
-                    }
-                }
-            }
-        }
-    }
-
-    private func column(
-        _ chat: ChatLog, approvals: [Approval], marks: ChatMarks?
-    ) -> some View {
-        VStack(alignment: .leading, spacing: Space.x14) {
-            if let failure = chat.failure {
-                ErrorLine(message: failure, style: .chat)
-            }
-            LazyVStack(alignment: .leading, spacing: Space.x14) {
-                ForEach(Entry.grouping(chat.messages)) { entry in
-                    EntryView(
-                        model: model, machine: machine, bot: bot, entry: entry, marks: marks
-                    ) {
-                        // The answer comes at the end of the conversation.
-                        atBottom = true
-                    }
-                }
-            }
-            ForEach(Array(approvals.enumerated()), id: \.element.id) { index, approval in
-                ApprovalCard(
-                    model: model,
-                    pending: AppModel.PendingApproval(machine: machine, approval: approval),
-                    primary: index == 0)
-            }
-            // Before the first word or step of a turn there is nothing else
-            // to show that the bot is at it.
-            if bot.busy, chat.messages.allSatisfy(\.done) {
-                Spinner()
-            }
-        }
-        .frame(maxWidth: Size.column)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, Space.x24)
-        .padding(.bottom, Space.x14)
-    }
-
-    /// Where the end of the conversation is, in a list of this height.
-    private struct Position: Equatable {
-        let atBottom: Bool
-        let viewport: CGFloat
-        let extent: CGFloat
-    }
-
-    /// What grows as a conversation moves on; a change means "follow it".
-    private struct Progress: Equatable {
-        let count: Int
-        let lastLength: Int
-        let approvals: Int
-        let busy: Bool
-
-        @MainActor
-        init(_ chat: ChatLog, approvals: Int, busy: Bool) {
-            count = chat.messages.count
-            lastLength = chat.messages.last?.text.utf8.count ?? 0
-            self.approvals = approvals
-            self.busy = busy
-        }
     }
 
     // MARK: - Dock
@@ -229,10 +54,7 @@ struct BotChatView: View {
                 ErrorLine(message: sendError)
             }
         }
-        .frame(maxWidth: Size.column)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, Space.x24)
-        .padding(.bottom, Size.dockInset)
+        .dock()
     }
 
     private var composer: some View {
@@ -266,6 +88,211 @@ struct BotChatView: View {
     private func stop() {
         guard machine.control, bot.busy else { return }
         model.stopBot(ref)
+    }
+}
+
+extension View {
+    /// Sets what sits under a conversation, the composer and its lines, in
+    /// the conversation's column.
+    func dock() -> some View {
+        frame(maxWidth: Size.column)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Space.x24)
+            .padding(.bottom, Size.dockInset)
+    }
+}
+
+/// What was said, in one centred column that follows its end while the end
+/// is in view, and can be searched: a bot's conversation or a session's.
+/// `trailer` comes after the last message, for what waits for the user.
+struct Conversation<Trailer: View>: View {
+    let model: AppModel
+    let machine: MachineConnection
+    let chat: ChatLog
+    /// The bot it is with; `nil` for a session, whose problems offer nothing
+    /// to do but read them.
+    let bot: Bot?
+    var approvals: [Approval] = []
+    /// Working on something; a spinner shows it until the first word.
+    let busy: Bool
+    /// The line shown while nothing was said yet.
+    let empty: String
+    /// Something below the messages waits for the user even while nothing
+    /// was said, so the empty line gives way to it.
+    var waits = false
+    /// A message the trailer shows itself, left out of the list.
+    var shownBelow: UInt64?
+    @Binding var atBottom: Bool
+    @ViewBuilder let trailer: Trailer
+
+    /// The height of the message list, to tell its resizing from scrolling.
+    @ViewState private var viewport: CGFloat = 0
+    /// The height of the conversation, to tell its growing from scrolling.
+    @ViewState private var extent: CGFloat = 0
+    @ViewState private var search = ChatSearch()
+
+    var body: some View {
+        let found = search.on ? search.matches(in: chat.messages) : []
+        // Matches are counted from the newest, the last in the conversation.
+        let current = found.isEmpty ? nil : min(search.at, found.count - 1)
+        let marks =
+            found.isEmpty
+            ? nil
+            : ChatMarks(needle: search.needle, match: current.map { found[found.count - 1 - $0] })
+        Group {
+            if chat.loaded, chat.messages.isEmpty, approvals.isEmpty, chat.failure == nil, !waits {
+                EmptyNote(empty)
+            } else {
+                conversation(marks: marks)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .topTrailing) {
+            if search.on {
+                SearchField(
+                    text: $search.needle, total: found.count, current: current,
+                    focusRequests: search.focusRequests,
+                    onNext: { search.step(1, in: chat.messages) },
+                    onPrevious: { search.step(-1, in: chat.messages) }, onClose: endFind
+                )
+                .padding(Space.x12)
+            }
+        }
+        .onChange(of: model.findRequest) { _, request in
+            switch request.kind {
+            case .open: search.open()
+            case .next: search.on ? search.step(1, in: chat.messages) : search.open()
+            case .previous: search.on ? search.step(-1, in: chat.messages) : search.open()
+            }
+        }
+        // A search starts at the newest match.
+        .onChange(of: search.needle) { search.show(0) }
+    }
+
+    /// Ends the search and gives the keyboard back to the composer.
+    private func endFind() {
+        search.on = false
+        model.focusPrompt()
+    }
+
+    private func conversation(marks: ChatMarks?) -> some View {
+        GeometryReader { pane in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        column(marks: marks)
+                        Color.clear
+                            .frame(height: Size.line)
+                            .id(ConversationMarks.bottom)
+                            .onGeometryChange(for: ConversationPosition.self) { marker in
+                                // Within a line or two of the end counts as at the end.
+                                let viewport = marker.bounds(of: .scrollView)?.height ?? 0
+                                return ConversationPosition(
+                                    atBottom: marker.frame(in: .scrollView).maxY
+                                        <= viewport + Space.x48,
+                                    viewport: viewport,
+                                    extent: marker.frame(in: .named(ConversationMarks.content)).maxY
+                                )
+                            } action: { position in
+                                let moved =
+                                    position.viewport != viewport || position.extent != extent
+                                viewport = position.viewport
+                                extent = position.extent
+                                if atBottom, !position.atBottom, moved {
+                                    // The conversation grew past its end, by a card
+                                    // or a long answer, or what sits below the list
+                                    // grew over it; nobody scrolled away.
+                                    proxy.scrollTo(ConversationMarks.bottom, anchor: .bottom)
+                                } else {
+                                    atBottom = position.atBottom
+                                }
+                            }
+                    }
+                    .coordinateSpace(.named(ConversationMarks.content))
+                    // A short conversation rests on the composer.
+                    .frame(maxWidth: .infinity, minHeight: pane.size.height, alignment: .bottom)
+                    .overlayScrollers()
+                }
+                // Nothing of the conversation shows through the header above it.
+                .clipped()
+                .onChange(of: Progress(chat, approvals: approvals.count, busy: busy)) {
+                    if atBottom { proxy.scrollTo(ConversationMarks.bottom, anchor: .bottom) }
+                }
+                .onChange(of: chat.loaded) {
+                    proxy.scrollTo(ConversationMarks.bottom, anchor: .bottom)
+                }
+                .onAppear {
+                    proxy.scrollTo(ConversationMarks.bottom, anchor: .bottom)
+                }
+                .onChange(of: search.scrollRequests) {
+                    guard let match = search.current(in: chat.messages),
+                        let entry = Entry.grouping(chat.messages).first(where: {
+                            $0.contains(match.seq)
+                        })
+                    else { return }
+                    // Whoever searches is looking elsewhere than at the end.
+                    atBottom = false
+                    // The list only builds the rows near what is in view:
+                    // first to the row, then to the place inside it.
+                    proxy.scrollTo(entry.id, anchor: .center)
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(50))
+                        proxy.scrollTo(
+                            MessagePart(seq: match.seq, part: match.part), anchor: .center)
+                    }
+                }
+            }
+        }
+    }
+
+    private func column(marks: ChatMarks?) -> some View {
+        VStack(alignment: .leading, spacing: Space.x14) {
+            if let failure = chat.failure {
+                ErrorLine(message: failure, style: .chat)
+            }
+            LazyVStack(alignment: .leading, spacing: Space.x14) {
+                ForEach(Entry.grouping(chat.messages.filter { $0.seq != shownBelow })) { entry in
+                    EntryView(
+                        model: model, machine: machine, bot: bot, entry: entry, marks: marks
+                    ) {
+                        // The answer comes at the end of the conversation.
+                        atBottom = true
+                    }
+                }
+            }
+            ForEach(Array(approvals.enumerated()), id: \.element.id) { index, approval in
+                ApprovalCard(
+                    model: model,
+                    pending: AppModel.PendingApproval(machine: machine, approval: approval),
+                    primary: index == 0)
+            }
+            trailer
+            // Before the first word or step of a turn there is nothing else
+            // to show that it is at it.
+            if busy, chat.messages.allSatisfy(\.done) {
+                Spinner()
+            }
+        }
+        .frame(maxWidth: Size.column)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, Space.x24)
+        .padding(.bottom, Space.x14)
+    }
+
+    /// What grows as a conversation moves on; a change means "follow it".
+    private struct Progress: Equatable {
+        let count: Int
+        let lastLength: Int
+        let approvals: Int
+        let busy: Bool
+
+        @MainActor
+        init(_ chat: ChatLog, approvals: Int, busy: Bool) {
+            count = chat.messages.count
+            lastLength = chat.messages.last?.text.utf8.count ?? 0
+            self.approvals = approvals
+            self.busy = busy
+        }
     }
 }
 
@@ -404,7 +431,8 @@ private final class ChatSearch {
 private struct EntryView: View {
     let model: AppModel
     let machine: MachineConnection
-    let bot: Bot
+    /// `nil` in a session's conversation.
+    let bot: Bot?
     let entry: Entry
     /// What a search of the conversation marks; `nil` while there is none.
     let marks: ChatMarks?
@@ -453,8 +481,14 @@ private struct EntryView: View {
                 StepLine(message: message)
             }
         case .problem:
-            ProblemLine(
-                model: model, machine: machine, bot: bot, message: message, onRetry: onRetry)
+            if let bot {
+                ProblemLine(
+                    model: model, machine: machine, bot: bot, message: message, onRetry: onRetry)
+            } else {
+                // A session's problem is the harness's own words; what to
+                // do about it happens in its terminal.
+                ErrorLine(message: message.text, style: .chat)
+            }
         }
     }
 
@@ -550,4 +584,18 @@ struct ApprovalCard: View {
             ? "\(pending.asker) on \(pending.machine.name)" : pending.asker
         return "\(asker) asks before it does this"
     }
+}
+
+/// Names in a conversation's scroll view, outside the generic view so the
+/// layout code that runs off the main actor can read them.
+private enum ConversationMarks {
+    static let bottom = "bottom"
+    nonisolated static let content = "content"
+}
+
+/// Where the end of a conversation is, in a list of this height.
+private struct ConversationPosition: Equatable {
+    let atBottom: Bool
+    let viewport: CGFloat
+    let extent: CGFloat
 }

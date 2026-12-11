@@ -118,15 +118,42 @@ struct SessionContentView: View {
     let session: Session
 
     var body: some View {
-        Group {
-            if machine.isLocal, machine.control {
-                LocalSessionView(model: model, machine: machine, session: session)
-            } else {
-                RemoteSessionView(model: model, machine: machine, session: session, notice: nil)
+        if session.chat {
+            // The hub can read this session's conversation: a switch
+            // between it and the terminal, the terminal first.
+            let ref = SessionRef(machine: machine.id, session: session.id)
+            let chat = model.chatSessions.contains(ref)
+            VStack(spacing: 0) {
+                PaneHeader(model: model, name: session.name, detail: session.detail) {
+                    Tabs(
+                        selection: Binding(
+                            get: { chat },
+                            set: { model.showChat($0, of: ref) }),
+                        items: [
+                            TabItem(value: true, title: "Chat"),
+                            TabItem(value: false, title: "Terminal"),
+                        ])
+                }
+                if chat {
+                    SessionChatView(model: model, machine: machine, session: session)
+                } else {
+                    terminal
+                }
             }
+        } else {
+            terminal
+                // Without the sidebar the window's buttons would sit on the terminal.
+                .padding(.top, model.sidebarHidden ? Size.header : 0)
         }
-        // Without the sidebar the window's buttons would sit on the terminal.
-        .padding(.top, model.sidebarHidden ? Size.header : 0)
+    }
+
+    @ViewBuilder
+    private var terminal: some View {
+        if machine.isLocal, machine.control {
+            LocalSessionView(model: model, machine: machine, session: session)
+        } else {
+            RemoteSessionView(model: model, machine: machine, session: session, notice: nil)
+        }
     }
 }
 

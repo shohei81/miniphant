@@ -176,10 +176,7 @@ struct RemoteSessionView: View {
                 ErrorLine(message: actionError)
             }
         }
-        .frame(maxWidth: Size.column)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, Space.x24)
-        .padding(.bottom, Size.dockInset)
+        .dock()
     }
 
     private func poll() async {

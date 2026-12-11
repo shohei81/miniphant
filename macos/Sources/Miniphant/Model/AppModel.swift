@@ -111,6 +111,9 @@ final class AppModel {
     /// The bot whose removal, or whose new conversation, waits for confirmation.
     var removingBot: BotRef?
     var resettingBot: BotRef?
+    /// Sessions shown as their conversation rather than their terminal,
+    /// which is what a session shows first.
+    private(set) var chatSessions: Set<SessionRef> = []
     /// The key a problem message asks for, while the sheet that takes it
     /// is open.
     var addingKey: KeyRequest?
@@ -451,6 +454,23 @@ final class AppModel {
         voiceMachine = machine?.id
         voiceForCall = forCall
         settings = .voice
+    }
+
+    /// Shows a session as its conversation, or as its terminal.
+    func showChat(_ chat: Bool, of ref: SessionRef) {
+        if chat {
+            chatSessions.insert(ref)
+        } else {
+            chatSessions.remove(ref)
+        }
+    }
+
+    /// The selected session, when the hub can show it as a conversation.
+    var chatCapableSession: SessionRef? {
+        guard tab == .sessions, let ref = session,
+            machine(id: ref.machine)?.session(id: ref.session)?.chat == true
+        else { return nil }
+        return ref
     }
 
     /// A call belongs to the chat it was started from: it ends when that

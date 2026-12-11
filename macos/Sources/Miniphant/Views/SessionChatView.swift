@@ -1,0 +1,165 @@
+import MphantFFI
+import SwiftUI
+
+/// A session's conversation as messages: what the hub reads from its
+/// harness's transcript, in the bot chat's column, with a composer that
+/// types into the session. While the session waits for the user, the step
+/// it waits on comes last, with the end of its screen and the keys that
+/// answer it.
+struct SessionChatView: View {
+    let model: AppModel
+    let machine: MachineConnection
+    let session: Session
+
+    @ViewState private var draft = ""
+    @ViewState private var actionError: String?
+    @ViewState private var sending = false
+    @ViewState private var atBottom = true
+
+    var body: some View {
+        let chat = machine.sessionChat(for: session.id)
+        let blocked = session.state == .blocked
+        // The step it waits on is shown in the card, not twice.
+        let step = blocked ? chat.messages.last { $0.role == .action && !$0.done } : nil
+        VStack(spacing: 0) {
+            Conversation(
+                model: model, machine: machine, chat: chat, bot: nil,
+                // Most harnesses write a reply whole once it is done; until
+                // then the session's status is what shows it is at it.
+                busy: session.state == .working,
+                empty: "Nothing was said in this session yet", waits: blocked,
+                shownBelow: step?.seq, atBottom: $atBottom
+            ) {
+                if blocked {
+                    BlockedStepCard(model: model, machine: machine, session: session, step: step)
+                }
+            }
+            dock
+        }
+        // The machine follows the session again after every reconnect.
+        .task { await machine.follow(session: session.id) }
+        .onDisappear { machine.leave(session: session.id) }
+        .onExitCommand(perform: stop)
+    }
+
+    private var dock: some View {
+        VStack(alignment: .leading, spacing: Space.x8) {
+            Composer(
+                text: $draft,
+                placeholder: machine.control
+                    ? "Message \(session.agent)" : "This device is paired read-only",
+                isEnabled: machine.control, canStop: session.state == .working,
+                focusRequests: model.promptFocusRequests, onSend: send, onStop: stop)
+            if let actionError {
+                ErrorLine(message: actionError)
+            }
+        }
+        .dock()
+    }
+
+    private func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard machine.control, !text.isEmpty, !sending else { return }
+        sending = true
+        atBottom = true
+        Task {
+            do {
+                try await machine.prompt(text, session: session.id)
+                if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
+                actionError = nil
+            } catch {
+                actionError = error.userMessage
+            }
+            sending = false
+        }
+    }
+
+    /// Interrupts the agent the way its terminal does: with esc.
+    private func stop() {
+        guard machine.control, session.state == .working else { return }
+        Task {
+            do {
+                try await machine.press(["esc"], session: session.id)
+                actionError = nil
+            } catch {
+                actionError = error.userMessage
+            }
+        }
+    }
+}
+
+/// The step a session waits on. Its choices are only on the session's
+/// screen, so the card shows the end of the screen, refreshed while it
+/// waits, and the keys that answer.
+private struct BlockedStepCard: View {
+    let model: AppModel
+    let machine: MachineConnection
+    let session: Session
+    /// The step that has not finished; a question asked in the terminal
+    /// itself may have none.
+    let step: ChatMessage?
+
+    @ViewState private var screen = ""
+    @ViewState private var failure: String?
+    @ViewState private var pressing = false
+
+    private static let lines: UInt32 = 14
+
+    var body: some View {
+        Card {
+            CardTitle(
+                title: step?.text ?? "\(session.agent) is waiting for you",
+                detail: "\(session.agent) asks before it goes on")
+            if !screen.isEmpty {
+                Well(text: screen)
+            }
+            HStack(spacing: Space.x6) {
+                if !machine.control {
+                    DetailText("This device is paired read-only")
+                }
+                Spacer(minLength: 0)
+                ForEach(SessionKey.all) { key in
+                    Button(key.label) { press(key) }
+                        .buttonStyle(.pill(height: Size.smallButton))
+                        .help("Press \(key.name) in the session")
+                        .accessibilityLabel(key.name)
+                }
+            }
+            .disabled(!machine.control || pressing || machine.state != .connected)
+            if let failure {
+                ErrorLine(message: failure)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Waiting for you: \(step?.text ?? session.agent)")
+        .task(id: machine.state == .connected) { await poll() }
+    }
+
+    private func poll() async {
+        guard machine.state == .connected else { return }
+        while !Task.isCancelled {
+            do {
+                let text = try await machine.read(session: session.id, lines: Self.lines)
+                // Blank lines around the question say nothing.
+                let trimmed = text.replacing(/\A\s*\n|\s+\z/, with: "")
+                if trimmed != screen { screen = trimmed }
+            } catch {
+                failure = error.userMessage
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    private func press(_ key: SessionKey) {
+        pressing = true
+        Task {
+            do {
+                try await machine.press([key.name], session: session.id)
+                failure = nil
+            } catch {
+                failure = error.userMessage
+            }
+            pressing = false
+        }
+    }
+}
