@@ -652,6 +652,8 @@ Early. Nobody uses it day to day yet.
 
 `cargo test` runs the hub against a scripted herdr, a scripted harness and a
 scripted model provider.
+`just check` runs what a change must pass: `cargo fmt --check`, clippy with
+warnings denied, and the tests. `just fmt` formats. Neither covers the apps.
 
 | Path | Role |
 | --- | --- |
