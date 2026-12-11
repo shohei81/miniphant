@@ -44,6 +44,7 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: Space.x24) {
                             switch page {
                             case .general: GeneralPage(model: model)
+                            case .connectors: ConnectorsPage(model: model)
                             case .voice: VoicePage(model: model)
                             case .aboutYou: AboutYouPage(model: model)
                             case .devices: DevicesPage(model: model)
@@ -156,6 +157,19 @@ private struct MachinePage<Content: View>: View {
             ?? model.selectedMachine
             ?? model.machines.first(where: \.canChangeVoice)
             ?? model.machines.first
+    }
+}
+
+// MARK: - Connectors
+
+/// The connectors of a machine's hub, which its bots reach services with.
+private struct ConnectorsPage: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        MachinePage(model: model, label: "Connectors on") { machine in
+            ConnectorsForm(machine: machine)
+        }
     }
 }
 

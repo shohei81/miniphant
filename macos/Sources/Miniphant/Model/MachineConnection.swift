@@ -44,6 +44,8 @@ final class MachineConnection: Identifiable {
     private(set) var bots: [Bot] = []
     /// What waits for the user's decision on this machine.
     private(set) var approvals: [Approval] = []
+    /// The hub's connectors, from `loadConnectors()`.
+    private(set) var connectors: [Connector]?
 
     /// Runs after every change to `state` or `sessions`.
     @ObservationIgnored var onChange: ((BlockedChange) -> Void)?
@@ -201,6 +203,7 @@ final class MachineConnection: Identifiable {
         sessions = []
         bots = []
         approvals = []
+        connectors = nil
         chats = [:]
         sessionChats = [:]
         herdrOnline = true
@@ -394,6 +397,78 @@ final class MachineConnection: Identifiable {
         try await liveHub().importBot(
             path: file.path, name: name, replace: replace, trust: trust,
             observer: TransferEvents(progress))
+    }
+
+    // MARK: - Connectors
+
+    /// The hub's catalogue as last fetched with `loadConnectors()`, which
+    /// every change made from here fetches again; `nil` until then.
+    /// Read-only devices may read it.
+    func loadConnectors() async throws {
+        let list = try await liveHub().connectors()
+        if connectors != list { connectors = list }
+    }
+
+    func connector(named name: String) -> Connector? {
+        connectors?.first { $0.name == name }
+    }
+
+    func addConnector(_ name: String) async throws {
+        try await changeConnectors { try await $0.addConnector(connector: name) }
+    }
+
+    /// Stops a connector; with `forget` its keys and sign-in leave the vault.
+    func removeConnector(_ name: String, forget: Bool) async throws {
+        try await changeConnectors { try await $0.removeConnector(connector: name, forget: forget) }
+    }
+
+    /// Stores one of the connector's secrets in the hub's vault; it cannot
+    /// be read back.
+    func setConnectorSecret(_ secret: String, key: String, of name: String) async throws {
+        try await changeConnectors {
+            try await $0.setConnectorSecret(connector: name, key: key, secret: secret)
+        }
+    }
+
+    /// Starts a sign-in in a browser: where to send the browser, and how it
+    /// comes back.
+    func signIn(_ name: String) async throws -> SignIn {
+        try await liveHub().signIn(connector: name)
+    }
+
+    /// Hands the hub the address the browser ended on, from a browser that
+    /// is not on the hub's machine.
+    func finishSignIn(_ name: String, redirect: String) async throws {
+        try await liveHub().finishSignIn(connector: name, redirect: redirect)
+    }
+
+    /// Waits as long as the user takes for the sign-in under way to end.
+    func awaitSignIn(_ name: String) async throws {
+        try await changeConnectors { try await $0.awaitSignIn(connector: name) }
+    }
+
+    /// Starts the connector and asks it for its tools. The first time may
+    /// take minutes; the error is a sentence to show.
+    func checkConnector(_ name: String) async throws {
+        try await changeConnectors { try await $0.checkConnector(connector: name) }
+    }
+
+    /// The connectors a bot may use; `nil` for every one, now and later.
+    func setBotConnectors(_ names: [String]?, of bot: String) async throws {
+        try await liveHub().setBotConnectors(bot: bot, connectors: names)
+    }
+
+    /// Runs a change, then fetches the catalogue again, whether the change
+    /// went through or not: a failed check also changes how one stands.
+    private func changeConnectors(_ change: (Hub) async throws -> Void) async throws {
+        let hub = try liveHub()
+        do {
+            try await change(hub)
+        } catch {
+            try? await loadConnectors()
+            throw error
+        }
+        try? await loadConnectors()
     }
 
     private func liveHub() throws -> Hub {

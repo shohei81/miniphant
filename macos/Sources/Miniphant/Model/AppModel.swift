@@ -50,12 +50,13 @@ final class AppModel {
     private(set) var machines: [MachineConnection] = []
     /// The pages of the settings.
     enum SettingsPage: String, CaseIterable, Identifiable {
-        case general, voice, aboutYou, devices
+        case general, connectors, voice, aboutYou, devices
 
         var id: String { rawValue }
         var title: String {
             switch self {
             case .general: "General"
+            case .connectors: "Connectors"
             case .voice: "Voice"
             case .aboutYou: "About you"
             case .devices: "Devices"

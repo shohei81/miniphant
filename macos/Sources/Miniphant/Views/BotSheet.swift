@@ -17,6 +17,8 @@ struct BotSheet: View {
     @ViewState private var cwd = ""
     @ViewState private var instructions = ""
     @ViewState private var engines: [EngineChoice] = []
+    /// The connectors the bot may use; `nil` for every one.
+    @ViewState private var allowed: [String]?
     /// True until the hub's engines, and an edited bot's instructions, arrived.
     @ViewState private var loading = true
     @ViewState private var failure: String?
@@ -58,6 +60,11 @@ struct BotSheet: View {
                 }
                 Field(label: "Instructions") {
                     TextArea(label: "Instructions", text: $instructions)
+                }
+                if let machine, machine.connectors != nil {
+                    Field(label: "May use") {
+                        BotConnectorsGroup(machine: machine, allowed: $allowed)
+                    }
                 }
             }
             .disabled(loading)
@@ -207,6 +214,7 @@ struct BotSheet: View {
             engine = bot.engine
             modelName = bot.model ?? ""
             cwd = bot.cwd ?? ""
+            allowed = bot.connectors
         }
     }
 
@@ -215,6 +223,7 @@ struct BotSheet: View {
         loading = true
         do {
             engines = try await machine.engines()
+            try await machine.loadConnectors()
             if case .edit(let ref) = request {
                 instructions = try await machine.instructions(of: ref.bot)
             } else if selected == nil {
@@ -250,6 +259,9 @@ struct BotSheet: View {
                         name: name, title: title, engine: engine,
                         model: isProvider ? modelName : nil, cwd: cwd.isEmpty ? nil : cwd,
                         instructions: instructions)
+                    if allowed != nil {
+                        try await machine.setBotConnectors(allowed, of: name)
+                    }
                     model.bot = BotRef(machine: machine.id, bot: name)
                     model.show(.bots)
                 case .edit(let ref):
@@ -257,6 +269,9 @@ struct BotSheet: View {
                         ref.bot, title: title, engine: engine,
                         model: isProvider ? modelName : nil, cwd: cwd.isEmpty ? nil : cwd,
                         instructions: instructions)
+                    if allowed != editedBot?.connectors {
+                        try await machine.setBotConnectors(allowed, of: ref.bot)
+                    }
                 }
                 dismiss()
             } catch {

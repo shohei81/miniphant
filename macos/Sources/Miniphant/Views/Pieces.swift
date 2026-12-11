@@ -772,10 +772,12 @@ struct SettingsGroup<Content: View>: View {
 }
 
 /// A row of a settings group: a label, optionally a second line, and one
-/// control at the right.
+/// control at the right. `failure` says in red, under the label, why what
+/// the row stands for does not work.
 struct SettingsRow<Control: View>: View {
     let label: String
     var detail: String?
+    var failure: String?
     @ViewBuilder let control: Control
 
     var body: some View {
@@ -785,6 +787,10 @@ struct SettingsRow<Control: View>: View {
                     .text(.body)
                 if let detail {
                     DetailText(detail)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let failure {
+                    ErrorLine(message: failure, style: .detail)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -798,8 +804,8 @@ struct SettingsRow<Control: View>: View {
 }
 
 extension SettingsRow where Control == EmptyView {
-    init(label: String, detail: String? = nil) {
-        self.init(label: label, detail: detail) {}
+    init(label: String, detail: String? = nil, failure: String? = nil) {
+        self.init(label: label, detail: detail, failure: failure) {}
     }
 }
 
