@@ -277,6 +277,14 @@ class HubRepository(
     suspend fun prompt(session: SessionKey, text: String) =
         hub(session.machineId).prompt(session.sessionId, text)
 
+    /**
+     * Opens a session in herdr on the machine, in [cwd], running [harness]
+     * (`claude`, `codex`, ...) or a plain shell when null. Returns it.
+     */
+    @Throws(HubException::class)
+    suspend fun newSession(machineId: String, cwd: String, harness: String?): SessionKey =
+        SessionKey(machineId, hub(machineId).newSession(cwd, harness))
+
     @Throws(HubException::class)
     suspend fun keys(session: SessionKey, keys: List<String>) =
         hub(session.machineId).keys(session.sessionId, keys)

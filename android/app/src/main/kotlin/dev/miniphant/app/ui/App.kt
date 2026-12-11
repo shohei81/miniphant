@@ -48,6 +48,9 @@ private sealed interface Screen {
     /** A new bot from a role; Blank leads on to [BotForm]. */
     data class NewBot(val machineId: String) : Screen
 
+    /** A new session in herdr on the machine. */
+    data class NewSession(val machineId: String) : Screen
+
     /** What the bot knows, does by itself and may touch. */
     data class BotPage(val bot: BotKey) : Screen
 
@@ -83,6 +86,7 @@ private sealed interface Screen {
             is Connector -> "connector|$machineId|$name"
             is NewRoutine -> "new-routine|${bot.machineId}|${bot.name}"
             is NewBot -> "new-bot|$machineId"
+            is NewSession -> "new-session|$machineId"
             is BotPage -> "bot-page|${bot.machineId}|${bot.name}"
             is Browser -> "${if (takeOver) "browser-take" else "browser"}|${bot.machineId}|${bot.name}"
             is Session -> "session|${key.machineId}|${key.sessionId}"
@@ -104,6 +108,7 @@ private sealed interface Screen {
                 "connector" -> Connector(parts[1], parts[2])
                 "new-routine" -> NewRoutine(BotKey(parts[1], parts[2]))
                 "new-bot" -> NewBot(parts[1])
+                "new-session" -> NewSession(parts[1])
                 "bot-page" -> BotPage(BotKey(parts[1], parts[2]))
                 "browser" -> Browser(BotKey(parts[1], parts[2]), takeOver = false)
                 "browser-take" -> Browser(BotKey(parts[1], parts[2]), takeOver = true)
@@ -211,6 +216,7 @@ fun App(
                 onOpenBot = { backStack += Screen.Bot(it) },
                 onOpenBrowser = { backStack += Screen.Browser(it, takeOver = false) },
                 onNewBot = { backStack += Screen.NewBot(it) },
+                onNewSession = { backStack += Screen.NewSession(it) },
                 onImport = { machineId, uri ->
                     archives.import(machineId, uri, machines.find { it.id == machineId }?.name.orEmpty())
                 },
@@ -248,6 +254,16 @@ fun App(
                 onEdit = { backStack += Screen.BotForm(screen.bot.machineId, screen.bot.name) },
                 onExport = { title -> archives.export(screen.bot, title) },
                 onBrowser = { takeOver -> backStack += Screen.Browser(screen.bot, takeOver) },
+                onBack = ::back,
+            )
+
+            is Screen.NewSession -> NewSessionScreen(
+                hubs = hubs,
+                machine = machines.find { it.id == screen.machineId },
+                onOpened = { session ->
+                    back()
+                    if (session != null) backStack += Screen.Session(session)
+                },
                 onBack = ::back,
             )
 

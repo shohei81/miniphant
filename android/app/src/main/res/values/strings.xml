@@ -102,6 +102,13 @@
     <string name="no_bots">No bots yet</string>
     <string name="new_bot">New bot</string>
     <string name="new_bot_on">New bot on %1$s</string>
+    <string name="new_session">New session</string>
+    <string name="new_session_on">New session on %1$s</string>
+    <string name="new_session_folder">Folder on %1$s</string>
+    <string name="new_session_runs">Open with</string>
+    <string name="new_session_shell">Shell</string>
+    <string name="new_session_in">In %1$s</string>
+    <string name="new_session_opening">Opening…</string>
     <string name="bot_on_call">On a call</string>
     <string name="edit">Edit</string>
     <string name="edit_bot">Edit %1$s</string>

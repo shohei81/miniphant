@@ -69,6 +69,7 @@ fun HomeScreen(
     onOpenBot: (BotKey) -> Unit,
     onOpenBrowser: (BotKey) -> Unit,
     onNewBot: (machineId: String) -> Unit,
+    onNewSession: (machineId: String) -> Unit,
     onImport: (machineId: String, archive: Uri) -> Unit,
     onPair: (replaces: String?) -> Unit,
     onSettings: () -> Unit,
@@ -77,6 +78,7 @@ fun HomeScreen(
     Page(
         top = {
             TopBar(stringResource(tab.label)) {
+                if (tab == HomeTab.Sessions) AddSessionAction(machines, onNewSession)
                 if (tab == HomeTab.Bots) AddBotAction(machines, onNewBot, onImport)
                 if (tab != HomeTab.Inbox) {
                     IconAction(R.drawable.ic_sliders, stringResource(R.string.settings), onSettings)
@@ -142,6 +144,36 @@ private fun AddBotAction(
                         choosing = false
                         importTo = machine.id
                         pick.launch(ARCHIVE_TYPES)
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Opens a session in herdr. Only machines that let this phone act offer it,
+ * so a read-only pairing shows no button; with more than one, each says on
+ * which.
+ */
+@Composable
+private fun AddSessionAction(machines: List<MachineState>, onNewSession: (machineId: String) -> Unit) {
+    val able = machines.filter { it.controllable }
+    if (able.isEmpty()) return
+    if (able.size == 1) {
+        IconAction(R.drawable.ic_plus, stringResource(R.string.new_session), onClick = { onNewSession(able[0].id) })
+        return
+    }
+    var choosing by remember { mutableStateOf(false) }
+    Box {
+        IconAction(R.drawable.ic_plus, stringResource(R.string.new_session), onClick = { choosing = true })
+        Menu(choosing, onDismiss = { choosing = false }) {
+            for (machine in able) {
+                MenuItem(
+                    stringResource(R.string.new_session_on, machine.name),
+                    onClick = {
+                        choosing = false
+                        onNewSession(machine.id)
                     },
                 )
             }
