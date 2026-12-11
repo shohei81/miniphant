@@ -21,6 +21,8 @@ class SavedMachine(
     val link: String,
     val localName: String?,
     val hubName: String?,
+    /** The relay chosen for the machine on this phone, used over the one its hub names. */
+    val relay: String? = null,
 )
 
 /**
@@ -48,6 +50,7 @@ class MachineStore(context: Context) {
                 link = machine.getString(LINK),
                 localName = machine.stringOrNull(LOCAL_NAME),
                 hubName = machine.stringOrNull(HUB_NAME),
+                relay = machine.stringOrNull(RELAY),
             )
         }
     }
@@ -60,7 +63,8 @@ class MachineStore(context: Context) {
                     .put(ID, machine.id)
                     .put(LINK, machine.link)
                     .putOpt(LOCAL_NAME, machine.localName)
-                    .putOpt(HUB_NAME, machine.hubName),
+                    .putOpt(HUB_NAME, machine.hubName)
+                    .putOpt(RELAY, machine.relay),
             )
         }
         // The Keystore picks a fresh random IV for every encryption.
@@ -109,5 +113,6 @@ class MachineStore(context: Context) {
         const val LINK = "link"
         const val LOCAL_NAME = "name"
         const val HUB_NAME = "hubName"
+        const val RELAY = "relay"
     }
 }

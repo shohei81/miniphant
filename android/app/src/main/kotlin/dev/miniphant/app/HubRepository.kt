@@ -35,6 +35,7 @@ import uniffi.mphant_ffi.Status
 import uniffi.mphant_ffi.TransferObserver
 import uniffi.mphant_ffi.VoiceSettings
 import uniffi.mphant_ffi.pairingLinkAddress
+import uniffi.mphant_ffi.pairingLinkRelay
 
 /** A session on one of the paired machines. */
 data class SessionKey(val machineId: String, val sessionId: String)
@@ -63,6 +64,10 @@ data class MachineState(
     val bots: List<Bot>?,
     /** What waits for a decision on this machine, kept and dropped like [snapshot]. */
     val approvals: List<Approval>,
+    /** The relay chosen for this machine on this phone, used over [hubRelay]. */
+    val relay: String? = null,
+    /** The relay the machine's link names, which its hub keeps current. */
+    val hubRelay: String? = null,
 ) {
     val name: String get() = localName ?: hubName ?: address
     val sessions: List<Session> get() = snapshot?.sessions.orEmpty()
@@ -109,7 +114,7 @@ class HubRepository(
     private val store: MachineStore,
     private val scope: CoroutineScope,
 ) {
-    private class Connection(val link: String, val hub: Hub, val observer: Observer)
+    private class Connection(var link: String, val hub: Hub, val observer: Observer)
 
     /** Guards [connections] and every write to [state]. */
     private val lock = Any()
@@ -167,8 +172,10 @@ class HubRepository(
                     snapshot = null,
                     bots = null,
                     approvals = emptyList(),
+                    relay = saved.relay,
+                    hubRelay = pairingLinkRelay(saved.link),
                 )
-                connect(saved.id, saved.link)
+                connect(saved.id, saved.link, saved.relay)
             }
         }
     }
@@ -193,6 +200,8 @@ class HubRepository(
                 snapshot = null,
                 bots = null,
                 approvals = emptyList(),
+                relay = existing?.relay,
+                hubRelay = pairingLinkRelay(link),
             )
             connections.remove(machine.id)?.close()
             forgetChats(machine.id)
@@ -202,7 +211,7 @@ class HubRepository(
                 } else {
                     state.value.map { if (it.id == machine.id) machine else it }
                 }
-            connect(machine.id, link)
+            connect(machine.id, link, machine.relay)
             persist()
         }
     }
@@ -210,6 +219,19 @@ class HubRepository(
     fun rename(id: String, localName: String?) {
         synchronized(lock) {
             update(id) { it.copy(localName = localName) }
+            persist()
+        }
+    }
+
+    /**
+     * Reaches the machine through the relay [host] (as [relayHost] cleans it
+     * up) instead of the one its hub names, or through that one again when
+     * [host] is null. For a hub that moved while this phone could not hear it.
+     */
+    fun setRelay(id: String, host: String?) {
+        synchronized(lock) {
+            connections[id]?.hub?.setRelay(host)
+            update(id) { it.copy(relay = host) }
             persist()
         }
     }
@@ -548,9 +570,11 @@ class HubRepository(
         synchronized(lock) { connections[machineId]?.hub }
             ?: throw HubException.Closed("this machine is no longer paired")
 
-    private fun connect(id: String, link: String) {
+    private fun connect(id: String, link: String, relay: String?) {
         val observer = Observer(id)
-        connections[id] = Connection(link, Hub.connect(link, observer), observer)
+        val hub = Hub.connect(link, observer)
+        if (relay != null) hub.setRelay(relay)
+        connections[id] = Connection(link, hub, observer)
     }
 
     private fun Connection.close() {
@@ -619,7 +643,7 @@ class HubRepository(
 
     private fun persist() {
         val saved = state.value.map {
-            SavedMachine(it.id, connections.getValue(it.id).link, it.localName, it.hubName)
+            SavedMachine(it.id, connections.getValue(it.id).link, it.localName, it.hubName, it.relay)
         }
         scope.launch(writer) { store.save(saved) }
     }
@@ -698,6 +722,16 @@ class HubRepository(
 
         override fun noticesSeen(notices: List<ULong>) {
             incoming.tryEmit(HubEvent.NoticesSeen(id, notices))
+        }
+
+        /** The hub moved to the relay [link] names: the link is kept in place of the old one. */
+        override fun relayChanged(link: String) {
+            synchronized(lock) {
+                if (!active) return
+                connections[id]?.link = link
+                update(id) { it.copy(hubRelay = pairingLinkRelay(link)) }
+                persist()
+            }
         }
 
         override fun chatCleared(bot: String) {

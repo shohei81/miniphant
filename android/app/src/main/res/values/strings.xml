@@ -84,6 +84,13 @@
     <string name="rename">Rename</string>
     <string name="rename_title">Rename machine</string>
     <string name="rename_hint">Only on this phone. Leave empty to use the machine\'s own name.</string>
+    <string name="relay">Relay</string>
+    <string name="relay_title">Relay for %1$s</string>
+    <string name="relay_host">Relay host</string>
+    <string name="relay_hint">The hub uses %1$s and tells this phone when that changes. Give another one only if it moved while this phone could not hear it; leave empty to follow the hub.</string>
+    <string name="relay_hint_none">The hub names no relay. A relay host here is tried when the machine\'s address does not answer.</string>
+    <string name="relay_invalid">“%1$s” is not a relay host.</string>
+    <string name="machine_relay">relay %1$s</string>
     <string name="save">Save</string>
     <string name="remove">Remove</string>
     <string name="remove_title">Remove %1$s?</string>

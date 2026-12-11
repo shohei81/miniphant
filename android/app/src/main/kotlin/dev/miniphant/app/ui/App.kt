@@ -310,6 +310,7 @@ fun App(
                 notifier = notifier,
                 onRename = hubs::rename,
                 onRemove = hubs::remove,
+                onRelay = hubs::setRelay,
                 onPair = { replaces -> backStack += Screen.Pairing(replaces) },
                 onVoice = { backStack += Screen.Voice(it) },
                 onAboutYou = { backStack += Screen.Notes(it, bot = null) },

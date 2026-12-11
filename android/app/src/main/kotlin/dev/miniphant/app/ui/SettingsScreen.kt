@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -29,11 +31,12 @@ import dev.miniphant.app.describeStatus
 import dev.miniphant.app.hasLocalNetworkAccess
 import dev.miniphant.app.troubled
 import uniffi.mphant_ffi.Status
+import uniffi.mphant_ffi.relayHost
 
 /**
  * How the app looks, the machines it is paired with (add one, rename one on
- * this phone, pair it again, remove it), and the voice each machine's bots
- * are called with.
+ * this phone, choose its relay, pair it again, remove it), and the voice
+ * each machine's bots are called with.
  */
 @Composable
 fun SettingsScreen(
@@ -42,6 +45,7 @@ fun SettingsScreen(
     notifier: Notifier,
     onRename: (id: String, localName: String?) -> Unit,
     onRemove: (id: String) -> Unit,
+    onRelay: (id: String, host: String?) -> Unit,
     onPair: (replaces: String?) -> Unit,
     onVoice: (id: String) -> Unit,
     onAboutYou: (id: String) -> Unit,
@@ -52,6 +56,7 @@ fun SettingsScreen(
     // themselves if the machine goes away.
     var renaming by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
+    var relaying by rememberSaveable { mutableStateOf<String?>(null) }
     val declined = declinedPermissions(asked = machines.isNotEmpty())
 
     Page(top = { DetailBar(stringResource(R.string.settings), onBack) }) { padding ->
@@ -65,6 +70,7 @@ fun SettingsScreen(
                         MachineRow(
                             machine,
                             onRename = { renaming = machine.id },
+                            onRelay = { relaying = machine.id },
                             onPairAgain = { onPair(machine.id) },
                             onRemove = { removing = machine.id },
                         )
@@ -151,6 +157,16 @@ fun SettingsScreen(
                 renaming = null
             },
             onDismiss = { renaming = null },
+        )
+    }
+    machines.find { it.id == relaying }?.let { machine ->
+        RelayDialog(
+            machine,
+            onSave = { host ->
+                onRelay(machine.id, host)
+                relaying = null
+            },
+            onDismiss = { relaying = null },
         )
     }
     machines.find { it.id == removing }?.let { machine ->
@@ -268,6 +284,7 @@ private fun declinedPermissions(asked: Boolean): List<Declined> {
 private fun MachineRow(
     machine: MachineState,
     onRename: () -> Unit,
+    onRelay: () -> Unit,
     onPairAgain: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -279,6 +296,7 @@ private fun MachineRow(
         second = listOfNotNull(
             machine.address.takeIf { it != machine.name },
             status.takeIf { machine.status is Status.Connecting },
+            (machine.relay ?: machine.hubRelay)?.let { stringResource(R.string.machine_relay, it) },
         ).joinToString(" · ").ifEmpty { null },
         problem = status.takeIf { machine.troubled || machine.status is Status.Retrying },
     ) {
@@ -294,6 +312,13 @@ private fun MachineRow(
                     onClick = {
                         menuOpen = false
                         onRename()
+                    },
+                )
+                MenuItem(
+                    stringResource(R.string.relay),
+                    onClick = {
+                        menuOpen = false
+                        onRelay()
                     },
                 )
                 MenuItem(
@@ -337,6 +362,50 @@ private fun RenameDialog(machine: MachineState, onRename: (String?) -> Unit, onD
             label = stringResource(R.string.machine_name),
             hint = stringResource(R.string.rename_hint),
             placeholder = machine.hubName,
+        )
+    }
+}
+
+/** The relay this phone uses for [machine] when its address does not answer, over the hub's own. */
+@Composable
+private fun RelayDialog(machine: MachineState, onSave: (String?) -> Unit, onDismiss: () -> Unit) {
+    var host by rememberSaveable { mutableStateOf(machine.relay.orEmpty()) }
+    var invalid by rememberSaveable { mutableStateOf(false) }
+    Sheet(
+        title = stringResource(R.string.relay_title, machine.name),
+        onDismiss = onDismiss,
+        buttons = {
+            PillButton(stringResource(R.string.cancel), onDismiss, Modifier.weight(1f))
+            PillButton(
+                stringResource(R.string.save),
+                onClick = {
+                    val typed = host.trim()
+                    val clean = relayHost(typed)
+                    when {
+                        typed.isEmpty() -> onSave(null)
+                        clean != null -> onSave(clean)
+                        else -> invalid = true
+                    }
+                },
+                Modifier.weight(1f),
+                kind = ButtonKind.Primary,
+            )
+        },
+    ) {
+        Field(
+            value = host,
+            onValueChange = {
+                host = it
+                invalid = false
+            },
+            label = stringResource(R.string.relay_host),
+            hint = when {
+                invalid -> stringResource(R.string.relay_invalid, host.trim())
+                machine.hubRelay != null -> stringResource(R.string.relay_hint, machine.hubRelay)
+                else -> stringResource(R.string.relay_hint_none)
+            },
+            placeholder = machine.hubRelay,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
         )
     }
 }
