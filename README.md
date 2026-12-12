@@ -483,12 +483,13 @@ Before the hub makes a call it decides who has to agree:
 | Call | What happens |
 | --- | --- |
 | Pays, buys or transfers | Refused. The bot is told to hand it to you. No setting changes this. |
-| Sends, shares, posts, publishes, deletes, or the tool declares itself destructive | Waits until you allow or deny it on one of your devices (15 minutes at most). |
+| Sends, shares, posts, publishes, deletes, creates or writes (a tool named `create_…`, `add_…`, `new_…`, `insert_…`, `upload_…` or `…_write…`), or the tool declares itself destructive | Waits until you allow or deny it on one of your devices (15 minutes at most). |
 | Anything else | Runs at once. |
 
 Each connector in the catalogue comes with its own `ask`, `allow` and
-`refuse` lists on top of these: creating something waits for you too (a
-draft, an event, an issue, a page), GitHub and GitLab never delete, Drive
+`refuse` lists on top of these: creating or updating something waits for
+you however the tool is named (a draft, an event, an issue, a page),
+GitHub and GitLab never delete, Drive
 never deletes, Atlassian is not given the right to delete, and so on. Where
 the service itself asks before it acts, as Google's servers do, the hub
 passes on "allow once" only for a call you allowed.

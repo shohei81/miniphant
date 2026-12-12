@@ -1288,6 +1288,8 @@ TOOLS = [
     {"name": "pay_invoice", "description": "Pay", "inputSchema": {"type": "object"}},
     {"name": "wipe", "description": "Erase the mailbox", "inputSchema": {"type": "object"},
      "annotations": {"destructiveHint": True}},
+    {"name": "list_folders", "description": "List folders", "inputSchema": {"type": "object"}},
+    {"name": "create_folder", "description": "Create a folder", "inputSchema": {"type": "object"}},
 ]
 for line in sys.stdin:
     message = json.loads(line)
@@ -1464,6 +1466,49 @@ async fn outward_app_call_waits_until_the_user_allows_it() {
         allow: true,
     };
     assert!(refusal(&user, again).await.contains("no such approval"));
+}
+
+#[tokio::test]
+async fn hand_added_app_asks_before_creating_but_lists_at_once() {
+    let home = Home::new("appcreate");
+    install_app(&home.0);
+    let (user, mut seen) = observed(&home.0, "laptop", true).await;
+    wait_for(&mut seen, |s| matches!(s, Seen::Machine(_))).await;
+    let addr = std::fs::read_to_string(home.0.join("listen")).unwrap();
+    user.call(create_bot("mail", "opencode", None))
+        .await
+        .unwrap();
+    let bot_code = pair(&home.0, "bot:mail", true);
+    let mut bot = Connection::connect(&addr, &bot_code).await.unwrap();
+
+    let listed = bot.call(app_call("list_folders", "{}")).await.unwrap();
+    let ServerMessage::Text { text, .. } = listed else {
+        panic!("listing did not run at once: {listed:?}");
+    };
+    assert_eq!(text, "list_folders ok token=[hidden]");
+
+    let creating = tokio::spawn(async move {
+        bot.call(app_call("create_folder", r#"{"name": "x"}"#))
+            .await
+    });
+    let approval = waiting_approval(&mut seen).await;
+    assert_eq!(approval.title, "mail: create_folder");
+    assert_eq!(app_calls(&home.0), "list_folders {}\n");
+
+    let allow = Command::Decide {
+        approval: approval.id,
+        allow: true,
+    };
+    user.call(allow).await.unwrap();
+    let created = timeout(WAIT, creating).await.unwrap().unwrap().unwrap();
+    assert!(
+        matches!(&created, ServerMessage::Text { text, .. } if text == "create_folder ok token=[hidden]"),
+        "{created:?}"
+    );
+    assert_eq!(
+        app_calls(&home.0),
+        "list_folders {}\ncreate_folder {\"name\": \"x\"}\n"
+    );
 }
 
 #[tokio::test]
@@ -3046,6 +3091,8 @@ async fn model_bot_answers_with_the_tools_the_hub_gives_it() {
         "mail__send_mail",
         "mail__pay_invoice",
         "mail__wipe",
+        "mail__list_folders",
+        "mail__create_folder",
     ];
     assert_eq!(offered, expected);
 

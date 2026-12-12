@@ -73,9 +73,16 @@ const UNSUPPORTED_VERSION: i64 = -32022;
 
 /// Tool names that move money. Those calls are never made for a bot.
 const PAYING: &[&str] = &["*pay*", "*purchase*", "*buy*", "*checkout*", "*transfer*"];
-/// Tool names that send something out or destroy something. Those calls
-/// wait for the user unless the app's configuration says otherwise.
+/// Tool names that send something out, destroy something, or create or
+/// write something. Those calls wait for the user unless the app's
+/// configuration says otherwise.
 const OUTWARD: &[&str] = &[
+    "create_*",
+    "add_*",
+    "new_*",
+    "insert_*",
+    "upload_*",
+    "*_write*",
     "*send*",
     "*share*",
     "*post*",
@@ -180,8 +187,9 @@ impl App {
     ///
     /// Paying is always refused. Then the app's own lists apply, the
     /// strictest match winning. A tool none of them mentions waits for the
-    /// user if its name or its declaration says it sends something out or
-    /// destroys something, and runs otherwise.
+    /// user if its name or its declaration says it sends something out,
+    /// destroys something, or creates or writes something, and runs
+    /// otherwise.
     pub fn rule(&self, tool: &str, destructive: Option<bool>) -> Rule {
         if any(PAYING, tool) || any(&self.refuse, tool) {
             Rule::Refuse
@@ -1243,11 +1251,18 @@ mod tests {
     }
 
     #[test]
-    fn outward_and_destructive_tools_wait_for_the_user_by_default() {
+    fn outward_creating_and_destructive_tools_wait_for_the_user_by_default() {
         let plain = app(&[], &[], &[]);
         assert_eq!(plain.rule("list_messages", None), Rule::Allow);
-        assert_eq!(plain.rule("create_draft", Some(false)), Rule::Allow);
+        assert_eq!(plain.rule("get_file", Some(false)), Rule::Allow);
         for tool in [
+            "create_draft",
+            "Add_label",
+            "new_page",
+            "insert_row",
+            "upload_file",
+            "file_write",
+            "batch_write_cells",
             "send_mail",
             "share_file",
             "post_message",
@@ -1257,6 +1272,11 @@ mod tests {
             assert_eq!(plain.rule(tool, None), Rule::Ask, "{tool}");
         }
         assert_eq!(plain.rule("archive_thread", Some(true)), Rule::Ask);
+        for tool in ["list_drafts", "readdress", "renew", "overwrite_check"] {
+            assert_eq!(plain.rule(tool, None), Rule::Allow, "{tool}");
+        }
+        let tuned = app(&["create_*"], &[], &[]);
+        assert_eq!(tuned.rule("create_draft", None), Rule::Allow);
     }
 
     #[test]

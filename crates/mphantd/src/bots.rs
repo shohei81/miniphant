@@ -1211,7 +1211,7 @@ pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result
     }
     if !apps.is_empty() {
         text.push_str(
-            "\nCalls that send, share, post or delete wait until the user approves \
+            "\nCalls that send, share, post, delete or create wait until the user approves \
              them on one of their devices. That can take minutes; wait for the \
              result. A call that is denied or refused is final: do not try to \
              reach the same end another way.\n",
