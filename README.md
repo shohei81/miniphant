@@ -105,7 +105,7 @@ brew install shohei81/tap/miniphant               # or the hub alone, built from
 ```
 
 **Android** (8 or later): open
-[Miniphant-0.1.1-debug-signed.apk](https://github.com/shohei81/miniphant/releases/download/v0.1.1/Miniphant-0.1.1-debug-signed.apk)
+[Miniphant-0.1.2-debug-signed.apk](https://github.com/shohei81/miniphant/releases/download/v0.1.2/Miniphant-0.1.2-debug-signed.apk)
 on the phone and allow your browser to install it. Then, in the Mac app,
 Settings › Devices › Pair a phone shows a code to scan with **Pair a
 machine**.

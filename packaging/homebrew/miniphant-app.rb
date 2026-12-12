@@ -7,7 +7,7 @@
 # release's SHA256SUMS) and copies this into the tap as
 # Casks/miniphant-app.rb (docs/packaging.md).
 cask "miniphant-app" do
-  version "0.1.1"
+  version "0.1.2"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
 
   url "https://github.com/shohei81/miniphant/releases/download/v#{version}/Miniphant-#{version}.dmg"

@@ -968,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "miniphant-linux"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-channel",
  "getrandom 0.4.4",
@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "mphant-client"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bytes",
  "futures-util",
@@ -1017,7 +1017,7 @@ dependencies = [
 
 [[package]]
 name = "mphant-protocol"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "serde",
