@@ -427,21 +427,27 @@ pub enum Outcome {
     Confirm(Confirm),
 }
 
-/// The text of a tool's result, or its failure.
+/// The text of a tool's result, or its failure. An embedded resource gives
+/// its text, as a file read from GitHub comes back.
 fn result_text(result: &Value) -> Result<String> {
     let text = result
         .get("content")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .map(|item| match item.get("text").and_then(Value::as_str) {
-            Some(text) => text.to_owned(),
-            None => format!(
-                "[{}]",
-                item.get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("content")
-            ),
+        .map(|item| {
+            let text = item
+                .get("text")
+                .or_else(|| item.get("resource").and_then(|r| r.get("text")));
+            match text.and_then(Value::as_str) {
+                Some(text) => text.to_owned(),
+                None => format!(
+                    "[{}]",
+                    item.get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("content")
+                ),
+            }
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -1235,6 +1241,19 @@ mod tests {
             refuse: list(refuse),
             ..App::default()
         }
+    }
+
+    #[test]
+    fn a_result_keeps_the_text_of_an_embedded_resource() {
+        let result = serde_json::json!({"content": [
+            {"type": "text", "text": "downloaded README.md"},
+            {"type": "resource", "resource": {"uri": "repo://o/r/contents/README.md", "mimeType": "text/plain", "text": "# Hello"}},
+            {"type": "image", "data": "AAAA", "mimeType": "image/png"},
+        ]});
+        assert_eq!(
+            result_text(&result).unwrap(),
+            "downloaded README.md\n# Hello\n[image]"
+        );
     }
 
     #[test]
