@@ -459,10 +459,7 @@ impl FirstRun {
         };
         let button = button.map(|text| {
             let button = widgets::small_pill(text, Pill::Normal);
-            button.update_property(&[gtk::accessible::Property::Label(&format!(
-                "{text} {}",
-                connector.title
-            ))]);
+            widgets::name(&button, &format!("{text} {}", connector.title));
             let (weak, app_weak, name) = (
                 Rc::downgrade(self),
                 Rc::downgrade(app),
@@ -523,7 +520,7 @@ impl FirstRun {
                 .map(|routine| {
                     let switch = gtk::Switch::new();
                     switch.set_active(self.routines.borrow().contains(&routine.name));
-                    switch.update_property(&[gtk::accessible::Property::Label(&schedule(routine))]);
+                    widgets::name(&switch, &schedule(routine));
                     let (weak, name) = (Rc::downgrade(self), routine.name.clone());
                     switch.connect_active_notify(move |switch| {
                         if let Some(run) = weak.upgrade() {
@@ -711,7 +708,7 @@ fn choice_row(title: &str, detail: &str, pressed: impl Fn() + 'static) -> gtk::W
         lines.append(&widgets::text(detail, &["detail"]));
     }
     button.set_child(Some(&lines));
-    button.update_property(&[gtk::accessible::Property::Label(title)]);
+    widgets::name(&button, title);
     button.connect_clicked(move |_| pressed());
     button.upcast()
 }
@@ -842,7 +839,7 @@ impl BotPage {
         let button = |text: &str, label: &str, run: Action| -> Option<gtk::Widget> {
             control.then(|| {
                 let button = widgets::small_pill(text, Pill::Normal);
-                button.update_property(&[gtk::accessible::Property::Label(label)]);
+                widgets::name(&button, label);
                 let app_weak = Rc::downgrade(app);
                 button.connect_clicked(move |_| {
                     if let Some(app) = app_weak.upgrade() {
@@ -1120,7 +1117,7 @@ impl BotPage {
             let switch = gtk::Switch::new();
             switch.set_active(on);
             switch.set_sensitive(control);
-            switch.update_property(&[gtk::accessible::Property::Label(title)]);
+            widgets::name(&switch, title);
             switch.connect_active_notify(move |s| set(s.is_active()));
             widgets::settings_row(title, detail, Some(switch.upcast_ref()))
         };
@@ -1176,10 +1173,7 @@ impl BotPage {
             .map(|connector| {
                 let add = control.then(|| {
                     let add = widgets::small_pill("Add", Pill::Normal);
-                    add.update_property(&[gtk::accessible::Property::Label(&format!(
-                        "Add {}",
-                        connector.title
-                    ))]);
+                    widgets::name(&add, &format!("Add {}", connector.title));
                     let (weak, app_weak, name) = (
                         Rc::downgrade(self),
                         Rc::downgrade(app),
@@ -1205,9 +1199,7 @@ impl BotPage {
         }
         if control {
             let open = widgets::small_pill("Open", Pill::Normal);
-            open.update_property(&[gtk::accessible::Property::Label(&format!(
-                "Open the connectors on “{machine}”"
-            ))]);
+            widgets::name(&open, &format!("Open the connectors on “{machine}”"));
             let (weak, app_weak, title) =
                 (Rc::downgrade(self), Rc::downgrade(app), machine.to_owned());
             open.connect_clicked(move |_| {

@@ -268,7 +268,7 @@ fn waiting_card(
     for (key, text) in ANSWERS {
         let button = widgets::pill(text, Pill::Normal);
         button.set_tooltip_text(Some(&format!("Press {key} in the session")));
-        button.update_property(&[gtk::accessible::Property::Label(key)]);
+        widgets::name(&button, key);
         button.set_sensitive(machine.control);
         let (weak, to, failed) = (Rc::downgrade(app), r.clone(), failure.clone());
         button.connect_clicked(move |_| {
@@ -290,9 +290,9 @@ fn waiting_card(
     }
     card.append(&actions);
     card.append(&failure);
-    card.update_property(&[gtk::accessible::Property::Label(&format!(
-        "{} waits for an answer",
-        model::session_name(session)
-    ))]);
+    widgets::name(
+        &card,
+        &format!("{} waits for an answer", model::session_name(session)),
+    );
     card
 }

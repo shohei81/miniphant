@@ -91,7 +91,7 @@ impl SessionChat {
         for (key, text) in KEYS {
             let button = widgets::small_pill(text, Pill::Normal);
             button.set_tooltip_text(Some(&format!("Press {key} in the session")));
-            button.update_property(&[gtk::accessible::Property::Label(key)]);
+            widgets::name(&button, key);
             keys.append(&button);
         }
         question.append(&keys);

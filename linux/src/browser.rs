@@ -597,7 +597,7 @@ impl BrowserView {
         let address = widgets::entry("Address");
         address.set_valign(gtk::Align::Center);
         address.set_input_purpose(gtk::InputPurpose::Url);
-        address.update_property(&[gtk::accessible::Property::Label("Address")]);
+        widgets::name(&address, "Address");
         let top = gtk::Stack::new();
         top.set_hhomogeneous(true);
         top.set_vhomogeneous(true);
@@ -615,7 +615,7 @@ impl BrowserView {
         picture.set_focusable(true);
         picture.set_vexpand(true);
         picture.set_hexpand(true);
-        picture.update_property(&[gtk::accessible::Property::Label("The bot's browser")]);
+        widgets::name(&picture, "The bot's browser");
         let note = widgets::vbox(0);
         note.set_valign(gtk::Align::Center);
         note.set_halign(gtk::Align::Center);
@@ -975,12 +975,14 @@ impl BrowserView {
         self.take.set_visible(control);
         self.take
             .set_label(if watch.held { "Hand back" } else { "Take over" });
-        self.take
-            .update_property(&[gtk::accessible::Property::Label(if watch.held {
+        widgets::name(
+            &self.take,
+            if watch.held {
                 "Hand the browser back to the bot"
             } else {
                 "Take over the browser"
-            })]);
+            },
+        );
         self.take.set_sensitive(connected && !watch.asking);
 
         match &watch.frame {

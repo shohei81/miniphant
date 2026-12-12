@@ -78,7 +78,7 @@ pub fn pairing(app: &Rc<App>, repair: Option<String>, link: Option<String>) {
     let link_entry = gtk::PasswordEntry::new();
     link_entry.set_show_peek_icon(true);
     link_entry.set_hexpand(true);
-    link_entry.update_property(&[gtk::accessible::Property::Label("Pairing link")]);
+    widgets::name(&link_entry, "Pairing link");
     if let Some(link) = &link {
         link_entry.set_text(link);
     }
@@ -416,7 +416,7 @@ fn qr_code(text: &str) -> gtk::DrawingArea {
     area.set_content_width(220);
     area.set_content_height(220);
     area.set_halign(gtk::Align::Center);
-    area.update_property(&[gtk::accessible::Property::Label("Pairing code")]);
+    widgets::name(&area, "Pairing code");
     let Ok(code) = qrcode::QrCode::new(text.as_bytes()) else {
         return area;
     };
@@ -1166,7 +1166,7 @@ fn session_form(
             .map(|path| {
                 let base = path.rsplit('/').find(|p| !p.is_empty()).unwrap_or(path);
                 let choose = widgets::small_pill("Use", Pill::Normal);
-                choose.update_property(&[gtk::accessible::Property::Label(&format!("Use {path}"))]);
+                widgets::name(&choose, &format!("Use {path}"));
                 let (entry, chosen) = (folder.clone(), path.clone());
                 choose.connect_clicked(move |_| entry.set_text(&chosen));
                 widgets::settings_row(base, path, Some(choose.upcast_ref()))
@@ -1181,7 +1181,7 @@ fn session_form(
         .map(|harness| {
             let title = harness.unwrap_or("Shell");
             let open = widgets::small_pill("Open", Pill::Normal);
-            open.update_property(&[gtk::accessible::Property::Label(&format!("Open {title}"))]);
+            widgets::name(&open, &format!("Open {title}"));
             open
         })
         .collect();

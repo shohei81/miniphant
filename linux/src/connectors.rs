@@ -155,7 +155,7 @@ impl Page {
                         ("Manage", format!("Manage {}", connector.title))
                     };
                 let button = widgets::small_pill(text, Pill::Normal);
-                button.update_property(&[gtk::accessible::Property::Label(&label)]);
+                widgets::name(&button, &label);
                 let (app, page, name) = (
                     Rc::downgrade(app),
                     Rc::downgrade(self),
@@ -1015,7 +1015,7 @@ impl BotField {
         root.append(&hint);
         let every = gtk::Switch::new();
         every.set_active(initial.is_none());
-        every.update_property(&[gtk::accessible::Property::Label("Every connector")]);
+        widgets::name(&every, "Every connector");
         let list = widgets::vbox(0);
         list.add_css_class("group");
         list.append(&widgets::settings_row(
@@ -1100,7 +1100,7 @@ impl BotField {
         for connector in offered {
             let switch = gtk::Switch::new();
             switch.set_active(self.chosen.borrow().contains(&connector.name));
-            switch.update_property(&[gtk::accessible::Property::Label(&connector.title)]);
+            widgets::name(&switch, &connector.title);
             let (weak, name) = (Rc::downgrade(self), connector.name.clone());
             switch.connect_active_notify(move |switch| {
                 if let Some(field) = weak.upgrade() {

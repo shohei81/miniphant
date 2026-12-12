@@ -395,8 +395,7 @@ impl ChatPage {
             "Watch the browser"
         };
         self.watch_button.set_tooltip_text(Some(says));
-        self.watch_button
-            .update_property(&[gtk::accessible::Property::Label(says)]);
+        widgets::name(&self.watch_button, says);
 
         let empty_chat = machine.chats.get(&self.bot.bot);
         let messages: &[ChatMessage] = empty_chat.map_or(&[], |c| &c.messages);
@@ -1056,7 +1055,7 @@ pub fn approval_card(
         let watching = state.browser.as_ref().is_some_and(|w| w.bot == to);
         if !watching {
             let watch = widgets::pill("Watch", Pill::Plain);
-            watch.update_property(&[gtk::accessible::Property::Label("Watch the browser")]);
+            widgets::name(&watch, "Watch the browser");
             let weak = Rc::downgrade(app);
             watch.connect_clicked(move |_| {
                 if let Some(app) = weak.upgrade() {
@@ -1094,10 +1093,7 @@ pub fn approval_card(
         actions.append(&button);
     }
     card.append(&actions);
-    card.update_property(&[gtk::accessible::Property::Label(&format!(
-        "Approval: {}",
-        approval.title
-    ))]);
+    widgets::name(&card, &format!("Approval: {}", approval.title));
     card
 }
 

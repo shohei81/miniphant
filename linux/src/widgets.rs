@@ -124,11 +124,14 @@ pub fn row(name: &str, detail: &str, mark_of: Mark, selected: bool, dimmed: bool
         content.add_css_class("dimmed");
     }
     button.set_child(Some(&content));
-    button.update_property(&[gtk::accessible::Property::Label(&if detail.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{name}, {detail}")
-    })]);
+    self::name(
+        &button,
+        &if detail.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{name}, {detail}")
+        },
+    );
     if selected {
         button.update_state(&[gtk::accessible::State::Selected(Some(true))]);
     }
@@ -160,6 +163,15 @@ pub fn pill(text: &str, kind: Pill) -> gtk::Button {
     button
 }
 
+/// Gives a control `label` as its accessible name. A button with text is
+/// labelled by that text, which screen readers prefer to a label set on
+/// it, so that relation goes; `set_label` brings it back, so call this
+/// after it.
+pub fn name(control: &impl IsA<gtk::Accessible>, label: &str) {
+    control.reset_relation(gtk::AccessibleRelation::LabelledBy);
+    control.update_property(&[gtk::accessible::Property::Label(label)]);
+}
+
 pub fn small_pill(text: &str, kind: Pill) -> gtk::Button {
     let button = pill(text, kind);
     button.add_css_class("small");
@@ -171,7 +183,7 @@ pub fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
     let button = gtk::Button::from_icon_name(icon);
     button.add_css_class("icon");
     button.set_tooltip_text(Some(tooltip));
-    button.update_property(&[gtk::accessible::Property::Label(tooltip)]);
+    name(&button, tooltip);
     button.set_valign(gtk::Align::Center);
     button
 }
@@ -182,7 +194,7 @@ pub fn icon_menu(icon: &str, tooltip: &str, menu: &gtk::gio::Menu) -> gtk::MenuB
     button.set_icon_name(icon);
     button.add_css_class("icon");
     button.set_tooltip_text(Some(tooltip));
-    button.update_property(&[gtk::accessible::Property::Label(tooltip)]);
+    name(&button, tooltip);
     button.set_menu_model(Some(menu));
     if let Some(popover) = button.popover().and_downcast::<gtk::PopoverMenu>() {
         name_menu_items(&popover);
@@ -199,7 +211,7 @@ pub fn icon_menu(icon: &str, tooltip: &str, menu: &gtk::gio::Menu) -> gtk::MenuB
 /// them apart. They are named as the menu is made, before anything reads
 /// them, and again each time it opens, for items the model gained since.
 pub fn name_menu_items(popover: &gtk::PopoverMenu) {
-    fn name(popover: &gtk::PopoverMenu) {
+    fn name_items(popover: &gtk::PopoverMenu) {
         let mut widgets = vec![popover.clone().upcast::<gtk::Widget>()];
         while let Some(widget) = widgets.pop() {
             if widget.type_().name() == "GtkModelButton"
@@ -207,8 +219,7 @@ pub fn name_menu_items(popover: &gtk::PopoverMenu) {
             {
                 // GTK names it after the label inside, which it hides from
                 // assistive technologies.
-                widget.reset_relation(gtk::AccessibleRelation::LabelledBy);
-                widget.update_property(&[gtk::accessible::Property::Label(&text)]);
+                name(&widget, &text);
             }
             let mut child = widget.first_child();
             while let Some(found) = child {
@@ -217,8 +228,8 @@ pub fn name_menu_items(popover: &gtk::PopoverMenu) {
             }
         }
     }
-    name(popover);
-    popover.connect_map(name);
+    name_items(popover);
+    popover.connect_map(name_items);
 }
 
 /// A hairline box around something that asks for a decision.
@@ -544,7 +555,7 @@ impl Composer {
         view.set_wrap_mode(gtk::WrapMode::WordChar);
         view.set_accepts_tab(false);
         view.set_valign(gtk::Align::Center);
-        view.update_property(&[gtk::accessible::Property::Label(placeholder)]);
+        name(&view, placeholder);
         let scroller = gtk::ScrolledWindow::new();
         // No scrollbar: one would give the field its own minimum height.
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::External);
@@ -659,8 +670,7 @@ impl Composer {
         });
         let says = if stop { "Stop" } else { "Send" };
         self.button.set_tooltip_text(Some(says));
-        self.button
-            .update_property(&[gtk::accessible::Property::Label(says)]);
+        name(&self.button, says);
         self.button
             .set_sensitive(self.enabled.get() && (typed || stop));
     }
@@ -717,7 +727,7 @@ impl SearchField {
         root.set_margin_end(12);
         let entry = entry("Search");
         entry.set_width_chars(20);
-        entry.update_property(&[gtk::accessible::Property::Label("Search")]);
+        name(&entry, "Search");
         let count = label("", &["detail"]);
         count.set_margin_end(4);
         let previous = icon_button("mph-up-symbolic", "Previous match");
@@ -805,5 +815,26 @@ mod tests {
             [(0, 4), (5, 9), (10, 14)]
         );
         assert_eq!(find_all("abc", ""), []);
+    }
+
+    /// Needs a display, as in linux/test/session.sh. The only test that
+    /// starts GTK, which then belongs to its thread.
+    #[test]
+    fn a_named_button_is_named_by_its_label_not_its_text() {
+        gtk::init().unwrap();
+        let open = small_pill("Open", Pill::Normal);
+        assert!(gtk::test_accessible_has_relation(
+            &open,
+            gtk::AccessibleRelation::LabelledBy
+        ));
+        name(&open, "Sign in to a site for this bot");
+        assert!(!gtk::test_accessible_has_relation(
+            &open,
+            gtk::AccessibleRelation::LabelledBy
+        ));
+        assert!(gtk::test_accessible_has_property(
+            &open,
+            gtk::AccessibleProperty::Label
+        ));
     }
 }

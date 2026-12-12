@@ -243,9 +243,7 @@ impl CallBar {
     pub fn new(app: &Rc<App>, title: &str) -> Self {
         let root = widgets::hbox(8);
         root.add_css_class("composer");
-        root.update_property(&[gtk::accessible::Property::Label(&format!(
-            "Call with {title}"
-        ))]);
+        widgets::name(&root, &format!("Call with {title}"));
         let meter = widgets::hbox(2);
         meter.set_valign(gtk::Align::Center);
         let bars: Vec<gtk::Box> = (0..6)

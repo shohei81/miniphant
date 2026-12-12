@@ -186,10 +186,7 @@ impl Settings {
                 let relay = widgets::small_pill("Relay", Pill::Normal);
                 relay.set_action_name(Some("win.machine-relay"));
                 relay.set_action_target_value(Some(&machine.id.to_variant()));
-                relay.update_property(&[gtk::accessible::Property::Label(&format!(
-                    "Relay for {}",
-                    machine.name()
-                ))]);
+                widgets::name(&relay, &format!("Relay for {}", machine.name()));
                 controls.append(&relay);
             }
             controls.append(&remove);

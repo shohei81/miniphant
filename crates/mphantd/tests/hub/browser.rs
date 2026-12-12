@@ -517,7 +517,7 @@ async fn devices_watch_take_over_and_forget_a_bots_browser() {
     ));
     wait_for(
         &mut seen,
-        |s| matches!(s, Seen::Chat(b, m) if b == "shop" && m.text == "You took over the browser."),
+        |s| matches!(s, Seen::Chat(b, m) if b == "shop" && m.text == "laptop2 took over the browser."),
     )
     .await;
     let waiting = tokio::spawn(async move {

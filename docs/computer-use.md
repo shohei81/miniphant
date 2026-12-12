@@ -249,7 +249,7 @@ New commands, gated by protocol version like any other:
 | --- | --- | --- |
 | `WatchBrowser { bot }` | The hub starts `Page.startScreencast` on the bot's active tab (JPEG, at most 1280 px wide) and sends each frame as one binary message after a `BrowserFrame { bot, seq, width, height, url, title }`, as call audio and archive pieces are sent today. The next frame is taken only after the device's `FrameSeen { bot, seq }`, so a slow phone gets fewer frames, never a queue. | any device, read-only ones too |
 | `LeaveBrowser { bot }` | Stops the frames for this connection. The screencast stops when nobody watches. | any device |
-| `TakeOver { bot }` | The user has the browser: the bot's browser calls wait (the bot is told the user is using the browser) until `HandBack`, the device's connection ends, or 15 minutes pass. The chat gets one line, "You took over the browser". | control devices |
+| `TakeOver { bot }` | The user has the browser: the bot's browser calls wait (the bot is told the user is using the browser) until `HandBack`, the device's connection ends, or 15 minutes pass. The chat gets one line naming the device, such as "pixel took over the browser", which reads right on every device, the one that took over included. | control devices |
 | `BrowserInput { bot, input }` | Pointer, wheel, key and text input in frame coordinates, put into the page with CDP `Input.*`. Only from the device that took over. | that device |
 | `HandBack { bot }` | The bot may go on; its next snapshot shows what the user did. | that device |
 | `Stop { bot }` (exists) | Ends the turn; a takeover stays until handed back. | control devices |

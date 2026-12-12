@@ -981,7 +981,10 @@ impl Hub {
             sleep(TAKEOVER).await;
             drop(Hold { slot: held, taken });
         });
-        self.note(&definition, "You took over the browser.")?;
+        self.note(
+            &definition,
+            &format!("{} took over the browser.", device.name),
+        )?;
         Ok(hold)
     }
 
