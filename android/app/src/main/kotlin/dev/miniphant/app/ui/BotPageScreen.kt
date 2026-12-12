@@ -73,6 +73,7 @@ fun BotPageScreen(
     onMemory: () -> Unit,
     onAddRoutine: () -> Unit,
     onConnector: (name: String) -> Unit,
+    onConnectors: () -> Unit,
     onEdit: () -> Unit,
     onExport: (title: String) -> Unit,
     onBrowser: (takeOver: Boolean) -> Unit,
@@ -161,6 +162,22 @@ fun BotPageScreen(
                 }
             }
             connectors?.let { list -> MayTouch(hubs, machine, bot, list, commands, askAgain, onConnector) }
+            // Every bot on the machine shares its connectors; what is added
+            // or removed there shows above on the way back.
+            SettingsGroup(null) {
+                row {
+                    SettingsRow(
+                        stringResource(R.string.connectors_on, machine.name),
+                        second = stringResource(R.string.connectors_row),
+                    ) {
+                        PillButton(
+                            stringResource(if (machine.readOnly) R.string.open else R.string.connectors_manage),
+                            onClick = onConnectors,
+                            small = true,
+                        )
+                    }
+                }
+            }
             SettingsGroup(stringResource(R.string.browser)) {
                 row {
                     SettingsRow(

@@ -255,6 +255,7 @@ fun App(
                 onMemory = { backStack += Screen.Notes(screen.bot.machineId, screen.bot.name) },
                 onAddRoutine = { backStack += Screen.NewRoutine(screen.bot) },
                 onConnector = { backStack += Screen.Connector(screen.bot.machineId, it) },
+                onConnectors = { backStack += Screen.Connectors(screen.bot.machineId) },
                 onEdit = { backStack += Screen.BotForm(screen.bot.machineId, screen.bot.name) },
                 onExport = { title -> archives.export(screen.bot, title) },
                 onBrowser = { takeOver -> backStack += Screen.Browser(screen.bot, takeOver) },
@@ -342,8 +343,6 @@ fun App(
                 onRelay = hubs::setRelay,
                 onPair = { replaces -> backStack += Screen.Pairing(replaces) },
                 onVoice = { backStack += Screen.Voice(it) },
-                onAboutYou = { backStack += Screen.Notes(it, bot = null) },
-                onConnectors = { backStack += Screen.Connectors(it) },
                 onBack = ::back,
             )
 

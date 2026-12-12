@@ -161,7 +161,7 @@
     <string name="start_over">Start over</string>
 
     <string name="connectors">Connectors</string>
-    <string name="connectors_row">Services its bots can reach</string>
+    <string name="connectors_row">Shared by every bot there: add, set up or remove them</string>
     <string name="connectors_on">Connectors on %1$s</string>
     <string name="connectors_manage">Manage</string>
     <string name="connectors_in_use">In use</string>
@@ -240,8 +240,6 @@
     <string name="memory_intro">What %1$s remembers. It writes this itself; correct what is wrong or out of date.</string>
     <string name="memory_changed_body">%1$s added to its memory while you were editing.</string>
     <string name="about_you">About you</string>
-    <string name="about_you_row">What its bots are told about you</string>
-    <string name="about_you_on">About you on %1$s</string>
     <string name="about_you_intro">Every bot on %1$s is told this about you.</string>
     <string name="about_you_changed_body">This changed on the machine while you were editing.</string>
     <string name="notes_loading">Asking the machine…</string>
