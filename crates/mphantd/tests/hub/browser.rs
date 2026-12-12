@@ -58,6 +58,23 @@ fn chrome_log(home: &Path) -> String {
     std::fs::read_to_string(home.join("chrome.log")).unwrap_or_default()
 }
 
+/// How often the hub has told the browser to stop a screencast.
+fn stops(home: &Path) -> usize {
+    chrome_log(home).matches("Page.stopScreencast").count()
+}
+
+/// Waits until the hub has told the browser to stop a screencast again
+/// since it had `before` times: it heard the last watcher leave.
+async fn stopped_since(home: &Path, before: usize) {
+    timeout(LONG_WAIT, async {
+        while stops(home) == before {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the hub never ended the screencast");
+}
+
 async fn text(connection: &mut Connection, command: Command) -> String {
     match connection.call(command).await.unwrap() {
         ServerMessage::Text { text, .. } => text,
@@ -446,13 +463,14 @@ async fn the_browser_endpoint_takes_only_its_token() {
 
 /// The next frame on `connection`, skipping everything else.
 async fn frame(connection: &mut Connection) -> (mphant_protocol::BrowserFrame, Vec<u8>) {
-    loop {
-        if let Received::Frame { frame, jpeg } =
-            timeout(WAIT, connection.receive()).await.unwrap().unwrap()
-        {
-            return (frame, jpeg);
+    let next = async {
+        loop {
+            if let Received::Frame { frame, jpeg } = connection.receive().await.unwrap() {
+                return (frame, jpeg);
+            }
         }
-    }
+    };
+    timeout(LONG_WAIT, next).await.expect("no frame came")
 }
 
 #[tokio::test]
@@ -677,8 +695,12 @@ async fn watching_again_after_everyone_left_gets_fresh_frames() {
     let shown = shown_after(&mut laptop, seq).await;
     assert_eq!(shown.url, "https://shop.example/sent");
     seq = shown.seq;
+    // Until the hub hears the laptop leave, a device that watches joins
+    // its screencast, which has nothing new to send.
+    let before = stops(&home.0);
     drop(laptop);
     drop(phone);
+    stopped_since(&home.0, before).await;
 
     for _ in 0..3 {
         let mut phone = Connection::connect(&addr, &code).await.unwrap();
@@ -691,16 +713,9 @@ async fn watching_again_after_everyone_left_gets_fresh_frames() {
         ));
         seq = frame_after(&mut phone, seq).await;
         // The hub hears the watcher left and ends the screencast.
-        let stopped = || chrome_log(&home.0).matches("Page.stopScreencast").count();
-        let before = stopped();
+        let before = stops(&home.0);
         drop(phone);
-        timeout(WAIT, async {
-            while stopped() == before {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        stopped_since(&home.0, before).await;
     }
 }
 

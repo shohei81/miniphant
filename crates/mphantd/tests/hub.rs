@@ -32,6 +32,10 @@ mod browser;
 mod conformance;
 
 const WAIT: Duration = Duration::from_secs(5);
+/// For what a machine busy with other work may take long over, such as a
+/// client backing off between attempts. A wait ends as soon as what it
+/// waits for is seen, so only a failure waits this out.
+const LONG_WAIT: Duration = Duration::from_secs(60);
 
 /// A private directory removed when the test ends.
 struct Home(PathBuf);
@@ -882,30 +886,42 @@ async fn wait_for(seen: &mut mpsc::UnboundedReceiver<Seen>, wanted: impl Fn(&See
     }
 }
 
+/// Like [`wait_for`], within [`LONG_WAIT`] in all.
+async fn wait_long(seen: &mut mpsc::UnboundedReceiver<Seen>, wanted: impl Fn(&Seen) -> bool) {
+    timeout(LONG_WAIT, async {
+        while !wanted(&seen.recv().await.unwrap()) {}
+    })
+    .await
+    .expect("never seen");
+}
+
 #[tokio::test]
 async fn client_connects_once_the_hub_appears() {
     let home = Home::new("late");
     let code = pair(&home.0, "phone", true);
-    // Reserve a port, then leave it closed until the client has failed once.
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
+    // A port bound without listening refuses the client until the hub
+    // listens on it. One merely left free could be taken by another test
+    // meanwhile, and the client would meet that one instead.
+    let port = tokio::net::TcpSocket::new_v4().unwrap();
+    port.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let addr = port.local_addr().unwrap();
 
     let (events, mut seen) = mpsc::unbounded_channel();
     let _client = Client::start(direct(addr.to_string(), code), Arc::new(Recorder(events)));
-    wait_for(&mut seen, |s| {
+    wait_long(&mut seen, |s| {
         matches!(s, Seen::Status(Status::Retrying(Error::Unreachable(_))))
     })
     .await;
 
     let config = config(&home.0);
-    let listener = TcpListener::bind(addr).await.unwrap();
+    let listener = port.listen(1024).unwrap();
     tokio::spawn(async move { mphantd::run(config, listener).await });
 
-    wait_for(&mut seen, |s| matches!(s, Seen::Status(Status::Connected))).await;
+    // After its backoff, which may be several attempts on a busy machine.
+    wait_long(&mut seen, |s| matches!(s, Seen::Status(Status::Connected))).await;
     // The machine says what this device may do and which herdr it follows.
     let herdr_socket = common::herdr_socket(&home.0);
-    wait_for(&mut seen, |s| {
+    wait_long(&mut seen, |s| {
         matches!(s, Seen::Machine(m) if m.name == "testbox"
             && m.protocol == mphant_protocol::PROTOCOL_VERSION
             && m.control
