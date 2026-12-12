@@ -19,3 +19,4 @@ webpki-roots = "1.0.12"
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["io-util"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }

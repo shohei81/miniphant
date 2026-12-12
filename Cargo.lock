@@ -1129,6 +1129,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "mphant-protocol",
+ "rcgen",
  "rustls",
  "serde_json",
  "sha2",

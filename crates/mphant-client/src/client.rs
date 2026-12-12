@@ -102,7 +102,9 @@ pub trait Observer: Send + Sync + 'static {
     fn session_chat_message(&self, session: String, message: ChatMessage);
     /// The followed session went on in another conversation, or the client
     /// read it anew on a new connection: forget its messages; the ones
-    /// that follow are the conversation.
+    /// that follow are the conversation. The client follows its sessions
+    /// again on each new connection itself; an app that asks for one again
+    /// there gets the conversation without the hub reading it twice.
     fn session_chat_cleared(&self, session: String);
     /// What the bot says on the voice call, to be played in order: raw
     /// audio at the call's sample rate, mono, 16-bit little-endian.
@@ -351,6 +353,18 @@ async fn run(
     }
 }
 
+/// Puts a message of a followed session into its conversation as the hub
+/// means it: a known `seq` replaced, a new one in its place, and the oldest
+/// beyond `limit` dropped.
+fn keep(messages: &mut Vec<ChatMessage>, message: ChatMessage, limit: u32) {
+    match messages.binary_search_by_key(&message.seq, |m| m.seq) {
+        Ok(at) => messages[at] = message,
+        Err(at) => messages.insert(at, message),
+    }
+    let over = messages.len().saturating_sub(limit as usize);
+    messages.drain(..over);
+}
+
 /// How a connection ended.
 enum Ended {
     Lost(Error),
@@ -383,8 +397,14 @@ async fn pump(
     // The sessions followed on an earlier connection, followed on this one
     // by the request with each id. A new connection may come without the
     // app noticing, as on a move from the relay to the direct address, so
-    // the history that answers is passed on as the conversation read anew.
+    // the history that answers is passed on as the conversation read anew,
+    // unless the app asked for the session meanwhile: then it answers that.
     let mut resumed: HashMap<u64, String> = HashMap::new();
+    // The conversations passed on that way, as they have gone on since,
+    // with the number of messages asked for, until the app asks for the
+    // session on this connection too: what it is answered with instead of
+    // a second history from the hub (#59).
+    let mut passed: HashMap<String, (u32, Vec<ChatMessage>)> = HashMap::new();
     for (session, &limit) in following.iter() {
         let follow = Command::SessionChat {
             session: session.clone(),
@@ -506,23 +526,33 @@ async fn pump(
                     ServerMessage::Answered { bot, seq } => observer.chat_answered(bot, seq),
                     ServerMessage::Cleared { bot } => observer.chat_cleared(bot),
                     ServerMessage::SessionChat { session, message } => {
+                        if let Some((limit, held)) = passed.get_mut(&session) {
+                            keep(held, message.clone(), *limit);
+                        }
                         observer.session_chat_message(session, message);
                     }
-                    ServerMessage::SessionCleared { session } => observer.session_chat_cleared(session),
+                    ServerMessage::SessionCleared { session } => {
+                        if let Some((_, held)) = passed.get_mut(&session) {
+                            held.clear();
+                        }
+                        observer.session_chat_cleared(session);
+                    }
                     reply => {
                         let id = reply.reply_id();
-                        if let Some(session) = id.and_then(|id| resumed.remove(&id)) {
-                            match reply {
+                        // Answered as the app's own request if it took it over.
+                        if let Some(session) = id.and_then(|id| resumed.remove(&id))
+                            && !id.is_some_and(|id| asked.contains_key(&id))
+                        {
+                            match (reply, following.get(&session).copied()) {
                                 // Unless the app left it meanwhile.
-                                ServerMessage::SessionHistory { messages, .. }
-                                    if following.contains_key(&session) =>
-                                {
+                                (ServerMessage::SessionHistory { messages, .. }, Some(limit)) => {
                                     observer.session_chat_cleared(session.clone());
-                                    for message in messages {
-                                        observer.session_chat_message(session.clone(), message);
+                                    for message in &messages {
+                                        observer.session_chat_message(session.clone(), message.clone());
                                     }
+                                    passed.insert(session, (limit, messages));
                                 }
-                                ServerMessage::SessionHistory { .. } => {}
+                                (ServerMessage::SessionHistory { .. }, None) => {}
                                 _ => {
                                     following.remove(&session);
                                 }
@@ -549,6 +579,27 @@ async fn pump(
                 Some((command, _, reply)) if !hub.supports(&command) => {
                     let _ = reply.send(Ok((unknown_to_hub(), Vec::new())));
                 }
+                // The app asks for a session the client followed again on
+                // this connection: the hub is not asked twice. Its history
+                // answers the app if still on the way, else the
+                // conversation as passed on.
+                Some((Command::SessionChat { session, limit }, _, reply))
+                    if following.get(&session) == Some(&limit)
+                        && (passed.contains_key(&session)
+                            || resumed.iter().any(|(id, s)| *s == session && !asked.contains_key(id))) =>
+                {
+                    if let Some((_, messages)) = passed.remove(&session) {
+                        let history = ServerMessage::SessionHistory { id: 0, session, messages };
+                        let _ = reply.send(Ok((history, Vec::new())));
+                    } else if let Some(id) = resumed
+                        .iter()
+                        .find(|&(id, s)| *s == session && !asked.contains_key(id))
+                        .map(|(&id, _)| id)
+                    {
+                        asked.insert(id, session);
+                        waiting.insert(id, reply);
+                    }
+                }
                 Some((command, data, reply)) => {
                     let starts = matches!(command, Command::StartCall { .. });
                     let follows = match &command {
@@ -558,9 +609,11 @@ async fn pump(
                     match &command {
                         Command::SessionChat { session, limit } => {
                             following.insert(session.clone(), *limit);
+                            passed.remove(session);
                         }
                         Command::LeaveSessionChat { session } => {
                             following.remove(session);
+                            passed.remove(session);
                         }
                         Command::EndCall => in_call = false,
                         Command::WatchBrowser { bot } => watching = Some(bot.clone()),

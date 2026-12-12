@@ -1171,9 +1171,12 @@ impl Hub {
     /// The last `limit` messages of a session's conversation, oldest first,
     /// read from its harness's transcript, for a session whose `chat` is
     /// true. From then on `listener` hears what changes, until
-    /// `leave_session` or the connection is lost: call it again whenever
-    /// the status returns to connected, and replace the messages with what
-    /// it returns (numbers start over with each call). A message that is
+    /// `leave_session`. On each new connection the client follows it again
+    /// by itself: `listener` hears `cleared` and the conversation anew, or,
+    /// when this is called again there first, the call returns it; a call
+    /// after that returns the conversation as it stands, read once either
+    /// way. Replace the messages with what it returns (numbers start over
+    /// with each call). A message that is
     /// not `done` is a step still running, or one waiting for the user while
     /// the session's status is `blocked`: offer the terminal's answer keys
     /// then. Fails with "the hub is too old" before protocol 2.
