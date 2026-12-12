@@ -332,8 +332,8 @@ url = "https://api.githubcopilot.com/mcp/"
 headers = { Authorization = "Bearer secret:token" }
 ask = ["create_*", "update_*", "add_*", "merge_*", "push_*", "assign_*", "request_*", "fork_*", "*_write", "*trigger*", "*comment*"]
 refuse = ["delete_*"]
-reads = ["get_file_contents", "issue_read", "pull_request_read", "search_code", "get_me"]
-outward = ["issue_write", "create_pull_request", "merge_pull_request", "push_files", "add_issue_comment", "label_write", "actions_run_trigger", "delete_file"]
+reads = ["get_file_contents", "issue_read", "list_issues", "pull_request_read", "list_pull_requests", "list_commits", "search_code", "get_me"]
+outward = ["issue_write", "sub_issue_write", "create_pull_request", "update_pull_request", "pull_request_review_write", "merge_pull_request", "push_files", "create_or_update_file", "create_branch", "fork_repository", "add_issue_comment", "update_issue_comment", "request_copilot_review", "delete_file"]
 [[connector.secret]]
 key = "token"
 label = "Personal access token"
