@@ -949,15 +949,42 @@ async fn relayed_connections_take_at_most_half_the_hubs_slots() {
     ));
 }
 
-/// Forwards connections on a port to `target` once started.
-async fn forward(listener: TcpListener, target: String) {
-    loop {
-        let (mut inbound, _) = listener.accept().await.unwrap();
-        let target = target.clone();
+/// An address nothing answers at until `open` forwards it to `target`.
+/// The port stays held throughout, so no other test can take it meanwhile,
+/// as one merely left free could (#60, #76). Until then each connection is
+/// reset at once: a port bound without listening would refuse on Linux but
+/// leave the connect hanging on macOS.
+struct Away {
+    addr: String,
+    open: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Away {
+    async fn hold(target: String) -> Away {
+        use std::sync::atomic::Ordering;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let is_open = open.clone();
         tokio::spawn(async move {
-            let mut outbound = TcpStream::connect(target).await.unwrap();
-            let _ = copy_bidirectional(&mut inbound, &mut outbound).await;
+            loop {
+                let (mut inbound, _) = listener.accept().await.unwrap();
+                if !is_open.load(Ordering::SeqCst) {
+                    let _ = inbound.set_zero_linger();
+                    continue;
+                }
+                let target = target.clone();
+                tokio::spawn(async move {
+                    let mut outbound = TcpStream::connect(target).await.unwrap();
+                    let _ = copy_bidirectional(&mut inbound, &mut outbound).await;
+                });
+            }
         });
+        Away { addr, open }
+    }
+
+    fn open(&self) {
+        self.open.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -983,9 +1010,8 @@ async fn direct_comes_first_and_the_relay_takes_over_when_it_fails() {
 
     // An address nothing answers at: the relay at once, without waiting
     // out `RELAY_DELAY`, by when the relay heard of the device.
-    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let away = closed.local_addr().unwrap().to_string();
-    drop(closed);
+    let held = Away::hold(addr.clone()).await;
+    let away = held.addr.clone();
     let started = tokio::time::Instant::now();
     let hub = Connection::open(&link(&away, &relay, &phone))
         .await
@@ -1005,18 +1031,7 @@ async fn direct_comes_first_and_the_relay_takes_over_when_it_fails() {
     .await
     .unwrap();
     assert_eq!(client.route(), Some(Route::Relay));
-    // The port may be some other connection's for a moment meanwhile.
-    let listener = timeout(WAIT, async {
-        loop {
-            match TcpListener::bind(&away).await {
-                Ok(listener) => break listener,
-                Err(_) => sleep(Duration::from_millis(50)).await,
-            }
-        }
-    })
-    .await
-    .unwrap();
-    tokio::spawn(forward(listener, addr));
+    held.open();
     client.reconnect();
     timeout(WAIT, async {
         while !matches!(seen.recv().await, Some(Seen::Status(Status::Connected))) {}
@@ -1063,9 +1078,8 @@ async fn a_large_archive_goes_both_ways_at_the_relays_rate_instead_of_ending_the
     let phone = pair_relayed(&home.0, &relay, "phone").await;
 
     // Only the relay reaches the hub.
-    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let away = closed.local_addr().unwrap().to_string();
-    drop(closed);
+    let held = Away::hold(String::new()).await;
+    let away = held.addr.clone();
     let (events, mut seen) = mpsc::unbounded_channel();
     let client = Client::start(link(&away, &relay, &phone), Arc::new(Recorder(events)));
     connected(&mut seen).await;
@@ -1160,9 +1174,8 @@ async fn a_followed_session_keeps_following_when_the_client_moves_to_direct() {
     let phone = pair_relayed(&home.0, &relay, "phone").await;
 
     // Following the session through the relay.
-    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let away = closed.local_addr().unwrap().to_string();
-    drop(closed);
+    let held = Away::hold(addr).await;
+    let away = held.addr.clone();
     let (events, mut seen) = mpsc::unbounded_channel();
     let client = Client::start(link(&away, &relay, &phone), Arc::new(Recorder(events)));
     connected(&mut seen).await;
@@ -1187,8 +1200,7 @@ async fn a_followed_session_keeps_following_when_the_client_moves_to_direct() {
 
     // The direct address answers again; the client moves, the app none
     // the wiser.
-    let listener = TcpListener::bind(&away).await.unwrap();
-    tokio::spawn(forward(listener, addr));
+    held.open();
     client.reconnect();
     connected(&mut seen).await;
     assert_eq!(client.route(), Some(Route::Direct));
@@ -1326,12 +1338,11 @@ async fn a_hub_that_moves_to_another_relay_keeps_its_devices_without_new_links()
 
     // The laptop leaves home: its stored link reaches the hub through the
     // new relay.
-    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let held = Away::hold(String::new()).await;
     let away = PairingLink {
-        addr: closed.local_addr().unwrap().to_string(),
+        addr: held.addr.clone(),
         ..laptop_link
     };
-    drop(closed);
     assert_eq!(Connection::open(&away).await.unwrap().route(), Route::Relay);
 
     // A device that was away during the move still has the old relay; the
