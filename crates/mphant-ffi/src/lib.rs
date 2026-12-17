@@ -845,6 +845,14 @@ fn refused(answer: ServerMessage) -> HubError {
     }
 }
 
+/// The notice a [`Command::Notify`] showed, from its answer.
+fn notice_shown(answer: ServerMessage) -> Result<Option<u64>, HubError> {
+    match answer {
+        ServerMessage::Done { notice, .. } => Ok(notice),
+        other => Err(refused(other)),
+    }
+}
+
 impl fmt::Display for HubError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -2164,10 +2172,12 @@ impl Hub {
         Ok(())
     }
 
-    /// Shows a notice on every device connected to this hub.
-    pub async fn notify(&self, title: String, body: String) -> Result<(), HubError> {
-        self.call(Command::Notify { title, body }).await?;
-        Ok(())
+    /// Shows a notice on every device connected to this hub, this one
+    /// included. Returns the notice's [`Notice::id`], which tells it from
+    /// another device's notice with the same words; none from a hub too
+    /// old to name it.
+    pub async fn notify(&self, title: String, body: String) -> Result<Option<u64>, HubError> {
+        notice_shown(self.client.call(Command::Notify { title, body }).await?)
     }
 
     /// Says the conversation with `bot` is seen on this device down to its
@@ -2454,6 +2464,28 @@ mod tests {
             bot(r#","skills":["inbox"]"#).skills,
             Some(vec!["inbox".to_owned()])
         );
+    }
+
+    #[test]
+    fn notify_answers_with_the_notice_it_showed() {
+        let done = |notice| ServerMessage::Done { id: 3, notice };
+        assert_eq!(notice_shown(done(Some(17))).unwrap(), Some(17));
+        // An older hub does not name it.
+        assert_eq!(notice_shown(done(None)).unwrap(), None);
+        let refusal = ServerMessage::Failed {
+            id: 3,
+            message: "no".into(),
+            refusal: None,
+        };
+        assert!(matches!(
+            notice_shown(refusal),
+            Err(HubError::Refused { message }) if message == "no"
+        ));
+        let other = ServerMessage::Text {
+            id: 3,
+            text: "x".into(),
+        };
+        assert!(matches!(notice_shown(other), Err(HubError::Refused { .. })));
     }
 
     #[test]
