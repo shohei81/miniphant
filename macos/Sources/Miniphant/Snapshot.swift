@@ -12,7 +12,9 @@
     /// `MPHANT_SNAPSHOT_SIZE=<width>x<height>` sizes the window, and
     /// `MPHANT_SNAPSHOT_SEND=<prompt>` sends it from New session as a first
     /// message to Claude Code in the first folder offered, then opens a shell
-    /// there, and logs which session ends up selected.
+    /// there, and logs which session ends up selected. With
+    /// `MPHANT_SNAPSHOT_CHECK` set, each machine's connection check is drawn
+    /// too, from its sheet.
     @MainActor
     enum Snapshot {
         private static let environment = ProcessInfo.processInfo.environment
@@ -29,12 +31,14 @@
             }
         }
 
-        /// Draws the main window once what it shows has settled.
-        static func take(_ label: String) {
+        /// Draws the main window, or the sheet over it, once what it shows
+        /// has settled.
+        static func take(_ label: String, sheet: Bool = false) {
             guard let directory else { return }
             Task {
                 try? await Task.sleep(for: .seconds(1.5))
-                guard let view = MiniphantApp.window?.contentView else { return }
+                let window = sheet ? MiniphantApp.window?.attachedSheet : MiniphantApp.window
+                guard let view = window?.contentView else { return }
                 guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
                     return
                 }
@@ -100,6 +104,18 @@
                 try? await Task.sleep(for: .seconds(3))
                 if let prompt = environment["MPHANT_SNAPSHOT_SEND"] {
                     await firstSend(model, prompt: prompt)
+                }
+                if environment["MPHANT_SNAPSHOT_CHECK"] != nil {
+                    model.newSession = false
+                    for machine in model.machines where !machine.isLocal {
+                        model.checking = machine
+                        // Long enough for a direct attempt to time out.
+                        try? await Task.sleep(for: .seconds(14))
+                        take("check", sheet: true)
+                        try? await Task.sleep(for: .seconds(2))
+                        model.checking = nil
+                        try? await Task.sleep(for: .seconds(1))
+                    }
                 }
                 for page in AppModel.SettingsPage.allCases {
                     model.settings = page
