@@ -640,10 +640,13 @@ than the token, and refused where the file system cannot say; make it
 again with `mphd mcp token revoke` and `mphd mcp token new`. See
 [docs/remote-mcp.md](docs/remote-mcp.md).
 
-<!-- Stale clients in `mphd mcp token list` / `mphd mcp oauth list`: today
-both list every client as stored, including one whose bot is gone;
-`mphd doctor` is what warns about those. Document the marking here when it
-lands. -->
+`mphd mcp token list` and `mphd mcp oauth list` mark each client by the
+rule the hub applies to every request: `ok`, or `refused (deleted)` (its
+bot is gone), `refused (replaced)` (the bot of that name is another) or
+`refused (legacy)` (from 0.1.3 or earlier, not provably for this bot). For
+each refused client, standard error gives the reason and the commands that
+fix it. `--json` prints an array of clients with `state` and, when refused,
+`reason` and `hint`.
 
 `~/.mphant/connectors.toml`, in the shape of the built-in
 [catalogue](crates/mphantd/connectors.toml), adds connectors or replaces
