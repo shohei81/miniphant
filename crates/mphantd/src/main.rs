@@ -178,13 +178,7 @@ fn mcp_list(home: &std::path::Path, kind: &str, json: bool) -> Result<()> {
         for (c, grants) in mcp::oauth_clients(home)? {
             let tools = c.tools.join(",");
             let secret = c.secret_sha256.is_some();
-            let mut again = format!("--tools {}", shell_word(&tools));
-            for uri in &c.redirect_uris {
-                again.push_str(&format!(" --redirect {}", shell_word(uri)));
-            }
-            if secret {
-                again.push_str(" --secret");
-            }
+            let again = oauth_again(&c);
             let incarnation = c.bot_incarnation.as_deref();
             let mut fields = standing(home, kind, &c.name, &c.bot, incarnation, c.created, &again);
             let line = format!(
@@ -229,6 +223,18 @@ fn mcp_list(home: &std::path::Path, kind: &str, json: bool) -> Result<()> {
     Ok(())
 }
 
+/// What follows `--bot <bot>` in `mphd mcp oauth new` to make `c` again.
+fn oauth_again(c: &mcp::OAuthClient) -> String {
+    let mut again = format!("--tools {}", shell_word(&c.tools.join(",")));
+    for uri in &c.redirect_uris {
+        again.push_str(&format!(" --redirect {}", shell_word(uri)));
+    }
+    if c.secret_sha256.is_some() {
+        again.push_str(" --secret");
+    }
+    again
+}
+
 fn relay_mcp_status(home: &std::path::Path, json: bool) -> Result<()> {
     let host = relay::configured(home)?;
     let on = relay::mcp_on(home)?;
@@ -244,20 +250,47 @@ fn relay_mcp_status(home: &std::path::Path, json: bool) -> Result<()> {
         _ => None,
     };
     // Who may call: never a token, secret or digest, only that one exists.
-    let mut clients: Vec<serde_json::Value> = mcp::list(home)?
-        .into_iter()
-        .map(|c| serde_json::json!({"name": c.name, "bot": c.bot, "kind": "token", "tools": c.tools}))
-        .collect();
-    for (c, grants) in mcp::oauth_clients(home)? {
-        clients.push(serde_json::json!({
-            "name": c.name,
-            "bot": c.bot,
-            "kind": "oauth",
-            "tools": c.tools,
-            "grants": grants,
-            "secret": c.secret_sha256.is_some(),
-        }));
+    // Each with whether the hub accepts it now (`standing`).
+    let mut clients: Vec<serde_json::Value> = Vec::new();
+    for c in mcp::list(home)? {
+        let again = format!("--tools {}", shell_word(&c.tools.join(",")));
+        let incarnation = c.bot_incarnation.as_deref();
+        let mut fields = standing(
+            home,
+            "token",
+            &c.name,
+            &c.bot,
+            incarnation,
+            c.created,
+            &again,
+        );
+        fields.insert("name".into(), c.name.into());
+        fields.insert("bot".into(), c.bot.into());
+        fields.insert("kind".into(), "token".into());
+        fields.insert("tools".into(), c.tools.into());
+        clients.push(fields.into());
     }
+    for (c, grants) in mcp::oauth_clients(home)? {
+        let again = oauth_again(&c);
+        let incarnation = c.bot_incarnation.as_deref();
+        let mut fields = standing(
+            home,
+            "oauth",
+            &c.name,
+            &c.bot,
+            incarnation,
+            c.created,
+            &again,
+        );
+        fields.insert("name".into(), c.name.into());
+        fields.insert("bot".into(), c.bot.into());
+        fields.insert("kind".into(), "oauth".into());
+        fields.insert("tools".into(), c.tools.into());
+        fields.insert("grants".into(), grants.into());
+        fields.insert("secret".into(), c.secret_sha256.is_some().into());
+        clients.push(fields.into());
+    }
+    let refused = clients.iter().filter(|c| c["state"] != "ok").count();
     if json {
         let status = serde_json::json!({
             "relay": host,
@@ -266,6 +299,7 @@ fn relay_mcp_status(home: &std::path::Path, json: bool) -> Result<()> {
             "registered": carried.is_some(),
             "carried": carried == Some(true),
             "clients": clients,
+            "refused": refused,
         });
         println!("{}", serde_json::to_string_pretty(&status)?);
         return Ok(());
@@ -291,7 +325,10 @@ fn relay_mcp_status(home: &std::path::Path, json: bool) -> Result<()> {
         println!("Clients: none (`mphd mcp token new`, `mphd mcp oauth new`)");
         return Ok(());
     }
-    println!("Clients (`mphd mcp token list`, `mphd mcp oauth list`):");
+    println!(
+        "Clients (`mphd mcp token list`, `mphd mcp oauth list`): {}, {refused} refused",
+        clients.len()
+    );
     for c in &clients {
         let detail = match c["kind"].as_str() {
             Some("oauth") => format!(
@@ -305,10 +342,22 @@ fn relay_mcp_status(home: &std::path::Path, json: bool) -> Result<()> {
             ),
             _ => "token".to_owned(),
         };
+        let state = match c["state"].as_str() {
+            Some("ok") => "ok".to_owned(),
+            state => format!("refused ({})", state.unwrap_or_default()),
+        };
         println!(
-            "  {}\t{}\t{detail}",
+            "  {}\t{}\t{detail}\t{state}",
             c["name"].as_str().unwrap_or_default(),
             c["bot"].as_str().unwrap_or_default()
+        );
+    }
+    for c in clients.iter().filter(|c| c["state"] != "ok") {
+        eprintln!(
+            "The hub refuses `{}`: {}. Fix: {}",
+            c["name"].as_str().unwrap_or_default(),
+            c["reason"].as_str().unwrap_or_default(),
+            c["hint"].as_str().unwrap_or_default()
         );
     }
     Ok(())

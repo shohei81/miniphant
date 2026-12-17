@@ -352,4 +352,56 @@ fn mcp_lists_mark_the_clients_the_hub_refuses_and_how_to_make_them_again() {
             }
         }
     }
+
+    // `relay mcp status` marks and counts the same clients.
+    let (human, said) = ok(&["relay", "mcp", "status"]);
+    assert!(human.contains(": 8, 6 refused"), "{human}");
+    for prefix in ["", "o-"] {
+        for (client, state) in states {
+            let line = human
+                .lines()
+                .find(|l| l.starts_with(&format!("  {prefix}{client}\t")))
+                .unwrap_or_else(|| panic!("{client}: {human}"));
+            assert!(line.ends_with(&format!("\t{state}")), "{line}");
+        }
+        for (client, reason) in [
+            ("twin", "removed or replaced since"),
+            ("old", "made before Miniphant told bots of one name apart"),
+            ("dead", "no longer exists"),
+        ] {
+            let line = said
+                .lines()
+                .find(|l| l.starts_with(&format!("The hub refuses `{prefix}{client}`")))
+                .unwrap_or_else(|| panic!("{client}: {said}"));
+            assert!(line.contains(reason) && line.contains("Fix: "), "{line}");
+        }
+    }
+    assert!(
+        !said.contains("`keep`") && !said.contains("`o-keep`"),
+        "{said}"
+    );
+    let (json, _) = ok(&["relay", "mcp", "status", "--json"]);
+    let status: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(status["refused"], 6);
+    for c in status["clients"].as_array().unwrap() {
+        let name = c["name"].as_str().unwrap();
+        let (_, state) = states
+            .iter()
+            .find(|(n, _)| name.trim_start_matches("o-") == *n)
+            .unwrap();
+        let state = state.trim_start_matches("refused (").trim_end_matches(')');
+        assert_eq!(c["state"], state, "{c}");
+        if state == "ok" {
+            assert!(c.get("reason").is_none() && c.get("hint").is_none(), "{c}");
+        } else {
+            let hint = c["hint"].as_str().unwrap();
+            assert!(hint.contains(&format!("revoke {name}")), "{c}");
+            assert!(c["reason"].as_str().is_some_and(|r| !r.is_empty()), "{c}");
+        }
+    }
+    for out in [&human, &said, &json] {
+        for secret in &secrets {
+            assert!(!out.contains(secret.as_str()), "{secret} leaked: {out}");
+        }
+    }
 }
