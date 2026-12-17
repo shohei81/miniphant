@@ -31,6 +31,17 @@ Its fixture, `grok.json`, holds the store's blobs at two moments (waiting
 for permission, and the end); its protobuf blobs keep only the fields the
 hub reads.
 
+Rewinds and compactions were recorded in a fourth round (Claude Code
+2.1.345 and codex-cli 0.174.0, macOS, 2026-12-18), driven through a
+terminal of their own rather than herdr. Each harness ran with a home and
+config directory of its own in a scratch directory (`HOME`,
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), a placeholder API key and a scripted
+local endpoint in place of the model (`ANTHROPIC_BASE_URL`; a custom
+`[model_providers.*]` for Codex), under a `sandbox-exec` profile that
+refused the user's Keychain and their own `~/.claude` and `~/.codex`. No
+account was signed in. Sanitised copies are the fixtures
+`claude-rewind*.jsonl` and `codex-rewind/`.
+
 ## What herdr reports
 
 herdr keeps an `agent_session` per pane, reported by the integration hooks
@@ -83,11 +94,26 @@ the user's hooks (a trusted folder, or `GROK_FOLDER_TRUST=0`).
 - **Compaction** (`/compact`, or automatic when the context fills): a
   `system` entry with `subtype` `compact_boundary` and
   `compactMetadata.trigger` (`manual` or `auto`), then the summary as a
-  `user` entry marked `isCompactSummary`. The hub shows the boundary as a
-  finished step, `compact: manual` or `compact: auto`, and leaves the
-  summary out: the user did not write it. Not observed live; tested on
-  hand-written lines (`transcript.rs`
-  `a_compaction_shows_as_a_step_not_as_the_users_words`).
+  `user` entry marked `isCompactSummary`, then (for `/compact`) the command
+  as the user's entry. The boundary has no `parentUuid`; its
+  `logicalParentUuid` names the entry it follows. The hub shows the
+  boundary as a finished step, `compact: manual` or `compact: auto`, keeps
+  what came before it, and leaves the summary out: the user did not write
+  it. `/rewind`'s "Summarize from here" and "Summarize up to here" write
+  the same boundary and summary (`summarizeMetadata.direction` `from` or
+  `up_to`, `compactMetadata.preservedSegment` for the part kept as it
+  was); the hub treats them like `/compact`.
+- **Rewind** (`/rewind`, or esc twice, then "Restore conversation"):
+  entries form a tree (`uuid`, `parentUuid`), and the conversation is the
+  path to the latest entry. The rewind itself writes nothing. The next
+  prompt names the entry before the message rewound to as its parent;
+  everything after that entry stays in the file. An interrupted first
+  prompt that got no reply is taken back the same way: the next prompt
+  has no parent. Results of tool calls made at once branch off the path
+  too, but no prompt is left behind there. The hub takes a message out when
+  a new entry leaves behind a part of the path that holds one of the
+  user's prompts. That part's messages and every later one are removed,
+  so the chat changes only when the next prompt is written.
 - **Timing**: the user's entry is written when the prompt is submitted; an
   assistant block when it is complete — a 60-line answer appeared at once,
   together with `idle`. No token streaming.
@@ -121,9 +147,23 @@ the user's hooks (a trusted folder, or `GROK_FOLDER_TRUST=0`).
   when herdr reported `blocked`; the output and `CommandExecution` item came
   after `y`. The prompt itself is not in the rollout.
 - **Interruption**: esc wrote `turn_aborted`.
-- **Compaction**: an `item_completed` `ContextCompaction` item, shown as a
-  finished `compact` step; the `compacted` line with the summary the model
-  goes on from is not part of the chat. Not observed live.
+- **Compaction** (`/compact`): a `compacted` line with the summary the
+  model goes on from, then an `item_completed` `ContextCompaction` item,
+  in the same rollout. The item shows as a finished `compact` step; the
+  summary is not part of the chat.
+- **Rewind** (esc twice, ←/→ to a prompt, enter): Codex goes on in a
+  **new rollout** of the same session,
+  `rollout-<time>-<id>_<part id>.jsonl`. Its `session_meta` names what it
+  goes on from: `history_base` `{thread_id, end_ordinal_exclusive,
+  end_byte_offset}`. That is the first `end_byte_offset` bytes of the
+  rollout of `thread_id` (the session's first rollout, or an earlier
+  part), which end before the turn rewound to. The hub finds the newest
+  rollout of the id and reads that chain of parts as one. While following,
+  it looks for a newer rollout every 2 s. When one appears it sends
+  `SessionCleared` and reads the new chain from the start. Codex also knows
+  an `event_msg` `thread_rolled_back` with `num_turns` (seen in its binary,
+  not in a rollout); the hub takes the last `num_turns` of the user's
+  turns out, with everything after them.
 
 ### opencode
 
@@ -187,6 +227,13 @@ the user's hooks (a trusted folder, or `GROK_FOLDER_TRUST=0`).
   mode the same command was refused without asking (`rejected`).
 - **Interruption**: Ctrl+C ("Turn cancelled by user") kept the partial
   reply as an assistant message and set the turn's outcome to cancelled.
+- **Rewind**: Grok Build has a `/rewind` that waits for the next prompt.
+  It was not recorded. The hub reads a root that lists the start of the
+  last one and then a new prompt (one with a request id) where one of the
+  user's prompts was, as a rewind, when nothing listed from that prompt on
+  is still listed. A root that drops messages any other way (a summary in
+  their place) takes nothing out. Tested on the fixture's store with
+  hand-made roots only.
 - **Errors**: an HTTP 400 from the model ended the turn with outcome 3 and
   the message "API error (status 400 Bad Request): …"; a 503 was retried
   without end until cancelled.
@@ -262,9 +309,10 @@ screen text and the answer keys; the step appears, done, once answered.
   { id, session, messages }`, at most `limit` (≤ 1000) of the latest, fewer
   if they would not fit one message, and the connection follows the session
   from then on: `ServerMessage::SessionChat { session, message }` (a known
-  `seq` replaces the old message) and `ServerMessage::SessionCleared {
-  session }` (another conversation in the same pane, or the transcript was
-  cut: forget the messages). Message numbers are the hub's own and start
+  `seq` replaces the old message), and `ServerMessage::SessionCleared {
+  session }` (another conversation in the same pane, the transcript was
+  cut, or messages were taken out by a rewind: forget the messages; the
+  ones still there follow). Message numbers are the hub's own and start
   over with each `SessionChat`; the history replaces what the client held.
 - `Command::LeaveSessionChat { session }` stops following. A connection
   follows at most 8 sessions; following ends with the connection, so a
@@ -311,7 +359,13 @@ asked for, stopping when none does.
   harness without hooks): `chat` false, terminal view.
 - Reference changes (a new conversation in the pane): `SessionCleared`,
   then the new transcript.
-- Transcript cut short: `SessionCleared`, read again from the start.
+- Transcript cut short, or another file put in its place: `SessionCleared`,
+  read again from the start.
+- A rewind (Claude Code, Codex, Grok Build): `SessionCleared`, then the
+  latest 200 messages that are still the conversation, with their old
+  numbers (Codex: the new chain of rollouts, read from the start).
+- A line that is not JSON, or one the hub does not know, is skipped; a line
+  still being written waits for its end.
 - File not there yet (Claude before its first prompt): empty history; the
   hub looks again every 2 s.
 - Unknown entries are skipped; an unreadable file is reported once in the
@@ -319,9 +373,11 @@ asked for, stopping when none does.
 - Codex's older rollout layout (`event_msg` `user_message` /
   `agent_message` instead of items) was not seen and is not read: such
   sessions show tool steps only.
-- Grok Build: messages Grok drops from its root (`/rewind`, compaction)
-  stay in the chat until it is followed again; neither was observed.
-  Its older `updates.jsonl` sessions are not read.
+- Grok Build: messages its root drops other than by a rewind (as above)
+  stay in the chat until it is followed again. Its older `updates.jsonl`
+  sessions are not read.
+- omp: its entries form a tree too (`id`, `parentId`), but moving within
+  that tree was not observed and is not read: the chat keeps every branch.
 
 ## Milestones
 
