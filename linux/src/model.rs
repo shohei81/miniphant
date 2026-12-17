@@ -398,6 +398,11 @@ impl Machine {
         self.state == ConnState::Connected
     }
 
+    /// Whether the hub lists skills and lets a bot's be chosen (protocol 16).
+    pub fn has_skills(&self) -> bool {
+        self.protocol >= 16
+    }
+
     pub fn can_change_voice(&self) -> bool {
         self.connected() && self.control
     }

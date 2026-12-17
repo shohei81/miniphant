@@ -4,7 +4,6 @@
 //! service, checks it and removes it; the bot form chooses which a bot may
 //! use. A read-only device sees the list and nothing more.
 
-mod bot_field;
 mod detail;
 mod page;
 mod sign_in;
@@ -14,7 +13,6 @@ use mphant_protocol::Connector;
 
 use crate::widgets::{self, Sheet};
 
-pub use bot_field::BotField;
 pub use page::{machine_sheet, open};
 
 pub fn missing_keys(connector: &Connector) -> bool {

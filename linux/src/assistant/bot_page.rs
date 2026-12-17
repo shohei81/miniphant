@@ -36,9 +36,6 @@ struct BotPage {
     chosen_skills: RefCell<Option<Option<Vec<String>>>>,
 }
 
-/// The protocol version that brought skills.
-const SKILLS_SINCE: u32 = 16;
-
 pub fn bot_page(app: &Rc<App>, bot: BotRef) {
     let Some(found) = app
         .state
@@ -377,7 +374,7 @@ impl BotPage {
         app.state
             .borrow()
             .machine(&self.bot.machine)
-            .is_some_and(|m| m.protocol >= SKILLS_SINCE)
+            .is_some_and(|m| m.has_skills())
     }
 
     /// The skills it may follow: every one, or a switch each.

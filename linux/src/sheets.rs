@@ -2,6 +2,7 @@
 //! a key a problem asks for, a problem's details, and the confirmations.
 
 mod bot;
+mod bot_field;
 mod confirm;
 mod machine;
 mod pairing;
