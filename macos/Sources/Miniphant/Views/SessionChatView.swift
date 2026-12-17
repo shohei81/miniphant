@@ -41,6 +41,7 @@ struct SessionChatView: View {
             }
             dock
         }
+        .onAppear(perform: takeUnsent)
         // The machine follows the session again after every reconnect.
         .task { await machine.follow(session: session.id) }
         .onDisappear { machine.leave(session: session.id) }
@@ -63,9 +64,18 @@ struct SessionChatView: View {
             }
             if let actionError {
                 ErrorLine(message: actionError)
+            } else if let note = model.unsent[ref]?.note {
+                DetailText(note)
             }
         }
         .dock()
+    }
+
+    private var ref: SessionRef { SessionRef(machine: machine.id, session: session.id) }
+
+    /// A first message the session did not take when it opened.
+    private func takeUnsent() {
+        if draft.isEmpty, let held = model.unsent[ref] { draft = held.text }
     }
 
     /// What `+` offers in a session: its harness's own commands, typed.
@@ -143,6 +153,7 @@ struct SessionChatView: View {
             do {
                 try await machine.prompt(text, session: session.id)
                 if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
+                model.unsent[ref] = nil
                 actionError = nil
             } catch {
                 actionError = error.userMessage

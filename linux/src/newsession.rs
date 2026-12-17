@@ -11,7 +11,7 @@ use adw::prelude::*;
 use mphant_protocol::{Command, ServerMessage};
 
 use crate::app::App;
-use crate::model::{MachineId, SESSION_HARNESSES, SessionRef, session_folders};
+use crate::model::{MachineId, SESSION_HARNESSES, SessionRef, Unsent, session_folders};
 use crate::widgets;
 
 /// How many lines tall the composer starts.
@@ -224,14 +224,35 @@ pub fn page(app: &Rc<App>) -> gtk::Widget {
         }
         failure.set_visible(false);
         composer.set_enabled(false);
-        let command = Command::NewSession {
+        let first = agent.map(|_| text.clone());
+        let whole = Command::NewSession {
             cwd: chosen.folder.clone(),
             harness: agent.map(str::to_owned),
+            text: first.clone(),
+        };
+        let protocol = app
+            .state
+            .borrow()
+            .machine(&chosen.machine)
+            .map_or(0, |m| m.protocol);
+        // A hub that would drop the message gets it as a prompt after.
+        let (command, after) = match whole.since() <= protocol {
+            true => (whole, None),
+            false => (
+                Command::NewSession {
+                    cwd: chosen.folder.clone(),
+                    harness: agent.map(str::to_owned),
+                    text: None,
+                },
+                first,
+            ),
         };
         let (held, failure) = (Rc::downgrade(&composer), failure.clone());
         app.call(&chosen.machine.clone(), command, move |app, answer| {
-            let session = match answer {
-                Ok(ServerMessage::SessionOpened { session, .. }) => session,
+            let (session, unsent) = match answer {
+                Ok(ServerMessage::SessionOpened {
+                    session, unsent, ..
+                }) => (session, unsent),
                 answer => {
                     failed(&held, &failure, &text, answer.err());
                     return;
@@ -249,14 +270,31 @@ pub fn page(app: &Rc<App>) -> gtk::Widget {
                 app.close_new_session();
                 return;
             }
+            let Some(text) = after else {
+                // Open either way: sent again, the message would open a
+                // second session.
+                if let Some(note) = unsent {
+                    app.state
+                        .borrow_mut()
+                        .unsent
+                        .insert(opened.clone(), Unsent { text, note });
+                }
+                app.select_session(opened);
+                return;
+            };
             // herdr answers once the agent takes input.
             let prompt = Command::Prompt {
                 session,
                 text: text.clone(),
             };
-            app.call(&chosen.machine, prompt, move |app, answer| match answer {
-                Ok(_) => app.select_session(opened),
-                Err(why) => failed(&held, &failure, &text, Some(why)),
+            app.call(&chosen.machine, prompt, move |app, answer| {
+                if let Err(note) = answer {
+                    app.state
+                        .borrow_mut()
+                        .unsent
+                        .insert(opened.clone(), Unsent { text, note });
+                }
+                app.select_session(opened);
             });
         });
     });

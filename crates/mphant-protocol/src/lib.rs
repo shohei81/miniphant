@@ -42,7 +42,12 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///   [`Command::SetBotMode`]).
 /// - 14: a session's working folder and its changes ([`Command::Files`],
 ///   [`Command::ReadFile`], [`Command::Diff`]).
-pub const PROTOCOL_VERSION: u32 = FILES_SINCE;
+/// - 15: a new session's first message ([`Command::NewSession`] with
+///   `text`), and what a blocked session asks ([`Command::Question`],
+///   [`Command::Answer`]).
+pub const PROTOCOL_VERSION: u32 = QUESTION_SINCE;
+
+pub mod question;
 
 /// The version that brought [`Command::Roles`] and
 /// [`Command::CreateBotFromRole`].
@@ -72,6 +77,10 @@ const BOT_MODE_SINCE: u32 = 13;
 /// The version that brought [`Command::Files`], [`Command::ReadFile`] and
 /// [`Command::Diff`].
 const FILES_SINCE: u32 = 14;
+
+/// The version that brought [`Command::Question`], [`Command::Answer`] and
+/// the first message of [`Command::NewSession`].
+const QUESTION_SINCE: u32 = 15;
 
 /// The most of a file [`Command::ReadFile`] sends; a larger one reads as
 /// [`FileBody::TooLarge`].
@@ -778,6 +787,11 @@ pub struct Approval {
     pub title: String,
     /// The exact arguments or input, shortened if very long.
     pub detail: String,
+    /// Where it would act, for the user to read: the app's server, the
+    /// page the browser is on, or the folder a harness works in. Absent
+    /// from hubs that do not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination: Option<String>,
     /// When it was asked, in seconds since the Unix epoch, for
     /// the age a list shows. Absent when the hub cannot tell, and from
     /// hubs that do not say.
@@ -1041,11 +1055,30 @@ pub enum Command {
     /// `opencode`, `omp`, ...), or a plain shell without one. Answered with
     /// [`ServerMessage::SessionOpened`] once the harness is ready or waits
     /// on a question. A plain shell is no agent and so not in the session
-    /// list.
+    /// list. With `text`, the hub then submits it as the first message,
+    /// unless the harness asks something first
+    /// ([`ServerMessage::SessionOpened`]'s `unsent`).
     NewSession {
         cwd: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         harness: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// What the session waits for, read from its terminal now. Answered
+    /// with [`ServerMessage::Question`]. Read-only devices may ask.
+    Question {
+        session: String,
+    },
+    /// Presses `keys` in the session's terminal if it still shows the
+    /// question `seen` ([`Question::seen`]), read again first: answered
+    /// with [`ServerMessage::Done`] once pressed. When the question changed,
+    /// was answered elsewhere or cannot be read, nothing is pressed and the
+    /// answer is [`ServerMessage::Question`] with what it shows now.
+    Answer {
+        session: String,
+        seen: String,
+        keys: Vec<String>,
     },
     /// Reads the last `lines` lines of the agent's terminal.
     Read {
@@ -1517,6 +1550,9 @@ impl Command {
             | Self::BrowserInput { .. }
             | Self::HandBack { .. }
             | Self::ForgetBrowser { .. } => BROWSER_SINCE,
+            Self::NewSession { text: Some(_), .. }
+            | Self::Question { .. }
+            | Self::Answer { .. } => QUESTION_SINCE,
             Self::NewSession { .. } => NEW_SESSION_SINCE,
             Self::Usage => USAGE_SINCE,
             Self::OpenPane { .. } => OPEN_PANE_SINCE,
@@ -1745,9 +1781,22 @@ pub enum ServerMessage {
         notes: Vec<String>,
     },
     /// Answers [`Command::NewSession`]: the [`Session::id`] of its terminal.
+    /// When the first message was not sent, why, in a sentence to show
+    /// beside it, e.g. that the harness asks something first; the session
+    /// is open all the same.
     SessionOpened {
         id: u64,
         session: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unsent: Option<String>,
+    },
+    /// Answers [`Command::Question`] and an [`Command::Answer`] that did
+    /// not press its keys: what the session asks now. `None` when it waits
+    /// for nothing, or its screen cannot be read.
+    Question {
+        id: u64,
+        session: String,
+        question: Option<Question>,
     },
     /// One picture of a bot's browser this connection watches
     /// ([`Command::WatchBrowser`]). The next binary message on the
@@ -1929,6 +1978,30 @@ impl Hunk {
     }
 }
 
+/// What a blocked session asks, as its terminal shows it; made out by
+/// [`question::read`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    /// The question and what it is about, e.g. the command it would run,
+    /// as on screen without the choices. The end of the screen when the
+    /// hub cannot tell the question apart.
+    pub text: String,
+    /// The answers the screen offers, in order; empty when it shows none
+    /// the hub makes out.
+    pub choices: Vec<Choice>,
+    /// Stands for this question as shown, for [`Command::Answer`].
+    pub seen: String,
+}
+
+/// One answer a question offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    /// The key that picks it, e.g. `1` or `y`.
+    pub key: String,
+    /// What the screen calls it, e.g. `Yes, and don't ask again`.
+    pub label: String,
+}
+
 /// A turn of the session the hub saw, from the agent starting to work to
 /// it stopping, whose changes [`Command::Diff`] shows. The hub keeps the
 /// last few turns since it started.
@@ -1983,6 +2056,7 @@ impl ServerMessage {
             | Self::Roles { id, .. }
             | Self::BotCreated { id, .. }
             | Self::SessionOpened { id, .. }
+            | Self::Question { id, .. }
             | Self::SignIn { id, .. }
             | Self::Failed { id, .. } => Some(*id),
             Self::Welcome { .. }
@@ -2501,14 +2575,15 @@ mod tests {
         let take = Command::TakeOver { bot: "pal".into() };
         assert!(take.since() > Command::FollowRelay.since());
         assert_eq!(take.since(), BROWSER_SINCE);
-        assert!(
-            Command::NewSession {
-                cwd: "/src".into(),
-                harness: None
-            }
-            .since()
-                > take.since()
-        );
+        let open = |text: Option<&str>| Command::NewSession {
+            cwd: "/src".into(),
+            harness: Some("claude".into()),
+            text: text.map(str::to_owned),
+        };
+        assert!(open(None).since() > take.since());
+        // A hub that would drop the first message never gets one.
+        assert_eq!(open(Some("hi")).since(), QUESTION_SINCE);
+        assert_eq!(QUESTION_SINCE, PROTOCOL_VERSION);
         // A hub before usage would close the connection on it.
         assert!(Command::Usage.since() > NEW_SESSION_SINCE);
         assert!(Command::Usage.since() <= PROTOCOL_VERSION);
@@ -2524,7 +2599,7 @@ mod tests {
                 }
                 .since()
         );
-        assert_eq!(diff.since(), PROTOCOL_VERSION);
+        assert_eq!(diff.since(), FILES_SINCE);
     }
 
     #[test]

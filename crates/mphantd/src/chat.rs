@@ -1327,8 +1327,9 @@ impl Hub {
                         .as_str()
                         .unwrap_or_default();
                     let (title, detail) = describe(&params, reply, &inputs);
+                    let folder = Some(bot.workdir().display().to_string());
                     let verdict = tokio::select! {
-                        verdict = self.ask(Some(&bot.name), title.clone(), detail) => Some(verdict),
+                        verdict = self.ask(Some(&bot.name), title.clone(), detail, folder) => Some(verdict),
                         () = stopped.as_mut() => None,
                     };
                     match verdict {
@@ -1367,7 +1368,8 @@ impl Hub {
                         .map(shown)
                         .filter(|detail| !detail.is_empty())
                         .unwrap_or_else(|| form.detail.clone());
-                    let asked = self.ask(Some(&bot.name), title.clone(), detail);
+                    let folder = Some(bot.workdir().display().to_string());
+                    let asked = self.ask(Some(&bot.name), title.clone(), detail, folder);
                     let verdict = tokio::select! {
                         verdict = asked => Some(verdict),
                         () = stopped.as_mut() => None,

@@ -48,8 +48,8 @@ use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
     Approval, Bot, BotRole, BrowserFrame, ChatMessage, Command, Connector, DiffTurn, EngineChoice,
     EngineUsage, FEATURE_RELAY, FileBody, FileDiff, FileEntry, MAX_ARCHIVE_BYTES,
-    MAX_MESSAGE_BYTES, PROTOCOL_VERSION, PairingCode, PairingLink, Refusal, Request, Role,
-    ServerMessage, Session, VoiceSettings,
+    MAX_MESSAGE_BYTES, PROTOCOL_VERSION, PairingCode, PairingLink, Question, Refusal, Request,
+    Role, ServerMessage, Session, VoiceSettings,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -93,6 +93,13 @@ const REVOCATION_POLL: Duration = Duration::from_secs(1);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS: usize = 64;
 const MAX_READ_LINES: u32 = 2000;
+
+/// How much of a blocked session's screen is read for its question.
+const QUESTION_LINES: u32 = 40;
+
+/// Why a new session's first message was not sent when its harness asks
+/// something first, such as whether to trust the folder.
+const ASKS_FIRST: &str = "It is asking something first. Answer it, then send.";
 const MAX_NOTICE_TITLE: usize = 120;
 const MAX_NOTICE_BODY: usize = 4000;
 /// Notices and chat updates a connection may fall behind by. One that falls
@@ -298,7 +305,14 @@ enum Outcome {
         bot: String,
         notes: Vec<String>,
     },
-    SessionOpened(String),
+    SessionOpened {
+        session: String,
+        unsent: Option<String>,
+    },
+    Question {
+        session: String,
+        question: Option<Question>,
+    },
     SignIn(oauth::Started),
     Files {
         path: String,
@@ -350,6 +364,7 @@ fn permit(device: &Device, command: &Command) -> Result<()> {
     let reads = matches!(
         command,
         Command::Read { .. }
+            | Command::Question { .. }
             | Command::SessionChat { .. }
             | Command::LeaveSessionChat { .. }
             | Command::History { .. }
@@ -854,8 +869,14 @@ impl Hub {
     }
 
     /// Opens a workspace in `cwd` and starts `harness` in it, as
-    /// [`Command::NewSession`] says, and returns its terminal.
-    async fn new_session(&self, cwd: &str, harness: Option<&str>) -> Result<String> {
+    /// [`Command::NewSession`] says, and submits `text` to it. Returns its
+    /// terminal, and why `text` was not sent when it was not.
+    async fn new_session(
+        &self,
+        cwd: &str,
+        harness: Option<&str>,
+        text: Option<&str>,
+    ) -> Result<(String, Option<String>)> {
         let dir = Path::new(cwd);
         if !dir.is_absolute() || !dir.is_dir() {
             bail!("`{cwd}` is not a folder on this machine");
@@ -867,7 +888,7 @@ impl Hub {
         );
         let pane = herdr::create_workspace(socket, dir, &label).await?;
         let Some(kind) = harness else {
-            return Ok(pane.terminal_id);
+            return Ok((pane.terminal_id, None));
         };
         // herdr names every agent it starts, uniquely among the live ones:
         // the harness's name, or the first of `<kind>-2`, `<kind>-3`, … free.
@@ -908,7 +929,37 @@ impl Hub {
             state.wait_for(|s| s.ready.contains(&pane.terminal_id)),
         )
         .await;
-        Ok(pane.terminal_id)
+        // The session is open whatever becomes of the first message, so the
+        // answer names it either way: asked again, the client would open a
+        // second one.
+        let unsent = match text {
+            None => None,
+            Some(text) => match herdr::prompt(socket, &pane.pane_id, text).await {
+                Ok(()) => None,
+                Err(e) if refused(&e, "agent_blocked") || refused(&e, "agent_not_ready") => {
+                    Some(ASKS_FIRST.to_owned())
+                }
+                Err(e) => Some(format!("{e:#}")),
+            },
+        };
+        Ok((pane.terminal_id, unsent))
+    }
+
+    /// What the session asks now, read afresh from herdr, and its pane:
+    /// `None` unless herdr says it is blocked.
+    async fn question(&self, session: &str) -> Result<(String, Option<Question>)> {
+        let socket = &self.config.herdr_socket;
+        let snapshot = herdr::snapshot(socket).await?;
+        let agent = snapshot
+            .agents
+            .into_iter()
+            .find(|a| a.terminal_id == session)
+            .context("no such session")?;
+        if agent.agent_status != "blocked" {
+            return Ok((agent.pane_id, None));
+        }
+        let screen = herdr::read(socket, &agent.pane_id, QUESTION_LINES).await?;
+        Ok((agent.pane_id, mphant_protocol::question::read(&screen)))
     }
 
     fn notify(&self, bot: Option<&str>, title: &str, body: &str) -> Result<()> {
@@ -1075,6 +1126,7 @@ impl Hub {
         bot: Option<&str>,
         title: String,
         mut detail: String,
+        destination: Option<String>,
     ) -> Verdict {
         let id = self.next_approval.fetch_add(1, Ordering::Relaxed);
         if let Some((cut, _)) = detail.char_indices().nth(MAX_APPROVAL_DETAIL) {
@@ -1087,6 +1139,7 @@ impl Hub {
             bot: bot.map(str::to_owned),
             title,
             detail,
+            destination,
             active_at: Some(unix_now()),
         };
         self.waiting
@@ -1140,7 +1193,7 @@ impl Hub {
             Rule::Ask => {
                 let title = format!("{name}: {tool}");
                 let detail = serde_json::to_string_pretty(&arguments)?;
-                match self.ask(bot, title, detail).await {
+                match self.ask(bot, title, detail, app.destination()).await {
                     Verdict::Allowed => {}
                     Verdict::Denied => return Err(Denied.into()),
                     Verdict::Unanswered => bail!(
@@ -1180,7 +1233,7 @@ impl Hub {
                         true => confirm.message.clone(),
                         false => format!("{}\n\n{}", confirm.message, confirm.question),
                     };
-                    self.ask(bot, title, detail).await == Verdict::Allowed
+                    self.ask(bot, title, detail, app.destination()).await == Verdict::Allowed
                 }
             };
             answer = Some(confirm.answer(allow));
@@ -1529,6 +1582,31 @@ impl Hub {
             Command::Keys { session, keys } => {
                 herdr::send_keys(socket, &self.pane(&session)?, &keys).await?;
             }
+            Command::Question { session } => {
+                let (_, question) = self.question(&session).await?;
+                return Ok(Outcome::Question { session, question });
+            }
+            Command::Answer {
+                session,
+                seen,
+                keys,
+            } => {
+                // Keys meant for one question never reach another: what
+                // cannot be read again counts as changed.
+                match self.question(&session).await {
+                    Ok((pane, Some(question))) if question.seen == seen => {
+                        herdr::send_keys(socket, &pane, &keys).await?;
+                    }
+                    Ok((_, question)) => return Ok(Outcome::Question { session, question }),
+                    Err(e) => {
+                        eprintln!("mphd: cannot read what `{session}` asks: {e:#}");
+                        return Ok(Outcome::Question {
+                            session,
+                            question: None,
+                        });
+                    }
+                }
+            }
             Command::OpenPane { session } => {
                 no_bot(device, "open panes")?;
                 // Fresh from herdr: the pane as it is now, and where it works.
@@ -1563,12 +1641,12 @@ impl Hub {
                 return read.await?;
             }
             Command::Diff { session, turn } => return self.diff(&session, turn).await,
-            Command::NewSession { cwd, harness } => {
+            Command::NewSession { cwd, harness, text } => {
                 no_bot(device, "open sessions")?;
-                return self
-                    .new_session(&cwd, harness.as_deref())
-                    .await
-                    .map(Outcome::SessionOpened);
+                let (session, unsent) = self
+                    .new_session(&cwd, harness.as_deref(), text.as_deref())
+                    .await?;
+                return Ok(Outcome::SessionOpened { session, unsent });
             }
             Command::CreateBot {
                 name,
@@ -1998,7 +2076,16 @@ impl Hub {
             Ok(Outcome::Connectors(connectors)) => ServerMessage::Connectors { id, connectors },
             Ok(Outcome::Roles(roles)) => ServerMessage::Roles { id, roles },
             Ok(Outcome::BotCreated { bot, notes }) => ServerMessage::BotCreated { id, bot, notes },
-            Ok(Outcome::SessionOpened(session)) => ServerMessage::SessionOpened { id, session },
+            Ok(Outcome::SessionOpened { session, unsent }) => ServerMessage::SessionOpened {
+                id,
+                session,
+                unsent,
+            },
+            Ok(Outcome::Question { session, question }) => ServerMessage::Question {
+                id,
+                session,
+                question,
+            },
             Ok(Outcome::Files {
                 path,
                 entries,

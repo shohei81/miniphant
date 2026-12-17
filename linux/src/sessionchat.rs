@@ -136,12 +136,15 @@ impl SessionChat {
         composer.trailing.append(&effort.button);
         let send_error = widgets::error_line("");
         send_error.set_visible(false);
+        let unsent = widgets::label("", &["detail"]);
+        crate::session::take_unsent(app, session, &composer, &unsent);
         let dock = widgets::vbox(8);
         // The question stays in view over the composer, with the keys that
         // answer it, however far the conversation is scrolled.
         dock.append(&question);
         dock.append(&composer.root);
         dock.append(&send_error);
+        dock.append(&unsent);
         dock.set_margin_bottom(18);
         let dock_clamp = widgets::reading_clamp(&dock, 32);
         root.append(&dock_clamp);
@@ -242,10 +245,14 @@ impl SessionChat {
                 session: page.session.session.clone(),
                 text,
             };
-            app.call(&page.session.machine, command, move |_, answer| {
+            let unsent = unsent.clone();
+            app.call(&page.session.machine, command, move |app, answer| {
                 let Some(page) = back.upgrade() else { return };
                 match answer {
-                    Ok(_) => page.send_error.set_visible(false),
+                    Ok(_) => {
+                        crate::session::sent(app, &page.session, &unsent);
+                        page.send_error.set_visible(false);
+                    }
                     Err(why) => {
                         if page.composer.draft().is_empty() {
                             page.composer.set_draft(&said);

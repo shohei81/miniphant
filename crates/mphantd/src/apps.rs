@@ -182,6 +182,12 @@ fn any(patterns: &[impl AsRef<str>], tool: &str) -> bool {
 }
 
 impl App {
+    /// Where its calls go, for the user to read: the server's address, or
+    /// the program that serves it.
+    pub fn destination(&self) -> Option<String> {
+        self.url.clone().or_else(|| self.command.first().cloned())
+    }
+
     /// What happens when a bot calls `tool`. `destructive` is the tool's own
     /// declaration (MCP `destructiveHint`), if it made one.
     ///

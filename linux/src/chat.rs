@@ -1147,15 +1147,20 @@ pub fn approval_card(
     } else {
         asker
     };
+    let from_browser = browser::is_browser_approval(&approval.title);
+    let asked = from_browser
+        .then(|| browser::asked(&approval.detail))
+        .flatten();
+    // Where it would act, unless the browser's page below says so.
+    let destination = match (&asked, &approval.destination) {
+        (None, Some(destination)) => format!(" · {destination}"),
+        _ => String::new(),
+    };
     card.append(&widgets::card_title(
         &approval.title,
-        &format!("{asker} asks before it does this"),
+        &format!("{asker} asks before it does this{destination}"),
     ));
-    let from_browser = browser::is_browser_approval(&approval.title);
-    match from_browser
-        .then(|| browser::asked(&approval.detail))
-        .flatten()
-    {
+    match asked {
         Some(asked) => card.append(&asked_well(&asked)),
         None if !approval.detail.is_empty() => card.append(&widgets::well(&approval.detail)),
         None => {}

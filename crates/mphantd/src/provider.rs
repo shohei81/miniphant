@@ -675,13 +675,15 @@ impl Hub {
                 herdr::read(socket, &self.pane(text("session")?)?, lines as u32).await
             }
             "session_prompt" => {
-                let pane = self.pane(text("session")?)?;
+                let session = text("session")?;
+                let pane = self.pane(session)?;
+                let folder = self.cwd(session).ok();
                 let instruction = text("text")?;
                 // Typing into a coding agent is as good as a shell, which
                 // this bot does not have. The user decides each time.
                 let asked = format!("Instruct the coding agent in {pane}");
                 match self
-                    .ask(Some(&bot.name), asked, instruction.to_owned())
+                    .ask(Some(&bot.name), asked, instruction.to_owned(), folder)
                     .await
                 {
                     Verdict::Allowed => {}

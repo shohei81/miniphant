@@ -811,24 +811,36 @@ final class AppModel {
 
     /// Opens a session in herdr on `machine`, sends it `prompt` as its first
     /// message, and selects it in the Sessions tab. herdr answers once the
-    /// agent takes input. A plain shell is no agent, so it only opens in
-    /// herdr.
+    /// agent takes input. When the harness asks something first, the
+    /// session is selected all the same, with `prompt` in its composer. A
+    /// plain shell is no agent, so it only opens in herdr.
     func openSession(
         on machine: MachineConnection, in folder: String, harness: String?, prompt: String?
     ) async throws {
-        let session = try await machine.newSession(in: folder, harness: harness)
+        let opened = try await machine.openSession(in: folder, harness: harness, text: prompt)
         defaults.set(
             rememberingFolder(folder, in: recentFolders(on: machine)),
             forKey: DefaultsKey.sessionFolders(machine.id))
-        if let prompt {
-            try await machine.prompt(prompt, session: session)
-        }
         if harness != nil {
-            self.session = SessionRef(machine: machine.id, session: session)
+            let ref = SessionRef(machine: machine.id, session: opened.session)
+            if let note = opened.unsent, let prompt {
+                unsent[ref] = UnsentMessage(text: prompt, note: note)
+            }
+            self.session = ref
         }
         newSession = false
         show(.sessions)
     }
+
+    /// A first message a new session did not take yet, for its composer.
+    struct UnsentMessage: Equatable {
+        let text: String
+        /// Why it was not sent, one line under the composer.
+        let note: String
+    }
+
+    /// First messages waiting in their sessions' composers until sent.
+    var unsent: [SessionRef: UnsentMessage] = [:]
 
     private func recentFolders(on machine: MachineConnection) -> [String] {
         defaults.stringArray(forKey: DefaultsKey.sessionFolders(machine.id)) ?? []

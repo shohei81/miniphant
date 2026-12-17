@@ -75,13 +75,13 @@ private enum class PaneTab(@param:StringRes val label: Int) {
 
 /** A session's terminal, its working folder and what changed there, under three tabs. */
 @Composable
-fun PaneScreen(hubs: HubRepository, machine: MachineState?, key: SessionKey, onBack: () -> Unit) {
+fun PaneScreen(hubs: HubRepository, machine: MachineState?, key: SessionKey, startsOnDiff: Boolean, onBack: () -> Unit) {
     if (machine == null) {
         LaunchedEffect(Unit) { onBack() }
         return
     }
     val session = machine.sessions.find { it.id == key.sessionId }
-    var tab by rememberSaveable { mutableStateOf(PaneTab.Terminal) }
+    var tab by rememberSaveable { mutableStateOf(if (startsOnDiff) PaneTab.Diff else PaneTab.Terminal) }
     val commands = rememberCommands()
     val search = rememberSearch()
     BackHandler(enabled = search.open, onBack = search::close)

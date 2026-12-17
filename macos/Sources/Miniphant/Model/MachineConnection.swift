@@ -333,9 +333,22 @@ final class MachineConnection: Identifiable {
     }
 
     /// Opens a session in herdr in `folder`, running `harness` or, without
-    /// one, a plain shell, and returns its id.
-    func newSession(in folder: String, harness: String?) async throws -> String {
-        try await liveHub().newSession(cwd: folder, harness: harness)
+    /// one, a plain shell, sends `text` to it first, and returns it with
+    /// why `text` was not sent when it was not.
+    func openSession(in folder: String, harness: String?, text: String?) async throws
+        -> OpenedSession
+    {
+        try await liveHub().openSession(cwd: folder, harness: harness, text: text)
+    }
+
+    /// What a blocked session asks now, read from its terminal.
+    func question(session: String) async throws -> Question? {
+        try await liveHub().question(session: session)
+    }
+
+    /// Presses `keys` if the session still asks the question `seen`.
+    func answer(session: String, seen: String, keys: [String]) async throws -> Answered {
+        try await liveHub().answer(session: session, seen: seen, keys: keys)
     }
 
     /// Opens a shell in a new herdr pane beside the session's, in its folder.

@@ -1,4 +1,5 @@
 import MphantFFI
+import SessionRules
 import SwiftUI
 
 /// Everything that waits for the user, across machines, as a column of
@@ -49,19 +50,25 @@ struct InboxView: View {
     }
 }
 
-/// A session that waits for an answer: the end of its terminal, the way to
-/// the session, and the keys that answer most questions.
+/// A session that waits for an answer: on which machine, what it asks
+/// and the answers its screen offers, read again on the hub before a key
+/// is pressed, and the way to its changes or its terminal.
 private struct WaitingCard: View {
     let model: AppModel
     let entry: AppModel.WaitingSession
 
-    @ViewState private var excerpt = ""
+    @ViewState private var question: Question?
+    /// Why the last answer was not pressed.
+    @ViewState private var note: String?
     @ViewState private var failure: String?
     @ViewState private var busy = false
 
-    /// Read from the terminal, and how much of that the card shows.
-    private static let linesRead: UInt32 = 40
-    private static let linesShown = 12
+    private struct Answer: Identifiable {
+        let key: String
+        let title: String
+        let help: String
+        var id: String { key }
+    }
 
     var body: some View {
         let machine = entry.machine
@@ -70,29 +77,29 @@ private struct WaitingCard: View {
             CardTitle(
                 title: session.name,
                 detail: "\(session.agent) on \(machine.name) waits for an answer")
-            if !excerpt.isEmpty {
-                Well(text: excerpt, maxLines: Self.linesShown)
+            if let question {
+                Well(text: Self.shown(question))
             }
             HStack(spacing: Space.x8) {
-                Button("Open session") {
-                    model.session = entry.ref
-                    model.show(.sessions)
-                }
-                .buttonStyle(.pill(.plain))
+                Button(opensDiff ? "Open diff" : "Open terminal", action: open)
+                    .buttonStyle(.pill(.plain))
                 if !machine.control {
                     DetailText("This device is paired read-only")
                 }
                 Spacer(minLength: 0)
-                ForEach(SessionKey.answers) { key in
-                    Button(key.label) { press(key) }
+                ForEach(answers) { answer in
+                    Button(answer.title) { press(answer.key) }
                         .buttonStyle(.pill)
-                        .help("Press \(key.name) in the session")
-                        .accessibilityLabel(key.name)
+                        .help(answer.help)
+                        .accessibilityLabel(answer.help)
                 }
-                .disabled(!machine.control || busy)
+                // Keys go only to a question read on the hub.
+                .disabled(!machine.control || busy || question == nil)
             }
             if let failure {
                 ErrorLine(message: failure)
+            } else if let note {
+                DetailText(note)
             }
         }
         .accessibilityElement(children: .contain)
@@ -101,29 +108,79 @@ private struct WaitingCard: View {
         .task(id: machine.state == .connected) { await poll() }
     }
 
+    /// The question, then its choices a line each, as the screen words them.
+    private static func shown(_ question: Question) -> String {
+        let choices = question.choices.map { "\($0.key). \($0.label)" }
+        return ([question.text] + (choices.isEmpty ? [] : [""] + choices))
+            .joined(separator: "\n")
+    }
+
+    /// A key for each choice, then Esc; Enter as well where the screen
+    /// offers no choices to tell apart.
+    private var answers: [Answer] {
+        let choices = question?.choices ?? []
+        let keys =
+            choices.isEmpty
+            ? [Answer(key: "enter", title: "Enter", help: "Press Enter in the session")]
+            : choices.map { Answer(key: $0.key, title: $0.key, help: $0.label) }
+        return keys + [Answer(key: "esc", title: "Esc", help: "Press Esc in the session")]
+    }
+
+    /// The diff where the session works in a repository, else its terminal.
+    private var opensDiff: Bool {
+        entry.session.repo != nil && entry.machine.showsFiles
+    }
+
+    private func open() {
+        let ref = entry.ref
+        model.session = ref
+        if opensDiff {
+            model.updatePane(of: ref) {
+                $0.open = true
+                $0.tab = .diff
+            }
+        } else if entry.session.chat {
+            // Without a conversation the session shows its terminal itself.
+            model.updatePane(of: ref) {
+                $0.open = true
+                $0.tab = .terminal
+            }
+        }
+        model.show(.sessions)
+    }
+
     private func poll() async {
         let machine = entry.machine
         guard machine.state == .connected else { return }
         while !Task.isCancelled {
-            if let text = try? await machine.read(
-                session: entry.session.id, lines: Self.linesRead)
-            {
-                // The question is at the end; blank lines after it say nothing.
-                let lines = text.replacing(/\s+\z/, with: "").split(
-                    separator: "\n", omittingEmptySubsequences: false)
-                let end = lines.suffix(Self.linesShown).joined(separator: "\n")
-                if end != excerpt { excerpt = end }
+            do {
+                let now = try await machine.question(session: entry.session.id)
+                if now != question { question = now }
+                failure = nil
+            } catch {
+                failure = error.userMessage
             }
             try? await Task.sleep(for: .seconds(2))
         }
     }
 
-    private func press(_ key: SessionKey) {
-        guard !busy else { return }
+    private func press(_ key: String) {
+        guard !busy, let question else { return }
         busy = true
         Task {
             do {
-                try await entry.machine.press([key.name], session: entry.session.id)
+                switch try await entry.machine.answer(
+                    session: entry.session.id, seen: question.seen, keys: [key])
+                {
+                case .pressed:
+                    note = nil
+                case .changed(let now):
+                    self.question = now
+                    note =
+                        now == nil
+                        ? "It no longer asks that; nothing was pressed"
+                        : "It asks something else now; nothing was pressed"
+                }
                 failure = nil
             } catch {
                 failure = error.userMessage

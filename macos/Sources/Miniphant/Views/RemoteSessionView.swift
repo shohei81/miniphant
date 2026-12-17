@@ -179,10 +179,18 @@ struct RemoteSessionView: View {
             .disabled(busy || !machine.control)
             if let actionError {
                 ErrorLine(message: actionError)
+            } else if let note = model.unsent[ref]?.note {
+                DetailText(note)
             }
         }
         .dock()
+        .onAppear {
+            // A first message the session did not take when it opened.
+            if draft.isEmpty, let held = model.unsent[ref] { draft = held.text }
+        }
     }
+
+    private var ref: SessionRef { SessionRef(machine: machine.id, session: session.id) }
 
     private func poll() async {
         guard machine.state == .connected else { return }
@@ -206,6 +214,7 @@ struct RemoteSessionView: View {
         perform {
             try await machine.prompt(text, session: session.id)
             draft = ""
+            model.unsent[ref] = nil
         }
     }
 

@@ -35,8 +35,8 @@ private sealed interface Screen {
 
     data class Session(val key: SessionKey) : Screen
 
-    /** A session's terminal, files and changes. */
-    data class Pane(val key: SessionKey) : Screen
+    /** A session's terminal, files and changes; on its changes with [diff]. */
+    data class Pane(val key: SessionKey, val diff: Boolean = false) : Screen
 
     data class Bot(val key: BotKey) : Screen
 
@@ -93,7 +93,7 @@ private sealed interface Screen {
             is BotPage -> "bot-page|${bot.machineId}|${bot.name}"
             is Browser -> "${if (takeOver) "browser-take" else "browser"}|${bot.machineId}|${bot.name}"
             is Session -> "session|${key.machineId}|${key.sessionId}"
-            is Pane -> "pane|${key.machineId}|${key.sessionId}"
+            is Pane -> "${if (diff) "pane-diff" else "pane"}|${key.machineId}|${key.sessionId}"
         }
 
     companion object {
@@ -117,6 +117,7 @@ private sealed interface Screen {
                 "browser" -> Browser(BotKey(parts[1], parts[2]), takeOver = false)
                 "browser-take" -> Browser(BotKey(parts[1], parts[2]), takeOver = true)
                 "pane" -> Pane(SessionKey(parts[1], parts[2]))
+                "pane-diff" -> Pane(SessionKey(parts[1], parts[2]), diff = true)
                 else -> Session(SessionKey(parts[1], parts[2]))
             }
         }
@@ -220,6 +221,7 @@ fun App(
                 tab = tab,
                 onTab = { tab = it },
                 onOpenSession = { backStack += Screen.Session(it) },
+                onOpenPane = { key, diff -> backStack += Screen.Pane(key, diff) },
                 onOpenBot = { backStack += Screen.Bot(it) },
                 onOpenBrowser = { backStack += Screen.Browser(it, takeOver = false) },
                 onNewBot = { backStack += Screen.NewBot(it) },
@@ -244,6 +246,7 @@ fun App(
                 hubs = hubs,
                 machine = machines.find { it.id == screen.key.machineId },
                 key = screen.key,
+                startsOnDiff = screen.diff,
                 onBack = ::back,
             )
 

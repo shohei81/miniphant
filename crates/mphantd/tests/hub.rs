@@ -660,6 +660,7 @@ async fn a_new_session_opens_in_herdr_with_its_harness() {
     let open = |harness: &str| Command::NewSession {
         cwd: cwd.clone(),
         harness: Some(harness.into()),
+        text: None,
     };
     let ServerMessage::Failed { message, .. } = watcher.call(open("claude")).await.unwrap() else {
         panic!("a read-only device opened a session");
@@ -672,6 +673,7 @@ async fn a_new_session_opens_in_herdr_with_its_harness() {
     let elsewhere = Command::NewSession {
         cwd: "relative/proj".into(),
         harness: None,
+        text: None,
     };
     let ServerMessage::Failed { message, .. } = hub.call(elsewhere).await.unwrap() else {
         panic!("a relative folder was opened");
@@ -718,6 +720,252 @@ async fn a_new_session_opens_in_herdr_with_its_harness() {
     let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
     assert_eq!(sent["method"], "agent.prompt");
     assert_eq!(sent["params"]["text"], "hello");
+}
+
+/// What the stand-in for herdr behind [`start_asking_herdr`] shows.
+struct Asking {
+    /// herdr's status of the one agent, once it is started.
+    status: &'static str,
+    /// Its screen; `None` when reading it fails.
+    screen: Option<String>,
+    started: bool,
+}
+
+const TRUST: &str = "\
+────────────────────────────────────────
+ Do you trust the files in this folder?
+
+ /work/proj
+
+ ❯ 1. Yes, proceed
+   2. No, exit
+
+ Enter to confirm · Esc to exit
+";
+
+/// Answers like herdr whose one agent, a stand-in for claude, stops on a
+/// question as it starts: herdr refuses to start it as ready
+/// (`agent_not_ready`) and refuses prompts while it is blocked. Forwards
+/// every request but snapshots, reads and subscriptions.
+fn start_asking_herdr(
+    home: &Path,
+    shown: Arc<std::sync::Mutex<Asking>>,
+) -> (mpsc::UnboundedReceiver<Value>, broadcast::Sender<()>) {
+    let listener = UnixListener::bind(common::herdr_socket(home)).unwrap();
+    let (seen, requests) = mpsc::unbounded_channel();
+    let (changes, _) = broadcast::channel::<()>(8);
+    let changed = changes.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (seen, shown, changes) = (seen.clone(), shown.clone(), changes.clone());
+            tokio::spawn(async move {
+                let mut stream = BufReader::new(stream);
+                let mut line = String::new();
+                stream.read_line(&mut line).await.unwrap();
+                let request: Value = serde_json::from_str(&line).unwrap();
+                let method = request["method"].as_str().unwrap();
+                let mut events = (method == "events.subscribe").then(|| changes.subscribe());
+                let outcome = {
+                    let mut shown = shown.lock().unwrap();
+                    match method {
+                        "events.subscribe" => Ok(json!({ "type": "subscription_started" })),
+                        "session.snapshot" => {
+                            let agents = match shown.started {
+                                true => vec![json!({
+                                    "agent": "claude", "agent_status": shown.status,
+                                    "workspace_id": "w1", "pane_id": "w1:p1",
+                                    "terminal_id": "term_new", "cwd": "/work/proj",
+                                })],
+                                false => Vec::new(),
+                            };
+                            Ok(json!({ "snapshot": {
+                                "workspaces": [{ "workspace_id": "w1", "label": "proj" }],
+                                "agents": agents,
+                            }}))
+                        }
+                        "agent.read" => match &shown.screen {
+                            Some(text) => Ok(json!({ "read": { "text": text } })),
+                            None => Err(json!({ "code": "pane_gone", "message": "no such pane" })),
+                        },
+                        "workspace.create" => {
+                            seen.send(request.clone()).unwrap();
+                            Ok(json!({ "root_pane": {
+                                "pane_id": "w1:p1", "terminal_id": "term_new", "workspace_id": "w1",
+                            }}))
+                        }
+                        "agent.start" => {
+                            seen.send(request.clone()).unwrap();
+                            shown.started = true;
+                            let _ = changes.send(());
+                            Err(
+                                json!({ "code": "agent_not_ready", "message": "blocked at startup" }),
+                            )
+                        }
+                        "agent.prompt" if shown.status == "blocked" => {
+                            seen.send(request.clone()).unwrap();
+                            Err(json!({ "code": "agent_blocked", "message": "agent is blocked" }))
+                        }
+                        _ => {
+                            seen.send(request.clone()).unwrap();
+                            Ok(json!({ "type": "ok" }))
+                        }
+                    }
+                };
+                let reply = match outcome {
+                    Ok(result) => json!({ "id": request["id"], "result": result }),
+                    Err(error) => json!({ "id": request["id"], "error": error }),
+                };
+                let stream = stream.get_mut();
+                stream
+                    .write_all(format!("{reply}\n").as_bytes())
+                    .await
+                    .unwrap();
+                while let Some(events) = &mut events
+                    && events.recv().await.is_ok()
+                {
+                    let _ = stream.write_all(b"{\"event\":\"pane_updated\"}\n").await;
+                }
+            });
+        }
+    });
+    (requests, changed)
+}
+
+#[tokio::test]
+async fn a_first_message_a_new_session_cannot_take_yet_leaves_it_open_and_named() {
+    let home = Home::new("asks-first");
+    let shown = Arc::new(std::sync::Mutex::new(Asking {
+        status: "blocked",
+        screen: Some(TRUST.into()),
+        started: false,
+    }));
+    let (mut herdr, _changed) = start_asking_herdr(&home.0, shown.clone());
+    let addr = start_hub(&home.0).await;
+    let folder = home.0.join("proj");
+    std::fs::create_dir_all(&folder).unwrap();
+    let code = pair(&home.0, "laptop", true);
+    let mut hub = Connection::connect(&addr, &code).await.unwrap();
+    online_sessions(&mut hub).await;
+
+    let open = Command::NewSession {
+        cwd: folder.to_str().unwrap().into(),
+        harness: Some("claude".into()),
+        text: Some("fix the tests".into()),
+    };
+    let ServerMessage::SessionOpened {
+        session, unsent, ..
+    } = hub.call(open).await.unwrap()
+    else {
+        panic!("the opened session was not named");
+    };
+    assert_eq!(session, "term_new");
+    assert_eq!(
+        unsent.as_deref(),
+        Some("It is asking something first. Answer it, then send.")
+    );
+    let methods: Vec<_> = [(); 3]
+        .iter()
+        .map(|()| herdr.try_recv().unwrap()["method"].clone())
+        .collect();
+    assert_eq!(
+        methods,
+        ["workspace.create", "agent.start", "agent.prompt"],
+        "one session, and the message tried once"
+    );
+
+    // Once it is answered, a first message goes as one.
+    shown.lock().unwrap().status = "idle";
+    let ServerMessage::SessionOpened { unsent, .. } = hub
+        .call(Command::NewSession {
+            cwd: folder.to_str().unwrap().into(),
+            harness: Some("claude".into()),
+            text: Some("fix the tests".into()),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("the session did not open");
+    };
+    assert_eq!(unsent, None);
+}
+
+#[tokio::test]
+async fn an_answer_reaches_only_the_question_it_was_meant_for() {
+    let home = Home::new("answer");
+    let shown = Arc::new(std::sync::Mutex::new(Asking {
+        status: "blocked",
+        screen: Some(TRUST.into()),
+        started: true,
+    }));
+    let (mut herdr, _changed) = start_asking_herdr(&home.0, shown.clone());
+    let addr = start_hub(&home.0).await;
+    let session = || "term_new".to_owned();
+
+    // Seeing what it asks is reading; answering is not.
+    let watcher = pair(&home.0, "tablet", false);
+    let mut watcher = Connection::connect(&addr, &watcher).await.unwrap();
+    let ServerMessage::Question {
+        question: Some(asked),
+        ..
+    } = watcher
+        .call(Command::Question { session: session() })
+        .await
+        .unwrap()
+    else {
+        panic!("the question was not read");
+    };
+    assert_eq!(
+        asked.text,
+        "Do you trust the files in this folder?\n\n/work/proj"
+    );
+    let choices: Vec<_> = asked
+        .choices
+        .iter()
+        .map(|c| (c.key.as_str(), c.label.as_str()))
+        .collect();
+    assert_eq!(choices, [("1", "Yes, proceed"), ("2", "No, exit")]);
+    let answer = |seen: &str| Command::Answer {
+        session: session(),
+        seen: seen.into(),
+        keys: vec!["1".into()],
+    };
+    let ServerMessage::Failed { message, .. } = watcher.call(answer(&asked.seen)).await.unwrap()
+    else {
+        panic!("a read-only device answered");
+    };
+    assert_eq!(message, "this device is paired read-only");
+
+    let code = pair(&home.0, "laptop", true);
+    let mut hub = Connection::connect(&addr, &code).await.unwrap();
+    let mut refreshed = async |seen: &str| match hub.call(answer(seen)).await.unwrap() {
+        ServerMessage::Question { question, .. } => question,
+        other => panic!("keys were pressed: {other:?}"),
+    };
+
+    // Answered elsewhere, and now asking something else.
+    let other = TRUST.replace("trust the files in this folder", "allow `rm -rf target`");
+    shown.lock().unwrap().screen = Some(other);
+    let now = refreshed(&asked.seen).await.unwrap();
+    assert!(now.text.contains("rm -rf target"), "{}", now.text);
+    assert_ne!(now.seen, asked.seen);
+    // A screen that cannot be read cannot be checked.
+    shown.lock().unwrap().screen = None;
+    assert_eq!(refreshed(&now.seen).await, None);
+    // Nor is there anything to answer once it went on working.
+    shown.lock().unwrap().screen = Some(TRUST.into());
+    shown.lock().unwrap().status = "working";
+    assert_eq!(refreshed(&asked.seen).await, None);
+    assert!(herdr.try_recv().is_err(), "keys reached a changed question");
+
+    // The same question as seen is answered.
+    shown.lock().unwrap().status = "blocked";
+    let ServerMessage::Done { .. } = hub.call(answer(&asked.seen)).await.unwrap() else {
+        panic!("the answer was not pressed");
+    };
+    let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
+    assert_eq!(sent["method"], "agent.send_keys");
+    assert_eq!(sent["params"], json!({ "target": "w1:p1", "keys": ["1"] }));
 }
 
 #[tokio::test]

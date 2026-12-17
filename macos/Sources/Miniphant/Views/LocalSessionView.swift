@@ -18,6 +18,11 @@ struct LocalSessionView: View {
                     TerminalPane(model: model, terminal: terminal)
                         // A search belongs to the terminal it was typed for.
                         .id(ObjectIdentifier(terminal))
+                    if let held = model.unsent[ref] {
+                        UnsentDock(
+                            model: model, machine: machine, ref: ref, agent: session.agent,
+                            held: held)
+                    }
                 }
             } else if let reason = attachment.failure {
                 RemoteSessionView(model: model, machine: machine, session: session, notice: reason)
@@ -33,11 +38,58 @@ struct LocalSessionView: View {
         .onKeyboardRequest(model) { attachment.terminal?.focus() }
     }
 
+    private var ref: SessionRef { SessionRef(machine: machine.id, session: session.id) }
+
     /// Attaches through the herdr server the machine's hub follows, which is
     /// not necessarily the one this app's own environment points at.
     private func attach() {
         attachment.attach(paneID: session.paneId, socket: machine.herdrSocket)
         attachment.terminal?.onPaneCommand = { [model] in model.perform($0) }
+    }
+
+    /// The first message the session did not take when it opened, under the
+    /// terminal until it is sent: the terminal answers what the harness asks
+    /// first, this sends the message after.
+    private struct UnsentDock: View {
+        let model: AppModel
+        let machine: MachineConnection
+        let ref: SessionRef
+        let agent: String
+        let held: AppModel.UnsentMessage
+
+        @ViewState private var draft: String?
+        @ViewState private var failure: String?
+        @ViewState private var busy = false
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: Space.x8) {
+                Composer(
+                    text: Binding(get: { draft ?? held.text }, set: { draft = $0 }),
+                    placeholder: "Message \(agent)", isEnabled: machine.control && !busy,
+                    focusRequests: 0, onSend: send)
+                if let failure {
+                    ErrorLine(message: failure)
+                } else {
+                    DetailText(held.note)
+                }
+            }
+            .dock()
+        }
+
+        private func send() {
+            let text = (draft ?? held.text).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, !busy else { return }
+            busy = true
+            Task {
+                do {
+                    try await machine.prompt(text, session: ref.session)
+                    model.unsent[ref] = nil
+                } catch {
+                    failure = error.userMessage
+                }
+                busy = false
+            }
+        }
     }
 
     /// The attach process ended; the terminal keeps its last output below.

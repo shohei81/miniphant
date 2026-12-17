@@ -4,6 +4,7 @@ import android.content.res.Resources
 import androidx.annotation.StringRes
 import dev.miniphant.app.call.CallPhase
 import java.io.File
+import uniffi.mphant_ffi.Question
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.Status
 
@@ -50,6 +51,18 @@ val CallPhase.label: Int
         CallPhase.Paused -> R.string.call_paused
         CallPhase.Ended -> R.string.call_ended
     }
+
+/** A blocked session's question as its card shows it: the question, then its choices a line each. */
+val Question.shown: String
+    get() = buildString {
+        append(text)
+        if (choices.isNotEmpty()) append('\n')
+        for (choice in choices) append("\n${choice.key}. ${choice.label}")
+    }
+
+/** The keys a question's card offers: one for each choice, then esc; enter as well where the screen offers none. */
+val Question.answerKeys: List<String>
+    get() = choices.map { it.key }.ifEmpty { listOf("enter") } + "esc"
 
 val Session.kind: SessionStatus
     get() = when (status) {

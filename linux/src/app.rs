@@ -82,6 +82,8 @@ pub struct State {
     pub voice_for_call: bool,
     /// The bot's browser on show, in its chat.
     pub browser: Option<browser::Watch>,
+    /// First messages new sessions did not take yet.
+    pub unsent: HashMap<SessionRef, crate::model::Unsent>,
 }
 
 impl State {
@@ -250,6 +252,7 @@ impl App {
                 voice_machine: None,
                 voice_for_call: false,
                 browser: None,
+                unsent: HashMap::new(),
             }),
             ui: RefCell::new(None),
             dirty: Cell::new(0),

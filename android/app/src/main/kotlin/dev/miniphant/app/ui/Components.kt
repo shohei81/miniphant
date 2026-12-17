@@ -1288,7 +1288,17 @@ fun ApprovalCard(
     val key = ApprovalKey(machine.id, approval.id)
     val browser = remember(approval.title, approval.detail) { browserAsk(approval.title, approval.detail) }
     Card(modifier) {
-        CardHeader(approval.title, stringResource(R.string.approval_asks, asker), onOpen)
+        // Where it would act, unless the browser's page below says so.
+        val destination = approval.destination?.takeIf { browser == null }
+        CardHeader(
+            approval.title,
+            if (destination != null) {
+                stringResource(R.string.approval_asks_at, asker, destination)
+            } else {
+                stringResource(R.string.approval_asks, asker)
+            },
+            onOpen,
+        )
         if (browser != null) {
             BrowserAskParts(browser)
             if (onBrowser != null && bot?.browser == true) {

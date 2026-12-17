@@ -224,6 +224,30 @@ fun rememberTerminal(hubs: HubRepository, key: SessionKey, live: Boolean, lines:
     return TerminalView(text, problem)
 }
 
+/**
+ * Submits [text] to the agent; false when it did not go. An agent [asking]
+ * something takes nothing until it is answered, such as a harness that
+ * stopped on whether to trust the folder before its first message: that
+ * refusal is said in [asksFirst], and the text stays in the field.
+ */
+private suspend fun submit(
+    hubs: HubRepository,
+    key: SessionKey,
+    text: String,
+    asking: Boolean,
+    asksFirst: String,
+    commands: Commands,
+): Boolean {
+    try {
+        hubs.prompt(key, text)
+    } catch (e: HubException) {
+        if (!asking) throw e
+        commands.report(asksFirst)
+        return false
+    }
+    return true
+}
+
 /** The keys that answer an agent's question, as equal buttons in one row. */
 @Composable
 fun AnswerKeys(
@@ -352,6 +376,7 @@ private fun SessionChatPane(
         } else if (machine.readOnly) {
             ReadOnlyLine(rail = Theme.space.x16)
         }
+        val asksFirst = stringResource(R.string.session_asks_first)
         Composer(
             value = prompt,
             onValueChange = onPrompt,
@@ -359,7 +384,7 @@ private fun SessionChatPane(
             onSend = {
                 val text = prompt
                 commands.send {
-                    hubs.prompt(key, text)
+                    if (!submit(hubs, key, text, asking = blocked, asksFirst, commands)) return@send
                     // Only a delivered prompt leaves the field; a refused one stays to be sent again.
                     if (prompt == text) onPrompt("")
                     scope.launch { list.scrollToItem(0) }
@@ -478,6 +503,8 @@ internal fun SessionPane(
                 Modifier.padding(horizontal = Theme.space.x12, vertical = Theme.space.x8),
             )
         }
+        val asksFirst = stringResource(R.string.session_asks_first)
+        val asking = session?.kind == SessionStatus.Blocked
         Composer(
             value = prompt,
             onValueChange = onPrompt,
@@ -485,7 +512,7 @@ internal fun SessionPane(
             onSend = {
                 val text = prompt
                 commands.send {
-                    hubs.prompt(key, text)
+                    if (!submit(hubs, key, text, asking, asksFirst, commands)) return@send
                     // Only a delivered prompt leaves the field; a refused one stays to be sent again.
                     if (prompt == text) onPrompt("")
                 }

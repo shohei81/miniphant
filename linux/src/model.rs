@@ -18,6 +18,15 @@ pub struct SessionRef {
     pub session: String,
 }
 
+/// A first message a new session did not take when it opened, waiting in
+/// its composer until sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unsent {
+    pub text: String,
+    /// Why it was not sent, one line under the composer.
+    pub note: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BotRef {
     pub machine: MachineId,

@@ -179,7 +179,11 @@ private struct ReadingColumn: ViewModifier {
             .environment(\.readingColumn, CGFloat(Layout.column(centre: Double(centre))))
             .frame(maxWidth: .infinity)
             .padding(.horizontal, max(Space.x24 - extra / 2, 0))
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { centre = $0 }
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.width
+            } action: {
+                centre = $0
+            }
     }
 }
 
@@ -778,15 +782,16 @@ struct ApprovalCard: View {
         .accessibilityLabel("Approval: \(pending.approval.title)")
     }
 
-    /// Who asks, and on which machine when there are several.
+    /// Who asks, on which machine when there are several, and where it
+    /// would act unless the browser's page below says so.
     private func asking(_ ask: BrowserAsk?) -> String {
         let asker =
             // In the bot's own chat its machine is already known.
             opensChat && model.machines.count > 1
             ? "\(pending.asker) on \(pending.machine.name)" : pending.asker
-        return ask == nil
-            ? "\(asker) asks before it does this"
-            : "\(asker) asks before it does this in its browser"
+        guard ask == nil else { return "\(asker) asks before it does this in its browser" }
+        let destination = pending.approval.destination.map { " · \($0)" } ?? ""
+        return "\(asker) asks before it does this\(destination)"
     }
 }
 

@@ -308,7 +308,7 @@ struct Terminal {
 impl Terminal {
     fn new(
         app: &Rc<App>,
-        _session: &SessionRef,
+        session: &SessionRef,
         herdr: std::path::PathBuf,
         pane: String,
         socket: String,
@@ -399,7 +399,9 @@ impl Terminal {
         if let Some(attach) = page.attach.borrow().as_ref() {
             attach();
         }
-        let _ = app;
+        if app.state.borrow().unsent.contains_key(session) {
+            page.root.append(&unsent_dock(app, session));
+        }
         // Typing goes to the terminal whenever it comes on screen; it cannot
         // take the focus before it is in the window.
         page.vte.connect_map(|vte| {
@@ -501,6 +503,101 @@ impl Terminal {
     }
 }
 
+/// Puts the first message the session did not take when it opened back in
+/// `composer`, and why in `note`.
+pub fn take_unsent(
+    app: &App,
+    session: &SessionRef,
+    composer: &widgets::Composer,
+    note: &gtk::Label,
+) {
+    let state = app.state.borrow();
+    let held = state.unsent.get(session);
+    if let Some(held) = held
+        && composer.draft().is_empty()
+    {
+        composer.set_draft(&held.text);
+    }
+    note.set_text(held.map_or("", |h| h.note.as_str()));
+    note.set_visible(held.is_some());
+}
+
+/// A message reached the session: its first one waits no longer.
+pub fn sent(app: &App, session: &SessionRef, note: &gtk::Label) {
+    app.state.borrow_mut().unsent.remove(session);
+    note.set_visible(false);
+}
+
+/// Under the terminal, the first message the session did not take when it
+/// opened, until it is sent: the terminal answers what the harness asks
+/// first, this sends the message after.
+fn unsent_dock(app: &Rc<App>, session: &SessionRef) -> gtk::Widget {
+    let agent = app
+        .state
+        .borrow()
+        .machine(&session.machine)
+        .and_then(|m| m.session(&session.session))
+        .map(|s| s.agent.clone())
+        .unwrap_or_default();
+    let composer = widgets::Composer::new(&format!("Message {agent}"));
+    let failure = widgets::error_line("");
+    failure.set_visible(false);
+    let note = widgets::label("", &["detail"]);
+    take_unsent(app, session, &composer, &note);
+    let dock = widgets::vbox(8);
+    dock.append(&composer.root);
+    dock.append(&failure);
+    dock.append(&note);
+    dock.set_margin_bottom(18);
+    let clamp = widgets::reading_clamp(&dock, 32);
+    let (weak, to, held) = (
+        Rc::downgrade(app),
+        session.clone(),
+        Rc::downgrade(&composer),
+    );
+    let (gone, failed) = (clamp.downgrade(), failure.clone());
+    composer.on_send(move |text| {
+        let Some(app) = weak.upgrade() else { return };
+        let command = Command::Prompt {
+            session: to.session.clone(),
+            text: text.clone(),
+        };
+        let (to, held, gone, failed, note) = (
+            to.clone(),
+            held.clone(),
+            gone.clone(),
+            failed.clone(),
+            note.clone(),
+        );
+        app.call(
+            &to.machine.clone(),
+            command,
+            move |app, answer| match answer {
+                Ok(_) => {
+                    sent(app, &to, &note);
+                    if let Some(dock) = gone.upgrade() {
+                        dock.set_visible(false);
+                    }
+                }
+                Err(why) => {
+                    if let Some(composer) = held.upgrade()
+                        && composer.draft().is_empty()
+                    {
+                        composer.set_draft(&text);
+                    }
+                    failed.set_text(&why);
+                    failed.set_visible(true);
+                }
+            },
+        );
+    });
+    // The dock holds its composer for as long as it is shown.
+    clamp.connect_destroy(move |_| {
+        let _ = &composer;
+    });
+    clamp.upcast()
+}
+
 fn regex_escape(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
@@ -570,10 +667,13 @@ impl Remote {
         }
         let failure = widgets::error_line("");
         failure.set_visible(false);
+        let unsent = widgets::label("", &["detail"]);
+        take_unsent(app, session, &composer, &unsent);
         let controls = widgets::vbox(8);
         controls.append(&composer.root);
         controls.append(&keys);
         controls.append(&failure);
+        controls.append(&unsent);
         controls.set_margin_bottom(18);
         let clamp = widgets::reading_clamp(&controls, 32);
         root.append(&clamp);
@@ -634,17 +734,20 @@ impl Remote {
                 return;
             };
             let said = text.clone();
-            let back = Rc::downgrade(&page);
+            let (back, unsent, to) = (Rc::downgrade(&page), unsent.clone(), to.clone());
             app.call(
-                &to.machine,
+                &to.machine.clone(),
                 Command::Prompt {
                     session: to.session.clone(),
                     text,
                 },
-                move |_, answer| {
+                move |app, answer| {
                     if let Some(page) = back.upgrade() {
                         if answer.is_err() && page.composer.draft().is_empty() {
                             page.composer.set_draft(&said);
+                        }
+                        if answer.is_ok() {
+                            sent(app, &to, &unsent);
                         }
                         page.show_failure(answer.err());
                     }

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import uniffi.mphant_ffi.Answered
 import uniffi.mphant_ffi.Approval
 import uniffi.mphant_ffi.ArchiveException
 import uniffi.mphant_ffi.Bot
@@ -33,6 +34,7 @@ import uniffi.mphant_ffi.HubObserver
 import uniffi.mphant_ffi.ImportOutcome
 import uniffi.mphant_ffi.Machine
 import uniffi.mphant_ffi.Notice
+import uniffi.mphant_ffi.Question
 import uniffi.mphant_ffi.Routine
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.SessionChatListener
@@ -292,8 +294,18 @@ class HubRepository(
      * (`claude`, `codex`, ...) or a plain shell when null. Returns it.
      */
     @Throws(HubException::class)
-    suspend fun newSession(machineId: String, cwd: String, harness: String?): SessionKey =
-        SessionKey(machineId, hub(machineId).newSession(cwd, harness))
+    suspend fun openSession(machineId: String, cwd: String, harness: String?): SessionKey =
+        SessionKey(machineId, hub(machineId).openSession(cwd, harness, null).session)
+
+    /** What [session] asks now, read from its terminal; null when it waits for nothing. */
+    @Throws(HubException::class)
+    suspend fun question(session: SessionKey): Question? =
+        hub(session.machineId).question(session.sessionId)
+
+    /** Presses [keys] in [session] if it still asks the question [seen], which the hub reads again first. */
+    @Throws(HubException::class)
+    suspend fun answer(session: SessionKey, seen: String, keys: List<String>): Answered =
+        hub(session.machineId).answer(session.sessionId, seen, keys)
 
     @Throws(HubException::class)
     suspend fun keys(session: SessionKey, keys: List<String>) =

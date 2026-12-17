@@ -852,7 +852,7 @@ impl Hub {
         if rule == Rule::Refuse {
             bail!("`{tool}` is never done for a bot; ask the user to do it themselves");
         }
-        let judgement = {
+        let (judgement, url) = {
             let mut run = slot.run.lock().await;
             let plan = screen::plan(tool, arguments).map_err(anyhow::Error::msg)?;
             let server = self.browser_run(&slot, app, &mut run).await?;
@@ -862,13 +862,14 @@ impl Hub {
             let chrome = self.browser_open(&slot).await?;
             let page = slot.page.lock().expect("page lock").clone();
             let (facts, payment) = ask_page(&slot, &chrome, &page, &plan).await;
-            match screen::judge(&plan, &page, &facts, payment) {
+            let judgement = match screen::judge(&plan, &page, &facts, payment) {
                 Judgement::Allow if rule == Rule::Ask => Judgement::Ask {
                     title: tool.to_owned(),
                     detail: serde_json::to_string_pretty(arguments)?,
                 },
                 judgement => judgement,
-            }
+            };
+            (judgement, page.url)
         };
         match judgement {
             Judgement::Allow => {}
@@ -876,7 +877,7 @@ impl Hub {
             // The browser is not held while the user thinks.
             Judgement::Ask { title, detail } => {
                 match self
-                    .ask(Some(bot), format!("{NAME}: {title}"), detail)
+                    .ask(Some(bot), format!("{NAME}: {title}"), detail, Some(url))
                     .await
                 {
                     Verdict::Allowed => {}

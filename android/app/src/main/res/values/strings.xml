@@ -14,6 +14,12 @@
     <string name="deny">Deny</string>
     <string name="approval_from_device">A device</string>
     <string name="approval_asks">%1$s asks before it does this</string>
+    <string name="approval_asks_at">%1$s asks before it does this · %2$s</string>
+    <string name="open_diff">Open diff</string>
+    <string name="open_terminal">Open terminal</string>
+    <string name="question_changed">It asks something else now; nothing was pressed</string>
+    <string name="question_gone">It no longer asks that; nothing was pressed</string>
+    <string name="session_asks_first">It is asking something first. Answer it, then send.</string>
     <string name="session_waits">%1$s on %2$s waits for an answer</string>
     <string name="answer_unsent">The answer did not reach the machine. Try again.</string>
     <string name="no_sessions">No sessions</string>

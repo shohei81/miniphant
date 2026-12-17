@@ -45,7 +45,7 @@ fun NewSessionScreen(
     val chosen = folder.trim()
 
     fun open(harness: String?) = commands.send {
-        val session = hubs.newSession(machine.id, chosen, harness)
+        val session = hubs.openSession(machine.id, chosen, harness)
         prefs.edit { putString(key, rememberingFolder(chosen, recent).joinToString("\n")) }
         onOpened(session.takeIf { harness != null })
     }

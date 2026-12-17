@@ -18,6 +18,7 @@ pub use worktree::{
 use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use mphant_client::{Client, ImportChoices, Imported, Observer, TransferError};
@@ -376,9 +377,71 @@ pub struct Approval {
     /// The exact arguments or input, shortened if very long; may be empty.
     /// Show it: it is what the user approves.
     pub detail: String,
+    /// Where it would act: the app's server, the page the browser is on,
+    /// or the folder a harness works in. Absent from hubs that do not say.
+    pub destination: Option<String>,
     /// When it last did something, in seconds since the Unix epoch; absent
     /// from hubs that do not say.
     pub active_at: Option<u64>,
+}
+
+/// A session [`Hub::open_session`] opened.
+#[derive(uniffi::Record)]
+pub struct OpenedSession {
+    pub session: String,
+    /// When the first message was not sent: why, a sentence to show beside
+    /// it, e.g. that the harness asks something first. Put the message back
+    /// in the session's composer.
+    pub unsent: Option<String>,
+}
+
+/// What a blocked session asks, as its terminal shows it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Question {
+    /// The question and what it is about, e.g. the command it would run;
+    /// the end of the screen when it cannot be told apart. Monospace.
+    pub text: String,
+    /// The answers the screen offers, in order; may be empty.
+    pub choices: Vec<Choice>,
+    /// Pass it to [`Hub::answer`].
+    pub seen: String,
+}
+
+/// One answer a [`Question`] offers.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Choice {
+    /// The key that picks it, e.g. `1` or `y`.
+    pub key: String,
+    /// What the screen calls it.
+    pub label: String,
+}
+
+impl From<mphant_protocol::Question> for Question {
+    fn from(q: mphant_protocol::Question) -> Self {
+        Self {
+            text: q.text,
+            choices: q
+                .choices
+                .into_iter()
+                .map(|c| Choice {
+                    key: c.key,
+                    label: c.label,
+                })
+                .collect(),
+            seen: q.seen,
+        }
+    }
+}
+
+/// What became of an [`Hub::answer`].
+#[derive(Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Answered {
+    /// The keys were pressed.
+    Pressed,
+    /// Nothing was pressed: the question changed, was answered elsewhere or
+    /// could not be read again. Show this one instead; `None` when the
+    /// session waits for nothing now, or cannot be read.
+    Changed { question: Option<Question> },
 }
 
 #[derive(uniffi::Enum)]
@@ -665,6 +728,10 @@ pub enum HubError {
     Refused { message: String },
 }
 
+/// How much of a blocked session's screen is read for its question, where
+/// the hub is too old to read it.
+const QUESTION_LINES: u32 = 40;
+
 /// The error for an answer that is not the one asked for.
 fn refused(answer: ServerMessage) -> HubError {
     match answer {
@@ -806,6 +873,8 @@ struct Bridge {
     observer: Arc<dyn HubObserver>,
     listeners: Listeners,
     watcher: Watcher,
+    /// The hub's protocol version as it last said, shared with [`Hub`].
+    protocol: Arc<AtomicU32>,
 }
 
 impl Bridge {
@@ -835,6 +904,7 @@ impl Observer for Bridge {
     }
 
     fn machine_changed(&self, machine: mphant_client::Machine) {
+        self.protocol.store(machine.protocol, Ordering::Relaxed);
         self.observer.machine_changed(Machine {
             name: machine.name,
             protocol: machine.protocol,
@@ -899,6 +969,7 @@ impl Observer for Bridge {
                     bot: a.bot,
                     title: a.title,
                     detail: a.detail,
+                    destination: a.destination,
                     active_at: a.active_at,
                 })
                 .collect(),
@@ -1042,9 +1113,28 @@ pub struct Hub {
     client: Client,
     listeners: Listeners,
     watcher: Watcher,
+    protocol: Arc<AtomicU32>,
 }
 
 impl Hub {
+    /// Whether the hub knows `command`, as far as it last said.
+    fn knows(&self, command: &Command) -> bool {
+        command.since() <= self.protocol.load(Ordering::Relaxed)
+    }
+
+    /// What the session asks, read from its screen here: for a hub too old
+    /// to read it itself.
+    async fn question_read_here(&self, session: &str) -> Result<Option<Question>, HubError> {
+        let screen = self
+            .call(Command::Read {
+                session: session.to_owned(),
+                lines: QUESTION_LINES,
+            })
+            .await?
+            .unwrap_or_default();
+        Ok(mphant_protocol::question::read(&screen).map(Into::into))
+    }
+
     async fn call(&self, command: Command) -> Result<Option<String>, HubError> {
         match self.client.call(command).await? {
             ServerMessage::Text { text, .. } => Ok(Some(text)),
@@ -1066,15 +1156,18 @@ impl Hub {
         let _runtime = RUNTIME.enter();
         let listeners = Listeners::default();
         let watcher = Watcher::default();
+        let protocol = Arc::new(AtomicU32::new(0));
         let bridge = Bridge {
             observer,
             listeners: listeners.clone(),
             watcher: watcher.clone(),
+            protocol: protocol.clone(),
         };
         Ok(Arc::new(Self {
             client: Client::start(link, Arc::new(bridge)),
             listeners,
             watcher,
+            protocol,
         }))
     }
 
@@ -1131,23 +1224,99 @@ impl Hub {
 
     /// Opens a session in herdr on the hub's machine, in `cwd`, running
     /// `harness` (`claude`, `codex`, `opencode`, `omp`, ...) or a plain
-    /// shell without one, and returns its session id. Needs a hub of
-    /// protocol 10.
-    pub async fn new_session(
+    /// shell without one, and sends `text` to its harness as the first
+    /// message. Once the session is open this returns it, also when the
+    /// message could not be sent, e.g. because the harness asks something
+    /// first: select it, and put `text` back in its composer with
+    /// `unsent`. Needs a hub of protocol 10.
+    pub async fn open_session(
         &self,
         cwd: String,
         harness: Option<String>,
-    ) -> Result<String, HubError> {
-        match self
-            .client
-            .call(Command::NewSession { cwd, harness })
-            .await?
-        {
-            ServerMessage::SessionOpened { session, .. } => Ok(session),
-            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
-            other => Err(HubError::Refused {
-                message: format!("unexpected answer: {other:?}"),
-            }),
+        text: Option<String>,
+    ) -> Result<OpenedSession, HubError> {
+        let text = text.filter(|_| harness.is_some());
+        let whole = Command::NewSession {
+            cwd: cwd.clone(),
+            harness: harness.clone(),
+            text: text.clone(),
+        };
+        // A hub that would drop the message gets it as a prompt after.
+        let (command, prompt) = match self.knows(&whole) {
+            true => (whole, None),
+            false => (
+                Command::NewSession {
+                    cwd,
+                    harness,
+                    text: None,
+                },
+                text,
+            ),
+        };
+        let (session, unsent) = match self.client.call(command).await? {
+            ServerMessage::SessionOpened {
+                session, unsent, ..
+            } => (session, unsent),
+            other => return Err(refused(other)),
+        };
+        let unsent = match prompt {
+            Some(text) => match self.prompt(session.clone(), text).await {
+                Ok(()) => None,
+                Err(e) => Some(e.to_string()),
+            },
+            None => unsent,
+        };
+        Ok(OpenedSession { session, unsent })
+    }
+
+    /// What a blocked session asks, read from its terminal now: the
+    /// question, and the answers it offers. `None` when it waits for
+    /// nothing.
+    pub async fn question(&self, session: String) -> Result<Option<Question>, HubError> {
+        let command = Command::Question {
+            session: session.clone(),
+        };
+        if !self.knows(&command) {
+            return self.question_read_here(&session).await;
+        }
+        match self.client.call(command).await? {
+            ServerMessage::Question { question, .. } => Ok(question.map(Into::into)),
+            other => Err(refused(other)),
+        }
+    }
+
+    /// Presses `keys` in the session's terminal if it still asks the
+    /// question `seen` ([`Question::seen`]), which the hub reads again
+    /// first. Otherwise nothing is pressed, and the answer is what it asks
+    /// now.
+    pub async fn answer(
+        &self,
+        session: String,
+        seen: String,
+        keys: Vec<String>,
+    ) -> Result<Answered, HubError> {
+        let command = Command::Answer {
+            session: session.clone(),
+            seen: seen.clone(),
+            keys: keys.clone(),
+        };
+        if self.knows(&command) {
+            return match self.client.call(command).await? {
+                ServerMessage::Done { .. } => Ok(Answered::Pressed),
+                ServerMessage::Question { question, .. } => Ok(Answered::Changed {
+                    question: question.map(Into::into),
+                }),
+                other => Err(refused(other)),
+            };
+        }
+        // An older hub cannot check; this side does, just before.
+        let now = self.question_read_here(&session).await.unwrap_or(None);
+        match now {
+            Some(question) if question.seen == seen => {
+                self.keys(session, keys).await?;
+                Ok(Answered::Pressed)
+            }
+            question => Ok(Answered::Changed { question }),
         }
     }
 
