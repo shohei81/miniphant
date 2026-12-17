@@ -694,7 +694,7 @@ fn install_hint(name: &str, title: &str, program: &str) -> String {
     }
 }
 
-enum Found {
+pub(crate) enum Found {
     Runnable(PathBuf),
     /// A file of that name, but none that may be run.
     NotExecutable(PathBuf),
@@ -703,7 +703,7 @@ enum Found {
 
 /// Where `program` would be started from, searched like `execvp` does:
 /// the first executable file of that name in `path`.
-fn find(path: Option<&std::ffi::OsStr>, program: &str) -> Found {
+pub(crate) fn find(path: Option<&std::ffi::OsStr>, program: &str) -> Found {
     let mut found = Found::Nothing;
     for dir in path.map(std::env::split_paths).into_iter().flatten() {
         // An empty entry is the current directory, which the hub does not
@@ -850,6 +850,49 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn find_takes_the_first_executable_in_path_order() {
+        let root = temp("find");
+        let (first, second) = (root.join("a"), root.join("b"));
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        let only_first = std::env::join_paths([&first]).unwrap();
+        let both = std::env::join_paths([&first, &second]).unwrap();
+        let runnable = |path: &std::ffi::OsStr| match find(Some(path), "engine") {
+            Found::Runnable(at) => Some(at),
+            _ => None,
+        };
+
+        script(&first, "engine", "", 0o644);
+        assert!(
+            matches!(find(Some(&only_first), "engine"), Found::NotExecutable(at) if at == first.join("engine"))
+        );
+        script(&second, "engine", "", 0o755);
+        assert_eq!(runnable(&both), Some(second.join("engine")));
+        script(&first, "engine", "", 0o755);
+        assert_eq!(runnable(&both), Some(first.join("engine")));
+        assert_eq!(runnable(&only_first), Some(first.join("engine")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn find_skips_empty_entries_and_needs_a_path() {
+        let root = temp("find-empty");
+        script(&root, "engine", "", 0o755);
+        // An empty entry would be the current directory; it is never searched.
+        assert!(matches!(
+            find(Some(std::ffi::OsStr::new(":")), "engine"),
+            Found::Nothing
+        ));
+        let mut with_empty = std::ffi::OsString::from(":");
+        with_empty.push(&root);
+        assert!(
+            matches!(find(Some(&with_empty), "engine"), Found::Runnable(at) if at == root.join("engine"))
+        );
+        assert!(matches!(find(None, "engine"), Found::Nothing));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     fn temp(name: &str) -> PathBuf {
