@@ -414,10 +414,12 @@ when it is done, or the text it said (a warning about the bot it made or
 changed). A refusal is `HubError::Refused` in the hub's words; an answer
 of the wrong kind is always a `Protocol` error, where some commands used
 to take it for an empty list or a refusal. The FFI only turns the readings
-into its UniFFI records (`From` impls, each tested). `mph` reads its
-answers through one helper (`reply` in `main.rs`): a refusal is an error
-in the hub's words, and any other unexpected answer is `unexpected answer:
-…`, naming it.
+into its UniFFI records (`From` impls, each tested). In `mph`, making a
+bot from a role, the connector list, connector sign-in and the skills read
+their answers through one helper (`reply` in `main.rs`): a refusal is an
+error in the hub's words, and any other unexpected answer is `unexpected
+answer: …`, naming it. The rest (voice, engines, roles, history, call,
+inbox and notify's fallback) still ignore an answer of another kind.
 
 **Keep-alive.** `mphant_client::Client` pings the hub after 20 s without a
 word from it, and counts the connection as lost when 10 s more pass without
