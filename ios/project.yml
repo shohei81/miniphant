@@ -1,0 +1,105 @@
+# The Xcode project of the iOS app, for XcodeGen (`xcodegen generate` here).
+# The generated Miniphant.xcodeproj and Info.plist are git-ignored: this file
+# is the one that is edited. ios/README.md has the commands.
+name: Miniphant
+options:
+  bundleIdPrefix: dev.miniphant
+  deploymentTarget:
+    # Keep in step with IPHONEOS_DEPLOYMENT_TARGET in build-rust.sh.
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.2"
+    CURRENT_PROJECT_VERSION: "1"
+    # The app's bundle id; the other targets' derive from it. A phone signed
+    # with a free personal team needs one of its own:
+    # xcodebuild ... MPH_BUNDLE_ID=dev.miniphant.ios.<you>
+    MPH_BUNDLE_ID: dev.miniphant.ios
+    # The C module of the client core's bindings, from build-rust.sh.
+    SWIFT_INCLUDE_PATHS: $(SRCROOT)/Generated/include
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+packages:
+  # The rules shared with the Mac app.
+  MiniphantShared:
+    path: ../apple
+targets:
+  # The Swift bindings of crates/mphant-ffi over its static libraries.
+  MphantFFI:
+    type: framework.static
+    platform: iOS
+    sources:
+      - Generated/MphantFFI
+    dependencies:
+      - framework: Generated/MphantFFI.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(MPH_BUNDLE_ID).ffi
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+  Miniphant:
+    type: application
+    platform: iOS
+    sources:
+      - Miniphant
+      # One conversation as far as this device has seen it: the Mac's own
+      # file, used as it is.
+      - path: ../macos/Sources/Miniphant/Model/ChatLog.swift
+        group: Miniphant/Model
+    dependencies:
+      - target: MphantFFI
+      - package: MiniphantShared
+        product: NotificationRules
+      - package: MiniphantShared
+        product: SessionRules
+      - package: MiniphantShared
+        product: LayoutRules
+      - package: MiniphantShared
+        product: ConnectionRules
+    info:
+      path: Miniphant/Info.plist
+      properties:
+        CFBundleDisplayName: Miniphant
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: Miniphant reads a pairing link from the QR code a machine shows.
+        NSLocalNetworkUsageDescription: Miniphant reaches the hub on a machine on this network.
+        # TLS only, which is exempt.
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(MPH_BUNDLE_ID)
+        # Phone first: iPhone only; an iPad runs it as an iPhone app.
+        TARGETED_DEVICE_FAMILY: "1"
+  MiniphantTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - MiniphantTests
+    dependencies:
+      - target: Miniphant
+      - package: MiniphantShared
+        product: NotificationRules
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(MPH_BUNDLE_ID).tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Miniphant:
+    build:
+      targets:
+        Miniphant: all
+        MiniphantTests: [test]
+    test:
+      targets:
+        - MiniphantTests

@@ -1,0 +1,5 @@
+# What build-rust.sh and XcodeGen produce.
+/Generated/
+/Miniphant.xcodeproj/
+/Miniphant/Info.plist
+/build/
