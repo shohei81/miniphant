@@ -431,11 +431,19 @@ pub mod relay {
         Close { c: u32 },
         /// hub → relay, only to a relay that said `mcp` when registered:
         /// whether the relay may pass MCP requests for this hub on. Off
-        /// until the hub says on, at every registration.
-        Mcp { on: bool },
-        /// relay → hub: one HTTP request to `/mcp/<hub id>`, as request
-        /// `r` (a random u32, unique among those not yet ended). Header
-        /// names in lower case; only those MCP needs are passed on.
+        /// until the hub says on, at every registration. `oauth`: the hub
+        /// answers OAuth's routes too, told apart by
+        /// [`McpRequest::path`](Control::McpRequest); a relay passes them
+        /// on only to a hub that says so.
+        Mcp {
+            on: bool,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            oauth: bool,
+        },
+        /// relay → hub: one HTTP request to `/mcp/<hub id>`, or to one of
+        /// OAuth's routes beside it, as request `r` (a random u32, unique
+        /// among those not yet ended). Header names in lower case; only
+        /// those MCP needs are passed on.
         McpRequest {
             r: u32,
             method: String,
@@ -443,6 +451,17 @@ pub mod relay {
             headers: std::collections::BTreeMap<String, String>,
             #[serde(default)]
             body: String,
+            /// Which OAuth route, relative to the hub's public URL:
+            /// `/.well-known/oauth-protected-resource`,
+            /// `/.well-known/oauth-authorization-server`, `/authorize`,
+            /// `/authorize/wait`, `/token` or `/revoke`. None for `/mcp`
+            /// itself.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            path: Option<String>,
+            /// The raw query string, still encoded, on the two
+            /// `/authorize` routes only.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            query: Option<String>,
         },
         /// relay → hub: the client of request `r` went away.
         McpCancel { r: u32 },
@@ -2489,11 +2508,42 @@ mod tests {
                 method: "POST".into(),
                 headers: Default::default(),
                 body: String::new(),
+                path: None,
+                query: None,
             }
         );
+        let authorize: relay::Control = serde_json::from_str(
+            r#"{"t":"mcp_request","r":4,"method":"GET","path":"/authorize","query":"a=1"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            authorize,
+            relay::Control::McpRequest { path: Some(p), query: Some(q), .. } if p == "/authorize" && q == "a=1"
+        ));
         assert_eq!(
-            serde_json::to_string(&relay::Control::Mcp { on: true }).unwrap(),
-            r#"{"t":"mcp","on":true}"#
+            serde_json::to_string(&relay::Control::Mcp {
+                on: true,
+                oauth: true
+            })
+            .unwrap(),
+            r#"{"t":"mcp","on":true,"oauth":true}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&relay::Control::Mcp {
+                on: false,
+                oauth: false
+            })
+            .unwrap(),
+            r#"{"t":"mcp","on":false}"#
+        );
+        // From a hub older than OAuth through the relay.
+        let older: relay::Control = serde_json::from_str(r#"{"t":"mcp","on":true}"#).unwrap();
+        assert_eq!(
+            older,
+            relay::Control::Mcp {
+                on: true,
+                oauth: false
+            }
         );
         assert_eq!(
             relay::mcp_url("127.0.0.1:8787", "ab"),

@@ -9,10 +9,10 @@ sent, shared, posted or deleted unless the user approves it on one of their
 own devices, and paying is never done for a bot. It also records what is
 built: phase 1, a local server off by default; phase 2, the same server
 reached through the owner's own relay, also off by default (Through your
-relay, below); and the hub side of phase 3, OAuth on the loopback server,
-with the relay's part written down as a contract (OAuth through the relay,
-below). The vendors' pages were read on 2026-12-17; nothing here was
-tried with a real Grok Bot or ChatGPT account.
+relay, below); and phase 3, OAuth, on the loopback server and through the
+relay (OAuth through the relay, below), also off by default. The vendors'
+pages were read on 2026-12-17; nothing here was tried with a real Grok Bot
+or ChatGPT account.
 
 ## In short
 
@@ -21,12 +21,12 @@ tried with a real Grok Bot or ChatGPT account.
 | Transport | MCP Streamable HTTP, one endpoint `/mcp`, POST only. Revisions 2024-11-05 to 2025-11-25 (with `initialize`), the ones `mph mcp` speaks. No protocol session. |
 | Who calls | A **client**: one remote agent, holding one token, acting as one bot. |
 | Auth, phase 1 | A per-client bearer token, `mphmcp_` and 64 hex digits, made on the hub machine with `mphd mcp token new`. The hub keeps its SHA-256 only. |
-| Auth, phase 3 | OAuth 2.1 as the MCP authorization spec has it: the hub is resource and authorization server, clients are registered by the owner with `mphd mcp oauth new` (no DCR), PKCE S256 only, the user consents on a paired device, 1-hour access tokens and rotating refresh tokens kept as digests in `mcp-oauth.json`. Served on the loopback listener once a client is registered; through the relay next (OAuth 2.1, below). |
+| Auth, phase 3 | OAuth 2.1 as the MCP authorization spec has it: the hub is resource and authorization server, clients are registered by the owner with `mphd mcp oauth new` (no DCR), PKCE S256 only, the user consents on a paired device, 1-hour access tokens and rotating refresh tokens kept as digests in `mcp-oauth.json`. Served once a client is registered, on the loopback listener and, with `mphd relay mcp on`, through the relay (OAuth 2.1, below). |
 | Exposure | Loopback only (`MPHANT_MCP_LISTEN=127.0.0.1:<port>`), off when unset, a non-loopback address refused. From outside only through the owner's own relay, at `https://<relay>/mcp/<hub id>`, after `mphd relay mcp on`; the relay terminates TLS and so reads MCP traffic. Never an open port. |
 | Tools | An explicit allow-list per client, of tool names as `mph mcp` lists them. Anything else does not exist for the client. |
 | Approvals | Unchanged: the hub's own (`Hub::bot_tool`). Outward calls wait for the user on their devices; the request names the client (`mail: send_mail (for grok, over MCP)`). |
 | Revocation | `mphd mcp token revoke <client>`; the registry is read on every request, so the next request is refused. `mphd relay mcp off` closes the relay path for every client. |
-| Limits | On the relay: 60 requests a minute per token, 16 requests at once per hub, 1 MiB per request (Worker vars). On the hub: 16 connections, 1 MiB, the token, the allow-list and approvals. |
+| Limits | On the relay: 60 requests a minute per token, 16 requests at once per hub, 1 MiB per request, and for the unauthenticated OAuth routes 30 requests a minute and 4 at once per hub (Worker vars). On the hub: 16 connections, 1 MiB, the token, the allow-list and approvals. |
 | Logging | One line per refused request and per tool call, naming the client and tool, never the token or arguments. |
 
 ## What the consumer agents speak
@@ -85,7 +85,10 @@ on your devices as it always does.
    Pointing the hub at another relay turns MCP off again.
 3. Make a token per client: `mphd mcp token new grok --bot pal --tools
    remember,mail__read_note`. Give the client the URL that `mphd relay mcp
-   on` printed and the header `Authorization: Bearer <token>`.
+   on` printed and the header `Authorization: Bearer <token>`. For a client
+   that signs in with OAuth instead (ChatGPT), register it with `mphd mcp
+   oauth new` and give it the same URL with the client id; it finds the
+   rest itself (OAuth through the relay, below).
 
 `mphd relay mcp status` shows whether it is on, the URL, and whether the
 relay carries MCP for the hub.
@@ -99,8 +102,10 @@ Revoke a token you think was copied, and make a new one.
 
 **Limits.** The relay allows 60 requests a minute per token (`MCP_RATE`),
 16 requests at once per hub (`MCP_OPEN`) and 1 MiB per request
-(`MCP_BODY`), answering `429` or `413` above them; they are Worker
-variables in `relay/wrangler.jsonc`. The counts are kept in memory, so a
+(`MCP_BODY`), and on the OAuth routes, which carry no token to count by,
+30 requests a minute per hub (`MCP_OAUTH_RATE`) and 4 at once, answering
+`429` or `413` above them; they are Worker variables in
+`relay/wrangler.jsonc`. The counts are kept in memory, so a
 relay that has been idle long enough to leave memory starts counting
 afresh. The hub's own checks apply behind them.
 
@@ -190,14 +195,13 @@ The hub becomes both resource server and authorization server for its
 `/mcp` URL. `crates/mphantd/src/oauth_server.rs` holds the documents,
 checks and token rules below as pure, unit-tested functions, and serves
 them (`Site`) on the loopback listener of phase 1, at
-`http://127.0.0.1:<port>/mcp`. Through the relay, at its public URL, is
-next; the hub's half of that is written down in
-[OAuth through the relay](#oauth-through-the-relay).
+`http://127.0.0.1:<port>/mcp`, and through the relay at its public URL
+([OAuth through the relay](#oauth-through-the-relay)).
 
-It is off by default, as phase 1 is: OAuth's paths exist only while the
-loopback listener is on (`MPHANT_MCP_LISTEN`) and at least one OAuth client
-is registered. Until then they answer `404`, and a `401` from `/mcp` names
-no metadata.
+It is off by default, as phases 1 and 2 are: OAuth's paths exist only
+while the loopback listener is on (`MPHANT_MCP_LISTEN`) or the relay path
+is (`mphd relay mcp on`), and at least one OAuth client is registered.
+Until then they answer `404`, and a `401` from `/mcp` names no metadata.
 
 ### Addresses
 
@@ -233,7 +237,7 @@ On loopback the same paths sit under `http://127.0.0.1:<port>`:
 apply to them as to `/mcp`, so a page in the user's browser can reach the
 sign-in page only by navigating to it, never by script. Loopback is no
 use to ChatGPT, which needs a public HTTPS URL; it is there so the whole
-flow runs and is tested on the hub before the relay carries it.
+flow runs and is tested on the hub alone.
 
 ### Clients: registered by the owner
 
@@ -343,17 +347,17 @@ there is no signing key either.
 - The owner: `mphd mcp oauth revoke <client>` (or `mphd mcp token revoke
   <client>`, which takes either kind) removes the client with all its
   grants; the store is read on every request, so its next one is refused.
-- `mphd relay mcp off` will close every OAuth endpoint with `/mcp` once the
-  relay carries them.
+- `mphd relay mcp off` closes every OAuth endpoint at the relay with
+  `/mcp`.
 - Grants that ran out are dropped from the store whenever a token is
   issued.
 
 ### Beside bearer tokens
 
-- `/mcp` on loopback takes `mphmcp_` (phase 1) and `mphat_` tokens, with
-  the same allow-list, the same `Hub::bot_tool` calls and the same
-  approvals naming the client (`mail: send_mail (for chatgpt, over MCP)`).
-  Through the relay it takes `mphmcp_` only until the relay carries OAuth.
+- `/mcp`, on loopback and through the relay, takes `mphmcp_` (phase 1) and
+  `mphat_` tokens, with the same allow-list, the same `Hub::bot_tool` calls
+  and the same approvals naming the client (`mail: send_mail (for chatgpt,
+  over MCP)`). An access token works only at the URL it was issued for.
   A client is either kind, and the names share one namespace: `mphd mcp
   token new` and `mphd mcp oauth new` refuse a name the other kind has. A
   Grok Bot set up with a static header never sees OAuth.
@@ -372,14 +376,14 @@ there is no signing key either.
 
 ### OAuth through the relay
 
-The contract for the relay's side, to land next; nothing in `relay/`
-changes until then, and the hub refuses `mphat_` through the relay until
-both halves are in.
+The contract between hub and relay for OAuth, built on both sides
+(`relay/src/index.ts`, `relay.rs`). Under the hub's public URL
+`https://<relay>/mcp/<hub id>` (`<resource>` below), only where the relay
+carries MCP for the hub at all (`SELF_DEPLOYED`, the hub in `HUBS`), else
+`404`; while the hub has not turned MCP on, `403`, and `503` while it is
+not connected, as for `/mcp`:
 
-**Routes.** Under the hub's public URL `https://<relay>/mcp/<hub id>`
-(`<resource>` below), only while the relay passes MCP on for the hub
-(`SELF_DEPLOYED`, the hub in `HUBS`, and the hub said `{"t":"mcp","on":
-true}`), else `404` as for `/mcp` today:
+**Routes.**
 
 | Path at the relay | Method | Authenticated by | Forwarded as `path` |
 | --- | --- | --- | --- |
@@ -391,21 +395,28 @@ true}`), else `404` as for `/mcp` today:
 | `<resource>/revoke` | POST | client id, secret, checked by the hub | `/revoke` |
 | `<resource>` | POST | `Bearer mphmcp_…` or `Bearer mphat_…` | (none, as today) |
 
-Any other method is `405` at the relay. Every route goes to the hub as
-today's `mcp_request`, with two new fields that an older hub ignores:
-`path` (the last column; absent for `/mcp` itself) and `query` (the raw
-query string, only on the two `/authorize` routes; dropped elsewhere). A
-hub that does not know `path` would answer an OAuth route as `/mcp`, so the
-relay forwards OAuth routes only to a hub that said `"oauth": true` beside
-`"on": true` in its `mcp` message; to any other hub they are `404`. The
-answer comes back as today (`mcp_head`, `mcp_data`, `mcp_end`), the hub
-choosing status and headers, `Location` on a `303` included; the relay
-passes them on unchanged.
+Any other method is `405` at the relay, with `Allow`; `GET` on
+`<resource>` too, which the hub would refuse the same way. Every route
+goes to the hub as an `mcp_request`, with two fields that an older hub
+ignores: `path` (the last column; absent for `/mcp` itself) and `query`
+(the raw query string, only on the two `/authorize` routes, and only when
+there is one; dropped elsewhere). A hub that does not know `path` would
+answer an OAuth route as `/mcp`, so the relay forwards OAuth routes only to
+a hub that said `"oauth": true` beside `"on": true` in its `mcp` message
+(`mphd` always does now); to any other hub they are `404`. The answer
+comes back as for `/mcp` (`mcp_head`, `mcp_data`, `mcp_end`), the hub
+choosing status and headers; the relay passes on `content-type`,
+`cache-control`, `www-authenticate`, `allow`, `retry-after`, and for
+OAuth `location` (the `303` of a sign-in), `pragma`,
+`content-security-policy`, `x-frame-options` and `referrer-policy`, and
+drops any other, cookies among them.
 
-**Headers passed.** As today `authorization`, `accept`, `content-type`,
-`mcp-protocol-version` and `origin`, plus nothing else; the relay never
-adds cookies or forwards the client's address. `authorization` on
-`/token` and `/revoke` is `Basic` (client secret) or absent.
+**Headers passed.** Of `authorization`, `accept`, `content-type`,
+`mcp-protocol-version` and `origin`, nothing else; the relay never adds
+cookies or forwards the client's address. `authorization` goes on only
+where it means something: a client token on `<resource>`, and on `/token`
+and `/revoke` only `Basic` (the client's id and secret), else `400`. The
+documents and sign-in pages get none.
 
 **Unauthenticated, and what the relay checks.**
 
@@ -415,13 +426,20 @@ adds cookies or forwards the client's address. `authorization` on
   only the hub can check them.
 - `Origin`: refused (`403`) on every route except `/authorize` and
   `/authorize/wait`, which a browser opens by navigation. The hub, on the
-  relay path, takes `Origin` there only.
+  relay path, takes `Origin` there only. On `<resource>`, which only the
+  hub refused before phase 3, the relay refuses it as well.
 - Body: none on GET routes (else `400`); `/token` and `/revoke` take
-  `application/x-www-form-urlencoded` up to 16 KiB (else `413`); `/mcp`
-  keeps `MCP_BODY`.
+  `application/x-www-form-urlencoded` only (else `415`), up to 16 KiB
+  (else `413`); `/mcp` keeps `MCP_BODY`.
 - Bearer tokens on `<resource>`: `mphmcp_` or `mphat_`, each with 64 hex
   digits, else `401` before the hub. An `mphrt_` refresh token or a client
   secret as a bearer is refused the same way.
+- No `Authorization` at all on `<resource>` is a client's first request,
+  made to learn where to sign in: to a hub that said `oauth` it goes on,
+  without its body, counted as an OAuth request below, and the hub answers
+  `401` naming its metadata (while it has a client registered). The relay
+  cannot write that answer itself, not knowing whether the hub has a
+  client. To any other hub it is `401` at the relay, as before.
 
 **Rate limits**, in memory as today's:
 
@@ -432,18 +450,23 @@ adds cookies or forwards the client's address. `authorization` on
   limit below, so this buys it at most `MCP_OAUTH_RATE` fresh counts a
   minute, and `MCP_OPEN` still holds. The 64-tokens-per-hub cap covers
   both prefixes together.
-- The six OAuth routes together: `MCP_OAUTH_RATE` (default 30) a minute
-  per hub, and at most 4 at once per hub, `429` above. `/authorize/wait`
-  holds a request up to 20 s, so it counts against the at-once limit while
-  it waits; the page reloads on its own.
+- The six OAuth routes together, with the first requests without a token:
+  `MCP_OAUTH_RATE` (default 30) a minute per hub, and at most 4 at once per
+  hub, `429` above (`Retry-After` 60 and 5). `/authorize/wait` holds a
+  request up to 20 s, so it counts against the at-once limit while it
+  waits; the page reloads on its own.
 - `MCP_OPEN` (requests at once per hub) covers every route.
 
-**On the hub**, then: `Request::relayed` takes `path` and `query`;
-`relay.rs` passes a `Site` for the public URL (`mcp_url`, which changes
-with the relay host, so tokens of another relay are refused) to the same
-code that serves loopback, and the sign-ins under way are shared by both
-sites only per resource. `mphd relay mcp off` closes the OAuth routes with
-`/mcp`.
+**On the hub**: `Request::relayed` takes `path` and `query` and puts the
+path where the loopback listener has it (`/authorize` as `/mcp/authorize`,
+the metadata as `/.well-known/…/mcp`), so one `Site` routing serves both.
+`relay.rs` keeps a `Site` for the public URL (`mcp_url`, which changes
+with the relay host, so tokens of another relay or of loopback are
+refused) for as long as it uses that relay, across reconnections, and
+passes it to the same code that serves loopback; each site has its own
+sign-ins under way. The hub takes `Origin` on the relay path only on the
+two sign-in pages. `mphd relay mcp off` closes the OAuth routes with
+`/mcp`, at the relay and on the hub.
 
 **Through the relay**, its operator (the owner) sees the codes, tokens and
 secrets in transit, as with phase 1 tokens; approvals stay on the pinned
@@ -451,10 +474,9 @@ channel.
 
 ### Not built yet
 
-The relay's side above, the hub passing relayed OAuth requests to a
-`Site`, and any run with a real ChatGPT or Grok Bot. CIMD is a possible
-later addition; DCR is left out by choice. Managing clients and grants
-from the app is phase 4.
+Any run with a real ChatGPT or Grok Bot. CIMD is a possible later
+addition; DCR is left out by choice. Managing clients and grants from the
+app is phase 4.
 
 ## Exposure
 
@@ -507,12 +529,14 @@ How it works:
 - The hub answers it with the loopback server's code (`mcp::exchange`):
   the same token check, allow-list, approvals and limits. The relay names
   itself in `Host`, so `Host` is not checked on this path; a request with
-  any `Origin` is refused, since no web page has business there.
+  any `Origin` is refused, since no web page has business there, except on
+  the two OAuth sign-in pages a browser navigates to.
 - The relay refuses, before the hub: a token that is not of the
-  `mphmcp_` form, more than `MCP_RATE` requests a minute with one token,
-  more than `MCP_OPEN` at once, and bodies over `MCP_BODY`. At most 64
-  tokens are counted per hub at a time, so made-up tokens cannot grow its
-  memory.
+  `mphmcp_` or `mphat_` form, an `Origin`, a method other than POST, more
+  than `MCP_RATE` requests a minute with one token, more than `MCP_OPEN` at
+  once, and bodies over `MCP_BODY`. At most 64 tokens are counted per hub
+  at a time, so made-up tokens cannot grow its memory. OAuth's routes have
+  limits of their own (OAuth through the relay).
 
 ## Which bot and which tools
 
@@ -606,7 +630,7 @@ for up to 90 days.
    only from a self-deployed relay, limits per token and at once, device
    pipes unchanged); and a run with `wrangler dev`, the real `mphd` and
    `mph` and curl as the client. Next: a real Grok Bot with a bearer token.
-3. **OAuth 2.1. Hub side built, on loopback.** Protected Resource and
+3. **OAuth 2.1. Built, on loopback and through the relay.** Protected Resource and
    Authorization Server Metadata, owner-registered clients (`mphd mcp oauth
    new|list|revoke`), consent on a paired device, PKCE S256, short-lived
    audience-bound tokens, refresh rotation, revocation, kept in
@@ -617,8 +641,16 @@ for up to 90 days.
    wrong verifier; a code used twice revoking its grant; refresh rotation
    and reuse detection; revocation by the client and the owner; an expired
    token; a token or request for another resource; an unregistered client
-   or redirect URI; consent denied). Next: the relay routes (OAuth through
-   the relay), then a real ChatGPT.
+   or redirect URI; consent denied); through the relay, the hub tests
+   `relay_oauth` (the whole flow through a scripted relay, metadata naming
+   the relay's URL, an `mphat_` token calling tools, `Origin` refused off
+   the sign-in pages, a token for another resource refused, refresh and
+   revocation, waiting pages counted against the hub's limit, off again)
+   and the Worker tests "OAuth through the relay" (routes passed on with
+   `path` and `query` only to a hub that serves them, the headers each
+   carries, refusals before the hub, the per-hub limits beside each
+   token's); and a run with `wrangler dev`, the real `mphd` and `mph` and
+   curl as the client. Next: a real ChatGPT.
 4. **The app.** Clients listed, made and revoked from a control device
    (a protocol command, refused to bots and read-only devices), and
    2026-07-28 spoken natively.

@@ -556,9 +556,9 @@ to 127.0.0.1 or [::1]). It is a public client held to PKCE unless
 `--secret` gives it a secret, which is printed once. Signing in shows a
 code on the agent's page and asks on your devices; approve only if the
 codes match. Access tokens last an hour, refresh tokens are rotated on
-every use, and a grant lasts 90 days at most. OAuth is served on the
-loopback address only, and only once a client is registered; not through
-the relay yet.
+every use, and a grant lasts 90 days at most. OAuth is served wherever MCP
+is, on the loopback address and through your own relay after `mphd relay
+mcp on`, and only once a client is registered.
 
 ```sh
 mphd mcp oauth new chatgpt --bot pal --tools remember --redirect https://example.com/callback

@@ -34,7 +34,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 
-use crate::mcp::{Reply, Request};
+use crate::mcp::{ENDPOINT, Reply, Request};
 use crate::{Hub, Verdict, store, unix_now};
 
 /// How long an access token is good for.
@@ -1212,7 +1212,8 @@ enum Route {
 }
 
 /// OAuth as served for one resource: the endpoints' paths, the sign-ins
-/// under way and the approval requests asking the user about them.
+/// under way and the approval requests asking the user about them. One
+/// site per resource: the loopback listener's, and the relay's public URL.
 pub(crate) struct Site {
     pub endpoints: Endpoints,
     routes: Vec<(String, Route)>,
@@ -1227,17 +1228,22 @@ pub(crate) struct Site {
 impl Site {
     pub(crate) fn new(resource: &str) -> Result<Self> {
         let endpoints = Endpoints::new(resource)?;
-        let path = |url: &str| Url::parse(url).map(|u| u.path().to_owned());
+        // Requests name the paths as the loopback listener serves them,
+        // whatever the public URL: `Request::relayed` puts what the relay
+        // passes on in the same place.
         let routes = vec![
-            (path(&endpoints.resource_metadata)?, Route::ResourceMetadata),
             (
-                path(&endpoints.authorization_server_metadata)?,
+                format!("/.well-known/oauth-protected-resource{ENDPOINT}"),
+                Route::ResourceMetadata,
+            ),
+            (
+                format!("/.well-known/oauth-authorization-server{ENDPOINT}"),
                 Route::ServerMetadata,
             ),
-            (path(&endpoints.authorize)?, Route::Authorize),
-            (path(&endpoints.authorize_wait)?, Route::Wait),
-            (path(&endpoints.token)?, Route::Token),
-            (path(&endpoints.revoke)?, Route::Revoke),
+            (format!("{ENDPOINT}/authorize"), Route::Authorize),
+            (format!("{ENDPOINT}/authorize/wait"), Route::Wait),
+            (format!("{ENDPOINT}/token"), Route::Token),
+            (format!("{ENDPOINT}/revoke"), Route::Revoke),
         ];
         Ok(Self {
             endpoints,

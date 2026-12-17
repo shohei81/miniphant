@@ -42,8 +42,8 @@ requests and answers, tokens included, though never device traffic, which
 stays pinned TLS end to end. Only the tools a client's token names can be
 called, and sending, sharing, posting or deleting still waits for your
 approval on your devices. Revoke a client with `mphd mcp token revoke`; see
-docs/remote-mcp.md. OAuth (`mphd mcp oauth new`) is served on the loopback
-address only, once a client is registered; signing in asks on your devices.";
+docs/remote-mcp.md. OAuth (`mphd mcp oauth new`) is served wherever MCP is,
+once a client is registered; signing in asks on your devices.";
 
 async fn machine_name() -> Result<String> {
     let output = tokio::process::Command::new("hostname")
@@ -220,7 +220,8 @@ async fn main() -> Result<()> {
                 "Remote MCP is on through {host}, at the address above, within a few seconds.\n\
                  The relay terminates TLS for MCP: it sees MCP requests and answers, tokens\n\
                  included. It never sees device traffic, which stays pinned TLS end to end.\n\
-                 Clients need a token: `mphd mcp token new <client> --bot <bot> --tools <tool,…>`;\n\
+                 Clients need a token: `mphd mcp token new <client> --bot <bot> --tools <tool,…>`,\n\
+                 or sign in with OAuth once registered with `mphd mcp oauth new`;\n\
                  they get only those tools, and sending, sharing, posting or deleting still waits\n\
                  for your approval. `mphd mcp token revoke <client>` takes one away,\n\
                  `mphd relay mcp off` turns it all off."

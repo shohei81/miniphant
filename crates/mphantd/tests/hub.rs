@@ -58,6 +58,8 @@ mod models;
 mod pairing;
 #[path = "hub/relay_mcp.rs"]
 mod relay_mcp;
+#[path = "hub/relay_oauth.rs"]
+mod relay_oauth;
 #[path = "hub/remote.rs"]
 mod remote;
 #[path = "hub/sessions.rs"]

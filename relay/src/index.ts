@@ -19,8 +19,10 @@
 // endpoint at /mcp/<hub id>, once that hub has said it wants it (`mphd relay
 // mcp on`). The relay then terminates the MCP client's TLS and passes each
 // request to the hub as a control message on the hub's socket, so it sees
-// MCP requests and answers. Device pipes are untouched by this. See
-// docs/remote-mcp.md.
+// MCP requests and answers. A hub that says it serves OAuth also gets the
+// OAuth routes beside that URL (metadata, sign-in pages, token and
+// revocation endpoints), told apart by a `path`. Device pipes are untouched
+// by this. See docs/remote-mcp.md.
 
 import { DurableObject } from "cloudflare:workers";
 
@@ -45,6 +47,9 @@ export interface Env {
 	SELF_DEPLOYED?: string;
 	/** MCP requests a minute per client token. */
 	MCP_RATE?: string;
+	/** Requests a minute per hub to its OAuth routes, which carry no
+	 * token the relay can count by. */
+	MCP_OAUTH_RATE?: string;
 	/** MCP requests answered at once per hub. */
 	MCP_OPEN?: string;
 	/** Largest MCP request body in bytes. */
@@ -68,17 +73,48 @@ const DATA_LIMIT = 64 * 1024;
 const RATE_PERIOD_MS = 10_000;
 /** Unregistered hub sockets kept at once; older ones are closed. */
 const MAX_PENDING_HUBS = 4;
-/** Client tokens counted at once per hub. A personal hub has a few
- * clients; a flood of made-up tokens is refused past this. */
+/** Client tokens counted at once per hub, of both kinds together. A
+ * personal hub has a few clients; a flood of made-up tokens is refused past
+ * this. */
 const MAX_MCP_TOKENS = 64;
+/** Requests to the OAuth routes answered at once per hub. A waiting
+ * sign-in page is held up to 20 s, and counts while it is. */
+const MCP_OAUTH_OPEN = 4;
+/** Largest form posted to the token or revocation endpoint. */
+const MCP_OAUTH_BODY = 16 * 1024;
 /** The request headers MCP needs, passed on to the hub; no others are. */
 const MCP_REQUEST_HEADERS = ["authorization", "accept", "content-type", "mcp-protocol-version", "origin"];
-/** The response headers the hub may set. */
-const MCP_RESPONSE_HEADERS = ["content-type", "cache-control", "www-authenticate", "allow", "retry-after"];
+/** The response headers the hub may set: MCP's, and OAuth's (a redirect,
+ * and what keeps sign-in pages out of frames and caches). */
+const MCP_RESPONSE_HEADERS = [
+	"content-type",
+	"cache-control",
+	"www-authenticate",
+	"allow",
+	"retry-after",
+	"location",
+	"pragma",
+	"content-security-policy",
+	"x-frame-options",
+	"referrer-policy",
+];
+/** The OAuth routes beside a hub's MCP URL, as passed on to the hub
+ * (`path`), and the method each takes. */
+const OAUTH_ROUTES: Record<string, "GET" | "POST"> = {
+	"/.well-known/oauth-protected-resource": "GET",
+	"/.well-known/oauth-authorization-server": "GET",
+	"/authorize": "GET",
+	"/authorize/wait": "GET",
+	"/token": "POST",
+	"/revoke": "POST",
+};
+/** The sign-in pages, which a browser opens by navigating to them. */
+const NAVIGATED: Record<string, true> = { "/authorize": true, "/authorize/wait": true };
 
+/** `oauth`: the hub said it tells OAuth's routes apart (`path`). */
 type HubAttachment =
 	| { role: "hub"; hub: string; host: string; nonce: string; registered: false }
-	| { role: "hub"; hub: string; registered: true; admit: string[]; generation: string; mcp?: boolean };
+	| { role: "hub"; hub: string; registered: true; admit: string[]; generation: string; mcp?: boolean; oauth?: boolean };
 /** `generation` names the registration the pipe was opened under. */
 type DeviceAttachment = { role: "device"; c: number; v: string; generation: string };
 type RegisteredHub = Extract<HubAttachment, { registered: true }>;
@@ -91,12 +127,15 @@ interface Limits {
 	admitted: number;
 	connects: number;
 	mcpRate: number;
+	mcpOauthRate: number;
 	mcpOpen: number;
 	mcpBody: number;
 }
 
-/** An MCP request passed on to the hub, until the hub ends its answer. */
+/** An MCP request passed on to the hub, until the hub ends its answer.
+ * `oauth`: unauthenticated, counted against the OAuth limits. */
 interface McpRequest {
+	oauth: boolean;
 	head: PromiseWithResolvers<{ status: number; headers: Headers }>;
 	started: boolean;
 	writer: WritableStreamDefaultWriter<Uint8Array>;
@@ -115,6 +154,7 @@ function limits(env: Env): Limits {
 		admitted: number(env.ADMITTED, 32),
 		connects: number(env.CONNECTS, 30),
 		mcpRate: number(env.MCP_RATE, 60),
+		mcpOauthRate: number(env.MCP_OAUTH_RATE, 30),
 		mcpOpen: number(env.MCP_OPEN, 16),
 		mcpBody: number(env.MCP_BODY, 1 << 20),
 	};
@@ -139,12 +179,26 @@ export function relayHost(url: URL, env: Pick<Env, "RELAY_HOST">): string {
 	return env.RELAY_HOST ? new URL(`https://${env.RELAY_HOST}`).host : url.host;
 }
 
+/** A request to a hub's remote MCP: the hub, and the OAuth route as passed
+ * on to the hub (none for `/mcp/<hub id>` itself). The metadata documents'
+ * names go before the path, as RFC 9728 and RFC 8414 have it. */
+export function mcpRoute(pathname: string): { hub: string; path?: string } | undefined {
+	const metadata = pathname.match(
+		/^(\/\.well-known\/oauth-(?:protected-resource|authorization-server))\/mcp\/([0-9a-f]{64})$/,
+	);
+	if (metadata) {
+		return { hub: metadata[2], path: metadata[1] };
+	}
+	const beside = pathname.match(/^\/mcp\/([0-9a-f]{64})(\/authorize|\/authorize\/wait|\/token|\/revoke)?$/);
+	return beside ? { hub: beside[1], path: beside[2] } : undefined;
+}
+
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const url = new URL(request.url);
-		const mcp = url.pathname.match(/^\/mcp\/([0-9a-f]{64})$/);
+		const mcp = mcpRoute(url.pathname);
 		if (mcp) {
-			const hub = mcp[1];
+			const { hub } = mcp;
 			if (!selfDeployed(env) || !served(env).has(hub)) {
 				return refuse(404, "this relay carries no MCP for that hub");
 			}
@@ -181,13 +235,17 @@ export class HubRelay extends DurableObject<Env> {
 	/** MCP requests per client token (its SHA-256) in the current minute.
 	 * In memory only, like `rates`. */
 	private mcpRates = new Map<string, { start: number; count: number }>();
+	/** Unauthenticated requests (the OAuth routes) in the current minute. */
+	private oauthRate = { start: 0, count: 0 };
 	/** MCP requests passed on to the hub and not yet answered in full. */
 	private mcpRequests = new Map<number, McpRequest>();
 
 	async fetch(request: Request): Promise<Response> {
 		const hub = request.headers.get(HUB_HEADER) ?? "";
-		if (new URL(request.url).pathname.startsWith("/mcp/")) {
-			return this.mcp(request);
+		const url = new URL(request.url);
+		const mcp = mcpRoute(url.pathname);
+		if (mcp) {
+			return this.mcp(request, url, mcp.path);
 		}
 		const ip = request.headers.get("CF-Connecting-IP") ?? "local";
 		if (!this.connectAllowed(ip)) {
@@ -214,52 +272,118 @@ export class HubRelay extends DurableObject<Env> {
 		return seen.count <= this.limits.connects;
 	}
 
-	/** A request to the hub's MCP endpoint: passed on to the hub over its
-	 * socket, if the hub turned MCP on, within the client's limits. */
-	private async mcp(request: Request): Promise<Response> {
-		if (!this.mcpHub()) {
+	/** A request to the hub's MCP endpoint, or to an OAuth route (`path`)
+	 * beside it: passed on to the hub over its socket, if the hub turned
+	 * MCP on (and, for OAuth, said it serves it), within the limits. */
+	private async mcp(request: Request, url: URL, path: string | undefined): Promise<Response> {
+		const hub = this.mcpHub();
+		if (!hub) {
 			return this.registeredHub() ? refuse(403, "MCP is off for this hub") : refuse(503, "the hub is not connected");
 		}
-		// The token is the hub's to judge; one that cannot be a token is
-		// not worth passing on.
-		const token = request.headers.get("Authorization")?.match(/^Bearer (mphmcp_[0-9a-f]{64})$/)?.[1];
-		if (!token) {
-			return new Response("a client token is needed\n", {
-				status: 401,
-				headers: { "WWW-Authenticate": 'Bearer realm="miniphant"' },
-			});
+		const oauthHub = (attachment(hub) as RegisteredHub).oauth === true;
+		if (path !== undefined && !oauthHub) {
+			return refuse(404, "this hub serves no OAuth through the relay");
 		}
-		if (!this.mcpAllowed(hex(await sha256(new TextEncoder().encode(token))))) {
-			return new Response("too many requests with this token\n", { status: 429, headers: { "Retry-After": "60" } });
+		const method = path === undefined ? "POST" : OAUTH_ROUTES[path];
+		if (request.method !== method) {
+			return new Response("method not allowed\n", { status: 405, headers: { Allow: method } });
+		}
+		// Only a browser opening a sign-in page has an Origin to show; a
+		// script on a web page has no business anywhere here.
+		if (request.headers.has("Origin") && !(path && NAVIGATED[path])) {
+			return refuse(403, "not for web pages");
+		}
+		const authorization = request.headers.get("Authorization");
+		// What goes to the hub as `authorization`: a client token on `/mcp`,
+		// client credentials at the token and revocation endpoints, nothing
+		// on the pages and documents.
+		let credential: string | undefined;
+		// Counted against the OAuth limits rather than a token's.
+		let unauthenticated = path !== undefined;
+		let maxBody = MCP_OAUTH_BODY;
+		if (path === undefined) {
+			maxBody = this.limits.mcpBody;
+			// The token is the hub's to judge; one that cannot be a token
+			// is not worth passing on.
+			const token = authorization?.match(/^Bearer (mph(?:mcp|at)_[0-9a-f]{64})$/)?.[1];
+			if (token) {
+				credential = authorization!;
+				if (!this.mcpAllowed(hex(await sha256(new TextEncoder().encode(token))))) {
+					return new Response("too many requests with this token\n", { status: 429, headers: { "Retry-After": "60" } });
+				}
+			} else if (authorization === null && oauthHub) {
+				// A client's first request, to learn where to sign in: the
+				// hub answers 401 naming its metadata, if it serves OAuth.
+				// Nothing else is needed for that, the body included.
+				unauthenticated = true;
+				maxBody = 0;
+			} else {
+				return new Response("a client token is needed\n", {
+					status: 401,
+					headers: { "WWW-Authenticate": 'Bearer realm="miniphant"' },
+				});
+			}
+		} else if (method === "POST") {
+			if (authorization !== null) {
+				if (!authorization.startsWith("Basic ")) {
+					return refuse(400, "client authentication is Basic or none");
+				}
+				credential = authorization;
+			}
+			if (!request.headers.get("Content-Type")?.startsWith("application/x-www-form-urlencoded")) {
+				return refuse(415, "a form is expected");
+			}
+		} else {
+			maxBody = 0;
+		}
+		if (unauthenticated) {
+			let open = 0;
+			for (const pending of this.mcpRequests.values()) {
+				open += pending.oauth ? 1 : 0;
+			}
+			if (open >= MCP_OAUTH_OPEN) {
+				return new Response("too many sign-in requests at once\n", { status: 429, headers: { "Retry-After": "5" } });
+			}
+			if (!this.oauthAllowed()) {
+				return new Response("too many sign-in requests\n", { status: 429, headers: { "Retry-After": "60" } });
+			}
 		}
 		if (this.mcpRequests.size >= this.limits.mcpOpen) {
 			return new Response("too many MCP requests at once\n", { status: 429, headers: { "Retry-After": "5" } });
 		}
-		const { mcpBody } = this.limits;
-		if (Number(request.headers.get("Content-Length") ?? 0) > mcpBody) {
-			return refuse(413, "the request is too large");
-		}
-		const bytes = await request.arrayBuffer();
-		if (bytes.byteLength > mcpBody) {
-			return refuse(413, "the request is too large");
-		}
-		let body: string;
-		try {
-			body = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
-		} catch {
-			return refuse(400, "the request is not UTF-8");
+		let body = "";
+		// A first request without a token goes on without its body; a GET
+		// has none to give.
+		if (method === "POST" && (maxBody > 0 || !unauthenticated)) {
+			if (Number(request.headers.get("Content-Length") ?? 0) > maxBody) {
+				return refuse(413, "the request is too large");
+			}
+			const bytes = await request.arrayBuffer();
+			if (bytes.byteLength > maxBody) {
+				return refuse(413, "the request is too large");
+			}
+			try {
+				body = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+			} catch {
+				return refuse(400, "the request is not UTF-8");
+			}
+		} else if (method === "GET" && (Number(request.headers.get("Content-Length") ?? 0) > 0 || request.body !== null)) {
+			if ((await request.arrayBuffer()).byteLength > 0) {
+				return refuse(400, "a GET has no body");
+			}
 		}
 		const headers: Record<string, string> = {};
 		for (const name of MCP_REQUEST_HEADERS) {
-			const value = request.headers.get(name);
-			if (value !== null) {
+			const value = name === "authorization" ? credential : request.headers.get(name);
+			if (value !== null && value !== undefined) {
 				headers[name] = value;
 			}
 		}
+		const query = path && NAVIGATED[path] && url.search.length > 1 ? url.search.slice(1) : undefined;
 		// Looked up again: the hub may have gone, or turned MCP off, while
 		// the body came in.
-		const hub = this.mcpHub();
-		if (!hub) {
+		const still = this.mcpHub();
+		if (!still || (path !== undefined && (attachment(still) as RegisteredHub).oauth !== true)) {
 			return refuse(503, "the hub is not connected, or turned MCP off");
 		}
 		let r = 0;
@@ -268,6 +392,7 @@ export class HubRelay extends DurableObject<Env> {
 		}
 		const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
 		const pending: McpRequest = {
+			oauth: unauthenticated,
 			head: Promise.withResolvers(),
 			started: false,
 			writer: writable.getWriter(),
@@ -276,7 +401,7 @@ export class HubRelay extends DurableObject<Env> {
 		// The client went away: the hub drops the call.
 		pending.writer.closed.catch(() => this.cancelMcp(r));
 		this.mcpRequests.set(r, pending);
-		hub.send(JSON.stringify({ t: "mcp_request", r, method: request.method, headers, body }));
+		still.send(JSON.stringify({ t: "mcp_request", r, method: request.method, headers, body, path, query }));
 		const head = await pending.head.promise;
 		return new Response(pending.readable, head);
 	}
@@ -307,6 +432,16 @@ export class HubRelay extends DurableObject<Env> {
 		}
 		this.mcpRates.set(key, { start: now, count: 1 });
 		return true;
+	}
+
+	/** Counts an unauthenticated request against the hub's minute. */
+	private oauthAllowed(): boolean {
+		const now = Date.now();
+		if (now - this.oauthRate.start >= 60_000) {
+			this.oauthRate = { start: now, count: 0 };
+		}
+		this.oauthRate.count += 1;
+		return this.oauthRate.count <= this.limits.mcpOauthRate;
 	}
 
 	/** The client of request `r` went away; the hub hears of it. */
@@ -457,14 +592,15 @@ export class HubRelay extends DurableObject<Env> {
 	/** Control from the hub, or a frame for one of its devices. */
 	private fromHub(socket: WebSocket, message: string | ArrayBuffer): void {
 		if (typeof message === "string") {
-			let control: { t?: unknown; set?: unknown; c?: unknown; on?: unknown; r?: unknown };
+			let control: { t?: unknown; set?: unknown; c?: unknown; on?: unknown; oauth?: unknown; r?: unknown };
 			try {
 				control = JSON.parse(message);
 			} catch {
 				return;
 			}
 			if (control.t === "mcp" && typeof control.on === "boolean" && selfDeployed(this.env)) {
-				socket.serializeAttachment({ ...(attachment(socket) as RegisteredHub), mcp: control.on } satisfies HubAttachment);
+				const oauth = control.on && control.oauth === true;
+				socket.serializeAttachment({ ...(attachment(socket) as RegisteredHub), mcp: control.on, oauth } satisfies HubAttachment);
 			} else if (control.t === "mcp_head" || control.t === "mcp_data" || control.t === "mcp_end") {
 				this.fromHubMcp(control);
 			} else if (control.t === "admit" && Array.isArray(control.set)) {

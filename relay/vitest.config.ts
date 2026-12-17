@@ -23,7 +23,10 @@ export default defineConfig({
 						// another env.
 						SELF_DEPLOYED: "true",
 						MCP_RATE: "5",
-						MCP_OPEN: "2",
+						// Above the 4 OAuth requests at once, so both limits
+						// show.
+						MCP_OPEN: "5",
+						MCP_OAUTH_RATE: "8",
 						MCP_BODY: "1000",
 					},
 				},

@@ -13,9 +13,9 @@ use super::*;
 
 /// A relay that accepts the hub's registration without checking it, says
 /// whether it carries MCP (`offer`), and hands the test what the hub sends.
-struct Relay {
-    host: String,
-    to_hub: mpsc::UnboundedSender<Control>,
+pub(crate) struct Relay {
+    pub(crate) host: String,
+    pub(crate) to_hub: mpsc::UnboundedSender<Control>,
     from_hub: mpsc::UnboundedReceiver<Control>,
 }
 
@@ -81,7 +81,7 @@ impl Relay {
     }
 
     /// The next message from the hub that is about MCP.
-    async fn next_mcp(&mut self) -> Control {
+    pub(crate) async fn next_mcp(&mut self) -> Control {
         loop {
             let control = timeout(WAIT, self.from_hub.recv())
                 .await
@@ -112,13 +112,15 @@ impl Relay {
             method: "POST".into(),
             headers,
             body: message.to_string(),
+            path: None,
+            query: None,
         };
         self.to_hub.send(request).unwrap();
     }
 
     /// The answer to request `r`: its status, headers and body, read until
     /// the hub ends it.
-    async fn answer(&mut self, r: u32) -> (u16, BTreeMap<String, String>, String) {
+    pub(crate) async fn answer(&mut self, r: u32) -> (u16, BTreeMap<String, String>, String) {
         let (mut status, mut headers, mut body) = (0, BTreeMap::new(), String::new());
         loop {
             match self.next_mcp().await {
@@ -146,7 +148,7 @@ impl Relay {
 }
 
 /// The JSON-RPC message of a body, the last event of a stream.
-fn json_of(headers: &BTreeMap<String, String>, body: &str) -> Value {
+pub(crate) fn json_of(headers: &BTreeMap<String, String>, body: &str) -> Value {
     let json = match headers.get("content-type").map(String::as_str) {
         Some("text/event-stream") => body
             .lines()
@@ -171,7 +173,10 @@ fn call(tool: &str, arguments: Value) -> Value {
 
 /// Starts a hub that uses a relay that does or does not `offer` MCP, pairs
 /// `laptop`, and waits until the hub reported its registration.
-async fn hub_at_relay(home: &Path, offer: bool) -> (Relay, Client, mpsc::UnboundedReceiver<Seen>) {
+pub(crate) async fn hub_at_relay(
+    home: &Path,
+    offer: bool,
+) -> (Relay, Client, mpsc::UnboundedReceiver<Seen>) {
     let (host, accepted) = Relay::start(offer).await;
     mphantd::relay::configure(home, Some(&host)).unwrap();
     let addr = start_hub(home).await;
@@ -209,7 +214,14 @@ async fn a_remote_agent_reaches_the_bot_through_the_owners_relay_only_once_turne
 
     // On: the relay hears so, and the client is a plain MCP client.
     mphantd::relay::set_mcp(&home.0, true).unwrap();
-    assert_eq!(relay.next_mcp().await, Control::Mcp { on: true });
+    // The hub answers OAuth's routes too, and says so.
+    assert_eq!(
+        relay.next_mcp().await,
+        Control::Mcp {
+            on: true,
+            oauth: true
+        }
+    );
     assert!(mphantd::relay::mcp_on(&home.0).unwrap());
     let (status, started) = relay.ask(2, token, initialize.clone()).await;
     assert_eq!(status, 200);
@@ -292,7 +304,13 @@ async fn a_remote_agent_reaches_the_bot_through_the_owners_relay_only_once_turne
 
     // Off again: the relay hears so, and the hub refuses.
     mphantd::relay::set_mcp(&home.0, false).unwrap();
-    assert_eq!(relay.next_mcp().await, Control::Mcp { on: false });
+    assert_eq!(
+        relay.next_mcp().await,
+        Control::Mcp {
+            on: false,
+            oauth: false
+        }
+    );
     let other = mphantd::mcp::new_token(&home.0, "other", "pal", &allowed).unwrap();
     assert_eq!(relay.ask(12, Some(&other), initialize).await.0, 403);
 }

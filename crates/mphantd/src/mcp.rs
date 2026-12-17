@@ -7,8 +7,9 @@
 //!
 //! Each client holds a bearer token of its own, made with
 //! `mphd mcp token new`, or signs in with OAuth as a client registered with
-//! `mphd mcp oauth new` (`oauth_server.rs`, on the loopback listener only
-//! for now); the hub keeps only digests, with the one bot
+//! `mphd mcp oauth new` (`oauth_server.rs`, served for the loopback
+//! listener's URL and for the relay's public one, each its own resource);
+//! the hub keeps only digests, with the one bot
 //! the client acts as and the tools it may call. A call is carried out as
 //! the bot's own (`Hub::bot_tool`, as `mph mcp` has it done): reading runs
 //! at once, sending, sharing, posting and deleting wait for the user on
@@ -346,16 +347,26 @@ pub(crate) struct Request {
 }
 
 impl Request {
-    /// A request the relay passed on from `/mcp/<hub id>`.
+    /// A request the relay passed on from `/mcp/<hub id>`, or, given
+    /// `path`, from one of OAuth's routes beside it. The path goes where
+    /// the loopback listener has it (`/authorize` as `/mcp/authorize`, the
+    /// metadata as `/.well-known/…/mcp`), so both are answered alike.
     pub(crate) fn relayed(
         method: String,
+        path: Option<String>,
+        query: Option<String>,
         headers: impl IntoIterator<Item = (String, String)>,
         body: String,
     ) -> Self {
+        let path = match path {
+            None => ENDPOINT.to_owned(),
+            Some(path) if path.starts_with("/.well-known/") => format!("{path}{ENDPOINT}"),
+            Some(path) => format!("{ENDPOINT}{path}"),
+        };
         Self {
             method,
-            path: ENDPOINT.to_owned(),
-            query: String::new(),
+            path,
+            query: query.unwrap_or_default(),
             headers: headers
                 .into_iter()
                 .map(|(name, value)| (name.to_ascii_lowercase(), value))
@@ -379,6 +390,15 @@ pub(crate) enum Via {
     Loopback,
     /// The hub's own relay, which terminated the client's TLS.
     Relay,
+}
+
+/// Whether `path` is a sign-in page, which a browser opens by navigating
+/// to it and so with an `Origin` of its own.
+fn navigated(path: &str) -> bool {
+    matches!(
+        path.strip_prefix(ENDPOINT),
+        Some("/authorize" | "/authorize/wait")
+    )
 }
 
 /// What the endpoint answers, in order.
@@ -604,28 +624,17 @@ async fn handle(hub: &Arc<Hub>, site: Option<&Arc<Site>>, stream: &mut TcpStream
         }
         std::io::Result::Ok(())
     };
-    let answered = answer(hub, request, Via::Loopback, site, out, gone);
+    let answered = exchange(hub, request, Via::Loopback, site, out, gone);
     let ((), written) = tokio::join!(answered, write);
     Ok(written?)
 }
 
 /// Answers one request to the endpoint, through `out`, however it came:
 /// the same checks of the token and the client's tools, the same calls,
-/// the same approvals. `gone` resolves when the client went away, which
-/// drops a call still running. The relay does not carry OAuth yet
-/// (docs/remote-mcp.md), so only phase 1 tokens are taken here.
+/// the same approvals, and OAuth served for `site`, the URL the request
+/// was made to, when it is given. `gone` resolves when the client went
+/// away, which drops a call still running.
 pub(crate) async fn exchange(
-    hub: &Arc<Hub>,
-    request: Request,
-    via: Via,
-    out: mpsc::UnboundedSender<Reply>,
-    gone: impl Future<Output = ()>,
-) {
-    answer(hub, request, via, None, out, gone).await;
-}
-
-/// [`exchange`], with OAuth served for `site` when it is given.
-async fn answer(
     hub: &Arc<Hub>,
     request: Request,
     via: Via,
@@ -652,9 +661,10 @@ async fn answer(
             request.header("host").is_some_and(loopback) && origin != Some(false)
         }
         // A remote agent's servers send no `Origin`; one that does is a web
-        // page, which has no business here. The relay names itself in
-        // `Host`, and only the hub's own relay passes requests on.
-        Via::Relay => request.header("origin").is_none(),
+        // page, which has no business here, except on the sign-in pages a
+        // browser navigates to. The relay names itself in `Host`, and only
+        // the hub's own relay passes requests on.
+        Via::Relay => request.header("origin").is_none() || navigated(&request.path),
     };
     if !trusted {
         return whole("403 Forbidden", Vec::new(), None);

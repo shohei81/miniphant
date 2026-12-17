@@ -11,8 +11,9 @@
 //! themselves: `mphd relay mcp on` lets that relay serve the hub's remote
 //! MCP endpoint (`docs/remote-mcp.md`). The relay terminates the client's
 //! TLS and passes each request on as a control message on the same socket;
-//! the hub answers it as the loopback server does (`mcp::exchange`). Device
-//! pipes are not involved and stay pinned TLS.
+//! the hub answers it as the loopback server does (`mcp::exchange`), OAuth
+//! included, for the relay's public URL. Device pipes are not involved and
+//! stay pinned TLS.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -36,6 +37,7 @@ use tokio::time::{Instant, interval, sleep, timeout};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
+use crate::oauth_server::Site;
 use crate::{HANDSHAKE_TIMEOUT, Hub, MAX_CONNECTIONS, devices, mcp, store};
 
 /// At most half the hub's connections come through the relay, so a relay
@@ -337,11 +339,28 @@ impl Hub {
         mut mcp: watch::Receiver<bool>,
     ) {
         let relayed = Arc::new(Semaphore::new(MAX_RELAYED));
+        // OAuth for the public URL, a resource of its own: tokens issued
+        // through another relay, or on loopback, are refused here. Kept
+        // across reconnections, with the sign-ins under way.
+        let site = match Site::new(&wire::mcp_url(&host, &hex::encode(&self.fingerprint))) {
+            Ok(site) => Some(Arc::new(site)),
+            Err(e) => {
+                eprintln!("mphd: MCP OAuth through relay {host}: {e:#}");
+                None
+            }
+        };
         let mut retry = FIRST_RETRY;
         loop {
             let mut registered = false;
             let Err(e) = self
-                .relay_session(&host, &connections, &relayed, &mut mcp, &mut registered)
+                .relay_session(
+                    &host,
+                    &connections,
+                    &relayed,
+                    site.as_ref(),
+                    &mut mcp,
+                    &mut registered,
+                )
                 .await;
             let reason = format!("{e:#}");
             eprintln!("mphd: relay {host}: {reason}");
@@ -380,6 +399,7 @@ impl Hub {
         host: &str,
         connections: &Arc<Semaphore>,
         relayed: &Arc<Semaphore>,
+        site: Option<&Arc<Site>>,
         mcp: &mut watch::Receiver<bool>,
         registered: &mut bool,
     ) -> Result<Infallible> {
@@ -444,9 +464,12 @@ impl Hub {
         let mut mcp_told = false;
         let mut requests = Requests::default();
         let (mcp_out, mut mcp_replies) = mpsc::unbounded_channel();
+        // The relay passes OAuth's routes on only to a hub that says it
+        // tells them apart.
+        let oauth = site.is_some();
         let wanted = *mcp.borrow_and_update();
         if wanted && offered {
-            sink.send(say(&Control::Mcp { on: true })?).await?;
+            sink.send(say(&Control::Mcp { on: true, oauth })?).await?;
             mcp_told = true;
             eprintln!("mphd: MCP for remote agents at {mcp_url}");
         } else if wanted {
@@ -473,7 +496,7 @@ impl Hub {
                             Ok(Control::Close { c }) => {
                                 ends.remove(&c);
                             }
-                            Ok(Control::McpRequest { r, method, headers, body }) => {
+                            Ok(Control::McpRequest { r, method, headers, body, path, query }) => {
                                 // Only while on, whatever the relay thinks.
                                 let refusal = if !mcp_told {
                                     Some(("403 Forbidden", "MCP is off for this hub"))
@@ -491,8 +514,8 @@ impl Hub {
                                     sink.send(say(&Control::McpEnd { r })?).await?;
                                     continue;
                                 }
-                                let request = mcp::Request::relayed(method, headers, body);
-                                let task = tokio::spawn(self.clone().relayed_mcp(r, request, mcp_out.clone()));
+                                let request = mcp::Request::relayed(method, path, query, headers, body);
+                                let task = tokio::spawn(self.clone().relayed_mcp(r, request, site.cloned(), mcp_out.clone()));
                                 requests.0.insert(r, task.abort_handle());
                             }
                             Ok(Control::McpCancel { r }) => {
@@ -553,7 +576,7 @@ impl Hub {
                 Ok(()) = mcp.changed() => {
                     let on = *mcp.borrow_and_update() && offered;
                     if on != mcp_told {
-                        sink.send(say(&Control::Mcp { on })?).await?;
+                        sink.send(say(&Control::Mcp { on, oauth: on && oauth })?).await?;
                         mcp_told = on;
                         if on {
                             eprintln!("mphd: MCP for remote agents at {mcp_url}");
@@ -584,11 +607,13 @@ impl Hub {
     }
 
     /// Answers MCP request `r`, which the relay passed on, as the loopback
-    /// server answers its own, through `out` to the relay.
+    /// server answers its own, with OAuth served for `site`, through `out`
+    /// to the relay.
     async fn relayed_mcp(
         self: Arc<Self>,
         r: u32,
         request: mcp::Request,
+        site: Option<Arc<Site>>,
         out: mpsc::UnboundedSender<Control>,
     ) {
         let (replies, mut answers) = mpsc::unbounded_channel();
@@ -601,7 +626,14 @@ impl Hub {
         };
         // The relay says when the client goes away, and the request is
         // then dropped from outside.
-        let answer = mcp::exchange(&self, request, mcp::Via::Relay, replies, pending());
+        let answer = mcp::exchange(
+            &self,
+            request,
+            mcp::Via::Relay,
+            site.as_ref(),
+            replies,
+            pending(),
+        );
         tokio::join!(answer, forward);
         let _ = out.send(Control::McpEnd { r });
     }

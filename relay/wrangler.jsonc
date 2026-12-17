@@ -49,9 +49,11 @@
 		// reads it; a relay run for other people must leave this empty.
 		// deploy.sh, which deploys your own, sets it with every deploy.
 		"SELF_DEPLOYED": "",
-		// MCP requests a minute per client token, requests answered at once
-		// per hub, and the largest request body in bytes.
+		// MCP requests a minute per client token, requests a minute per hub
+		// to the OAuth routes (which carry no token to count by), requests
+		// answered at once per hub, and the largest request body in bytes.
 		"MCP_RATE": "60",
+		"MCP_OAUTH_RATE": "30",
 		"MCP_OPEN": "16",
 		"MCP_BODY": "1048576"
 	},

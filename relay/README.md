@@ -137,7 +137,11 @@ your devices.
   `mphd relay mcp on`, which prints the URL. It is refused for a relay that
   did not say, when the hub registered, that it is self-deployed (someone
   else's, or one of yours deployed before this). Make a token per client
-  with `mphd mcp token new <client> --bot <bot> --tools <tool,…>`.
+  with `mphd mcp token new <client> --bot <bot> --tools <tool,…>`, or
+  register a client that signs in with OAuth (ChatGPT) with `mphd mcp oauth
+  new <client> --bot <bot> --tools <tool,…> --redirect <uri>`; the relay
+  then also serves the hub's OAuth metadata and sign-in pages beside the
+  MCP URL.
 - **Off:** `mphd relay mcp off`; the relay answers `403` within a second or
   two. Pointing the hub at another relay turns it off too.
 - **Revoke one client:** `mphd mcp token revoke <client>`; its next request
@@ -161,6 +165,7 @@ Set in `wrangler.jsonc` under `vars`, per hub:
 | `CONNECTS` | 30 | Connection attempts a minute from one IP address. |
 | `SELF_DEPLOYED` | empty | `true`: deployed by the owner of the hubs it lists, which lets a hub turn remote MCP on. `deploy.sh` sets it; leave it empty on a relay you run for others. |
 | `MCP_RATE` | 60 | MCP requests a minute per client token; more get 429. |
+| `MCP_OAUTH_RATE` | 30 | Requests a minute to a hub's OAuth routes (metadata, sign-in pages, token and revocation endpoints), which carry no token to count by; more get 429. At most 4 are answered at once. |
 | `MCP_OPEN` | 16 | MCP requests answered at once per hub; more get 429. |
 | `MCP_BODY` | 1048576 | Largest MCP request body in bytes; larger ones get 413. |
 

@@ -2,7 +2,7 @@ import { abortAllDurableObjects, evictDurableObject, runInDurableObject } from "
 import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { relayHost } from "../src/index";
+import worker, { relayHost } from "../src/index";
 import { base64, makeHub, type TestHub } from "./hubs";
 
 declare global {
@@ -362,14 +362,14 @@ describe("remote MCP", () => {
 	 * the machine was busy (#94). Each look goes through the object's own
 	 * queue, behind whatever reached it before, so no clock is involved.
 	 */
-	async function setMcp(hub: TestHub, hubPeer: Peer, on: boolean) {
-		hubPeer.socket.send(JSON.stringify({ t: "mcp", on }));
+	async function setMcp(hub: TestHub, hubPeer: Peer, on: boolean, oauth = false) {
+		hubPeer.socket.send(JSON.stringify({ t: "mcp", on, oauth }));
 		const object = env.HUB.get(env.HUB.idFromName(hub.id));
 		while (
 			!(await runInDurableObject(object, (_, state) =>
 				state.getWebSockets("hub").some((socket) => {
-					const seen = socket.deserializeAttachment() as { registered: boolean; mcp?: boolean };
-					return seen.registered && seen.mcp === on;
+					const seen = socket.deserializeAttachment() as { registered: boolean; mcp?: boolean; oauth?: boolean };
+					return seen.registered && seen.mcp === on && (seen.oauth ?? false) === (on && oauth);
 				}),
 			))
 		) {
@@ -413,16 +413,18 @@ describe("remote MCP", () => {
 		expect(await off.text()).toBe("MCP is off for this hub\n");
 
 		await setMcp(hubA, peer!, true);
-		const asked = post(hubA, token(1), '{"jsonrpc":"2.0","id":1,"method":"ping"}', { Origin: "https://evil.example" });
+		// A web page has no business here: refused before the hub.
+		expect((await post(hubA, token(1), undefined, { Origin: "https://evil.example" })).status).toBe(403);
+		const asked = post(hubA, token(1), '{"jsonrpc":"2.0","id":1,"method":"ping"}', { "MCP-Protocol-Version": "2025-06-18" });
 		const request = await answer(peer!);
-		// Only what MCP needs reaches the hub, Origin included for the hub
-		// to refuse; cookies and the like do not.
+		// Only what MCP needs reaches the hub; cookies and the like do not.
 		expect(request).toMatchObject({
 			method: "POST",
 			body: '{"jsonrpc":"2.0","id":1,"method":"ping"}',
-			headers: { authorization: `Bearer ${token(1)}`, "content-type": "application/json", origin: "https://evil.example" },
+			headers: { authorization: `Bearer ${token(1)}`, "content-type": "application/json", "mcp-protocol-version": "2025-06-18" },
 		});
-		expect(Object.keys(request.headers as object).sort()).toEqual(["authorization", "content-type", "origin"]);
+		expect(Object.keys(request.headers as object).sort()).toEqual(["authorization", "content-type", "mcp-protocol-version"]);
+		expect(request).not.toHaveProperty("path");
 		const answered = await asked;
 		expect(answered.status).toBe(200);
 		expect(answered.headers.get("content-type")).toBe("application/json");
@@ -456,7 +458,6 @@ describe("remote MCP", () => {
 		const unlisted = await makeHub("P-256");
 		expect((await post(unlisted, token(1))).status).toBe(404);
 		await setMcp(hubA, peer!, true);
-		const worker = (await import("../src/index")).default;
 		const shared = { ...env, SELF_DEPLOYED: "" } as unknown as Parameters<typeof worker.fetch>[1];
 		const refused = await worker.fetch(
 			new Request(`https://${HOST}/mcp/${hubA.id}`, { method: "POST", headers: { Authorization: `Bearer ${token(1)}` } }),
@@ -482,17 +483,18 @@ describe("remote MCP", () => {
 		await answer(hub.peer);
 		expect(await read(other)).toBe(200);
 
-		// Two at once; a third waits for neither.
-		const first = post(hubB, token(4));
-		const second = post(hubB, token(5));
-		const heard = await requestsByToken(hub.peer, 2);
-		expect((await post(hubB, token(6))).status).toBe(429);
+		// Five at once; a sixth waits for none of them.
+		const [first, ...rest] = [4, 5, 6, 7, 8].map((n) => post(hubB, token(n)));
+		const heard = await requestsByToken(hub.peer, 5);
+		const busy = await post(hubB, token(9));
+		expect(busy.status).toBe(429);
+		expect(busy.headers.get("retry-after")).toBe("5");
 		// The hub ends the first without a head: the client hears it failed.
 		hub.peer.socket.send(JSON.stringify({ t: "mcp_end", r: heard.get(token(4))!.r }));
 		expect((await first).status).toBe(502);
 		// The hub goes away: what still waits on it fails too.
 		hub.peer.socket.close(1000);
-		expect((await second).status).toBe(502);
+		expect((await Promise.all(rest)).map((answered) => answered.status)).toEqual([502, 502, 502, 502]);
 	});
 
 	it("leaves device pipes as they are", async () => {
@@ -517,8 +519,222 @@ describe("remote MCP", () => {
 			headers: { Upgrade: "websocket", Authorization: phone.bearer },
 		});
 		expect(upgraded.webSocket).toBeNull();
-		expect(upgraded.status).toBe(401);
+		expect(upgraded.status).toBe(405);
 		hub.peer.socket.close(1000);
 		expect((await peer.closed).code).toBe(1001);
+	});
+
+	describe("OAuth through the relay", () => {
+		const accessToken = (n: number) => `mphat_${n.toString(16).padStart(64, "0")}`;
+		const FORM = { "Content-Type": "application/x-www-form-urlencoded" };
+
+		/** A request to one of the hub's OAuth routes, by its `path` as the
+		 * hub hears it: the metadata documents before `/mcp/<hub id>`, the
+		 * rest under it. */
+		function oauth(hub: TestHub, path: string, init: RequestInit & { query?: string } = {}) {
+			const at = path.startsWith("/.well-known/") ? `${path}/mcp/${hub.id}` : `/mcp/${hub.id}${path}`;
+			const query = init.query === undefined ? "" : `?${init.query}`;
+			return relay.fetch(`https://${HOST}${at}${query}`, { redirect: "manual", ...init });
+		}
+
+		/** Answers `request` as the hub does, with a whole body. */
+		function reply(hubPeer: Peer, request: Record<string, unknown>, status: number, headers: Record<string, string>, body = "") {
+			hubPeer.socket.send(JSON.stringify({ t: "mcp_head", r: request.r, status, headers }));
+			if (body) {
+				hubPeer.socket.send(JSON.stringify({ t: "mcp_data", r: request.r, data: body }));
+			}
+			hubPeer.socket.send(JSON.stringify({ t: "mcp_end", r: request.r }));
+		}
+
+		it("passes OAuth's routes on, with their path and query, only to a hub that serves them", async () => {
+			const hub = await register(hubA);
+			const metadata = "/.well-known/oauth-protected-resource";
+			// MCP on, from a hub older than OAuth through the relay: its
+			// routes do not exist, and a first request without a token is
+			// answered here.
+			await setMcp(hubA, hub.peer, true);
+			expect((await oauth(hubA, metadata)).status).toBe(404);
+			expect((await post(hubA, undefined)).status).toBe(401);
+
+			await setMcp(hubA, hub.peer, true, true);
+			// The metadata documents: no query, no credential passed on.
+			const document = oauth(hubA, metadata, { query: "x=1", headers: { Authorization: "Bearer x", Cookie: "c=1" } });
+			const asked = await hub.peer.json();
+			expect(asked).toMatchObject({ t: "mcp_request", method: "GET", path: metadata, body: "", headers: {} });
+			expect(asked).not.toHaveProperty("query");
+			reply(hub.peer, asked, 200, { "content-type": "application/json" }, '{"resource":"r"}');
+			expect(await (await document).json()).toEqual({ resource: "r" });
+			const server = oauth(hubA, "/.well-known/oauth-authorization-server");
+			reply(hub.peer, (await hub.peer.json()) as never, 200, {});
+			expect((await server).status).toBe(200);
+
+			// The sign-in page, opened by a browser: its query and Origin go
+			// on, its cookies do not; the hub's redirect and page headers
+			// come back, its cookies do not.
+			const page = oauth(hubA, "/authorize", {
+				query: "response_type=code&state=a%20b",
+				headers: { Origin: "https://vendor.example", Cookie: "c=1" },
+			});
+			const signIn = await hub.peer.json();
+			expect(signIn).toMatchObject({ path: "/authorize", query: "response_type=code&state=a%20b", headers: { origin: "https://vendor.example" } });
+			expect(Object.keys(signIn.headers as object)).toEqual(["origin"]);
+			const pageHeaders = {
+				location: "https://vendor.example/cb?code=c",
+				"content-security-policy": "default-src 'none'",
+				"x-frame-options": "DENY",
+				"referrer-policy": "no-referrer",
+				"cache-control": "no-store",
+				"set-cookie": "s=1",
+			};
+			reply(hub.peer, signIn, 303, pageHeaders);
+			const redirected = await page;
+			expect(redirected.status).toBe(303);
+			for (const [name, value] of Object.entries(pageHeaders)) {
+				expect(redirected.headers.get(name)).toBe(name === "set-cookie" ? null : value);
+			}
+			const wait = oauth(hubA, "/authorize/wait", { query: "id=abc" });
+			const waiting = await hub.peer.json();
+			expect(waiting).toMatchObject({ path: "/authorize/wait", query: "id=abc" });
+			reply(hub.peer, waiting, 200, { "content-type": "text/html; charset=utf-8" }, "<p>wait</p>");
+			expect(await (await wait).text()).toBe("<p>wait</p>");
+
+			// The token and revocation endpoints: the form, and the client's
+			// own Basic credentials when it has a secret.
+			const basic = `Basic ${btoa("mphc_1:mphcs_2")}`;
+			const token = oauth(hubA, "/token", { method: "POST", headers: { ...FORM, Authorization: basic }, body: "grant_type=x" });
+			const redeem = await hub.peer.json();
+			expect(redeem).toMatchObject({ method: "POST", path: "/token", body: "grant_type=x", headers: { authorization: basic } });
+			reply(hub.peer, redeem, 200, { "content-type": "application/json", pragma: "no-cache" }, "{}");
+			expect((await token).headers.get("pragma")).toBe("no-cache");
+			const revoke = oauth(hubA, "/revoke", { method: "POST", headers: FORM, body: "token=t" });
+			const revoking = await hub.peer.json();
+			expect(revoking).toMatchObject({ path: "/revoke", body: "token=t" });
+			expect(revoking.headers).not.toHaveProperty("authorization");
+			reply(hub.peer, revoking, 200, {});
+			expect((await revoke).status).toBe(200);
+
+			// A client's first request, without a token, goes to the hub,
+			// whose 401 says where to sign in; without its body.
+			const first = post(hubA, undefined, '{"jsonrpc":"2.0","id":1,"method":"initialize"}');
+			const unauthenticated = await hub.peer.json();
+			expect(unauthenticated).toMatchObject({ method: "POST", body: "" });
+			expect(unauthenticated).not.toHaveProperty("path");
+			expect(unauthenticated.headers).not.toHaveProperty("authorization");
+			const challenge = 'Bearer resource_metadata="https://relay.test/.well-known/oauth-protected-resource/mcp/x", scope="mcp"';
+			reply(hub.peer, unauthenticated, 401, { "www-authenticate": challenge });
+			expect((await first).headers.get("www-authenticate")).toBe(challenge);
+			// An access token is a client token like the other kind.
+			const call = post(hubA, accessToken(1));
+			expect(await answer(hub.peer)).toMatchObject({ headers: { authorization: `Bearer ${accessToken(1)}` } });
+			expect(await read(call)).toBe(200);
+
+			// Off: the routes close with `/mcp`.
+			await setMcp(hubA, hub.peer, false);
+			expect((await oauth(hubA, metadata)).status).toBe(403);
+			hub.peer.socket.close(1000);
+		});
+
+		it("refuses before the hub what has no business on OAuth's routes", async () => {
+			const hub = await register(hubA);
+			await setMcp(hubA, hub.peer, true, true);
+			const statuses = async (asked: Promise<Response>[]) => Promise.all(asked.map(async (answer) => (await answer).status));
+			const evil = { Origin: "https://evil.example" };
+
+			// Each route takes its own method.
+			const wrong = await oauth(hubA, "/.well-known/oauth-authorization-server", { method: "POST", headers: FORM, body: "" });
+			expect([wrong.status, wrong.headers.get("allow")]).toEqual([405, "GET"]);
+			const get = await oauth(hubA, "/token");
+			expect([get.status, get.headers.get("allow")]).toEqual([405, "POST"]);
+			expect((await relay.fetch(`https://${HOST}/mcp/${hubA.id}`)).status).toBe(405);
+			// A web page, anywhere but the sign-in pages.
+			expect(
+				await statuses([
+					oauth(hubA, "/.well-known/oauth-protected-resource", { headers: evil }),
+					oauth(hubA, "/token", { method: "POST", headers: { ...FORM, ...evil }, body: "a=1" }),
+					oauth(hubA, "/revoke", { method: "POST", headers: { ...FORM, ...evil }, body: "a=1" }),
+					post(hubA, accessToken(1), undefined, evil),
+				]),
+			).toEqual([403, 403, 403, 403]);
+			// Token and revocation requests are small forms with the client's
+			// own credentials at most.
+			expect(
+				await statuses([
+					oauth(hubA, "/token", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }),
+					oauth(hubA, "/token", { method: "POST", headers: FORM, body: "a=" + "x".repeat(16 * 1024) }),
+					oauth(hubA, "/revoke", { method: "POST", headers: { ...FORM, Authorization: `Bearer ${accessToken(1)}` }, body: "a=1" }),
+				]),
+			).toEqual([415, 413, 400]);
+			// On `/mcp`, only client tokens: no refresh token, client secret
+			// or anything else that is not one.
+			const refresh = `mphrt_${"0".repeat(64)}`;
+			const secret = `mphcs_${"0".repeat(64)}`;
+			const short = `mphat_${"0".repeat(63)}`;
+			expect(await statuses([post(hubA, refresh), post(hubA, secret), post(hubA, short)])).toEqual([401, 401, 401]);
+			// None of it reached the hub: the next thing it hears is this.
+			const next = oauth(hubA, "/authorize/wait", { query: "id=1" });
+			const heard = await hub.peer.json();
+			expect(heard).toMatchObject({ path: "/authorize/wait" });
+			reply(hub.peer, heard, 200, {});
+			expect((await next).status).toBe(200);
+
+			// Not for hubs it does not list, nor from a relay not marked as
+			// its owner's.
+			const unlisted = await makeHub("P-256");
+			expect((await oauth(unlisted, "/.well-known/oauth-protected-resource")).status).toBe(404);
+			const shared = { ...env, SELF_DEPLOYED: "" } as unknown as Parameters<typeof worker.fetch>[1];
+			const refused = await worker.fetch(
+				new Request(`https://${HOST}/.well-known/oauth-protected-resource/mcp/${hubA.id}`),
+				shared,
+			);
+			expect(refused.status).toBe(404);
+			hub.peer.socket.close(1000);
+		});
+
+		it("limits OAuth's routes per hub, by the minute and at once, beside each token's", async () => {
+			const hub = await register(hubB);
+			await setMcp(hubB, hub.peer, true, true);
+
+			// Four sign-in pages held at once; a fifth waits for none, while
+			// a client with a token still gets the last place of five.
+			const held = [1, 2, 3, 4].map((n) => oauth(hubB, "/authorize/wait", { query: `id=${n}` }));
+			const waiting = await Promise.all(held.map(() => hub.peer.json()));
+			const fifth = await oauth(hubB, "/authorize/wait", { query: "id=5" });
+			expect([fifth.status, fifth.headers.get("retry-after")]).toEqual([429, "5"]);
+			const tokenless = await post(hubB, undefined);
+			expect(tokenless.status).toBe(429);
+			const call = post(hubB, accessToken(1));
+			const forwarded = await hub.peer.json();
+			expect((await post(hubB, accessToken(2))).status).toBe(429);
+			reply(hub.peer, forwarded, 200, {});
+			expect(await read(call)).toBe(200);
+			for (const request of waiting) {
+				reply(hub.peer, request, 200, {});
+			}
+			expect(await Promise.all(held.map(read))).toEqual([200, 200, 200, 200]);
+
+			// Eight a minute: four are counted, four more go on.
+			for (let i = 0; i < 4; i++) {
+				const asked = oauth(hubB, "/.well-known/oauth-protected-resource");
+				reply(hub.peer, await hub.peer.json(), 200, {});
+				expect(await read(asked)).toBe(200);
+			}
+			const over = await oauth(hubB, "/token", { method: "POST", headers: FORM, body: "a=1" });
+			expect([over.status, over.headers.get("retry-after")]).toEqual([429, "60"]);
+			// A first request without a token counts the same.
+			expect((await post(hubB, undefined)).status).toBe(429);
+
+			// Clients with tokens are counted each on their own, an access
+			// token like the other kind.
+			for (let i = 0; i < 4; i++) {
+				const asked = post(hubB, accessToken(1));
+				await answer(hub.peer);
+				expect(await read(asked)).toBe(200);
+			}
+			expect((await post(hubB, accessToken(1))).status).toBe(429);
+			const other = post(hubB, token(1));
+			await answer(hub.peer);
+			expect(await read(other)).toBe(200);
+			hub.peer.socket.close(1000);
+		});
 	});
 });
