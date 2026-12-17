@@ -474,6 +474,9 @@ mphd mcp token list                       # mphd mcp token revoke grok
 `~/.mphant/connectors.toml`, in the shape of the built-in
 [catalogue](crates/mphantd/connectors.toml), adds connectors or replaces
 them by name.
+[docs/connectors-live.md](docs/connectors-live.md) is how each one is tried
+against its real service, and `scripts/connectors-drift.sh` compares the
+tools a live server lists with the catalogue.
 
 #### Apps written by hand
 
