@@ -677,7 +677,8 @@ async fn a_session_whose_resume_times_out_is_kept_and_reported_unavailable() {
         "{log:?}"
     );
     assert!(
-        log.iter().all(|entry| entry[0] != "new" || entry == &log[0]),
+        log.iter()
+            .all(|entry| entry[0] != "new" || entry == &log[0]),
         "{log:?}"
     );
 }
