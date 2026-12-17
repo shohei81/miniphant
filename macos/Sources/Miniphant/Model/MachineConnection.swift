@@ -86,6 +86,9 @@ final class MachineConnection: Identifiable {
     /// Conversations of the sessions a view follows, by session id.
     @ObservationIgnored private var sessionChats: [String: ChatLog] = [:]
     @ObservationIgnored private var hub: Hub?
+    /// The pairing link the hub was last connected with, with the relay
+    /// the hub last named.
+    @ObservationIgnored private var link: String?
     /// Identifies the current hub so late events of a replaced one are dropped.
     @ObservationIgnored private var generation = 0
 
@@ -211,6 +214,7 @@ final class MachineConnection: Identifiable {
             self.handle(event)
         }
         hub = try Hub.connect(link: link, observer: observer)
+        self.link = link
         if let relay { try? hub?.setRelay(host: relay) }
         self.address = address
         hubRelay = try? pairingLinkRelay(link: link)
@@ -240,6 +244,16 @@ final class MachineConnection: Identifiable {
     /// Retries a failed connection now instead of after the backoff.
     func reconnect() {
         hub?.reconnect()
+    }
+
+    /// Connects once more, apart from the live connection, from whatever
+    /// network this Mac is on now: the route and access it got, or what to
+    /// check. A success also retries the live connection at once.
+    func check() async throws -> ConnectionCheck {
+        guard let link else { throw HubError.Closed(message: "this machine has no pairing link") }
+        let check = try await checkConnection(link: link, relay: relay)
+        if case .reached = check { hub?.reconnect() }
+        return check
     }
 
     /// Reaches the machine through the relay `host` instead of the one its
@@ -636,6 +650,7 @@ final class MachineConnection: Identifiable {
         case .relayChanged(let link):
             // Kept in place of the old link, so the next start goes there.
             try? PairingStore.save(link, for: id)
+            self.link = link
             hubRelay = try? pairingLinkRelay(link: link)
         }
         onChange?()

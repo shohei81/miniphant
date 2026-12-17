@@ -190,6 +190,9 @@ impl Sidebar {
             header.set_margin_top(6);
         }
         let menu = gio::Menu::new();
+        if !machine.is_local() {
+            app::menu_item(&menu, "Check connection…", "win.check-machine", &machine.id);
+        }
         app::menu_item(&menu, "Rename…", "win.rename-machine", &machine.id);
         app::menu_item(&menu, "Pair again…", "win.pair-again", &machine.id);
         if machine.can_change_voice() {

@@ -62,9 +62,13 @@ fn run(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Pairs a device with the hub here; returns its pairing link.
-pub fn pair(name: &str, addr: Option<&str>) -> Result<String, String> {
+/// Pairs a device with the hub here, read-only unless it may `control`;
+/// returns its pairing link.
+pub fn pair(name: &str, control: bool, addr: Option<&str>) -> Result<String, String> {
     let mut args = vec!["pair", name];
+    if !control {
+        args.push("--read-only");
+    }
     if let Some(addr) = addr {
         args.extend(["--addr", addr]);
     }

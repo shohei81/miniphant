@@ -87,6 +87,9 @@ pub fn install(app: &Rc<App>) {
     action_with(app, window, "machine-relay", |app, machine| {
         sheets::relay(app, &machine)
     });
+    action_with(app, window, "check-machine", |app, machine| {
+        sheets::check(app, &machine)
+    });
     action_with(app, window, "machine-voice", |app, machine| {
         app.show_voice_settings(&machine, false)
     });

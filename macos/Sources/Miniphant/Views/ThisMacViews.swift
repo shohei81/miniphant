@@ -556,6 +556,11 @@ struct PhoneSheet: View {
                 NSPasteboard.general.setString(link, forType: .string)
             }
             .buttonStyle(.pill)
+            Text(
+                "This code pairs “\(deviceName)”, \(control ? "which can control sessions and bots" : "read-only: it can watch and read, not type"). Revoke it in Settings › Devices."
+            )
+            .text(.body)
+            .fixedSize(horizontal: false, vertical: true)
             DetailText(
                 "Scan the code in the Android app, or paste the link there. The link is a credential like an SSH key: whoever has it can use the hub on this Mac until you revoke “\(deviceName)”. It cannot be shown again."
             )

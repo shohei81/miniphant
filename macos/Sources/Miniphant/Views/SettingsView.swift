@@ -218,8 +218,15 @@ private struct GeneralPage: View {
         SettingsSection(label: "Machines") {
             ForEach(model.machines) { machine in
                 SettingsRow(label: machine.name, detail: detail(of: machine)) {
-                    Button("Remove") { model.removing = machine }
-                        .buttonStyle(.pill(height: Size.smallButton))
+                    HStack(spacing: Space.x8) {
+                        if !machine.isLocal {
+                            Button("Check") { model.checking = machine }
+                                .buttonStyle(.pill(height: Size.smallButton))
+                                .help("Check how this Mac reaches “\(machine.name)” from here")
+                        }
+                        Button("Remove") { model.removing = machine }
+                            .buttonStyle(.pill(height: Size.smallButton))
+                    }
                 }
             }
             SettingsRow(

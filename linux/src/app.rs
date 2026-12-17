@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use mphant_client::{Client, Status};
+use mphant_client::check::{Checked, Unreached};
+use mphant_client::{Client, Connection, Status};
 use mphant_protocol::{Approval, Command, PairingLink, ServerMessage};
 
 use crate::call::Call;
@@ -1109,6 +1110,41 @@ impl App {
         Ok(())
     }
 
+    /// Connects to the machine once more, apart from its live connection,
+    /// from whatever network this computer is on now, through the relay
+    /// chosen here if there is one. `None` when there is no link to try. A
+    /// success also retries the live connection at once.
+    pub fn check_connection(
+        self: &Rc<Self>,
+        id: &str,
+    ) -> Option<impl Future<Output = Checked> + use<>> {
+        let (link, client) = {
+            let state = self.state.borrow();
+            let machine = state.machine(id)?;
+            let mut link = machine.link.clone()?;
+            if machine.relay.is_some() {
+                link.relay = machine.relay.clone();
+            }
+            (link, machine.client.clone())
+        };
+        let task = self.rt.spawn(async move { Connection::check(&link).await });
+        Some(async move {
+            let checked = task.await.unwrap_or_else(|e| {
+                Checked::Unreached(Unreached {
+                    direct: None,
+                    relay: None,
+                    detail: e.to_string(),
+                })
+            });
+            if matches!(checked, Checked::Reached { .. })
+                && let Some(client) = client
+            {
+                client.reconnect();
+            }
+            checked
+        })
+    }
+
     pub fn remove_machine(self: &Rc<Self>, id: &str) {
         let mut state = self.state.borrow_mut();
         let Some(index) = state.machines.iter().position(|m| m.id == id) else {
@@ -1169,7 +1205,7 @@ impl App {
                 } else {
                     format!("{host}-app-{n}")
                 };
-                last = localhub::pair(&name, Some(&addr));
+                last = localhub::pair(&name, true, Some(&addr));
                 if !last.as_ref().is_err_and(|e| e.contains("already paired")) {
                     break;
                 }
@@ -1684,6 +1720,7 @@ impl App {
             // the next start goes there too.
             Event::RelayChanged(link) => {
                 machine.hub_relay = link.relay.clone();
+                machine.link = Some(link.clone());
                 let name = machine.name();
                 drop(state);
                 self.rt

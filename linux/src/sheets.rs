@@ -6,6 +6,8 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::glib;
+use mphant_client::Route;
+use mphant_client::check::{Checked, Hint};
 use mphant_protocol::{Command, EngineChoice, EngineKind, PairingLink, Routine, ServerMessage};
 
 use crate::app::App;
@@ -71,7 +73,7 @@ pub fn pairing(app: &Rc<App>, repair: Option<String>, link: Option<String>) {
         ),
         None => (
             "Add machine".to_owned(),
-            "Run “mphd pair <name>” on the machine and paste the link it prints. The link is a credential: it goes to this computer's keyring.".to_owned(),
+            "Run “mphd pair <name>” on the machine (with --read-only for a computer that only watches) and paste the link it prints. The machine knows this computer by that name, with that access, and revokes it in its Settings › Devices. The link is a credential: it goes to this computer's keyring.".to_owned(),
         ),
     };
     let sheet = Sheet::new(&title, &message, 440);
@@ -251,6 +253,172 @@ pub fn relay(app: &Rc<App>, machine: &str) {
     sheet.present(&app.window);
 }
 
+/// Connects to a machine once from the network this computer is on now and
+/// says whether that reached the paired hub, by which route and with what
+/// access, or what to check.
+pub fn check(app: &Rc<App>, machine: &str) {
+    let Some((name, address, relay)) = app.state.borrow().machine(machine).map(|m| {
+        (
+            m.name(),
+            m.address.clone().unwrap_or_default(),
+            m.relay
+                .clone()
+                .or_else(|| m.hub_relay.clone())
+                .unwrap_or_default(),
+        )
+    }) else {
+        return;
+    };
+    let sheet = Sheet::new(&format!("Connection to “{name}”"), "", 440);
+    let body = widgets::vbox(12);
+    sheet.content.append(&body);
+    sheet.cancel("Done");
+    let again = widgets::pill("Check again", Pill::Normal);
+    sheet.actions.prepend(&again);
+    let place = Place {
+        name,
+        address,
+        relay,
+    };
+    // Weak: the button's own handler holds this.
+    let run: Rc<dyn Fn()> = Rc::new({
+        let (weak, id) = (Rc::downgrade(app), machine.to_owned());
+        let (body, again) = (body.downgrade(), again.downgrade());
+        move || {
+            let (Some(app), Some(body), Some(again)) =
+                (weak.upgrade(), body.upgrade(), again.upgrade())
+            else {
+                return;
+            };
+            while let Some(child) = body.first_child() {
+                body.remove(&child);
+            }
+            let Some(checking) = app.check_connection(&id) else {
+                body.append(&widgets::error_line(
+                    "This machine has no pairing link to check.",
+                ));
+                return;
+            };
+            body.append(&widgets::loading_line(
+                "Connecting from the network this computer is on now…",
+            ));
+            again.set_sensitive(false);
+            let (body, again, place) = (body.clone(), again.clone(), place.clone());
+            glib::spawn_future_local(async move {
+                let checked = checking.await;
+                while let Some(child) = body.first_child() {
+                    body.remove(&child);
+                }
+                for line in check_lines(&checked, &place) {
+                    body.append(&line);
+                }
+                again.set_sensitive(true);
+            });
+        }
+    });
+    again.connect_clicked({
+        let run = run.clone();
+        move |_| run()
+    });
+    run();
+    sheet.present(&app.window);
+}
+
+/// The machine a check is about, as its sheet names it.
+#[derive(Clone)]
+struct Place {
+    name: String,
+    address: String,
+    relay: String,
+}
+
+fn check_lines(checked: &Checked, place: &Place) -> Vec<gtk::Widget> {
+    let wrapped =
+        |text: &str, classes: &[&str]| widgets::text(text, classes).upcast::<gtk::Widget>();
+    match checked {
+        Checked::Reached { route, control } => {
+            let route = match route {
+                Route::Direct => format!("Direct, at {}", place.address),
+                Route::Relay => format!("Through the relay {}", place.relay),
+            };
+            let access = if *control {
+                "Control: this computer can type into sessions and manage bots."
+            } else {
+                "Read-only: this computer can watch and read, not type."
+            };
+            vec![
+                wrapped(
+                    &format!(
+                        "Reached “{}”: the same hub this computer was paired with, by the certificate it showed.",
+                        place.name
+                    ),
+                    &["body"],
+                ),
+                widgets::field("Route", &widgets::text(&route, &["body"]), None).upcast(),
+                widgets::field("Access", &widgets::text(access, &["body"]), None).upcast(),
+                wrapped(
+                    &format!(
+                        "To end this computer's access, revoke it on “{}” in Settings › Devices.",
+                        place.name
+                    ),
+                    &["detail"],
+                ),
+            ]
+        }
+        Checked::Unreached(unreached) => {
+            let hints = unreached.hints();
+            let mut lines = if hints == [Hint::Revoked] {
+                vec![widgets::error_line(&hint_text(Hint::Revoked, place)).upcast()]
+            } else {
+                let mut lines: Vec<gtk::Widget> = vec![
+                    widgets::error_line(&format!("Could not reach “{}”. Check:", place.name))
+                        .upcast(),
+                ];
+                lines.extend(
+                    hints
+                        .iter()
+                        .map(|hint| wrapped(&format!("• {}", hint_text(*hint, place)), &["body"])),
+                );
+                lines
+            };
+            lines.push(wrapped(&unreached.detail, &["detail"]));
+            lines
+        }
+    }
+}
+
+/// What to check, for one hint of a failed check. None says to pair again
+/// or to trust another certificate.
+fn hint_text(hint: Hint, place: &Place) -> String {
+    let Place {
+        name,
+        address,
+        relay,
+    } = place;
+    match hint {
+        Hint::Revoked => {
+            format!("“{name}” no longer admits this computer: it was revoked there in Settings › Devices.")
+        }
+        Hint::OtherHub => format!(
+            "Who answers at {address}. It is not the paired hub, and nothing was sent to it."
+        ),
+        Hint::HubAwake => format!("That “{name}” is awake and its hub is running."),
+        Hint::NoRelay => "That a relay is set. Away from the machine's network nothing else leads to it: set one on the machine, or here with Relay.".to_owned(),
+        Hint::RelayReachable => {
+            format!("That the relay {relay} is right and reachable from this network.")
+        }
+        Hint::HubOnRelay => format!(
+            "That the hub on “{name}” uses this relay. The relay is up but has not heard from it."
+        ),
+        Hint::NotAdmitted => format!(
+            "That this computer is still listed in Settings › Devices on “{name}”. The relay does not let it through."
+        ),
+        Hint::RelayBusy => {
+            "That the relay is within its limits. It is busy now; try again later.".to_owned()
+        }
+    }
+}
+
 pub fn remove_machine(app: &Rc<App>, machine: &str) {
     let name = app
         .state
@@ -367,9 +535,16 @@ pub fn pair_phone(app: &Rc<App>) {
     connectors::growing(&sheet, 440);
     let name = widgets::entry("phone");
     name.set_text("phone");
+    sheet.content.append(&widgets::field(
+        "Device name",
+        &name,
+        Some("What the hub calls the device, here and when you revoke it"),
+    ));
+    let access = widgets::select(&["Can control".to_owned(), "Read-only".to_owned()], 0);
+    widgets::name(&access, "Access");
     sheet
         .content
-        .append(&widgets::field("Device name", &name, None));
+        .append(&widgets::field("Access", &access, None));
     let code_box = widgets::vbox(12);
     sheet.content.append(&code_box);
     sheet.cancel("Close");
@@ -381,7 +556,11 @@ pub fn pair_phone(app: &Rc<App>) {
         let Some(app) = weak.upgrade() else { return };
         button.set_sensitive(false);
         let device = name.text().trim().to_owned();
-        let task = app.rt.spawn_blocking(move || localhub::pair(&device, None));
+        let control = access.selected() == 0;
+        let paired = paired_text(&device, control);
+        let task = app
+            .rt
+            .spawn_blocking(move || localhub::pair(&device, control, None));
         let (sheet, code_box, button) = (held.clone(), code_box.clone(), button.clone());
         glib::spawn_future_local(async move {
             match task.await.unwrap_or_else(|e| Err(e.to_string())) {
@@ -393,6 +572,7 @@ pub fn pair_phone(app: &Rc<App>) {
                     copy.set_halign(gtk::Align::Center);
                     copy.connect_clicked(move |button| button.clipboard().set_text(&link));
                     code_box.append(&copy);
+                    code_box.append(&widgets::text(&paired, &["body"]));
                     code_box.append(&widgets::text(
                         "The code and the link are a credential, shown once.",
                         &["detail"],
@@ -407,6 +587,17 @@ pub fn pair_phone(app: &Rc<App>) {
         });
     });
     sheet.present(&app.window);
+}
+
+/// Which device a pairing code is for, what it may do, and where it is
+/// revoked.
+fn paired_text(device: &str, control: bool) -> String {
+    let access = if control {
+        "which can control sessions and bots"
+    } else {
+        "read-only: it can watch and read, not type"
+    };
+    format!("This code pairs “{device}”, {access}. Revoke it in Settings › Devices.")
 }
 
 /// A QR code for a camera to read. Dark on light in either theme: not every
@@ -1075,6 +1266,49 @@ pub fn new_routine(app: &Rc<App>, bot: BotRef, title: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pairing_code_names_the_device_its_access_and_where_to_revoke_it() {
+        assert_eq!(
+            paired_text("phone", false),
+            "This code pairs “phone”, read-only: it can watch and read, not type. Revoke it in Settings › Devices."
+        );
+        assert!(paired_text("tablet", true).contains("“tablet”, which can control"));
+    }
+
+    #[test]
+    fn what_a_failed_check_says_never_asks_to_pair_again_or_to_trust_another_certificate() {
+        let place = Place {
+            name: "studio".into(),
+            address: "192.168.1.20:47186".into(),
+            relay: "relay.example".into(),
+        };
+        for hint in [
+            Hint::Revoked,
+            Hint::OtherHub,
+            Hint::HubAwake,
+            Hint::NoRelay,
+            Hint::RelayReachable,
+            Hint::HubOnRelay,
+            Hint::NotAdmitted,
+            Hint::RelayBusy,
+        ] {
+            let text = hint_text(hint, &place).to_lowercase();
+            for advice in [
+                "pair again",
+                "pair it again",
+                "re-pair",
+                "new pairing",
+                "certificate",
+                "turn off",
+                "disable",
+            ] {
+                assert!(!text.contains(advice), "{hint:?}: {text}");
+            }
+        }
+        assert!(hint_text(Hint::RelayReachable, &place).contains("relay.example"));
+        assert!(hint_text(Hint::OtherHub, &place).contains("192.168.1.20:47186"));
+    }
 
     #[test]
     fn a_pairing_code_keeps_four_light_modules_on_each_side() {

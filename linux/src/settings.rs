@@ -192,6 +192,14 @@ impl Settings {
             let controls = widgets::hbox(8);
             // Not for this computer's own hub, which is reached directly.
             if !machine.is_local() {
+                let check = widgets::small_pill("Check", Pill::Normal);
+                check.set_action_name(Some("win.check-machine"));
+                check.set_action_target_value(Some(&machine.id.to_variant()));
+                widgets::name(
+                    &check,
+                    &format!("Check the connection to {}", machine.name()),
+                );
+                controls.append(&check);
                 let relay = widgets::small_pill("Relay", Pill::Normal);
                 relay.set_action_name(Some("win.machine-relay"));
                 relay.set_action_target_value(Some(&machine.id.to_variant()));

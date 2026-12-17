@@ -172,6 +172,8 @@ final class AppModel {
     var removing: MachineConnection?
     /// The machine whose relay sheet is showing.
     var relaying: MachineConnection?
+    /// The machine whose connection check is showing.
+    var checking: MachineConnection?
     /// True while the sheet for the relay of this Mac's hub is showing.
     var changingHubRelay = false
     var botSheet: BotSheetRequest?

@@ -136,6 +136,9 @@ private struct RootView: View {
         .sheet(item: $model.relaying) { machine in
             RelaySheet(model: model, machine: machine)
         }
+        .sheet(item: $model.checking) { machine in
+            CheckSheet(machine: machine)
+        }
         .sheet(isPresented: $model.changingHubRelay) {
             HubRelaySheet(model: model)
         }
@@ -500,6 +503,8 @@ private struct MachineMenuItems: View {
 
     var body: some View {
         Group {
+            Button("Check connection…") { model.checking = model.selectedMachine }
+                .disabled(model.selectedMachine?.isLocal != false)
             Button("Rename…") { model.renaming = model.selectedMachine }
             Button("Pair again…") {
                 if let machine = model.selectedMachine { model.pairAgain(machine) }

@@ -273,6 +273,9 @@ struct SidebarView: View {
             .padding(.top, machine.id == model.machines.first?.id ? 0 : Space.x6)
             .help(machine.connectionDetail)
             .contextMenu {
+                if !machine.isLocal {
+                    Button("Check connection…") { model.checking = machine }
+                }
                 Button("Rename…") { model.renaming = machine }
                 Button("Pair again…") { model.pairAgain(machine) }
                 Button("Voice…") { model.showVoiceSettings(for: machine) }

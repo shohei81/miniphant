@@ -17,7 +17,7 @@ struct PairingSheet: View {
         SheetFrame(
             title: title,
             message:
-                "On the machine, run “mphd pair <device name>” and paste the pairing link it prints."
+                "On the machine, run “mphd pair <device name>” (with --read-only for a Mac that only watches) and paste the pairing link it prints. The machine knows this Mac by that name, with that access, and revokes it in its Settings › Devices."
         ) {
             VStack(alignment: .leading, spacing: Space.x12) {
                 Field(label: "Pairing link") {

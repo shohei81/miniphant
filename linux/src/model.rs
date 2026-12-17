@@ -317,6 +317,9 @@ pub struct Machine {
     pub relay: Option<String>,
     /// The relay the machine's link names, which its hub keeps current.
     pub hub_relay: Option<String>,
+    /// The link the client was last started with, with the relay its hub
+    /// last named; a credential, so never shown.
+    pub link: Option<PairingLink>,
     pub hub_name: Option<String>,
     /// The protocol version the hub announced; 0 until it did.
     pub protocol: u32,
@@ -351,6 +354,7 @@ impl Machine {
             address: None,
             relay: None,
             hub_relay: None,
+            link: None,
             hub_name: None,
             protocol: 0,
             herdr_online: true,
@@ -430,6 +434,7 @@ impl Machine {
         self.client = Some(client);
         self.address = Some(link.addr.clone());
         self.hub_relay = link.relay.clone();
+        self.link = Some(link.clone());
         self.state = ConnState::Connecting;
         self.sessions.clear();
         self.bots.clear();
