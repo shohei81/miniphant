@@ -225,6 +225,7 @@ impl McpClient {
             .err()
             .map(|e| {
                 mcp::refused(
+                    home,
                     kind,
                     &name,
                     &bot,
@@ -562,8 +563,7 @@ fn remote(home: &Path) -> Remote {
         let Some(refusal) = &client.refusal else {
             continue;
         };
-        let exists = bots::dir(home, &client.bot).is_ok_and(|dir| dir.join("bot.toml").is_file());
-        let problem = if exists {
+        let problem = if !refusal.gone {
             format!(
                 "the hub refuses the MCP client `{}` ({}): {}",
                 client.name, client.kind, refusal.reason
@@ -1638,7 +1638,7 @@ mod tests {
         );
         assert_eq!(
             report.warnings[0].hint,
-            "to let it use the bot `gone` there now, make it again: `mphd mcp oauth revoke chatgpt`, then `mphd mcp oauth new chatgpt --bot gone --tools remember --redirect https://chatgpt.com/callback`, and give the agent its new client id"
+            "to make the bot `gone` again, then make the client again: `mphd mcp oauth revoke chatgpt`, then `mphd mcp oauth new chatgpt --bot gone --tools remember --redirect https://chatgpt.com/callback`, and give the agent its new client id"
         );
         let mut out = String::new();
         remote_text(&mut out, &report);
@@ -1858,10 +1858,10 @@ mod tests {
         agrees_with_the_hub(&home, &gone);
         assert!(gone.warnings[0].problem.contains("which no longer exists"));
         assert!(gone.warnings[0].hint.contains(
-            "make it again: `mphd mcp token revoke old`, then `mphd mcp token new old --bot pal"
+            "make the bot `pal` again, then make the client again: `mphd mcp token revoke old`, then `mphd mcp token new old --bot pal"
         ));
         assert!(gone.warnings[1].hint.contains(
-            "make it again: `mphd mcp oauth revoke web`, then `mphd mcp oauth new web --bot pal"
+            "make the bot `pal` again, then make the client again: `mphd mcp oauth revoke web`, then `mphd mcp oauth new web --bot pal"
         ));
         std::fs::remove_dir_all(home).unwrap();
     }
@@ -1870,7 +1870,7 @@ mod tests {
     /// registries as the hub reads them.
     fn hub_commands(home: &Path, client: &McpClient) -> String {
         hub_line(home, client)
-            .split_once("make it again: ")
+            .rsplit_once("again: ")
             .unwrap()
             .1
             .to_owned()
@@ -1923,9 +1923,7 @@ mod tests {
             let revoke = revoke.trim_matches('`');
             let remake = remake.trim_matches('`');
             assert!(
-                warning
-                    .hint
-                    .contains(&format!("make it again: {hub}, and give")),
+                warning.hint.contains(&format!("again: {hub}, and give")),
                 "{} vs {hub}",
                 warning.hint
             );

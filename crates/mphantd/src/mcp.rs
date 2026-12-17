@@ -323,11 +323,19 @@ pub(crate) struct Refusal {
     pub reason: String,
     pub revoke: String,
     pub remake: String,
+    /// Whether the bot is gone, so it must be made before the client.
+    pub gone: bool,
 }
 
 impl Refusal {
     /// How the owner lets it in again, to follow "to ".
     pub(crate) fn fix(&self) -> String {
+        if self.gone {
+            return format!(
+                "make the bot `{}` again, then make the client again: `{}`, then `{}`",
+                self.bot, self.revoke, self.remake
+            );
+        }
         format!(
             "let it use the bot `{}` there now, make it again: `{}`, then `{}`",
             self.bot, self.revoke, self.remake
@@ -371,11 +379,15 @@ pub(crate) fn refusal(
             .map(|c| (c.tools, Vec::new(), false))
     }
     .unwrap_or_default();
-    Some(refused(kind, name, bot, reason, &tools, &redirects, secret))
+    Some(refused(
+        home, kind, name, bot, reason, &tools, &redirects, secret,
+    ))
 }
 
 /// The refusal of a client whose registration is at hand, for `reason`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn refused(
+    home: &Path,
     kind: &str,
     name: &str,
     bot: &str,
@@ -390,6 +402,7 @@ pub(crate) fn refused(
         reason,
         revoke: revoke_command(kind, name),
         remake: new_command(kind, name, bot, tools, redirects, secret),
+        gone: !bots::dir(home, bot).is_ok_and(|dir| dir.join("bot.toml").is_file()),
     }
 }
 
@@ -1286,6 +1299,12 @@ mod tests {
                  make it again: {hint}"
             ))
         };
+        let expect_gone = |name: &str, why: &str, hint: &str| {
+            Some(format!(
+                "mphd: MCP client `{name}` refused: {why}. To make the bot `pal` again, \
+                 then make the client again: {hint}"
+            ))
+        };
         let now = unix_now();
         assert_eq!(refused("token", "grok", Some(&incarnation), now), None);
 
@@ -1321,15 +1340,15 @@ mod tests {
         let deleted = "its bot `pal` no longer exists";
         assert_eq!(
             refused("token", "grok", Some(&incarnation), now),
-            expect("grok", deleted, token_hint)
+            expect_gone("grok", deleted, token_hint)
         );
         assert_eq!(
             refused("oauth", "gpt", Some(&incarnation), now),
-            expect("gpt", deleted, gpt_hint)
+            expect_gone("gpt", deleted, gpt_hint)
         );
         assert_eq!(
             refused("oauth", "web", None, 0),
-            expect("web", deleted, web_hint)
+            expect_gone("web", deleted, web_hint)
         );
     }
 
