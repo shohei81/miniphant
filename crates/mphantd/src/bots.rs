@@ -987,10 +987,22 @@ pub fn unasked(bot: &Definition) -> Option<String> {
 
 /// Whether `program` can be started by name.
 fn installed(program: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
+    installed_in(std::env::var_os("PATH").as_deref(), program)
+}
+
+/// Whether `path` holds an executable file named `program`, searched as
+/// `execvp` would. Keep in step with `find` in doctor.rs, which reports the
+/// same rule to the user.
+fn installed_in(path: Option<&std::ffi::OsStr>, program: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.map(std::env::split_paths)
+        .into_iter()
+        .flatten()
+        // An empty entry is the current directory, which the hub does not
+        // start programs from.
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .filter_map(|dir| std::fs::metadata(dir.join(program)).ok())
+        .any(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
 /// The engines known by name, and whether each could answer right now.
@@ -1171,6 +1183,31 @@ pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn installed_requires_an_executable_on_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("mph-installed-{}", std::process::id()));
+        let (first, second) = (root.join("a"), root.join("b"));
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        let write = |dir: &std::path::Path, mode: u32| {
+            let file = dir.join("engine");
+            std::fs::write(&file, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let only_first = std::env::join_paths([&first]).unwrap();
+        let both = std::env::join_paths([&first, &second]).unwrap();
+
+        write(&first, 0o644);
+        assert!(!installed_in(Some(&only_first), "engine"));
+        write(&second, 0o755);
+        assert!(installed_in(Some(&both), "engine"));
+        write(&first, 0o755);
+        assert!(installed_in(Some(&only_first), "engine"));
+        assert!(!installed_in(None, "engine"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     use super::*;
 
     #[test]
