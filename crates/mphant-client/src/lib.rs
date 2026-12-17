@@ -11,7 +11,7 @@ mod transfer;
 pub mod turn;
 
 pub use client::{Client, KeepAlive, Machine, Notice, Observer, Status};
-pub use replies::{Answered, Changes, FileText, Folder, Opened};
+pub use replies::{Answered, Changes, Created, FileText, Folder, Opened, SignIn};
 pub use transfer::{ImportChoices, Imported, TransferError, Transport, export_bot, import_bot};
 
 use std::fmt;
