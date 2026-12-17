@@ -341,6 +341,7 @@ private fun TakenOver(url: String, onInput: (BrowserInput) -> Unit, onHandBack: 
             },
             enabled = enabled,
             maxLines = 1,
+            compact = true,
         )
         Composer(
             text,
@@ -351,6 +352,7 @@ private fun TakenOver(url: String, onInput: (BrowserInput) -> Unit, onHandBack: 
                 text = ""
             },
             enabled = enabled,
+            compact = true,
         )
     }
     Row(sides, horizontalArrangement = Arrangement.spacedBy(Theme.space.x8)) {

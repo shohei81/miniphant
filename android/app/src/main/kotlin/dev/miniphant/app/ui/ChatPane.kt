@@ -1,6 +1,10 @@
 package dev.miniphant.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -16,7 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,7 +40,11 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
@@ -53,9 +62,12 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.Bot
+import uniffi.mphant_ffi.ChatBlock
 import uniffi.mphant_ffi.ChatMessage
 import uniffi.mphant_ffi.ChatRole
 import uniffi.mphant_ffi.Status
+import uniffi.mphant_ffi.StepLine
+import uniffi.mphant_ffi.chatBlocks
 
 /**
  * The conversation with a bot: what was said, what the bot did, what it may
@@ -72,6 +84,7 @@ fun ChatPane(
     onEdit: () -> Unit,
     onVoice: () -> Unit,
     onBrowser: () -> Unit,
+    onCall: () -> Unit,
     search: Search,
     modifier: Modifier = Modifier,
 ) {
@@ -116,6 +129,7 @@ fun ChatPane(
             Modifier.weight(1f),
             below = approvals.size,
             moved = bot.busy,
+            running = bot.busy,
             newest = {
                 items(approvals.asReversed(), key = { "approval/${it.id}" }) { approval ->
                     ApprovalCard(
@@ -173,7 +187,29 @@ fun ChatPane(
             },
             enabled = machine.controllable,
             onStop = stop.takeIf { bot.busy },
+            more = if (machine.controllable) listOf(ComposerAction(stringResource(R.string.composer_call, bot.title), onCall)) else emptyList(),
+            leading = {
+                if (machine.controllable && bot.modes.size > 1) PermissionSwitch(hubs, key, bot, commands)
+            },
         )
+    }
+}
+
+/**
+ * The modes in which the bot's harness still asks before it acts; the hub
+ * offers no others, and none for an engine that cannot switch.
+ */
+@Composable
+private fun PermissionSwitch(hubs: HubRepository, key: BotKey, bot: Bot, commands: Commands) {
+    val current = bot.modes.firstOrNull { it.id == bot.mode } ?: bot.modes.first()
+    ComposerSelect(current.name, stringResource(R.string.permission_mode)) { close ->
+        MenuLabel(stringResource(R.string.permission_modes, bot.title))
+        for (mode in bot.modes) {
+            MenuItem(mode.name, onClick = {
+                close()
+                commands.send { hubs.setBotMode(key, mode.id) }
+            })
+        }
     }
 }
 
@@ -194,6 +230,7 @@ fun Conversation(
     modifier: Modifier = Modifier,
     below: Int = 0,
     moved: Any? = null,
+    running: Boolean = false,
     newest: LazyListScope.() -> Unit = {},
     problem: @Composable (message: ChatMessage, modifier: Modifier, highlight: Highlight?) -> Unit,
 ) {
@@ -231,7 +268,12 @@ fun Conversation(
         }
         at to skipped
     }
+    // Steps of a finished turn fold into one line; those opened, by their first step.
+    val folds = remember(messages, running) { folds(messages, running) }
+    val opened = rememberSaveable(saver = openedSaver) { mutableStateMapOf() }
     LaunchedEffect(holder, current) {
+        // A match among folded steps opens them.
+        folds[holder]?.let { opened[messages[it.start].seq.toLong()] = true }
         // The list stands on its newest entry, after what is below the messages.
         if (holder >= 0) list.scrollToItem(below + messages.lastIndex - holder)
     }
@@ -256,11 +298,78 @@ fun Conversation(
             val earlier = newestFirst.getOrNull(index + 1)
             val joined = message.isStep && earlier?.isStep == true
             val gap = if (joined || earlier == null) Theme.size.none else Theme.space.x14
+            val at = messages.lastIndex - index
             val highlight = query?.let {
-                Highlight(it, if (messages.lastIndex - index == holder) current - before else -1)
+                Highlight(it, if (at == holder) current - before else -1)
             }
-            Message(message, Modifier.padding(top = gap), highlight) { modifier -> problem(message, modifier, highlight) }
+            val fold = folds[at]
+            if (fold == null) {
+                Message(message, Modifier.padding(top = gap), highlight) { modifier -> problem(message, modifier, highlight) }
+                return@itemsIndexed
+            }
+            val first = messages[fold.start].seq.toLong()
+            val open = opened[first] == true
+            // The hairline sits under the summary, or under the last step once open.
+            val last = if (open) at == fold.end - 1 else at == fold.start
+            Column(Modifier.padding(top = gap)) {
+                if (at == fold.start) {
+                    FoldLine(fold.summary, fold.failed, open) { opened[first] = !open }
+                }
+                if (open) Message(message, highlight = highlight) {}
+                if (last) Line(Modifier.padding(top = Theme.space.x6))
+            }
         }
+    }
+}
+
+/** Steps of a finished turn, folded into the line [summary]: messages [start] until [end]. */
+private class Fold(val start: Int, val end: Int, val summary: String, val failed: Boolean)
+
+/** The fold each message is in, by its index, by the rule every app shows a conversation by. */
+private fun folds(messages: List<ChatMessage>, running: Boolean): Map<Int, Fold> {
+    val lines = messages.map {
+        StepLine(
+            said = it.role == ChatRole.USER || it.role == ChatRole.ROUTINE,
+            step = it.isStep,
+            done = it.done,
+            failed = it.failed,
+            at = it.at,
+        )
+    }
+    val folds = HashMap<Int, Fold>()
+    for (block in chatBlocks(lines, running)) {
+        if (block !is ChatBlock.Folded) continue
+        val fold = Fold(block.start.toInt(), block.end.toInt(), block.summary, block.failed)
+        for (index in fold.start until fold.end) folds[index] = fold
+    }
+    return folds
+}
+
+private val openedSaver = listSaver<SnapshotStateMap<Long, Boolean>, Long>(
+    save = { opened -> opened.filterValues { it }.keys.toList() },
+    restore = { saved -> SnapshotStateMap<Long, Boolean>().apply { for (seq in saved) put(seq, true) } },
+)
+
+/** `Worked · N steps · T ›`: tapping it opens the steps in place, and its `›` turns to `⌄`. */
+@Composable
+private fun FoldLine(summary: String, failed: Boolean, open: Boolean, onToggle: () -> Unit) {
+    val action = stringResource(if (open) R.string.steps_fold else R.string.steps_open)
+    val color = if (failed) Theme.colors.danger else Theme.colors.secondary
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClickLabel = action, onClick = onToggle)
+            .padding(vertical = Theme.space.x4),
+        horizontalArrangement = Arrangement.spacedBy(Theme.space.x4),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(summary, style = Theme.type.second, color = color)
+        Icon(
+            painterResource(R.drawable.ic_chevron_down),
+            null,
+            Modifier.size(Theme.space.x12).rotate(if (open) 0f else -90f),
+            tint = color,
+        )
     }
 }
 
@@ -327,10 +436,8 @@ private fun Message(
 
         ChatRole.ROUTINE -> Said(message.text, stringResource(R.string.chat_from_routine), modifier, highlight)
 
-        // Selectable: an answer is often something to copy.
-        ChatRole.BOT -> SelectionContainer(modifier) {
-            MarkdownText(message.text, Modifier.fillMaxWidth(), highlight = highlight)
-        }
+        // A long press offers Copy: an answer is often something to copy.
+        ChatRole.BOT -> Reply(message.text, modifier, highlight)
 
         // Written by Miniphant, not done by the bot: the conversation goes on, so it only marks the place.
         ChatRole.ACTION if message.engineChanged -> Text(
@@ -362,6 +469,36 @@ private fun Message(
         }
 
         ChatRole.PROBLEM -> problem(modifier)
+    }
+}
+
+/** A reply. A long press offers Copy, which copies it as Markdown. */
+@Composable
+private fun Reply(text: String, modifier: Modifier, highlight: Highlight?) {
+    val context = LocalContext.current
+    var offering by remember { mutableStateOf(false) }
+    val copy = stringResource(R.string.copy)
+    Box(modifier) {
+        MarkdownText(
+            text,
+            Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    interactionSource = null,
+                    indication = null,
+                    onLongClickLabel = copy,
+                    onLongClick = { offering = true },
+                    onClick = {},
+                ),
+            highlight = highlight,
+        )
+        Menu(offering, onDismiss = { offering = false }) {
+            MenuItem(copy, onClick = {
+                offering = false
+                context.getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText(copy, text))
+            })
+        }
     }
 }
 

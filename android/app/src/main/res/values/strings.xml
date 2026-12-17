@@ -44,6 +44,13 @@
     <string name="session_question">A question in the terminal</string>
     <string name="session_working">%1$s is working</string>
     <string name="send">Send</string>
+    <string name="composer_more">More</string>
+    <string name="composer_command">Command</string>
+    <string name="composer_call">Call %1$s</string>
+    <string name="permission_mode">Permission mode</string>
+    <string name="permission_modes">Modes in which %1$s asks before acting</string>
+    <string name="steps_fold">Fold the steps</string>
+    <string name="steps_open">Show the steps</string>
     <string name="keys">Keys</string>
     <string name="open_herdr_pane">Open a new herdr pane</string>
     <string name="turn_model">Model</string>

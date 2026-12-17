@@ -26,6 +26,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,6 +77,9 @@ class Palette(
 
     /** The label on [danger], and the knob of a switch that is off. */
     val onDanger = White
+
+    /** Light ink on a dark background: the composer's lift changes with it. */
+    val dark = ink.luminance() > 0.5f
 }
 
 private val White = Color(0xFFFFFFFF)

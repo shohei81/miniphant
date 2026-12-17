@@ -85,7 +85,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -973,10 +978,13 @@ fun SecretField(
 }
 
 /**
- * Where something is said to a bot or typed to an agent: one field, and
- * inside it at the right one round button. It sends; while a turn runs and
- * there is nothing to send, [onStop] is given and it stops the turn instead.
- * Same place, same size.
+ * Where something is said to a bot or typed to an agent: one raised card
+ * with the lift shadow. On top the field; under it the control row: `+`
+ * with [more] at the left, then [leading] (a permission switch), [trailing]
+ * (model and effort) at the right, and the round button. It sends; while a
+ * turn runs and there is nothing to send, [onStop] is given and it stops
+ * the turn instead, in the same place and size. A [compact] one, such as a
+ * browser's address, is the field and the button on one row.
  */
 @Composable
 fun Composer(
@@ -987,30 +995,24 @@ fun Composer(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     onStop: (() -> Unit)? = null,
-    maxLines: Int = 5,
+    maxLines: Int = 10,
+    compact: Boolean = false,
+    more: List<ComposerAction> = emptyList(),
+    leading: @Composable RowScope.() -> Unit = {},
+    trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = Theme.colors
     val state = rememberText(value, onValueChange)
     val shape = RoundedCornerShape(Theme.radius.composer)
     val stops = onStop != null && value.isBlank()
     val ready = enabled && (stops || value.isNotBlank())
-    Row(
-        modifier
-            .padding(start = Theme.space.x12, end = Theme.space.x12, top = Theme.space.x4, bottom = Theme.space.x8)
-            .alpha(if (enabled) 1f else Theme.DIMMED)
-            .fillMaxWidth()
-            .heightIn(min = Theme.size.composer)
-            .border(Theme.size.line, colors.line, shape)
-            .padding(start = Theme.space.x16, end = Theme.space.x6),
-        horizontalArrangement = Arrangement.spacedBy(Theme.space.x8),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val field = @Composable { fieldModifier: Modifier ->
         BasicTextField(
             state = state,
-            modifier = Modifier.weight(1f).padding(vertical = Theme.space.x12),
+            modifier = fieldModifier,
             enabled = enabled,
             textStyle = Theme.type.body.copy(color = colors.ink),
-            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = maxLines),
+            lineLimits = if (maxLines == 1) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(maxHeightInLines = maxLines),
             cursorBrush = SolidColor(colors.ink),
             decorator = TextFieldDecorator { inner ->
                 Box {
@@ -1027,6 +1029,8 @@ fun Composer(
                 }
             },
         )
+    }
+    val send = @Composable {
         Box(
             Modifier
                 .size(Theme.size.send)
@@ -1048,6 +1052,103 @@ fun Composer(
                 tint = if (ready) colors.background else colors.tertiary,
             )
         }
+    }
+    val card = modifier
+        .padding(start = Theme.space.x12, end = Theme.space.x12, top = Theme.space.x4, bottom = Theme.space.x8)
+        .alpha(if (enabled) 1f else Theme.DIMMED)
+        .fillMaxWidth()
+        .heightIn(min = Theme.size.composer)
+        // The lift: soft in light, deeper in dark, and its ring the only outline.
+        .dropShadow(shape, Shadow(radius = if (colors.dark) 24.dp else 12.dp, color = Color.Black, alpha = if (colors.dark) 0.30f else 0.06f, offset = DpOffset(0.dp, if (colors.dark) 8.dp else 4.dp)))
+        .background(colors.raised, shape)
+        .border(Theme.size.line, if (colors.dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f), shape)
+    if (compact) {
+        Row(
+            card.padding(start = Theme.space.x16, end = Theme.space.x6),
+            horizontalArrangement = Arrangement.spacedBy(Theme.space.x8),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            field(Modifier.weight(1f).padding(vertical = Theme.space.x12))
+            send()
+        }
+        return
+    }
+    Column(card) {
+        field(Modifier.fillMaxWidth().padding(start = Theme.space.x16, end = Theme.space.x16, top = Theme.space.x14, bottom = Theme.space.x4))
+        Row(
+            Modifier.fillMaxWidth().padding(start = Theme.space.x6, end = Theme.space.x6, bottom = Theme.space.x6),
+            horizontalArrangement = Arrangement.spacedBy(Theme.space.x4),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (more.isNotEmpty()) ComposerMore(more, enabled)
+            leading()
+            Spacer(Modifier.weight(1f))
+            trailing()
+            send()
+        }
+    }
+}
+
+/** Something the composer's `+` offers: a call, a command. */
+class ComposerAction(val label: String, val onClick: () -> Unit)
+
+@Composable
+private fun ComposerMore(actions: List<ComposerAction>, enabled: Boolean) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Box(
+            Modifier
+                .size(Theme.size.send)
+                .clip(Control)
+                .clickable(enabled = enabled, role = Role.Button, onClick = { open = true }),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_plus),
+                stringResource(R.string.composer_more),
+                Modifier.size(Theme.size.smallIcon),
+                tint = Theme.colors.secondary,
+            )
+        }
+        Menu(open, onDismiss = { open = false }) {
+            for (action in actions) {
+                MenuItem(action.label, onClick = {
+                    open = false
+                    action.onClick()
+                })
+            }
+        }
+    }
+}
+
+/**
+ * A control of the composer's lower row that opens a menu: [title] in
+ * secondary with a `⌄`; [label] says what it chooses. [menu] gets a
+ * function that closes the menu.
+ */
+@Composable
+fun ComposerSelect(
+    title: String,
+    label: String,
+    enabled: Boolean = true,
+    menu: @Composable ColumnScope.(close: () -> Unit) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier
+                .height(Theme.size.send)
+                .clip(Control)
+                .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = { open = true })
+                .padding(horizontal = Theme.space.x8)
+                .semantics { contentDescription = "$label: $title" },
+            horizontalArrangement = Arrangement.spacedBy(Theme.space.x4),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, style = Theme.type.second, color = Theme.colors.secondary, maxLines = 1)
+            Icon(painterResource(R.drawable.ic_chevron_down), null, Modifier.size(Theme.space.x12), tint = Theme.colors.secondary)
+        }
+        Menu(open, onDismiss = { open = false }) { menu { open = false } }
     }
 }
 

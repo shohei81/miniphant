@@ -609,6 +609,9 @@ class HubRepository(
     @Throws(HubException::class)
     suspend fun stop(bot: BotKey) = hub(bot.machineId).stop(bot.name)
 
+    /** Puts [bot]'s harness in one of its permission modes from its next turn on. */
+    suspend fun setBotMode(bot: BotKey, mode: String) = hub(bot.machineId).setBotMode(bot.name, mode)
+
     /**
      * Has [bot] answer again the message that ended in the problem message
      * numbered [problem], without the user saying it again. Returns once the

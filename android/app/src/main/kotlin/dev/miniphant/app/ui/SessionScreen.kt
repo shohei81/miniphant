@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -333,6 +334,7 @@ private fun SessionChatPane(
                 Modifier.weight(1f),
                 below = if (blocked || working) 1 else 0,
                 moved = status,
+                running = status == SessionStatus.Working,
                 newest = {
                     if (blocked) {
                         item(key = "question") {
@@ -366,9 +368,6 @@ private fun SessionChatPane(
         } else if (machine.readOnly) {
             ReadOnlyLine(rail = Theme.space.x16)
         }
-        if (!machine.readOnly) {
-            TurnControls(hubs, key, session?.agent.orEmpty(), commands, enabled = usable, onNewSession)
-        }
         Composer(
             value = prompt,
             onValueChange = onPrompt,
@@ -385,7 +384,12 @@ private fun SessionChatPane(
             enabled = usable,
             // What interrupts every harness the hub reads.
             onStop = { commands.send { hubs.keys(key, listOf(escape.key)) } }.takeIf { status == SessionStatus.Working },
-            maxLines = 4,
+            more = if (usable) listOf(ComposerAction(stringResource(R.string.composer_command)) { if (prompt.isEmpty()) onPrompt("/") }) else emptyList(),
+            trailing = {
+                if (!machine.readOnly) {
+                    TurnControls(hubs, key, session?.agent.orEmpty(), commands, enabled = usable, onNewSession)
+                }
+            },
         )
     }
 }
@@ -402,7 +406,7 @@ private fun place(session: Session): String? {
  * the model's menu also says that provider and harness only change in a new session.
  */
 @Composable
-private fun TurnControls(
+private fun RowScope.TurnControls(
     hubs: HubRepository,
     key: SessionKey,
     harness: String,
@@ -413,57 +417,35 @@ private fun TurnControls(
     val choices = remember(harness) { turnChoices(harness) }
     var model by rememberSaveable(key) { mutableStateOf<String?>(null) }
     var effort by rememberSaveable(key) { mutableStateOf<String?>(null) }
-    var choosingModel by remember { mutableStateOf(false) }
-    var choosingEffort by remember { mutableStateOf(false) }
-    Row(Modifier.padding(horizontal = Theme.space.x16), horizontalArrangement = Arrangement.spacedBy(Theme.space.x16)) {
-        Box {
-            PillButton(
-                model ?: stringResource(R.string.turn_model),
-                onClick = { choosingModel = true },
-                kind = ButtonKind.Plain,
-                small = true,
-                enabled = enabled,
-            )
-            Menu(choosingModel, onDismiss = { choosingModel = false }) {
-                for (choice in choices.models) {
-                    MenuItem(choice.label, onClick = {
-                        choosingModel = false
-                        val command = modelCommand(harness, choice.value) ?: return@MenuItem
-                        commands.send {
-                            hubs.prompt(key, command)
-                            model = choice.label
-                        }
-                    })
+    ComposerSelect(model ?: stringResource(R.string.turn_model), stringResource(R.string.turn_model), enabled) { close ->
+        for (choice in choices.models) {
+            MenuItem(choice.label, onClick = {
+                close()
+                val command = modelCommand(harness, choice.value) ?: return@MenuItem
+                commands.send {
+                    hubs.prompt(key, command)
+                    model = choice.label
                 }
-                if (choices.models.isEmpty()) MenuLabel(stringResource(R.string.turn_model_in_terminal, harness))
-                MenuLabel(stringResource(R.string.turn_fixed))
-                MenuItem(stringResource(R.string.new_session), onClick = {
-                    choosingModel = false
-                    onNewSession()
-                })
-            }
+            })
         }
-        if (choices.efforts.isNotEmpty()) {
-            Box {
-                PillButton(
-                    effort ?: stringResource(R.string.turn_effort),
-                    onClick = { choosingEffort = true },
-                    kind = ButtonKind.Plain,
-                    small = true,
-                    enabled = enabled,
-                )
-                Menu(choosingEffort, onDismiss = { choosingEffort = false }) {
-                    for (choice in choices.efforts) {
-                        MenuItem(choice.label, onClick = {
-                            choosingEffort = false
-                            val command = effortCommand(harness, choice.value) ?: return@MenuItem
-                            commands.send {
-                                hubs.prompt(key, command)
-                                effort = choice.label
-                            }
-                        })
+        if (choices.models.isEmpty()) MenuLabel(stringResource(R.string.turn_model_in_terminal, harness))
+        MenuLabel(stringResource(R.string.turn_fixed))
+        MenuItem(stringResource(R.string.new_session), onClick = {
+            close()
+            onNewSession()
+        })
+    }
+    if (choices.efforts.isNotEmpty()) {
+        ComposerSelect(effort ?: stringResource(R.string.turn_effort), stringResource(R.string.turn_effort), enabled) { close ->
+            for (choice in choices.efforts) {
+                MenuItem(choice.label, onClick = {
+                    close()
+                    val command = effortCommand(harness, choice.value) ?: return@MenuItem
+                    commands.send {
+                        hubs.prompt(key, command)
+                        effort = choice.label
                     }
-                }
+                })
             }
         }
     }

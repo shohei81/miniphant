@@ -126,6 +126,7 @@ fun BotScreen(
                 onEdit = onEdit,
                 onVoice = onVoice,
                 onBrowser = onBrowser,
+                onCall = { commands.send { if (hubs.voice(machine.id) == null) onVoice() else onCall() } },
                 search = search,
                 modifier = modifier,
             )
