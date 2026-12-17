@@ -20,6 +20,8 @@ struct BotSheet: View {
     @ViewState private var engines: [EngineChoice] = []
     /// The connectors the bot may use; `nil` for every one.
     @ViewState private var allowed: [String]?
+    /// The skills the bot may follow; `nil` for every one.
+    @ViewState private var skills: [String]?
     /// True until the hub's engines, and an edited bot's instructions, arrived.
     @ViewState private var loading = true
     @ViewState private var failure: String?
@@ -65,6 +67,11 @@ struct BotSheet: View {
                 if let machine, machine.connectors != nil {
                     Field(label: "May use") {
                         BotConnectorsGroup(machine: machine, allowed: $allowed)
+                    }
+                }
+                if let machine, machine.choosesSkills, machine.skills != nil {
+                    Field(label: "May follow") {
+                        BotSkillsGroup(machine: machine, allowed: $skills)
                     }
                 }
             }
@@ -216,6 +223,7 @@ struct BotSheet: View {
             modelName = bot.model ?? ""
             cwd = bot.cwd ?? ""
             allowed = bot.connectors
+            skills = bot.skills
         }
     }
 
@@ -225,6 +233,9 @@ struct BotSheet: View {
         do {
             engines = try await machine.engines()
             try await machine.loadConnectors()
+            if machine.choosesSkills {
+                try await machine.loadSkills()
+            }
             if case .edit(let ref) = request {
                 instructions = try await machine.instructions(of: ref.bot)
             } else if selected == nil {
@@ -263,6 +274,9 @@ struct BotSheet: View {
                     if allowed != nil {
                         try await machine.setBotConnectors(allowed, of: name)
                     }
+                    if machine.choosesSkills, skills != nil {
+                        try await machine.setBotSkills(skills, of: name)
+                    }
                     model.bot = BotRef(machine: machine.id, bot: name)
                     model.show(.bots)
                 case .edit(let ref):
@@ -272,6 +286,9 @@ struct BotSheet: View {
                         instructions: instructions)
                     if allowed != editedBot?.connectors {
                         try await machine.setBotConnectors(allowed, of: ref.bot)
+                    }
+                    if machine.choosesSkills, skills != editedBot?.skills {
+                        try await machine.setBotSkills(skills, of: ref.bot)
                     }
                 }
                 dismiss()
