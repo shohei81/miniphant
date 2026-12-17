@@ -789,7 +789,7 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
             let (engine, choice) = selected();
             let provider = choice
                 .as_ref()
-                .map_or(was_provider, |c| c.kind == EngineKind::Provider);
+                .map_or(was_provider, |c| c.kind != EngineKind::Harness);
             model_field.set_visible(provider);
             key_field.set_visible(provider && choice.as_ref().is_some_and(|c| !c.ready));
             let named = !creating || !name.text().trim().is_empty();
@@ -855,8 +855,9 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
                         return;
                     }
                 };
-                // Harnesses first, then model providers; an engine the hub
-                // does not offer by name stays as it was typed.
+                // Harnesses first, then model providers and remote agents,
+                // which take a model and a key alike; an engine the hub does
+                // not offer by name stays as it was typed.
                 let mut ordered: Vec<EngineChoice> = list
                     .iter()
                     .filter(|e| e.kind == EngineKind::Harness)
@@ -864,14 +865,16 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
                     .collect();
                 ordered.extend(
                     list.iter()
-                        .filter(|e| e.kind == EngineKind::Provider)
+                        .filter(|e| e.kind != EngineKind::Harness)
                         .cloned(),
                 );
                 let mut labels: Vec<String> = ordered
                     .iter()
                     .map(|c| match (c.ready, c.kind) {
                         (true, _) => c.name.clone(),
-                        (false, EngineKind::Provider) => format!("{} — needs an API key", c.name),
+                        (false, EngineKind::Provider | EngineKind::Remote) => {
+                            format!("{} — needs an API key", c.name)
+                        }
                         (false, EngineKind::Harness) => {
                             format!("{} — not installed on {machine_name}", c.name)
                         }
@@ -933,7 +936,7 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
         let (engine_name, choice) = selected();
         let provider = choice
             .as_ref()
-            .map_or(was_provider, |c| c.kind == EngineKind::Provider);
+            .map_or(was_provider, |c| c.kind != EngineKind::Harness);
         let model_name = model.text().trim().to_owned();
         let cwd_text = cwd.text().trim().to_owned();
         let typed_key = key.text().trim().to_owned();

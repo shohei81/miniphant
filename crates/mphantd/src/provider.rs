@@ -133,6 +133,16 @@ impl Spec {
         })
     }
 
+    /// As a function tool of OpenAI's Agents API.
+    fn agent(self) -> Value {
+        json!({
+            "type": "function",
+            "name": self.name,
+            "description": self.description,
+            "parameters": self.parameters,
+        })
+    }
+
     /// As an MCP server lists it.
     fn mcp(self) -> Value {
         json!({
@@ -525,6 +535,13 @@ impl Hub {
     pub(crate) async fn tools_for_models(&self, bot: &Definition) -> Vec<Value> {
         let tools = self.bot_tools(bot).await;
         tools.into_iter().map(Spec::function).collect()
+    }
+
+    /// Every tool a remote agent may call as `bot`, as function tools of
+    /// OpenAI's Agents API.
+    pub(crate) async fn tools_for_agents(&self, bot: &Definition) -> Vec<Value> {
+        let tools = self.bot_tools(bot).await;
+        tools.into_iter().map(Spec::agent).collect()
     }
 
     /// Every tool a harness may call as `bot` through `mph mcp`, as an MCP

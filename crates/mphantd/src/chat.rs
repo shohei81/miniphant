@@ -22,7 +22,7 @@ use tokio::time::{Instant, sleep, sleep_until, timeout};
 use crate::acp::{self, Incoming};
 use crate::bots::{self, Asking, Definition, Engine, Trust};
 use crate::problem::{self, Cause, Record, Subject, Trouble, Turn, failure};
-use crate::{Hub, Verdict, handover, provider, seen, store};
+use crate::{Hub, Verdict, handover, provider, remote, seen, store};
 
 /// An engine nobody talks to is stopped after this long. Its conversation
 /// continues when the next message starts it again.
@@ -86,6 +86,10 @@ impl Label {
             engine: bot.engine_name.clone(),
             model: match &bot.engine {
                 Engine::Provider { model, .. } => Some(model.clone()),
+                // A saved agent is named by its id.
+                Engine::Remote {
+                    agent_id, model, ..
+                } => agent_id.clone().or_else(|| model.clone()),
                 Engine::Harness { .. } => None,
             },
         }
@@ -130,6 +134,10 @@ pub(crate) enum Running {
     Provider {
         made_for: Engine,
         model: provider::Model,
+    },
+    Remote {
+        made_for: Engine,
+        agent: remote::Agent,
     },
 }
 
@@ -375,7 +383,7 @@ impl<'a> Reply<'a> {
 
     /// The id and title of the one action still open that calls the tool
     /// `tool`, titled `tool` or `tool: …` as omp titles its calls.
-    fn open_call(&self, tool: &str) -> Option<(String, String)> {
+    pub(crate) fn open_call(&self, tool: &str) -> Option<(String, String)> {
         let mut open = self.actions.iter().filter(|(_, message)| {
             let rest = message.text.strip_prefix(tool);
             rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(": "))
@@ -1113,6 +1121,27 @@ impl Hub {
                 tokio::select! {
                     done = model.turn(self, bot, &text, reply) => done,
                     () = stopped.as_mut() => Ok(Some(stopped_early())),
+                }
+            }
+            Engine::Remote { .. } => {
+                if !matches!(running, Some(Running::Remote { made_for, .. }) if *made_for == bot.engine)
+                {
+                    *running = Some(Running::Remote {
+                        made_for: bot.engine.clone(),
+                        agent: remote::Agent::new()?,
+                    });
+                }
+                let Some(Running::Remote { agent, .. }) = running else {
+                    unreachable!("the agent was just made");
+                };
+                // The agent keeps its own session; a stopped turn is
+                // cancelled there too.
+                tokio::select! {
+                    done = agent.turn(self, bot, &told, reply) => done,
+                    () = stopped.as_mut() => {
+                        agent.cancel(self, bot);
+                        Ok(Some(stopped_early()))
+                    }
                 }
             }
         }

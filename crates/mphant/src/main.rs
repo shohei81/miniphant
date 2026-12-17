@@ -807,11 +807,12 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
                     let kind = match engine.kind {
                         EngineKind::Harness => "harness",
                         EngineKind::Provider => "provider",
+                        EngineKind::Remote => "remote agent",
                     };
                     let state = match (engine.ready, engine.kind) {
                         (true, _) => "ready",
                         (false, EngineKind::Harness) => "not installed",
-                        (false, EngineKind::Provider) => "no key in the vault",
+                        (false, EngineKind::Provider | EngineKind::Remote) => "no key in the vault",
                     };
                     let asks = match engine.capabilities.asks_before_acting {
                         true => "asks before acting",

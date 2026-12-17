@@ -297,6 +297,28 @@ const PROVIDERS: &[Provider] = &[
     },
 ];
 
+/// A remote agent: the vendor runs the agent and its session, the hub sends
+/// the user's messages and shows what comes back (`remote.rs`).
+struct Remote {
+    name: &'static str,
+    /// What people call it.
+    title: &'static str,
+    /// The base address of its API.
+    base_url: &'static str,
+}
+
+/// Remote agents known by name. The key is the vault secret named like the
+/// engine.
+///
+/// OpenAI's Agents API is in beta (`OpenAI-Beta: agents=v1`); its key needs
+/// `api.agents.read`, `api.agents.write` and `api.responses.write`, which
+/// an ordinary `openai` key may not have, hence a secret of its own.
+const REMOTES: &[Remote] = &[Remote {
+    name: "openai-agents",
+    title: "OpenAI Agents (beta)",
+    base_url: "https://api.openai.com/v1",
+}];
+
 /// What a harness calls its ACP session mode `id`, as its own mode picker
 /// shows it.
 fn mode_name(id: &str) -> String {
@@ -314,7 +336,8 @@ fn mode_name(id: &str) -> String {
 pub fn spoken(name: &str) -> &str {
     let harness = HARNESSES.iter().find(|h| h.name == name).map(|h| h.title);
     let provider = PROVIDERS.iter().find(|p| p.name == name).map(|p| p.title);
-    harness.or(provider).unwrap_or(name)
+    let remote = REMOTES.iter().find(|r| r.name == name).map(|r| r.title);
+    harness.or(provider).or(remote).unwrap_or(name)
 }
 
 /// The name the hub's tools have as an MCP server in a harness: `mph mcp`,
@@ -363,9 +386,14 @@ struct Manifest {
     /// A provider not known by name: its OpenAI-compatible base address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     base_url: Option<String>,
-    /// The vault secret holding the key for `base_url`.
+    /// The vault secret holding the key for `base_url`, or for a remote
+    /// agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<String>,
+    /// A remote agent saved with the vendor, used instead of one the hub
+    /// makes from `model`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent_id: Option<String>,
     /// The connectors and apps the bot may use; all when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     connectors: Option<Vec<String>>,
@@ -470,6 +498,16 @@ pub enum Engine {
         key: Option<String>,
         model: String,
     },
+    /// An agent the vendor runs, with its session kept there.
+    Remote {
+        base_url: String,
+        /// Name of the vault secret holding the API key.
+        key: String,
+        /// The agent saved with the vendor; `None` when the hub makes one
+        /// from `model` with the hub's tools and nothing else.
+        agent_id: Option<String>,
+        model: Option<String>,
+    },
 }
 
 impl Engine {
@@ -477,6 +515,7 @@ impl Engine {
         match self {
             Self::Harness { .. } => EngineKind::Harness,
             Self::Provider { .. } => EngineKind::Provider,
+            Self::Remote { .. } => EngineKind::Remote,
         }
     }
 
@@ -484,6 +523,9 @@ impl Engine {
         let asks = match self {
             Self::Harness { asking, .. } => asking.is_some(),
             Self::Provider { .. } => true,
+            // A saved agent brings tools of its own, which act unasked
+            // unless they hand their approvals back.
+            Self::Remote { agent_id, .. } => agent_id.is_none(),
         };
         capabilities(self.kind(), asks)
     }
@@ -493,15 +535,18 @@ impl Engine {
 /// harness is a program on this machine with its own shell, files, tools
 /// and session, resumed over ACP; it asks before acting when `asks`. A
 /// provider only answers: the hub runs its tools, asking where they need
-/// it, and sends the conversation every turn. Neither is given images or a
-/// screen yet.
+/// it, and sends the conversation every turn. A remote agent runs at its
+/// vendor, with no shell or files on this machine, its own tools and its
+/// own session, which the hub continues. None is given images or a screen
+/// yet.
 fn capabilities(kind: EngineKind, asks: bool) -> Capabilities {
     let harness = kind == EngineKind::Harness;
+    let remote = kind == EngineKind::Remote;
     Capabilities {
         shell: harness,
         files: harness,
-        own_tools: harness,
-        resumes: harness,
+        own_tools: harness || remote,
+        resumes: harness || remote,
         images: false,
         computer_use: false,
         asks_before_acting: asks,
@@ -633,6 +678,7 @@ impl Definition {
             voice: false,
             secret: match &self.engine {
                 Engine::Provider { key, .. } => key.clone(),
+                Engine::Remote { key, .. } => Some(key.clone()),
                 Engine::Harness { .. } => None,
             },
         }
@@ -697,6 +743,37 @@ fn engine(manifest: &Manifest) -> Result<Engine> {
     if manifest.asking_mode.is_some() {
         bail!("`asking_mode` is only for a harness given by `command`");
     }
+    if let Some(known) = REMOTES.iter().find(|known| known.name == name) {
+        let base_url = manifest
+            .base_url
+            .as_deref()
+            .unwrap_or(known.base_url)
+            .trim_end_matches('/')
+            .to_owned();
+        if !encrypted_or_local(&base_url) {
+            bail!("`{base_url}` is not encrypted; use https, or http only for this machine");
+        }
+        let given = |value: &Option<String>| {
+            value
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+        };
+        let (agent_id, model) = (given(&manifest.agent_id), given(&manifest.model));
+        if agent_id.is_none() && model.is_none() {
+            bail!("the engine `{name}` needs a saved agent (`agent_id`) or a model");
+        }
+        return Ok(Engine::Remote {
+            base_url,
+            key: manifest.key.clone().unwrap_or_else(|| name.to_owned()),
+            agent_id,
+            model,
+        });
+    }
+    if manifest.agent_id.is_some() {
+        bail!("`agent_id` is only for a remote agent such as `openai-agents`");
+    }
     if let Some(known) = HARNESSES.iter().find(|known| known.name == name) {
         let asking = known.asks.then(|| Asking {
             modes: known.modes.iter().map(|&mode| mode.to_owned()).collect(),
@@ -721,6 +798,7 @@ fn engine(manifest: &Manifest) -> Result<Engine> {
             .iter()
             .map(|h| h.name)
             .chain(PROVIDERS.iter().map(|p| p.name))
+            .chain(REMOTES.iter().map(|r| r.name))
             .collect();
         bail!("unknown engine `{name}`; use one of: {}", known.join(", "));
     };
@@ -897,6 +975,7 @@ fn default_engine(home: &Path, vault: &Vault) -> Result<Option<Manifest>> {
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
     );
     // In order of first use among the bots by name, with how many use it.
     let mut used: Vec<(Settings, usize)> = Vec::new();
@@ -912,6 +991,7 @@ fn default_engine(home: &Path, vault: &Vault) -> Result<Option<Manifest>> {
             m.asking_mode,
             m.base_url,
             m.key,
+            m.agent_id,
         );
         match used.iter_mut().find(|(known, _)| *known == settings) {
             Some((_, count)) => *count += 1,
@@ -924,7 +1004,7 @@ fn default_engine(home: &Path, vault: &Vault) -> Result<Option<Manifest>> {
             Some(best) if best.1 >= next.1 => Some(best),
             _ => Some(next),
         });
-    if let Some(((engine, model, command, asking_mode, base_url, key), _)) = most {
+    if let Some(((engine, model, command, asking_mode, base_url, key, agent_id), _)) = most {
         return Ok(Some(Manifest {
             title: String::new(),
             role: None,
@@ -935,6 +1015,7 @@ fn default_engine(home: &Path, vault: &Vault) -> Result<Option<Manifest>> {
             asking_mode,
             base_url,
             key,
+            agent_id,
             connectors: None,
         }));
     }
@@ -961,9 +1042,15 @@ fn manifest(
     let connectors = old.as_ref().and_then(|old| old.connectors.clone());
     let role = old.as_ref().and_then(|old| old.role.clone());
     let old = old.filter(|old| old.engine == engine_name);
-    let (command, asking_mode, base_url, key) = match old {
-        Some(old) => (old.command, old.asking_mode, old.base_url, old.key),
-        None => (None, None, None, None),
+    let (command, asking_mode, base_url, key, agent_id) = match old {
+        Some(old) => (
+            old.command,
+            old.asking_mode,
+            old.base_url,
+            old.key,
+            old.agent_id,
+        ),
+        None => (None, None, None, None, None),
     };
     let manifest = Manifest {
         title,
@@ -975,6 +1062,7 @@ fn manifest(
         asking_mode,
         base_url,
         key,
+        agent_id,
         connectors,
     };
     engine(&manifest)?;
@@ -1158,7 +1246,7 @@ pub fn missing(bot: &Definition, vault: &Vault) -> Option<String> {
         Engine::Harness { command, .. } if !installed(&command[0]) => {
             Some(format!("`{}` is not installed on this machine", command[0]))
         }
-        Engine::Provider { key: Some(key), .. }
+        Engine::Provider { key: Some(key), .. } | Engine::Remote { key, .. }
             if !vault.names().unwrap_or_default().contains(key) =>
         {
             Some(format!(
@@ -1204,7 +1292,14 @@ pub fn engines(vault: &Vault) -> Vec<EngineChoice> {
         ready: !provider.needs_key || secrets.contains(provider.name),
         capabilities: capabilities(EngineKind::Provider, true),
     });
-    harnesses.chain(providers).collect()
+    // As the apps make one: from a model, with the hub's tools only.
+    let remotes = REMOTES.iter().map(|remote| EngineChoice {
+        name: remote.name.to_owned(),
+        kind: EngineKind::Remote,
+        ready: secrets.contains(remote.name),
+        capabilities: capabilities(EngineKind::Remote, true),
+    });
+    harnesses.chain(providers).chain(remotes).collect()
 }
 
 pub fn remove(home: &Path, name: &str) -> Result<()> {
@@ -1253,6 +1348,21 @@ pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result
          remember is the only thing you keep when a conversation is started \
          over.\n\n"
     ));
+    // A saved remote agent keeps the tools it was saved with: giving it the
+    // hub's would replace them (`remote.rs`).
+    if matches!(
+        bot.engine,
+        Engine::Remote {
+            agent_id: Some(_),
+            ..
+        }
+    ) {
+        text.push_str(
+            "Your tools are the ones you were set up with; Miniphant gives you none of \
+             its own, so you cannot remember, notify or keep routines here.\n",
+        );
+        return Ok(text);
+    }
     let apps: Vec<String> = apps::load(home)?
         .into_iter()
         .map(|a| a.name)
@@ -1377,8 +1487,28 @@ mod tests {
             asking_mode: None,
             base_url: None,
             key: None,
+            agent_id: None,
             connectors: None,
         }
+    }
+
+    #[test]
+    fn a_remote_agent_asks_only_with_the_hubs_tools_alone() {
+        let mut made = manifest("openai-agents", Some("gpt-6-astra"));
+        let remote = engine(&made).unwrap();
+        assert_eq!(remote.kind(), EngineKind::Remote);
+        let can = remote.capabilities();
+        assert!(!can.shell && !can.files && can.own_tools && can.resumes);
+        assert!(can.asks_before_acting);
+        // A saved agent keeps tools of its own, which do not all ask.
+        made.agent_id = Some("agt_123".into());
+        made.model = None;
+        assert!(!engine(&made).unwrap().capabilities().asks_before_acting);
+        made.agent_id = None;
+        assert!(engine(&made).is_err(), "neither an agent nor a model");
+        let mut provider = manifest("openai", Some("gpt-6"));
+        provider.agent_id = Some("agt_123".into());
+        assert!(engine(&provider).is_err());
     }
 
     #[test]
@@ -1412,7 +1542,7 @@ mod tests {
     fn a_harness_asks_before_acting_only_where_the_hub_can_make_it() {
         let asking = |name: &str| match engine(&manifest(name, None)).unwrap() {
             Engine::Harness { asking, .. } => asking,
-            Engine::Provider { .. } => panic!("{name} is a harness"),
+            _ => panic!("{name} is a harness"),
         };
         let codex = asking("codex").expect("Codex can be made to ask");
         assert_eq!(codex.modes, ["read-only"]);

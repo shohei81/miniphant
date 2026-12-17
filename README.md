@@ -214,6 +214,7 @@ you choose per bot and can change later:
 | --- | --- | --- |
 | A harness: `opencode`, `codex`, `claude`, `gemini`, `omp`, `grok`, `hermes`, `kimi` | The coding agent you already use, with its own sign-in and model settings. Miniphant talks to it over the [Agent Client Protocol](https://agentclientprotocol.com). | Whatever the harness can: shell, files, its own tools. Its permission requests come to you as approvals; Miniphant puts OpenCode, Codex, Claude Code, omp and Grok Build in a mode that asks (see [Security](#security)). |
 | A provider: `openai`, `anthropic`, `google`, `xai`, `openrouter`, `groq`, `deepseek`, `zhipu`, `moonshot`, `meta`, `ollama` | A model called directly through its OpenAI-compatible API, with a key from the vault. | Only what Miniphant hands it: apps, memory, notifications, routines, and looking at coding sessions. No shell. |
+| A remote agent: `openai-agents` (beta) | An agent its vendor runs, with its session kept there: [OpenAI's Agents API](https://developers.openai.com/api/docs/guides/agents-api). Miniphant sends your message and shows what comes back. | Made from a model: only what Miniphant hands it, as for a provider, asking where a provider bot asks. A saved agent (`agent_id`): the tools it was saved with, none of Miniphant's; it asks only where its own tools hand the approval back. No shell or files on your machine. |
 
 ```sh
 mph bot new mail opencode --title "Mail bot" --instructions mail.md
@@ -323,6 +324,17 @@ Meta's terms let the key be used only by you, not passed on to others, so
 keep it on a hub only you use. Models whose names end in `-contributor`
 are cheaper because Meta trains on what you send them and what they answer
 ([other companies' bots](docs/other-bots.md)).
+
+`openai-agents` is OpenAI's Agents API, in beta. Its key needs the
+`api.agents.read`, `api.agents.write` and `api.responses.write` permissions
+and is stored as `mphd vault set openai-agents`. A bot made with a model
+(`model = "gpt-6-astra"`) gets Miniphant's tools as functions; one whose
+`bot.toml` names a saved agent (`agent_id = "agt_…"`) keeps that agent's own
+tools. Sessions open without a sandbox, since what the agent runs there is
+not handed back for approval. The session continues across restarts of the
+hub; one OpenAI no longer has is replaced and told the conversation
+([engines](docs/engines.md#remote-agents)). It was built against a scripted
+server only: no turn has been made with a real key.
 
 A harness bot reaches Miniphant by running `mph` as itself: `mph notify`
 reaches your devices, and `mph sessions`, `read` and `prompt` let it work

@@ -25,7 +25,7 @@ models and the coding agents, but not Grok Bot, dots, Muse or Meta AI.
 | xAI | Grok companions | Grok iOS app only | Grok account | no | nothing |
 | OpenAI | OpenAI API (Chat Completions, Responses) | HTTP | API key | yes | provider; already `openai` |
 | OpenAI | Codex | ACP via `codex-acp` | ChatGPT sign-in or API key | yes | harness; already `codex` |
-| OpenAI | Agents API (beta) | HTTP sessions run by OpenAI | API key with `api.agents.*` | yes | a new engine kind, later |
+| OpenAI | Agents API (beta) | HTTP sessions run by OpenAI | API key with `api.agents.*` | yes | a remote agent, `openai-agents`; built (#72) |
 | OpenAI | Assistants API | none: shut down on 2026-08-26 | — | — | nothing |
 | OpenAI | dots | ChatGPT apps, Slack, Teams, CarPlay, iMessage/RCS | ChatGPT account | no: "automatically or programmatically extract data or Output" is forbidden | not an engine |
 | Meta | Meta Model API (Muse Spark, Wonder, Ember) | HTTP, OpenAI-compatible, `https://api.meta.ai/v1` | API key (`MODEL_API_KEY`) | yes, but the key must not be shared or proxied | provider `meta` (#73) |
@@ -38,7 +38,7 @@ models and the coding agents, but not Grok Bot, dots, Muse or Meta AI.
 A Miniphant bot is a conversation the hub owns (`chat.jsonl`), instructions
 (`BOT.md`), memory (`remember`), routines (`routine_*`) and the connectors it
 may use (`<app>__<tool>`), answered by an engine: a harness over ACP or a
-provider over chat completions ([engines.md](engines.md#two-kinds)). The hub
+provider over chat completions ([engines.md](engines.md#kinds)). The hub
 asks the user before anything that sends, deletes or pays.
 
 Through a **provider**, all of that maps: the hub keeps the conversation,
@@ -257,12 +257,17 @@ tables `engines.md` describes, and the rest stay out:
 
 Later, and only if wanted:
 
-- **A third engine kind, a remote agent**: the vendor runs the agent and its
-  session, and the hub sends input and maps the stream to `Reply`. Of the
-  three vendors, only OpenAI's Agents API is documented for this, and it is
-  in beta. In `Capabilities` it would be `shell: false`, `files: false`,
-  `own_tools: true` and `resumes: true`. It asks before acting only if the
-  vendor hands approvals back to the application.
+- **A third engine kind, a remote agent** (built): `openai-agents`, OpenAI's
+  Agents API (beta), as `EngineKind::Remote` with `shell: false`,
+  `files: false`, `own_tools: true` and `resumes: true`. The vendor runs the
+  agent and its session; the hub sends input and maps the stream to
+  `Reply`. The API hands back function calls (the hub's tools, which ask as
+  for a provider) and MCP approval requests (put to the user), but not
+  what runs in a sandbox, so sessions open without one. A bot made from a
+  model asks before acting; one naming a saved agent (`agent_id`) does
+  not, since its own tools stay its own. Tested against a scripted server
+  (`conformance::remote` and the `remote` tests); a real run needs the
+  owner's key ([engines.md](engines.md#remote-agents)).
 - **Muse Code** through an ACP adapter over `muse serve`.
 - **The reverse direction for consumer agents.** Grok Bot and ChatGPT (and
   so dots) call remote MCP servers. Miniphant offered as one would let them

@@ -508,6 +508,7 @@ macro_rules! conformance {
 conformance! {
     harness: Harness;
     provider: Provider;
+    remote: Remote;
     #[ignore = "runs a real harness: set MPH_CONFORMANCE to its name"]
     real: Real;
 }
@@ -692,6 +693,111 @@ impl Script for Provider {
             offered
                 .iter()
                 .all(|name| !name.contains("__") || name.starts_with("mail__"))
+        );
+    }
+}
+
+/// The scripted Agents API, `fixtures/agents.py`, with the app `mail` for
+/// tools: a remote agent made from a model.
+struct Remote {
+    _server: tokio::process::Child,
+}
+
+impl Script for Remote {
+    async fn create(client: &Client, home: &Path) -> Self {
+        install_app(home);
+        let settings = "model = \"gpt-6-astra\"";
+        Self {
+            _server: super::remote::create_agents_bot(client, home, settings).await,
+        }
+    }
+
+    fn words(&self) -> Words {
+        Words {
+            hello: "hello",
+            step: "read the note",
+            failing_step: Some("fumble it"),
+            risky: "send it",
+            slow: "be slow",
+        }
+    }
+
+    fn listed_as(&self) -> String {
+        "openai-agents".into()
+    }
+
+    fn acted(&self, home: &Path) -> bool {
+        app_calls(home).contains("send_mail")
+    }
+
+    fn troubles(&self) -> Vec<(&'static str, ProblemKind)> {
+        vec![
+            ("broken", ProblemKind::KeyRefused),
+            ("drop it", ProblemKind::Network),
+            ("empty", ProblemKind::Quota),
+            ("busy", ProblemKind::RateLimited),
+        ]
+    }
+
+    fn restart(case: &mut Case<Self>) {
+        // The session lives at the vendor; the hub keeps only its id.
+        case.restart_hub();
+    }
+
+    async fn assert_continued(case: &mut Case<Self>, _first: &str) {
+        case.say("and again").await;
+        let log = super::remote::agents_log(&case.home.0);
+        // The session it kept, followed and given only the new message:
+        // not who the bot is, not the conversation again.
+        let [.., follow, input] = log.as_slice() else {
+            panic!("{log:?}");
+        };
+        assert_eq!(follow["method"], "GET");
+        assert_eq!(
+            follow["path"],
+            "/v1/agents/sessions/sess_1/events?stream=true"
+        );
+        assert_eq!(input["path"], "/v1/agents/sessions/sess_1/events");
+        let event = &input["body"]["events"][0];
+        assert_eq!(event["type"], "agent.session.input.message");
+        assert_eq!(super::remote::input_texts(&event["input"]), ["and again"]);
+        assert_eq!(super::remote::created(&case.home.0).len(), 1);
+    }
+
+    fn change_engine(&self, home: &Path) {
+        let path = home.join("bots/pal/bot.toml");
+        let manifest = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(path, manifest.replace("gpt-6-astra", "gpt-6-sol")).unwrap();
+    }
+
+    fn told(&self, home: &Path) -> String {
+        let session = super::remote::created(home).pop().unwrap();
+        super::remote::input_texts(&session["body"]["input"])
+            .pop()
+            .unwrap()
+    }
+
+    fn assert_offered(&self, home: &Path, capabilities: Capabilities) {
+        assert!(!capabilities.shell && !capabilities.files);
+        assert!(capabilities.own_tools && capabilities.resumes);
+        let session = super::remote::created(home).pop().unwrap();
+        let body = &session["body"];
+        // No environment: nothing that runs commands or keeps files.
+        assert_eq!(body["environment"], json!({"type": "none"}));
+        assert_eq!(body["agent"]["model"], "gpt-6-astra");
+        // The hub's tools and the apps', as functions, and nothing else.
+        let tools = body["agent"]["tools"].as_array().unwrap();
+        assert!(tools.iter().all(|tool| tool["type"] == "function"));
+        let offered: Vec<&str> = tools
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert!(offered.contains(&"remember"), "{offered:?}");
+        assert!(
+            offered
+                .iter()
+                .all(|name| !name.contains("__") || name.starts_with("mail__")),
+            "{offered:?}"
         );
     }
 }

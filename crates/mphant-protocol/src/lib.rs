@@ -938,6 +938,11 @@ pub enum EngineKind {
     Harness,
     /// A model called directly; a bot on it needs a model name.
     Provider,
+    /// An agent its vendor runs, with its own tools and session there
+    /// (OpenAI's Agents API); a bot on it made from a device needs a model
+    /// name too. Apps built before it cannot read an engine list that
+    /// has one.
+    Remote,
 }
 
 /// An engine a bot can be given.

@@ -32,6 +32,8 @@ mod browser;
 mod conformance;
 #[path = "hub/grok_bot.rs"]
 mod grok_bot;
+#[path = "hub/remote.rs"]
+mod remote;
 
 const WAIT: Duration = Duration::from_secs(5);
 /// For what a machine busy with other work may take long over, such as a

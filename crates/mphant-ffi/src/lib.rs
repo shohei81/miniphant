@@ -1694,7 +1694,9 @@ impl Hub {
                 .into_iter()
                 .map(|e| EngineChoice {
                     name: e.name,
-                    provider: e.kind == mphant_protocol::EngineKind::Provider,
+                    // A remote agent made from a device needs a model and a
+                    // key as a provider does.
+                    provider: e.kind != mphant_protocol::EngineKind::Harness,
                     ready: e.ready,
                     capabilities: e.capabilities.into(),
                 })

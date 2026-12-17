@@ -583,16 +583,20 @@ impl FirstRun {
             .map(|engine| {
                 let needs = match (engine.ready, engine.kind) {
                     (true, EngineKind::Harness) => "Installed".to_owned(),
-                    (true, EngineKind::Provider) => "Has a key; name a model".to_owned(),
+                    (true, EngineKind::Provider | EngineKind::Remote) => {
+                        "Has a key; name a model".to_owned()
+                    }
                     (false, EngineKind::Harness) => {
                         format!("Not installed on {}", self.machine_name())
                     }
-                    (false, EngineKind::Provider) => "Needs an API key".to_owned(),
+                    (false, EngineKind::Provider | EngineKind::Remote) => {
+                        "Needs an API key".to_owned()
+                    }
                 };
                 let row = widgets::settings_row(&engine.name, &needs, None);
                 if engine.ready {
                     let line = row.clone().downcast::<gtk::Box>().expect("a row");
-                    let model = (engine.kind == EngineKind::Provider).then(|| {
+                    let model = (engine.kind != EngineKind::Harness).then(|| {
                         let model = widgets::entry("Model");
                         model.set_width_chars(16);
                         model.set_valign(gtk::Align::Center);

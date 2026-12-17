@@ -5,21 +5,26 @@ entry in a table or one `bot.toml`, never a change in the apps. This is the
 contract as the code stands, the capability declaration that replaces
 guessing by kind or name, and the conformance suite that checks it.
 
-## Two kinds
+## Kinds
 
 Engines are listed in `crates/mphantd/src/bots.rs`: `HARNESSES` (name,
-title, ACP command) and `PROVIDERS` (name, title, OpenAI-compatible base
-address, whether a key is needed). A `bot.toml` may name one of them or
-give its own `command` (a harness) or `base_url` + `key` (a provider). Both
-resolve to `bots::Engine`.
+title, ACP command), `PROVIDERS` (name, title, OpenAI-compatible base
+address, whether a key is needed) and `REMOTES` (name, title, base
+address). A `bot.toml` may name one of them or give its own `command` (a
+harness) or `base_url` + `key` (a provider). All resolve to
+`bots::Engine`.
 
 - **Harness** (`acp.rs`): a program speaking the Agent Client Protocol on
   its standard streams, started in the bot's directory.
 - **Provider** (`provider.rs`): a model behind OpenAI's chat completions;
   the hub runs the tool loop itself.
+- **Remote agent** (`remote.rs`, beta): an agent its vendor runs, with its
+  session kept there; the hub sends the user's message and maps what the
+  session streams to `Reply`. The one known is OpenAI's Agents API,
+  `openai-agents` (see [Remote agents](#remote-agents)).
 
-`chat.rs` `Hub::turn` (around line 855) is the one place that dispatches on
-the kind; everything else asks for capabilities.
+`chat.rs` `Hub::turn` (around line 1030) is the one place that dispatches
+on the kind; everything else asks for capabilities.
 
 ## What an engine is given
 
@@ -45,6 +50,13 @@ the kind; everything else asks for capabilities.
   `MAX_CONTEXT` (60) earlier messages, and the tools from
   `Hub::tools_for_models` (`provider.rs` ~line 416): the hub's own tools
   and each connected app's tools. No shell, no files.
+- **Remote agent**: a session opened with no environment (no sandbox), and
+  either a saved agent (`agent_id` in `bot.toml`) as it was saved, or an
+  agent made from `model` whose tools are the hub's tools and the apps'
+  (`Hub::tools_for_agents`), as functions. The first message of a session
+  carries the instructions and, where the conversation began elsewhere,
+  the conversation so far; later messages only the user's. The session id
+  is kept in `<bot>/session`.
 
 ## What an engine may emit
 
@@ -346,26 +358,106 @@ the tool as a bash line of its own (`… || … --help`) that time, which omp's
 bash rules ask about like any compound command; a plain tool command line
 does not ask.
 
+## Remote agents
+
+A remote agent is run by its vendor: the agent, its tools and its session
+live there, and the hub only sends input and shows what comes back. The
+one known by name, `openai-agents`, is OpenAI's
+[Agents API](https://developers.openai.com/api/docs/guides/agents-api.md),
+which OpenAI marks beta. What the hub does, from OpenAI's guides and API
+reference (read 2026-12-17):
+
+- **Auth.** Every request carries the key as `Authorization: Bearer` and
+  `OpenAI-Beta: agents=v1`. The key needs `api.agents.read`,
+  `api.agents.write` and `api.responses.write`
+  ([quickstart](https://developers.openai.com/api/docs/guides/agents-api/quickstart.md)),
+  so it is a vault secret of its own, `openai-agents` (or `key` in
+  `bot.toml`); `base_url` defaults to `https://api.openai.com/v1`.
+- **A new session.** `POST /agents/sessions` with `agent_id` or `agent`
+  (`model`, `tools`), `environment: {"type": "none"}`, the first `input`
+  and `stream: true`. The answer is a stream of server-sent events whose
+  first, `agent.session.created`, carries the session id, kept in
+  `<bot>/session`.
+- **Later messages.** The hub follows
+  `GET /agents/sessions/{id}/events?stream=true` first, since the stream
+  does not replay what it missed, then sends
+  `POST /agents/sessions/{id}/events` with an
+  `agent.session.input.message`. This works after the hub restarts; a
+  `404` (the session is gone) unbinds it, and a new session is told the
+  conversation so far. `agent.session.failed` and `.expired` do the same
+  for the next message.
+- **The stream.** `agent.session.turn.output_text.delta` (and `.done`
+  where no deltas came) become the bot's words; `mcp_call`,
+  `command_execution` and `web_search_call` items become `Action`s, failed
+  on a failed status, an error or a non-zero exit code. The root turn
+  (`turn.subagent_id` null) ends in `agent.session.turn.completed`;
+  `.failed` and an `error` event become a problem classified by their
+  `code` and `type` (`problem::guess`), `.cancelled` a `Stopped` problem.
+  An HTTP refusal is classified by its status as for a provider, with the
+  key redacted. Stopping a turn sends `agent.session.input.cancel`.
+- **What it waits for.** `agent.session.requires_action` lists
+  `session.required_actions`. A `function_call` is one of the bot's tools:
+  the hub runs it as it runs a provider bot's call (`Hub::bot_tool`,
+  asking the user where that asks) and answers with
+  `agent.session.input.tool_result`. An `mcp_approval_request` (an MCP
+  tool whose approval rules want confirmation) becomes an `Approval`
+  titled `<server>: <tool>`; the answer is sent as
+  `agent.session.input.mcp_approval_request_result` with `approve` or
+  `deny` (`cancel` when nobody answers), and a denial shows as
+  "You denied …". A `computer_use_approval_request` (a browser's sign-in,
+  or an origin it wants to reach) is declined, since the hub gives a remote
+  agent no screen; an `environment_connection` ends the turn.
+
+What is not handed back: commands, file changes and network access inside
+an environment. With `review` at `none`, "most actions execute directly";
+`auto_review` lets OpenAI's own reviewer decide
+([automatic review](https://developers.openai.com/api/docs/guides/agents-api/sessions/approvals.md)).
+Neither asks the user, so the hub opens every session without an
+environment. A bot made from a model then has only the hub's functions and
+asks before acting as a provider bot does. A saved agent keeps the tools it
+was saved with (giving it the hub's, `agent.tools`, would replace them, so
+it gets none of the hub's tools and is told so), and its own remote MCP
+tools, web search and built-in tools act without asking unless their
+approval rules hand the call back: its `asks_before_acting` is false, and
+creating or editing it says so (`bots::unasked`).
+
+Conformance: `conformance::remote` runs all eight cases against a scripted
+Agents API (`tests/fixtures/agents.py`), a bot made from a model with the
+app `mail`; all pass. The step and the failing step are function calls,
+the risky step is the app's `send_mail`, which the hub asks before; case 5
+covers a refused key, a stream cut short, an exhausted quota and a rate
+limit; case 6 restarts the hub and checks that the same session got only
+the new message. `remote::a_saved_agent_keeps_its_tools_and_asks_through_the_user`
+checks the MCP approval hand-back and that a saved agent is named, not
+replaced; `remote::a_session_the_agent_lost_is_replaced_and_told_the_conversation`
+the `404` path. No turn has been made with a real key: a real run needs an
+OpenAI key with the permissions above, and its first turns would check
+what the reference leaves open (which event a `function_call` item's
+status ends in, and what an MCP item looks like after a denial).
+
 ## Capabilities
 
 `mphant_protocol::Capabilities`, sent with each `EngineChoice` in
 `ServerMessage::Engines` and exposed in the FFI as
 `EngineChoice.capabilities`:
 
-| Field | Harness | Provider | Meaning |
-| --- | --- | --- | --- |
-| `shell` | yes | no | runs commands on the hub's machine |
-| `files` | yes | no | reads and writes its working directory, takes settings from it |
-| `own_tools` | yes | no | brings tools beyond the hub's |
-| `resumes` | yes | no | keeps its own session, which the hub resumes |
-| `images` | no | no | takes images in a message (not sent by the hub yet) |
-| `computer_use` | no | no | uses a screen, pointer and keyboard |
-| `asks_before_acting` | per harness | yes | asks the user through the hub before it runs a command, changes or deletes a file, or reaches the network |
+| Field | Harness | Provider | Remote agent | Meaning |
+| --- | --- | --- | --- | --- |
+| `shell` | yes | no | no | runs commands on the hub's machine |
+| `files` | yes | no | no | reads and writes its working directory, takes settings from it |
+| `own_tools` | yes | no | yes | brings tools beyond the hub's |
+| `resumes` | yes | no | yes | keeps its own session, which the hub resumes |
+| `images` | no | no | no | takes images in a message (not sent by the hub yet) |
+| `computer_use` | no | no | no | uses a screen, pointer and keyboard |
+| `asks_before_acting` | per harness | yes | made from a model: yes; a saved agent: no | asks the user through the hub before it runs a command, changes or deletes a file, or reaches the network |
 
 They are derived from the kind in `bots::capabilities`, because today every
 harness is run the same way and every provider the same way, except
 `asks_before_acting`, which is per harness (`bots.rs` `HARNESSES`, or
-`asking_mode` for a harness given by `command`). Fields are
+`asking_mode` for a harness given by `command`), and for a remote agent
+depends on whether it is a saved agent ([Remote agents](#remote-agents)).
+`Engines` lists `openai-agents` as the apps make it, from a model. An app
+older than the kind `remote` cannot read an engine list that has it. Fields are
 `#[serde(default)]`: a hub that does not send them, or a field added later,
 reads as "cannot", which is the honest default. `resumes` describes what
 the hub does; whether a given harness actually offers `session/load` or
@@ -441,7 +533,9 @@ case runs as a test of its own per script, e.g.
 
 The scripts are `Harness` (`FAKE_AGENT`, an ACP harness in Python),
 `Provider` (`FAKE_PROVIDER`, OpenAI's streaming chat completions in
-Python, with the app `mail` for tools) and `Real`. A new kind of engine
+Python, with the app `mail` for tools), `Remote` (`fixtures/agents.py`,
+OpenAI's Agents API in Python, with the app `mail`; see
+[Remote agents](#remote-agents)) and `Real`. A new kind of engine
 adds one script and one line to the `conformance!` table.
 
 The suite found one gap, now fixed: a provider's words were shown only when

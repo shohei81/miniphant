@@ -26,6 +26,7 @@ mod grokbot;
 mod handover;
 mod problem;
 mod provider;
+mod remote;
 mod screen;
 mod seen;
 mod transfer;
