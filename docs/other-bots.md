@@ -20,7 +20,7 @@ models and the coding agents, but not Grok Bot, dots, Muse or Meta AI.
 | Vendor | Product | Reachable through | Sign-in | Automation allowed | Fits as |
 | --- | --- | --- | --- | --- | --- |
 | xAI | Grok API | HTTP, OpenAI-compatible, `https://api.x.ai` | API key | yes, it is the API | provider; already `xai` in `PROVIDERS` |
-| xAI | Grok Build CLI (`grok`) | ACP: `grok agent stdio` | `grok login`, or `XAI_API_KEY` | yes; headless mode is documented "for scripts, bots" | harness; **new row** |
+| xAI | Grok Build CLI (`grok`) | ACP: `grok agent stdio` | `grok login`, or `XAI_API_KEY` | yes; headless mode is documented "for scripts, bots" | harness; built (#74) |
 | xAI | Grok Bot | its apps, X Chat, `@bot` on X, Slack, Teams; routine webhooks and a bot email address start runs | Grok Build account | no conversation API; webhooks are a documented entry for other services | not an engine |
 | xAI | Grok companions | Grok iOS app only | Grok account | no | nothing |
 | OpenAI | OpenAI API (Chat Completions, Responses) | HTTP | API key | yes | provider; already `openai` |
