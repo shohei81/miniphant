@@ -5,12 +5,14 @@
 #   brew install shohei81/tap/miniphant
 #   brew services start miniphant
 #
-# The release workflow fills in `url` and `sha256` for the tag and attaches
-# the result to the release, to be copied into the tap (docs/packaging.md).
+# The source is the release's own miniphant-<version>.tar.gz (`git archive`
+# of the tagged commit), so its checksum is known before the tag is pushed.
+# packaging/homebrew/fill.sh fills in `url` and `sha256` and the result is
+# attached to the release, to be copied into the tap (docs/releasing.md).
 class Miniphant < Formula
   desc "Hub and command-line client for Miniphant bots and coding sessions"
   homepage "https://github.com/shohei81/miniphant"
-  url "https://github.com/shohei81/miniphant/archive/refs/tags/v0.0.1.tar.gz"
+  url "https://github.com/shohei81/miniphant/releases/download/v0.0.1/miniphant-0.0.1.tar.gz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
   license "Apache-2.0"
   head "https://github.com/shohei81/miniphant.git", branch: "main"

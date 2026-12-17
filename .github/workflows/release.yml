@@ -1,9 +1,11 @@
 name: Release
 
-# A tag v1.2.3 builds everything a release has and leaves it as a draft
-# release for the owner to read and publish. Signing secrets are optional:
-# without them the Mac app is ad-hoc signed and the APK debug-signed, and
-# the files say so in their names. docs/packaging.md lists the secrets.
+# A tag v1.2.3 builds everything a release has, with the steps of
+# packaging/release-all.sh, checks it with packaging/verify-release.sh and
+# leaves it as a draft release for the owner to read and publish. Signing
+# secrets are optional: without them the Mac app is ad-hoc signed and the
+# APK debug-signed, and the files say so. docs/releasing.md lists the
+# secrets.
 
 on:
   push:
@@ -58,18 +60,15 @@ jobs:
             --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
           echo "MPH_NOTARY_PROFILE=miniphant" >>"$GITHUB_ENV"
 
+      # The disk image and miniphant-hub-<v>-macos-arm64.tar.gz.
       - name: Build the disk image
         env:
           MPH_VERSION: ${{ env.VERSION }}
           MPH_OUT: ${{ runner.temp }}/out
         run: packaging/macos/release.sh
 
-      - name: Pack the hub
-        run: |
-          name="miniphant-hub-${VERSION#v}-macos-arm64"
-          mkdir -p "$RUNNER_TEMP/$name"
-          cp target/release/mphd target/release/mph LICENSE README.md "$RUNNER_TEMP/$name/"
-          tar -czf "$RUNNER_TEMP/out/$name.tar.gz" -C "$RUNNER_TEMP" "$name"
+      - name: Check the files
+        run: packaging/verify-release.sh --partial "$VERSION" "$RUNNER_TEMP/out"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -77,28 +76,30 @@ jobs:
           path: ${{ runner.temp }}/out/*
 
   hub-linux:
-    name: Hub (Linux ${{ matrix.arch }})
-    strategy:
-      matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+    name: Hub (Linux x86_64 and arm64)
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release --locked -p mphantd -p mphant
-      - name: Pack the hub
+        with:
+          targets: x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu
+      - uses: mlugg/setup-zig@v2
+      - name: Install cargo-zigbuild
+        run: cargo install --locked cargo-zigbuild
+      # Against glibc 2.28, so the programs run on older distributions too.
+      - name: Build and pack the hub
         run: |
-          name="miniphant-hub-${VERSION#v}-linux-${{ matrix.arch }}"
-          mkdir -p "out/$name"
-          cp target/release/mphd target/release/mph LICENSE README.md "out/$name/"
-          tar -czf "out/$name.tar.gz" -C out "$name"
+          for arch in x86_64 arm64; do
+            triple=$arch-unknown-linux-gnu
+            [ "$arch" = arm64 ] && triple=aarch64-unknown-linux-gnu
+            cargo zigbuild --release --locked -p mphantd -p mphant --target "$triple.2.28"
+            packaging/pack-hub.sh "$VERSION" "linux-$arch" "target/$triple/release" out
+          done
+      - name: Check the files
+        run: packaging/verify-release.sh --partial "$VERSION" out
       - uses: actions/upload-artifact@v4
         with:
-          name: hub-linux-${{ matrix.arch }}
+          name: hub-linux
           path: out/*.tar.gz
 
   app-linux:
@@ -128,6 +129,8 @@ jobs:
           mkdir out
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
             repo "out/Miniphant-${VERSION#v}-linux-${{ matrix.arch }}.flatpak" dev.miniphant.Miniphant
+      - name: Check the files
+        run: packaging/verify-release.sh --partial "$VERSION" out
       - uses: actions/upload-artifact@v4
         with:
           name: app-linux-${{ matrix.arch }}
@@ -164,14 +167,18 @@ jobs:
         working-directory: android
         run: ./gradlew assembleRelease
 
+      # Named for its version, which ends in -debug-signed without a release key.
       - name: Name the APK
         run: |
-          suffix=""
-          [ -n "$ANDROID_KEYSTORE" ] || suffix="-debug-signed"
-          mkdir out
-          cp android/app/build/outputs/apk/release/app-release.apk \
-            "out/Miniphant-${VERSION#v}${suffix}.apk"
           rm -f "$RUNNER_TEMP/release.jks"
+          # shellcheck disable=SC2012 # version-sorted, and the names are plain
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          name=$("$tools/aapt2" dump badging "$apk" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          mkdir out
+          cp "$apk" "out/Miniphant-$name.apk"
+      - name: Check the files
+        run: packaging/verify-release.sh --partial "$VERSION" out
       - uses: actions/upload-artifact@v4
         with:
           name: android
@@ -190,27 +197,27 @@ jobs:
           path: assets
           merge-multiple: true
 
-      - name: Fill in the Homebrew formula and cask
+      - name: Source, installer, Homebrew
         run: |
-          curl -fsSL -o source.tar.gz \
-            "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${VERSION}.tar.gz"
-          sha=$(sha256sum source.tar.gz | cut -d' ' -f1)
-          sed -e "s|/tags/v[^/]*\.tar\.gz|/tags/${VERSION}.tar.gz|" \
-            -e "s|sha256 \"[0-9a-f]*\"|sha256 \"${sha}\"|" \
-            packaging/homebrew/miniphant.rb >assets/miniphant.rb
-          dmg=$(sha256sum "assets/Miniphant-${VERSION#v}.dmg" | cut -d' ' -f1)
-          sed -e "s|^  version \".*\"|  version \"${VERSION#v}\"|" \
-            -e "s|^  sha256 \".*\"|  sha256 \"${dmg}\"|" \
-            packaging/homebrew/miniphant-app.rb >assets/miniphant-app.rb
+          git archive --format=tar.gz --prefix="miniphant-${VERSION#v}/" \
+            -o "assets/miniphant-${VERSION#v}.tar.gz" HEAD
           cp packaging/install.sh assets/
+          packaging/homebrew/fill.sh "$VERSION" assets
 
       - name: Checksums
         working-directory: assets
-        run: sha256sum -- * >SHA256SUMS
+        run: sha256sum -- * >.SHA256SUMS && mv .SHA256SUMS SHA256SUMS
+
+      # The disk image was checked on the Mac; here everything else is,
+      # and that every file is there.
+      - name: Check the files
+        run: packaging/verify-release.sh "$VERSION" assets
 
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          prerelease=""
+          case $VERSION in *-*) prerelease=--prerelease ;; esac
           gh release create "$VERSION" --draft --verify-tag --title "Miniphant ${VERSION#v}" \
-            --generate-notes assets/*
+            --generate-notes $prerelease assets/*
