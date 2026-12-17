@@ -199,8 +199,9 @@ listener)` returning the history, a `SessionChatListener` (`message`,
 
 ### What the apps must do (milestone 3, not built here)
 
-1. Show a Chat/Terminal switch on a session whose `chat` is true; Chat by
-   default on Android, Terminal on the Mac.
+1. Show the conversation of a session whose `chat` is true; its terminal
+   moves to the session's right pane (Android: the pane screen), beside
+   the session's files and changes (protocol 14).
 2. On opening Chat, call `follow_session(id, 200, listener)`, show the
    result with the bot chat component, apply `message` by `seq`, clear on
    `cleared`; call `leave_session` when the view closes.

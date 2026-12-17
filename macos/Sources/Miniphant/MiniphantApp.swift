@@ -284,7 +284,11 @@ private struct Shell: View {
                             .frame(width: Size.dividerGrip)
                             .contentShape(Rectangle())
                             .onHover { inside in
-                                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                                if inside {
+                                    NSCursor.resizeLeftRight.push()
+                                } else {
+                                    NSCursor.pop()
+                                }
                             }
                             .gesture(
                                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
@@ -312,7 +316,9 @@ private struct Shell: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(theme.background)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: { width in
             windowWidth = width
             if width >= Size.sidebarFoldWidth { openedNarrow = false }
         }
@@ -402,20 +408,18 @@ private struct PaneMenuItems: View {
     }
 }
 
-/// Switches the focused pane between its session's conversation and its
-/// terminal, or shows both side by side; and opens a herdr pane beside it.
+/// Opens and closes the selected session's right pane, and opens a herdr
+/// pane beside it.
 private struct SessionViewMenuItems: View {
     let model: AppModel
 
     var body: some View {
-        let view = model.focusedView
-        Button(view == .chat ? "Show terminal" : "Show chat") {
-            model.show(view == .chat ? .terminal : .chat, in: model.panes.focused)
+        let ref = model.tab == .sessions ? model.session : nil
+        Button(ref.map { model.pane(of: $0).open } == true ? "Hide pane" : "Show pane") {
+            model.togglePane()
         }
         .keyboardShortcut("t", modifiers: [.command, .shift])
-        .disabled(view == nil)
-        Button("Open terminal beside") { model.openTerminalBeside() }
-            .disabled(view == nil)
+        .disabled(ref == nil)
         Button("Open a new herdr pane") { model.openHerdrPane() }
             .disabled(!model.canOpenHerdrPane)
     }

@@ -39,3 +39,17 @@ public enum Age {
         return "\(days / 7)w"
     }
 }
+
+extension Layout {
+    public static let paneMin: Double = 300
+    public static let paneMaxShare: Double = 0.7
+    public static let centreMin: Double = 400
+
+    /// The right pane in a session `width` wide at `share` of it: at least
+    /// 300, at most 70 % of the width, and never leaving the centre under
+    /// 400 unless the width cannot hold 300 beside it.
+    public static func pane(share: Double, width: Double) -> Double {
+        let most = max(min(width * paneMaxShare, width - centreMin), min(paneMin, width))
+        return max(0, min(max(width * share, paneMin), most))
+    }
+}

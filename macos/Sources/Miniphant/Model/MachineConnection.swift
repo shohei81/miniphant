@@ -32,6 +32,8 @@ final class MachineConnection: Identifiable {
     /// The relay the machine's link names, which its hub keeps current.
     private(set) var hubRelay: String?
     private(set) var hubName: String?
+    /// The protocol version the hub announced; 0 until it did.
+    private(set) var hubProtocol: UInt32 = 0
     /// False while the hub cannot reach herdr on its machine.
     private(set) var herdrOnline = true
     /// Whether this device may send prompts and keys and manage bots.
@@ -267,6 +269,23 @@ final class MachineConnection: Identifiable {
 
     func read(session: String, lines: UInt32) async throws -> String {
         try await liveHub().read(session: session, lines: lines)
+    }
+
+    /// Whether the hub shows a session's files and changes (protocol 14).
+    var showsFiles: Bool { hubProtocol >= 14 }
+
+    /// One folder of the session's working folder, `path` relative to it.
+    func folder(_ path: String, session: String) async throws -> Folder {
+        try await liveHub().files(session: session, path: path)
+    }
+
+    func file(_ path: String, session: String) async throws -> FileText {
+        try await liveHub().readFile(session: session, path: path)
+    }
+
+    /// What changed in the session's folder: its working tree, or a turn.
+    func changes(session: String, turn: UInt32?) async throws -> Changes {
+        try await liveHub().diff(session: session, turn: turn)
     }
 
     func engines() async throws -> [EngineChoice] {
@@ -643,6 +662,7 @@ final class MachineConnection: Identifiable {
         // Assigning notifies observers even when nothing changed, and hubs
         // repeat snapshots; only real changes should redraw the sidebar.
         if hubName != machine.name { hubName = machine.name }
+        if hubProtocol != machine.protocol { hubProtocol = machine.protocol }
         if herdrOnline != machine.online { herdrOnline = machine.online }
         if control != machine.control { control = machine.control }
         if herdrSocket != machine.herdrSocket { herdrSocket = machine.herdrSocket }

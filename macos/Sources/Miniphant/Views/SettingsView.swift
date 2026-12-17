@@ -96,13 +96,6 @@ private struct GeneralPage: View {
                 Switch(label: "Usage limits", isOn: $model.showsUsage)
             }
         }
-        SettingsSection(label: "Sessions") {
-            SettingsRow(label: "Open sessions in") {
-                Select(
-                    label: "Open sessions in", selection: $model.sessionOpening,
-                    options: SessionView.allCases.map { SelectOption(value: $0, title: $0.label) })
-            }
-        }
         if model.localHub.available {
             ThisMacSection(model: model)
         }

@@ -15,12 +15,7 @@ struct PaneLayout: Equatable {
 
     struct Pane: Codable, Equatable, Identifiable {
         let id: UUID
-        var session: SessionRef? {
-            // Another session opens as sessions do.
-            didSet { if session != oldValue { view = nil } }
-        }
-        /// What the pane shows of its session, once switched in the pane.
-        var view: SessionView?
+        var session: SessionRef?
     }
 
     struct Split: Codable, Equatable, Identifiable {
@@ -87,11 +82,6 @@ struct PaneLayout: Equatable {
 
     mutating func focus(_ id: UUID) {
         if pane(id) != nil { focused = id }
-    }
-
-    /// Switches what a pane shows of its session.
-    mutating func show(_ view: SessionView, in id: UUID) {
-        update(id) { $0.view = view }
     }
 
     /// Splits the focused pane in two; the new, empty half gets the focus.

@@ -146,10 +146,12 @@ final class AppModel {
     var showsUsage: Bool {
         didSet { defaults.set(showsUsage, forKey: DefaultsKey.showsUsage) }
     }
-    /// What a session shows first when a pane opens it.
-    var sessionOpening: SessionView {
-        didSet { defaults.set(sessionOpening.rawValue, forKey: DefaultsKey.sessionOpening) }
+    /// Each session's right pane, as the user left it.
+    private(set) var sessionPanes: [SessionRef: SessionPaneState] {
+        didSet { save(sessionPanes, as: DefaultsKey.sessionPanes) }
     }
+    /// The session whose right pane fills the window, hiding the centre.
+    var filledPane: SessionRef?
     /// The settings page on show; `nil` while the settings are closed.
     var settings: SettingsPage? {
         didSet { frontChanged() }
@@ -294,9 +296,7 @@ final class AppModel {
         tab = defaults.string(forKey: DefaultsKey.tab).flatMap(SidebarTab.init) ?? .sessions
         themeChoice = ThemeChoice.stored
         showsUsage = defaults.object(forKey: DefaultsKey.showsUsage) as? Bool ?? true
-        sessionOpening =
-            defaults.string(forKey: DefaultsKey.sessionOpening).flatMap(SessionView.init)
-            ?? .terminal
+        sessionPanes = [:]
         themeChoice.apply()
         machines = loadRecords().map { record in
             MachineConnection(
@@ -309,6 +309,7 @@ final class AppModel {
             observe(machine)
         }
         panes = load(DefaultsKey.panes) ?? PaneLayout()
+        sessionPanes = load(DefaultsKey.sessionPanes) ?? [:]
         bot = load(DefaultsKey.bot)
         let off = Set(defaults.stringArray(forKey: DefaultsKey.notificationsOff) ?? [])
         notified = Set(NotificationKind.allCases.filter { !off.contains($0.rawValue) })
@@ -619,35 +620,22 @@ final class AppModel {
         settings = .voice
     }
 
-    /// What a pane shows of its session.
-    func view(in pane: UUID, of session: Session) -> SessionView {
-        SessionView.shown(
-            chosen: panes.pane(pane)?.view, opening: sessionOpening, chat: session.chat)
+    /// A session's right pane as the user left it.
+    func pane(of session: SessionRef) -> SessionPaneState {
+        sessionPanes[session] ?? SessionPaneState()
     }
 
-    /// Switches a pane between its session's conversation and its terminal.
-    func show(_ view: SessionView, in pane: UUID) {
-        panes.show(view, in: pane)
-        savePanes()
+    func updatePane(of session: SessionRef, _ change: (inout SessionPaneState) -> Void) {
+        var pane = pane(of: session)
+        change(&pane)
+        if !pane.open, filledPane == session { filledPane = nil }
+        sessionPanes[session] = pane
     }
 
-    /// What the focused pane shows of the selected session, when the hub
-    /// can show it as a conversation.
-    var focusedView: SessionView? {
-        guard let ref = chatCapableSession,
-            let session = machine(id: ref.machine)?.session(id: ref.session)
-        else { return nil }
-        return view(in: panes.focused, of: session)
-    }
-
-    /// The selected session's conversation in its pane and, in a new pane
-    /// to its right, its terminal: the two side by side.
-    func openTerminalBeside() {
-        guard let ref = chatCapableSession, canPerform(.split(.right)) else { return }
-        show(.chat, in: panes.focused)
-        perform(.split(.right))
-        session = ref
-        show(.terminal, in: panes.focused)
+    /// Opens or closes the selected session's right pane.
+    func togglePane() {
+        guard tab == .sessions, let ref = session else { return }
+        updatePane(of: ref) { $0.open.toggle() }
     }
 
     /// Whether the selected session's machine can open a herdr pane for it.
@@ -665,14 +653,6 @@ final class AppModel {
         guard canOpenHerdrPane, let ref = session, let machine = machine(id: ref.machine)
         else { return }
         Task { await report { try await machine.openPane(beside: ref.session) } }
-    }
-
-    /// The selected session, when the hub can show it as a conversation.
-    var chatCapableSession: SessionRef? {
-        guard tab == .sessions, let ref = session,
-            machine(id: ref.machine)?.session(id: ref.session)?.chat == true
-        else { return nil }
-        return ref
     }
 
     /// A call belongs to the chat it was started from: it ends when that
@@ -1222,8 +1202,8 @@ final class AppModel {
         static let notificationsOff = "notificationsOff"
         /// Whether the sidebar shows the engines' usage windows.
         static let showsUsage = "showsUsage"
-        /// What a session shows first: its chat or its terminal.
-        static let sessionOpening = "sessionOpening"
+        /// Each session's right pane: open, its tab and its width.
+        static let sessionPanes = "sessionPanes"
         /// The folders sessions were last opened in on a machine.
         static func sessionFolders(_ machine: UUID) -> String { "sessionFolders.\(machine)" }
     }

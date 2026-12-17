@@ -1,5 +1,6 @@
 #if DEBUG
     import AppKit
+    import SessionRules
 
     /// Test-only, absent from release builds: pictures of the main window
     /// without Screen Recording. With `MPHANT_SNAPSHOT_DIR` set, the window's
@@ -51,7 +52,9 @@
             // A machine to show, paired by the app itself so that its own
             // pairing link lands in the snapshot directory, not the Keychain.
             if let link = environment["MPHANT_SNAPSHOT_LINK"] {
-                if let unlinked = model.machines.first(where: { PairingStore.link(for: $0.id) == nil }) {
+                if let unlinked = model.machines.first(where: {
+                    PairingStore.link(for: $0.id) == nil
+                }) {
                     try? model.repair(unlinked, link: link)
                 } else if model.machines.isEmpty {
                     _ = try? model.addMachine(link: link, name: nil)
@@ -67,6 +70,18 @@
                 try? await Task.sleep(for: .seconds(6))
                 model.selectSession(offset: 1)
                 try? await Task.sleep(for: .seconds(3))
+                // The session's right pane on each of its tabs.
+                if let ref = model.session {
+                    for tab in PaneTab.allCases {
+                        model.updatePane(of: ref) {
+                            $0.open = true
+                            $0.tab = tab
+                        }
+                        take("pane-\(tab.rawValue)")
+                        try? await Task.sleep(for: .seconds(3))
+                    }
+                    model.updatePane(of: ref) { $0.open = false }
+                }
                 if let machine = model.machines.first(where: { !$0.bots.isEmpty }),
                     let bot = machine.bots.first
                 {
