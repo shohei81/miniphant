@@ -556,11 +556,12 @@ pub const SESSION_FOLDERS: usize = 8;
 
 /// The harnesses New session starts, in herdr's names; `None` is a plain
 /// shell.
-pub const SESSION_HARNESSES: [Option<&str>; 5] = [
+pub const SESSION_HARNESSES: [Option<&str>; 6] = [
     Some("claude"),
     Some("codex"),
     Some("opencode"),
     Some("omp"),
+    Some("grok"),
     None,
 ];
 

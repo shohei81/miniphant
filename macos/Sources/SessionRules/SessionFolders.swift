@@ -31,4 +31,4 @@ func trimmedFolder(_ folder: String) -> String {
 
 /// The harnesses New session starts, in herdr's names; `nil` is a plain
 /// shell.
-public let sessionHarnesses: [String?] = ["claude", "codex", "opencode", "omp", nil]
+public let sessionHarnesses: [String?] = ["claude", "codex", "opencode", "omp", "grok", nil]

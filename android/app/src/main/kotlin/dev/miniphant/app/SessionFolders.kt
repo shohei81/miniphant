@@ -4,7 +4,7 @@ package dev.miniphant.app
 const val SESSION_FOLDERS = 8
 
 /** The harnesses New session starts, in herdr's names; null is a plain shell. */
-val SESSION_HARNESSES: List<String?> = listOf("claude", "codex", "opencode", "omp", null)
+val SESSION_HARNESSES: List<String?> = listOf("claude", "codex", "opencode", "omp", "grok", null)
 
 /**
  * The folders New session offers on a machine: those sessions were last
