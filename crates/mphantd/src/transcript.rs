@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read as _, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -36,8 +36,16 @@ const MAX_LINE: usize = 8 << 20;
 const MAX_TEXT: usize = 32 * 1024;
 /// Characters of a tool step's title.
 const MAX_TITLE: usize = 160;
-/// How often a transcript that is not there yet is looked for.
+/// How often a transcript that is not there yet is looked for, and how
+/// often Codex is looked at for a rollout that goes on from the one read.
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
+/// Messages sent again after some were taken out: as many as the apps
+/// ask for when they open a session.
+const REPLAY: usize = 200;
+/// Claude Code entries whose place in the conversation is remembered.
+const CHAIN_KEPT: usize = 20_000;
+/// Codex rollouts one conversation is read from, at most.
+const MAX_PARTS: usize = 64;
 
 /// Where each harness keeps its transcripts on this machine.
 #[derive(Debug, Clone)]
@@ -167,18 +175,25 @@ fn claude_path(root: &Path, id: &str, cwd: Option<&str>) -> Option<PathBuf> {
     })
 }
 
-/// Codex keeps `<sessions>/YYYY/MM/DD/rollout-<time>-<id>.jsonl`.
-fn codex_path(root: &Path, id: &str) -> Option<PathBuf> {
-    let suffix = format!("-{id}.jsonl");
+/// The newest Codex rollout in `root` whose name `matches`, looking no
+/// further back than the day directory `since` (`YYYY/MM/DD`).
+fn codex_file(
+    root: &Path,
+    since: Option<&Path>,
+    matches: impl Fn(&str) -> bool,
+) -> Option<PathBuf> {
     for year in newest_first(root) {
         for month in newest_first(&year) {
             for day in newest_first(&month) {
+                if since.is_some_and(|since| day.strip_prefix(root).is_ok_and(|d| d < since)) {
+                    return None;
+                }
                 for file in newest_first(&day) {
                     let name = file
                         .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or_default();
-                    if name.starts_with("rollout-") && name.ends_with(&suffix) {
+                    if name.starts_with("rollout-") && name.ends_with(".jsonl") && matches(name) {
                         return inside(root, &file);
                     }
                 }
@@ -186,6 +201,85 @@ fn codex_path(root: &Path, id: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Whether a rollout's name is one of session `id`'s: Codex keeps
+/// `<sessions>/YYYY/MM/DD/rollout-<time>-<id>.jsonl`, and after a rewind
+/// goes on in `rollout-<time>-<id>_<part>.jsonl`.
+fn codex_names(name: &str, id: &str) -> bool {
+    name.ends_with(&format!("-{id}.jsonl")) || name.contains(&format!("-{id}_"))
+}
+
+/// The newest rollout of session `id`.
+fn codex_path(root: &Path, id: &str) -> Option<PathBuf> {
+    codex_file(root, None, |name| codex_names(name, id))
+}
+
+/// The session a rollout belongs to, from its name.
+fn codex_session(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    let rest = name.strip_prefix("rollout-")?.strip_suffix(".jsonl")?;
+    // `<time>-`, the time as `2026-12-18T04-47-57`.
+    let id = rest.get(20..)?.split('_').next()?;
+    plain_id(id).then_some(id)
+}
+
+/// A rollout of the same session newer than `path`: Codex started one
+/// when the user rewound.
+fn codex_newer(path: &Path) -> Option<PathBuf> {
+    let root = path.ancestors().nth(4)?;
+    let since = path.parent()?.strip_prefix(root).ok()?;
+    let id = codex_session(path)?;
+    let newest = codex_file(root, Some(since), |name| codex_names(name, id))?;
+    (newest != path).then_some(newest)
+}
+
+/// What a rollout goes on from, as its first line says:
+/// `{"type":"session_meta","payload":{"history_base":{"thread_id":…,
+/// "end_byte_offset":…}}}`, the first that many bytes of the rollout of
+/// that thread.
+fn codex_base(path: &Path) -> Option<(String, u64)> {
+    let file = File::open(path).ok()?;
+    let mut line = Vec::new();
+    BufReader::new(file.take(MAX_LINE as u64))
+        .read_until(b'\n', &mut line)
+        .ok()?;
+    let first: Value = serde_json::from_slice(&line).ok()?;
+    if first["type"] != "session_meta" {
+        return None;
+    }
+    let base = &first["payload"]["history_base"];
+    let thread = base["thread_id"].as_str().filter(|t| plain_id(t))?;
+    Some((thread.to_owned(), base["end_byte_offset"].as_u64()?))
+}
+
+/// The parts of earlier rollouts a rollout goes on from, oldest first:
+/// each file and how many of its bytes are the conversation's.
+fn codex_history(path: &Path) -> Vec<(PathBuf, u64)> {
+    let Some(root) = path.ancestors().nth(4) else {
+        return Vec::new();
+    };
+    let mut parts: Vec<(PathBuf, u64)> = Vec::new();
+    let mut next = path.to_path_buf();
+    while parts.len() < MAX_PARTS {
+        let Some((thread, end)) = codex_base(&next) else {
+            break;
+        };
+        let Some(base) = codex_file(root, None, |name| {
+            name.ends_with(&format!("-{thread}.jsonl"))
+                || name.ends_with(&format!("_{thread}.jsonl"))
+        }) else {
+            break;
+        };
+        if base == path || parts.iter().any(|(part, _)| *part == base) {
+            break;
+        }
+        let len = fs::metadata(&base).map_or(0, |meta| meta.len());
+        parts.push((base.clone(), end.min(len)));
+        next = base;
+    }
+    parts.reverse();
+    parts
 }
 
 /// Finds the transcript herdr's reference names. `None` while it is not
@@ -226,6 +320,9 @@ pub(crate) enum Event {
     },
     /// The tool step `key` ended.
     Finish { key: String, failed: bool },
+    /// The harness went back to before the earliest of the messages these
+    /// keys made: that one and every later one are gone.
+    Rewind { keys: Vec<String> },
 }
 
 fn put(key: String, at: i64, role: Role, text: String) -> Event {
@@ -469,6 +566,10 @@ struct ClaudeEntry {
     kind: String,
     #[serde(default)]
     uuid: String,
+    parent_uuid: Option<String>,
+    /// A compaction's boundary has no parent; this names the entry it
+    /// follows.
+    logical_parent_uuid: Option<String>,
     timestamp: Option<String>,
     #[serde(default)]
     is_sidechain: bool,
@@ -511,27 +612,166 @@ fn slash_command(text: &str) -> Option<String> {
     })
 }
 
+/// One entry of Claude Code's conversation, as far as the place of the
+/// messages it made goes.
+struct Link {
+    /// The entry it follows.
+    parent: Option<String>,
+    /// Keys of the messages it made.
+    keys: Vec<String>,
+    /// Whether it holds what the user typed.
+    prompt: bool,
+}
+
+/// Claude Code's entries form a tree: each names the one it follows
+/// (`parentUuid`), and the conversation is the path to the latest. A
+/// `/rewind` writes nothing; the next prompt follows an earlier entry,
+/// and what came after that one is no longer the conversation.
+#[derive(Default)]
+struct Chain {
+    links: HashMap<String, Link>,
+    /// Oldest first, to forget the oldest.
+    order: VecDeque<String>,
+    latest: Option<String>,
+}
+
+impl Chain {
+    /// Adds an entry, and returns the keys of the messages it leaves
+    /// behind when it goes on from an earlier entry than the latest.
+    fn add(&mut self, uuid: String, link: Link, compaction: bool) -> Option<Vec<String>> {
+        // Summarizing part of the conversation keeps what was shown.
+        let gone = if compaction {
+            None
+        } else {
+            self.left_behind(&link)
+        };
+        if self.links.insert(uuid.clone(), link).is_none() {
+            self.order.push_back(uuid.clone());
+        }
+        while self.order.len() > CHAIN_KEPT {
+            if let Some(oldest) = self.order.pop_front() {
+                self.links.remove(&oldest);
+            }
+        }
+        self.latest = Some(uuid);
+        gone.filter(|keys| !keys.is_empty())
+    }
+
+    /// The keys of the messages of the entries between the latest and
+    /// where `link` goes on from, if a prompt is among them. Without one
+    /// it is a branch Claude Code makes by itself, as for the results of
+    /// tool calls made at once. `None` too when the entries are not known
+    /// well enough to tell.
+    fn left_behind(&self, link: &Link) -> Option<Vec<String>> {
+        let latest = self.latest.as_deref()?;
+        // The entry it follows and those before it.
+        let mut kept = HashSet::new();
+        match link.parent.as_deref() {
+            Some(parent) if parent == latest => return None,
+            Some(parent) if !self.links.contains_key(parent) => return None,
+            Some(parent) => {
+                let mut at = Some(parent);
+                while let Some(id) = at {
+                    if !kept.insert(id) {
+                        break;
+                    }
+                    at = self.links.get(id).and_then(|l| l.parent.as_deref());
+                }
+            }
+            // A prompt that follows nothing starts the conversation over:
+            // what an interrupted first prompt or a rewind to it leaves.
+            None if link.prompt => {}
+            None => return None,
+        }
+        let mut gone = Vec::new();
+        let mut at = Some(latest);
+        loop {
+            match at {
+                Some(id) if kept.contains(id) => break,
+                Some(id) => {
+                    let link = self.links.get(id)?;
+                    if gone.len() > self.links.len() {
+                        return None;
+                    }
+                    gone.push(link);
+                    at = link.parent.as_deref();
+                }
+                None if link.parent.is_none() => break,
+                // Two trees: nothing to tell.
+                None => return None,
+            }
+        }
+        gone.iter().any(|link| link.prompt).then(|| {
+            gone.iter()
+                .flat_map(|link| link.keys.iter().cloned())
+                .collect()
+        })
+    }
+}
+
 /// Claude Code: `{"type":"user"|"assistant","uuid":…,"message":{…}}`, one
 /// entry per content block. Subagents' entries (`isSidechain`) and Claude
 /// Code's own notes (`isMeta`) are left out. A compaction writes a `system`
 /// `compact_boundary` entry, shown as a step, and then the summary as the
-/// user's turn (`isCompactSummary`), which the user did not write.
-fn claude(line: &[u8], events: &mut Vec<Event>) {
+/// user's turn (`isCompactSummary`), which the user did not write. A prompt
+/// that follows an earlier entry than the latest takes out the messages
+/// after it ([`Chain`]).
+fn claude(line: &[u8], events: &mut Vec<Event>, chain: &mut Chain) {
     let Ok(entry) = serde_json::from_slice::<ClaudeEntry>(line) else {
         return;
     };
-    if entry.is_sidechain || entry.is_meta || entry.is_compact_summary {
+    if entry.is_sidechain {
+        return;
+    }
+    let start = events.len();
+    claude_entry(&entry, events);
+    if entry.uuid.is_empty() {
+        return;
+    }
+    let compaction = entry.kind == "system" && entry.subtype.as_deref() == Some("compact_boundary");
+    let made = &events[start..];
+    let link = Link {
+        parent: if compaction {
+            entry.logical_parent_uuid.or(entry.parent_uuid)
+        } else {
+            entry.parent_uuid
+        },
+        keys: made
+            .iter()
+            .filter_map(|event| match event {
+                Event::Put { key, .. } => Some(key.clone()),
+                _ => None,
+            })
+            .collect(),
+        prompt: made.iter().any(|event| {
+            matches!(
+                event,
+                Event::Put {
+                    role: Role::User,
+                    ..
+                }
+            )
+        }),
+    };
+    if let Some(keys) = chain.add(entry.uuid, link, compaction) {
+        events.insert(start, Event::Rewind { keys });
+    }
+}
+
+/// The messages one Claude Code entry makes.
+fn claude_entry(entry: &ClaudeEntry, events: &mut Vec<Event>) {
+    if entry.is_meta || entry.is_compact_summary {
         return;
     }
     let at = time(entry.timestamp.as_deref());
     if entry.kind == "system" {
         if entry.subtype.as_deref() == Some("compact_boundary") {
             let trigger = entry.compact_metadata["trigger"].as_str();
-            events.push(compacted(entry.uuid, at, trigger));
+            events.push(compacted(entry.uuid.clone(), at, trigger));
         }
         return;
     }
-    let id = entry.uuid;
+    let id = entry.uuid.clone();
     let content = &entry.message["content"];
     let user_text = |key: String, text: &str, events: &mut Vec<Event>| {
         let text = text.trim();
@@ -624,8 +864,9 @@ fn exited_badly(output: &Value) -> bool {
 /// agent said and nothing Codex adds itself; tool steps from the model's
 /// calls and their outputs, so a call that waits for approval shows. A
 /// `ContextCompaction` item shows as a step; the `compacted` line with the
-/// summary is the model's, not the chat's.
-fn codex(line: &[u8], events: &mut Vec<Event>) {
+/// summary is the model's, not the chat's. `thread_rolled_back` takes the
+/// last `num_turns` of the user's turns out, with all that came after.
+fn codex(line: &[u8], events: &mut Vec<Event>, turns: &mut Turns) {
     let Ok(entry) = serde_json::from_slice::<CodexLine>(line) else {
         return;
     };
@@ -640,7 +881,13 @@ fn codex(line: &[u8], events: &mut Vec<Event>) {
             let item = &payload["item"];
             let key = item["id"].as_str().unwrap_or_default().to_owned();
             let role = match item["type"].as_str() {
-                Some("UserMessage") => Role::User,
+                Some("UserMessage") => {
+                    turns.said.push_back(key.clone());
+                    if turns.said.len() > KEPT {
+                        turns.said.pop_front();
+                    }
+                    Role::User
+                }
                 Some("AgentMessage") => Role::Bot,
                 Some("ContextCompaction") => return events.push(compacted(key, at, None)),
                 _ => return,
@@ -648,6 +895,17 @@ fn codex(line: &[u8], events: &mut Vec<Event>) {
             let text = text_of(&item["content"], &["text", "Text"]);
             if !text.trim().is_empty() {
                 events.push(put(key, at, role, text));
+            }
+        }
+        ("event_msg", "thread_rolled_back") => {
+            let back = payload["num_turns"].as_u64().unwrap_or_default();
+            let keep = turns
+                .said
+                .len()
+                .saturating_sub(usize::try_from(back).unwrap_or(usize::MAX));
+            let keys: Vec<String> = turns.said.drain(keep..).collect();
+            if !keys.is_empty() {
+                events.push(Event::Rewind { keys });
             }
         }
         ("event_msg", "turn_aborted") => {
@@ -690,6 +948,37 @@ fn codex(line: &[u8], events: &mut Vec<Event>) {
             });
         }
         _ => {}
+    }
+}
+
+/// The keys of what the user said in a Codex rollout, oldest first.
+#[derive(Default)]
+struct Turns {
+    said: VecDeque<String>,
+}
+
+/// Reads the lines of one transcript, with what later lines depend on.
+enum Reader {
+    Claude(Chain),
+    Codex(Turns),
+    Omp,
+}
+
+impl Reader {
+    fn new(format: Format) -> Self {
+        match format {
+            Format::Claude => Self::Claude(Chain::default()),
+            Format::Codex => Self::Codex(Turns::default()),
+            Format::Omp => Self::Omp,
+        }
+    }
+
+    fn parse(&mut self, line: &[u8], events: &mut Vec<Event>) {
+        match self {
+            Self::Claude(chain) => claude(line, events, chain),
+            Self::Codex(turns) => codex(line, events, turns),
+            Self::Omp => omp(line, events),
+        }
     }
 }
 
@@ -1004,10 +1293,17 @@ pub(crate) struct Transcript {
     next: u64,
 }
 
+/// What one entry changed.
+pub(crate) enum Change {
+    /// A message that is new or changed.
+    Message(ChatMessage),
+    /// Messages were taken out.
+    Removed,
+}
+
 impl Transcript {
-    /// Applies what an entry said and returns the message that is new or
-    /// changed by it.
-    pub(crate) fn apply(&mut self, event: Event) -> Option<ChatMessage> {
+    /// Applies what an entry said and returns what it changed.
+    pub(crate) fn apply(&mut self, event: Event) -> Option<Change> {
         match event {
             Event::Put {
                 key,
@@ -1032,7 +1328,7 @@ impl Transcript {
                     message.done = done || (message.done && role == Role::Action);
                     message.failed = failed || message.failed;
                     message.problem = problem;
-                    return (*message != before).then(|| message.clone());
+                    return (*message != before).then(|| Change::Message(message.clone()));
                 }
                 self.next += 1;
                 let message = ChatMessage {
@@ -1052,7 +1348,7 @@ impl Transcript {
                 {
                     self.seqs.remove(&key);
                 }
-                Some(message)
+                Some(Change::Message(message))
             }
             Event::Finish { key, failed } => {
                 let message = self.find(&key)?;
@@ -1061,7 +1357,20 @@ impl Transcript {
                 }
                 message.done = true;
                 message.failed = failed;
-                Some(message.clone())
+                Some(Change::Message(message.clone()))
+            }
+            Event::Rewind { keys } => {
+                let from = keys
+                    .iter()
+                    .filter_map(|key| self.seqs.get(key))
+                    .min()
+                    .copied()?;
+                while self.messages.back().is_some_and(|(_, m)| m.seq >= from) {
+                    if let Some((key, _)) = self.messages.pop_back() {
+                        self.seqs.remove(&key);
+                    }
+                }
+                Some(Change::Removed)
             }
         }
     }
@@ -1086,12 +1395,51 @@ impl Transcript {
     }
 }
 
-/// Collects changed messages, keeping only the latest version of one that
-/// changed twice in a row.
-fn note(changed: &mut Vec<ChatMessage>, message: ChatMessage) {
-    match changed.last_mut() {
-        Some(last) if last.seq == message.seq => *last = message,
-        _ => changed.push(message),
+/// What one read of a transcript found.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Read {
+    /// Messages that are new or changed, in order.
+    Changed(Vec<ChatMessage>),
+    /// Messages were taken out: what the transcript holds now replaces
+    /// what was sent.
+    Replaced,
+    /// The transcript was cut short or replaced by another file: read it
+    /// again from the start.
+    Again,
+}
+
+/// Collects what reading changed.
+#[derive(Default)]
+struct Changes {
+    messages: Vec<ChatMessage>,
+    removed: bool,
+}
+
+impl Changes {
+    /// Applies an event, keeping only the latest version of a message that
+    /// changed twice in a row. Once messages were taken out, the whole
+    /// transcript goes out again, so changes are no longer collected.
+    fn apply(&mut self, transcript: &mut Transcript, event: Event) {
+        match transcript.apply(event) {
+            Some(Change::Removed) => {
+                self.removed = true;
+                self.messages.clear();
+            }
+            Some(Change::Message(_)) if self.removed => {}
+            Some(Change::Message(message)) => match self.messages.last_mut() {
+                Some(last) if last.seq == message.seq => *last = message,
+                _ => self.messages.push(message),
+            },
+            None => {}
+        }
+    }
+
+    fn read(self) -> Read {
+        if self.removed {
+            Read::Replaced
+        } else {
+            Read::Changed(self.messages)
+        }
     }
 }
 
@@ -1121,13 +1469,35 @@ impl Seen {
     }
 }
 
+/// Which file `meta` describes, to notice another put in its place.
+#[cfg(unix)]
+fn identity(meta: &fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Some((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn identity(_: &fs::Metadata) -> Option<(u64, u64)> {
+    None
+}
+
 enum Position {
     File {
+        reader: Reader,
+        /// Parts of earlier files the transcript goes on from, oldest
+        /// first, with how many bytes of each (Codex after a rewind). They
+        /// are read before the file itself.
+        before: Vec<(PathBuf, u64)>,
+        /// Where reading goes on, `before` counted first.
         offset: Option<u64>,
         partial: Vec<u8>,
         /// Until the next line: the read began inside a line, or the line
         /// is too long.
         skipping: bool,
+        /// The file first read, to notice one put in its place.
+        identity: Option<(u64, u64)>,
+        /// When a newer Codex rollout was last looked for.
+        looked: Instant,
     },
     Opencode {
         db: Option<Connection>,
@@ -1144,6 +1514,10 @@ enum Position {
         requests: HashMap<String, String>,
         /// Turn records by blob, as the last root listed them.
         turns: HashMap<String, Option<GrokTurn>>,
+        /// The keys of the messages the last root listed, in order.
+        listed: Vec<String>,
+        /// The keys of what each message read made.
+        made: HashMap<String, Vec<String>>,
     },
 }
 
@@ -1156,10 +1530,14 @@ pub(crate) struct Follow {
 impl Follow {
     pub(crate) fn new(source: Source) -> Self {
         let position = match source {
-            Source::File(..) => Position::File {
+            Source::File(format, _) => Position::File {
+                reader: Reader::new(format),
+                before: Vec::new(),
                 offset: None,
                 partial: Vec::new(),
                 skipping: false,
+                identity: None,
+                looked: Instant::now(),
             },
             Source::Opencode { .. } => Position::Opencode {
                 db: None,
@@ -1172,30 +1550,56 @@ impl Follow {
                 seen: HashSet::new(),
                 requests: HashMap::new(),
                 turns: HashMap::new(),
+                listed: Vec::new(),
+                made: HashMap::new(),
             },
         };
         Self { source, position }
     }
 
     /// Reads what was added since the last call into `transcript` and
-    /// returns the messages it changed, or `None` when the transcript was
-    /// cut short and has to be read again from the start.
-    pub(crate) fn read(&mut self, transcript: &mut Transcript) -> Result<Option<Vec<ChatMessage>>> {
-        let mut changed = Vec::new();
+    /// returns what it changed.
+    pub(crate) fn read(&mut self, transcript: &mut Transcript) -> Result<Read> {
+        // Codex goes on in a new rollout after a rewind, which holds part of
+        // the one read so far: read that one from the start.
+        if let (Source::File(Format::Codex, path), Position::File { looked, .. }) =
+            (&self.source, &mut self.position)
+            && looked.elapsed() >= LOOK_AGAIN
+        {
+            *looked = Instant::now();
+            if let Some(newer) = codex_newer(path) {
+                self.source = Source::File(Format::Codex, newer);
+                return Ok(Read::Again);
+            }
+        }
+        let mut changes = Changes::default();
         match (&self.source, &mut self.position) {
             (
                 Source::File(format, path),
                 Position::File {
+                    reader,
+                    before,
                     offset,
                     partial,
                     skipping,
+                    identity: first,
+                    ..
                 },
             ) => {
                 let mut file =
                     File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
-                let len = file.metadata()?.len();
+                let meta = file.metadata()?;
+                match (*first, identity(&meta)) {
+                    (Some(first), Some(now)) if first != now => return Ok(Read::Again),
+                    (_, now) => *first = now,
+                }
+                if offset.is_none() && *format == Format::Codex {
+                    *before = codex_history(path);
+                }
+                let earlier: u64 = before.iter().map(|(_, len)| len).sum();
+                let len = earlier + meta.len();
                 let (from, most) = match *offset {
-                    Some(at) if len < at => return Ok(None),
+                    Some(at) if len < at => return Ok(Read::Again),
                     Some(at) => (at, STEP_READ),
                     None => {
                         let at = len.saturating_sub(FIRST_READ);
@@ -1203,15 +1607,26 @@ impl Follow {
                         (at, FIRST_READ)
                     }
                 };
+                let to = len.min(from + most);
                 let mut bytes = Vec::new();
-                file.seek(SeekFrom::Start(from))?;
-                file.take((len - from).min(most)).read_to_end(&mut bytes)?;
+                let mut start = 0;
+                for (part, part_len) in before.iter() {
+                    let end = start + part_len;
+                    if from < end && start < to {
+                        let mut part = File::open(part)
+                            .with_context(|| format!("cannot open {}", part.display()))?;
+                        let at = from.max(start);
+                        part.seek(SeekFrom::Start(at - start))?;
+                        part.take(to.min(end) - at).read_to_end(&mut bytes)?;
+                    }
+                    start = end;
+                }
+                if start < to {
+                    let at = from.max(start);
+                    file.seek(SeekFrom::Start(at - start))?;
+                    file.take(to - at).read_to_end(&mut bytes)?;
+                }
                 *offset = Some(from + bytes.len() as u64);
-                let parse = match format {
-                    Format::Claude => claude,
-                    Format::Codex => codex,
-                    Format::Omp => omp,
-                };
                 let mut events = Vec::new();
                 let mut rest = bytes.as_slice();
                 while let Some(end) = rest.iter().position(|&b| b == b'\n') {
@@ -1222,16 +1637,14 @@ impl Follow {
                         continue;
                     }
                     if partial.is_empty() {
-                        parse(piece, &mut events);
+                        reader.parse(piece, &mut events);
                     } else {
                         partial.extend_from_slice(piece);
-                        parse(partial, &mut events);
+                        reader.parse(partial, &mut events);
                         partial.clear();
                     }
                     for event in events.drain(..) {
-                        if let Some(message) = transcript.apply(event) {
-                            note(&mut changed, message);
-                        }
+                        changes.apply(transcript, event);
                     }
                 }
                 if !*skipping {
@@ -1293,10 +1706,9 @@ impl Follow {
                 let mut read: Vec<(String, i64)> = Vec::with_capacity(rows.len());
                 for (id, created, updated, role, data) in rows {
                     if parts.fresh(&id, updated)
-                        && let Some(message) = opencode_part(&id, created, &role, &data)
-                            .and_then(|e| transcript.apply(e))
+                        && let Some(event) = opencode_part(&id, created, &role, &data)
                     {
-                        note(&mut changed, message);
+                        changes.apply(transcript, event);
                     }
                     read.push((id, updated));
                 }
@@ -1308,10 +1720,9 @@ impl Follow {
                 parts.since = parts.since.max(1);
                 for (id, created, updated, data) in failures {
                     if errors.fresh(&id, updated)
-                        && let Some(message) =
-                            opencode_error(&id, created, &data).and_then(|e| transcript.apply(e))
+                        && let Some(event) = opencode_error(&id, created, &data)
                     {
-                        note(&mut changed, message);
+                        changes.apply(transcript, event);
                     }
                     errors.read(&id, updated);
                 }
@@ -1324,6 +1735,8 @@ impl Follow {
                     seen,
                     requests,
                     turns,
+                    listed,
+                    made,
                 },
             ) => {
                 let db = match db {
@@ -1332,21 +1745,64 @@ impl Follow {
                 };
                 // Grok writes a new root whenever the conversation changes.
                 let Some(latest) = grok_root(db)?.filter(|latest| latest != root) else {
-                    return Ok(Some(changed));
+                    return Ok(changes.read());
                 };
                 let Some(top) = grok_blob(db, &latest)? else {
-                    return Ok(Some(changed));
+                    return Ok(changes.read());
                 };
                 let fields = proto(&top);
-                let mut listed = HashMap::new();
+                // The messages the root lists, by blob, each with its key:
+                // the same message twice is two messages.
+                let mut times: HashMap<String, usize> = HashMap::new();
+                let keyed: Vec<(String, String)> = hashes(&fields, 1)
+                    .map(|hash| {
+                        let time = times.entry(hash.clone()).or_default();
+                        let key = match *time {
+                            0 => hash.clone(),
+                            n => format!("{hash}:{n}"),
+                        };
+                        *time += 1;
+                        (hash, key)
+                    })
+                    .collect();
+                let mut events = Vec::new();
+                // A rewind: the conversation goes back to before one of the
+                // user's prompts and on with a new prompt. What the root
+                // listed from that prompt on is gone.
+                let kept = listed
+                    .iter()
+                    .zip(&keyed)
+                    .take_while(|(old, (_, new))| *old == new)
+                    .count();
+                if kept < listed.len() && kept < keyed.len() && requests.contains_key(&listed[kept])
+                {
+                    let now: HashSet<&str> = keyed.iter().map(|(_, key)| key.as_str()).collect();
+                    let prompt = grok_blob(db, &keyed[kept].0)?.is_some_and(|blob| {
+                        grok_request(&serde_json::from_slice(&blob).unwrap_or_default()).is_some()
+                    });
+                    if prompt && listed[kept..].iter().all(|key| !now.contains(key.as_str())) {
+                        let mut keys = Vec::new();
+                        for key in listed.drain(kept..) {
+                            seen.remove(&key);
+                            requests.remove(&key);
+                            keys.extend(made.remove(&key).unwrap_or_default());
+                        }
+                        events.push(Event::Rewind { keys });
+                    }
+                }
+                // A root that only lists less waits for what follows.
+                if kept < keyed.len() || kept == listed.len() {
+                    *listed = keyed.iter().map(|(_, key)| key.clone()).collect();
+                }
+                let mut records = HashMap::new();
                 for hash in hashes(&fields, 8) {
                     let turn = match turns.remove(&hash) {
                         Some(turn) => turn,
                         None => grok_blob(db, &hash)?.and_then(|blob| grok_turn(&blob)),
                     };
-                    listed.insert(hash, turn);
+                    records.insert(hash, turn);
                 }
-                *turns = listed;
+                *turns = records;
                 let by_request: HashMap<&str, &GrokTurn> = turns
                     .values()
                     .flatten()
@@ -1366,17 +1822,8 @@ impl Follow {
                         *request = Some(next.to_owned());
                     }
                 };
-                let mut events = Vec::new();
                 let mut request: Option<String> = None;
-                let mut times: HashMap<String, usize> = HashMap::new();
-                for hash in hashes(&fields, 1) {
-                    // The same message twice is two messages.
-                    let time = times.entry(hash.clone()).or_default();
-                    let key = match *time {
-                        0 => hash.clone(),
-                        n => format!("{hash}:{n}"),
-                    };
-                    *time += 1;
+                for (hash, key) in keyed {
                     if let Some(next) = requests.get(&key) {
                         start(&mut request, next, &mut events);
                         continue;
@@ -1398,19 +1845,26 @@ impl Follow {
                         .and_then(|r| by_request.get(r))
                         .and_then(|turn| turn.at)
                         .unwrap_or_else(now);
+                    let from = events.len();
                     grok_message(&key, at, &message, &mut events);
+                    let keys = events[from..]
+                        .iter()
+                        .filter_map(|event| match event {
+                            Event::Put { key, .. } => Some(key.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    made.insert(key, keys);
                 }
                 events.extend(end(&request));
                 for event in events {
-                    if let Some(message) = transcript.apply(event) {
-                        note(&mut changed, message);
-                    }
+                    changes.apply(transcript, event);
                 }
                 *root = latest;
             }
             _ => unreachable!("a follow reads the source it was made for"),
         }
-        Ok(Some(changed))
+        Ok(changes.read())
     }
 }
 
@@ -1486,14 +1940,25 @@ impl Follower {
         }
         let follow = inner.follow.as_mut().expect("a follow was just made");
         match follow.read(&mut inner.transcript) {
-            Ok(Some(changed)) => {
+            Ok(Read::Changed(changed)) => {
                 inner.complaint = None;
                 for message in changed {
                     inner.rev += 1;
                     publish(inner.rev, Update::Message(message));
                 }
             }
-            Ok(None) => {
+            Ok(Read::Replaced) => {
+                // The protocol only adds and replaces messages: forget them
+                // all, then hear the latest again.
+                inner.complaint = None;
+                inner.rev += 1;
+                publish(inner.rev, Update::Cleared);
+                for message in inner.transcript.last(REPLAY) {
+                    inner.rev += 1;
+                    publish(inner.rev, Update::Message(message));
+                }
+            }
+            Ok(Read::Again) => {
                 let source = follow.source.clone();
                 inner.follow = Some(Follow::new(source));
                 inner.transcript = Transcript::default();
@@ -1530,12 +1995,22 @@ mod tests {
         fs::read_to_string(path).unwrap()
     }
 
+    impl Read {
+        fn changed(self) -> Vec<ChatMessage> {
+            match self {
+                Read::Changed(messages) => messages,
+                other => panic!("expected changes, read {other:?}"),
+            }
+        }
+    }
+
     /// Every message the lines make, in the end.
-    fn read_all(parse: fn(&[u8], &mut Vec<Event>), text: &str) -> Vec<ChatMessage> {
+    fn read_all(format: Format, text: &str) -> Vec<ChatMessage> {
         let mut transcript = Transcript::default();
+        let mut reader = Reader::new(format);
         let mut events = Vec::new();
         for line in text.lines() {
-            parse(line.as_bytes(), &mut events);
+            reader.parse(line.as_bytes(), &mut events);
             for event in events.drain(..) {
                 transcript.apply(event);
             }
@@ -1556,7 +2031,7 @@ mod tests {
 
     #[test]
     fn claude_code_transcript_reads_as_a_chat() {
-        let messages = read_all(claude, &fixture("claude.jsonl"));
+        let messages = read_all(Format::Claude, &fixture("claude.jsonl"));
         assert_eq!(
             shown(&messages)[..9],
             [
@@ -1609,7 +2084,7 @@ mod tests {
             r#"{"type":"user","uuid":"u4","timestamp":"2026-12-18T11:00:10Z","message":{"role":"user","content":"Now add a test"}}"#,
         ];
         assert_eq!(
-            shown(&read_all(claude, &claude_lines.join("\n"))),
+            shown(&read_all(Format::Claude, &claude_lines.join("\n"))),
             [
                 line(Role::User, "Fix the parser"),
                 line(Role::Bot, "Fixed."),
@@ -1629,7 +2104,7 @@ mod tests {
             r#"{"timestamp":"2026-12-18T10:01:05Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"i3","content":[{"type":"Text","text":"Done."}]}}}"#,
         ];
         assert_eq!(
-            shown(&read_all(codex, &codex_lines.join("\n"))),
+            shown(&read_all(Format::Codex, &codex_lines.join("\n"))),
             [
                 line(Role::User, "Fix the parser"),
                 line(Role::Action, "compact"),
@@ -1640,7 +2115,7 @@ mod tests {
 
     #[test]
     fn codex_rollout_reads_as_a_chat() {
-        let messages = read_all(codex, &fixture("codex.jsonl"));
+        let messages = read_all(Format::Codex, &fixture("codex.jsonl"));
         assert_eq!(
             shown(&messages)[..12],
             [
@@ -1686,7 +2161,7 @@ mod tests {
 
     #[test]
     fn omp_transcript_reads_as_a_chat() {
-        let messages = read_all(omp, &fixture("omp.jsonl"));
+        let messages = read_all(Format::Omp, &fixture("omp.jsonl"));
         assert_eq!(
             shown(&messages)[..10],
             [
@@ -1730,7 +2205,7 @@ mod tests {
 
         let mut follow = Follow::new(Source::File(format, path.clone()));
         let mut transcript = Transcript::default();
-        let before = follow.read(&mut transcript).unwrap().unwrap();
+        let before = follow.read(&mut transcript).unwrap().changed();
         let pending = before.last().unwrap();
         assert_eq!(
             (pending.role, pending.done),
@@ -1739,32 +2214,22 @@ mod tests {
         );
 
         // Nothing new, nothing changed.
-        assert_eq!(follow.read(&mut transcript).unwrap().unwrap(), []);
+        assert_eq!(follow.read(&mut transcript).unwrap().changed(), []);
         // The rest arrives in two writes, one of them ending mid-line.
         let rest = &text[cut..];
         let half = rest.len() / 2;
         let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
         std::io::Write::write_all(&mut file, &rest.as_bytes()[..half]).unwrap();
-        let mut after = follow.read(&mut transcript).unwrap().unwrap();
+        let mut after = follow.read(&mut transcript).unwrap().changed();
         std::io::Write::write_all(&mut file, &rest.as_bytes()[half..]).unwrap();
-        after.extend(follow.read(&mut transcript).unwrap().unwrap());
+        after.extend(follow.read(&mut transcript).unwrap().changed());
         let answered = after.iter().find(|m| m.seq == pending.seq).unwrap();
         assert!(answered.done && !answered.failed, "{name}: {answered:?}");
-        assert_eq!(
-            transcript.last(KEPT),
-            read_all(
-                match format {
-                    Format::Claude => claude,
-                    Format::Codex => codex,
-                    Format::Omp => omp,
-                },
-                &text
-            )
-        );
+        assert_eq!(transcript.last(KEPT), read_all(format, &text));
 
         // Cut short: read again from the start.
         fs::write(&path, "").unwrap();
-        assert!(follow.read(&mut transcript).unwrap().is_none());
+        assert_eq!(follow.read(&mut transcript).unwrap(), Read::Again);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1849,7 +2314,7 @@ mod tests {
             session,
         });
         let mut transcript = Transcript::default();
-        let before = follow.read(&mut transcript).unwrap().unwrap();
+        let before = follow.read(&mut transcript).unwrap().changed();
         assert_eq!(
             shown(&before),
             [
@@ -1870,7 +2335,7 @@ mod tests {
         for part in &parts[outside..] {
             insert(&db, "part", part);
         }
-        let after = follow.read(&mut transcript).unwrap().unwrap();
+        let after = follow.read(&mut transcript).unwrap().changed();
         assert_eq!(after[0].seq, before[6].seq);
         assert!(after[0].done);
         assert_eq!(
@@ -1887,7 +2352,7 @@ mod tests {
                 ),
             ]
         );
-        assert_eq!(follow.read(&mut transcript).unwrap().unwrap(), []);
+        assert_eq!(follow.read(&mut transcript).unwrap().changed(), []);
 
         // A reply still streaming, then grown and ended.
         let mut streaming = parts.last().unwrap().clone();
@@ -1896,12 +2361,12 @@ mod tests {
         streaming["time_updated"] = 1796951099000i64.into();
         streaming["data"] = serde_json::json!({ "type": "text", "text": "Once", "time": { "start": 1796951099000i64 } });
         insert(&db, "part", &streaming);
-        let first = follow.read(&mut transcript).unwrap().unwrap();
+        let first = follow.read(&mut transcript).unwrap().changed();
         assert_eq!(shown(&first), [(Role::Bot, "Once".into(), false, false)]);
         streaming["time_updated"] = 1796951099500i64.into();
         streaming["data"] = serde_json::json!({ "type": "text", "text": "Once upon a time", "time": { "start": 1796951099000i64, "end": 1796951099500i64 } });
         insert(&db, "part", &streaming);
-        let grown = follow.read(&mut transcript).unwrap().unwrap();
+        let grown = follow.read(&mut transcript).unwrap().changed();
         assert_eq!(
             (grown[0].seq, grown[0].text.as_str(), grown[0].done),
             (first[0].seq, "Once upon a time", true)
@@ -1972,11 +2437,11 @@ mod tests {
         let db = grok_store(&path, &fixture, EMPTY);
         let mut follow = Follow::new(Source::Grok { db: path.clone() });
         let mut transcript = Transcript::default();
-        assert_eq!(follow.read(&mut transcript).unwrap().unwrap(), []);
+        assert_eq!(follow.read(&mut transcript).unwrap().changed(), []);
 
         // Waiting for permission: Grok stores the step only once it ran.
         grok_point(&db, &fixture, fixture["roots"]["blocked"].as_str().unwrap());
-        let before = follow.read(&mut transcript).unwrap().unwrap();
+        let before = follow.read(&mut transcript).unwrap().changed();
         assert_eq!(
             shown(&before),
             [
@@ -2009,10 +2474,10 @@ mod tests {
         );
         // Messages carry the time their turn started.
         assert_eq!(before[0].at, 1797529624);
-        assert_eq!(follow.read(&mut transcript).unwrap().unwrap(), []);
+        assert_eq!(follow.read(&mut transcript).unwrap().changed(), []);
 
         grok_point(&db, &fixture, fixture["roots"]["end"].as_str().unwrap());
-        let after = follow.read(&mut transcript).unwrap().unwrap();
+        let after = follow.read(&mut transcript).unwrap().changed();
         assert_eq!(
             shown(&after),
             [
@@ -2047,7 +2512,7 @@ mod tests {
         );
         assert!(after.windows(2).all(|w| w[0].seq < w[1].seq));
         assert!(after.last().unwrap().problem.is_some());
-        assert_eq!(follow.read(&mut transcript).unwrap().unwrap(), []);
+        assert_eq!(follow.read(&mut transcript).unwrap().changed(), []);
 
         // Read whole from the start, the store says the same; only the turn
         // that was running when it was first read got the time it was read.
@@ -2058,6 +2523,427 @@ mod tests {
         assert_eq!(shown(&again.last(KEPT)), shown(&transcript.last(KEPT)));
 
         drop(db);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn texts(messages: &[ChatMessage]) -> Vec<String> {
+        messages.iter().map(|m| m.text.clone()).collect()
+    }
+
+    /// A scratch directory of the test's own.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mphantd-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_claude_code_rewind_takes_out_what_came_after_it() {
+        // Recorded: three prompts, `/rewind` to the second and a new one,
+        // `/compact`, then "Summarize from here" and "Summarize up to
+        // here", which summarize and keep what was shown.
+        assert_eq!(
+            texts(&read_all(Format::Claude, &fixture("claude-rewind.jsonl"))),
+            [
+                "say one",
+                "one.",
+                "say four",
+                "four.",
+                "compact: manual",
+                "/compact",
+                "say five",
+                "five.",
+                "say six",
+                "six.",
+                "compact: manual",
+                "say five",
+                "five.",
+                "say seven",
+                "seven.",
+                "compact: manual",
+            ]
+        );
+        // Recorded: two reads at once, whose results branch off the
+        // conversation by themselves, then a rewind to before them.
+        assert_eq!(
+            texts(&read_all(
+                Format::Claude,
+                &fixture("claude-rewind-tools.jsonl")
+            )),
+            ["say zero", "zero.", "say nine", "nine."]
+        );
+        // Recorded: the first prompt interrupted before a reply, which
+        // Claude Code takes back, then a rewind to the first prompt.
+        assert_eq!(
+            texts(&read_all(
+                Format::Claude,
+                &fixture("claude-rewind-first.jsonl")
+            )),
+            ["say again", "again."]
+        );
+    }
+
+    #[test]
+    fn a_rewind_reaches_a_follower_as_cleared_then_the_kept_messages() {
+        let home = scratch("rewind-follow");
+        let roots = Roots::of(&home);
+        let roots = Roots {
+            claude: home.join("projects"),
+            ..roots
+        };
+        let id = "f7e4918c-3e76-425c-ac50-a7cb34f47baa";
+        let path = roots.claude.join("-work-proj").join(format!("{id}.jsonl"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = fixture("claude-rewind-tools.jsonl");
+        let cut = text.find(r#""content":"say nine""#).unwrap();
+        let cut = text[..cut].rfind('\n').unwrap() + 1;
+        fs::write(&path, &text[..cut]).unwrap();
+        let reference = Reference {
+            session: AgentSession {
+                agent: "claude".into(),
+                kind: "id".into(),
+                value: id.into(),
+            },
+            cwd: Some("/work/proj".into()),
+        };
+        let follower = Follower::default();
+        let mut heard = Vec::new();
+        follower.poll(Some(&reference), &roots, |rev, update| {
+            heard.push((rev, update))
+        });
+        // The results of reads made at once branch off by themselves:
+        // nothing is taken out.
+        assert!(
+            heard
+                .drain(..)
+                .all(|(_, update)| matches!(update, Update::Message(_)))
+        );
+        let before = follower.history(KEPT).1;
+        assert_eq!(
+            shown(&before),
+            [
+                line(Role::User, "say zero"),
+                line(Role::Bot, "zero."),
+                line(Role::User, "please read both files"),
+                line(Role::Bot, "ok."),
+                line(Role::Action, "Read: /work/proj/a.txt"),
+                line(Role::Action, "Read: /work/proj/b.txt"),
+                line(Role::Bot, "read them."),
+                line(Role::User, "say eight"),
+                line(Role::Bot, "read them."),
+            ]
+        );
+
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, &text.as_bytes()[cut..]).unwrap();
+        follower.poll(Some(&reference), &roots, |rev, update| {
+            heard.push((rev, update))
+        });
+        let (cleared, rest) = heard.split_first().unwrap();
+        assert!(matches!(cleared.1, Update::Cleared));
+        let after: Vec<ChatMessage> = rest
+            .iter()
+            .map(|(_, update)| match update {
+                Update::Message(message) => message.clone(),
+                Update::Cleared => panic!("cleared twice"),
+            })
+            .collect();
+        assert_eq!(texts(&after), ["say zero", "zero.", "say nine", "nine."]);
+        // The kept messages keep their numbers; the updates count on.
+        assert_eq!(after[..2], before[..2]);
+        assert!(heard.windows(2).all(|w| w[0].0 + 1 == w[1].0));
+        let (rev, history) = follower.history(KEPT);
+        assert_eq!((rev, history), (heard.last().unwrap().0, after));
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Makes the follow look for a newer Codex rollout on its next read.
+    fn look_now(follow: &mut Follow) {
+        if let Position::File { looked, .. } = &mut follow.position {
+            *looked = Instant::now().checked_sub(LOOK_AGAIN).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_codex_rewind_goes_on_in_a_new_rollout() {
+        let home = scratch("codex-rewind");
+        let roots = Roots {
+            codex: home.join("sessions"),
+            ..Roots::of(&home)
+        };
+        let day = roots.codex.join("2026/12/18");
+        fs::create_dir_all(&day).unwrap();
+        let recorded =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sessions/codex-rewind");
+        let mut files: Vec<PathBuf> = fs::read_dir(&recorded)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        files.sort();
+        let add = |file: &Path| fs::copy(file, day.join(file.file_name().unwrap())).unwrap();
+        let session = AgentSession {
+            agent: "codex".into(),
+            kind: "id".into(),
+            value: "01a2858c-0cdf-7af2-b6d9-d4b5e414db6b".into(),
+        };
+
+        // Recorded: four prompts, then a rewind to the second.
+        add(&files[0]);
+        let mut follow = Follow::new(locate(&roots, &session, None).unwrap());
+        let mut transcript = Transcript::default();
+        assert_eq!(
+            texts(&follow.read(&mut transcript).unwrap().changed()),
+            [
+                "say one",
+                "one.",
+                "say two",
+                "two.",
+                "say three",
+                "three.",
+                "say four",
+                "four."
+            ]
+        );
+        look_now(&mut follow);
+        assert_eq!(follow.read(&mut transcript).unwrap().changed(), []);
+
+        // Codex goes on in a rollout that holds the first turn of this one.
+        add(&files[1]);
+        look_now(&mut follow);
+        assert_eq!(follow.read(&mut transcript).unwrap(), Read::Again);
+        let mut follow = Follow::new(follow.source.clone());
+        let mut transcript = Transcript::default();
+        assert_eq!(
+            texts(&follow.read(&mut transcript).unwrap().changed()),
+            ["say one", "one.", "say five", "five.", "say six", "six."]
+        );
+
+        // Rewound again, to before "say five", then compacted.
+        add(&files[2]);
+        assert_eq!(
+            locate(&roots, &session, None),
+            Some(Source::File(
+                Format::Codex,
+                day.join(files[2].file_name().unwrap())
+                    .canonicalize()
+                    .unwrap()
+            ))
+        );
+        look_now(&mut follow);
+        assert_eq!(follow.read(&mut transcript).unwrap(), Read::Again);
+        let mut follow = Follow::new(follow.source.clone());
+        let mut transcript = Transcript::default();
+        assert_eq!(
+            texts(&follow.read(&mut transcript).unwrap().changed()),
+            [
+                "say one",
+                "one.",
+                "say seven",
+                "seven.",
+                "compact",
+                "say eight",
+                "eight."
+            ]
+        );
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_codex_rollback_takes_out_the_last_turns() {
+        let user = |id: &str, text: &str| {
+            format!(
+                r#"{{"timestamp":"2026-12-18T10:00:00Z","type":"event_msg","payload":{{"type":"item_completed","item":{{"type":"UserMessage","id":"{id}","content":[{{"type":"text","text":"{text}"}}]}}}}}}"#
+            )
+        };
+        let agent = |id: &str, text: &str| {
+            format!(
+                r#"{{"timestamp":"2026-12-18T10:00:01Z","type":"event_msg","payload":{{"type":"item_completed","item":{{"type":"AgentMessage","id":"{id}","content":[{{"type":"Text","text":"{text}"}}]}}}}}}"#
+            )
+        };
+        let back = |turns: u32| {
+            format!(
+                r#"{{"timestamp":"2026-12-18T10:00:02Z","type":"event_msg","payload":{{"type":"thread_rolled_back","num_turns":{turns}}}}}"#
+            )
+        };
+        let lines = [
+            user("u1", "one"),
+            agent("a1", "One."),
+            user("u2", "two"),
+            agent("a2", "Two."),
+            user("u3", "three"),
+            agent("a3", "Three."),
+            back(2),
+            user("u4", "four"),
+            agent("a4", "Four."),
+            back(0),
+            back(9),
+            user("u5", "five"),
+        ];
+        assert_eq!(
+            texts(&read_all(Format::Codex, &lines[..9].join("\n"))),
+            ["one", "One.", "four", "Four."]
+        );
+        // Back past everything read: nothing is left.
+        assert_eq!(texts(&read_all(Format::Codex, &lines.join("\n"))), ["five"]);
+    }
+
+    #[test]
+    fn a_grok_rewind_takes_out_what_its_root_no_longer_lists() {
+        let fixture: Value = serde_json::from_str(&fixture("grok.json")).unwrap();
+        let dir = scratch("grok-rewind");
+        let path = dir.join("session.sqlite");
+        let end = fixture["roots"]["end"].as_str().unwrap();
+        let db = grok_store(&path, &fixture, end);
+        let mut follow = Follow::new(Source::Grok { db: path.clone() });
+        let mut transcript = Transcript::default();
+        follow.read(&mut transcript).unwrap().changed();
+
+        let hex = |text: &str| -> Vec<u8> {
+            (0..text.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+                .collect()
+        };
+        let top = hex(fixture["protos"][end].as_str().unwrap());
+        let fields = proto(&top);
+        let listed: Vec<String> = hashes(&fields, 1).collect();
+        let turns: Vec<String> = hashes(&fields, 8).collect();
+        let blob = |hash: &str, value: &[u8]| {
+            db.execute(
+                "INSERT INTO cursorDiskKV VALUES (?1, ?2)",
+                params![format!("agentKv:blob:{hash}"), value],
+            )
+            .unwrap();
+        };
+        let point = |messages: &[&String], root: &str| {
+            let mut top = Vec::new();
+            for (number, hash) in messages
+                .iter()
+                .map(|h| (1u8, *h))
+                .chain(turns.iter().map(|h| (8u8, h)))
+            {
+                top.extend([number << 3 | 2, 32]);
+                top.extend(hex(hash));
+            }
+            blob(root, &top);
+            grok_point(&db, &fixture, root);
+        };
+        // Rewound to before the third prompt, and a new one.
+        let third = listed
+            .iter()
+            .position(|h| {
+                fixture["messages"][h]
+                    .as_str()
+                    .unwrap()
+                    .contains("01990003-")
+            })
+            .unwrap();
+        let again = "ab".repeat(32);
+        blob(
+            &again,
+            br#"{"role":"user","content":[{"type":"text","text":"<user_query>\nTry again\n</user_query>"}],"providerOptions":{"cursor":{"requestId":"01990010-0000-7000-8000-000000000010"}}}"#,
+        );
+        let rewound: Vec<&String> = listed[..third].iter().chain([&again]).collect();
+        point(&rewound, &"cd".repeat(32));
+        assert_eq!(follow.read(&mut transcript).unwrap(), Read::Replaced);
+        assert_eq!(
+            texts(&transcript.last(KEPT)),
+            [
+                "Reply with exactly: hello",
+                "hello",
+                "Read notes.txt and tell me its first line.",
+                "Read: notes.txt",
+                "The first line of notes.txt is `alpha line one`.",
+                "Try again",
+            ]
+        );
+
+        // A root that keeps the start and lists a summary in place of the
+        // rest is not a rewind: nothing is taken out.
+        let summary = "ef".repeat(32);
+        blob(
+            &summary,
+            br#"{"role":"user","content":[{"type":"text","text":"Summary of the conversation so far."}]}"#,
+        );
+        let before = transcript.last(KEPT);
+        point(&[&listed[0], &listed[1], &summary], &"12".repeat(32));
+        assert_eq!(follow.read(&mut transcript).unwrap().changed(), []);
+        assert_eq!(transcript.last(KEPT), before);
+
+        drop(db);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn compactions_mid_turn_and_odd_lines_keep_the_conversation() {
+        // Claude Code compacts while a tool runs; its result follows the
+        // call from before the boundary. Then a second compaction, and a
+        // line that is not JSON.
+        let lines = [
+            r#"{"type":"user","uuid":"u1","parentUuid":null,"message":{"role":"user","content":"Fix the parser"}}"#,
+            r#"{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"make"}}]}}"#,
+            r#"{"type":"system","subtype":"compact_boundary","uuid":"b1","parentUuid":null,"logicalParentUuid":"a1","compactMetadata":{"trigger":"auto"}}"#,
+            r#"{"type":"user","uuid":"s1","parentUuid":"b1","isCompactSummary":true,"message":{"role":"user","content":"Summary."}}"#,
+            r#"{"type":"user","uuid":"r1","parentUuid":"a1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":false}]}}"#,
+            r#"{"type":"assistant","uuid":"a2","parentUuid":"r1","message":{"role":"assistant","content":[{"type":"text","text":"Built."}]}}"#,
+            r#"{"type":"user","uuid":"u2","parentUuid":"a2","message":{"role":"user","content":"Now test it"}}"#,
+            "{not json",
+            r#"{"type":"system","subtype":"compact_boundary","uuid":"b2","parentUuid":null,"logicalParentUuid":"u2","compactMetadata":{"trigger":"manual"}}"#,
+            r#"{"type":"user","uuid":"s2","parentUuid":"b2","isCompactSummary":true,"message":{"role":"user","content":"Summary again."}}"#,
+            r#"{"type":"assistant","uuid":"a3","parentUuid":"s2","message":{"role":"assistant","content":[{"type":"text","text":"Tested."}]}}"#,
+        ];
+        assert_eq!(
+            shown(&read_all(Format::Claude, &lines.join("\n"))),
+            [
+                line(Role::User, "Fix the parser"),
+                line(Role::Action, "Bash: make"),
+                line(Role::Action, "compact: auto"),
+                line(Role::Bot, "Built."),
+                line(Role::User, "Now test it"),
+                line(Role::Action, "compact: manual"),
+                line(Role::Bot, "Tested."),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_transcript_put_in_place_of_the_one_read_is_read_again() {
+        let dir = scratch("rotated");
+        let path = dir.join("session.jsonl");
+        let text = fixture("omp.jsonl");
+        fs::write(&path, &text).unwrap();
+        let mut follow = Follow::new(Source::File(Format::Omp, path.clone()));
+        let mut transcript = Transcript::default();
+        assert!(!follow.read(&mut transcript).unwrap().changed().is_empty());
+        // A line longer than any kept is skipped, a line cut in half waits
+        // for its end.
+        let long = format!(
+            "{{\"type\":\"message\",\"pad\":\"{}\"}}\n",
+            "x".repeat(MAX_LINE)
+        );
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, long.as_bytes()).unwrap();
+        std::io::Write::write_all(&mut file, br#"{"type":"mess"#).unwrap();
+        for _ in 0..3 {
+            assert_eq!(follow.read(&mut transcript).unwrap().changed(), []);
+        }
+        std::io::Write::write_all(
+            &mut file,
+            br#"age","id":"z1","message":{"role":"user","content":[{"type":"text","text":"after"}]}}
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            texts(&follow.read(&mut transcript).unwrap().changed()),
+            ["after"]
+        );
+        // Another file of the same size or larger in its place.
+        let swapped = dir.join("swapped.jsonl");
+        fs::write(&swapped, text.repeat(2)).unwrap();
+        fs::rename(&swapped, &path).unwrap();
+        #[cfg(unix)]
+        assert_eq!(follow.read(&mut transcript).unwrap(), Read::Again);
         fs::remove_dir_all(dir).unwrap();
     }
 
