@@ -563,25 +563,24 @@ fn remote(home: &Path) -> Remote {
             continue;
         };
         let exists = bots::dir(home, &client.bot).is_ok_and(|dir| dir.join("bot.toml").is_file());
-        if !exists {
-            warn(
-                format!(
-                    "the MCP client `{}` is for the bot `{}`, which no longer exists: the hub refuses its calls, and a bot made again under that name will refuse it too",
-                    client.name, client.bot
-                ),
-                refusal.revoke.clone(),
-            );
-            continue;
-        }
+        let problem = if exists {
+            format!(
+                "the hub refuses the MCP client `{}` ({}): {}",
+                client.name, client.kind, refusal.reason
+            )
+        } else {
+            format!(
+                "the MCP client `{}` is for the bot `{}`, which no longer exists: the hub refuses its calls, and a bot made again under that name will refuse it too",
+                client.name, client.bot
+            )
+        };
         let anew = match client.kind {
             "oauth" => "its new client id",
             _ => "its new token",
         };
+        // The same fix the hub's log gives, deleted bot or not.
         warn(
-            format!(
-                "the hub refuses the MCP client `{}` ({}): {}",
-                client.name, client.kind, refusal.reason
-            ),
+            problem,
             format!("to {}, and give the agent {anew}", refusal.fix()),
         );
     }
@@ -1637,7 +1636,10 @@ mod tests {
             "{:?}",
             report.warnings
         );
-        assert_eq!(report.warnings[0].hint, "mphd mcp oauth revoke chatgpt");
+        assert_eq!(
+            report.warnings[0].hint,
+            "to let it use the bot `gone` there now, make it again: `mphd mcp oauth revoke chatgpt`, then `mphd mcp oauth new chatgpt --bot gone --tools remember --redirect https://chatgpt.com/callback`, and give the agent its new client id"
+        );
         let mut out = String::new();
         remote_text(&mut out, &report);
         assert!(
@@ -1855,14 +1857,27 @@ mod tests {
         let gone = remote(&home);
         agrees_with_the_hub(&home, &gone);
         assert!(gone.warnings[0].problem.contains("which no longer exists"));
-        assert_eq!(gone.warnings[0].hint, "mphd mcp token revoke old");
-        assert_eq!(gone.warnings[1].hint, "mphd mcp oauth revoke web");
+        assert!(gone.warnings[0].hint.contains(
+            "make it again: `mphd mcp token revoke old`, then `mphd mcp token new old --bot pal"
+        ));
+        assert!(gone.warnings[1].hint.contains(
+            "make it again: `mphd mcp oauth revoke web`, then `mphd mcp oauth new web --bot pal"
+        ));
         std::fs::remove_dir_all(home).unwrap();
     }
 
     /// The commands in the hub's log line refusing `client`, read from the
     /// registries as the hub reads them.
     fn hub_commands(home: &Path, client: &McpClient) -> String {
+        hub_line(home, client)
+            .split_once("make it again: ")
+            .unwrap()
+            .1
+            .to_owned()
+    }
+
+    /// The line the hub's log gives when it refuses `client`.
+    fn hub_line(home: &Path, client: &McpClient) -> String {
         let (incarnation, created) = match client.kind {
             "token" => {
                 let c = mcp::list(home).unwrap();
@@ -1875,7 +1890,7 @@ mod tests {
                 (c.bot_incarnation, c.created)
             }
         };
-        let line = mcp::refusal(
+        mcp::refusal(
             home,
             client.kind,
             &client.name,
@@ -1884,13 +1899,11 @@ mod tests {
             created,
         )
         .unwrap()
-        .to_string();
-        line.split_once("make it again: ").unwrap().1.to_owned()
+        .to_string()
     }
 
     /// Doctor's fix for each refused client gives the very commands the
-    /// hub's log does: both of them where the bot is there, the revoke
-    /// alone where it is gone.
+    /// hub's log does, whether the bot is there or gone.
     fn fixes_match_the_hub(home: &Path, report: &Remote) {
         let refused: Vec<_> = report
             .clients
@@ -1909,18 +1922,27 @@ mod tests {
             let (revoke, remake) = hub.split_once(", then ").unwrap();
             let revoke = revoke.trim_matches('`');
             let remake = remake.trim_matches('`');
-            if warning.problem.contains("which no longer exists") {
-                assert_eq!(warning.hint, revoke);
-            } else {
-                assert!(
-                    warning
-                        .hint
-                        .contains(&format!("make it again: {hub}, and give")),
-                    "{} vs {hub}",
-                    warning.hint
-                );
-            }
+            assert!(
+                warning
+                    .hint
+                    .contains(&format!("make it again: {hub}, and give")),
+                "{} vs {hub}",
+                warning.hint
+            );
             let refusal = client.refusal.as_ref().unwrap();
+            // The guidance itself, word for word, in both.
+            let fix = refusal.fix();
+            assert_eq!(
+                warning
+                    .hint
+                    .strip_prefix("to ")
+                    .unwrap()
+                    .split(", and give the agent ")
+                    .next()
+                    .unwrap(),
+                fix
+            );
+            assert!(hub_line(home, client).ends_with(&format!("To {fix}")));
             assert_eq!(refusal.revoke, revoke);
             assert_eq!(refusal.remake, remake);
         }
