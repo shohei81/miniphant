@@ -42,7 +42,8 @@ const LOOK_AGAIN: Duration = Duration::from_secs(2);
 /// Messages sent again after some were taken out: as many as the apps
 /// ask for when they open a session.
 const REPLAY: usize = 200;
-/// Claude Code entries whose place in the conversation is remembered.
+/// Claude Code and omp entries whose place in the conversation is
+/// remembered.
 const CHAIN_KEPT: usize = 20_000;
 /// Codex rollouts one conversation is read from, at most.
 const MAX_PARTS: usize = 64;
@@ -468,28 +469,228 @@ fn text_of(content: &Value, kinds: &[&str]) -> String {
     }
 }
 
+/// A field that can be left out or `null`: `None` when left out,
+/// `Some(None)` when `null`.
+fn present<'de, D, T>(field: D) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(field).map(Some)
+}
+
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct OmpEntry {
     #[serde(rename = "type")]
     kind: String,
     #[serde(default)]
     id: String,
+    /// The entry it follows, `null` for a root.
+    #[serde(default, deserialize_with = "present")]
+    parent_id: Option<Option<String>>,
+    /// Set on an entry omp wrote off the user's branch: the leaf the user
+    /// was on, `null` for none.
+    #[serde(default, deserialize_with = "present")]
+    active_leaf_id: Option<Option<String>>,
     timestamp: Option<String>,
     #[serde(default)]
     message: Value,
 }
 
-/// omp: `{"type":"message","id":…,"message":{"role":…,"content":[…]}}`.
-fn omp(line: &[u8], events: &mut Vec<Event>) {
+/// omp: a `title` line, the `session` header, then entries such as
+/// `{"type":"message","id":…,"parentId":…,"message":{"role":…,"content":[…]}}`.
+/// Only the branch omp is on is the conversation ([`Tree`]).
+fn omp(line: &[u8], events: &mut Vec<Event>, tree: &mut Tree) {
     let Ok(entry) = serde_json::from_slice::<OmpEntry>(line) else {
         return;
     };
+    if matches!(entry.kind.as_str(), "title" | "session") {
+        return;
+    }
+    if entry.id.is_empty() {
+        // Without ids (version 1) the file is one straight line.
+        return omp_entry(&entry, events);
+    }
+    let mut made = Vec::new();
+    omp_entry(&entry, &mut made);
+    tree.add(entry, made, events);
+}
+
+/// One omp entry, as far as the conversation goes.
+struct Node {
+    /// The entry it follows.
+    parent: Option<String>,
+    /// What it says, said again when its branch is the conversation again.
+    made: Vec<Event>,
+}
+
+/// omp's entries form a tree: each names the one it follows (`parentId`,
+/// `null` for a root), and the conversation is the path from the root to
+/// the leaf. The leaf is the latest entry, or the one the latest names
+/// (`activeLeafId`) when omp wrote it off the user's branch, as it does
+/// for a late model call; if that one is not known, the latest entry that
+/// names none. Going on from an entry off the path (`/tree`, a branch
+/// summary) switches branches: what only the old path held is taken out,
+/// and what the new one holds after where they part is said again. An
+/// entry whose parent was not read (a line skipped, or before the first
+/// read) follows the leaf; one whose id was read already is left out.
+#[derive(Default)]
+struct Tree {
+    nodes: HashMap<String, Node>,
+    /// Oldest first, to forget the oldest.
+    order: VecDeque<String>,
+    /// The conversation's entries, root first; the last is the leaf.
+    path: VecDeque<String>,
+    /// Where each entry of `path` is, counted from the first it ever held.
+    places: HashMap<String, usize>,
+    /// The place of the first entry of `path`.
+    first: usize,
+    /// The latest entry that is the leaf by itself.
+    latest: Option<String>,
+}
+
+impl Tree {
+    /// Adds an entry and what it says, and puts into `events` what that
+    /// changes in the conversation.
+    fn add(&mut self, entry: OmpEntry, mut made: Vec<Event>, events: &mut Vec<Event>) {
+        let OmpEntry {
+            id,
+            parent_id,
+            active_leaf_id: leaf,
+            ..
+        } = entry;
+        if self.nodes.contains_key(&id) {
+            return;
+        }
+        let parent = match parent_id {
+            Some(None) => None,
+            Some(Some(parent)) if self.nodes.contains_key(&parent) => Some(parent),
+            _ => self.path.back().cloned(),
+        };
+        // Kept as long as the hub keeps a message.
+        for event in &mut made {
+            if let Event::Put { text, .. } = event
+                && let Some((end, _)) = text.char_indices().nth(MAX_TEXT)
+            {
+                text.truncate(end);
+                text.push('…');
+            }
+        }
+        self.nodes.insert(id.clone(), Node { parent, made });
+        self.order.push_back(id.clone());
+        if leaf.as_ref().is_none_or(|leaf| leaf.as_ref() == Some(&id)) {
+            self.latest = Some(id.clone());
+        }
+        let leaf = match leaf {
+            None => Some(id),
+            Some(Some(leaf)) if self.nodes.contains_key(&leaf) => Some(leaf),
+            Some(Some(_)) => self.latest.clone(),
+            Some(None) => None,
+        };
+        while self.order.len() > CHAIN_KEPT {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.nodes.remove(&oldest);
+            // Entries before it on the path were added before it.
+            if self.places.contains_key(&oldest) {
+                while let Some(front) = self.path.pop_front() {
+                    self.places.remove(&front);
+                    self.first += 1;
+                    if front == oldest {
+                        break;
+                    }
+                }
+            }
+        }
+        self.select(leaf, events);
+    }
+
+    /// Makes the conversation the path to `leaf`.
+    fn select(&mut self, leaf: Option<String>, events: &mut Vec<Event>) {
+        if leaf.as_ref() == self.path.back() {
+            return;
+        }
+        // The entries from the leaf back to where it meets the path, newest
+        // first, and how much of the path that keeps.
+        let mut new = Vec::new();
+        let mut kept = self.first;
+        let mut at = leaf;
+        while let Some(id) = at {
+            if let Some(&place) = self.places.get(&id) {
+                kept = place + 1;
+                break;
+            }
+            let Some(node) = self.nodes.get(&id) else {
+                break;
+            };
+            at = node.parent.clone();
+            new.push(id);
+        }
+        // A tool call on the kept path whose result only the old path held
+        // is said again, to show it unfinished.
+        let mut from = kept;
+        {
+            let node = |id: &String| self.nodes.get(id).map(|node| node.made.as_slice());
+            let mut results: HashSet<&str> = self
+                .path
+                .range(kept - self.first..)
+                .filter_map(node)
+                .flatten()
+                .filter_map(|event| match event {
+                    Event::Finish { key, .. } => Some(key.as_str()),
+                    _ => None,
+                })
+                .collect();
+            let mut place = kept;
+            while !results.is_empty() && place > self.first {
+                place -= 1;
+                for event in node(&self.path[place - self.first]).unwrap_or_default() {
+                    if let Event::Put { key, .. } = event
+                        && results.remove(key.as_str())
+                    {
+                        from = place;
+                    }
+                }
+            }
+        }
+        let old: Vec<String> = self.path.drain(from - self.first..).collect();
+        let mut gone = Vec::new();
+        for id in &old {
+            self.places.remove(id);
+            let made = self.nodes.get(id).map(|node| node.made.as_slice());
+            gone.extend(
+                made.unwrap_or_default()
+                    .iter()
+                    .filter_map(|event| match event {
+                        Event::Put { key, .. } => Some(key.clone()),
+                        _ => None,
+                    }),
+            );
+        }
+        if !gone.is_empty() {
+            events.push(Event::Rewind { keys: gone });
+        }
+        let again = old.into_iter().take(kept - from);
+        for id in again.chain(new.into_iter().rev()) {
+            if let Some(node) = self.nodes.get(&id) {
+                events.extend(node.made.iter().cloned());
+            }
+            self.places.insert(id.clone(), self.first + self.path.len());
+            self.path.push_back(id);
+        }
+    }
+}
+
+/// The messages one omp entry makes.
+fn omp_entry(entry: &OmpEntry, events: &mut Vec<Event>) {
     if entry.kind != "message" {
         return;
     }
     let at = time(entry.timestamp.as_deref());
     let message = &entry.message;
-    let id = entry.id;
+    let id = entry.id.clone();
     match message["role"].as_str() {
         Some("user") => {
             let text = text_of(&message["content"], &["text"]);
@@ -961,7 +1162,7 @@ struct Turns {
 enum Reader {
     Claude(Chain),
     Codex(Turns),
-    Omp,
+    Omp(Tree),
 }
 
 impl Reader {
@@ -969,7 +1170,7 @@ impl Reader {
         match format {
             Format::Claude => Self::Claude(Chain::default()),
             Format::Codex => Self::Codex(Turns::default()),
-            Format::Omp => Self::Omp,
+            Format::Omp => Self::Omp(Tree::default()),
         }
     }
 
@@ -977,7 +1178,7 @@ impl Reader {
         match self {
             Self::Claude(chain) => claude(line, events, chain),
             Self::Codex(turns) => codex(line, events, turns),
-            Self::Omp => omp(line, events),
+            Self::Omp(tree) => omp(line, events, tree),
         }
     }
 }
@@ -2190,6 +2391,207 @@ mod tests {
             ]
         );
         assert_eq!(messages.len(), 13);
+    }
+
+    /// The fixture's lines up to and including the one with `id`.
+    fn omp_tree_until(id: &str) -> String {
+        let text = fixture("omp-tree.jsonl");
+        let at = text.find(&format!(r#""id":"{id}""#)).unwrap();
+        let end = text[at..].find('\n').unwrap() + at + 1;
+        text[..end].to_owned()
+    }
+
+    #[test]
+    fn omp_shows_only_the_branch_it_is_on() {
+        // A read of notes.txt, then `/tree` back to "one." with a summary
+        // and "say two", a late model call written on the first branch,
+        // then back to where the first branch ended and "say three".
+        let first = [
+            line(Role::User, "say one"),
+            line(Role::Bot, "one."),
+            line(Role::User, "read notes.txt"),
+            line(Role::Action, "read: notes.txt"),
+            line(Role::Bot, "It says alpha line one."),
+        ];
+        let read = |id| shown(&read_all(Format::Omp, &omp_tree_until(id)));
+        assert_eq!(read("a0000007"), first);
+        let second = [
+            line(Role::User, "say one"),
+            line(Role::Bot, "one."),
+            line(Role::User, "say two"),
+            line(Role::Bot, "two."),
+        ];
+        assert_eq!(read("a000000a"), second);
+        // The late call keeps the branch the user is on.
+        assert_eq!(read("a000000b"), second);
+        let mut last = first.to_vec();
+        last.extend([line(Role::User, "say three"), line(Role::Bot, "three.")]);
+        assert_eq!(read("a000000d"), last);
+    }
+
+    #[test]
+    fn an_omp_branch_switch_reaches_a_follower_as_cleared_then_the_kept_messages() {
+        let home = scratch("omp-tree-follow");
+        let roots = Roots {
+            omp: home.join("omp/sessions"),
+            ..Roots::of(&home)
+        };
+        let path = roots.omp.join("-work-proj/2026_01b3c4d5.jsonl");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = fixture("omp-tree.jsonl");
+        let cut = omp_tree_until("a0000007").len();
+        fs::write(&path, &text[..cut]).unwrap();
+        let reference = Reference {
+            session: AgentSession {
+                agent: "omp".into(),
+                kind: "path".into(),
+                value: path.to_str().unwrap().into(),
+            },
+            cwd: Some("/work/proj".into()),
+        };
+        let follower = Follower::default();
+        let mut heard = Vec::new();
+        follower.poll(Some(&reference), &roots, |rev, update| {
+            heard.push((rev, update))
+        });
+        assert!(
+            heard
+                .drain(..)
+                .all(|(_, update)| matches!(update, Update::Message(_)))
+        );
+        let before = follower.history(KEPT).1;
+        assert_eq!(before.len(), 5);
+
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, &text.as_bytes()[cut..]).unwrap();
+        follower.poll(Some(&reference), &roots, |rev, update| {
+            heard.push((rev, update))
+        });
+        let (cleared, rest) = heard.split_first().unwrap();
+        assert!(matches!(cleared.1, Update::Cleared));
+        let after: Vec<ChatMessage> = rest
+            .iter()
+            .map(|(_, update)| match update {
+                Update::Message(message) => message.clone(),
+                Update::Cleared => panic!("cleared twice"),
+            })
+            .collect();
+        assert_eq!(
+            texts(&after),
+            [
+                "say one",
+                "one.",
+                "read notes.txt",
+                "read: notes.txt",
+                "It says alpha line one.",
+                "say three",
+                "three.",
+            ]
+        );
+        // The first branch's read shows finished again.
+        assert!(after[3].done && !after[3].failed);
+        // What was kept keeps its numbers; what is said again counts on.
+        assert_eq!(after[..2], before[..2]);
+        assert!(after[2].seq > before[4].seq);
+        assert!(heard.windows(2).all(|w| w[0].0 + 1 == w[1].0));
+        let (rev, history) = follower.history(KEPT);
+        assert_eq!((rev, history), (heard.last().unwrap().0, after));
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    /// An omp entry: a message, or another `type` with `fields`.
+    fn omp_line(id: &str, parent: Option<&str>, kind: &str, fields: Value) -> String {
+        let mut entry = serde_json::json!({
+            "type": kind,
+            "id": id,
+            "parentId": parent,
+            "timestamp": "2026-12-18T10:00:00.000Z",
+        });
+        let (Value::Object(entry_fields), Value::Object(more)) = (&mut entry, fields) else {
+            panic!("fields of an entry");
+        };
+        entry_fields.extend(more);
+        entry.to_string()
+    }
+
+    fn omp_said(id: &str, parent: Option<&str>, role: &str, text: &str) -> String {
+        let message = serde_json::json!({
+            "message": {"role": role, "content": [{"type": "text", "text": text}]},
+        });
+        omp_line(id, parent, "message", message)
+    }
+
+    #[test]
+    fn omp_entries_off_the_tree_keep_the_conversation() {
+        let read = |lines: &[String]| texts(&read_all(Format::Omp, &lines.join("\n")));
+        let usage = |id: &str, parent: &str, leaf: Value| {
+            omp_line(
+                id,
+                Some(parent),
+                "model_usage",
+                serde_json::json!({"activeLeafId": leaf, "purpose": "composer-prediction"}),
+            )
+        };
+        let mut lines = vec![
+            omp_said("u1", None, "user", "say one"),
+            omp_said("b1", Some("u1"), "assistant", "one."),
+            // Its parent is a line that was skipped: it follows the leaf.
+            omp_said("u2", Some("gone0000"), "user", "say two"),
+            omp_said("b2", Some("u2"), "assistant", "two."),
+            // An id read already is left out.
+            omp_said("b1", Some("u2"), "assistant", "once more."),
+        ];
+        assert_eq!(read(&lines), ["say one", "one.", "say two", "two."]);
+        // A late call while the user was back on "one.".
+        lines.push(usage("x1", "b2", "b1".into()));
+        assert_eq!(read(&lines), ["say one", "one."]);
+        // The leaf it names is not known: the latest entry that names
+        // none is the leaf.
+        lines.push(usage("x2", "b1", "nowhere1".into()));
+        assert_eq!(read(&lines), ["say one", "one.", "say two", "two."]);
+        // No leaf, then a new root.
+        lines.push(usage("x3", "b2", Value::Null));
+        assert_eq!(read(&lines), Vec::<String>::new());
+        lines.push(omp_said("u3", None, "user", "say again"));
+        assert_eq!(read(&lines), ["say again"]);
+
+        // Back to a tool call whose result is on the branch left: the call
+        // shows unfinished again.
+        let call = serde_json::json!({"message": {"role": "assistant", "content": [
+            {"type": "toolCall", "id": "toolu_1", "name": "read", "arguments": {"path": "a.txt"}}
+        ]}});
+        let result = serde_json::json!({"message": {
+            "role": "toolResult", "toolCallId": "toolu_1", "toolName": "read",
+            "content": [{"type": "text", "text": "a"}], "isError": false,
+        }});
+        let mut lines = vec![
+            omp_said("u1", None, "user", "read a.txt"),
+            omp_line("c1", Some("u1"), "message", call),
+            omp_line("r1", Some("c1"), "message", result),
+            omp_said("b1", Some("r1"), "assistant", "It says a."),
+        ];
+        let read = |lines: &[String]| shown(&read_all(Format::Omp, &lines.join("\n")));
+        assert_eq!(
+            read(&lines),
+            [
+                line(Role::User, "read a.txt"),
+                line(Role::Action, "read: a.txt"),
+                line(Role::Bot, "It says a."),
+            ]
+        );
+        lines.push(omp_line(
+            "k1",
+            Some("c1"),
+            "custom",
+            serde_json::json!({"customType": "session_activation"}),
+        ));
+        assert_eq!(
+            read(&lines),
+            [
+                line(Role::User, "read a.txt"),
+                (Role::Action, "read: a.txt".to_owned(), false, false),
+            ]
+        );
     }
 
     /// The file as it was while the agent waited for the user, then the rest.
