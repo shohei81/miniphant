@@ -1,0 +1,258 @@
+# Releasing
+
+How a release is made, checked and published, and what the owner sets up
+once so that it is signed. [packaging.md](packaging.md) says what each file
+is and how it is built.
+
+A release is built on an Apple silicon Mac by `packaging/release-all.sh`,
+which stops before anything leaves the machine. `.github/workflows/release.yml`
+does the same on a pushed tag and leaves a draft release, once GitHub
+Actions runs jobs for the account (it has not so far). Signing is optional
+in both: without the owner's keys the Mac app is ad-hoc signed and not
+notarized, and the APK is signed with the debug key and named
+`…-debug-signed.apk`.
+
+## Checklist
+
+1. **Bump the version** in one commit named `Release <version>`, as
+   `cc43901` did for 0.1.2. `release-all.sh` refuses a version that one of
+   the starred files does not carry.
+   - `Cargo.toml` (`[workspace.package] version`)\*, and the `mphant-client`
+     and `mphant-protocol` dependency versions in `crates/mphant/Cargo.toml`;
+     `cargo check` updates `Cargo.lock`.
+   - `linux/Cargo.toml`\*; `cargo check --manifest-path linux/Cargo.toml`
+     updates `linux/Cargo.lock`. Only the app's own version changes in it,
+     so `linux/cargo-sources.json` stays as it is.
+   - `relay/package.json`\* and `relay/package-lock.json`
+     (`npm version <version> --no-git-tag-version` in `relay/`).
+   - `ios/project.yml` (`MARKETING_VERSION`)\*.
+   - `linux/data/dev.miniphant.Miniphant.metainfo.xml`: a new
+     `<release version="<version>" date="YYYY-MM-DD"/>` first in
+     `<releases>`\*.
+   - `site/index.html`\*: the disk image's and the APK's addresses. The APK
+     is `Miniphant-<version>.apk` when it is release-signed, else
+     `Miniphant-<version>-debug-signed.apk`; the same address is in
+     `README.md` and `docs/install.md`, and `docs/install.md` names the
+     version in its options table.
+   - `packaging/homebrew/miniphant-app.rb`: `version` (`fill.sh` writes the
+     release's copy whatever it says; this keeps the template current).
+2. **What changed.** There is no changelog file: the release's notes are
+   GitHub's generated list of commits, edited into a few lines on what a
+   user notices, and the metainfo `<release>` entry is what Linux software
+   centres show. If signing changed, update the Status section of
+   `README.md` and the cask's caveats (below).
+3. **Dry run.** With the bump committed: `packaging/release-all.sh --dry-run
+   <version>`. It lists everything that would stop a release (a dirty tree,
+   a version not bumped, an existing tag, missing tools), runs `just check`,
+   makes the cheap files in `dist/<version>` and checks them.
+4. **Build.** With the signing variables of [the Mac](#the-mac-developer-id)
+   in the environment and the [Android key](#the-android-release-key) in
+   `~/.gradle/gradle.properties`:
+
+   ```sh
+   export MPH_SIGN_IDENTITY="Developer ID Application: <Name> (<TEAMID>)"
+   export MPH_NOTARY_PROFILE=miniphant
+   packaging/release-all.sh <version>
+   ```
+
+   It checks the same things, then builds every file into `dist/<version>`
+   (the disk image and macOS hub archive, the APK, both Flatpaks in Docker,
+   the Linux hub archives with `cargo zigbuild`, the source archive,
+   `install.sh`, the filled-in formula and cask, `SHA256SUMS`). Notarizing
+   takes a few minutes per submission, two submissions (the app, then the
+   image).
+5. **Verify.** `release-all.sh` ends with `packaging/verify-release.sh
+   <version> dist/<version>`, which can be run again on its own: every file
+   there and nothing else, the checksums, the disk image (version,
+   signatures, the hardened runtime, the microphone entitlement, and for a
+   Developer ID build the stapled tickets and Gatekeeper's verdict), the
+   archives' contents, architectures and glibc floor, the APK's signature,
+   version and native libraries, the formula and cask. It fails on a
+   notarized image whose cask still says the app is unsigned.
+6. **Tag and publish.** `release-all.sh` prints these with the commit and
+   paths filled in; it runs none of them:
+
+   ```sh
+   git push origin HEAD:main
+   git tag -a v<version> -m "Miniphant <version>" <commit>
+   git push origin v<version>
+   gh release create v<version> --verify-tag --title "Miniphant <version>" \
+       --generate-notes dist/<version>/*
+   ```
+
+   A version with a suffix (`1.2.0-rc.1`) gets `--prerelease`; add it by
+   hand to keep a plain version a pre-release, as 0.1.x were. Once Actions
+   runs, pushing the tag is enough: the workflow builds the same files and
+   leaves a draft to publish instead of the last command.
+7. **The tap.** Copy the filled-in formula and cask into
+   `shohei81/homebrew-tap` in a commit named `miniphant <version>`:
+
+   ```sh
+   gh repo clone shohei81/homebrew-tap /tmp/homebrew-tap
+   cp dist/<version>/miniphant.rb /tmp/homebrew-tap/Formula/miniphant.rb
+   cp dist/<version>/miniphant-app.rb /tmp/homebrew-tap/Casks/miniphant-app.rb
+   git -C /tmp/homebrew-tap commit -am "miniphant <version>"
+   git -C /tmp/homebrew-tap push
+   ```
+
+8. **The landing page.** `site/build.sh` (ImageMagick and qrencode) makes
+   what the `gh-pages` branch holds, `install.sh` included, so the installer
+   users pipe into `sh` changes with the release:
+
+   ```sh
+   site/build.sh /tmp/miniphant-site
+   git worktree add /tmp/miniphant-gh-pages gh-pages
+   rsync -a --delete --exclude .git /tmp/miniphant-site/ /tmp/miniphant-gh-pages/
+   git -C /tmp/miniphant-gh-pages add -A
+   git -C /tmp/miniphant-gh-pages commit -m "Publish the landing page from site/ at <commit>"
+   git -C /tmp/miniphant-gh-pages push origin gh-pages
+   ```
+
+9. **Smoke install**, from what was published:
+   - The installer in a throwaway home, which touches neither the user's
+     hub nor their app nor their Keychain:
+     `HOME=$(mktemp -d) sh -c 'curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh -s -- --version v<version> --app-dir "$HOME/Applications" --listen 127.0.0.1:4799 --vault file'`,
+     then open the copied app once: a notarized one opens without
+     Gatekeeper's question.
+   - `brew install shohei81/tap/miniphant && brew test miniphant`, and
+     `brew install --cask shohei81/tap/miniphant-app` on a Mac without the
+     app.
+   - The APK on a phone (`adb install`), a release-signed one over the
+     previous release-signed one, keeping its pairings.
+   - The Flatpaks: `packaging/linux/test/try.sh` and
+     `packaging/linux/test/flatpak-x86_64.sh` ([packaging.md](packaging.md)).
+
+## Tools
+
+`release-all.sh` checks for these and says how to get what is missing:
+`just`, rustup with the targets `x86_64-unknown-linux-gnu`,
+`aarch64-unknown-linux-gnu`, `aarch64-linux-android` and
+`x86_64-linux-android`, `cargo-ndk`, `cargo-zigbuild` and `zig`, Docker
+(running), a JDK 17 or later (it uses Homebrew's `openjdk@21` when
+`JAVA_HOME` is unset), and an Android SDK with an NDK and build tools.
+
+## The owner's one-time steps
+
+### The Mac: Developer ID
+
+1. **Join the Apple Developer Program** (99 USD a year) at
+   <https://developer.apple.com/programs/enroll/>, as an individual, with
+   the Apple ID that should own the app. The team ID, ten characters, is on
+   the Membership page of <https://developer.apple.com/account>.
+2. **Make a Developer ID Application certificate.** Only the account holder
+   can. Without Xcode:
+   1. Keychain Access › Certificate Assistant › Request a Certificate From
+      a Certificate Authority: your email and name, *Saved to disk*. The
+      private key stays in the login keychain.
+   2. At <https://developer.apple.com/account/resources/certificates/add>
+      choose **Developer ID Application**, the G2 Sub-CA, and upload the
+      request. Download the certificate and open it, which adds it to the
+      login keychain beside its key.
+   3. If macOS does not trust it yet, add Apple's intermediate, *Developer
+      ID - G2*, from <https://www.apple.com/certificateauthority/>.
+   4. `security find-identity -v -p codesigning` lists it as
+      `"Developer ID Application: <Name> (<TEAMID>)"`: that whole string is
+      `MPH_SIGN_IDENTITY`.
+3. **Export it** for backup and for the workflow: Keychain Access › login ›
+   My Certificates, the Developer ID Application certificate (with its key
+   under it), File › Export Items, format Personal Information Exchange
+   (.p12), with a strong password. Keep the .p12 and its password with the
+   Android key's backups (below). A lost key means revoking the certificate
+   and making another; apps signed before stay valid.
+4. **An app-specific password** for notarizing: <https://account.apple.com>
+   › Sign-In and Security › App-Specific Passwords.
+5. **Store the notary credentials** in the login keychain, once per Mac;
+   it asks for the app-specific password:
+
+   ```sh
+   xcrun notarytool store-credentials miniphant --apple-id <you@example.com> --team-id <TEAMID>
+   ```
+
+   `MPH_NOTARY_PROFILE=miniphant` then names them. Without a stored profile,
+   `release.sh` also takes `MPH_NOTARY_APPLE_ID`, `MPH_NOTARY_TEAM_ID` and
+   `MPH_NOTARY_PASSWORD`.
+6. **Try it** before the first signed release:
+   `MPH_SIGN_IDENTITY=… MPH_NOTARY_PROFILE=miniphant MPH_OUT=/tmp/signed packaging/macos/release.sh`,
+   then `packaging/verify-release.sh --partial <version> /tmp/signed`.
+7. **With the first notarized release**, drop what says the app is unsigned:
+   the first paragraph of the cask's caveats
+   (`packaging/homebrew/miniphant-app.rb`; `verify-release.sh` fails until
+   it is gone), the Gatekeeper steps in `docs/install.md`, the ad-hoc notes
+   in `README.md`'s Status and in [packaging.md](packaging.md). Users of an
+   ad-hoc build get the Keychain's question once more after updating to the
+   signed one, since the Keychain knew the old build by its ad-hoc
+   signature; after that, signed updates no longer ask.
+
+The app needs one entitlement, the microphone
+(`macos/Resources/Miniphant.entitlements`). The hub, `mph`, libghostty and
+the Rust client core need nothing beyond the hardened runtime's defaults:
+none of them generate code at run time (no `MAP_JIT`,
+`pthread_jit_write_protect_np` or `dlopen` in their symbol tables), they
+load no unsigned libraries, and every build, ad-hoc ones included, already
+runs them with the hardened runtime.
+
+### The Android release key
+
+An APK can only be updated by one signed with the same key, for as long as
+the app exists, so the key is made once and kept safe.
+
+1. Make it outside the repository, e.g. in `~/Keys` (`keytool` comes with
+   the JDK; it asks for the keystore's password, which a PKCS12 keystore
+   uses for the key as well):
+
+   ```sh
+   mkdir -p ~/Keys && chmod 700 ~/Keys
+   keytool -genkeypair -v -storetype PKCS12 -keystore ~/Keys/miniphant-release.jks \
+       -alias miniphant -keyalg RSA -keysize 4096 -validity 10000 \
+       -dname "CN=Miniphant, O=<Name>, C=<country>"
+   ```
+
+2. Tell Gradle where it is, in `~/.gradle/gradle.properties` (`chmod 600`
+   it), never in the repository's `android/gradle.properties`:
+
+   ```properties
+   MPH_ANDROID_KEYSTORE=/Users/<you>/Keys/miniphant-release.jks
+   MPH_ANDROID_KEYSTORE_PASSWORD=<password>
+   ```
+
+   The same names in the environment take precedence.
+   `MPH_ANDROID_KEY_ALIAS` (default `miniphant`) and
+   `MPH_ANDROID_KEY_PASSWORD` (default the keystore's password) are needed
+   only for a key made otherwise.
+3. **Back it up**: the `.jks` and its password, in two places that do not
+   fail together (a password manager and an offline drive, say). Note its
+   fingerprint, which identifies the key in the backup:
+   `keytool -list -v -keystore ~/Keys/miniphant-release.jks | grep SHA256`.
+   Losing it means every user uninstalls the app, and its pairings, to get
+   the next version.
+4. The first release-signed APK cannot replace a debug-signed one either:
+   say so in that release's notes.
+
+### GitHub secrets
+
+All optional; each group turns one thing on in `release.yml`. `gh secret
+set <name>` asks for the value, so it stays out of the shell's history:
+
+| Secret | What it is |
+| --- | --- |
+| `MAC_CERTIFICATE_P12` | The exported .p12, base64: `base64 -i DeveloperID.p12 \| gh secret set MAC_CERTIFICATE_P12` |
+| `MAC_CERTIFICATE_PASSWORD` | The .p12's password. |
+| `MAC_SIGN_IDENTITY` | `Developer ID Application: <Name> (<TEAMID>)` |
+| `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | Notarization: the Apple ID, the team ID and the app-specific password. Needs the certificate. |
+| `ANDROID_KEYSTORE` | The keystore, base64: `base64 -i ~/Keys/miniphant-release.jks \| gh secret set ANDROID_KEYSTORE` |
+| `ANDROID_KEYSTORE_PASSWORD` | Its password. |
+| `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | Only for a key with another alias or its own password. |
+
+## What has been tried
+
+On an Apple silicon Mac without any of the owner's keys (December 2026):
+`packaging/macos/release.sh` end to end, giving an ad-hoc signed image and
+hub archive that `verify-release.sh` passed; `release.sh` refusing an
+identity not in the keychain and notarization without an identity; the
+APK debug-signed without a key, and release-signed with a throwaway key
+given as Gradle properties (`apksigner` showed its certificate, the
+version had no suffix); `release-all.sh --dry-run`, `just check` included;
+`actionlint` on the workflows. Not yet run: a Developer ID signature and
+notarization, `release-all.sh` without `--dry-run` (this Mac lacks
+`cargo-zigbuild` and `zig`), `packaging/linux/flatpak-arm64.sh`, and the
+workflow on GitHub.

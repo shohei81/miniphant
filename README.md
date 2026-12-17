@@ -750,8 +750,11 @@ Early. Nobody uses it day to day yet.
 - 0.1.0 is a pre-release. Its Mac app is ad-hoc signed and not notarized,
   its APK debug-signed, and it has no x86_64 Flatpak. It was built on a Mac
   by hand; the release workflow (`.github/workflows/release.yml`) has not
-  run on GitHub yet. The iOS app (`ios/`) exists as source only: it has not
-  been built with Xcode or run on a phone yet.
+  run on GitHub yet. `packaging/release-all.sh` now builds and checks a
+  whole release on a Mac, signed once there is a Developer ID and a release
+  key ([docs/releasing.md](docs/releasing.md)). The iOS app (`ios/`)
+  exists as source only: it has not been built with Xcode or run on a phone
+  yet.
 
 ## Development
 

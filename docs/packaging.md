@@ -5,8 +5,10 @@ release contains, and what an owner has to supply to sign it.
 
 ## What a release contains
 
-A tag `v1.2.3` runs `.github/workflows/release.yml`, which leaves a draft
-release with:
+`packaging/release-all.sh 1.2.3` builds these on an Apple silicon Mac and
+checks them, and a tag `v1.2.3` runs `.github/workflows/release.yml`, which
+does the same and leaves a draft release. [releasing.md](releasing.md) has
+the procedure. A release has:
 
 | File | What it is |
 | --- | --- |
@@ -15,19 +17,20 @@ release with:
 | `Miniphant-1.2.3-linux-x86_64.flatpak`, `…-linux-arm64.flatpak` | The Linux app, a Flatpak bundle on the GNOME runtime. |
 | `miniphant-hub-1.2.3-macos-arm64.tar.gz` | `mphd` and `mph` for a Mac without the app. |
 | `miniphant-hub-1.2.3-linux-x86_64.tar.gz`, `…-linux-arm64.tar.gz` | The same for Linux. |
+| `miniphant-1.2.3.tar.gz` | The source, `git archive` of the tagged commit; the formula builds from it. |
 | `install.sh` | The installer (below), as it was at the tag. |
-| `miniphant.rb` | The Homebrew formula, with the tag's source address and checksum filled in. |
+| `miniphant.rb` | The Homebrew formula, with the source archive's address and checksum filled in. |
 | `miniphant-app.rb` | The Homebrew cask for the Mac app, with the version and the disk image's checksum filled in. |
 | `SHA256SUMS` | Checksums of all of the above. |
 
-The owner reads the draft and publishes it. `.github/workflows/ci.yml` runs
-`cargo clippy` and `cargo test` on every push, on macOS and Linux.
+`packaging/verify-release.sh` checks them before they are published.
+`.github/workflows/ci.yml` runs `cargo clippy` and `cargo test` on every
+push, on macOS and Linux.
 
 The workflows have been checked with `actionlint` but not yet run on GitHub:
 when 0.1.0 was tagged, GitHub Actions would not start jobs for the account.
-0.1.0 was built by hand on an Apple silicon Mac instead, with the steps
-under [Building a release by hand](#building-a-release-by-hand), and
-published as a pre-release.
+0.1.0 to 0.1.2 were built by hand on an Apple silicon Mac instead, with the
+steps that `release-all.sh` now runs, and published as pre-releases.
 
 ## The installer
 
@@ -76,11 +79,15 @@ Given
 - `MPH_SIGN_IDENTITY`, a "Developer ID Application" identity, it signs
   everything with it and a secure timestamp, and signs the image;
 - `MPH_NOTARY_PROFILE` as well, a profile stored with
-  `xcrun notarytool store-credentials`, it notarizes the app and the image
-  and staples both, so they open without a network connection.
+  `xcrun notarytool store-credentials` (or `MPH_NOTARY_APPLE_ID`,
+  `MPH_NOTARY_TEAM_ID` and `MPH_NOTARY_PASSWORD`), it notarizes the app and
+  the image, staples both, so they open without a network connection, and
+  has `spctl` assess them as Gatekeeper would.
 
-Without them it builds an ad-hoc signed image. That has been tried; the
-signed and notarized path has not, for want of an identity.
+Without them it builds an ad-hoc signed image and says so. Beside the image
+it packs the app's own signed `mphd` and `mph` as the macOS hub archive.
+The ad-hoc path has been tried; the signed and notarized one has not, for
+want of an identity ([releasing.md](releasing.md) says how to get one).
 
 ### What an ad-hoc signed app means for a user
 
@@ -262,41 +269,29 @@ it, nor the bundle on an x86_64 computer.
 ## The Android app
 
 `./gradlew assembleRelease` signs with the key in `MPH_ANDROID_KEYSTORE`
-(a keystore file), `MPH_ANDROID_KEYSTORE_PASSWORD`, `MPH_ANDROID_KEY_ALIAS`
-and `MPH_ANDROID_KEY_PASSWORD`. Without them it signs with the SDK's debug
-key and adds `-debug-signed` to the version name. Such an APK installs and
-runs, but a properly signed version cannot replace it later: the user has
-to uninstall it first, which drops the app's pairings.
+(a keystore file) and `MPH_ANDROID_KEYSTORE_PASSWORD`, with
+`MPH_ANDROID_KEY_ALIAS` (default `miniphant`) and `MPH_ANDROID_KEY_PASSWORD`
+(default the keystore's), each from the environment or else from
+`~/.gradle/gradle.properties`. Without a keystore it signs with the SDK's
+debug key, adds `-debug-signed` to the version name and says so. Such an
+APK installs and runs, but a properly signed version cannot replace it
+later: the user has to uninstall it first, which drops the app's pairings.
+[releasing.md](releasing.md#the-android-release-key) says how to make and
+keep the key.
 
 `MPH_VERSION` (the tag) sets the version name; the version code is
 `major × 10000 + minor × 100 + patch`.
 
-## Secrets for the release workflow
+## Building a release on a Mac
 
-All are optional; each group turns one thing on.
-
-| Secret | Used for |
-| --- | --- |
-| `MAC_CERTIFICATE_P12` | The Developer ID Application certificate and key, exported as .p12 and base64-encoded. |
-| `MAC_CERTIFICATE_PASSWORD` | The .p12's password. |
-| `MAC_SIGN_IDENTITY` | The identity's name, `Developer ID Application: Name (TEAMID)`. |
-| `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | Notarization: the Apple ID, the team, and an app-specific password. |
-| `ANDROID_KEYSTORE` | The release keystore, base64-encoded. |
-| `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | Its password, the key's alias and the key's password. |
-
-## Building a release by hand
-
-What `release.yml` does, on an Apple silicon Mac, unsigned. Give each
-command the tag as `MPH_VERSION`, e.g. `v1.2.3`.
+`packaging/release-all.sh <version>` runs these steps; the release
+workflow's secrets are listed in [releasing.md](releasing.md#github-secrets).
+Each build takes the tag as `MPH_VERSION`, e.g. `v1.2.3`.
 
 ```sh
-packaging/macos/release.sh            # packaging/macos/out/Miniphant-<version>.dmg, ad-hoc
-cd android && ./build-rust.sh && ./gradlew assembleRelease   # debug-signed APK
+packaging/macos/release.sh            # packaging/macos/out/Miniphant-<version>.dmg and the macOS hub archive
+cd android && ./build-rust.sh && ./gradlew assembleRelease   # the APK
 ```
-
-`build-rust.sh` expects Cargo's output in `target/`, so run it without
-`CARGO_TARGET_DIR`. `release.sh` leaves `mphd` and `mph` for the macOS
-archive in `target/release`.
 
 The Linux programs are cross-compiled with
 [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild), which uses
@@ -309,9 +304,11 @@ cargo zigbuild --release --locked -p mphantd -p mphant --target x86_64-unknown-l
 cargo zigbuild --release --locked -p mphantd -p mphant --target aarch64-unknown-linux-gnu.2.28
 ```
 
-The arm64 Flatpak is built in a Docker container from
-`linux/test/Dockerfile`, privileged so that `flatpak-builder` can sandbox
-its builds, with the commands under [The Linux app](#the-linux-app). The
+`packaging/linux/flatpak-arm64.sh` builds the arm64 Flatpak in a Docker
+container from `linux/test/Dockerfile`, privileged so that
+`flatpak-builder` can sandbox its builds, with the commands under
+[The Linux app](#the-linux-app), leaving
+`linux/target/Miniphant-<version>-linux-arm64.flatpak`. The
 Mac's Docker emulates x86_64 with an emulator that cannot run `rustc`, so
 0.1.0 has no x86_64 one. `packaging/linux/flatpak-x86_64.sh` builds it
 in the same kind of container, leaving
@@ -337,14 +334,10 @@ described under [The Linux app](#the-linux-app) and leaves
 `linux/target/flatpak-x86_64/screenshot.png`.
 
 Each archive is a directory `miniphant-hub-<version>-<os>-<arch>` holding
-`mphd`, `mph`, `LICENSE` and `README.md`. Pack it with
-`COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs --uid 0 --gid 0 -czf …`,
-or macOS's tar adds `._` files to it. `SHA256SUMS` is
-`shasum -a 256 -- *` over all the files, and `miniphant.rb` is the formula
-with the tag's source address and its checksum filled in, as the workflow
-does, and `miniphant-app.rb` the cask with the version and the disk
-image's checksum. `install.sh` is `packaging/install.sh`.
-`gh release create <tag> --prerelease --verify-tag` publishes them, the
-formula and the cask go to the tap as above, and `site/build.sh` (with the
-APK's address on the page and in README updated) makes what is pushed to
-`gh-pages`.
+`mphd`, `mph`, `LICENSE` and `README.md`, packed by `packaging/pack-hub.sh`
+without the `._` files macOS's tar would add. The source archive is
+`git archive --prefix=miniphant-<version>/` of the commit, and
+`packaging/homebrew/fill.sh` fills in the formula from it and the cask from
+the disk image. `install.sh` is `packaging/install.sh`, and `SHA256SUMS`
+is `shasum -a 256 -- *` over all the files. [releasing.md](releasing.md)
+has the rest: checking, tagging, publishing, the tap and `gh-pages`.
