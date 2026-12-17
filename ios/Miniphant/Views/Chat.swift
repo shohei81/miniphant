@@ -49,6 +49,9 @@ struct ChatColumn<Below: View>: View {
     /// Has the bot answer again a message that ended in a problem; `nil` in
     /// a session, whose problems are its harness's own words.
     var retry: ((UInt64) -> Void)?
+    /// Reads the detail the hub kept for a problem message; `nil` in a
+    /// session, whose problems keep none.
+    var detail: ((UInt64) async throws -> String)?
     @ViewBuilder let below: Below
     @ViewState private var opened: Set<UInt64> = []
 
@@ -69,7 +72,9 @@ struct ChatColumn<Below: View>: View {
                     Text(empty).font(.control).foregroundStyle(Theme.secondary)
                 }
                 ForEach(ChatEntry.grouping(chat.messages, running: running)) { entry in
-                    EntryView(entry: entry, opened: $opened, retry: retry, fixed: chat.fixed)
+                    EntryView(
+                        entry: entry, opened: $opened, retry: retry, detail: detail,
+                        fixed: chat.fixed)
                 }
                 below
             }
@@ -85,7 +90,9 @@ private struct EntryView: View {
     let entry: ChatEntry
     @Binding var opened: Set<UInt64>
     let retry: ((UInt64) -> Void)?
+    let detail: ((UInt64) async throws -> String)?
     let fixed: Set<UInt64>
+    @ViewState private var showsDetail = false
 
     var body: some View {
         switch entry {
@@ -146,12 +153,83 @@ private struct EntryView: View {
                 StepLines(steps: [message])
             }
         case .problem:
+            // A hub that only sends words kept no detail to ask for.
+            let detail = message.problem == nil ? nil : detail
             VStack(alignment: .leading, spacing: Space.x8) {
                 ErrorLine(text: message.text)
-                if let retry, message.problem?.retry == true || fixed.contains(message.seq) {
-                    Button("Try again") { retry(message.seq) }.buttonStyle(.pill)
+                HStack(spacing: Space.x8) {
+                    if let retry, message.problem?.retry == true || fixed.contains(message.seq) {
+                        Button("Try again") { retry(message.seq) }.buttonStyle(.pill)
+                    }
+                    if detail != nil {
+                        Button("Details") { showsDetail = true }.buttonStyle(.pill(.plain))
+                    }
                 }
             }
+            .sheet(isPresented: $showsDetail) {
+                if let detail {
+                    ProblemDetailSheet { try await detail(message.seq) }
+                }
+            }
+        }
+    }
+}
+
+/// The error behind a problem message as the hub kept it, keys and tokens
+/// already removed there: asked for, shown as the machine text it is,
+/// selectable and copied in one tap.
+private struct ProblemDetailSheet: View {
+    let load: () async throws -> String
+    @Environment(\.dismiss) private var dismiss
+    @ViewState private var detail: String?
+    @ViewState private var failure: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.x12) {
+                    Text("The error as the hub recorded it, with keys and tokens removed.")
+                        .font(.caption13).foregroundStyle(Theme.secondary)
+                    if let failure {
+                        ErrorLine(text: failure)
+                    } else if let detail, detail.isEmpty {
+                        Text("The machine kept no details for this.")
+                            .font(.control).foregroundStyle(Theme.secondary)
+                    } else if let detail {
+                        Well(text: detail, wraps: true)
+                    } else {
+                        HStack(spacing: Space.x8) {
+                            Spinner()
+                            Text("Asking the machine…")
+                                .font(.control).foregroundStyle(Theme.secondary)
+                        }
+                    }
+                }
+                .padding(Space.x16)
+            }
+            .navigationTitle("Details")
+            .navigationBarTitleDisplayMode(.inline)
+            .screen()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Copy") { UIPasteboard.general.string = detail }
+                        .disabled(detail?.isEmpty ?? true)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .task { await read() }
+        }
+        .tint(Theme.ink)
+        .presentationDetents([.medium, .large])
+    }
+
+    private func read() async {
+        do {
+            detail = try await load()
+        } catch {
+            failure = error.userMessage
         }
     }
 }
@@ -230,7 +308,10 @@ struct Composer<Controls: View>: View {
         }
         .background(Theme.raised, in: RoundedRectangle(cornerRadius: Radius.composer))
         .shadow(color: Theme.shadow, radius: 12, y: 4)
-        .overlay(RoundedRectangle(cornerRadius: Radius.composer).stroke(Theme.line, lineWidth: Size.hairline))
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.composer).stroke(
+                Theme.line, lineWidth: Size.hairline)
+        )
         .padding(.horizontal, Space.x12)
         .padding(.bottom, Space.x8)
     }

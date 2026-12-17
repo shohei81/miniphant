@@ -20,7 +20,8 @@ struct BotScreen: View {
         VStack(spacing: 0) {
             ChatColumn(
                 chat: chat, running: bot.busy, empty: "Nothing said yet",
-                retry: { problem in run { try await machine.retry(problem, bot: bot.name) } }
+                retry: { problem in run { try await machine.retry(problem, bot: bot.name) } },
+                detail: { problem in try await machine.problemDetail(problem, bot: bot.name) }
             ) {
                 ForEach(machine.approvals.filter { $0.bot == bot.name }, id: \.id) { approval in
                     ApprovalCard(machine: machine, approval: approval)

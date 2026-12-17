@@ -141,18 +141,28 @@ struct ErrorLine: View {
 /// Exact text on a fill: an approval's input, a code block, a command.
 struct Well: View {
     let text: String
+    /// For text a machine wrote, such as an error: its lines wrap at the
+    /// well's width instead of scrolling sideways.
+    var wraps = false
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            Text(text)
-                .font(.code)
-                .foregroundStyle(Theme.ink)
-                .textSelection(.enabled)
-                .padding(.horizontal, Space.x12)
-                .padding(.vertical, Space.x10)
+        if wraps {
+            line.frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Radius.control))
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) { line }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Radius.control))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Radius.control))
+    }
+
+    private var line: some View {
+        Text(text)
+            .font(.code)
+            .foregroundStyle(Theme.ink)
+            .textSelection(.enabled)
+            .padding(.horizontal, Space.x12)
+            .padding(.vertical, Space.x10)
     }
 }
 
@@ -198,7 +208,10 @@ struct PillStyle: ButtonStyle {
             .padding(.horizontal, Space.x16)
             .frame(minHeight: Size.button)
             .frame(maxWidth: fullWidth ? .infinity : nil)
-            .background(background(configuration.isPressed), in: RoundedRectangle(cornerRadius: Radius.control))
+            .background(
+                background(configuration.isPressed),
+                in: RoundedRectangle(cornerRadius: Radius.control)
+            )
             .opacity(enabled ? 1 : 0.5)
             .contentShape(RoundedRectangle(cornerRadius: Radius.control))
     }
