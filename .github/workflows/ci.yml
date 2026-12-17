@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch or pull request supersedes the run before it.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   rust:
     name: cargo test and clippy (${{ matrix.os }})
@@ -17,6 +22,8 @@ jobs:
         # server runs, and is checked here first.
         os: [macos-15, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
+    # macOS runners can take a while to start; the time waiting counts.
+    timeout-minutes: ${{ startsWith(matrix.os, 'macos') && 30 || 20 }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -29,6 +36,7 @@ jobs:
   apple:
     name: swift test (apple package)
     runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: extractions/setup-just@v2
@@ -37,6 +45,7 @@ jobs:
   relay:
     name: relay tests (vitest)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: relay
