@@ -769,6 +769,11 @@ protocol.
 - **Remote MCP**: off unless `MPHANT_MCP_LISTEN` names a loopback address;
   each remote agent has its own token (the hub keeps its SHA-256) naming the
   one bot and the tools it may call, revoked with `mphd mcp token revoke`.
+  It can also be reached through a relay you deployed yourself, only after
+  `mphd relay mcp on` (off by default). The relay then sees MCP requests and
+  answers, since it terminates TLS for MCP, but never device traffic or
+  approvals, which stay pinned end to end; it rate-limits each token
+  ([docs/remote-mcp.md](docs/remote-mcp.md#through-your-relay)).
 - **Bots' browsers**: each runs on a profile of its own under the hub's
   directory, never your own browser's, with the system keychain, sync and
   extensions off. Its DevTools connection is a pipe only the hub holds;
@@ -833,8 +838,9 @@ Early. Nobody uses it day to day yet.
 - The iOS app (`ios/`) builds from source with Xcode and is not
   distributed; it has not been built with Xcode or run on a phone yet
   ([ios/README.md](ios/README.md)).
-- Remote MCP serves loopback only; reaching it through the relay is
-  designed, not built ([docs/remote-mcp.md](docs/remote-mcp.md#phases)).
+- Remote MCP through your own relay is built and tested locally with
+  `wrangler dev`, not yet on a deployed relay
+  ([docs/remote-mcp.md](docs/remote-mcp.md#phases)).
   The relay has no push notifications yet ([docs/relay.md](docs/relay.md)).
 
 ## Development
