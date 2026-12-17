@@ -270,6 +270,8 @@ pub fn check(app: &Rc<App>, machine: &str) {
         return;
     };
     let sheet = Sheet::new(&format!("Connection to “{name}”"), "", 440);
+    // What the check found comes in after the sheet opened.
+    connectors::growing(&sheet, 440);
     let body = widgets::vbox(12);
     sheet.content.append(&body);
     sheet.cancel("Done");
