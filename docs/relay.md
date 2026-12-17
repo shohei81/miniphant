@@ -734,6 +734,34 @@ limit, `apns-collapse-id` of at most 64 bytes, over HTTP/2
 ([APNs](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns)).
 Whether a Worker's `fetch` reaches APNs must be tried before promising it.
 
+**On iOS.** The iOS app (`ios/`) notifies only while it runs: its hub
+connections feed the same `NotificationPlanner` as the Mac's, posted as local
+notifications. Once iOS suspends it, nothing arrives until it is opened.
+Push closes that gap with the payload above:
+
+- The app calls `registerForRemoteNotifications`, and sends
+  `SetPush { service: "apns", target: <device token> }` with its P-256 key and
+  auth secret. The target also names the environment (`sandbox` for a build
+  from Xcode, `production` for TestFlight and the App Store), because the
+  token is valid on one APNs host only; `apns-topic` is the bundle id,
+  `dev.miniphant.ios`.
+- The relay sends `{"aps":{"alert":{"title":"Miniphant","body":"Something is
+  waiting for you"},"mutable-content":1,"thread-id":<machine>},"m":<ciphertext>}`.
+- A notification service extension decrypts `m` and replaces the title and
+  body within its 30 s; if it cannot, the fixed sentence stays. Its private
+  key is in a Keychain access group the app and the extension share, under
+  a service of its own beside the pairing links' (`dev.miniphant.ios.pairing-link`).
+- Allow and Deny keep `.authenticationRequired`, as the local notifications
+  already do: approving from a locked phone needs it unlocked.
+- `clear` goes as a background push (`content-available`, priority 5) on
+  which the app withdraws the delivered notification by its `id`.
+
+None of it works unsigned. The owner's steps: a paid Apple Developer Program
+membership (a free personal team cannot use the Push Notifications
+capability), the `aps-environment` entitlement and an App Group for the app
+and the extension, an APNs auth key (`.p8`) stored as a relay secret, never
+in the repository.
+
 **Cost.** One Worker request and a signature check per push. FCM is listed
 at no cost ([Firebase pricing](https://firebase.google.com/pricing)).
 
@@ -904,7 +932,7 @@ Each milestone is one issue and ships on its own.
    per plan, usage counters, account deletion.
 7. **Billing.** Checkout, the plan webhook, grace and lapse.
 8. **Readiness to charge.** The seven conditions of section 5.
-9. **APNs** for the Mac app.
+9. **APNs** for the Mac and iOS apps.
 10. **A second relay**, a Rust binary speaking the same protocol, if
     Cloudflare's answer or its cost makes one necessary.
 

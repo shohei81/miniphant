@@ -170,6 +170,8 @@ cd linux && cargo run --release   # GTK 4.18, libadwaita 1.7, VTE 0.80 for GTK 4
 
 cd android && export JAVA_HOME=<a JDK 21>
 ./build-rust.sh && ./gradlew assembleDebug               # Android SDK and NDK, cargo-ndk
+
+just ios                                                  # Xcode, XcodeGen; see ios/README.md
 ```
 
 Pair an app with a link or QR code from `mphd pair <name>`. A phone has to
@@ -748,7 +750,8 @@ Early. Nobody uses it day to day yet.
 - 0.1.0 is a pre-release. Its Mac app is ad-hoc signed and not notarized,
   its APK debug-signed, and it has no x86_64 Flatpak. It was built on a Mac
   by hand; the release workflow (`.github/workflows/release.yml`) has not
-  run on GitHub yet. There is no iOS app.
+  run on GitHub yet. The iOS app (`ios/`) exists as source only: it has not
+  been built with Xcode or run on a phone yet.
 
 ## Development
 
@@ -765,6 +768,8 @@ warnings denied, and the tests. `just fmt` formats. Neither covers the apps.
 | `crates/mphant-ffi` | Swift and Kotlin bindings for the client core (UniFFI). |
 | `crates/mphant-protocol` | Wire types shared by all of the above. |
 | `macos` | The macOS app (Swift, embedded Ghostty terminal). |
+| `ios` | The iOS app (SwiftUI), phone first; its Xcode project comes from `project.yml`. |
+| `apple` | The Swift rules the macOS and iOS apps share (`swift test` there). |
 | `android` | The Android app (Kotlin, Jetpack Compose). |
 | `linux` | The Linux app (Rust, GTK 4 and libadwaita, VTE terminal) and its Flatpak manifest. |
 | `design` | The icon and the app design. |
