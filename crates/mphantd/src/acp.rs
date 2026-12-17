@@ -26,6 +26,9 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(60);
 const PROTOCOL_VERSION: u64 = 1;
 /// JSON-RPC's "method not found".
 const METHOD_NOT_FOUND: i64 = -32601;
+/// How much of the end of a harness's error output explains its failure.
+const SAID_BYTES: u64 = 4096;
+const SAID_LINES: usize = 6;
 
 /// What the agent sent.
 pub enum Incoming {
@@ -66,6 +69,7 @@ impl Agent {
         forms: bool,
     ) -> Result<Self> {
         let (program, args) = command.split_first().context("the engine has no command")?;
+        let log_path = log;
         // What a harness prints may quote the conversation.
         let log = std::fs::OpenOptions::new()
             .write(true)
@@ -121,10 +125,17 @@ impl Agent {
         if forms {
             hello["clientCapabilities"]["elicitation"] = json!({ "form": {} });
         }
-        let reply = timeout(START_TIMEOUT, agent.request("initialize", hello))
-            .await
-            .with_context(|| format!("`{program}` did not start in time"))?
-            .with_context(|| format!("`{program}` did not start as an ACP agent"))?;
+        let reply = match timeout(START_TIMEOUT, agent.request("initialize", hello)).await {
+            Ok(Ok(reply)) => reply,
+            Ok(Err(e)) => {
+                let e = e.context(format!("`{program}` did not start as an ACP agent"));
+                return Err(explained(e, log_path));
+            }
+            Err(_) => {
+                let e = anyhow!("`{program}` did not start in time");
+                return Err(explained(e, log_path));
+            }
+        };
         if reply["protocolVersion"].as_u64() != Some(PROTOCOL_VERSION) {
             bail!("`{program}` speaks another version of ACP");
         }
@@ -291,6 +302,42 @@ impl Agent {
             .await
             .context("the agent did not change its mode in time")??;
         Ok(())
+    }
+}
+
+/// The last lines a harness printed to its error output `log`, if any: a
+/// harness that cannot start usually says why there (not signed in, a
+/// download that failed, a bad flag).
+fn said(log: &Path) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(log).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(SAID_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    // The first line may have been cut by the window.
+    if start > 0 && !lines.is_empty() {
+        lines.remove(0);
+    }
+    lines.retain(|line| !line.trim().is_empty());
+    let kept = &lines[lines.len().saturating_sub(SAID_LINES)..];
+    (!kept.is_empty()).then(|| kept.join("\n"))
+}
+
+/// `error` with what the harness printed to `log` attached, and marked
+/// with the kind of problem those words name unless it already has one.
+fn explained(error: anyhow::Error, log: &Path) -> anyhow::Error {
+    let Some(said) = said(log) else {
+        return error;
+    };
+    let marked = error.downcast_ref::<Cause>().is_some();
+    let error = error.context(format!("it said:\n{said}"));
+    match problem::of_agent(None, &said).filter(|_| !marked) {
+        Some(kind) => error.context(Cause(kind)),
+        None => error,
     }
 }
 
@@ -465,6 +512,86 @@ mod tests {
         let mut link = asked.clone();
         link["mode"] = json!("url");
         assert!(Form::approval(&link).is_none());
+    }
+
+    fn scratch(test: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("mphantd-acp-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn start(dir: &Path, script: &str) -> impl Future<Output = Result<Agent>> {
+        let command = vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()];
+        let (dir, log) = (dir.to_owned(), dir.join("agent.log"));
+        async move { Agent::start(&command, &dir, &[], &log, false).await }
+    }
+
+    #[test]
+    fn only_the_last_lines_printed_are_kept() {
+        let dir = scratch("said");
+        let log = dir.join("log");
+        assert_eq!(said(&log), None);
+        std::fs::write(&log, "\n  \n").unwrap();
+        assert_eq!(said(&log), None);
+        let many: String = (1..=10).map(|n| format!("line {n}\n\n")).collect();
+        std::fs::write(&log, &many).unwrap();
+        assert_eq!(
+            said(&log).unwrap(),
+            "line 5\nline 6\nline 7\nline 8\nline 9\nline 10"
+        );
+        // A long log is read from its end; a line the window cuts is dropped.
+        let long = format!("{}\ncut short\nlast\n", "x".repeat(10_000));
+        std::fs::write(&log, long).unwrap();
+        assert_eq!(said(&log).unwrap(), "cut short\nlast");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_harness_that_exits_at_start_says_why() {
+        let dir = scratch("exits");
+        let error = start(
+            &dir,
+            "echo starting >&2; echo 'Error: not logged in. Run `x login`.' >&2; exit 1",
+        )
+        .await
+        .err()
+        .unwrap();
+        let text = format!("{error:#}");
+        assert!(text.contains("did not start as an ACP agent"), "{text}");
+        assert!(text.contains("starting\nError: not logged in"), "{text}");
+        assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::SignIn);
+
+        // Nothing printed: the error is as before, its kind unknown.
+        let error = start(&dir, "exit 1").await.err().unwrap();
+        assert!(!format!("{error:#}").contains("it said"), "{error:#}");
+        assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::Unknown);
+
+        // Words that name no kind are still shown.
+        let error = start(&dir, "echo 'unknown flag --acp' >&2; exit 2")
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            format!("{error:#}").contains("unknown flag --acp"),
+            "{error:#}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_kind_the_agent_reported_is_kept() {
+        // Answers `initialize` with ACP's auth_required while printing
+        // network trouble: the agent's own code wins.
+        let dir = scratch("kept");
+        let script = r#"read line; echo 'connection reset' >&2; echo '{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"Authentication required"}}'; sleep 1"#;
+        let error = start(&dir, script).await.err().unwrap();
+        assert!(
+            format!("{error:#}").contains("connection reset"),
+            "{error:#}"
+        );
+        assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::SignIn);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
