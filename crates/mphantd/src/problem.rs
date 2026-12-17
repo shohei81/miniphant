@@ -28,8 +28,9 @@ use crate::store;
 const KEPT: usize = 50;
 /// Characters of a problem's detail kept; the end, where errors say why.
 const MAX_DETAIL_CHARS: usize = 4000;
-/// Leads a detail whose beginning was dropped.
-const CUT: &str = "[…earlier detail cut] ";
+/// Characters past the cut searched for a line or word to start the kept
+/// detail at; beyond it, the detail starts mid-word.
+const BOUNDARY_WINDOW: usize = 200;
 /// Stands where a key or token was.
 const HIDDEN: &str = "[hidden]";
 /// JSON-RPC error code the Agent Client Protocol reserves for "sign in first".
@@ -524,14 +525,51 @@ fn records(bot_dir: &Path) -> Result<Vec<Record>> {
         .collect())
 }
 
-/// The last [`MAX_DETAIL_CHARS`] characters of `detail`, redacted before it
-/// is cut so a key split at the cut cannot survive as a fragment.
+/// At most the last [`MAX_DETAIL_CHARS`] characters of `detail`, redacted
+/// before it is cut so a key split at the cut cannot survive as a fragment.
+/// The kept part starts at a line, else a word, within [`BOUNDARY_WINDOW`]
+/// characters of the cut, and is led by a count of what was dropped.
 fn shorten(detail: &str) -> String {
     let detail = redact(detail.trim(), None);
-    match detail.char_indices().rev().nth(MAX_DETAIL_CHARS - 1) {
-        Some((cut, _)) if cut > 0 => format!("{CUT}{}", &detail[cut..]),
-        _ => detail,
+    let cut = match detail.char_indices().rev().nth(MAX_DETAIL_CHARS - 1) {
+        Some((cut, _)) if cut > 0 => cut,
+        _ => return detail,
+    };
+    // Start the search at the character before the cut, so a cut that
+    // already falls on a line or word start keeps it.
+    let before = detail[..cut].chars().next_back().map_or(0, char::len_utf8);
+    let from = cut - before;
+    let region = &detail[from..];
+    let window = region
+        .char_indices()
+        .nth(BOUNDARY_WINDOW + 1)
+        .map_or(region, |(end, _)| &region[..end]);
+    let start = window
+        .find('\n')
+        .or_else(|| window.find(char::is_whitespace))
+        .map_or(cut, |at| from + at);
+    let kept = detail[start..].trim_start();
+    let dropped = detail.len() - kept.len();
+    let omitted = detail[..dropped].chars().count();
+    let noun = if omitted == 1 {
+        "character"
+    } else {
+        "characters"
+    };
+    format!("[…{} earlier {noun} cut] {kept}", grouped(omitted))
+}
+
+/// `n` with its thousands separated by commas, as in `1,234`.
+fn grouped(n: usize) -> String {
+    let digits = n.to_string();
+    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
     }
+    text
 }
 
 /// Keeps a problem's detail, redacted once more on the way in.
@@ -594,34 +632,138 @@ mod tests {
         assert_eq!(shorten(&exact), exact);
     }
 
+    /// Splits a shortened detail into the omitted count its marker states
+    /// and the kept text, checking the count against `original`.
+    fn split(original: &str, kept: &str) -> (usize, String) {
+        let rest = kept.strip_prefix("[…").expect(kept);
+        let (count, rest) = rest.split_once(' ').unwrap();
+        let tail = rest
+            .strip_prefix("earlier characters cut] ")
+            .or_else(|| rest.strip_prefix("earlier character cut] "))
+            .expect(rest);
+        let omitted: usize = count.replace(',', "").parse().unwrap();
+        let original = original.trim();
+        assert_eq!(
+            omitted + tail.chars().count(),
+            original.chars().count(),
+            "the count covers exactly what was dropped",
+        );
+        assert!(original.ends_with(tail));
+        (omitted, tail.to_owned())
+    }
+
     #[test]
-    fn shorten_keeps_the_tail() {
-        let long = format!("{}the real reason", "x ".repeat(MAX_DETAIL_CHARS));
-        let kept = shorten(&long);
-        assert!(kept.starts_with(CUT));
-        assert!(kept.ends_with("the real reason"));
-        assert_eq!(kept.chars().count(), CUT.chars().count() + MAX_DETAIL_CHARS);
+    fn shorten_keeps_the_tail_from_a_line_start() {
+        // The cut falls inside a line; a whole line starts a little later.
+        let head = "first line of noise\n".repeat(MAX_DETAIL_CHARS / 20);
+        let long = format!("{head}Error: the real reason\nsee above");
+        let (omitted, tail) = split(&long, &shorten(&long));
+        assert!(tail.starts_with("first line of noise\n"), "{tail:.40}");
+        assert!(tail.ends_with("Error: the real reason\nsee above"));
+        assert!(tail.chars().count() <= MAX_DETAIL_CHARS);
+        assert!(omitted > long.chars().count() - MAX_DETAIL_CHARS);
+    }
+
+    #[test]
+    fn shorten_prefers_a_line_to_a_nearer_word() {
+        // The cut lands among words 100 characters before a line starts.
+        let line = "word ".repeat(MAX_DETAIL_CHARS / 5 - 20);
+        let long = format!("{}\n{line}", "words go on ".repeat(20));
+        let (omitted, tail) = split(&long, &shorten(&long));
+        assert_eq!(tail, line.trim_end(), "a line starting in the window wins");
+        assert_eq!(omitted, 12 * 20 + 1);
+    }
+
+    #[test]
+    fn shorten_starts_at_a_word_without_a_line() {
+        let long = format!(
+            "{}the real reason",
+            "lorem ipsum ".repeat(MAX_DETAIL_CHARS / 6)
+        );
+        let (_, tail) = split(&long, &shorten(&long));
+        assert!(
+            tail.starts_with("lorem ipsum ") || tail.starts_with("ipsum lorem "),
+            "{tail:.40}"
+        );
+        assert!(tail.ends_with("the real reason"));
+        assert!(tail.chars().count() <= MAX_DETAIL_CHARS);
+    }
+
+    #[test]
+    fn shorten_cuts_a_long_unbroken_token_on_a_char() {
+        let long = format!(
+            "{} {}",
+            "a b ".repeat(10),
+            "x".repeat(MAX_DETAIL_CHARS + 500)
+        );
+        let (omitted, tail) = split(&long, &shorten(&long));
+        assert_eq!(tail.chars().count(), MAX_DETAIL_CHARS);
+        assert!(tail.chars().all(|c| c == 'x'));
+        assert_eq!(omitted, long.chars().count() - MAX_DETAIL_CHARS);
     }
 
     #[test]
     fn shorten_cuts_multibyte_text_on_a_char_boundary() {
         let long = "é".repeat(MAX_DETAIL_CHARS + 1) + "終";
         let kept = shorten(&long);
-        let tail = kept.strip_prefix(CUT).unwrap();
+        assert!(
+            kept.starts_with("[…2 earlier characters cut] "),
+            "{kept:.40}"
+        );
+        let (_, tail) = split(&long, &kept);
         assert_eq!(tail.chars().count(), MAX_DETAIL_CHARS);
         assert!(tail.ends_with("é終"));
+        // Words of multibyte text start at a word.
+        let long = "終わり ".repeat(MAX_DETAIL_CHARS / 4 + 3);
+        let (_, tail) = split(&long, &shorten(&long));
+        assert!(tail.starts_with("終わり "), "{tail:.20}");
     }
 
     #[test]
     fn shorten_hides_a_key_split_by_the_cut() {
         let key = format!("sk-{}", "abcdefghij0123456789".repeat(2));
-        // The cut falls in the middle of the key.
-        let tail = "y ".repeat((MAX_DETAIL_CHARS - 20) / 2);
+        // The cut falls in the middle of the key, and of the mark hiding it:
+        // redacted, the detail is 210 + 3995 characters, the mark at 201..209.
+        let tail = "y ".repeat(1998);
         let long = format!("{} {key} {tail}", "x ".repeat(100));
         let kept = shorten(&long);
-        assert!(kept.starts_with(CUT));
+        assert!(kept.starts_with("[…"));
         assert!(!kept.contains("abcdefghij"), "{kept:.80}");
         assert!(!kept.contains("0123456789"), "{kept:.80}");
+        // The hidden mark split by the cut is dropped whole, not left torn.
+        let (_, tail) = split(&redact(&long, None), &kept);
+        assert!(tail.starts_with("y "), "{tail:.40}");
+    }
+
+    #[test]
+    fn shorten_states_the_count_with_separators() {
+        // The cut falls 100 characters before the line, which starts after
+        // 1,233 characters and the newline.
+        let rest = "r".repeat(MAX_DETAIL_CHARS - 100);
+        let long = format!("{}\n{rest}", "z".repeat(1233));
+        let kept = shorten(&long);
+        assert_eq!(kept, format!("[…1,234 earlier characters cut] {rest}"));
+        split(&long, &kept);
+        let one = format!("x {}", "y".repeat(MAX_DETAIL_CHARS - 1));
+        assert_eq!(
+            shorten(&one),
+            format!(
+                "[…2 earlier characters cut] {}",
+                "y".repeat(MAX_DETAIL_CHARS - 1)
+            )
+        );
+        let one = "y".repeat(MAX_DETAIL_CHARS + 1);
+        assert_eq!(
+            shorten(&one),
+            format!(
+                "[…1 earlier character cut] {}",
+                "y".repeat(MAX_DETAIL_CHARS)
+            )
+        );
+        assert_eq!(grouped(0), "0");
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(1000), "1,000");
+        assert_eq!(grouped(1_234_567), "1,234,567");
     }
 
     fn subject(voice: bool) -> Subject {
