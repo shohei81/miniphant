@@ -894,11 +894,12 @@ impl Foreign {
         if manifest.title.is_empty() {
             bail!("its bot.toml has no title");
         }
-        if manifest.base_url.is_none() {
-            manifest.key = None;
-        }
         let cwd = manifest.cwd.take();
         let engine = engine(&manifest).context("in its bot.toml")?;
+        // A key means something only for an address, or a remote agent.
+        if manifest.base_url.is_none() && !matches!(engine, Engine::Remote { .. }) {
+            manifest.key = None;
+        }
         Ok(Self {
             manifest,
             engine,
@@ -945,6 +946,16 @@ impl Foreign {
             };
             asks.push(format!(
                 "its engine is the address `{base_url}`, which would be sent the conversation{key}"
+            ));
+        } else if let Some(key) = self
+            .manifest
+            .key
+            .as_ref()
+            .filter(|key| **key != self.manifest.engine)
+        {
+            asks.push(format!(
+                "its engine is the remote agent `{}`, which would be sent the key `{key}` from this hub's vault",
+                self.manifest.engine
             ));
         }
         asks
