@@ -6,7 +6,7 @@
 
 use std::io::ErrorKind;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -55,6 +55,8 @@ pub struct Agent {
     next_id: u64,
     can_load: bool,
     can_resume: bool,
+    /// Where the harness's error output goes.
+    log: PathBuf,
 }
 
 impl Agent {
@@ -107,6 +109,7 @@ impl Agent {
             next_id: 0,
             can_load: false,
             can_resume: false,
+            log: log_path.to_owned(),
         };
         // The hub offers the agent neither its files nor a terminal: a
         // harness has its own, and the hub's are not the bot's to use.
@@ -274,20 +277,33 @@ impl Agent {
             match timeout(OPEN_TIMEOUT, self.request(method, params)).await {
                 Ok(Ok(_)) => return Ok((saved.to_owned(), false)),
                 // The harness may have forgotten it; start over below.
-                Ok(Err(e)) => eprintln!("mphd: could not continue session {saved}: {e:#}"),
-                Err(_) => bail!("the agent did not open its session in time"),
+                Ok(Err(e)) => {
+                    let e = explained(e, &self.log);
+                    eprintln!("mphd: could not continue session {saved}: {e:#}");
+                }
+                Err(_) => {
+                    let e = anyhow!("the agent did not open its session in time");
+                    return Err(explained(e, &self.log));
+                }
             }
         }
         let mut params = json!({"cwd": cwd, "mcpServers": servers});
         if let Some(meta) = meta {
             params["_meta"] = meta.clone();
         }
-        let reply = timeout(OPEN_TIMEOUT, self.request("session/new", params))
-            .await
-            .context("the agent did not open a session in time")?
+        let reply = match timeout(OPEN_TIMEOUT, self.request("session/new", params)).await {
+            Ok(Ok(reply)) => reply,
             // A harness that needs signing in says so here. That is between
             // the user and the harness; the hub never sees those credentials.
-            .context("the harness did not open a session")?;
+            Ok(Err(e)) => {
+                let e = e.context("the harness did not open a session");
+                return Err(explained(e, &self.log));
+            }
+            Err(_) => {
+                let e = anyhow!("the agent did not open a session in time");
+                return Err(explained(e, &self.log));
+            }
+        };
         let id = reply["sessionId"]
             .as_str()
             .context("the agent opened a session without an id")?;
@@ -324,7 +340,8 @@ fn said(log: &Path) -> Option<String> {
     }
     lines.retain(|line| !line.trim().is_empty());
     let kept = &lines[lines.len().saturating_sub(SAID_LINES)..];
-    (!kept.is_empty()).then(|| kept.join("\n"))
+    // The error is shown and kept; a harness may print a key or token.
+    (!kept.is_empty()).then(|| problem::redact(&kept.join("\n"), None))
 }
 
 /// `error` with what the harness printed to `log` attached, and marked
@@ -588,6 +605,154 @@ mod tests {
         let error = start(&dir, script).await.err().unwrap();
         assert!(
             format!("{error:#}").contains("connection reset"),
+            "{error:#}"
+        );
+        assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::SignIn);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A fake agent that starts (advertising resume when `resume`), then
+    /// runs `then` for its later requests.
+    fn opening(resume: bool, then: &str) -> String {
+        let able = if resume {
+            r#"{"sessionCapabilities":{"resume":{}}}"#
+        } else {
+            "{}"
+        };
+        format!(
+            r#"read line; echo '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentCapabilities":{able}}}}}'; {then}"#
+        )
+    }
+
+    async fn open(dir: &Path, script: &str, saved: Option<&str>) -> Result<(String, bool)> {
+        let mut agent = start(dir, script).await?;
+        agent.open(saved, dir, &json!([]), None).await
+    }
+
+    const REFUSED: &str =
+        r#"echo '{"jsonrpc":"2.0","id":ID,"error":{"code":-32603,"message":"Internal error"}}'"#;
+
+    #[tokio::test]
+    async fn a_session_that_fails_to_open_says_why() {
+        let dir = scratch("open");
+        let script = opening(
+            false,
+            &format!(
+                "read line; echo 'fetching models' >&2; echo 'Error: please log in again' >&2; {}; sleep 1",
+                REFUSED.replace("ID", "2")
+            ),
+        );
+        let error = open(&dir, &script, None).await.err().unwrap();
+        let text = format!("{error:#}");
+        assert!(text.contains("did not open a session"), "{text}");
+        assert!(
+            text.contains("fetching models\nError: please log in again"),
+            "{text}"
+        );
+        assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::SignIn);
+
+        // Network words name the network.
+        let script = opening(
+            false,
+            &format!(
+                "read line; echo 'connection refused by api.example.com' >&2; {}; sleep 1",
+                REFUSED.replace("ID", "2")
+            ),
+        );
+        let error = open(&dir, &script, None).await.err().unwrap();
+        assert!(
+            format!("{error:#}").contains("connection refused"),
+            "{error:#}"
+        );
+        assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::Network);
+
+        // Nothing printed: no quote, kind unknown.
+        let script = opening(
+            false,
+            &format!("read line; {}; sleep 1", REFUSED.replace("ID", "2")),
+        );
+        let error = open(&dir, &script, None).await.err().unwrap();
+        assert!(!format!("{error:#}").contains("it said"), "{error:#}");
+        assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::Unknown);
+
+        // An agent that exits instead of answering.
+        let script = opening(
+            false,
+            "read line; echo 'fatal: token expired, sign in' >&2; exit 1",
+        );
+        let error = open(&dir, &script, None).await.err().unwrap();
+        assert!(format!("{error:#}").contains("token expired"), "{error:#}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_kind_the_agent_reported_on_opening_is_kept() {
+        let dir = scratch("open-kept");
+        let script = opening(
+            false,
+            r#"read line; echo 'connection reset by peer' >&2; echo '{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Authentication required"}}'; sleep 1"#,
+        );
+        let error = open(&dir, &script, None).await.err().unwrap();
+        assert!(
+            format!("{error:#}").contains("connection reset"),
+            "{error:#}"
+        );
+        assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::SignIn);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn what_the_harness_printed_is_redacted_and_cut() {
+        let dir = scratch("open-long");
+        // Far more than the window, ending in a key and a bearer token.
+        let script = opening(
+            false,
+            &format!(
+                "read line; i=0; while [ $i -lt 2000 ]; do echo \"noise line $i\" >&2; i=$((i+1)); done; \
+                 echo 'api_key=sk-ant-abcdefghijklmnop0123456789' >&2; \
+                 echo 'Authorization: Bearer abcdef0123456789xyz' >&2; {}; sleep 1",
+                REFUSED.replace("ID", "2")
+            ),
+        );
+        let error = open(&dir, &script, None).await.err().unwrap();
+        let text = format!("{error:#}");
+        assert!(
+            !text.contains("sk-ant-abcdefghijklmnop0123456789"),
+            "{text}"
+        );
+        assert!(!text.contains("abcdef0123456789xyz"), "{text}");
+        assert!(text.contains("noise line 1999"), "{text}");
+        assert!(!text.contains("noise line 1994"), "{text}");
+        let said = text.split("it said:\n").nth(1).unwrap();
+        assert!(said.lines().count() <= SAID_LINES, "{text}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_session_that_cannot_be_resumed_is_started_over() {
+        let dir = scratch("resume");
+        let script = opening(
+            true,
+            &format!(
+                r#"read line; echo 'session gone' >&2; {}; read line; echo '{{"jsonrpc":"2.0","id":3,"result":{{"sessionId":"fresh"}}}}'; sleep 1"#,
+                REFUSED.replace("ID", "2")
+            ),
+        );
+        let opened = open(&dir, &script, Some("old")).await.unwrap();
+        assert_eq!(opened, ("fresh".to_owned(), true));
+
+        // Both fail: the new session's failure quotes the agent.
+        let script = opening(
+            true,
+            &format!(
+                "read line; {}; read line; echo 'not authenticated' >&2; {}; sleep 1",
+                REFUSED.replace("ID", "2"),
+                REFUSED.replace("ID", "3")
+            ),
+        );
+        let error = open(&dir, &script, Some("old")).await.err().unwrap();
+        assert!(
+            format!("{error:#}").contains("not authenticated"),
             "{error:#}"
         );
         assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::SignIn);
