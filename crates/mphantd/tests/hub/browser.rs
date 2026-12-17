@@ -8,7 +8,17 @@
 //! ```
 //!
 //! That needs Node.js (`npx`, which downloads `@playwright/mcp` the first
-//! time) and Chrome, Edge or Chromium on this machine.
+//! time) and Chrome, Edge or Chromium on this machine, else the one in
+//! `MPHANT_TEST_BROWSER`, such as a Chromium of Playwright installed apart:
+//!
+//! ```sh
+//! PLAYWRIGHT_BROWSERS_PATH=/tmp/pw npx playwright install chromium
+//! MPHANT_TEST_BROWSER="/tmp/pw/chromium-<build>/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" \
+//!   cargo test -p mphantd --test hub browser::real -- --ignored --nocapture
+//! ```
+//!
+//! The approval's picture is left in the temporary directory as
+//! `mphant-browser-real-approval.jpg`, to look at.
 
 use std::os::unix::fs::PermissionsExt;
 
@@ -982,7 +992,7 @@ async fn real() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     let mut config = config(&home.0);
-    config.browser = None;
+    config.browser = std::env::var_os("MPHANT_TEST_BROWSER").map(PathBuf::from);
     tokio::spawn(async move { mphantd::run(config, listener).await });
     let code = pair(&home.0, "laptop", true);
     let (events, mut seen) = mpsc::unbounded_channel();
@@ -1092,6 +1102,23 @@ async fn real() {
         approval.title
     );
     assert!(approval.detail.contains("Name: Ann"), "{}", approval.detail);
+    let picture = approval.picture.clone().expect("a picture of the page");
+    use base64::Engine as _;
+    let jpeg = base64::engine::general_purpose::STANDARD
+        .decode(&picture.jpeg)
+        .unwrap();
+    assert!(jpeg.starts_with(&[0xFF, 0xD8]));
+    assert!(jpeg.len() <= mphant_protocol::MAX_APPROVAL_PICTURE_BYTES);
+    assert!(picture.width <= 800, "{picture:?}");
+    let kept = std::env::temp_dir().join("mphant-browser-real-approval.jpg");
+    std::fs::write(&kept, &jpeg).unwrap();
+    eprintln!(
+        "approval picture: {} x {}, {} bytes, in {}",
+        picture.width,
+        picture.height,
+        jpeg.len(),
+        kept.display()
+    );
     user.call(Command::Decide {
         approval: approval.id,
         allow: true,
