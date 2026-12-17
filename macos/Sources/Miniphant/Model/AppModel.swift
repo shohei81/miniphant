@@ -178,6 +178,9 @@ final class AppModel {
     /// True while the sheet for the relay of this Mac's hub is showing.
     var changingHubRelay = false
     var botSheet: BotSheetRequest?
+    /// What the hub warned about a bot it was just asked to make or change,
+    /// shown above its conversation until the user dismisses it.
+    var botWarning: (ref: BotRef, text: String)?
     /// True while the Sessions tab shows a new session, with nothing said
     /// in it yet, in the place of its panes.
     var newSession = false {

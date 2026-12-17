@@ -331,10 +331,12 @@ public final class HubSession: Identifiable {
         chats.values.forEach { $0.keyStored(name) }
     }
 
+    /// Makes a bot; returns what the hub warns about it, e.g. an engine
+    /// that is not installed, for the user to read. The bot is made anyway.
     public func createBot(
         name: String, title: String, engine: String, model: String?, cwd: String?,
         instructions: String
-    ) async throws {
+    ) async throws -> String? {
         try await liveHub().createBot(
             name: name, title: title, engine: engine, model: model, cwd: cwd,
             instructions: instructions)
@@ -343,14 +345,15 @@ public final class HubSession: Identifiable {
     public func editBot(
         _ name: String, title: String, engine: String, model: String?, cwd: String?,
         instructions: String
-    ) async throws {
+    ) async throws -> String? {
         let before = bot(named: name)
-        try await liveHub().editBot(
+        let warning = try await liveHub().editBot(
             bot: name, title: title, engine: engine, model: model, cwd: cwd,
             instructions: instructions)
         if before?.engine != engine || before?.model != model {
             chats[name]?.engineChanged()
         }
+        return warning
     }
 
     public func instructions(of bot: String) async throws -> String {

@@ -3,7 +3,9 @@ package dev.miniphant.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -12,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -51,6 +54,7 @@ fun BotScreen(
     BackHandler(enabled = search.open, onBack = search::close)
     // Up to the newest messages are loaded; whether that is all of the conversation is said in the field.
     val loaded = hubs.chats.collectAsStateWithLifecycle().value[key].orEmpty().size
+    val warning = hubs.botWarnings.collectAsStateWithLifecycle().value[key]
 
     Page(
         top = {
@@ -110,6 +114,15 @@ fun BotScreen(
                                 },
                             )
                         }
+                    }
+                }
+                if (warning != null) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = Theme.space.x16, vertical = Theme.space.x8),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FormText(warning, Modifier.weight(1f))
+                        PillButton(stringResource(R.string.close), { hubs.dismissBotWarning(key) }, small = true)
                     }
                 }
             }

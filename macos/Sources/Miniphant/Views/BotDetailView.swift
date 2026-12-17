@@ -56,6 +56,18 @@ struct BotDetailView: View {
                         ]
                     }
                 }
+                if let warning = model.botWarning, warning.ref == ref {
+                    HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
+                        DetailText(warning.text)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        IconButton(symbol: "xmark", label: "Dismiss") {
+                            model.botWarning = nil
+                        }
+                    }
+                    .padding(.horizontal, Space.x24)
+                    .padding(.vertical, Space.x8)
+                }
                 if onPage {
                     BackToChat(model: model, bot: bot)
                     BotPageView(model: model, machine: machine, bot: bot)

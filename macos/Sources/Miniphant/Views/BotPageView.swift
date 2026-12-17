@@ -378,9 +378,10 @@ struct BotPageView: View {
         }
         change {
             let instructions = try await machine.instructions(of: bot.name)
-            try await machine.editBot(
+            let warning = try await machine.editBot(
                 bot.name, title: bot.title, engine: name, model: nil, cwd: bot.cwd,
                 instructions: instructions)
+            model.botWarning = warning.map { (ref, $0) }
         }
     }
 

@@ -668,7 +668,7 @@ pub enum ProblemKind {
     RateLimited,
     /// The engine could not be reached, or the connection broke.
     Network,
-    /// The provider failed or is overloaded on its side.
+    /// The harness or its provider is not responding.
     Unavailable,
     /// The provider does not know the model the bot is set to use.
     UnknownModel,
@@ -1644,7 +1644,9 @@ impl Hub {
     /// ...) or a model provider (`openai`, `anthropic`, `deepseek`, `zhipu`,
     /// `moonshot`, `ollama`, ...); a provider needs `model`. `cwd`, if
     /// given, is an existing absolute directory there. Empty `instructions`
-    /// get a one-line default.
+    /// get a one-line default. Returns a warning the hub has about the bot
+    /// (e.g. its engine is not installed) for the user to read; the bot is
+    /// made all the same.
     pub async fn create_bot(
         &self,
         name: String,
@@ -1653,17 +1655,19 @@ impl Hub {
         model: Option<String>,
         cwd: Option<String>,
         instructions: String,
-    ) -> Result<(), HubError> {
-        self.call(Command::CreateBot {
-            name,
-            title,
-            engine,
-            model,
-            cwd,
-            instructions,
-        })
-        .await?;
-        Ok(())
+    ) -> Result<Option<String>, HubError> {
+        reply(
+            self.client
+                .run(Command::CreateBot {
+                    name,
+                    title,
+                    engine,
+                    model,
+                    cwd,
+                    instructions,
+                })
+                .await,
+        )
     }
 
     /// Deletes a bot's definition, memory and conversation.
@@ -1776,7 +1780,9 @@ impl Hub {
     /// instructions; pass the current values for what should stay. Its
     /// memory, routines and conversation are kept. A changed engine or model
     /// answers from the next message on and is given the conversation so
-    /// far; the chat gets one line saying so (`engine_changed`).
+    /// far; the chat gets one line saying so (`engine_changed`). Returns a
+    /// warning the hub has about the bot for the user to read; the edit is
+    /// made all the same.
     pub async fn edit_bot(
         &self,
         bot: String,
@@ -1785,17 +1791,19 @@ impl Hub {
         model: Option<String>,
         cwd: Option<String>,
         instructions: String,
-    ) -> Result<(), HubError> {
-        self.call(Command::EditBot {
-            bot,
-            title,
-            engine,
-            model,
-            cwd,
-            instructions,
-        })
-        .await?;
-        Ok(())
+    ) -> Result<Option<String>, HubError> {
+        reply(
+            self.client
+                .run(Command::EditBot {
+                    bot,
+                    title,
+                    engine,
+                    model,
+                    cwd,
+                    instructions,
+                })
+                .await,
+        )
     }
 
     /// The bot's instructions, for showing and editing.

@@ -173,6 +173,8 @@ class HubRepository(
 
     private val holding = MutableStateFlow(emptySet<BotKey>())
 
+    private val warnings = MutableStateFlow(emptyMap<BotKey, String>())
+
     // The hub reports these once, so a few are buffered rather than lost
     // while the collector is busy with an earlier one.
     private val incoming = MutableSharedFlow<HubEvent>(extraBufferCapacity = 16)
@@ -197,6 +199,21 @@ class HubRepository(
 
     /** The bots' browsers this phone took over and has not handed back; the hub lets go when the connection ends. */
     val takenOver: StateFlow<Set<BotKey>> = holding.asStateFlow()
+
+    /**
+     * What the hub warned about a bot this phone just made or changed, e.g.
+     * an engine that is not installed; the bot was made all the same. Shown
+     * above its conversation until [dismissBotWarning].
+     */
+    val botWarnings: StateFlow<Map<BotKey, String>> = warnings.asStateFlow()
+
+    fun dismissBotWarning(bot: BotKey) {
+        warnings.value -= bot
+    }
+
+    private fun warned(bot: BotKey, warning: String?) {
+        warnings.value = if (warning == null) warnings.value - bot else warnings.value + (bot to warning)
+    }
 
     /** Where a call's sound and its end are delivered. Audio is too frequent and too urgent for a flow. */
     @Volatile
@@ -549,7 +566,7 @@ class HubRepository(
         model: String?,
         cwd: String?,
         instructions: String,
-    ) = hub(bot.machineId).createBot(bot.name, title, engine, model, cwd, instructions)
+    ) = warned(bot, hub(bot.machineId).createBot(bot.name, title, engine, model, cwd, instructions))
 
     /** Replaces everything about [bot] but its name, memory, routines and conversation. */
     @Throws(HubException::class)
@@ -560,7 +577,7 @@ class HubRepository(
         model: String?,
         cwd: String?,
         instructions: String,
-    ) = hub(bot.machineId).editBot(bot.name, title, engine, model, cwd, instructions)
+    ) = warned(bot, hub(bot.machineId).editBot(bot.name, title, engine, model, cwd, instructions))
 
     @Throws(HubException::class)
     suspend fun instructions(bot: BotKey): String = hub(bot.machineId).instructions(bot.name)

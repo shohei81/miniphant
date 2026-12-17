@@ -267,10 +267,13 @@ struct BotSheet: View {
                 switch request {
                 case .create, .named:
                     let name = name.trimmingCharacters(in: .whitespaces)
-                    try await machine.createBot(
+                    let warning = try await machine.createBot(
                         name: name, title: title, engine: engine,
                         model: isProvider ? modelName : nil, cwd: cwd.isEmpty ? nil : cwd,
                         instructions: instructions)
+                    model.botWarning = warning.map {
+                        (BotRef(machine: machine.id, bot: name), $0)
+                    }
                     if allowed != nil {
                         try await machine.setBotConnectors(allowed, of: name)
                     }
@@ -280,10 +283,11 @@ struct BotSheet: View {
                     model.bot = BotRef(machine: machine.id, bot: name)
                     model.show(.bots)
                 case .edit(let ref):
-                    try await machine.editBot(
+                    let warning = try await machine.editBot(
                         ref.bot, title: title, engine: engine,
                         model: isProvider ? modelName : nil, cwd: cwd.isEmpty ? nil : cwd,
                         instructions: instructions)
+                    model.botWarning = warning.map { (ref, $0) }
                     if allowed != editedBot?.connectors {
                         try await machine.setBotConnectors(allowed, of: ref.bot)
                     }
