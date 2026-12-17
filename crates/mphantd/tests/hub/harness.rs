@@ -648,6 +648,41 @@ async fn a_session_that_cannot_be_continued_for_sign_in_or_network_is_kept() {
 }
 
 #[tokio::test]
+#[ignore = "waits out the hub's 60 s session-open timeout (acp::Timeouts::default), which tests cannot shorten"]
+async fn a_session_whose_resume_times_out_is_kept_and_reported_unavailable() {
+    let home = Home::new("resumestalled");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    create_fake_bot(&client, &home.0).await;
+    client.call(say("hi")).await.unwrap();
+    bot_says(&mut seen).await;
+    let saved = home.0.join("bots/pal/session");
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), "first-session");
+
+    // The restarted harness never answers the request to load the session.
+    point_at_fake_agent(&home.0, "stalled");
+    client.call(say("still there?")).await.unwrap();
+    let wait = Duration::from_secs(120);
+    loop {
+        match timeout(wait, seen.recv()).await.unwrap().unwrap() {
+            Seen::Answered(bot) if bot == "pal" => break,
+            _ => {}
+        }
+    }
+    let (_, problem) = last_problem(&client).await;
+    assert_eq!(problem.kind, ProblemKind::Unavailable);
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), "first-session");
+    let log = agent_log(&home.0);
+    assert!(
+        log.contains(&vec!["stalled".to_owned(), "first-session".to_owned()]),
+        "{log:?}"
+    );
+    assert!(
+        log.iter().all(|entry| entry[0] != "new" || entry == &log[0]),
+        "{log:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_harness_that_lost_its_session_is_told_the_conversation_again() {
     let home = Home::new("handoverlost");
     let (client, mut seen) = observed(&home.0, "laptop", true).await;

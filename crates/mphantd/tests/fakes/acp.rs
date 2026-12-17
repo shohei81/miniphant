@@ -23,7 +23,8 @@ fn send(message: &Value) {
 /// with the extra argument `locked` it wants the user to sign in first,
 /// with `offline` it cannot reach its provider to open any session,
 /// with `forgetful` it cannot load a session it had before, with `stubborn`
-/// it refuses to change its mode, and with `fickle` it changes it only once.
+/// it refuses to change its mode, with `fickle` it changes it only once,
+/// and with `stalled` it never answers a request to load a session.
 pub fn agent(args: &[String]) {
     let extra = &args[1..];
     Agent {
@@ -37,6 +38,7 @@ pub fn agent(args: &[String]) {
         forgetful: extra == ["forgetful"],
         locked: extra == ["locked"],
         offline: extra == ["offline"],
+        stalled: extra == ["stalled"],
     }
     .run();
 }
@@ -48,6 +50,7 @@ struct Agent {
     forgetful: bool,
     locked: bool,
     offline: bool,
+    stalled: bool,
 }
 
 impl Agent {
@@ -126,6 +129,9 @@ impl Agent {
                                            {"id": "loose", "name": "Loose"}]}}));
                 }
                 "session/set_mode" => self.set_mode(&message),
+                "session/load" if self.stalled => {
+                    self.note(&["stalled", params["sessionId"].as_str().unwrap()]);
+                }
                 "session/load" => {
                     self.opened(&method, &params);
                     let session = params["sessionId"].as_str().unwrap();
