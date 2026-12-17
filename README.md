@@ -476,9 +476,9 @@ mph bot skills all pal          # every skill, now and later (the default)
 mph bot skills none pal
 ```
 
-`mph bot skills` needs a hub of protocol 16 or later, and the apps show a
-bot's skills only once they are updated too; `mph` says when the hub is too
-old.
+`mph bot skills` needs a hub of protocol 16 or later, and the Mac, iPhone
+and Linux apps show a bot's skills only once they are updated too (the
+Android app does not show them yet); `mph` says when the hub is too old.
 
 Keys go into the hub's vault as `<connector>.<key>` and cannot be read back.
 A sign-in happens in a browser: on the hub's machine the browser comes back
