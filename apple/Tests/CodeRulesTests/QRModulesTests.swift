@@ -10,13 +10,13 @@ private let secret = String(repeating: "fedcba9876543210", count: 4)
     "mphant://192.168.1.20:4747/mph1.\(fingerprint).\(secret)?relay=relay.example:8443",
     "mphant:///mph1.\(fingerprint).\(secret)?relay=relay.example",
 ])
-func theCodeReadsBackAsTheExactPairingLink(link: String) {
+func theCodeReadsBackAsTheExactPairingLink(link: String) throws {
     let modules = qrModules(of: link)
-    #expect(!modules.isEmpty)
+    try #require(!modules.isEmpty)
     // Square, with the finder pattern's dark corner where a scanner looks for it.
     #expect(modules.allSatisfy { $0.count == modules.count })
     #expect(modules[0][0] && modules[0].last! && modules.last![0])
-    #expect(qrText(of: modules) == link)
+    #expect(qrText(of: modules) == link, "\(picture(of: modules))")
 }
 
 @Test func textTooLongForACodeHasNoModules() {
@@ -28,5 +28,11 @@ func theCodeReadsBackAsTheExactPairingLink(link: String) {
 @Test(arguments: [1, 17, 60, 120, 154, 180, 400, 900, 1500, 2331])
 func codesOfEverySizeReadBack(length: Int) {
     let text = String(String(repeating: "mphant://Relay.example:8443/?", count: 81).prefix(length))
-    #expect(qrText(of: qrModules(of: text)) == text)
+    let modules = qrModules(of: text)
+    #expect(qrText(of: modules) == text, "\(picture(of: modules))")
+}
+
+/// The modules as text, to show in a failure.
+private func picture(of modules: [[Bool]]) -> String {
+    "\(modules.count) rows:\n" + modules.map { $0.map { $0 ? "#" : "." }.joined() }.joined(separator: "\n")
 }
