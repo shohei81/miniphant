@@ -330,16 +330,22 @@ pub(crate) struct Refusal {
 impl Refusal {
     /// How the owner lets it in again, to follow "to ".
     pub(crate) fn fix(&self) -> String {
+        self.fix_then("")
+    }
+
+    /// `fix`, with `then` right after the command that makes the client
+    /// again, never after the revoke-only way out.
+    pub(crate) fn fix_then(&self, then: &str) -> String {
         if self.gone {
             return format!(
-                "remove it if the bot `{bot}` is not coming back: `{revoke}`; or, to bring the bot back, make the bot `{bot}` again, then make the client again: `{revoke}`, then `{remake}`",
+                "remove it if the bot `{bot}` is not coming back: `{revoke}`; or, to bring the bot back, make the bot `{bot}` again, then make the client again: `{revoke}`, then `{remake}`{then}",
                 bot = self.bot,
                 revoke = self.revoke,
                 remake = self.remake
             );
         }
         format!(
-            "let it use the bot `{}` there now, make it again: `{}`, then `{}`",
+            "let it use the bot `{}` there now, make it again: `{}`, then `{}`{then}",
             self.bot, self.revoke, self.remake
         )
     }
@@ -1394,7 +1400,15 @@ mod tests {
             refusal.to_string(),
             "MCP client `grok` refused: its bot `pal` no longer exists. To remove it if the bot `pal` is not coming back: `mphd mcp token revoke grok`; or, to bring the bot back, make the bot `pal` again, then make the client again: `mphd mcp token revoke grok`, then `mphd mcp token new grok --bot pal --tools remember`"
         );
+        assert_eq!(
+            refusal.fix_then(", and give the agent its new token"),
+            "remove it if the bot `pal` is not coming back: `mphd mcp token revoke grok`; or, to bring the bot back, make the bot `pal` again, then make the client again: `mphd mcp token revoke grok`, then `mphd mcp token new grok --bot pal --tools remember`, and give the agent its new token"
+        );
         refusal.gone = false;
+        assert_eq!(
+            refusal.fix_then(", and give the agent its new token"),
+            "let it use the bot `pal` there now, make it again: `mphd mcp token revoke grok`, then `mphd mcp token new grok --bot pal --tools remember`, and give the agent its new token"
+        );
         assert_eq!(
             refusal.fix(),
             "let it use the bot `pal` there now, make it again: `mphd mcp token revoke grok`, then `mphd mcp token new grok --bot pal --tools remember`"

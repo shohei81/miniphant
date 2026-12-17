@@ -581,7 +581,10 @@ fn remote(home: &Path) -> Remote {
         // The same fix the hub's log gives, deleted bot or not.
         warn(
             problem,
-            format!("to {}, and give the agent {anew}", refusal.fix()),
+            format!(
+                "to {}",
+                refusal.fix_then(&format!(", and give the agent {anew}"))
+            ),
         );
     }
     Remote {
