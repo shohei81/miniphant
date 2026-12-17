@@ -3,9 +3,9 @@ import Foundation
 /// Reads the text of a QR code from its modules (`modules[y][x]`, dark is
 /// `true`), following ISO/IEC 18004 in plain Swift.
 ///
-/// The tests read codes back with this rather than Core Image's detector,
-/// which finds nothing on a Mac without a GPU, such as a CI virtual machine.
-/// It reads clean modules only: no error correction, and only the level-M
+/// It is written apart from `qrModules`, which makes the codes, and the
+/// tests read codes back with it rather than Core Image's detector, which
+/// finds nothing on a Mac without a GPU, such as a CI virtual machine. It reads clean modules only: no error correction, and only the level-M
 /// codes `qrModules` makes. Anything else reads as `nil`.
 func qrText(of modules: [[Bool]]) -> String? {
     let size = modules.count

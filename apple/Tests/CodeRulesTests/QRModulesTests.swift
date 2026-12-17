@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import CodeRules
@@ -20,7 +21,30 @@ func theCodeReadsBackAsTheExactPairingLink(link: String) throws {
 }
 
 @Test func textTooLongForACodeHasNoModules() {
+    // 2331 bytes are the most a level-M code holds.
+    #expect(qrModules(of: String(repeating: "x", count: 2332)).isEmpty)
     #expect(qrModules(of: String(repeating: "x", count: 4000)).isEmpty)
+}
+
+@Test func textBeyondASCIIReadsBack() {
+    let text = "mphant://hub.example/?name=Café 🐘 日本"
+    let modules = qrModules(of: text)
+    #expect(qrText(of: modules) == text, "\(picture(of: modules))")
+}
+
+// Core Image draws nothing on a Mac without a GPU, such as a CI virtual
+// machine, so the codes are worked out without it.
+@Test func theCodesDoNotNeedCoreImage() throws {
+    let sources = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Sources/CodeRules")
+    let files = try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil)
+    #expect(!files.isEmpty)
+    for file in files where file.pathExtension == "swift" {
+        let imports = try String(contentsOf: file, encoding: .utf8)
+            .split(separator: "\n").filter { $0.hasPrefix("import ") }
+        #expect(!imports.contains { $0.contains("CoreImage") || $0.contains("CoreGraphics") }, "\(file.lastPathComponent)")
+    }
 }
 
 // Codes of every size class: from version 7 they carry version information,
