@@ -24,7 +24,9 @@ and how, is under [Without Xcode](#without-xcode).
   file, with `+N −N`).
 - **A bot**: its conversation with finished steps folded into one line
   (`chatBlocks`, as every app), the two-row composer with its permission
-  switch and Stop, its approvals as cards, Try again on a problem, New chat.
+  switch and Stop, its approvals as cards, Try again on a problem and its
+  Details (the error the hub kept, keys removed, selectable, with Copy),
+  New chat.
 - **Inbox**: approvals (Deny / Allow in equal halves) and the questions of
   waiting sessions, from every machine.
 - **Check connection** per machine, with the hub's hints and, before them,

@@ -170,8 +170,9 @@ vault. It also warns when Grok Build runs without herdr's hook (fix:
 `herdr integration install grok`) and when a harness found in your shell is
 missing from the `PATH` of the hub's service. Then it checks the relay and
 remote MCP: a relay the hub has not registered at, remote MCP on with no
-client or through a relay that carries none, and a client whose bot is
-gone. `mphd doctor --json` gives the same as JSON; see
+client or through a relay that carries none, a client whose bot is gone,
+and one the hub refuses, with the same revoke and `new` commands the hub's
+log gives for it. `mphd doctor --json` gives the same as JSON; see
 [Checking the engines](docs/install.md#checking-the-engines).
 
 ### From source
@@ -388,7 +389,9 @@ the bot without you typing it again: its answer follows the problem, or, if
 you have said more since, the message is repeated at the end of the
 conversation first. The error as the hub saw it is kept out of the chat, in
 the bot's directory with keys and tokens removed, and shown when you ask for
-the details.
+the details: `mph bot details`, or Details under the problem in the Mac,
+iOS and Android apps, as selectable monospace text with Copy (they say so
+when the hub kept none).
 
 A bot is a directory of plain files on the hub's machine,
 `~/.mphant/bots/<name>/`:
@@ -983,7 +986,11 @@ Early. Nobody uses it day to day yet.
 ## Development
 
 `cargo test` runs the hub against a scripted herdr, a scripted harness and a
-scripted model provider.
+scripted model provider. The stand-ins (harnesses, providers, MCP apps,
+Chromium, vendors' services) are Rust, built into the test binaries
+(`crates/mphantd/tests/fakes`), so the tests need no Python; a test fails
+if a fixture or test names it. Only `scripts/connectors-drift.sh`, which
+the `mph` connectors test runs, still needs `python3`.
 `just check` runs what a change must pass: `cargo fmt --check`, clippy with
 warnings denied, and the tests. `just fmt` formats. Neither covers the apps.
 

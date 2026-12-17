@@ -385,7 +385,8 @@ Where the build differs from the plan above, or settles what it left open.
   the approval picture (marked before the screenshot and unmarked after,
   scaled to 800 px, left out when the screenshot fails), the endpoint,
   watching and taking over against a scripted Playwright MCP
-  and a scripted Chromium (`crates/mphantd/tests/fixtures/browser/`), and
+  and a scripted Chromium (the stand-ins `playwright` and `chrome` in
+  `crates/mphantd/tests/fakes`), and
   the scripted task: a text-only scripted model behind chat completions
   reads the page, types a name and clicks "Request a quote", which waits
   for approval. `cargo test -p mphant --test mcp` has a scripted harness do

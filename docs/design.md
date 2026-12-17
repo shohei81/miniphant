@@ -394,8 +394,9 @@ device, the sender included, and its `ServerMessage::Done` carries
 `notice`, the id of the notice it showed, so a device tells its own from
 another device's with the same words. The field is optional: older hubs
 leave it out and older clients ignore it. In the FFI `Hub.notify` returns
-that id, none from an older hub; `mph notify --json` prints the notice with
-it.
+that id, none from an older hub, as `mphant_client::Client::notify` does
+(the Linux app sends no notices); `mph notify --json` prints the notice
+with it.
 
 **Keep-alive.** `mphant_client::Client` pings the hub after 20 s without a
 word from it, and counts the connection as lost when 10 s more pass without

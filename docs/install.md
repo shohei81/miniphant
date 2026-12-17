@@ -297,7 +297,8 @@ clients that may call a bot's tools, each with its kind (`token` or
   deleted by hand and made again, or the client is from Miniphant 0.1.3 or
   earlier and not provably for this bot. The warning gives the hub's reason
   and the exact commands that make the client again (revoke, then `new`
-  with its tools, and for OAuth its redirect URIs and `--secret`); give the
+  with its tools, and for OAuth its redirect URIs and `--secret`), built by
+  the same code as those in the hub's log line refusing it; give the
   agent the new token or client id. `mphd doctor --json` marks such clients
   with `refused`, the reason, in `remote.clients` (null
   when the hub accepts it).

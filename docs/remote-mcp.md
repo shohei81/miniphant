@@ -100,8 +100,9 @@ refused client, standard error gives the hub's reason and the commands
 that make it again. No token, secret or digest is shown. `--json` gives
 the same as JSON: `refused` is the count, and each client has `state` and,
 when refused, `reason` and `hint`. `mphd doctor` also warns when it is on but
-useless (the relay carries no MCP, or no client exists) and about clients
-whose bot is gone.
+useless (the relay carries no MCP, or no client exists), about clients
+whose bot is gone (fix: the revoke command), and about every other client
+the hub refuses, with the very revoke and `new` commands of the hub's log.
 
 **Turning it off and revoking.** `mphd relay mcp off` turns the relay path
 off for every client within a second or two; the relay then answers `403`.
