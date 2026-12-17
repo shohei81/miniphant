@@ -165,7 +165,10 @@ impl Agent {
                 return Err(explained(e, log_path));
             }
             Err(_) => {
-                let e = anyhow!("`{program}` did not start in time");
+                let e = anyhow!(
+                    "`{program}` did not start within {}",
+                    spoken(timeouts.start)
+                );
                 return Err(timed_out(e, log_path));
             }
         };
@@ -320,7 +323,10 @@ impl Agent {
                     eprintln!("mphd: could not continue session {saved}: {e:#}");
                 }
                 Err(_) => {
-                    let e = anyhow!("the agent did not open its session in time");
+                    let e = anyhow!(
+                        "the harness did not continue its session within {}",
+                        spoken(self.open_timeout)
+                    );
                     return Err(timed_out(e, &self.log));
                 }
             }
@@ -338,7 +344,10 @@ impl Agent {
                 return Err(explained(e, &self.log));
             }
             Err(_) => {
-                let e = anyhow!("the agent did not open a session in time");
+                let e = anyhow!(
+                    "the harness did not open a session within {}",
+                    spoken(self.open_timeout)
+                );
                 return Err(timed_out(e, &self.log));
             }
         };
@@ -352,10 +361,28 @@ impl Agent {
     /// that refuses it, or does not have it, fails here.
     pub async fn set_mode(&mut self, session: &str, mode: &str) -> Result<()> {
         let params = json!({"sessionId": session, "modeId": mode});
-        timeout(self.open_timeout, self.request("session/set_mode", params))
-            .await
-            .context("the agent did not change its mode in time")??;
-        Ok(())
+        match timeout(self.open_timeout, self.request("session/set_mode", params)).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(e)) => Err(explained(e, &self.log)),
+            Err(_) => {
+                let e = anyhow!(
+                    "the harness did not change its mode within {}",
+                    spoken(self.open_timeout)
+                );
+                Err(timed_out(e, &self.log))
+            }
+        }
+    }
+}
+
+/// `wait` as a person would say it: whole seconds, or minutes when even.
+fn spoken(wait: Duration) -> String {
+    let secs = wait.as_secs().max(1);
+    if secs.is_multiple_of(60) {
+        let minutes = secs / 60;
+        format!("{minutes} minute{}", if minutes == 1 { "" } else { "s" })
+    } else {
+        format!("{secs} second{}", if secs == 1 { "" } else { "s" })
     }
 }
 
@@ -726,6 +753,15 @@ mod tests {
 
     const LOADS: &str = r#"{"loadSession":true}"#;
 
+    #[test]
+    fn waits_are_spoken_plainly() {
+        assert_eq!(spoken(Duration::from_secs(1)), "1 second");
+        assert_eq!(spoken(Duration::from_millis(200)), "1 second");
+        assert_eq!(spoken(Duration::from_secs(90)), "90 seconds");
+        assert_eq!(spoken(Duration::from_secs(60)), "1 minute");
+        assert_eq!(spoken(Duration::from_secs(180)), "3 minutes");
+    }
+
     #[tokio::test]
     async fn an_agent_that_does_not_answer_in_time_says_why() {
         let dir = scratch("timeouts");
@@ -735,7 +771,7 @@ mod tests {
             .err()
             .unwrap();
         let text = format!("{error:#}");
-        assert!(text.contains("did not start in time"), "{text}");
+        assert!(text.contains("did not start within 1 second"), "{text}");
         assert!(text.contains("downloading"), "{text}");
         // Words that name no cause: the harness is unavailable.
         assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::Unavailable);
@@ -751,7 +787,10 @@ mod tests {
         let script = opening(false, &format!("echo 'fetching models' >&2; {SILENT}"));
         let error = open_within(&dir, &script, None, SOON).await.err().unwrap();
         let text = format!("{error:#}");
-        assert!(text.contains("did not open a session in time"), "{text}");
+        assert!(
+            text.contains("did not open a session within 1 second"),
+            "{text}"
+        );
         assert!(text.contains("fetching models"), "{text}");
         assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::Unavailable);
         let script = opening(false, &format!("echo 'not logged in' >&2; {SILENT}"));
@@ -766,9 +805,34 @@ mod tests {
                 .err()
                 .unwrap();
             let text = format!("{error:#}");
-            assert!(text.contains("did not open its session in time"), "{text}");
+            assert!(
+                text.contains("did not continue its session within 1 second"),
+                "{text}"
+            );
             assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::Unavailable);
         }
+
+        // Changing the mode of an open session.
+        let opened = r#"read line; echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}'"#;
+        let script = opening(false, &format!("{opened}; echo 'thinking' >&2; {SILENT}"));
+        let mut agent = start_within(&dir, &script, SOON).await.unwrap();
+        let (session, _) = agent.open(None, &dir, &json!([]), None).await.unwrap();
+        let error = agent.set_mode(&session, "plan").await.err().unwrap();
+        let text = format!("{error:#}");
+        assert!(
+            text.contains("did not change its mode within 1 second"),
+            "{text}"
+        );
+        assert!(text.contains("thinking"), "{text}");
+        assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::Unavailable);
+        let script = opening(
+            false,
+            &format!("{opened}; echo 'not logged in' >&2; {SILENT}"),
+        );
+        let mut agent = start_within(&dir, &script, SOON).await.unwrap();
+        let (session, _) = agent.open(None, &dir, &json!([]), None).await.unwrap();
+        let error = agent.set_mode(&session, "plan").await.err().unwrap();
+        assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::SignIn);
         // Every wait above ended at its timeout, not the agent's silence.
         assert!(
             began.elapsed() < Duration::from_secs(20),
