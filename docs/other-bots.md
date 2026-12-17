@@ -29,7 +29,7 @@ models and the coding agents, but not Grok Bot, dots, Muse or Meta AI.
 | OpenAI | Assistants API | none: shut down on 2026-08-26 | — | — | nothing |
 | OpenAI | dots | ChatGPT apps, Slack, Teams, CarPlay, iMessage/RCS | ChatGPT account | no: "automatically or programmatically extract data or Output" is forbidden | not an engine |
 | Meta | Meta Model API (Muse Spark, Wonder, Ember) | HTTP, OpenAI-compatible, `https://api.meta.ai/v1` | API key (`MODEL_API_KEY`) | yes, but the key must not be shared or proxied | provider `meta` (#73) |
-| Meta | Muse Code CLI (`muse`) | its own session protocol (`muse serve`), `muse exec --json`; no ACP documented | browser sign-in, or `META_API_KEY` | yes; headless runs are documented for CI | harness only through an adapter, later |
+| Meta | Muse Code CLI (`muse`) | its own session protocol (MSP, `muse serve`), `muse exec --json`, and an experimental ACP mode, `muse acp` | `muse login` (Muse Code account); `META_API_KEY` for `serve` and `exec` | yes; headless runs and an SDK are documented | harness `muse acp`, not added until checked (#72) |
 | Meta | Muse (personal agent) | Muse app, WhatsApp | Meta account | no: automated access needs Meta's prior permission | not an engine |
 | Meta | Meta AI | Meta's apps | Meta account | no, as for Muse | not an engine |
 
@@ -208,8 +208,51 @@ an Anthropic-compatible Messages endpoint. The quickstart names
 in its settings file
 ([extending](https://dev.meta.ai/docs/muse-code/extending.md)), and can be
 driven by "a stable, versioned session protocol", `muse serve`, with a
-TypeScript SDK. No ACP mode is documented, so it is not a harness without an
-adapter.
+TypeScript SDK. Read again on 2026-12-17, from Meta's
+[Muse Code SDK docs](https://meta-models.github.io/muse-code-sdk/1.5/guides/msp-concepts/)
+(version 1.5):
+
+- **`muse serve`** hosts sessions for one client program over its standard
+  streams: JSON-RPC 2.0, the Muse Session Protocol (MSP), whose schema
+  `muse schema` prints. The client sends commands (start a session, start a
+  turn, decide an approval, each idempotent by `commandId`), the host streams
+  the session as cursor-bearing view events folded from a durable log, and
+  makes a few requests of its own: approvals and questions for the user. An
+  approval request "carries no authority"; the decision is a command,
+  `approval/decide`. Sessions resume from a cursor after the host or the
+  client restarts. It is on unless `MUSE_EXPERIMENTAL_SDK_ENABLED=off`.
+- **`muse acp`** ([Editors over ACP](https://meta-models.github.io/muse-code-sdk/1.5/guides/editors-acp/)),
+  on by default but marked experimental with "no compatibility promise",
+  runs the same host inside and speaks ACP version 1 on its standard
+  streams. It supports `session/new`, `session/load` and resume of saved
+  sessions, permission requests with Muse Code's own choices, questions as
+  forms, the MCP servers the client passes (stdio and HTTP), and four
+  approval modes as session modes: Allow all, Ask before unmatched actions,
+  Ask on request, Deny unmatched actions. It has no read-only or plan mode
+  yet, refuses `--yolo` and `--approval-mode` (the mode is picked by the
+  client), refuses `-c` keys under `permissions`, and logs in only with a
+  Muse Code account: `muse login` in a terminal (a device code), or ACP
+  URL elicitation, which the hub does not offer. Other providers' keys are
+  not supported. Exit code 5 means the gate is closed
+  (`MUSE_EXPERIMENTAL_ACP`), 3 that the configuration or credentials did
+  not load.
+
+So the ACP adapter this memo expected is built in. Made a harness, the
+entry would be `muse acp` in `HARNESSES` with the mode "Ask before
+unmatched actions" in `modes` (to be confirmed: the mode ids the ACP
+`session/new` answer lists), and `mcp` and `trust` set once a live run
+shows how it treats the hub's MCP server; MCP tools a server declares
+read-only run unasked "under on-request approvals", which the hub's
+`readOnlyHint`s would cover. Writing MSP directly is not needed while
+`muse acp` exists; it would be the fallback if the command went away, at
+the cost of a second protocol client in the hub (commands, view-event
+fold, cursors). No entry is added yet: one in `HARNESSES` is offered to
+every user, and nothing about Muse Code has been run. For the owner, to
+check it: install Muse Code (`curl -fsSL https://dev.meta.ai/install.sh |
+bash`), sign in once with `muse login` on a Muse Code account (a
+subscription or Model API billing; Meta Managed Accounts need an API key,
+which `muse acp` does not take), and run `muse acp --help` to see the gate
+is open.
 
 **Muse.** Meta's personal agent, on a "Muse Secure VM" of its own, reached in
 the Muse app on phone and desktop or in WhatsApp
@@ -268,13 +311,15 @@ Later, and only if wanted:
   not, since its own tools stay its own. Tested against a scripted server
   (`conformance::remote` and the `remote` tests); a real run needs the
   owner's key ([engines.md](engines.md#remote-agents)).
-- **Muse Code** through an ACP adapter over `muse serve`.
+- **Muse Code** as a harness through its own `muse acp`, once checked live
+  (see [Meta](#meta)).
 - **The reverse direction for consumer agents.** Grok Bot and ChatGPT (and
-  so dots) call remote MCP servers. Miniphant offered as one would let them
-  use the hub's tools, but they reach servers over the internet with OAuth,
-  and the hub listens on no port for MCP (see
-  [Tools over MCP](engines.md#tools-over-mcp)). That is a design question for
-  the hub and the relay, not a wrapper.
+  so dots) call remote MCP servers. Miniphant offered as one lets them use a
+  bot's tools: designed in [remote-mcp.md](remote-mcp.md). Built so far: a
+  local Streamable HTTP server, off by default and on loopback only, with a
+  token and a tool allow-list per client (`mphd mcp token new`). Reaching it
+  from the vendors' servers needs the relay (phase 2), and ChatGPT needs
+  OAuth (phase 3).
 - **Grok Bot's webhook trigger** (built): the connector `grok-bot`, which
   the hub serves itself (`hub = true` in the catalogue), has one tool,
   `start_routine`. It POSTs to the routine's URL with
