@@ -2,6 +2,7 @@ mod browser;
 mod connectors;
 mod mcp;
 mod skills;
+mod status;
 
 use std::fs;
 use std::io::{IsTerminal, Write};
@@ -18,6 +19,8 @@ use mphant_protocol::{
 
 const USAGE: &str = "usage: mph <command>
   login <link>               save the link printed by `mphd pair`
+  status [--json]            what is on the hub and what waits for you, with the
+                             command that answers it; --json for scripts
   sessions [--watch]         list sessions
   inbox                      show sessions waiting for an answer
   read <session> [lines]     print the end of a session's terminal
@@ -784,6 +787,8 @@ async fn inbox() -> Result<()> {
 async fn dispatch(args: &[&str]) -> Result<Option<()>> {
     match *args {
         ["login", link] => login(link)?,
+        ["status"] => status::run(false).await?,
+        ["status", "--json"] => status::run(true).await?,
         ["sessions"] => sessions(false).await?,
         ["sessions", "--watch"] => sessions(true).await?,
         ["inbox"] => inbox().await?,
