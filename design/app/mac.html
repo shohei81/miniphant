@@ -1,13 +1,175 @@
 <div class="row">
 
-  <!-- ============ macOS · Bots · a chat that waits for an approval ============ -->
-  <div class="frame mac">
+  <!-- ============ macOS · Sessions · chat with the right pane on Diff ============ -->
+  <div class="frame mac" data-shot="mac-main">
     <div class="side">
       <div class="stop">
         <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i
             style="background:#28c840"></i></div><span class="grow"></span>
-        <div class="ibtn">{{plus:16}}</div>
+        <div class="ibtn">{{sidebar:16}}</div>
       </div>
+      <div class="btn outline newbtn">New session</div>
+      <div class="tabs">
+        <div class="tab on">Sessions</div>
+        <div class="tab">Bots</div>
+        <div class="tab">Inbox<div class="mark attention"></div>
+        </div>
+      </div>
+      <div class="shead">mac-mini</div>
+      <div class="item on"><span class="name">miniphant</span><span class="slot"><span class="spin"></span></span></div>
+      <div class="item"><span class="name">herdr-plugins</span><span class="slot"><span
+            class="mark attention"></span></span></div>
+      <div class="item"><span class="name">dotfiles</span><span class="slot age">2d</span></div>
+      <div class="item"><span class="name">release notes 0.4</span><span class="slot age">5d</span></div>
+      <div class="shead">studio</div>
+      <div class="item"><span class="name">paper-figures</span><span class="slot"><span class="spin"></span></span>
+      </div>
+      <div class="item"><span class="name">train-run-17</span><span class="slot"><span
+            class="mark unread"></span></span></div>
+      <div class="item"><span class="name">dataset-cleanup</span><span class="slot age">3w</span></div>
+      <div class="sfoot">
+        <div class="item">Settings</div>
+      </div>
+    </div>
+    <div class="main">
+      <div class="mhead"><span class="name">miniphant</span><span class="sub grow cut">claude · ~/Documents/repo ·
+          mac-mini</span>
+        <div class="ibtn">{{more:16}}</div>
+        <div class="ibtn on">{{panel:16}}</div>
+      </div>
+      <div class="log">
+        <div class="col">
+          <div class="you">Close the provider socket when the device hangs up, and add a test for it.</div>
+          <div class="fold">
+            <div class="sum">Worked · 9 steps · 1 min 12 s{{chevron:13}}</div>
+          </div>
+          <div class="bot">Done. When a device hangs up, the hub now closes the provider socket before it drops the
+            call, in <code>call.rs</code>. The new test <code>hanging_up_ends_the_call_at_the_provider</code> checks
+            it, and all 28 hub tests pass.</div>
+          <div class="acts">
+            <div class="ibtn">{{copy:15}}</div>
+          </div>
+          <div class="you">Good. Update the README too.</div>
+          <div class="v">
+            <div class="step">Read<span class="t">README.md</span></div>
+            <div class="step">Edit<span class="t">README.md</span><span class="n">+6 −2</span></div>
+            <div class="step"><span class="spin"></span>Run<span class="t">cargo test -p mphantd</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="dock">
+        <div class="composer">
+          <div class="field"><span class="ph">Message claude</span></div>
+          <div class="ctrl">
+            <div class="ibtn">{{plus:17}}</div>
+            <div class="cbtn">Accept edits{{down:13}}</div>
+            <span class="grow"></span>
+            <div class="cbtn">Opus 4.5{{down:13}}</div>
+            <div class="cbtn">High{{down:13}}</div>
+            <div class="send">{{stop:14}}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="rpane">
+      <div class="rhead">
+        <div class="tabs">
+          <div class="tab">Terminal</div>
+          <div class="tab">Files</div>
+          <div class="tab on">Diff</div>
+        </div>
+        <span class="grow"></span>
+        <div class="ibtn">{{expand:15}}</div>
+        <div class="ibtn">{{x:15}}</div>
+      </div>
+      <div class="rbar">
+        <div class="cbtn" style="color:var(--fg)">Turn 1 · 2 files{{down:13}}</div>
+        <span class="grow"></span>
+        <span class="cnt"><span class="a">+11</span> <span class="d">−3</span></span>
+      </div>
+      <div class="dhead"><span class="file grow cut">crates/mphantd/src/call.rs</span><span class="cnt"><span
+            class="a">+5</span> <span class="d">−1</span></span><span class="fg3">{{down:14}}</span></div>
+      {{diff:call}}
+      <div class="dhead" style="border-top:var(--hair) solid var(--line)"><span
+          class="file grow cut">crates/mphantd/tests/hub.rs</span><span class="cnt"><span class="a">+6</span> <span
+            class="d">−2</span></span><span class="fg3">{{down:14}}</span></div>
+      {{diff:hub}}
+    </div>
+  </div>
+
+</div>
+<div class="row">
+
+  <!-- ============ macOS · a new session, nothing said yet ============ -->
+  <div class="frame mac" data-shot="mac-new">
+    <div class="side">
+      <div class="stop">
+        <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i
+            style="background:#28c840"></i></div><span class="grow"></span>
+        <div class="ibtn">{{sidebar:16}}</div>
+      </div>
+      <div class="btn outline newbtn">New session</div>
+      <div class="tabs">
+        <div class="tab on">Sessions</div>
+        <div class="tab">Bots</div>
+        <div class="tab">Inbox<div class="mark attention"></div>
+        </div>
+      </div>
+      <div class="shead">mac-mini</div>
+      <div class="item on"><span class="name">New session</span><span class="slot"></span></div>
+      <div class="item"><span class="name">miniphant</span><span class="slot"><span class="spin"></span></span></div>
+      <div class="item"><span class="name">herdr-plugins</span><span class="slot"><span
+            class="mark attention"></span></span></div>
+      <div class="item"><span class="name">dotfiles</span><span class="slot age">2d</span></div>
+      <div class="item"><span class="name">release notes 0.4</span><span class="slot age">5d</span></div>
+      <div class="shead">studio</div>
+      <div class="item"><span class="name">paper-figures</span><span class="slot"><span class="spin"></span></span>
+      </div>
+      <div class="item"><span class="name">train-run-17</span><span class="slot"><span
+            class="mark unread"></span></span></div>
+      <div class="item"><span class="name">dataset-cleanup</span><span class="slot age">3w</span></div>
+      <div class="sfoot">
+        <div class="item">Settings</div>
+      </div>
+    </div>
+    <div class="main">
+      <div class="mhead"><span class="grow"></span>
+        <div class="ibtn">{{panel:16}}</div>
+      </div>
+      <div class="hero">
+        <div class="chips">
+          <div class="select">mac-mini · ~/Documents/repo{{down:13}}</div>
+          <div class="select">claude{{down:13}}</div>
+        </div>
+        <div class="dock">
+          <div class="composer">
+            <div class="field" style="min-height:88px"><span class="ph">Message claude</span></div>
+            <div class="ctrl">
+              <div class="ibtn">{{plus:17}}</div>
+              <div class="cbtn">Default{{down:13}}</div>
+              <span class="grow"></span>
+              <div class="cbtn">Opus 4.5{{down:13}}</div>
+              <div class="cbtn">High{{down:13}}</div>
+              <div class="send off">{{up:16}}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+<div class="row">
+
+  <!-- ============ macOS · Bots · folded steps and an approval ============ -->
+  <div class="frame mac" data-shot="mac-bot">
+    <div class="side">
+      <div class="stop">
+        <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i
+            style="background:#28c840"></i></div><span class="grow"></span>
+        <div class="ibtn">{{sidebar:16}}</div>
+      </div>
+      <div class="btn outline newbtn">New bot</div>
       <div class="tabs">
         <div class="tab">Sessions</div>
         <div class="tab on">Bots</div>
@@ -15,53 +177,39 @@
         </div>
       </div>
       <div class="shead">mac-mini</div>
-      <div class="item">
-        <div class="grow">
-          <div class="name cut">Pal</div>
-          <div class="d cut">opencode</div>
-        </div>
-        <div class="spin"></div>
+      <div class="item"><span class="name">Pal</span><span class="slot"><span class="spin"></span></span></div>
+      <div class="item on"><span class="name">Mail</span><span class="slot"><span class="mark attention"></span></span>
       </div>
-      <div class="item on">
-        <div class="grow">
-          <div class="name cut">Mail</div>
-          <div class="d cut">openai · gpt-5</div>
-        </div>
-        <div class="mark attention"></div>
-      </div>
-      <div class="item">
-        <div class="grow">
-          <div class="name cut">Ops</div>
-          <div class="d cut">codex · 2 routines</div>
-        </div>
-      </div>
-      <div class="shead" style="padding-top:16px">studio</div>
-      <div class="item">
-        <div class="grow">
-          <div class="name cut">Research</div>
-          <div class="d cut">xai · grok-4</div>
-        </div>
-      </div>
+      <div class="item"><span class="name">Ops</span><span class="slot age">1h</span></div>
+      <div class="shead">studio</div>
+      <div class="item"><span class="name">Research</span><span class="slot age">4d</span></div>
       <div class="sfoot">
-        <div class="ibtn">{{sliders:16}}</div>
+        <div class="item">Settings</div>
       </div>
     </div>
     <div class="main">
-      <div class="mhead"><span class="name">Mail</span><span class="fg2 grow cut">openai · gpt-5</span>
+      <div class="mhead"><span class="name">Mail</span><span class="sub grow cut">openai · gpt-5 · mac-mini</span>
         <div class="ibtn">{{wave:16}}</div>
         <div class="ibtn">{{clock:16}}</div>
         <div class="ibtn">{{more:16}}</div>
       </div>
       <div class="log">
         <div class="col">
-          <div class="you">Anything from the landlord this week? If the meter reading is due, reply with last month's
-            number.</div>
-          <div class="v">
-            <div class="step">mail: search</div>
-            <div class="step">mail: read_message</div>
+          <div class="you">Anything from the landlord this week?</div>
+          <div class="fold">
+            <div class="sum">Worked · 2 steps · 4 s{{chevron:13}}</div>
           </div>
-          <div class="bot">One mail, from Tuesday: the meter reading is due <b>Friday</b>. Last month you sent 48 213
-            kWh. I drafted the reply with that number.</div>
+          <div class="bot">One mail, from Tuesday: the meter reading is due <b>Friday</b>.</div>
+          <div class="you">Reply with last month's number.</div>
+          <div class="fold open">
+            <div class="sum">Worked · 2 steps · 3 s{{down:13}}</div>
+            <div class="step">mail: search<span class="t">to:landlord@example.com newer_than:40d</span></div>
+            <div class="step">mail: read_message<span class="t">Meter reading, 48 213 kWh</span></div>
+          </div>
+          <div class="bot">Last month you sent <b>48 213 kWh</b>. I drafted the reply with that number.</div>
+          <div class="acts">
+            <div class="ibtn">{{copy:15}}</div>
+          </div>
           <div class="card">
             <div>
               <div class="title">mail: send_mail</div>
@@ -82,93 +230,113 @@
         </div>
       </div>
       <div class="dock">
-        <div class="composer"><span class="grow">Message Mail</span>
-          <div class="send">{{stop:14}}</div>
+        <div class="composer">
+          <div class="field"><span class="ph">Message Mail</span></div>
+          <div class="ctrl">
+            <div class="ibtn">{{plus:17}}</div>
+            <span class="grow"></span>
+            <div class="cbtn">gpt-5{{down:13}}</div>
+            <div class="cbtn">Medium{{down:13}}</div>
+            <div class="send">{{stop:14}}</div>
+          </div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- ============ macOS · Sessions · the terminal ============ -->
-  <div class="frame mac">
+</div>
+<div class="row">
+
+  <!-- ============ macOS · Settings sheet ============ -->
+  <div class="frame mac" data-shot="mac-settings">
     <div class="side">
       <div class="stop">
         <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i
             style="background:#28c840"></i></div><span class="grow"></span>
-        <div class="ibtn">{{plus:16}}</div>
+        <div class="ibtn">{{sidebar:16}}</div>
       </div>
+      <div class="btn outline newbtn">New session</div>
       <div class="tabs">
         <div class="tab on">Sessions</div>
         <div class="tab">Bots</div>
-        <div class="tab">Inbox<div class="mark attention"></div>
-        </div>
+        <div class="tab">Inbox</div>
       </div>
       <div class="shead">mac-mini</div>
-      <div class="item on">
-        <div class="grow">
-          <div class="name cut">miniphant</div>
-          <div class="d cut">claude · ~/Documents/repo</div>
-        </div>
-        <div class="spin"></div>
-      </div>
-      <div class="item">
-        <div class="grow">
-          <div class="name cut">herdr-plugins</div>
-          <div class="d cut">codex · ~/src/herdr-plugins</div>
-        </div>
-        <div class="mark attention"></div>
-      </div>
-      <div class="item">
-        <div class="grow">
-          <div class="name cut">dotfiles</div>
-          <div class="d cut">opencode · ~/dotfiles</div>
-        </div>
-      </div>
-      <div class="shead" style="padding-top:16px">studio</div>
-      <div class="item">
-        <div class="grow">
-          <div class="name cut">paper-figures</div>
-          <div class="d cut">claude · ~/research/fig</div>
-        </div>
-        <div class="spin"></div>
-      </div>
-      <div class="item">
-        <div class="grow">
-          <div class="name cut">train-run-17</div>
-          <div class="d cut">codex · ~/research/train</div>
-        </div>
-        <div class="mark unread"></div>
-      </div>
+      <div class="item on"><span class="name">miniphant</span><span class="slot age">4m</span></div>
+      <div class="item"><span class="name">dotfiles</span><span class="slot age">2d</span></div>
       <div class="sfoot">
-        <div class="ibtn">{{sliders:16}}</div>
+        <div class="item on">Settings</div>
       </div>
     </div>
     <div class="main">
-      <div class="term mono">
-        <div><span class="b">❯</span> <span class="w">cargo test -p mphantd</span></div>
-        <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="g">Finished</span> `test` profile [unoptimized + debuginfo] in 6.41s
+      <div class="mhead"><span class="name">miniphant</span><span class="sub grow cut">claude · ~/Documents/repo ·
+          mac-mini</span>
+        <div class="ibtn">{{more:16}}</div>
+        <div class="ibtn">{{panel:16}}</div>
+      </div>
+      <div class="log">
+        <div class="col">
+          <div class="you">Close the provider socket when the device hangs up.</div>
+          <div class="fold">
+            <div class="sum">Worked · 9 steps · 1 min 12 s{{chevron:13}}</div>
+          </div>
+          <div class="bot">Done. All 28 hub tests pass.</div>
         </div>
-        <div>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="g">Running</span> tests/hub.rs</div>
-        <div>&nbsp;</div>
-        <div>running 28 tests</div>
-        <div>test paired_device_sees_offline_machine_without_herdr ... <span class="g">ok</span></div>
-        <div>test voice_call_connects_the_device_to_a_speech_model ... <span class="g">ok</span></div>
-        <div>test outward_app_call_waits_until_the_user_allows_it ... <span class="g">ok</span></div>
-        <div>test hanging_up_ends_the_call_at_the_provider ... <span class="g">ok</span></div>
-        <div>&nbsp;</div>
-        <div>test result: <span class="g">ok</span>. 28 passed; 0 failed; finished in 2.13s</div>
-        <div>&nbsp;</div>
-        <div><span class="m">●</span> <span class="w">All 28 hub tests pass.</span> The call path now closes the
-          provider</div>
-        <div>&nbsp;&nbsp;socket when the device hangs up. Next I will update the README.</div>
-        <div>&nbsp;</div>
-        <div><span class="m">●</span> <span class="y">Update</span>(README.md)</div>
-        <div>&nbsp;&nbsp;<span class="x">Added 6 lines, removed 2 lines</span></div>
-        <div>&nbsp;</div>
-        <div><span class="x">──────────────────────────────────────────────────────────────────────────</span></div>
-        <div><span class="b">❯</span> <span class="cursor"></span></div>
-        <div><span class="x">──────────────────────────────────────────────────────────────────────────</span></div>
-        <div><span class="x">&nbsp;&nbsp;esc to interrupt · 41% context</span></div>
+      </div>
+      <div class="dock">
+        <div class="composer">
+          <div class="field"><span class="ph">Message claude</span></div>
+          <div class="ctrl">
+            <div class="ibtn">{{plus:17}}</div>
+            <div class="cbtn">Accept edits{{down:13}}</div>
+            <span class="grow"></span>
+            <div class="cbtn">Opus 4.5{{down:13}}</div>
+            <div class="cbtn">High{{down:13}}</div>
+            <div class="send off">{{up:16}}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="scrim"></div>
+    <div class="sheet">
+      <div class="shd"><span class="grow" style="font-size:15px;font-weight:600">Settings</span>
+        <div class="ibtn">{{x:16}}</div>
+      </div>
+      <div class="h grow" style="align-items:stretch;min-height:0">
+        <div class="snav">
+          <div class="on">General</div>
+          <div>Voice</div>
+          <div>Devices</div>
+        </div>
+        <div class="spage">
+          <div class="ttl">General</div>
+          <div class="label">Appearance</div>
+          <div class="group">
+            <div style="padding:16px 0">
+              <div class="tiles">
+                <div><i style="background:#fff"></i>Light</div>
+                <div><i style="background:#151517"></i>Dark</div>
+                <div class="on"><i style="background:linear-gradient(90deg,#fff 50%,#151517 50%)"></i>System</div>
+              </div>
+            </div>
+          </div>
+          <div class="label" style="padding-top:24px">Machines</div>
+          <div class="group">
+            <div>
+              <div class="grow">
+                <div>mac-mini</div>
+                <div class="fg2 cap">This Mac</div>
+              </div>
+            </div>
+            <div>
+              <div class="grow">
+                <div>studio</div>
+                <div class="fg2 cap">studio.local:4800</div>
+              </div>
+              <div class="btn">Remove</div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -177,33 +345,24 @@
 <div class="row">
 
   <!-- ============ macOS · Inbox ============ -->
-  <div class="frame mac">
+  <div class="frame mac" data-shot="mac-inbox">
     <div class="side">
       <div class="stop">
         <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i
             style="background:#28c840"></i></div><span class="grow"></span>
-        <div class="ibtn">{{plus:16}}</div>
+        <div class="ibtn">{{sidebar:16}}</div>
       </div>
+      <div class="btn outline newbtn">New session</div>
       <div class="tabs">
         <div class="tab">Sessions</div>
         <div class="tab">Bots</div>
         <div class="tab on">Inbox<div class="mark attention"></div>
         </div>
       </div>
-      <div class="item on">
-        <div class="grow">
-          <div class="name cut">Mail</div>
-          <div class="d cut">mail: send_mail</div>
-        </div>
-      </div>
-      <div class="item">
-        <div class="grow">
-          <div class="name cut">herdr-plugins</div>
-          <div class="d cut">codex · mac-mini</div>
-        </div>
-      </div>
+      <div class="item on" style="margin-top:8px"><span class="name">Mail</span><span class="slot age">2m</span></div>
+      <div class="item"><span class="name">herdr-plugins</span><span class="slot age">9m</span></div>
       <div class="sfoot">
-        <div class="ibtn">{{sliders:16}}</div>
+        <div class="item">Settings</div>
       </div>
     </div>
     <div class="main">
@@ -253,45 +412,33 @@
     </div>
   </div>
 
+</div>
+<div class="row">
+
   <!-- ============ macOS · Bots · on a call ============ -->
-  <div class="frame mac">
+  <div class="frame mac" data-shot="mac-call">
     <div class="side">
       <div class="stop">
         <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i
             style="background:#28c840"></i></div><span class="grow"></span>
-        <div class="ibtn">{{plus:16}}</div>
+        <div class="ibtn">{{sidebar:16}}</div>
       </div>
+      <div class="btn outline newbtn">New bot</div>
       <div class="tabs">
         <div class="tab">Sessions</div>
         <div class="tab on">Bots</div>
         <div class="tab">Inbox</div>
       </div>
       <div class="shead">mac-mini</div>
-      <div class="item on">
-        <div class="grow">
-          <div class="name cut">Pal</div>
-          <div class="d cut">On a call</div>
-        </div>
-        <div class="spin"></div>
-      </div>
-      <div class="item">
-        <div class="grow">
-          <div class="name cut">Mail</div>
-          <div class="d cut">openai · gpt-5</div>
-        </div>
-      </div>
-      <div class="item">
-        <div class="grow">
-          <div class="name cut">Ops</div>
-          <div class="d cut">codex · 2 routines</div>
-        </div>
-      </div>
+      <div class="item on"><span class="name">Pal</span><span class="slot"><span class="spin"></span></span></div>
+      <div class="item"><span class="name">Mail</span><span class="slot age">3h</span></div>
+      <div class="item"><span class="name">Ops</span><span class="slot age">1h</span></div>
       <div class="sfoot">
-        <div class="ibtn">{{sliders:16}}</div>
+        <div class="item">Settings</div>
       </div>
     </div>
     <div class="main">
-      <div class="mhead"><span class="name">Pal</span><span class="fg2 grow cut">opencode</span>
+      <div class="mhead"><span class="name">Pal</span><span class="sub grow cut">opencode · on a call</span>
         <div class="ibtn on">{{wave:16}}</div>
         <div class="ibtn">{{clock:16}}</div>
         <div class="ibtn">{{more:16}}</div>
@@ -303,149 +450,18 @@
             Want me to take the README now?</div>
           <div class="you">Yes, do that. And check that the tests still pass.</div>
           <div class="bot">On it. I'm updating the README and running the tests.</div>
-          <div class="step">
-            <div class="spin"></div>cargo test
-          </div>
+          <div class="step"><span class="spin"></span>cargo test</div>
         </div>
       </div>
       <div class="dock">
-        <div class="composer" style="color:var(--fg)">
-          <div class="bars"><i style="height:5px"></i><i style="height:11px"></i><i style="height:18px"></i><i
-              style="height:8px"></i><i style="height:14px"></i><i style="height:6px"></i></div>
-          <span>Speaking</span><span class="fg2 num grow">2:14</span>
-          <div class="btn" style="height:32px">Mute</div>
-          <div class="btn danger" style="height:32px">End</div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-</div>
-<div class="row">
-
-  <!-- ============ macOS · Settings ============ -->
-  <div class="frame mac">
-    <div class="snav">
-      <div class="on">General</div>
-      <div>Voice</div>
-      <div>Devices</div>
-    </div>
-    <div class="main">
-      <div class="mhead" style="padding-right:12px"><span class="grow"></span>
-        <div class="ibtn">{{x:16}}</div>
-      </div>
-      <div style="padding:0 48px;max-width:720px;width:100%;margin:0 auto">
-        <div style="font-size:20px;line-height:26px;font-weight:600;padding:0 4px 20px">General</div>
-        <div class="label">Appearance</div>
-        <div class="group">
-          <div><span class="grow">Theme</span>
-            <div class="select">Follow system{{down:13}}</div>
+        <div class="composer">
+          <div class="ctrl" style="padding:8px 8px 8px 20px;gap:8px">
+            <div class="bars"><i style="height:5px"></i><i style="height:11px"></i><i style="height:18px"></i><i
+                style="height:8px"></i><i style="height:14px"></i><i style="height:6px"></i></div>
+            <span style="font-size:14px">Speaking</span><span class="fg2 num grow" style="font-size:14px">2:14</span>
+            <div class="btn">Mute</div>
+            <div class="btn danger">End</div>
           </div>
-        </div>
-        <div class="label" style="padding-top:24px">Machines</div>
-        <div class="group">
-          <div>
-            <div class="grow">
-              <div>mac-mini</div>
-              <div class="fg2" style="font-size:12px">This Mac</div>
-            </div>
-          </div>
-          <div>
-            <div class="grow">
-              <div>studio</div>
-              <div class="fg2" style="font-size:12px">studio.local:4800</div>
-            </div>
-            <div class="btn" style="height:28px;padding:0 12px">Remove</div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============ macOS · Bots, dark ============ -->
-  <div class="frame mac dark">
-    <div class="side">
-      <div class="stop">
-        <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i
-            style="background:#28c840"></i></div><span class="grow"></span>
-        <div class="ibtn">{{plus:16}}</div>
-      </div>
-      <div class="tabs">
-        <div class="tab">Sessions</div>
-        <div class="tab on">Bots</div>
-        <div class="tab">Inbox<div class="mark attention"></div>
-        </div>
-      </div>
-      <div class="shead">mac-mini</div>
-      <div class="item">
-        <div class="grow">
-          <div class="name cut">Pal</div>
-          <div class="d cut">opencode</div>
-        </div>
-        <div class="spin"></div>
-      </div>
-      <div class="item on">
-        <div class="grow">
-          <div class="name cut">Mail</div>
-          <div class="d cut">openai · gpt-5</div>
-        </div>
-        <div class="mark attention"></div>
-      </div>
-      <div class="item">
-        <div class="grow">
-          <div class="name cut">Ops</div>
-          <div class="d cut">codex · 2 routines</div>
-        </div>
-      </div>
-      <div class="shead" style="padding-top:16px">studio</div>
-      <div class="item">
-        <div class="grow">
-          <div class="name cut">Research</div>
-          <div class="d cut">xai · grok-4</div>
-        </div>
-      </div>
-      <div class="sfoot">
-        <div class="ibtn">{{sliders:16}}</div>
-      </div>
-    </div>
-    <div class="main">
-      <div class="mhead"><span class="name">Mail</span><span class="fg2 grow cut">openai · gpt-5</span>
-        <div class="ibtn">{{wave:16}}</div>
-        <div class="ibtn">{{clock:16}}</div>
-        <div class="ibtn">{{more:16}}</div>
-      </div>
-      <div class="log">
-        <div class="col">
-          <div class="you">Anything from the landlord this week? If the meter reading is due, reply with last month's
-            number.</div>
-          <div class="v">
-            <div class="step">mail: search</div>
-            <div class="step">mail: read_message</div>
-          </div>
-          <div class="bot">One mail, from Tuesday: the meter reading is due <b>Friday</b>. Last month you sent 48 213
-            kWh. I drafted the reply with that number.</div>
-          <div class="card">
-            <div>
-              <div class="title">mail: send_mail</div>
-              <div class="sub">Mail asks before it does this</div>
-            </div>
-            <div class="well mono">
-              <div>{</div>
-              <div>&nbsp;&nbsp;"to": "landlord@example.com",</div>
-              <div>&nbsp;&nbsp;"subject": "Re: Meter reading due Friday",</div>
-              <div>&nbsp;&nbsp;"body": "Hello, the reading is 48 213 kWh. Best, Shohei"</div>
-              <div>}</div>
-            </div>
-            <div class="h" style="gap:8px;justify-content:flex-end">
-              <div class="btn">Deny</div>
-              <div class="btn primary">Allow</div>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div class="dock">
-        <div class="composer"><span class="grow">Message Mail</span>
-          <div class="send">{{stop:14}}</div>
         </div>
       </div>
     </div>

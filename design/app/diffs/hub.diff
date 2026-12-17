@@ -1,0 +1,14 @@
+@@ -88,8 +88,12 @@
+ #[tokio::test]
+-async fn hanging_up_ends_the_call() {
++async fn hanging_up_ends_the_call_at_the_provider() {
+     let hub = Hub::start_for_test().await;
++    let provider = FakeRealtime::listen().await;
++    hub.set_voice_provider(provider.url()).await;
+     let call = hub.call("Pal").await;
+     call.hang_up().await.unwrap();
+-    assert!(call.ended())
++    assert!(call.ended());
++    assert!(provider.closed_within(Duration::from_secs(1)).await);
++    assert_eq!(hub.calls().await.len(), 0);
+ }

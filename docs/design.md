@@ -294,8 +294,11 @@ A sidebar with two tabs, the same on macOS and Android.
 - **Inbox**: sessions waiting for an answer and approvals waiting for a
   decision, from every machine.
 
-A session's main pane shows the real terminal on macOS and a text rendering
-on Android. A bot's main pane is the same chat everywhere.
+A bot's main pane is the same chat everywhere. A session's main pane is its
+chat; on macOS and Linux a right-hand pane beside it holds the session's
+Terminal, Files and Diff as tabs, and on Android the same tabs are a screen
+pushed from the session. How all of it looks, with tokens, sizes and every
+piece, is in [visual-design.md](visual-design.md).
 
 ## Notifications on Android
 

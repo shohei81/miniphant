@@ -1,0 +1,11 @@
+@@ -212,6 +212,10 @@ impl Call {
+     pub async fn hang_up(&mut self) -> Result<()> {
+         self.state = State::Ending;
+-        self.device.close().await
++        self.device.close().await?;
++        if let Some(mut provider) = self.provider.take() {
++            provider.close(CloseCode::Normal).await?;
++        }
++        Ok(())
+     }
+ 
