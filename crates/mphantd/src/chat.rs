@@ -1188,7 +1188,12 @@ impl Hub {
         };
         let log = bot.dir.join("engine.log");
         let forms = asking.is_some_and(|asking| asking.forms);
-        let mut agent = acp::Agent::start(&command, bot.workdir(), &env, &log, forms).await?;
+        #[cfg(debug_assertions)]
+        let timeouts = acp::Timeouts::from_env();
+        #[cfg(not(debug_assertions))]
+        let timeouts = acp::Timeouts::default();
+        let mut agent =
+            acp::Agent::start_within(&command, bot.workdir(), &env, &log, forms, timeouts).await?;
         // A harness may start its MCP servers with an environment of its own,
         // so the server is told which login is the bot's.
         let servers = json!([{

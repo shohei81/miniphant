@@ -32,8 +32,10 @@ const SAID_LINES: usize = 6;
 pub struct Timeouts {
     /// For `initialize`.
     pub start: Duration,
-    /// For opening a session (new, resumed or loaded) and changing its mode.
+    /// For opening a session (new, resumed or loaded).
     pub open: Duration,
+    /// For changing a session's mode, which the agent answers at once.
+    pub mode: Duration,
 }
 
 impl Default for Timeouts {
@@ -42,6 +44,30 @@ impl Default for Timeouts {
             // A harness may have to be downloaded on first use.
             start: Duration::from_secs(180),
             open: Duration::from_secs(60),
+            mode: Duration::from_secs(15),
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Timeouts {
+    /// The defaults, each overridden in milliseconds by
+    /// `MPHANTD_ACP_START_MS`, `MPHANTD_ACP_OPEN_MS` or `MPHANTD_ACP_MODE_MS`
+    /// so tests can wait them out quickly. Release builds always use the
+    /// defaults.
+    pub fn from_env() -> Self {
+        let read = |name: &str, default: Duration| match std::env::var(name) {
+            Ok(ms) => Duration::from_millis(
+                ms.parse()
+                    .unwrap_or_else(|_| panic!("{name} is not a number of milliseconds: {ms:?}")),
+            ),
+            Err(_) => default,
+        };
+        let default = Self::default();
+        Self {
+            start: read("MPHANTD_ACP_START_MS", default.start),
+            open: read("MPHANTD_ACP_OPEN_MS", default.open),
+            mode: read("MPHANTD_ACP_MODE_MS", default.mode),
         }
     }
 }
@@ -74,23 +100,14 @@ pub struct Agent {
     /// Where the harness's error output goes.
     log: PathBuf,
     open_timeout: Duration,
+    mode_timeout: Duration,
 }
 
 impl Agent {
-    /// Starts the harness and agrees on the protocol. Its error output
-    /// goes to `log`. With `forms` the agent is told it may ask in a form
-    /// (ACP's unstable `elicitation`), which only an approval may use.
-    pub async fn start(
-        command: &[String],
-        cwd: &Path,
-        env: &[(&str, &str)],
-        log: &Path,
-        forms: bool,
-    ) -> Result<Self> {
-        Self::start_within(command, cwd, env, log, forms, Timeouts::default()).await
-    }
-
-    /// [`Agent::start`], giving the agent `timeouts` to answer.
+    /// Starts the harness and agrees on the protocol, giving the agent
+    /// `timeouts` to answer. Its error output goes to `log`. With `forms`
+    /// the agent is told it may ask in a form (ACP's unstable
+    /// `elicitation`), which only an approval may use.
     pub async fn start_within(
         command: &[String],
         cwd: &Path,
@@ -140,6 +157,7 @@ impl Agent {
             can_resume: false,
             log: log_path.to_owned(),
             open_timeout: timeouts.open,
+            mode_timeout: timeouts.mode,
         };
         // The hub offers the agent neither its files nor a terminal: a
         // harness has its own, and the hub's are not the bot's to use.
@@ -361,13 +379,13 @@ impl Agent {
     /// that refuses it, or does not have it, fails here.
     pub async fn set_mode(&mut self, session: &str, mode: &str) -> Result<()> {
         let params = json!({"sessionId": session, "modeId": mode});
-        match timeout(self.open_timeout, self.request("session/set_mode", params)).await {
+        match timeout(self.mode_timeout, self.request("session/set_mode", params)).await {
             Ok(Ok(_)) => Ok(()),
             Ok(Err(e)) => Err(explained(e, &self.log)),
             Err(_) => {
                 let e = anyhow!(
                     "the harness did not change its mode within {}",
-                    spoken(self.open_timeout)
+                    spoken(self.mode_timeout)
                 );
                 Err(timed_out(e, &self.log))
             }
@@ -646,6 +664,7 @@ mod tests {
     const SOON: Timeouts = Timeouts {
         start: Duration::from_secs(1),
         open: Duration::from_secs(1),
+        mode: Duration::from_secs(1),
     };
     /// An agent that reads a request and never answers it, for far longer
     /// than [`SOON`].

@@ -24,7 +24,8 @@ fn send(message: &Value) {
 /// with `offline` it cannot reach its provider to open any session,
 /// with `forgetful` it cannot load a session it had before, with `stubborn`
 /// it refuses to change its mode, with `fickle` it changes it only once,
-/// and with `stalled` it never answers a request to load a session.
+/// with `stalled` it never answers a request to load a session, and with
+/// `stalled-new` it never answers a request to open a new one.
 pub fn agent(args: &[String]) {
     let extra = &args[1..];
     Agent {
@@ -39,6 +40,7 @@ pub fn agent(args: &[String]) {
         locked: extra == ["locked"],
         offline: extra == ["offline"],
         stalled: extra == ["stalled"],
+        stalled_new: extra == ["stalled-new"],
     }
     .run();
 }
@@ -51,6 +53,7 @@ struct Agent {
     locked: bool,
     offline: bool,
     stalled: bool,
+    stalled_new: bool,
 }
 
 impl Agent {
@@ -119,6 +122,9 @@ impl Agent {
                 }
                 "session/new" | "session/load" if self.offline => {
                     error(-32603, "network connection lost");
+                }
+                "session/new" if self.stalled_new => {
+                    self.note(&["stalled-new", params["cwd"].as_str().unwrap()]);
                 }
                 "session/new" => {
                     self.opened(&method, &params);
