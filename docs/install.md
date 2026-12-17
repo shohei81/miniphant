@@ -291,8 +291,9 @@ clients that may call a bot's tools, each with its kind (`token` or
   bot's clients, so this is a bot whose directory was deleted by hand. The
   hub refuses its calls, and a bot made again under that name refuses it
   too, since a client is bound to the bot it was made for, not its name.
-  The fix is `mphd mcp token revoke <client>` or `mphd mcp oauth revoke
-  <client>`.
+  The warning gives the same fix as the hub's log: make the bot again,
+  then make the client again (`mphd mcp token revoke <client>`, then
+  `mphd mcp token new …` with its tools, or the same for `oauth`).
 - **A client the hub refuses** although its bot exists: the bot was
   deleted by hand and made again, or the client is from Miniphant 0.1.3 or
   earlier and not provably for this bot. The warning gives the hub's reason

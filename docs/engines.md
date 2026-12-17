@@ -89,13 +89,16 @@ Everything becomes `ChatMessage`s through `chat::Reply`:
   removed, quoted in the error, which `mph bot details` and the apps'
   Details show. Those words mark the kind (sign-in for "not logged in",
   "api key" and the like; network for "connection", "timed out") unless
-  the agent's own reply already did, as ACP's `auth_required` does;
+  the agent's own reply already did, as ACP's `auth_required` does; a
+  harness that does not answer in time and printed nothing naming a cause
+  is unavailable;
 - a harness that refuses to resume or load the saved session: when the
   error's kind is sign-in, a missing or refused key, quota, rate limit,
   network or unavailable, a new session would fail the same way, so none
   is opened: the turn ends in that problem and the saved session is kept,
   to be continued once that is put right (`acp.rs`
-  `beyond_the_session`). Any other refusal is only logged, and a new
+  `beyond_the_session`; a hub test checks the session is kept when resuming
+  fails for sign-in or network). Any other refusal is only logged, and a new
   session is opened instead.
 
 ## What the hub guarantees

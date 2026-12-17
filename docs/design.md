@@ -105,9 +105,11 @@ required", the provider's HTTP status and error body (402 and 429 are told
 apart by the provider's error code, since some use 429 for an empty account),
 a broken or silent connection, the finish or stop reason, a stop request.
 The error itself goes to `problems.jsonl`, with keys and tokens removed, and
-is read with `Command::ProblemDetail`. A long error keeps its last 4,000
-characters, where errors say why, after a leading `[…earlier detail cut]`;
-keys are removed before the cut, so none survives as a fragment.
+is read with `Command::ProblemDetail`. A long error keeps at most its last
+4,000 characters, where errors say why, starting at a line, else a word,
+within 200 characters after the cut, led by a count of what was dropped:
+`[…1,234 earlier characters cut] `. Keys are removed before the cut, so
+none survives as a fragment.
 `Command::Retry` gives the engine the failed turn's input again; the record
 keeps that input, so a routine or a
 task handed over from a call is retried as it was given. Voice calls report
@@ -401,6 +403,13 @@ through `mphant_client::Client::notify` and returns that id, none from an
 older hub; a refusal is `HubError::Refused`, and any other answer a
 `Protocol` error (the Linux app sends no notices); `mph notify --json`
 prints the notice with it.
+
+**Commands with an answer.** The FFI reads no reply itself: opening a
+session, a session's pending question and its answer, a folder's files, a
+file's text, a turn's diff and the skills each go through a typed method
+of `mphant_client::Client` (`replies.rs`). A refusal is
+`HubError::Refused` in the hub's words; an answer of the wrong kind is a
+`Protocol` error.
 
 **Keep-alive.** `mphant_client::Client` pings the hub after 20 s without a
 word from it, and counts the connection as lost when 10 s more pass without
