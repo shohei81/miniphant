@@ -4,10 +4,12 @@
 //! the page (`fixtures/browser/shop.jpg`). It listens on every interface and
 //! writes pairing links into `MPH_STANDIN_DIR`: `link` for this computer and
 //! `link-docker` for a container on it. It runs until `stop` appears there,
-//! or for ten minutes.
+//! or for ten minutes; `MPH_STANDIN_MINUTES=<n>` sets another limit, and
+//! `MPH_STANDIN_MINUTES=0` keeps it running until `stop` appears.
 //!
 //! ```sh
 //! MPH_STANDIN_DIR=/tmp/standin cargo test -p mphantd --test hub standin -- --ignored --nocapture
+//! MPH_STANDIN_DIR=/tmp/standin MPH_STANDIN_MINUTES=0 cargo test -p mphantd --test hub standin -- --ignored --nocapture
 //! ```
 
 use super::*;
@@ -25,12 +27,69 @@ fn skill(home: &Path, name: &str, description: &str) {
     .unwrap();
 }
 
+/// How long the stand-in runs, from `MPH_STANDIN_MINUTES`: unset is ten
+/// minutes, `0` is until told to stop (`None`).
+fn lifetime(minutes: Option<&str>) -> Result<Option<Duration>, String> {
+    let Some(minutes) = minutes else {
+        return Ok(Some(Duration::from_secs(600)));
+    };
+    match minutes.trim().parse::<u64>() {
+        Ok(0) => Ok(None),
+        Ok(n) => Ok(Some(Duration::from_secs(n * 60))),
+        Err(_) => Err(format!(
+            "MPH_STANDIN_MINUTES={minutes:?}: not a whole number of minutes"
+        )),
+    }
+}
+
+/// Waits until `stop` exists, `done` says so, or `limit` (if any) passes.
+async fn run_until(stop: &Path, limit: Option<Duration>, tick: Duration, done: impl Fn() -> bool) {
+    let deadline = limit.map(|limit| tokio::time::Instant::now() + limit);
+    while !stop.exists() && !done() && deadline.is_none_or(|d| tokio::time::Instant::now() < d) {
+        tokio::time::sleep(tick).await;
+    }
+}
+
+#[test]
+fn standin_lifetime() {
+    assert_eq!(lifetime(None), Ok(Some(Duration::from_secs(600))));
+    assert_eq!(lifetime(Some("0")), Ok(None));
+    assert_eq!(lifetime(Some(" 3 ")), Ok(Some(Duration::from_secs(180))));
+    assert!(lifetime(Some("forever")).is_err());
+    assert!(lifetime(Some("-1")).is_err());
+}
+
+#[tokio::test]
+async fn standin_runs_until_stop() {
+    let dir = Home::new("standin-stop");
+    let stop = dir.0.join("stop");
+    let tick = Duration::from_millis(5);
+    // A limit ends it.
+    let started = std::time::Instant::now();
+    run_until(&stop, Some(Duration::from_millis(30)), tick, || false).await;
+    assert!(started.elapsed() >= Duration::from_millis(30));
+    // Without one, only `stop` does.
+    let waiting = tokio::spawn({
+        let stop = stop.clone();
+        async move { run_until(&stop, None, tick, || false).await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!waiting.is_finished());
+    std::fs::write(&stop, "").unwrap();
+    tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
 #[tokio::test]
 #[ignore = "a hub for the apps' pictures; runs until told to stop"]
 async fn standin() {
     let Some(out) = std::env::var_os("MPH_STANDIN_DIR").map(PathBuf::from) else {
         return;
     };
+    let minutes = std::env::var("MPH_STANDIN_MINUTES").ok();
+    let limit = lifetime(minutes.as_deref()).unwrap();
     std::fs::create_dir_all(&out).unwrap();
     let home = Home::new("standin");
     super::browser::install(&home.0, true);
@@ -115,12 +174,10 @@ async fn standin() {
     );
 
     let stop = out.join("stop");
-    for _ in 0..600 {
-        if stop.exists() || asking.is_finished() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_secs(1)).await;
-    }
+    run_until(&stop, limit, Duration::from_secs(1), || {
+        asking.is_finished()
+    })
+    .await;
     asking.abort();
     // Before its home is removed.
     hub.abort();
