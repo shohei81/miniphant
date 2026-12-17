@@ -361,6 +361,11 @@ fn compacted(key: String, at: i64, trigger: Option<&str>) -> Event {
         Some(trigger) if !trigger.is_empty() => format!("compact: {}", shorten(trigger, MAX_TITLE)),
         _ => "compact".to_owned(),
     };
+    step(key, at, text)
+}
+
+/// A finished step the harness took by itself.
+fn step(key: String, at: i64, text: String) -> Event {
     Event::Put {
         key,
         at,
@@ -500,7 +505,8 @@ struct OmpEntry {
 
 /// omp: a `title` line, the `session` header, then entries such as
 /// `{"type":"message","id":…,"parentId":…,"message":{"role":…,"content":[…]}}`.
-/// Only the branch omp is on is the conversation ([`Tree`]).
+/// Only the branch omp is on is the conversation ([`Tree`]), from after
+/// the latest `/clear` on it.
 fn omp(line: &[u8], events: &mut Vec<Event>, tree: &mut Tree) {
     let Ok(entry) = serde_json::from_slice::<OmpEntry>(line) else {
         return;
@@ -523,6 +529,9 @@ struct Node {
     parent: Option<String>,
     /// What it says, said again when its branch is the conversation again.
     made: Vec<Event>,
+    /// A `/clear` (`reset_boundary`): what comes before it on its branch
+    /// is out of the conversation.
+    reset: bool,
 }
 
 /// omp's entries form a tree: each names the one it follows (`parentId`,
@@ -532,9 +541,12 @@ struct Node {
 /// for a late model call; if that one is not known, the latest entry that
 /// names none. Going on from an entry off the path (`/tree`, a branch
 /// summary) switches branches: what only the old path held is taken out,
-/// and what the new one holds after where they part is said again. An
-/// entry whose parent was not read (a line skipped, or before the first
-/// read) follows the leaf; one whose id was read already is left out.
+/// and what the new one holds after where they part is said again. What
+/// the path holds up to its latest `/clear` is not said; a path with
+/// another latest `/clear` takes out all that was said and says what it
+/// shows from the start. An entry whose parent was not read (a line
+/// skipped, or before the first read) follows the leaf; one whose id was
+/// read already is left out.
 #[derive(Default)]
 struct Tree {
     nodes: HashMap<String, Node>,
@@ -548,6 +560,9 @@ struct Tree {
     first: usize,
     /// The latest entry that is the leaf by itself.
     latest: Option<String>,
+    /// The place after the latest `/clear` on `path`, where what is said
+    /// starts; at most `first` without one.
+    cleared: usize,
 }
 
 impl Tree {
@@ -555,11 +570,13 @@ impl Tree {
     /// changes in the conversation.
     fn add(&mut self, entry: OmpEntry, mut made: Vec<Event>, events: &mut Vec<Event>) {
         let OmpEntry {
+            kind,
             id,
             parent_id,
             active_leaf_id: leaf,
             ..
         } = entry;
+        let reset = kind == "reset_boundary";
         if self.nodes.contains_key(&id) {
             return;
         }
@@ -577,7 +594,14 @@ impl Tree {
                 text.push('…');
             }
         }
-        self.nodes.insert(id.clone(), Node { parent, made });
+        self.nodes.insert(
+            id.clone(),
+            Node {
+                parent,
+                made,
+                reset,
+            },
+        );
         self.order.push_back(id.clone());
         if leaf.as_ref().is_none_or(|leaf| leaf.as_ref() == Some(&id)) {
             self.latest = Some(id.clone());
@@ -655,40 +679,66 @@ impl Tree {
                 }
             }
         }
-        let old: Vec<String> = self.path.drain(from - self.first..).collect();
-        let mut gone = Vec::new();
-        for id in &old {
-            self.places.remove(id);
-            let made = self.nodes.get(id).map(|node| node.made.as_slice());
-            gone.extend(
-                made.unwrap_or_default()
-                    .iter()
-                    .filter_map(|event| match event {
-                        Event::Put { key, .. } => Some(key.clone()),
-                        _ => None,
-                    }),
-            );
+        // Where what is said starts, on the old path and on the new one.
+        let reset = |id: &String| self.nodes.get(id).is_some_and(|node| node.reset);
+        let was = self.cleared.max(self.first);
+        let mut cleared = if was <= kept {
+            was
+        } else {
+            (self.first..kept)
+                .rev()
+                .find(|&place| reset(&self.path[place - self.first]))
+                .map_or(self.first, |place| place + 1)
+        };
+        if let Some(newest) = new.iter().position(reset) {
+            cleared = kept + new.len() - newest;
         }
+        // The same `/clear`: only what changed after where the paths part
+        // is taken out and said again. Another: all of it.
+        let start = if cleared == was { from } else { self.first };
+        let gone: Vec<String> = self
+            .path
+            .range(start.max(was) - self.first..)
+            .filter_map(|id| self.nodes.get(id))
+            .flat_map(|node| &node.made)
+            .filter_map(|event| match event {
+                Event::Put { key, .. } => Some(key.clone()),
+                _ => None,
+            })
+            .collect();
         if !gone.is_empty() {
             events.push(Event::Rewind { keys: gone });
         }
+        let old: Vec<String> = self.path.drain(from - self.first..).collect();
+        for id in &old {
+            self.places.remove(id);
+        }
         let again = old.into_iter().take(kept - from);
         for id in again.chain(new.into_iter().rev()) {
-            if let Some(node) = self.nodes.get(&id) {
-                events.extend(node.made.iter().cloned());
-            }
             self.places.insert(id.clone(), self.first + self.path.len());
             self.path.push_back(id);
+        }
+        self.cleared = cleared;
+        for id in self.path.range(start.max(cleared) - self.first..) {
+            if let Some(node) = self.nodes.get(id) {
+                events.extend(node.made.iter().cloned());
+            }
         }
     }
 }
 
-/// The messages one omp entry makes.
+/// The messages one omp entry makes. A compaction and the summary of a
+/// branch left by `/tree` show as steps, in place of the summary omp wrote.
 fn omp_entry(entry: &OmpEntry, events: &mut Vec<Event>) {
-    if entry.kind != "message" {
-        return;
-    }
     let at = time(entry.timestamp.as_deref());
+    match entry.kind.as_str() {
+        "message" => {}
+        "compaction" => return events.push(compacted(entry.id.clone(), at, None)),
+        "branch_summary" => {
+            return events.push(step(entry.id.clone(), at, "branch summary".to_owned()));
+        }
+        _ => return,
+    }
     let message = &entry.message;
     let id = entry.id.clone();
     match message["role"].as_str() {
@@ -2395,7 +2445,12 @@ mod tests {
 
     /// The fixture's lines up to and including the one with `id`.
     fn omp_tree_until(id: &str) -> String {
-        let text = fixture("omp-tree.jsonl");
+        omp_until("omp-tree.jsonl", id)
+    }
+
+    /// The lines of fixture `name` up to and including the one with `id`.
+    fn omp_until(name: &str, id: &str) -> String {
+        let text = fixture(name);
         let at = text.find(&format!(r#""id":"{id}""#)).unwrap();
         let end = text[at..].find('\n').unwrap() + at + 1;
         text[..end].to_owned()
@@ -2418,6 +2473,7 @@ mod tests {
         let second = [
             line(Role::User, "say one"),
             line(Role::Bot, "one."),
+            line(Role::Action, "branch summary"),
             line(Role::User, "say two"),
             line(Role::Bot, "two."),
         ];
@@ -2427,6 +2483,82 @@ mod tests {
         let mut last = first.to_vec();
         last.extend([line(Role::User, "say three"), line(Role::Bot, "three.")]);
         assert_eq!(read("a000000d"), last);
+    }
+
+    #[test]
+    fn omp_shows_compactions_as_steps_and_starts_over_after_a_clear() {
+        // "say one", a compaction, "say two", `/clear` and "say three",
+        // then `/tree` back to "two." with a summary and "say four".
+        let read = |id| shown(&read_all(Format::Omp, &omp_until("omp-clear.jsonl", id)));
+        let before = [
+            line(Role::User, "say one"),
+            line(Role::Bot, "one."),
+            line(Role::Action, "compact"),
+            line(Role::User, "say two"),
+            line(Role::Bot, "two."),
+        ];
+        assert_eq!(read("c0000006"), before);
+        assert_eq!(read("c0000007"), []);
+        assert_eq!(
+            read("c0000009"),
+            [line(Role::User, "say three"), line(Role::Bot, "three.")]
+        );
+        // Back on a branch without the `/clear`, what came before it is
+        // the conversation again.
+        let mut after = before.to_vec();
+        after.extend([
+            line(Role::Action, "branch summary"),
+            line(Role::User, "say four"),
+            line(Role::Bot, "four."),
+        ]);
+        assert_eq!(read("c000000c"), after);
+    }
+
+    #[test]
+    fn an_omp_clear_reaches_a_follower_as_cleared_then_what_follows() {
+        let home = scratch("omp-clear-follow");
+        let roots = Roots {
+            omp: home.join("omp/sessions"),
+            ..Roots::of(&home)
+        };
+        let path = roots.omp.join("-work-proj/2026_01c4d5e6.jsonl");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = omp_until("omp-clear.jsonl", "c0000009");
+        let cut = omp_until("omp-clear.jsonl", "c0000006").len();
+        fs::write(&path, &text[..cut]).unwrap();
+        let reference = Reference {
+            session: AgentSession {
+                agent: "omp".into(),
+                kind: "path".into(),
+                value: path.to_str().unwrap().into(),
+            },
+            cwd: Some("/work/proj".into()),
+        };
+        let follower = Follower::default();
+        let mut heard = Vec::new();
+        follower.poll(Some(&reference), &roots, |rev, update| {
+            heard.push((rev, update))
+        });
+        assert_eq!(follower.history(KEPT).1.len(), 5);
+        heard.clear();
+
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, &text.as_bytes()[cut..]).unwrap();
+        follower.poll(Some(&reference), &roots, |rev, update| {
+            heard.push((rev, update))
+        });
+        let (cleared, rest) = heard.split_first().unwrap();
+        assert!(matches!(cleared.1, Update::Cleared));
+        let after: Vec<ChatMessage> = rest
+            .iter()
+            .map(|(_, update)| match update {
+                Update::Message(message) => message.clone(),
+                Update::Cleared => panic!("cleared twice"),
+            })
+            .collect();
+        assert_eq!(texts(&after), ["say three", "three."]);
+        assert_eq!(follower.history(KEPT).1, after);
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
