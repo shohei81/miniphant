@@ -287,11 +287,20 @@ clients that may call a bot's tools, each with its kind (`token` or
 - **Remote MCP on, but useless:** the relay did not say when the hub
   registered that it is one you deployed yourself, so it carries no MCP; or
   no client has a token or an OAuth registration.
-- **A client whose bot is gone.** `mph bot remove` revokes a bot's clients,
-  so this is a bot whose directory was deleted by hand. Their calls fail,
-  and a bot made again under that name refuses their tokens, since a client
-  is bound to the bot it was made for, not its name. The fix is `mphd mcp
-  token revoke <client>` or `mphd mcp oauth revoke <client>`.
+- **A client whose bot no longer exists.** `mph bot remove` revokes a
+  bot's clients, so this is a bot whose directory was deleted by hand. The
+  hub refuses its calls, and a bot made again under that name refuses it
+  too, since a client is bound to the bot it was made for, not its name.
+  The fix is `mphd mcp token revoke <client>` or `mphd mcp oauth revoke
+  <client>`.
+- **A client the hub refuses** although its bot exists: the bot was
+  deleted by hand and made again, or the client is from Miniphant 0.1.3 or
+  earlier and not provably for this bot. The warning gives the hub's reason
+  and the exact commands that make the client again (revoke, then `new`
+  with its tools, and for OAuth its redirect URIs and `--secret`); give the
+  agent the new token or client id. `mphd doctor --json` marks such clients
+  with `refused`, the reason, in `remote.clients` (null
+  when the hub accepts it).
 - **A file that cannot be read:** `relay.toml`, `mcp-clients.json` or
   `mcp-oauth.json`.
 
