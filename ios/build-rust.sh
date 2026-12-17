@@ -50,8 +50,11 @@ PATH="$(dirname "$(rustup which --toolchain stable cargo)"):$PATH"
 export PATH
 
 cd "$repo"
+# Only the static library is used, which rustc never strips; Cargo's default
+# would strip the cdylib and the bindgen binary built alongside it, with a
+# rust-objcopy that some rustup toolchains cannot start.
 for target in $targets; do
-    CARGO_PROFILE_RELEASE_STRIP=debuginfo cargo build --locked --release \
+    CARGO_PROFILE_RELEASE_STRIP=false cargo build --locked --release \
         --package mphant-ffi --target "$target"
 done
 

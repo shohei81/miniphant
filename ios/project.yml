@@ -49,8 +49,11 @@ targets:
       - path: ../apple/Sources/HubSession
     dependencies:
       - target: MphantFFI
+      # Built against, not linked: a static framework would carry its own
+      # copy of the rules into the app, which links them too.
       - package: MiniphantShared
         product: ConnectionRules
+        link: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(MPH_BUNDLE_ID).hubsession
