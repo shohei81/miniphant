@@ -547,6 +547,17 @@ pub enum Answered {
     Changed { question: Option<Question> },
 }
 
+impl From<mphant_client::Answered> for Answered {
+    fn from(answered: mphant_client::Answered) -> Self {
+        match answered {
+            mphant_client::Answered::Pressed => Self::Pressed,
+            mphant_client::Answered::Changed(question) => Self::Changed {
+                question: question.map(Into::into),
+            },
+        }
+    }
+}
+
 #[derive(uniffi::Enum)]
 pub enum ChatRole {
     User,
@@ -835,20 +846,8 @@ pub enum HubError {
 /// the hub is too old to read it.
 const QUESTION_LINES: u32 = 40;
 
-/// The error for an answer that is not the one asked for.
-fn refused(answer: ServerMessage) -> HubError {
-    match answer {
-        ServerMessage::Failed { message, .. } => HubError::Refused { message },
-        other => HubError::Refused {
-            message: format!("unexpected answer: {other:?}"),
-        },
-    }
-}
-
-/// The notice a [`Command::Notify`] showed, from the client's reading of it.
-fn notice_shown(
-    answer: mphant_client::Result<Result<Option<u64>, String>>,
-) -> Result<Option<u64>, HubError> {
+/// What the client read from the hub's answer, or the hub's refusal.
+fn reply<T>(answer: mphant_client::Result<Result<T, String>>) -> Result<T, HubError> {
     answer?.map_err(|message| HubError::Refused { message })
 }
 
@@ -1413,29 +1412,20 @@ impl Hub {
         text: Option<String>,
     ) -> Result<OpenedSession, HubError> {
         let text = text.filter(|_| harness.is_some());
-        let whole = Command::NewSession {
-            cwd: cwd.clone(),
-            harness: harness.clone(),
-            text: text.clone(),
-        };
         // A hub that would drop the message gets it as a prompt after.
-        let (command, prompt) = match self.knows(&whole) {
-            true => (whole, None),
-            false => (
-                Command::NewSession {
-                    cwd,
-                    harness,
-                    text: None,
-                },
-                text,
-            ),
+        // Only the kind of command, and whether it has a message, matter
+        // to `knows`.
+        let with_message = Command::NewSession {
+            cwd: String::new(),
+            harness: None,
+            text: Some(String::new()),
         };
-        let (session, unsent) = match self.client.call(command).await? {
-            ServerMessage::SessionOpened {
-                session, unsent, ..
-            } => (session, unsent),
-            other => return Err(refused(other)),
+        let (text, prompt) = match self.knows(&with_message) {
+            true => (text, None),
+            false => (None, text),
         };
+        let mphant_client::Opened { session, unsent } =
+            reply(self.client.open_session(cwd, harness, text).await)?;
         let unsent = match prompt {
             Some(text) => match self.prompt(session.clone(), text).await {
                 Ok(()) => None,
@@ -1456,10 +1446,7 @@ impl Hub {
         if !self.knows(&command) {
             return self.question_read_here(&session).await;
         }
-        match self.client.call(command).await? {
-            ServerMessage::Question { question, .. } => Ok(question.map(Into::into)),
-            other => Err(refused(other)),
-        }
+        Ok(reply(self.client.question(session).await)?.map(Into::into))
     }
 
     /// Presses `keys` in the session's terminal if it still asks the
@@ -1472,19 +1459,14 @@ impl Hub {
         seen: String,
         keys: Vec<String>,
     ) -> Result<Answered, HubError> {
+        // Only the kind of command matters to `knows`.
         let command = Command::Answer {
-            session: session.clone(),
-            seen: seen.clone(),
-            keys: keys.clone(),
+            session: String::new(),
+            seen: String::new(),
+            keys: Vec::new(),
         };
         if self.knows(&command) {
-            return match self.client.call(command).await? {
-                ServerMessage::Done { .. } => Ok(Answered::Pressed),
-                ServerMessage::Question { question, .. } => Ok(Answered::Changed {
-                    question: question.map(Into::into),
-                }),
-                other => Err(refused(other)),
-            };
+            return reply(self.client.answer(session, seen, keys).await).map(Into::into);
         }
         // An older hub cannot check; this side does, just before.
         let now = self.question_read_here(&session).await.unwrap_or(None);
@@ -1509,51 +1491,20 @@ impl Hub {
     /// (empty for the folder itself). What git ignores is left out. Needs a
     /// hub of protocol 14.
     pub async fn files(&self, session: String, path: String) -> Result<Folder, HubError> {
-        match self.client.call(Command::Files { session, path }).await? {
-            ServerMessage::Files {
-                path,
-                entries,
-                truncated,
-                ..
-            } => Ok(Folder {
-                path,
-                entries: entries.into_iter().map(Into::into).collect(),
-                truncated,
-            }),
-            other => Err(refused(other)),
-        }
+        reply(self.client.files(session, path).await).map(Into::into)
     }
 
     /// A file of the session's working folder, `path` as in `files`.
     /// Needs a hub of protocol 14.
     pub async fn read_file(&self, session: String, path: String) -> Result<FileText, HubError> {
-        match self
-            .client
-            .call(Command::ReadFile { session, path })
-            .await?
-        {
-            ServerMessage::FileText {
-                path, size, body, ..
-            } => Ok(FileText {
-                path,
-                size,
-                body: body.into(),
-            }),
-            other => Err(refused(other)),
-        }
+        reply(self.client.read_file(session, path).await).map(Into::into)
     }
 
     /// What changed in the session's working folder: the working tree
     /// against `HEAD` without `turn`, or during that turn. Needs a hub of
     /// protocol 14.
     pub async fn diff(&self, session: String, turn: Option<u32>) -> Result<Changes, HubError> {
-        match self.client.call(Command::Diff { session, turn }).await? {
-            ServerMessage::Diff { files, turns, .. } => Ok(Changes {
-                files: files.into_iter().map(Into::into).collect(),
-                turns: turns.into_iter().map(Into::into).collect(),
-            }),
-            other => Err(refused(other)),
-        }
+        reply(self.client.diff(session, turn).await).map(Into::into)
     }
 
     /// The last `lines` lines of the session's terminal.
@@ -1987,12 +1938,10 @@ impl Hub {
     /// The skills on the hub, by name. Read-only devices may ask. Needs a
     /// hub of protocol 16.
     pub async fn skills(&self) -> Result<Vec<SkillInfo>, HubError> {
-        match self.client.call(Command::Skills).await? {
-            ServerMessage::Skills { skills, .. } => {
-                Ok(skills.into_iter().map(Into::into).collect())
-            }
-            other => Err(refused(other)),
-        }
+        Ok(reply(self.client.skills().await)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
     }
 
     /// Chooses the skills a bot may use, by name; `None` for every one the
@@ -2176,7 +2125,7 @@ impl Hub {
     /// another device's notice with the same words; none from a hub too
     /// old to name it.
     pub async fn notify(&self, title: String, body: String) -> Result<Option<u64>, HubError> {
-        notice_shown(self.client.notify(title, body).await)
+        reply(self.client.notify(title, body).await)
     }
 
     /// Says the conversation with `bot` is seen on this device down to its
@@ -2466,16 +2415,14 @@ mod tests {
     }
 
     #[test]
-    fn notify_answers_with_the_notice_it_showed() {
-        assert_eq!(notice_shown(Ok(Ok(Some(17)))).unwrap(), Some(17));
-        // An older hub does not name it.
-        assert_eq!(notice_shown(Ok(Ok(None))).unwrap(), None);
+    fn replies_keep_the_hubs_refusal_apart_from_the_connections_error() {
+        assert_eq!(reply(Ok(Ok(Some(17)))).unwrap(), Some(17));
         assert!(matches!(
-            notice_shown(Ok(Err("no".into()))),
+            reply::<()>(Ok(Err("no".into()))),
             Err(HubError::Refused { message }) if message == "no"
         ));
         assert!(matches!(
-            notice_shown(Err(mphant_client::Error::Protocol("x".into()))),
+            reply::<()>(Err(mphant_client::Error::Protocol("x".into()))),
             Err(HubError::Protocol { message }) if message == "x"
         ));
     }

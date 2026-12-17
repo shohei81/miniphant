@@ -116,6 +116,35 @@ impl From<protocol::FileEntry> for FileEntry {
     }
 }
 
+impl From<mphant_client::Folder> for Folder {
+    fn from(f: mphant_client::Folder) -> Self {
+        Self {
+            path: f.path,
+            entries: f.entries.into_iter().map(Into::into).collect(),
+            truncated: f.truncated,
+        }
+    }
+}
+
+impl From<mphant_client::FileText> for FileText {
+    fn from(f: mphant_client::FileText) -> Self {
+        Self {
+            path: f.path,
+            size: f.size,
+            body: f.body.into(),
+        }
+    }
+}
+
+impl From<mphant_client::Changes> for Changes {
+    fn from(c: mphant_client::Changes) -> Self {
+        Self {
+            files: c.files.into_iter().map(Into::into).collect(),
+            turns: c.turns.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 impl From<protocol::FileBody> for FileBody {
     fn from(body: protocol::FileBody) -> Self {
         match body {
