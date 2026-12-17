@@ -9,7 +9,10 @@
     /// first session, the Bots tab's first bot, the inbox and the settings.
     /// `MPHANT_SNAPSHOT_APPEARANCE=light|dark` forces the appearance, and
     /// `MPHANT_SNAPSHOT_LINK` pairs a machine when there is none, and
-    /// `MPHANT_SNAPSHOT_SIZE=<width>x<height>` sizes the window.
+    /// `MPHANT_SNAPSHOT_SIZE=<width>x<height>` sizes the window, and
+    /// `MPHANT_SNAPSHOT_SEND=<prompt>` sends it from New session as a first
+    /// message to Claude Code in the first folder offered, then opens a shell
+    /// there, and logs which session ends up selected.
     @MainActor
     enum Snapshot {
         private static let environment = ProcessInfo.processInfo.environment
@@ -95,12 +98,47 @@
                 model.newSession = true
                 take("new-session")
                 try? await Task.sleep(for: .seconds(3))
+                if let prompt = environment["MPHANT_SNAPSHOT_SEND"] {
+                    await firstSend(model, prompt: prompt)
+                }
                 for page in AppModel.SettingsPage.allCases {
                     model.settings = page
                     take("settings-\(page.rawValue)")
                     try? await Task.sleep(for: .seconds(3))
                 }
                 NSApp.terminate(nil)
+            }
+        }
+
+        private static func firstSend(_ model: AppModel, prompt: String) async {
+            guard let machine = model.machinesForNewSession.first,
+                let folder = model.sessionFolders(on: machine).first
+            else {
+                print("snapshot: no machine or folder for a new session")
+                return
+            }
+            do {
+                try await model.openSession(
+                    on: machine, in: folder, harness: "claude", prompt: prompt)
+                try? await Task.sleep(for: .seconds(4))
+                let listed = model.session.map { ref in
+                    machine.sessions.contains { $0.id == ref.session }
+                }
+                print(
+                    "snapshot: first send selected \(model.session?.session ?? "nothing"),",
+                    "listed \(listed ?? false), new session sheet \(model.newSession)")
+                take("first-send")
+                try? await Task.sleep(for: .seconds(3))
+                let before = machine.sessions.count
+                try await model.openSession(on: machine, in: folder, harness: nil, prompt: nil)
+                try? await Task.sleep(for: .seconds(4))
+                print(
+                    "snapshot: shell opened, sessions \(before) → \(machine.sessions.count),",
+                    "selected \(model.session?.session ?? "nothing")")
+                take("shell")
+                try? await Task.sleep(for: .seconds(3))
+            } catch {
+                print("snapshot: first send failed: \(error)")
             }
         }
     }
