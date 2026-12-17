@@ -15,6 +15,7 @@ mod inbox;
 mod localhub;
 mod markdown;
 mod model;
+mod newsession;
 mod notify;
 mod session;
 mod sessionchat;

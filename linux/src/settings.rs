@@ -1,6 +1,7 @@
-//! The settings, over the whole window: the pages at the left, the chosen
-//! page in one column at the right. Back in the header and Esc lead back to
-//! the window as it was.
+//! The settings: a sheet over the window, on a scrim, with the pages at the
+//! left and the chosen page at the right. The close button, Esc and Ctrl+W
+//! close it; the window under it stays as it was, and the settings open
+//! again on the page they were left on.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -16,7 +17,7 @@ use crate::{localhub, sheets};
 
 pub struct Settings {
     pub root: gtk::Box,
-    back: gtk::Button,
+    close: gtk::Button,
     nav: Vec<(SettingsPage, gtk::Button)>,
     title: gtk::Label,
     content: gtk::Box,
@@ -26,10 +27,47 @@ pub struct Settings {
 
 impl Settings {
     pub fn new(app: &Rc<App>) -> Rc<Self> {
-        let root = widgets::hbox(0);
+        let root = widgets::vbox(0);
+        root.add_css_class("scrim");
+        root.set_hexpand(true);
+        root.set_vexpand(true);
+        let sheet = widgets::vbox(0);
+        sheet.add_css_class("settings-sheet");
+        sheet.set_hexpand(true);
+        sheet.set_vexpand(true);
+        let tall = adw::Clamp::new();
+        tall.set_orientation(gtk::Orientation::Vertical);
+        tall.set_maximum_size(660);
+        tall.set_tightening_threshold(660);
+        tall.set_child(Some(&sheet));
+        let wide = adw::Clamp::new();
+        wide.set_maximum_size(840);
+        wide.set_tightening_threshold(840);
+        wide.set_child(Some(&tall));
+        wide.set_margin_top(24);
+        wide.set_margin_bottom(24);
+        wide.set_margin_start(24);
+        wide.set_margin_end(24);
+        wide.set_vexpand(true);
+        root.append(&wide);
+
+        let header = widgets::hbox(8);
+        header.add_css_class("settings-header");
+        let heading = widgets::label("Settings", &["settings-heading"]);
+        heading.set_accessible_role(gtk::AccessibleRole::Heading);
+        heading.set_hexpand(true);
+        header.append(&heading);
+        let close = widgets::icon_button("mph-close-symbolic", "Close settings");
+        close.set_action_name(Some("win.close-settings"));
+        header.append(&close);
+        sheet.append(&header);
+        let body = widgets::hbox(0);
+        body.set_vexpand(true);
+        sheet.append(&body);
+
         let list = widgets::vbox(2);
         list.add_css_class("settings-list");
-        list.set_size_request(200, -1);
+        list.set_size_request(208, -1);
         let mut nav = Vec::new();
         for page in SettingsPage::ALL {
             let button = gtk::Button::with_label(page.title());
@@ -47,23 +85,13 @@ impl Settings {
             list.append(&button);
             nav.push((page, button));
         }
-        let handle = gtk::WindowHandle::new();
-        handle.set_child(Some(&list));
-        root.append(&handle);
+        body.append(&list);
 
         let right = widgets::vbox(0);
         right.set_hexpand(true);
-        let back = widgets::pill("Back", Pill::Normal);
-        back.set_tooltip_text(Some("Back to the chat"));
-        back.set_action_name(Some("win.close-settings"));
-        let header = widgets::pane_header("", "", &[]);
-        if let Some(strip) = header.child().and_downcast::<gtk::Box>() {
-            strip.prepend(&back);
-        }
-        right.append(&header);
         let column = widgets::vbox(20);
-        column.set_margin_start(48);
-        column.set_margin_end(48);
+        column.set_margin_start(20);
+        column.set_margin_end(24);
         column.set_margin_bottom(24);
         let title = widgets::label("", &["title"]);
         title.set_margin_start(4);
@@ -71,16 +99,12 @@ impl Settings {
         column.append(&title);
         let content = widgets::vbox(24);
         column.append(&content);
-        let clamp = adw::Clamp::new();
-        clamp.set_maximum_size(816);
-        clamp.set_tightening_threshold(816);
-        clamp.set_child(Some(&column));
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroller.set_vexpand(true);
-        scroller.set_child(Some(&clamp));
+        scroller.set_child(Some(&column));
         right.append(&scroller);
-        root.append(&right);
+        body.append(&right);
         // Esc closes the settings, wherever in them the keyboard is.
         let keys = gtk::EventControllerKey::new();
         let weak = Rc::downgrade(app);
@@ -97,7 +121,7 @@ impl Settings {
         root.add_controller(keys);
         Rc::new(Self {
             root,
-            back,
+            close,
             nav,
             title,
             content,
@@ -106,8 +130,8 @@ impl Settings {
         })
     }
 
-    pub fn focus_back(&self) {
-        self.back.grab_focus();
+    pub fn focus_close(&self) {
+        self.close.grab_focus();
     }
 
     pub fn update(&self, app: &Rc<App>) {
@@ -138,24 +162,9 @@ impl Settings {
 
     fn general(&self, app: &Rc<App>) {
         let state = app.state.borrow();
-        let themes: Vec<String> = Theme::ALL.iter().map(|t| t.label().to_owned()).collect();
-        let chosen = Theme::ALL
-            .iter()
-            .position(|t| *t == state.theme)
-            .unwrap_or(0);
-        let theme = widgets::select(&themes, chosen);
-        let weak = Rc::downgrade(app);
-        theme.connect_selected_notify(move |dropdown| {
-            if let Some(app) = weak.upgrade() {
-                let theme = Theme::ALL[dropdown.selected() as usize % Theme::ALL.len()];
-                if app.state.borrow().theme != theme {
-                    app.set_theme(theme);
-                }
-            }
-        });
         self.content.append(&widgets::settings_section(
             "Appearance",
-            &[widgets::settings_row("Theme", "", Some(theme.upcast_ref()))],
+            &[theme_tiles(app, state.theme).upcast()],
         ));
 
         let mut rows: Vec<gtk::Widget> = Vec::new();
@@ -743,4 +752,84 @@ impl VoiceForm {
             self.notes.append(&widgets::error_line(why));
         }
     }
+}
+
+/// Light, Dark and System as tiles, each with a small picture of the window
+/// in that theme; the chosen one pressed and outlined in ink.
+fn theme_tiles(app: &Rc<App>, chosen: Theme) -> gtk::Box {
+    let tiles = widgets::hbox(8);
+    tiles.add_css_class("theme-tiles");
+    tiles.set_homogeneous(true);
+    for (theme, title) in [
+        (Theme::Light, "Light"),
+        (Theme::Dark, "Dark"),
+        (Theme::System, "System"),
+    ] {
+        let face = widgets::vbox(8);
+        let picture = widgets::hbox(0);
+        picture.add_css_class("theme-preview");
+        picture.set_halign(gtk::Align::Center);
+        match theme {
+            Theme::System => {
+                picture.append(&window_picture("light"));
+                picture.append(&window_picture("dark"));
+                picture.add_css_class("halves");
+            }
+            Theme::Light => picture.append(&window_picture("light")),
+            Theme::Dark => picture.append(&window_picture("dark")),
+        }
+        face.append(&picture);
+        let name = widgets::label(title, &["body"]);
+        name.set_xalign(0.5);
+        face.append(&name);
+        let tile = gtk::Button::new();
+        tile.set_child(Some(&face));
+        tile.add_css_class("theme-tile");
+        tile.set_hexpand(true);
+        widgets::name(&tile, title);
+        if theme == chosen {
+            tile.add_css_class("selected");
+            tile.update_state(&[gtk::accessible::State::Selected(Some(true))]);
+        }
+        let weak = Rc::downgrade(app);
+        tile.connect_clicked(move |_| {
+            if let Some(app) = weak.upgrade()
+                && app.state.borrow().theme != theme
+            {
+                app.set_theme(theme);
+            }
+        });
+        tiles.append(&tile);
+    }
+    tiles
+}
+
+/// A window drawn small in `scheme` (`light` or `dark`): the sidebar, a
+/// message and the composer.
+fn window_picture(scheme: &str) -> gtk::Box {
+    let window = widgets::hbox(0);
+    window.add_css_class("mini-window");
+    window.add_css_class(scheme);
+    window.set_hexpand(true);
+    let sidebar = widgets::vbox(3);
+    sidebar.add_css_class("mini-sidebar");
+    for class in ["mini-row-on", "mini-row", "mini-row"] {
+        let row = widgets::vbox(0);
+        row.add_css_class(class);
+        sidebar.append(&row);
+    }
+    window.append(&sidebar);
+    let centre = widgets::vbox(4);
+    centre.set_hexpand(true);
+    centre.set_valign(gtk::Align::End);
+    centre.add_css_class("mini-centre");
+    let bubble = widgets::vbox(0);
+    bubble.add_css_class("mini-bubble");
+    bubble.set_halign(gtk::Align::End);
+    centre.append(&bubble);
+    let composer = widgets::vbox(0);
+    composer.add_css_class("mini-composer");
+    centre.append(&composer);
+    window.append(&centre);
+    window
 }

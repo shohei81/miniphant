@@ -55,18 +55,6 @@ pub enum Theme {
     Dark,
 }
 
-impl Theme {
-    pub const ALL: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Theme::System => "Follow system",
-            Theme::Light => "Light",
-            Theme::Dark => "Dark",
-        }
-    }
-}
-
 /// Something that waits for the user, as the inbox lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum InboxItem {

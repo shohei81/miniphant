@@ -66,7 +66,7 @@ struct SidebarView: View {
             }
 
             Button("Settings") {
-                model.settings = model.settings == nil ? .general : nil
+                model.settings = model.settings == nil ? model.lastSettingsPage : nil
             }
             .buttonStyle(.pill(.plain))
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -104,15 +104,23 @@ struct SidebarView: View {
     private var newButton: some View {
         switch model.tab {
         case .sessions:
-            Button { model.newSession = true } label: { wide("New session") }
-                .buttonStyle(.pill(.outline, height: Size.newButton))
-                .disabled(
-                    !model.machines.contains(where: \.control)
-                        || model.machinesForNewSession.isEmpty)
+            Button {
+                model.newSession = true
+            } label: {
+                wide("New session")
+            }
+            .buttonStyle(.pill(.outline, height: Size.newButton))
+            .disabled(
+                !model.machines.contains(where: \.control)
+                    || model.machinesForNewSession.isEmpty)
         case .bots:
-            Button { model.botSheet = .create } label: { wide("New bot") }
-                .buttonStyle(.pill(.outline, height: Size.newButton))
-                .disabled(model.machinesForNewBot.isEmpty)
+            Button {
+                model.botSheet = .create
+            } label: {
+                wide("New bot")
+            }
+            .buttonStyle(.pill(.outline, height: Size.newButton))
+            .disabled(model.machinesForNewBot.isEmpty)
         case .inbox:
             Color.clear.frame(height: Size.newButton)
         }
@@ -151,7 +159,9 @@ struct SidebarView: View {
                     let session = item.session
                     Row(
                         name: session.name, mark: session.state.mark,
-                        activeAt: session.activeAt, selected: model.session == ref, dimmed: machine.state != .connected
+                        activeAt: session.activeAt,
+                        selected: model.session == ref && !model.newSession,
+                        dimmed: machine.state != .connected
                     ) {
                         model.settings = nil
                         model.session = ref

@@ -17,7 +17,9 @@ use crate::hub::{self, Envelope, Event, Forward};
 use crate::model::{BotRef, ConnState, InboxItem, Machine, MachineId, SessionRef, Tab, Theme};
 use crate::notify::{self, Target};
 use crate::sidepane::SidePane;
-use crate::{browser, chat, inbox, localhub, session, settings, sheets, sidebar, store, widgets};
+use crate::{
+    browser, chat, inbox, localhub, newsession, session, settings, sheets, sidebar, store, widgets,
+};
 
 /// The pages of the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,8 +69,13 @@ pub struct State {
     pub deciding: HashSet<(MachineId, u64)>,
     /// The voice call under way; there is one microphone, so one call.
     pub call: Option<Call>,
+    /// True while the Sessions tab shows a new session, with nothing said
+    /// in it yet, in the place of a session.
+    pub new_session: bool,
     /// The settings page on show; `None` while the settings are closed.
     pub settings: Option<SettingsPage>,
+    /// The page the settings were last on, where they open again.
+    pub last_settings: SettingsPage,
     /// The machine the Voice page is about.
     pub voice_machine: Option<MachineId>,
     /// True when a call the hub has no voice model for led to the Voice page.
@@ -157,6 +164,8 @@ pub enum PaneKey {
     New,
     /// A machine this device may make bots on has none yet.
     NoBots,
+    /// A session with nothing said yet.
+    NewSession,
     Note(String),
 }
 
@@ -168,7 +177,7 @@ enum Page {
 }
 
 struct Ui {
-    stack: gtk::Stack,
+    overlay: gtk::Overlay,
     split: gtk::Paned,
     sidebar: Rc<sidebar::Sidebar>,
     pane: gtk::Box,
@@ -235,7 +244,9 @@ impl App {
                 sidebar_opened_narrow: false,
                 deciding: HashSet::new(),
                 call: None,
+                new_session: false,
                 settings: None,
+                last_settings: SettingsPage::General,
                 voice_machine: None,
                 voice_for_call: false,
                 browser: None,
@@ -295,12 +306,11 @@ impl App {
                 app.lay_out_sidebar();
             }
         });
-        let stack = gtk::Stack::new();
-        stack.set_transition_type(gtk::StackTransitionType::Crossfade);
-        stack.add_named(&main, Some("main"));
-        self.window.set_content(Some(&stack));
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&main));
+        self.window.set_content(Some(&overlay));
         *self.ui.borrow_mut() = Some(Ui {
-            stack,
+            overlay,
             split: main.clone(),
             sidebar,
             pane,
@@ -384,6 +394,7 @@ impl App {
         };
         match state.tab {
             Tab::Inbox => PaneKey::Inbox,
+            Tab::Sessions if state.new_session => PaneKey::NewSession,
             Tab::Sessions => {
                 let Some(r) = &state.session else {
                     return nothing("No session selected");
@@ -505,6 +516,7 @@ impl App {
             }
             PaneKey::Stopped(machine) => (self.stopped_page(machine), Page::Other),
             PaneKey::Connecting(machine) => (self.connecting_page(machine), Page::Other),
+            PaneKey::NewSession => (newsession::page(self), Page::Other),
             PaneKey::NoMachines => {
                 // With a hub on this computer, this app pairs with it by itself.
                 let local = localhub::mphd().is_some() && localhub::address().is_some();
@@ -713,14 +725,16 @@ impl App {
             match (page, &ui.settings) {
                 (Some(_), None) => {
                     let settings = settings::Settings::new(self);
-                    ui.stack.add_named(&settings.root, Some("settings"));
-                    ui.stack.set_visible_child_name("settings");
+                    ui.overlay.add_overlay(&settings.root);
+                    // What lies under the sheet keeps its state, out of
+                    // reach of the pointer meanwhile.
+                    ui.split.set_can_target(false);
                     ui.settings = Some(settings.clone());
                     Some(settings)
                 }
                 (None, Some(settings)) => {
-                    ui.stack.set_visible_child_name("main");
-                    ui.stack.remove(&settings.root);
+                    ui.overlay.remove_overlay(&settings.root);
+                    ui.split.set_can_target(true);
                     ui.settings = None;
                     None
                 }
@@ -731,13 +745,22 @@ impl App {
             settings.update(self);
             // The keyboard comes along, so Esc reaches the settings; what had
             // it under them is hidden now.
-            settings.focus_back();
+            settings.focus_close();
         }
     }
 
     pub fn open_settings(self: &Rc<Self>, page: SettingsPage) {
-        self.state.borrow_mut().settings = Some(page);
+        let mut state = self.state.borrow_mut();
+        state.settings = Some(page);
+        state.last_settings = page;
+        drop(state);
         self.mark(SETTINGS);
+    }
+
+    /// Opens the settings on the page they were left on.
+    pub fn reopen_settings(self: &Rc<Self>) {
+        let page = self.state.borrow().last_settings;
+        self.open_settings(page);
     }
 
     pub fn close_settings(self: &Rc<Self>) {
@@ -753,6 +776,7 @@ impl App {
         state.voice_machine = Some(machine.to_owned());
         state.voice_for_call = for_call;
         state.settings = Some(SettingsPage::Voice);
+        state.last_settings = SettingsPage::Voice;
         drop(state);
         self.mark(SETTINGS);
     }
@@ -772,9 +796,25 @@ impl App {
         );
         let mut state = self.state.borrow_mut();
         state.session = Some(session);
+        state.new_session = false;
         state.tab = Tab::Sessions;
         drop(state);
         self.save();
+        self.mark(SIDEBAR | PANE);
+    }
+
+    /// Shows a new session, with nothing said yet, on the Sessions tab.
+    pub fn open_new_session(self: &Rc<Self>) {
+        let mut state = self.state.borrow_mut();
+        state.new_session = true;
+        state.tab = Tab::Sessions;
+        drop(state);
+        self.mark(SIDEBAR | PANE);
+    }
+
+    /// Back to the session that was on show, as after opening a shell.
+    pub fn close_new_session(self: &Rc<Self>) {
+        self.state.borrow_mut().new_session = false;
         self.mark(SIDEBAR | PANE);
     }
 

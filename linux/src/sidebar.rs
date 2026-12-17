@@ -261,7 +261,7 @@ impl Sidebar {
                     &model::session_name(session),
                     model::session_mark(&session.status),
                     session.active_at,
-                    state.session.as_ref() == Some(&r),
+                    state.session.as_ref() == Some(&r) && !state.new_session,
                     !machine.connected(),
                 );
                 let weak = Rc::downgrade(app);

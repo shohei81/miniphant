@@ -184,6 +184,9 @@ enum Strength {
     static let dimmed: Double = 0.5
     /// A primary or danger button while it is held down.
     static let pressed: Double = 0.8
+    /// The black over the window behind a sheet, in light and in dark.
+    static let scrim: Double = 0.25
+    static let scrimDark: Double = 0.5
 }
 
 /// One scale, chosen by the height of the thing. The send button is round;
@@ -225,9 +228,17 @@ enum Size {
     static let sidebarFoldWidth: CGFloat = 1024
     /// How much wider than the reading column the composer is.
     static let composerOverhang: CGFloat = 32
-    static let settingsList: CGFloat = 200
+    /// How far the composer of a new session sits above the middle, twice.
+    static let newSessionLift: CGFloat = 96
+    /// How many lines tall the composer of a new session starts.
+    static let newSessionLines = 4
+    static let settingsList: CGFloat = 208
     static let settingsColumn: CGFloat = 720
-    static let settingsRow: CGFloat = 52
+    static let settingsRow: CGFloat = 56
+    static let settingsHeader: CGFloat = 60
+    static let settingsSheet = CGSize(width: 840, height: 660)
+    /// The picture of the window on a theme tile.
+    static let themePreview = CGSize(width: 64, height: 40)
     static let button: CGFloat = 30
     /// A button inside a settings row.
     static let smallButton: CGFloat = 28

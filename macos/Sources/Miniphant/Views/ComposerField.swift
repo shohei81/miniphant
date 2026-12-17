@@ -18,6 +18,8 @@ struct Composer<Leading: View, Trailing: View>: View {
     var more: [MenuEntry] = []
     let onSend: () -> Void
     var onStop: () -> Void = {}
+    /// How many lines tall the field is while it holds less.
+    var minLines = 1
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
     @Environment(\.theme) private var theme
@@ -27,7 +29,7 @@ struct Composer<Leading: View, Trailing: View>: View {
             VStack(spacing: 0) {
                 ComposerField(
                     text: $text, isEnabled: isEnabled, focusRequests: focusRequests,
-                    onSend: onSend, onCancel: onStop
+                    minLines: minLines, onSend: onSend, onCancel: onStop
                 )
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
@@ -104,7 +106,9 @@ private struct ComposerMore: View {
     @ViewState private var anchor = MenuAnchor()
 
     var body: some View {
-        Button { anchor.show(entries) } label: {
+        Button {
+            anchor.show(entries)
+        } label: {
             Image(systemName: "plus")
                 .font(.system(size: Size.icon, weight: .medium))
                 .frame(width: Size.send)
@@ -122,17 +126,29 @@ struct ComposerMenu: View {
     let title: String
     /// Says what the menu chooses, to VoiceOver and as its tooltip.
     let label: String
+    /// On the fill, in ink: a select standing on its own, not in the
+    /// composer's control row.
+    var filled = false
     let entries: () -> [MenuEntry]
     @ViewState private var anchor = MenuAnchor()
+    @Environment(\.theme) private var theme
 
     var body: some View {
-        Button { anchor.show(entries()) } label: {
+        Button {
+            anchor.show(entries())
+        } label: {
             HStack(spacing: Space.x4) {
                 Text(title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(filled ? theme.ink : theme.secondary)
                 Image(systemName: "chevron.down")
                     .font(.system(size: Space.x10, weight: .semibold))
             }
-            .padding(.horizontal, Space.x10)
+            .padding(.horizontal, filled ? Space.x12 : Space.x10)
+            .frame(height: Size.send)
+            .background(
+                filled ? theme.fill : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
         }
         .buttonStyle(ComposerControlStyle())
         .help(label)
@@ -183,6 +199,7 @@ struct ComposerField: NSViewRepresentable {
     let isEnabled: Bool
     /// Bumped to give the field the keyboard.
     let focusRequests: Int
+    var minLines = 1
     let onSend: () -> Void
     let onCancel: () -> Void
     @Environment(\.theme) private var theme
@@ -265,7 +282,7 @@ struct ComposerField: NSViewRepresentable {
             let container = textView.textContainer, let layout = textView.layoutManager
         else { return nil }
         layout.ensureLayout(for: container)
-        let text = max(layout.usedRect(for: container).height, Self.lineHeight)
+        let text = max(layout.usedRect(for: container).height, Self.lineHeight * Double(minLines))
         let height = min(text, Self.lineHeight * Self.maxLines) + Self.inset.height * 2
         return CGSize(width: proposal.width ?? Size.sheet, height: height.rounded(.up))
     }

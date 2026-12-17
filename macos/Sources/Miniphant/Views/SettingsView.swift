@@ -4,66 +4,83 @@ import NotificationRules
 import SessionRules
 import SwiftUI
 
-/// The app's settings, in the place of the pane beside the sidebar: the
-/// pages at the left, the chosen page in one column at the right. Back, Esc
-/// and Cmd-W lead back to what was on show, as anything chosen in the
-/// sidebar does.
+/// The app's settings: a sheet over the window, on a scrim, with the pages
+/// at the left and the chosen page at the right. The close button, Esc and
+/// Cmd-W close it; what was on show under it stays as it was, and the
+/// settings open again on the page they were left on.
 struct SettingsView: View {
     @Bindable var model: AppModel
     @Environment(\.theme) private var theme
 
     var body: some View {
         let page = model.settings ?? .general
-        HStack(spacing: 0) {
-            VStack(spacing: Space.x2) {
-                Button {
-                    model.settings = nil
-                } label: {
-                    Label("Back", systemImage: "chevron.backward")
-                }
-                .buttonStyle(.pill)
-                .keyboardShortcut(.cancelAction)
-                .help("Back to \(model.tab.title)")
-                .frame(maxWidth: .infinity, minHeight: Size.header, alignment: .leading)
-                .padding(.bottom, Space.x10)
-                ForEach(AppModel.SettingsPage.allCases) { item in
-                    NavRow(title: item.title, selected: item == page) {
-                        model.settings = item
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, Space.x10)
-            .padding(.bottom, Space.x10)
-            .frame(width: Size.settingsList)
-            Line(vertical: true)
+        let shape = RoundedRectangle(cornerRadius: Radius.sheet)
+        ZStack {
+            Color.black.opacity(theme.isDark ? Strength.scrimDark : Strength.scrim)
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
             VStack(spacing: 0) {
-                Color.clear.frame(height: Size.header)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Space.x20) {
-                        Text(page.title)
-                            .text(.title, .semibold)
-                            .padding(.horizontal, Space.x4)
-                            .accessibilityAddTraits(.isHeader)
-                        VStack(alignment: .leading, spacing: Space.x24) {
-                            switch page {
-                            case .general: GeneralPage(model: model)
-                            case .notifications: NotificationsPage(model: model)
-                            case .voice: VoicePage(model: model)
-                            case .devices: DevicesPage(model: model)
+                HStack {
+                    Text("Settings")
+                        .font(.system(size: 15, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    IconButton(symbol: "xmark", label: "Close settings") { model.settings = nil }
+                        .keyboardShortcut(.cancelAction)
+                }
+                .padding(.leading, Space.x24)
+                .padding(.trailing, Space.x16)
+                .frame(height: Size.settingsHeader)
+                HStack(alignment: .top, spacing: 0) {
+                    VStack(spacing: Space.x2) {
+                        ForEach(AppModel.SettingsPage.allCases) { item in
+                            NavRow(title: item.title, selected: item == page) {
+                                model.settings = item
                             }
                         }
+                        Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, Space.x48)
-                    .padding(.bottom, Space.x24)
-                    .frame(maxWidth: Size.settingsColumn, alignment: .leading)
-                    .frame(maxWidth: .infinity)
-                    .overlayScrollers()
+                    .padding(.leading, Space.x12)
+                    .frame(width: Size.settingsList)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: Space.x20) {
+                            Text(page.title)
+                                .text(.title, .semibold)
+                                .padding(.horizontal, Space.x4)
+                                .accessibilityAddTraits(.isHeader)
+                            VStack(alignment: .leading, spacing: Space.x24) {
+                                switch page {
+                                case .general: GeneralPage(model: model)
+                                case .notifications: NotificationsPage(model: model)
+                                case .voice: VoicePage(model: model)
+                                case .devices: DevicesPage(model: model)
+                                }
+                            }
+                        }
+                        .padding(.leading, Space.x20)
+                        .padding(.trailing, Space.x24)
+                        .padding(.bottom, Space.x24)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .overlayScrollers()
+                    }
+                    .clipped()
                 }
-                .clipped()
             }
+            .frame(
+                maxWidth: Size.settingsSheet.width, maxHeight: Size.settingsSheet.height
+            )
+            .background(theme.raised, in: shape)
+            .overlay(
+                shape.strokeBorder(
+                    theme.isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.10),
+                    lineWidth: 0.5)
+            )
+            .clipShape(shape)
+            .shadow(color: .black.opacity(theme.isDark ? 0.45 : 0.16), radius: 30, y: 16)
+            .padding(Space.x24)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Settings")
         }
-        .background(theme.background)
         // Cmd-W closes the settings rather than the window. A shortcut in
         // the window comes before the menu's.
         .background {
@@ -77,6 +94,109 @@ struct SettingsView: View {
     }
 }
 
+/// Light, Dark and System as tiles, each with a small picture of the window
+/// in that theme.
+private struct ThemeTiles: View {
+    @Binding var choice: ThemeChoice
+
+    var body: some View {
+        HStack(spacing: Space.x8) {
+            ForEach([ThemeChoice.light, .dark, .system]) { item in
+                ThemeTile(item: item, selected: choice == item) { choice = item }
+            }
+        }
+        .padding(Space.x12)
+    }
+}
+
+private struct ThemeTile: View {
+    let item: ThemeChoice
+    let selected: Bool
+    let action: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.tile)
+        Button(action: action) {
+            VStack(spacing: Space.x8) {
+                preview
+                Text(item == .system ? "System" : item.label)
+                    .text(.body, selected ? .medium : .regular)
+                    .foregroundStyle(theme.ink)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, Space.x14)
+            .background(selected ? theme.fillPressed : theme.fill, in: shape)
+            .overlay(shape.strokeBorder(selected ? theme.ink : .clear, lineWidth: Size.line))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item == .system ? "System" : item.label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// The window in the theme: its sidebar and a message; System shows
+    /// light and dark halves.
+    @ViewBuilder
+    private var preview: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.small)
+        Group {
+            switch item {
+            case .light: WindowPicture(theme: .light)
+            case .dark: WindowPicture(theme: .dark)
+            case .system:
+                HStack(spacing: 0) {
+                    WindowPicture(theme: .light)
+                        .frame(width: Size.themePreview.width / 2, alignment: .leading)
+                        .clipped()
+                    WindowPicture(theme: .dark)
+                        .frame(width: Size.themePreview.width / 2, alignment: .trailing)
+                        .clipped()
+                }
+            }
+        }
+        .frame(width: Size.themePreview.width, height: Size.themePreview.height)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(theme.line, lineWidth: Size.line))
+        .accessibilityHidden(true)
+    }
+}
+
+/// A window drawn small: the sidebar with two rows, a message and the
+/// composer.
+private struct WindowPicture: View {
+    let theme: Theme
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(0..<3) { row in
+                    Capsule().fill(row == 0 ? theme.fill : theme.line)
+                        .frame(width: row == 0 ? 16 : 12, height: 3)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(4)
+            .frame(width: 24, alignment: .leading)
+            .frame(maxHeight: .infinity)
+            .background(theme.sidebar)
+            VStack(alignment: .trailing, spacing: 4) {
+                Spacer(minLength: 0)
+                Capsule().fill(theme.fill).frame(width: 22, height: 4)
+                RoundedRectangle(cornerRadius: 3).fill(theme.raised)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 3).strokeBorder(theme.line, lineWidth: 0.5)
+                    )
+                    .frame(height: 8)
+            }
+            .padding(5)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(theme.background)
+        }
+        .frame(width: Size.themePreview.width, height: Size.themePreview.height)
+    }
+}
+
 // MARK: - General
 
 private struct GeneralPage: View {
@@ -84,11 +204,7 @@ private struct GeneralPage: View {
 
     var body: some View {
         SettingsSection(label: "Appearance") {
-            SettingsRow(label: "Theme") {
-                Select(
-                    label: "Theme", selection: $model.themeChoice,
-                    options: ThemeChoice.allCases.map { SelectOption(value: $0, title: $0.label) })
-            }
+            ThemeTiles(choice: $model.themeChoice)
             SettingsRow(
                 label: "Usage limits",
                 detail: "How much of Claude’s and Codex’s usage windows is left, below the list"

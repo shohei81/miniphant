@@ -23,7 +23,11 @@ struct DetailView: View {
         case .inbox:
             InboxView(model: model)
         case .sessions:
-            SessionPanesView(model: model)
+            if model.newSession {
+                NewSessionView(model: model)
+            } else {
+                SessionPanesView(model: model)
+            }
         case .bots:
             // A machine without bots starts with what the user wants help
             // with, also where the bot last shown was removed.

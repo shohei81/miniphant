@@ -28,7 +28,7 @@ struct MiniphantApp: App {
         .defaultSize(Size.window)
         .commands {
             CommandGroup(replacing: .appSettings) {
-                Button("Settings…") { model.settings = model.settings ?? .general }
+                Button("Settings…") { model.settings = model.settings ?? model.lastSettingsPage }
                     .keyboardShortcut(",")
             }
             CommandGroup(replacing: .newItem) {
@@ -96,9 +96,6 @@ private struct RootView: View {
         #endif
         .sheet(item: $model.pairing) { request in
             PairingSheet(model: model, request: request)
-        }
-        .sheet(isPresented: $model.newSession) {
-            NewSessionSheet(model: model)
         }
         .sheet(item: $model.botSheet) { request in
             if case .edit = request {
@@ -303,19 +300,19 @@ private struct Shell: View {
                             .accessibilityHidden(true)
                     }
             }
-            ZStack {
-                // What lies under the settings keeps its state, and is out of
-                // reach of the pointer, the keyboard and VoiceOver meanwhile.
-                DetailView(model: model)
-                    .disabled(covered)
-                    .accessibilityHidden(covered)
-                if covered {
-                    SettingsView(model: model)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            DetailView(model: model)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(theme.background)
+        // What lies under the settings keeps its state, and is out of reach
+        // of the pointer, the keyboard and VoiceOver meanwhile.
+        .disabled(covered)
+        .accessibilityHidden(covered)
+        .overlay {
+            if covered {
+                SettingsView(model: model)
+            }
+        }
         .onGeometryChange(for: CGFloat.self) {
             $0.size.width
         } action: { width in

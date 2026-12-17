@@ -686,6 +686,8 @@ pub struct Composer {
     /// Whether the button stops instead of sending while nothing is typed.
     can_stop: Cell<bool>,
     enabled: Cell<bool>,
+    /// Whether the button sends while nothing is typed.
+    sends_empty: Cell<bool>,
     on_send: RefCell<Option<OnSend>>,
     on_stop: RefCell<Option<Rc<dyn Fn()>>>,
 }
@@ -745,6 +747,7 @@ impl Composer {
             placeholder: placeholder_label,
             can_stop: Cell::new(false),
             enabled: Cell::new(true),
+            sends_empty: Cell::new(false),
             on_send: RefCell::new(None),
             on_stop: RefCell::new(None),
         });
@@ -811,6 +814,17 @@ impl Composer {
         self.sync();
     }
 
+    pub fn set_sends_empty(&self, sends_empty: bool) {
+        if self.sends_empty.replace(sends_empty) != sends_empty {
+            self.sync();
+        }
+    }
+
+    /// Keeps the field this many lines of 14 / 24 text tall while it holds less.
+    pub fn set_min_lines(&self, lines: i32) {
+        self.view.set_size_request(-1, 24 * lines);
+    }
+
     pub fn set_can_stop(&self, can_stop: bool) {
         if self.can_stop.replace(can_stop) != can_stop {
             self.sync();
@@ -834,7 +848,7 @@ impl Composer {
         self.button.set_tooltip_text(Some(says));
         name(&self.button, says);
         self.button
-            .set_sensitive(self.enabled.get() && (typed || stop));
+            .set_sensitive(self.enabled.get() && (typed || stop || self.sends_empty.get()));
     }
 
     fn press(&self) {
@@ -847,7 +861,7 @@ impl Composer {
 
     fn send(&self) {
         let text = self.draft().trim().to_owned();
-        if text.is_empty() || !self.enabled.get() {
+        if (text.is_empty() && !self.sends_empty.get()) || !self.enabled.get() {
             return;
         }
         let action = self.on_send.borrow().clone();

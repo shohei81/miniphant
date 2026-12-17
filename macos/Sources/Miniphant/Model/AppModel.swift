@@ -83,6 +83,7 @@ final class AppModel {
     var session: SessionRef? {
         get { panes.session }
         set {
+            if newValue != nil { newSession = false }
             panes.session = newValue
             savePanes()
             paneChanged()
@@ -154,8 +155,13 @@ final class AppModel {
     var filledPane: SessionRef?
     /// The settings page on show; `nil` while the settings are closed.
     var settings: SettingsPage? {
-        didSet { frontChanged() }
+        didSet {
+            if let settings { lastSettingsPage = settings }
+            frontChanged()
+        }
     }
+    /// The page the settings were last on, where they open again.
+    private(set) var lastSettingsPage = SettingsPage.general
     /// The machine the Voice page of the settings is about.
     var settingsMachine: UUID?
     /// True when a call the hub has no voice model for led to the Voice page.
@@ -169,8 +175,11 @@ final class AppModel {
     /// True while the sheet for the relay of this Mac's hub is showing.
     var changingHubRelay = false
     var botSheet: BotSheetRequest?
-    /// True while the New session sheet shows.
-    var newSession = false
+    /// True while the Sessions tab shows a new session, with nothing said
+    /// in it yet, in the place of its panes.
+    var newSession = false {
+        didSet { if newSession { tab = .sessions } }
+    }
     /// The bot whose routines are on show.
     var routines: BotRef?
     /// The voice call under way; there is one microphone, so one call.
@@ -800,18 +809,24 @@ final class AppModel {
             recent: recentFolders(on: machine), working: machine.sessions.map(\.cwd))
     }
 
-    /// Opens a session in herdr on `machine` and selects it in the Sessions
-    /// tab. A plain shell is no agent, so it only opens in herdr.
-    func openSession(on machine: MachineConnection, in folder: String, harness: String?)
-        async throws
-    {
+    /// Opens a session in herdr on `machine`, sends it `prompt` as its first
+    /// message, and selects it in the Sessions tab. herdr answers once the
+    /// agent takes input. A plain shell is no agent, so it only opens in
+    /// herdr.
+    func openSession(
+        on machine: MachineConnection, in folder: String, harness: String?, prompt: String?
+    ) async throws {
         let session = try await machine.newSession(in: folder, harness: harness)
         defaults.set(
             rememberingFolder(folder, in: recentFolders(on: machine)),
             forKey: DefaultsKey.sessionFolders(machine.id))
+        if let prompt {
+            try await machine.prompt(prompt, session: session)
+        }
         if harness != nil {
             self.session = SessionRef(machine: machine.id, session: session)
         }
+        newSession = false
         show(.sessions)
     }
 

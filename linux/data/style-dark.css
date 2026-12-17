@@ -23,3 +23,8 @@
 .composer {
   box-shadow: 0 0 0 0.5px rgb(255 255 255 / 0.12), 0 8px 24px rgb(0 0 0 / 0.30);
 }
+
+/* The scrim behind a sheet is deeper in dark. */
+.scrim {
+  background: rgb(0 0 0 / 0.5);
+}

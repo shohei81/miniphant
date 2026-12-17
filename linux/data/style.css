@@ -557,8 +557,121 @@ button.copy:focus-visible {
 /* Settings: hairline groups of rows. */
 
 .settings-list {
-  padding: 52px 10px 10px 10px;
-  border-right: 1px solid var(--line);
+  padding: 0 0 12px 12px;
+}
+
+/* The settings sheet: 840 × 660 at most, radius 28, raised, on a scrim. */
+.scrim {
+  background: rgb(0 0 0 / 0.25);
+}
+
+.settings-sheet {
+  border-radius: 28px;
+  background: var(--raised);
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.10), 0 16px 48px rgb(0 0 0 / 0.16);
+}
+
+.settings-header {
+  min-height: 60px;
+  padding: 0 16px 0 24px;
+}
+
+.settings-heading {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.theme-tiles {
+  padding: 12px;
+}
+
+button.theme-tile {
+  padding: 14px 8px;
+  border-radius: 16px;
+  background: var(--fill);
+  box-shadow: none;
+  font-weight: normal;
+}
+
+button.theme-tile:hover {
+  background: var(--fill-pressed);
+}
+
+button.theme-tile.selected {
+  background: var(--fill-pressed);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.theme-preview {
+  min-width: 64px;
+  min-height: 40px;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.mini-window {
+  border-radius: 4px;
+}
+
+.theme-preview.halves .mini-window.light {
+  border-radius: 4px 0 0 4px;
+}
+
+.theme-preview.halves .mini-window.dark {
+  border-radius: 0 4px 4px 0;
+}
+
+.theme-preview.halves .mini-window.dark .mini-sidebar {
+  min-width: 0;
+  padding: 0;
+}
+
+.theme-preview.halves .mini-window.dark .mini-sidebar > box {
+  min-width: 0;
+}
+
+.mini-window.light { background: #ffffff; }
+.mini-window.dark { background: #151517; }
+.mini-window.light .mini-sidebar { background: #f9f9f9; }
+.mini-window.dark .mini-sidebar { background: #1b1b1d; }
+
+.mini-sidebar {
+  min-width: 16px;
+  padding: 4px;
+  border-radius: 4px 0 0 4px;
+}
+
+.mini-row, .mini-row-on {
+  min-height: 3px;
+  min-width: 10px;
+  border-radius: 2px;
+}
+
+.mini-centre {
+  padding: 5px;
+}
+
+.mini-bubble {
+  min-height: 4px;
+  min-width: 18px;
+  border-radius: 2px;
+}
+
+.mini-composer {
+  min-height: 8px;
+  border-radius: 3px;
+}
+
+.mini-window.light .mini-row, .mini-window.light .mini-composer { background: rgb(13 13 13 / 0.10); }
+.mini-window.light .mini-row-on, .mini-window.light .mini-bubble { background: rgb(13 13 13 / 0.12); }
+.mini-window.dark .mini-row, .mini-window.dark .mini-composer { background: rgb(245 245 245 / 0.12); }
+.mini-window.dark .mini-row-on, .mini-window.dark .mini-bubble { background: rgb(245 245 245 / 0.16); }
+
+/* The selects above a new session's composer: on the fill, in ink. */
+menubutton.composer-control.filled>button {
+  background: var(--fill);
+  color: var(--ink);
+  padding: 0 12px;
 }
 
 .group {

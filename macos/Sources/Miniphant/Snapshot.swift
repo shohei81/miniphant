@@ -91,8 +91,15 @@
                 try? await Task.sleep(for: .seconds(3))
                 model.show(.inbox)
                 try? await Task.sleep(for: .seconds(3))
-                model.settings = .general
+                // A new session, with nothing said yet.
+                model.newSession = true
+                take("new-session")
                 try? await Task.sleep(for: .seconds(3))
+                for page in AppModel.SettingsPage.allCases {
+                    model.settings = page
+                    take("settings-\(page.rawValue)")
+                    try? await Task.sleep(for: .seconds(3))
+                }
                 NSApp.terminate(nil)
             }
         }

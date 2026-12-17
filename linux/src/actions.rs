@@ -6,7 +6,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use crate::app::{self, App, SettingsPage};
+use crate::app::{self, App};
 use crate::model::{BotRef, Tab};
 use crate::notify::Target;
 use crate::sheets;
@@ -57,13 +57,11 @@ fn bot_ref(value: &str) -> Option<BotRef> {
 pub fn install(app: &Rc<App>) {
     let window = &app.window;
     action(app, window, "new-bot", crate::assistant::new_bot);
-    action(app, window, "new-session", crate::sheets::new_session);
+    action(app, window, "new-session", |app| app.open_new_session());
     action(app, window, "add-machine", |app| {
         sheets::pairing(app, None, None)
     });
-    action(app, window, "settings", |app| {
-        app.open_settings(SettingsPage::General)
-    });
+    action(app, window, "settings", |app| app.reopen_settings());
     action(app, window, "close-settings", |app| app.close_settings());
     action(app, window, "toggle-sidebar", |app| app.toggle_sidebar());
     action(app, window, "find", |app| app.find(0));
@@ -148,6 +146,7 @@ pub fn install(app: &Rc<App>) {
         ("win.find-previous", &["<Control><Shift>g"]),
         ("win.new-bot", &["<Control>n"]),
         ("win.settings", &["<Control>comma"]),
+        ("win.close-settings", &["<Control>w"]),
         ("win.toggle-sidebar", &["<Control><Shift>s"]),
     ] {
         application.set_accels_for_action(name, keys);
