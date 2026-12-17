@@ -250,7 +250,8 @@ async fn a_bots_browser_is_judged_by_the_element_acted_on() {
     }
     assert!(!calls(&home.0).contains("e6"));
     // With a picture of the page, the button marked in it before it was
-    // taken and unmarked after, at most 800 pixels across.
+    // taken and unmarked after, at most 800 pixels across. The browser
+    // draws the mark over the picture as scaled, so the mark is scaled too.
     let picture = approval.picture.clone().expect("a picture of the page");
     use base64::Engine as _;
     let jpeg = base64::engine::general_purpose::STANDARD
@@ -280,7 +281,7 @@ async fn a_bots_browser_is_judged_by_the_element_acted_on() {
             &marked["params"]["width"],
             &marked["params"]["height"]
         ],
-        [&json!(36), &json!(196), &json!(168), &json!(40)]
+        [&json!(23), &json!(123), &json!(105), &json!(25)]
     );
     let shot: Value = log
         .lines()
@@ -331,6 +332,115 @@ async fn a_bots_browser_is_judged_by_the_element_acted_on() {
     let denied = timeout(WAIT, deleting).await.unwrap().unwrap().unwrap();
     assert!(matches!(denied, ServerMessage::Failed { .. }), "{denied:?}");
     assert!(!calls(&home.0).contains("e11"));
+}
+
+/// The `Overlay.highlightRect` and `Page.captureScreenshot` commands the
+/// browser got, in order, as the mark's x, y, width and height, and the
+/// screenshot's scale and quality.
+fn marks_and_shots(home: &Path) -> Vec<Value> {
+    chrome_log(home)
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|m| {
+            let p = &m["params"];
+            match m["method"].as_str()? {
+                "Overlay.highlightRect" => {
+                    Some(json!(["mark", p["x"], p["y"], p["width"], p["height"]]))
+                }
+                "Page.captureScreenshot" => Some(json!(["shot", p["clip"]["scale"], p["quality"]])),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// The next approval, waiting longer than [`waiting_approval`] does, for
+/// one held back by a picture that never comes.
+async fn slow_approval(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Approval {
+    timeout(LONG_WAIT, async {
+        loop {
+            if let Some(Seen::Approvals(mut approvals)) = seen.recv().await
+                && let Some(approval) = approvals.pop()
+            {
+                return approval;
+            }
+        }
+    })
+    .await
+    .expect("no approval")
+}
+
+#[tokio::test]
+async fn an_approvals_picture_shrinks_to_fit_and_is_left_out_when_it_never_comes() {
+    let (home, user, mut seen, mut bot, _) = shop("browser-picture").await;
+    text(
+        &mut bot,
+        browser_call("browser_navigate", json!({"url": "https://shop.example/"})),
+    )
+    .await;
+    let submit = || {
+        browser_call(
+            "browser_click",
+            json!({"element": "Request a quote", "target": "e6"}),
+        )
+    };
+
+    // Too big at the first two qualities, the picture is taken smaller, and
+    // the mark placed anew for the smaller scale before it.
+    std::fs::write(home.0.join("big-screenshots"), "").unwrap();
+    let mut asking = tokio::spawn(async move { (bot.call(submit()).await, bot) });
+    let approval = waiting_approval(&mut seen).await;
+    let picture = approval.picture.clone().expect("a picture of the page");
+    use base64::Engine as _;
+    let jpeg = base64::engine::general_purpose::STANDARD
+        .decode(&picture.jpeg)
+        .unwrap();
+    assert!(jpeg.len() <= mphant_protocol::MAX_APPROVAL_PICTURE_BYTES);
+    assert_eq!(
+        marks_and_shots(&home.0),
+        [
+            json!(["mark", 23, 123, 105, 25]),
+            json!(["shot", 0.625, 70]),
+            json!(["mark", 23, 123, 105, 25]),
+            json!(["shot", 0.625, 45]),
+            json!(["mark", 14, 74, 63, 15]),
+            json!(["shot", 0.375, 40]),
+        ]
+    );
+    user.call(Command::Decide {
+        approval: approval.id,
+        allow: false,
+    })
+    .await
+    .unwrap();
+    let (denied, mut bot) = timeout(WAIT, &mut asking).await.unwrap().unwrap();
+    assert!(matches!(denied.unwrap(), ServerMessage::Failed { .. }));
+
+    // A browser that never answers holds the approval back a while, then
+    // it goes without a picture, and the mark is taken off all the same.
+    std::fs::remove_file(home.0.join("big-screenshots")).unwrap();
+    std::fs::write(home.0.join("hung-screenshots"), "").unwrap();
+    let unmarked = chrome_log(&home.0).matches("Overlay.hideHighlight").count();
+    let asking = tokio::spawn(async move { bot.call(submit()).await });
+    let approval = slow_approval(&mut seen).await;
+    assert_eq!(
+        approval.title,
+        "browser: Submit \"Request a quote\" on shop.example"
+    );
+    assert_eq!(approval.picture, None);
+    assert_eq!(
+        chrome_log(&home.0).matches("Overlay.hideHighlight").count(),
+        unmarked + 1
+    );
+    user.call(Command::Decide {
+        approval: approval.id,
+        allow: false,
+    })
+    .await
+    .unwrap();
+    let denied = timeout(WAIT, asking).await.unwrap().unwrap().unwrap();
+    assert!(matches!(denied, ServerMessage::Failed { .. }), "{denied:?}");
+    assert!(!calls(&home.0).contains("e6"));
 }
 
 /// A scripted text-only model; see the file.

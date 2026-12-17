@@ -723,11 +723,86 @@ async fn mark_target(
     Ok(chosen.copied())
 }
 
+/// How an approval's picture is taken, in turn until one fits: the scale
+/// from CSS pixels of a viewport that wide to pixels of the picture, and
+/// the JPEG quality.
+fn picture_tries(view_width: f64) -> impl Iterator<Item = (f64, u32)> {
+    let widest = (PICTURE_WIDTH / view_width).min(1.0);
+    PICTURE_TRIES
+        .into_iter()
+        .map(move |(share, quality)| (widest * share, quality))
+}
+
+/// The mark around an element on a picture taken at `scale`, in pixels of
+/// the picture: x, y, width, height. It is kept inside the viewport, so its
+/// outline shows on an element partly out of view; none for an element out
+/// of view or without size.
+fn mark_rect(rect: &Rect, view: &Viewport, scale: f64) -> Option<[i64; 4]> {
+    let [x, y, width, height] = *rect;
+    if width <= 0.0 || height <= 0.0 || !view.shows(rect) {
+        return None;
+    }
+    let edge = |n: f64, high: f64| (n.clamp(0.0, high) * scale).round() as i64;
+    let left = edge(x - MARK_MARGIN, view.width);
+    let top = edge(y - MARK_MARGIN, view.height);
+    let right = edge(x + width + MARK_MARGIN, view.width);
+    let bottom = edge(y + height + MARK_MARGIN, view.height);
+    (right > left && bottom > top).then_some([left, top, right - left, bottom - top])
+}
+
+/// The first of [`picture_tries`] that `shoot` makes fit in
+/// [`MAX_APPROVAL_PICTURE_BYTES`]; none when it never gets that small.
+/// `shoot` takes a picture of the viewport at a scale and quality and
+/// gives it as base64.
+async fn fit<F: Future<Output = Result<String>>>(
+    view: &Viewport,
+    mut shoot: impl FnMut(f64, u32) -> F,
+) -> Result<Option<ApprovalPicture>> {
+    for (scale, quality) in picture_tries(view.width) {
+        let data = shoot(scale, quality).await?;
+        let jpeg = STANDARD.decode(&data)?;
+        if jpeg.len() > MAX_APPROVAL_PICTURE_BYTES {
+            continue;
+        }
+        let (width, height) = jpeg_size(&jpeg).context("the browser's picture is no JPEG")?;
+        return Ok(Some(ApprovalPicture {
+            jpeg: data,
+            width,
+            height,
+        }));
+    }
+    Ok(None)
+}
+
 /// The tab's viewport as a JPEG of at most [`PICTURE_WIDTH`] pixels across
-/// and [`MAX_APPROVAL_PICTURE_BYTES`]; none when it never gets that small.
-async fn capture(chrome: &Chrome, tab: &str, view: &Viewport) -> Result<Option<ApprovalPicture>> {
-    for (share, quality) in PICTURE_TRIES {
-        let scale = (PICTURE_WIDTH / view.width).min(1.0) * share;
+/// and [`MAX_APPROVAL_PICTURE_BYTES`], with the element at `rect` marked;
+/// none when it never gets that small. The browser draws the mark over
+/// the picture as it is scaled, not over the page, so the mark is placed
+/// anew for each scale.
+async fn capture(
+    chrome: &Chrome,
+    tab: &str,
+    view: &Viewport,
+    rect: Option<Rect>,
+) -> Result<Option<ApprovalPicture>> {
+    let red = |a: f64| json!({ "r": 255, "g": 59, "b": 48, "a": a });
+    fit(view, move |scale, quality| async move {
+        if let Some([x, y, width, height]) = rect.and_then(|r| mark_rect(&r, view, scale)) {
+            chrome
+                .send(
+                    Some(tab),
+                    "Overlay.highlightRect",
+                    json!({
+                        "x": x,
+                        "y": y,
+                        "width": width,
+                        "height": height,
+                        "color": red(0.25),
+                        "outlineColor": red(1.0),
+                    }),
+                )
+                .await?;
+        }
         let clip = json!({ "x": view.x, "y": view.y, "width": view.width, "height": view.height, "scale": scale });
         let shot = chrome
             .send(
@@ -736,21 +811,12 @@ async fn capture(chrome: &Chrome, tab: &str, view: &Viewport) -> Result<Option<A
                 json!({ "format": "jpeg", "quality": quality, "clip": clip }),
             )
             .await?;
-        let data = shot["data"]
+        Ok(shot["data"]
             .as_str()
-            .context("the browser gave no picture")?;
-        let jpeg = STANDARD.decode(data)?;
-        if jpeg.len() > MAX_APPROVAL_PICTURE_BYTES {
-            continue;
-        }
-        let (width, height) = jpeg_size(&jpeg).context("the browser's picture is no JPEG")?;
-        return Ok(Some(ApprovalPicture {
-            jpeg: data.to_owned(),
-            width,
-            height,
-        }));
-    }
-    Ok(None)
+            .context("the browser gave no picture")?
+            .to_owned())
+    })
+    .await
 }
 
 /// A picture of the page a call that waits for the user would act on,
@@ -782,6 +848,7 @@ async fn picture(
         }
         let mut view = viewport(chrome, &tab).await?;
         let found = mark_target(chrome, &tab, page, plan, &tree["frame"]["id"], &view).await?;
+        let mut mark = None;
         if let Some((node, mut rect)) = found {
             if !view.shows(&rect) {
                 chrome
@@ -797,23 +864,9 @@ async fn picture(
             chrome.send(Some(&tab), "DOM.enable", json!({})).await?;
             chrome.send(Some(&tab), "Overlay.enable", json!({})).await?;
             marked = Some(tab.clone());
-            let red = |a: f64| json!({ "r": 255, "g": 59, "b": 48, "a": a });
-            chrome
-                .send(
-                    Some(&tab),
-                    "Overlay.highlightRect",
-                    json!({
-                        "x": (rect[0] - MARK_MARGIN).round() as i64,
-                        "y": (rect[1] - MARK_MARGIN).round() as i64,
-                        "width": (rect[2] + 2.0 * MARK_MARGIN).round() as i64,
-                        "height": (rect[3] + 2.0 * MARK_MARGIN).round() as i64,
-                        "color": red(0.25),
-                        "outlineColor": red(1.0),
-                    }),
-                )
-                .await?;
+            mark = Some(rect);
         }
-        capture(chrome, &tab, &view).await
+        capture(chrome, &tab, &view, mark).await
     })
     .await;
     if let Some(tab) = marked {
@@ -1457,5 +1510,141 @@ mod tests {
         ];
         assert_eq!(jpeg_size(&jpeg), Some((1280, 720)));
         assert_eq!(jpeg_size(b"not a picture"), None);
+    }
+
+    /// A JPEG `width` x `height` of `len` bytes, the rest a comment.
+    fn jpeg(width: u16, height: u16, len: usize) -> Vec<u8> {
+        let [w1, w0] = width.to_be_bytes();
+        let [h1, h0] = height.to_be_bytes();
+        let mut data = vec![0xFF, 0xD8];
+        let mut rest = len.saturating_sub(23);
+        while rest > 0 {
+            let chunk = rest.clamp(4, 0xFFFF + 2);
+            let [l1, l0] = ((chunk - 2) as u16).to_be_bytes();
+            data.extend([0xFF, 0xFE, l1, l0]);
+            data.resize(data.len() + chunk - 4, 0);
+            rest = rest.saturating_sub(chunk);
+        }
+        data.extend([
+            0xFF, 0xC0, 0x00, 0x11, 0x08, h1, h0, w1, w0, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01,
+            0x03, 0x11, 0x01, 0xFF, 0xD9,
+        ]);
+        data
+    }
+
+    fn view(width: f64, height: f64) -> Viewport {
+        Viewport {
+            x: 0.0,
+            y: 120.0,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn the_mark_is_scaled_with_the_picture() {
+        let view = view(1280.0, 720.0);
+        assert_eq!(
+            mark_rect(&[40.0, 200.0, 160.0, 32.0], &view, 1.0),
+            Some([36, 196, 168, 40])
+        );
+        assert_eq!(
+            mark_rect(&[40.0, 200.0, 160.0, 32.0], &view, 0.625),
+            Some([23, 123, 105, 25])
+        );
+    }
+
+    #[test]
+    fn the_mark_stays_in_view() {
+        let view = view(1280.0, 720.0);
+        // Partly off each edge: the outline is drawn along the edge.
+        assert_eq!(
+            mark_rect(&[-50.0, -10.0, 100.0, 30.0], &view, 1.0),
+            Some([0, 0, 54, 24])
+        );
+        assert_eq!(
+            mark_rect(&[1200.0, 700.0, 200.0, 100.0], &view, 0.5),
+            Some([598, 348, 42, 12])
+        );
+        // Larger than the viewport: its border.
+        assert_eq!(
+            mark_rect(&[-10.0, -10.0, 2000.0, 2000.0], &view, 0.625),
+            Some([0, 0, 800, 450])
+        );
+        // Out of view on any side, or with no size: no mark.
+        for rect in [
+            [-200.0, 100.0, 100.0, 30.0],
+            [1280.0, 100.0, 100.0, 30.0],
+            [100.0, -40.0, 100.0, 40.0],
+            [100.0, 900.0, 100.0, 30.0],
+            [100.0, 100.0, 0.0, 30.0],
+            [100.0, 100.0, 100.0, 0.0],
+            [100.0, 100.0, -5.0, 30.0],
+        ] {
+            assert_eq!(mark_rect(&rect, &view, 1.0), None, "{rect:?}");
+        }
+    }
+
+    #[test]
+    fn a_picture_is_at_most_so_wide() {
+        let tries: Vec<_> = picture_tries(1280.0).collect();
+        assert_eq!(tries[0], (0.625, 70));
+        assert_eq!(tries[1], (0.625, 45));
+        assert!((tries[2].0 - 0.375).abs() < 1e-9 && tries[2].1 == 40);
+        // A narrow viewport is not blown up.
+        let narrow: Vec<_> = picture_tries(400.0).map(|(scale, _)| scale).collect();
+        assert_eq!(narrow, [1.0, 1.0, 0.6]);
+    }
+
+    /// What [`fit`] gives when each try's picture is that many bytes, and
+    /// the scales and qualities it tried.
+    fn fit_with(sizes: &[usize]) -> (Result<Option<ApprovalPicture>>, Vec<(f64, u32)>) {
+        let mut tried = Vec::new();
+        let mut sizes = sizes.iter();
+        let view = view(1280.0, 720.0);
+        let got = futures_util::FutureExt::now_or_never(fit(&view, |scale, quality| {
+            tried.push((scale, quality));
+            let len = *sizes.next().expect("tried once too often");
+            let width = (1280.0 * scale).round() as u16;
+            let height = (720.0 * scale).round() as u16;
+            std::future::ready(Ok(STANDARD.encode(jpeg(width, height, len))))
+        }))
+        .expect("no waiting");
+        (got, tried)
+    }
+
+    #[test]
+    fn a_picture_is_taken_smaller_until_it_fits() {
+        let fits = MAX_APPROVAL_PICTURE_BYTES;
+        let (got, tried) = fit_with(&[fits]);
+        let got = got.unwrap().unwrap();
+        assert_eq!((got.width, got.height), (800, 450));
+        assert_eq!(STANDARD.decode(&got.jpeg).unwrap().len(), fits);
+        assert_eq!(tried.len(), 1);
+
+        let (got, tried) = fit_with(&[fits + 1, fits + 1, 20_000]);
+        let got = got.unwrap().unwrap();
+        assert_eq!((got.width, got.height), (480, 270));
+        assert_eq!(tried.len(), 3);
+
+        // Never small enough: no picture, and no error.
+        let (got, tried) = fit_with(&[fits + 1; 3]);
+        assert!(got.unwrap().is_none());
+        assert_eq!(tried.len(), 3);
+    }
+
+    #[test]
+    fn a_picture_the_browser_cannot_give_is_an_error() {
+        let view = view(1280.0, 720.0);
+        let failed = futures_util::FutureExt::now_or_never(fit(&view, |_, _| {
+            std::future::ready(Err(anyhow::anyhow!("Unable to capture screenshot")))
+        }))
+        .unwrap();
+        assert!(failed.is_err());
+        let garbled = futures_util::FutureExt::now_or_never(fit(&view, |_, _| {
+            std::future::ready(Ok(STANDARD.encode(b"not a picture")))
+        }))
+        .unwrap();
+        assert!(garbled.is_err());
     }
 }

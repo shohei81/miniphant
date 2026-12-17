@@ -5,7 +5,9 @@
 # a page of 1280 x 720 when the screencast starts and two more on each click,
 # refuses to start a screencast already going, as Chromium does,
 # answers a screenshot with an 800 x 450 JPEG (an error once a file
-# `no-screenshots` is beside it), puts "Request a quote" at 40,200 (160 x 32)
+# `no-screenshots` is beside it, nothing at all once `hung-screenshots` is,
+# and one over 96 KiB unless the quality is 40 or less once
+# `big-screenshots` is), puts "Request a quote" at 40,200 (160 x 32)
 # of a 1280 x 720 viewport,
 # and writes every command it gets to chrome.log beside itself.
 import base64, json, os, sys
@@ -18,6 +20,8 @@ def jpeg(width, height):
                   0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xFF, 0xD9])
 JPEG = jpeg(640, 360)
 PICTURE = jpeg(800, 450)
+# The same picture with a comment that makes it too big for an approval.
+BIG = PICTURE[:2] + b"\xFF\xFE\xFF\xFF" + bytes(65533) + b"\xFF\xFE\xFF\xFF" + bytes(65533) + PICTURE[2:]
 FACTS = {
     "Reference": {"tag": "input", "type": "text", "autocomplete": "cc-csc"},
     "Request a quote": {"tag": "button", "type": "submit", "submits": True, "form": True, "method": "post",
@@ -79,10 +83,13 @@ while True:
         elif method == "Page.getLayoutMetrics":
             result = {"cssVisualViewport": {"pageX": 0, "pageY": 0, "clientWidth": 1280, "clientHeight": 720}}
         elif method == "Page.captureScreenshot":
-            result = {"data": base64.b64encode(PICTURE).decode()}
+            big = os.path.exists(os.path.join(here, "big-screenshots")) and params["quality"] > 40
+            result = {"data": base64.b64encode(BIG if big else PICTURE).decode()}
         reply = {"id": m["id"], "result": result}
         if method == "Page.captureScreenshot" and os.path.exists(os.path.join(here, "no-screenshots")):
             reply = {"id": m["id"], "error": {"code": -32000, "message": "Unable to capture screenshot"}}
+        if method == "Page.captureScreenshot" and os.path.exists(os.path.join(here, "hung-screenshots")):
+            continue
         if method == "Page.startScreencast":
             if m.get("sessionId") in casting:
                 reply = {"id": m["id"], "error": {"code": -32000, "message": "Screencast is already active"}}
