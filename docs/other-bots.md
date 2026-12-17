@@ -317,9 +317,11 @@ Later, and only if wanted:
   so dots) call remote MCP servers. Miniphant offered as one lets them use a
   bot's tools: designed in [remote-mcp.md](remote-mcp.md). Built so far: a
   local Streamable HTTP server, off by default and on loopback only, with a
-  token and a tool allow-list per client (`mphd mcp token new`). Reaching it
-  from the vendors' servers needs the relay (phase 2), and ChatGPT needs
-  OAuth (phase 3).
+  token and a tool allow-list per client (`mphd mcp token new`); the same
+  server through the owner's own relay (`mphd relay mcp on`); and OAuth 2.1
+  with consent on a paired device (`mphd mcp oauth new`), served on
+  loopback only. ChatGPT needs that OAuth through the relay, which is not
+  built yet.
 - **Grok Bot's webhook trigger** (built): the connector `grok-bot`, which
   the hub serves itself (`hub = true` in the catalogue), has one tool,
   `start_routine`. It POSTs to the routine's URL with

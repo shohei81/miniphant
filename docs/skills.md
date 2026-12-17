@@ -90,6 +90,12 @@ mph bot skills all pal                   # every skill, now and later (the defau
 These need a hub of protocol 16 or later; `mph` says when the hub is too
 old.
 
+The Mac, iPhone, Linux and Android apps choose them in a bot's settings
+from a hub of protocol 16 or later: one switch for every skill, now and
+later, and when it is off a switch for each skill the hub has. On iPhone
+and Android a device paired read-only sees what the bot may follow
+without the switches.
+
 ### What the list does not stop
 
 The list decides which skills a bot is told about and which `skill_read`

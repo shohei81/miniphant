@@ -476,9 +476,9 @@ mph bot skills all pal          # every skill, now and later (the default)
 mph bot skills none pal
 ```
 
-`mph bot skills` needs a hub of protocol 16 or later, and the Mac, iPhone
-and Linux apps show a bot's skills only once they are updated too (the
-Android app does not show them yet); `mph` says when the hub is too old.
+`mph bot skills` needs a hub of protocol 16 or later, and the Mac, iPhone,
+Linux and Android apps show a bot's skills only once they are updated too;
+`mph` says when the hub is too old.
 
 Keys go into the hub's vault as `<connector>.<key>` and cannot be read back.
 A sign-in happens in a browser: on the hub's machine the browser comes back
@@ -519,7 +519,8 @@ mph bot browser pal --forget               # close it and delete its profile
 While you have the browser, the bot waits. That is how you sign in to a site
 for the bot or type a card number. The Mac, Linux and Android apps do the
 same from a bot's chat: watch its browser, take it over and hand it back
-(on a device paired for control), or forget it. See
+(on a device paired for control), or forget it. The Mac, iPhone, Linux and
+Android apps show an approval's picture of the page in its card. See
 [docs/computer-use.md](docs/computer-use.md).
 
 #### Starting a Grok Bot routine
@@ -537,14 +538,32 @@ was refused, no such routine, over its hourly limits). See
 
 The hub can serve one bot's tools over MCP to an agent elsewhere, such as
 Grok Bot, with a token per agent naming the tools it may call. It is off
-unless `MPHANT_MCP_LISTEN` gives a loopback address, and nothing outside
-the machine reaches it yet; calls that send, share, post or delete still
-wait for your approval. See [docs/remote-mcp.md](docs/remote-mcp.md).
+unless `MPHANT_MCP_LISTEN` gives a loopback address; `mphd relay mcp on`
+also serves it at `https://<relay>/mcp/<hub id>` through a relay you
+deployed yourself (that relay reads MCP traffic, tokens included). Calls
+that send, share, post or delete still wait for your approval. See
+[docs/remote-mcp.md](docs/remote-mcp.md).
 
 ```sh
 mphd mcp token new grok --bot pal --tools remember,mail__read_note
 MPHANT_MCP_LISTEN=127.0.0.1:4748 mphd     # serves http://127.0.0.1:4748/mcp
 mphd mcp token list                       # mphd mcp token revoke grok
+```
+
+An agent that signs in with OAuth instead of a fixed token is registered
+the same way, with the addresses its sign-in may return to (https, or http
+to 127.0.0.1 or [::1]). It is a public client held to PKCE unless
+`--secret` gives it a secret, which is printed once. Signing in shows a
+code on the agent's page and asks on your devices; approve only if the
+codes match. Access tokens last an hour, refresh tokens are rotated on
+every use, and a grant lasts 90 days at most. OAuth is served on the
+loopback address only, and only once a client is registered; not through
+the relay yet.
+
+```sh
+mphd mcp oauth new chatgpt --bot pal --tools remember --redirect https://example.com/callback
+mphd mcp oauth list                       # clients and how many grants each holds
+mphd mcp oauth revoke chatgpt             # ends its grants too
 ```
 
 `~/.mphant/connectors.toml`, in the shape of the built-in

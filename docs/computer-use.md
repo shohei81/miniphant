@@ -410,8 +410,9 @@ Where the build differs from the plan above, or settles what it left open.
   `Navigate`; Hand back calls `hand_back`. Show the chat line "You took
   over the browser."
 - Show browser approvals like other approvals, with `Approval::picture`
-  when there is one (the mark is already drawn in it); not exposed by the
-  FFI yet.
+  when there is one (the mark is already drawn in it). Built on Mac,
+  iPhone, Linux and Android: the card draws the JPEG when it decodes and
+  shows nothing in its place when it does not.
 - Offer "Forget this browser" (`forget_browser`) in a bot's settings, and
   "Sign in to a site for this bot" as a take-over started by the user.
 - Check the hub's protocol (9) before offering any of it; older hubs refuse
