@@ -240,13 +240,20 @@ tables `engines.md` describes, and the rest stay out:
    a scripted OpenAI-compatible server; no turn has been made with a real
    key. Its terms stay with the user: the key is theirs, used by their own
    bots.
-2. **Grok Build as a harness** (#74; `HARNESSES`: `grok`,
-   `grok --no-auto-update agent stdio`). Like Gemini CLI, it starts with
-   `asks: false` and `mcp: false`, until the live checks in
-   [engines.md](engines.md#asking-before-acting) show which modes `session/new`
-   offers, whether Ask can be selected, whether it takes the hub's MCP server,
-   and whether it loads a session. Then the real conformance run
-   (`MPH_CONFORMANCE=grok`).
+2. **Grok Build as a harness** (#74, built: `HARNESSES` has `grok`,
+   `grok --no-auto-update --permission-mode default --allow
+   MCPTool(miniphant__*) agent --no-leader stdio`, with the environment
+   `GROK_AUTO_PERMISSION_MODE=false`). It asks before writes and commands.
+   Its modes `default`, `plan` and `ask` choose an agent, not a permission
+   level, so the hub leaves them alone. It takes the hub's MCP server, and
+   the hub alone asks for outward tools. `session/resume` and
+   `session/load` work. `MPH_CONFORMANCE=grok` passes cases 1–4 and 6–8;
+   case 2 passes with its failing step left out, because Grok reports a
+   failed command as completed, and case 5 is skipped, as for every real
+   harness. The gap: a Claude Code `defaultMode: acceptEdits` in the user's
+   `~/.claude/settings.json` still lets it edit files unasked (see
+   [engines.md](engines.md#asking-before-acting)). The Grok models need no
+   harness: the provider `xai` (`https://api.x.ai/v1`) already reaches them.
 
 Later, and only if wanted:
 
