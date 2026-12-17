@@ -7,9 +7,10 @@ bot's tools (`remember`, `notify`, routines, sessions and the bot's
 connectors) without the hub giving up what it guarantees today: nothing is
 sent, shared, posted or deleted unless the user approves it on one of their
 own devices, and paying is never done for a bot. It also records what is
-built: phase 1 below, a local server off by default. The vendors' pages were
-read on 2026-12-17; nothing here was tried with a real Grok Bot or ChatGPT
-account.
+built: phase 1, a local server off by default, and phase 2, the same server
+reached through the owner's own relay, also off by default (Through your
+relay, below). The vendors' pages were read on 2026-12-17; nothing here was
+tried with a real Grok Bot or ChatGPT account.
 
 ## In short
 
@@ -19,10 +20,11 @@ account.
 | Who calls | A **client**: one remote agent, holding one token, acting as one bot. |
 | Auth, phase 1 | A per-client bearer token, `mphmcp_` and 64 hex digits, made on the hub machine with `mphd mcp token new`. The hub keeps its SHA-256 only. |
 | Auth, phase 3 | OAuth 2.1 as the MCP authorization spec has it, with the hub as resource server and the user's paired device as the consent screen. |
-| Exposure | Loopback only (`MPHANT_MCP_LISTEN=127.0.0.1:<port>`), off when unset, a non-loopback address refused. Reached from outside only through the relay, over TLS (phase 2). Never an open port. |
+| Exposure | Loopback only (`MPHANT_MCP_LISTEN=127.0.0.1:<port>`), off when unset, a non-loopback address refused. From outside only through the owner's own relay, at `https://<relay>/mcp/<hub id>`, after `mphd relay mcp on`; the relay terminates TLS and so reads MCP traffic. Never an open port. |
 | Tools | An explicit allow-list per client, of tool names as `mph mcp` lists them. Anything else does not exist for the client. |
 | Approvals | Unchanged: the hub's own (`Hub::bot_tool`). Outward calls wait for the user on their devices; the request names the client (`mail: send_mail (for grok, over MCP)`). |
-| Revocation | `mphd mcp token revoke <client>`; the registry is read on every request, so the next request is refused. |
+| Revocation | `mphd mcp token revoke <client>`; the registry is read on every request, so the next request is refused. `mphd relay mcp off` closes the relay path for every client. |
+| Limits | On the relay: 60 requests a minute per token, 16 requests at once per hub, 1 MiB per request (Worker vars). On the hub: 16 connections, 1 MiB, the token, the allow-list and approvals. |
 | Logging | One line per refused request and per tool call, naming the client and tool, never the token or arguments. |
 
 ## What the consumer agents speak
@@ -46,6 +48,59 @@ account.
 So a static bearer token is enough for Grok Bot, and ChatGPT needs OAuth.
 Neither can reach a hub that listens on loopback, which is the point of
 phase 2.
+
+## Through your relay
+
+For the owner: how to let a remote agent reach a bot's tools from the
+internet, and what that gives away.
+
+**What the relay sees.** The relay terminates TLS for MCP: the agent's
+vendor connects to `https://<relay>/mcp/<hub id>` with ordinary web TLS
+that ends at the relay, and the relay passes each request to the hub on the
+connection the hub keeps open to it. So whoever runs the relay, and
+Cloudflare under it, can read every MCP request and answer: the client's
+token, the tools called, their arguments and their results. It could also
+replay requests with that token until it is revoked. That is why it is only
+allowed through a relay you deployed yourself.
+
+**What it still does not see.** Your devices' traffic: the app's session to
+the hub stays TLS pinned to the hub's certificate, end to end, exactly as
+without MCP, and approvals travel only there. MCP adds no way to send a
+device command or answer an approval; a client gets only the tools its
+token names, and a call that sends, shares, posts or deletes waits for you
+on your devices as it always does.
+
+**Turning it on.**
+
+1. Deploy your own relay with `relay/deploy.sh` and point the hub at it
+   (`mphd relay <host>`; [relay/README.md](../relay/README.md)). The script
+   marks the deployment as yours (`SELF_DEPLOYED`) and lists your hub in
+   `HUBS`.
+2. `mphd relay mcp on`. It is refused unless the running hub is registered
+   at that relay and the relay said, when the hub registered, that it is
+   self-deployed and serves the hub. A relay run by someone else, or one of
+   yours deployed before this, says no such thing, and stays closed to MCP.
+   Pointing the hub at another relay turns MCP off again.
+3. Make a token per client: `mphd mcp token new grok --bot pal --tools
+   remember,mail__read_note`. Give the client the URL that `mphd relay mcp
+   on` printed and the header `Authorization: Bearer <token>`.
+
+`mphd relay mcp status` shows whether it is on, the URL, and whether the
+relay carries MCP for the hub.
+
+**Turning it off and revoking.** `mphd relay mcp off` turns the relay path
+off for every client within a second or two; the relay then answers `403`.
+`mphd mcp token revoke <client>` takes one client's token away; its next
+request is refused, through the relay and on loopback alike. A call
+already waiting for your approval can still be denied on your devices.
+Revoke a token you think was copied, and make a new one.
+
+**Limits.** The relay allows 60 requests a minute per token (`MCP_RATE`),
+16 requests at once per hub (`MCP_OPEN`) and 1 MiB per request
+(`MCP_BODY`), answering `429` or `413` above them; they are Worker
+variables in `relay/wrangler.jsonc`. The counts are kept in memory, so a
+relay that has been idle long enough to leave memory starts counting
+afresh. The hub's own checks apply behind them.
 
 ## Transport
 
@@ -167,12 +222,38 @@ the bearer or access token. The options:
    vendor's (OpenAI's Secure MCP Tunnel): the same trust as 1, given to
    another party.
 
-Proposal: option 1, opt-in per hub (`mphd relay mcp on`), with the
-self-deployed relay as the default so the operator is the owner. The doc
-for the user says plainly that the relay sees what the remote agent sends
-and receives. Device traffic stays pinned and unreadable; only `/mcp`
-changes. The hub then also accepts the relay's host name in `Host`, and
-the relay adds its own limits for `/mcp` (below).
+Decided and built: option 1, opt-in per hub (`mphd relay mcp on`), and only
+through a relay the owner deployed, so the operator is the owner (Through
+your relay, above). Device traffic stays pinned and unreadable; only `/mcp`
+changes.
+
+How it works:
+
+- The relay answers `/mcp/<hub id>` only when it is marked self-deployed
+  (`SELF_DEPLOYED=true`, which `relay/deploy.sh` sets) and lists the hub in
+  `HUBS`; otherwise `404`. At registration it tells the hub so (`"mcp":
+  true` in `registered`). An older relay says nothing, and the hub never
+  offers it MCP.
+- The hub offers MCP (`{"t":"mcp","on":true}`) only while `relay.toml`
+  says on, for that relay's host, and the relay offered. The relay keeps
+  that in the hub socket's attachment and passes requests on only while it
+  is set; every registration starts with it off. The hub also refuses any
+  request the relay passes on while it is off.
+- A request goes to the hub as `mcp_request` with an id, the method, the
+  headers MCP needs (`Authorization`, `Accept`, `Content-Type`,
+  `MCP-Protocol-Version`, `Origin`) and the body; the answer comes back as
+  `mcp_head`, `mcp_data` pieces of at most 8 KiB and `mcp_end`. A client
+  that closes its connection becomes `mcp_cancel`, and the hub drops the
+  call and withdraws its approval request, as on loopback.
+- The hub answers it with the loopback server's code (`mcp::exchange`):
+  the same token check, allow-list, approvals and limits. The relay names
+  itself in `Host`, so `Host` is not checked on this path; a request with
+  any `Origin` is refused, since no web page has business there.
+- The relay refuses, before the hub: a token that is not of the
+  `mphmcp_` form, more than `MCP_RATE` requests a minute with one token,
+  more than `MCP_OPEN` at once, and bodies over `MCP_BODY`. At most 64
+  tokens are counted per hub at a time, so made-up tokens cannot grow its
+  memory.
 
 ## Which bot and which tools
 
@@ -210,13 +291,14 @@ Built:
   refused for being off the list, a client that went away. Never a token,
   never arguments or results.
 
+- Through the relay: `mphd relay mcp off` for every client at once; on the
+  relay, requests per minute per token, requests at once per hub, body
+  size, and refusing hubs that did not turn MCP on (Exposure).
+
 Next:
 
-- Per client: 60 requests a minute and 3 approval requests waiting at once,
-  so a client cannot flood the user's devices; over that, `429` and a tool
-  result that says so.
-- The relay, for `/mcp`: requests per minute per hub and per source address,
-  body size, and refusing hubs that did not turn MCP on.
+- On the hub, per client: 3 approval requests waiting at once, so a client
+  cannot flood the user's devices; over that, a tool result that says so.
 - When each client was last used, in `mphd mcp token list`, as
   `mphd devices` has it.
 
@@ -229,13 +311,13 @@ returns.
 
 | Who | Can | Cannot | Because |
 | --- | --- | --- | --- |
-| Someone on the internet | nothing (phase 1); with the relay, reach `/mcp` | call anything | no port; a 256-bit token is needed |
+| Someone on the internet | nothing (phase 1); with MCP on at the relay, reach `/mcp/<hub id>` | call anything | no port; a 256-bit token is needed; relay limits per token |
 | Another process on the hub machine | reach the loopback port | call anything without a token; read tokens | digests only, in an owner-only file |
 | A web page in the user's browser | send requests to the loopback port, by DNS rebinding | get an answer, or past the token | `Host` and `Origin` checks; no CORS; token |
 | The client's vendor, its model, or a prompt injected into what the model reads | call the client's allowed tools; read what they return; ask the user to approve outward ones | act outward without the user; reach other bots or tools; pay | allow-list; the hub's approvals on the user's devices |
 | Whoever copies the token | as the vendor, until revoked | as the vendor | revocation; allow-list |
-| The relay operator (phase 2) | read and replay MCP traffic; drop it | approve anything; reach the device channel; read device traffic | approvals travel over the pinned device channel |
-| A flood of calls | fill 16 connections; queue approval requests | lock out paired devices (their own listener and limits) | separate listener; per-client limits next |
+| The relay operator (phase 2; you, as it must be self-deployed) | read and replay MCP traffic, tokens included; drop it | approve anything; reach the device channel; read device traffic; call tools of a hub that has MCP off | approvals travel over the pinned device channel; the hub refuses relayed requests while off |
+| A flood of calls | fill 16 connections; queue approval requests | lock out paired devices (their own listener and limits) | separate listener; relay limits per token and per hub |
 
 Residual risks the owner accepts by making a client: what allowed read
 tools return leaves for the vendor; approval fatigue (the request names the
@@ -252,9 +334,17 @@ phase 3.
    for tools off the list, and for a rebinding `Origin`; an outward call
    waiting for approval; a non-loopback address refused) and unit tests of
    the token registry.
-2. **Through the relay.** `/mcp/<hub id>` on the relay, TLS terminated
-   there, forwarded over the hub's pipe; opt-in per hub; relay limits;
-   per-client limits on the hub. Then a real Grok Bot with a bearer token.
+2. **Built: through the relay.** `/mcp/<hub id>` on the owner's own relay,
+   TLS terminated there, forwarded over the hub's link as control messages;
+   opt-in per hub (`mphd relay mcp on|off|status`); relay limits per token
+   and per hub. Tests: the hub tests `relay_mcp` (off by default, refused
+   for a relay that does not say it is the owner's, the client's tools
+   only, an outward call waiting for and denied by the user, a client that
+   leaves, a revoked token, off again) and unit tests of the setting; the
+   Worker tests "remote MCP" (passed on only once the hub turned it on and
+   only from a self-deployed relay, limits per token and at once, device
+   pipes unchanged); and a run with `wrangler dev`, the real `mphd` and
+   `mph` and curl as the client. Next: a real Grok Bot with a bearer token.
 3. **OAuth 2.1.** Protected Resource Metadata, an authorization server with
    CIMD and DCR, consent on a paired device, short-lived audience-bound
    tokens, refresh rotation. Then a real ChatGPT.
@@ -262,6 +352,5 @@ phase 3.
    (a protocol command, refused to bots and read-only devices), and
    2026-07-28 spoken natively.
 
-For the owner to decide: whether option 1 of Exposure (the relay reads MCP
-traffic) is acceptable, or remote MCP stays limited to the owner's own
-relay; and whether to sign up a Grok Bot account to try phase 2.
+Decided: option 1 of Exposure, limited to the owner's own relay. Still for
+the owner to decide: whether to sign up a Grok Bot account to try phase 2.
