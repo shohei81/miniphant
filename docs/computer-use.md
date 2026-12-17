@@ -192,9 +192,9 @@ screen actions, the watch and takeover protocol, and the isolation rules.
   plain `--remote-debugging-port` would let any local user who finds the
   port drive a browser that is signed in to the user's sites.
 - Playwright MCP is pinned to a version the hub was tested with, started
-  with `--cdp-endpoint`, `--snapshot-boxes`, and `--image-responses omit`
-  for an engine without images. `--caps=vision` is added only for an engine
-  with `images`.
+  with `--cdp-endpoint`, `--snapshot-boxes` and `--image-responses omit`
+  for every engine (the hub's tool path carries text only). `--caps=vision`
+  is never given (Server flags, below).
 
 ### One interface
 
@@ -223,8 +223,9 @@ A browser tool's name says nothing about what a click does, so the rule
 "sends, shares, posts, publishes, deletes: ask" is applied to the element
 acted on, which the hub knows: it sees every snapshot pass through on its
 way to the bot and keeps the latest per tab, with each ref's role, name,
-form and box. A coordinate click (`--caps=vision`) is resolved to the
-element under the point through the boxes.
+form and box. Coordinate tools (`browser_mouse_click_xy` and the others of
+`--caps=vision`) are not given and, like any tool the hub does not know,
+refused.
 
 | Action | What happens |
 | --- | --- |

@@ -228,7 +228,9 @@ end of its terminal (15 lines in `inbox`, 40 or the lines asked for in
 when it says why and `screen` is null; `read` fails instead. A notice is
 `{id, bot, title, body}`: `id` is the hub's number for it, and `bot` the
 bot that sent it, null for a device. `notify --json` waits until the hub
-has shown the notice and prints it as `notices --json` does; `--json` comes
+has shown the notice and prints it as `notices --json` does: the one whose
+id the hub's answer names, so not another device's notice with the same
+words (an older hub names none, and the first with its words stands); `--json` comes
 before the title there, as every word after it is the notice.
 `herdr` is false when herdr is not running on the hub's
 machine; `waiting` holds the `blocked` sessions, and `needs_you` is true
@@ -251,7 +253,7 @@ Make a bot and talk to it. A harness uses its own sign-in; a provider needs a
 key in the vault.
 
 ```sh
-mph bot new pal opencode                    # or: codex, claude, gemini, omp, grok, hermes
+mph bot new pal opencode                    # or: codex, claude, gemini, omp, grok, hermes, kimi
 mph chat pal What can you do?
 
 mphd vault set openai                       # reads the key from the terminal
