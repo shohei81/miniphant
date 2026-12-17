@@ -17,8 +17,16 @@ val releaseVersionCode =
         }
 
 // The release key, when the build is given one: the keystore file and its
-// passwords from the environment, never from a file in the repository.
-val releaseKeystore = System.getenv("MPH_ANDROID_KEYSTORE")?.takeIf { it.isNotBlank() }
+// passwords from the environment, or else from Gradle properties in
+// ~/.gradle/gradle.properties, never from a file in the repository
+// (docs/releasing.md). The alias defaults to `miniphant` and the key's
+// password to the keystore's, as keytool's PKCS12 keystores have it.
+fun releaseSetting(name: String): String? =
+    (providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
+        ?: providers.gradleProperty(name).orNull)?.takeIf { it.isNotBlank() }
+
+val releaseKeystore = releaseSetting("MPH_ANDROID_KEYSTORE")
+    ?.replaceFirst(Regex("^~(?=/)"), System.getProperty("user.home"))
 
 android {
     namespace = "dev.miniphant.app"
@@ -45,10 +53,14 @@ android {
     signingConfigs {
         if (releaseKeystore != null) {
             create("release") {
-                storeFile = file(releaseKeystore)
-                storePassword = System.getenv("MPH_ANDROID_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("MPH_ANDROID_KEY_ALIAS")
-                keyPassword = System.getenv("MPH_ANDROID_KEY_PASSWORD")
+                val store = file(releaseKeystore)
+                if (!store.isFile) throw GradleException("MPH_ANDROID_KEYSTORE: no keystore at $store")
+                val password = releaseSetting("MPH_ANDROID_KEYSTORE_PASSWORD")
+                    ?: throw GradleException("MPH_ANDROID_KEYSTORE is set but MPH_ANDROID_KEYSTORE_PASSWORD is not")
+                storeFile = store
+                storePassword = password
+                keyAlias = releaseSetting("MPH_ANDROID_KEY_ALIAS") ?: "miniphant"
+                keyPassword = releaseSetting("MPH_ANDROID_KEY_PASSWORD") ?: password
             }
         }
     }
@@ -116,4 +128,15 @@ dependencies {
     implementation(libs.zxing.core)
 
     testImplementation(libs.junit)
+}
+
+if (releaseKeystore == null) {
+    tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" }.configureEach {
+        doLast {
+            logger.warn(
+                "No release key (MPH_ANDROID_KEYSTORE), so the release build is signed with the debug key " +
+                    "and its version ends in -debug-signed; docs/releasing.md says how to make one."
+            )
+        }
+    }
 }
