@@ -122,6 +122,21 @@ async fn every_catalogue_entry_is_added_checked_and_compared_through_mph() {
                     .map(|t| serde_json::json!({"name": concrete(t), "read": false})),
             )
             .collect();
+        // The browser's server lists every tool of its table.
+        if let Some(screen) = entry.get("screen").and_then(toml::Value::as_table) {
+            for key in ["free", "judged", "refuse"] {
+                for tool in strings(screen, key) {
+                    if !tools.iter().any(|t| t["name"] == tool.as_str()) {
+                        tools.push(serde_json::json!({"name": tool, "read": false}));
+                    }
+                }
+            }
+            for tool in strings(entry, "ask") {
+                if !tools.iter().any(|t| t["name"] == tool.as_str()) {
+                    tools.push(serde_json::json!({"name": tool, "read": false}));
+                }
+            }
+        }
         if name == drifted_name {
             tools.retain(|t| t["name"] != dropped.as_str());
             tools.push(serde_json::json!({"name": "brand_new_tool", "read": false}));

@@ -360,6 +360,16 @@ ask = ["browser_file_upload", "browser_drop"]
 allow = ["browser_*"]
 reads = ["browser_snapshot", "browser_take_screenshot"]
 outward = ["browser_file_upload"]
+# The hub's one table of Playwright MCP's tools (src/screen.rs). `free` read,
+# look or move between pages and run at once; `judged` act on the page and
+# are judged by the element they land on and their arguments; the entry's
+# `ask` above (uploads) always wait for the user. `refuse` names tools the
+# server offers that are never done; any tool in none of these lists is
+# refused as well, and is not shown to a bot.
+[connector.screen]
+free = ["browser_snapshot", "browser_find", "browser_take_screenshot", "browser_console_messages", "browser_network_requests", "browser_wait_for", "browser_navigate_back", "browser_resize", "browser_emulate_media", "browser_close", "browser_hover"]
+judged = ["browser_navigate", "browser_tabs", "browser_click", "browser_type", "browser_fill_form", "browser_select_option", "browser_drag", "browser_press_key", "browser_handle_dialog"]
+refuse = ["browser_evaluate", "browser_run_code_unsafe", "browser_network_request", "browser_cookie_list", "browser_mouse_click_xy"]
 
 # Grok Bot (xAI): no API to converse with, but a routine can start from a
 # webhook. The hub serves this connector itself (`hub = true`): its one tool

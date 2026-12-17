@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use anyhow::{Context, Result, bail};
 use mphant_protocol::{Connector, ConnectorSecret, ConnectorState};
@@ -22,6 +23,56 @@ use crate::store;
 use crate::vault::Vault;
 
 const BUILT_IN: &str = include_str!("../connectors.toml");
+
+/// The browser's tools, from the `browser` entry of the built-in catalogue:
+/// its `[connector.screen]` table and its `ask`. A hub's own catalogue file
+/// cannot change them.
+#[derive(Debug, Deserialize)]
+pub(crate) struct BrowserTools {
+    pub free: Vec<String>,
+    pub judged: Vec<String>,
+    pub ask: Vec<String>,
+    pub refuse: Vec<String>,
+}
+
+static BROWSER_TOOLS: LazyLock<BrowserTools> = LazyLock::new(|| {
+    #[derive(Deserialize)]
+    struct Screen {
+        free: Vec<String>,
+        judged: Vec<String>,
+        refuse: Vec<String>,
+    }
+    #[derive(Deserialize)]
+    struct Browser {
+        name: String,
+        #[serde(default)]
+        ask: Vec<String>,
+        screen: Option<Screen>,
+    }
+    #[derive(Deserialize)]
+    struct Catalogue {
+        connector: Vec<Browser>,
+    }
+    let catalogue: Catalogue = toml::from_str(BUILT_IN).expect("connectors.toml is valid");
+    let browser = catalogue
+        .connector
+        .into_iter()
+        .find(|entry| entry.name == crate::browser::NAME)
+        .expect("connectors.toml has a browser entry");
+    let screen = browser
+        .screen
+        .expect("the browser entry has a [connector.screen] table");
+    BrowserTools {
+        free: screen.free,
+        judged: screen.judged,
+        ask: browser.ask,
+        refuse: screen.refuse,
+    }
+});
+
+pub(crate) fn browser_tools() -> &'static BrowserTools {
+    &BROWSER_TOOLS
+}
 
 #[derive(Deserialize)]
 struct File {
@@ -436,6 +487,40 @@ mod tests {
                     "{name}: {tool}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_browser_entry_holds_the_one_table_of_browser_tools() {
+        let tools = browser_tools();
+        let lists = [&tools.free, &tools.judged, &tools.ask, &tools.refuse];
+        let mut seen = BTreeSet::new();
+        for tool in lists.iter().flat_map(|list| list.iter()) {
+            assert!(seen.insert(tool), "{tool} is in more than one list");
+        }
+        for tool in tools.free.iter().chain(&tools.judged).chain(&tools.ask) {
+            assert!(crate::screen::known(tool), "{tool}");
+        }
+        for tool in &tools.refuse {
+            assert!(!crate::screen::known(tool), "{tool}");
+        }
+        let entries = parse(BUILT_IN, "built-in").unwrap();
+        let browser = entries
+            .iter()
+            .find(|entry| entry.name() == crate::browser::NAME)
+            .unwrap();
+        assert_eq!(browser.app.ask, tools.ask);
+        let documented = toml::from_str::<DocumentedFile>(BUILT_IN)
+            .unwrap()
+            .connector
+            .into_iter()
+            .find(|doc| doc.name == crate::browser::NAME)
+            .unwrap();
+        for tool in &documented.reads {
+            assert!(tools.free.contains(tool), "{tool} reads but is not free");
+        }
+        for tool in &documented.outward {
+            assert!(tools.ask.contains(tool), "{tool} is outward but not asked");
         }
     }
 

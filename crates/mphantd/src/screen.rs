@@ -418,38 +418,22 @@ pub(crate) enum Plan {
     Ask(String),
 }
 
-/// Tools that read, look or move between pages.
-const FREE: &[&str] = &[
-    "browser_snapshot",
-    "browser_find",
-    "browser_take_screenshot",
-    "browser_console_messages",
-    "browser_network_requests",
-    "browser_wait_for",
-    "browser_navigate_back",
-    "browser_resize",
-    "browser_emulate_media",
-    "browser_close",
-    "browser_hover",
-];
+fn listed(list: &[String], tool: &str) -> bool {
+    list.iter().any(|t| t == tool)
+}
 
-/// Every tool the hub knows what to do with. Any other is refused.
+/// Tools that read, look or move between pages (`free` in the catalogue's
+/// browser entry).
+fn free(tool: &str) -> bool {
+    listed(&crate::connectors::browser_tools().free, tool)
+}
+
+/// Every tool the hub knows what to do with, by the catalogue's browser
+/// entry. Any other is refused.
 pub(crate) fn known(tool: &str) -> bool {
-    FREE.contains(&tool)
-        || matches!(
-            tool,
-            "browser_navigate"
-                | "browser_tabs"
-                | "browser_click"
-                | "browser_type"
-                | "browser_fill_form"
-                | "browser_select_option"
-                | "browser_drag"
-                | "browser_press_key"
-                | "browser_file_upload"
-                | "browser_drop"
-                | "browser_handle_dialog"
-        )
+    let tools = crate::connectors::browser_tools();
+    !listed(&tools.refuse, tool)
+        && (free(tool) || listed(&tools.judged, tool) || listed(&tools.ask, tool))
 }
 
 /// An address a bot may open: on the web, or the empty page.
@@ -484,8 +468,11 @@ fn activating(key: &str) -> bool {
 
 /// Reads a call. A refusal comes back as the sentence for the bot.
 pub(crate) fn plan(tool: &str, arguments: &Value) -> Result<Plan, String> {
-    if FREE.contains(&tool) {
+    if free(tool) {
         return Ok(Plan::Free);
+    }
+    if !known(tool) {
+        return Err(never_done(tool));
     }
     let target = |key: &str| reference(&arguments[key]);
     let acts = match tool {
@@ -548,13 +535,15 @@ pub(crate) fn plan(tool: &str, arguments: &Value) -> Result<Plan, String> {
                 _ => Plan::Free,
             });
         }
-        _ => {
-            return Err(format!(
-                "`{tool}` is never done for a bot: it could go around the rules for what a bot may do in its browser"
-            ));
-        }
+        _ => return Err(never_done(tool)),
     };
     Ok(Plan::Acts(acts))
+}
+
+fn never_done(tool: &str) -> String {
+    format!(
+        "`{tool}` is never done for a bot: it could go around the rules for what a bot may do in its browser"
+    )
 }
 
 /// What happens to a call.

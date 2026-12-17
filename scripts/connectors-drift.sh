@@ -5,6 +5,11 @@
 #
 #   scripts/connectors-drift.sh [name…]
 #
+# For the browser, the tools its `[connector.screen]` table lets a bot use
+# (`free`, `judged`) and its `ask` are compared instead, and its `refuse`
+# counts as named; the hub lists no others, so a new tool of the server
+# shows only once one of them is gone.
+#
 # Run it signed in: `mph` logged in to a hub (MPHANT_HOME picks which, see
 # docs/connectors-live.md) on which the connectors are added and signed in
 # to. It asks the hub for each server's tools with `mph app tools <name>`;
@@ -40,7 +45,15 @@ for block in re.split(r"^\[\[connector\]\]\s*$", text, flags=re.M)[1:]:
     def listed(key):
         found = re.search(r"^" + key + r"\s*=\s*\[(.*?)\]", plain, re.M | re.S)
         return re.findall(r'"([^"]+)"', found.group(1)) if found else []
-    entries[name] = {"reads": listed("reads"), "outward": listed("outward")}
+    entry = {"reads": listed("reads"), "outward": listed("outward")}
+    screen = re.search(r"^\[connector\.screen\]\s*$(.*?)(?=^\[|\Z)", block, re.M | re.S)
+    if screen:
+        def table(key):
+            found = re.search(r"^" + key + r"\s*=\s*\[(.*?)\]", screen.group(1), re.M | re.S)
+            return re.findall(r'"([^"]+)"', found.group(1)) if found else []
+        entry["screen"] = table("free") + table("judged") + listed("ask")
+        entry["refused"] = table("refuse")
+    entries[name] = entry
 
 names = sys.argv[1:] or list(entries)
 unknown = [name for name in names if name not in entries]
@@ -61,8 +74,9 @@ for name in names:
         print("%s: not checked: %s" % (name, why))
         continue
     live = sorted(tool["name"] for tool in json.loads(ran.stdout))
-    named = entry["reads"] + entry["outward"]
-    unnamed = [tool for tool in live if not any(matches(p, tool) for p in named)]
+    named = entry.get("screen") or entry["reads"] + entry["outward"]
+    unnamed = [tool for tool in live
+               if not any(matches(p, tool) for p in named + entry.get("refused", []))]
     gone = [p for p in named if not any(matches(p, tool) for tool in live)]
     counted = "%d tool%s" % (len(live), "" if len(live) == 1 else "s")
     if not unnamed and not gone:
