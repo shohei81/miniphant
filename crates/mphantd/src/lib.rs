@@ -240,6 +240,8 @@ struct Hub {
 #[derive(Default)]
 struct Activity {
     transcript: Option<PathBuf>,
+    /// When `transcript` was last looked for.
+    looked: Option<std::time::Instant>,
     status: String,
     changed: u64,
 }
@@ -248,6 +250,42 @@ fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// How often a Codex session's transcript is looked for again: after a
+/// rewind Codex goes on in a new rollout file.
+const CODEX_LOOK_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl Activity {
+    /// The transcript the session's last activity is read from. Found once
+    /// for most harnesses, whose transcript stays where it is; looked for
+    /// again now and then for Codex, which switches rollouts on a rewind.
+    fn transcript(
+        &mut self,
+        roots: &transcript::Roots,
+        session: Option<&herdr::AgentSession>,
+        cwd: Option<&str>,
+        now: std::time::Instant,
+    ) -> Option<&Path> {
+        let again = self.transcript.is_none()
+            || session.is_some_and(|s| s.agent == "codex")
+                && self
+                    .looked
+                    .is_none_or(|at| now.duration_since(at) >= CODEX_LOOK_AGAIN);
+        if again {
+            self.looked = Some(now);
+            let found =
+                session.and_then(|session| match transcript::locate(roots, session, cwd)? {
+                    transcript::Source::File(_, path) => Some(path),
+                    _ => None,
+                });
+            // A rollout not seen this time is still the last one known.
+            if found.is_some() {
+                self.transcript = found;
+            }
+        }
+        self.transcript.as_deref()
+    }
 }
 
 /// When `path` was last written, in seconds since the Unix epoch.
@@ -608,22 +646,13 @@ impl Hub {
                     seen.status.clone_from(&a.agent_status);
                     seen.changed = now;
                 }
-                if seen.transcript.is_none() {
-                    // Found once: a harness's transcript stays where it is.
-                    seen.transcript = chat.and_then(|session| {
-                        match transcript::locate(
-                            &self.config.transcripts,
-                            session,
-                            a.cwd.as_deref(),
-                        )? {
-                            transcript::Source::File(_, path) => Some(path),
-                            _ => None,
-                        }
-                    });
-                }
                 let active_at = seen
-                    .transcript
-                    .as_deref()
+                    .transcript(
+                        &self.config.transcripts,
+                        chat,
+                        a.cwd.as_deref(),
+                        std::time::Instant::now(),
+                    )
                     .and_then(modified)
                     .unwrap_or(seen.changed);
                 sessions.push(Session {
@@ -1667,4 +1696,65 @@ impl Hub {
 /// SHA-256 of the hub's TLS certificate, creating the identity if needed.
 pub fn fingerprint(home: &Path) -> Result<[u8; 32]> {
     Ok(Identity::load_or_create(home)?.fingerprint())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codex_activity_follows_the_rollout_a_rewind_goes_on_in() {
+        let home = std::env::temp_dir().join(format!("mphantd-activity-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let home = home.canonicalize().unwrap();
+        // Built here, not from the environment: nothing outside `home` is read.
+        let roots = transcript::Roots {
+            claude: home.join("claude"),
+            codex: home.join("codex"),
+            omp: home.join("omp"),
+            opencode: home.join("opencode.db"),
+            grok: home.join("grok"),
+            claude_state: home.join("claude-state"),
+        };
+        let day = roots.codex.join("2026/12/18");
+        fs::create_dir_all(&day).unwrap();
+        let id = "01a2858c-0cdf-7af2-b6d9-d4b5e414db6b";
+        let first = day.join(format!("rollout-2026-12-18T04-47-57-{id}.jsonl"));
+        fs::write(&first, "{}\n").unwrap();
+        let session = herdr::AgentSession {
+            agent: "codex".into(),
+            kind: "id".into(),
+            value: id.into(),
+        };
+        let mut activity = Activity::default();
+        let start = std::time::Instant::now();
+        let found = |a: &mut Activity, at| {
+            a.transcript(&roots, Some(&session), None, at)
+                .map(Path::to_path_buf)
+        };
+        assert_eq!(found(&mut activity, start), Some(first.clone()));
+
+        // The user rewound: Codex goes on in a newer rollout.
+        let second = day.join(format!("rollout-2026-12-18T04-50-12-{id}_1.jsonl"));
+        fs::write(&second, "{}\n").unwrap();
+        assert_eq!(
+            found(&mut activity, start),
+            Some(first.clone()),
+            "not looked again yet"
+        );
+        assert_eq!(
+            found(&mut activity, start + CODEX_LOOK_AGAIN),
+            Some(second.clone())
+        );
+
+        // A rollout gone for a moment keeps the last one known.
+        fs::remove_file(&second).unwrap();
+        fs::remove_file(&first).unwrap();
+        assert_eq!(
+            found(&mut activity, start + CODEX_LOOK_AGAIN * 2),
+            Some(second)
+        );
+        fs::remove_dir_all(&home).unwrap();
+    }
 }
