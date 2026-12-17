@@ -118,6 +118,58 @@ async fn outward_app_call_waits_until_the_user_allows_it() {
 }
 
 #[tokio::test]
+async fn a_decision_reaches_its_device_before_the_answer() {
+    let home = Home::new("decidefirst");
+    install_app(&home.0);
+    let addr = start_hub(&home.0).await;
+    let mut laptop = Connection::connect(&addr, &pair(&home.0, "laptop", true))
+        .await
+        .unwrap();
+    laptop
+        .call(create_bot("mail", "opencode", None))
+        .await
+        .unwrap();
+    let mut bot = Connection::connect(&addr, &pair(&home.0, "bot:mail", true))
+        .await
+        .unwrap();
+    let send = app_call("send_mail", r#"{"to": "boss@example.com"}"#);
+    let sending = tokio::spawn(async move { bot.call(send).await });
+    let approval = timeout(WAIT, async {
+        loop {
+            if let ServerMessage::Approvals { mut approvals } = laptop.recv().await.unwrap()
+                && let Some(approval) = approvals.pop()
+            {
+                return approval;
+            }
+        }
+    })
+    .await
+    .expect("the call never waited for approval");
+
+    let decide = Command::Decide {
+        approval: approval.id,
+        allow: true,
+    };
+    let sent = laptop.send(decide).await.unwrap();
+    let mut heard = None;
+    let answer = timeout(WAIT, async {
+        loop {
+            match laptop.recv().await.unwrap() {
+                ServerMessage::Approvals { approvals } => heard = Some(approvals),
+                answer if answer.reply_id() == Some(sent) => return answer,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the decision was not answered");
+    assert!(matches!(answer, ServerMessage::Done { .. }), "{answer:?}");
+    let left = heard.expect("no approvals came before the answer");
+    assert!(left.iter().all(|a| a.id != approval.id), "{left:?}");
+    timeout(WAIT, sending).await.unwrap().unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn hand_added_app_asks_before_creating_but_lists_at_once() {
     let home = Home::new("appcreate");
     install_app(&home.0);

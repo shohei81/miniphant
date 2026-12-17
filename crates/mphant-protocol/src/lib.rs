@@ -1767,7 +1767,10 @@ pub enum ServerMessage {
         notices: Vec<u64>,
     },
     /// Everything that waits for the user's decision. Sent on connect and
-    /// again whenever it changes.
+    /// again whenever it changes. When a command changes it, such as
+    /// [`Command::Decide`], the device that sent the command hears the new
+    /// list before the command's answer, so the list that follows an answer
+    /// already holds the change. Older hubs may send it after the answer.
     Approvals {
         approvals: Vec<Approval>,
     },

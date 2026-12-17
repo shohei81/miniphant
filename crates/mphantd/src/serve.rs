@@ -180,7 +180,7 @@ impl Hub {
                     if finished.transfer.is_some() {
                         transfer = finished.transfer;
                     }
-                    bots_first(&mut sink, &mut bots).await?;
+                    lists_first(&mut sink, &mut bots, &mut approvals).await?;
                     sink.send(Message::text(finished.reply)).await?;
                 }
                 out = async {
@@ -386,7 +386,7 @@ impl Hub {
                             }
                             command => self.reply(id, &device, command).await,
                         };
-                        bots_first(&mut sink, &mut bots).await?;
+                        lists_first(&mut sink, &mut bots, &mut approvals).await?;
                         sink.send(Message::text(reply)).await?;
                     }
                     Some(Ok(Message::Binary(data))) => {
@@ -421,16 +421,20 @@ impl Hub {
     }
 }
 
-/// Sends the bot list ahead of a reply when it changed since the connection
-/// last heard it: the device whose command changed the bots hears the new
-/// list before the answer ([`ServerMessage::Bots`]).
-async fn bots_first(
+/// Sends the bot list and the approvals ahead of a reply, each when it
+/// changed since the connection last heard it: the device whose command
+/// changed one hears it before the answer ([`ServerMessage::Bots`],
+/// [`ServerMessage::Approvals`]).
+async fn lists_first(
     sink: &mut (impl futures_util::Sink<Message, Error = WsError> + Unpin),
     bots: &mut watch::Receiver<Arc<str>>,
+    approvals: &mut watch::Receiver<Arc<str>>,
 ) -> Result<()> {
-    if bots.has_changed()? {
-        let json = bots.borrow_and_update().clone();
-        sink.send(Message::text(&*json)).await?;
+    for list in [bots, approvals] {
+        if list.has_changed()? {
+            let json = list.borrow_and_update().clone();
+            sink.send(Message::text(&*json)).await?;
+        }
     }
     Ok(())
 }
