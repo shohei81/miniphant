@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,7 +60,9 @@ import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
 import dev.miniphant.app.describeStatus
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.Bot
 import uniffi.mphant_ffi.ChatBlock
@@ -271,6 +274,20 @@ fun Conversation(
     // Steps of a finished turn fold into one line; those opened, by their first step.
     val folds = remember(messages, running) { folds(messages, running) }
     val opened = rememberSaveable(saver = openedSaver) { mutableStateMapOf() }
+    val scope = rememberCoroutineScope()
+    // Opening or folding steps keeps their summary line, and so everything
+    // above it, where it was: the list is moved by however far the line went.
+    fun toggle(first: Long, open: Boolean) {
+        fun offset() = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == first }?.offset
+        val before = offset()
+        opened[first] = !open
+        if (before == null) return
+        scope.launch {
+            snapshotFlow { list.layoutInfo }.drop(1).first()
+            val after = offset() ?: return@launch
+            list.scrollBy((after - before).toFloat())
+        }
+    }
     LaunchedEffect(holder, current) {
         // A match among folded steps opens them.
         folds[holder]?.let { opened[messages[it.start].seq.toLong()] = true }
@@ -313,7 +330,7 @@ fun Conversation(
             val last = if (open) at == fold.end - 1 else at == fold.start
             Column(Modifier.padding(top = gap)) {
                 if (at == fold.start) {
-                    FoldLine(fold.summary, fold.failed, open) { opened[first] = !open }
+                    FoldLine(fold.summary, fold.failed, open) { toggle(first, open) }
                 }
                 if (open) Message(message, highlight = highlight) {}
                 if (last) Line(Modifier.padding(top = Theme.space.x6))
