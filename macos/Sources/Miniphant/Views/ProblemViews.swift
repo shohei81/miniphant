@@ -163,6 +163,7 @@ struct ProblemDetailSheet: View {
     let ref: AppModel.ProblemRef
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.theme) private var theme
     @ViewState private var detail: String?
     @ViewState private var failure: String?
 
@@ -172,7 +173,11 @@ struct ProblemDetailSheet: View {
             message: "The error as the hub recorded it, with keys and tokens removed.",
             width: Size.wideSheet
         ) {
-            if let detail {
+            if let detail, detail.isEmpty {
+                Text("The machine kept no details for this.")
+                    .text(.body)
+                    .foregroundStyle(theme.secondary)
+            } else if let detail {
                 Well(text: detail, wraps: true)
             } else if let failure {
                 ErrorLine(message: failure)
@@ -185,7 +190,7 @@ struct ProblemDetailSheet: View {
                 NSPasteboard.general.setString(detail ?? "", forType: .string)
             }
             .buttonStyle(.pill)
-            .disabled(detail == nil)
+            .disabled(detail?.isEmpty ?? true)
             // Esc closes it: nothing in the sheet takes the keyboard.
             Button("Close") { dismiss() }
                 .buttonStyle(.pill)
