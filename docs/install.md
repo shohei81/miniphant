@@ -245,13 +245,39 @@ than print it), and for each model provider and remote agent whether its
 key is in the hub's vault, stored with `mphd vault set <engine>`. It says
 only present or absent, never any part of a key, and notes a key found in
 the environment, such as `OPENAI_API_KEY`, which the hub does not read.
-`mphd doctor --json` gives the same as JSON. It writes nothing itself, not
-even `~/.mphant`; a harness asked for its version may set up its own cache
-directories, as OpenCode does.
+It writes nothing itself, not even `~/.mphant`; a harness asked for its
+version may set up its own cache directories, as OpenCode does.
 
-It checks the `PATH` of the terminal you run it in. A hub started by the
-Mac app or as a service may run with another, so a program found here may
-still be missing for the hub.
+A harness that is found can still come with warnings, each with its fix:
+
+- **Grok Build without herdr's hook.** herdr's hook is the
+  `herdr-agent-state.sh` script in Grok's `hooks` directory, registered for
+  the start of a session in `hooks/herdr.json`; without it herdr cannot tell
+  the Grok session in a pane. Grok's directory is `GROK_CONFIG_DIR`, else
+  `GROK_HOME`, else `~/.grok`. The fix is `herdr integration install grok`.
+- **A hub service that would not find it.** It checks the `PATH` of the
+  terminal you run it in, then reads the hub services installed for you:
+  the installer's launch agent `dev.miniphant.hub`, the Mac app's
+  `dev.miniphant.app.hub` (in `~/Library/LaunchAgents`, or in the app's
+  support directory when the hub does not start at login) and the systemd
+  user unit `mphd.service` with its drop-ins. A harness on your shell's
+  `PATH` but not on the one a service sets, or missing from the manager's
+  default when the service sets none, is warned about with how to fix it:
+  for the Mac app, put the directory on `PATH` in your login shell's
+  profile and restart the app and its hub; for the installer's launch
+  agent, add it to `EnvironmentVariables` and `launchctl bootout` and
+  `bootstrap` it; for systemd, add an `Environment=` line under
+  `[Service]` and `systemctl --user daemon-reload` and `restart`.
+
+After the engines it lists the hub services found and the `PATH` each
+starts the hub with. With none found it says so: a hub started another way
+may run with another `PATH`, so a program found here may still be missing
+for the hub.
+
+`mphd doctor --json` gives the same as JSON: `home`, `engines` (each with
+`ok`, its `problem` and `hint`, and its `warnings`, each a `problem` and a
+`hint`) and `services` (each hub service found, with the `PATH` it sets or
+why it could not be read).
 
 ## Updating and removing
 

@@ -164,6 +164,13 @@ pinned `MINIPHANT_VERSION`), pairing, reaching the hub over Tailscale, and
 deploying a relay of your own on `workers.dev` for a phone that cannot
 reach it.
 
+`mphd doctor` tells which engines could answer on this machine and how to
+fix the others: a harness's program on `PATH`, a provider's key in the
+vault. It also warns when Grok Build runs without herdr's hook (fix:
+`herdr integration install grok`) and when a harness found in your shell is
+missing from the `PATH` of the hub's service. `mphd doctor --json` gives the
+same as JSON; see [Checking the engines](docs/install.md#checking-the-engines).
+
 ### From source
 
 You need a Rust toolchain. Miniphant is developed on macOS (Apple silicon).
@@ -413,6 +420,14 @@ themselves, so "do this every Monday" in a conversation is enough.
 
 Routines are stored in `routines.toml` in the bot's directory.
 
+### Skills
+
+A skill is a named procedure kept once in `~/.mphant/skills/<name>/SKILL.md`
+and shared by all the bots of a hub, whatever their engine: how to write the
+weekly report, the steps of a release. Every bot may use every skill unless
+you choose otherwise (below). [docs/skills.md](docs/skills.md) has the
+format and what the choice does and does not stop.
+
 ### Connectors and approvals
 
 A connector is a service a bot may use for you: mail, a calendar, files,
@@ -454,7 +469,16 @@ mph connector sign-in gmail     # sign in again
 mph connector remove github [--forget]   # --forget also drops its keys
 mph bot connectors pal gmail google-calendar   # pal may use only these
 mph bot connectors pal --all    # every one, now and later (the default)
+mph bot skills list pal         # the skills pal may use and those on the hub
+mph bot skills add pal weekly-report [--force]   # --force: not on the hub yet
+mph bot skills remove pal weekly-report
+mph bot skills all pal          # every skill, now and later (the default)
+mph bot skills none pal
 ```
+
+`mph bot skills` needs a hub of protocol 16 or later, and the apps show a
+bot's skills only once they are updated too; `mph` says when the hub is too
+old.
 
 Keys go into the hub's vault as `<connector>.<key>` and cannot be read back.
 A sign-in happens in a browser: on the hub's machine the browser comes back
