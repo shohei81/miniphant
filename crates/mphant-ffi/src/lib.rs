@@ -1107,6 +1107,112 @@ pub enum Route {
     Relay,
 }
 
+impl From<mphant_client::Route> for Route {
+    fn from(route: mphant_client::Route) -> Self {
+        match route {
+            mphant_client::Route::Direct => Self::Direct,
+            mphant_client::Route::Relay => Self::Relay,
+        }
+    }
+}
+
+/// What a connection check found ([`check_connection`]).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ConnectionCheck {
+    /// The paired hub welcomed this device: the certificate was the one
+    /// pinned at pairing, on either route.
+    Reached {
+        /// [`Route::Direct`] or [`Route::Relay`].
+        route: Route,
+        /// May send prompts and keys; otherwise read-only.
+        control: bool,
+    },
+    /// Neither route reached the hub.
+    Unreached {
+        /// What to check, most likely first.
+        hints: Vec<CheckHint>,
+        /// The address was tried and did not answer, which on Android may
+        /// be the local-network permission.
+        direct_unanswered: bool,
+        /// The errors as they were.
+        detail: String,
+    },
+}
+
+/// What is worth checking after a failed connection check. None of them
+/// is "pair again" or "trust another certificate".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CheckHint {
+    /// The hub no longer knows this device: it was revoked in the hub's
+    /// Settings › Devices.
+    Revoked,
+    /// Something other than the paired hub answers at the address; it was
+    /// trusted with nothing.
+    OtherHub,
+    /// The machine may be asleep or off, or its hub not running.
+    HubAwake,
+    /// No relay is set, so away from the hub's network nothing leads to it.
+    NoRelay,
+    /// The relay's host may be wrong, the relay down, or this network may
+    /// not reach it.
+    RelayReachable,
+    /// The relay is up but the hub is not connected to it.
+    HubOnRelay,
+    /// The relay does not let this device through to the hub.
+    NotAdmitted,
+    /// The relay's limits are reached for now.
+    RelayBusy,
+}
+
+impl From<mphant_client::check::Hint> for CheckHint {
+    fn from(hint: mphant_client::check::Hint) -> Self {
+        use mphant_client::check::Hint as H;
+        match hint {
+            H::Revoked => Self::Revoked,
+            H::OtherHub => Self::OtherHub,
+            H::HubAwake => Self::HubAwake,
+            H::NoRelay => Self::NoRelay,
+            H::RelayReachable => Self::RelayReachable,
+            H::HubOnRelay => Self::HubOnRelay,
+            H::NotAdmitted => Self::NotAdmitted,
+            H::RelayBusy => Self::RelayBusy,
+        }
+    }
+}
+
+/// Connects once to the hub of `link`, from whatever network the device is
+/// on, the way [`Hub::connect`] would (through `relay` if the user chose
+/// one for the machine, see [`Hub::set_relay`]), and says how it went.
+/// Independent of any [`Hub`]: call [`Hub::reconnect`] after a success so
+/// a connection waiting to retry uses the way just found.
+#[uniffi::export]
+pub async fn check_connection(
+    link: String,
+    relay: Option<String>,
+) -> Result<ConnectionCheck, HubError> {
+    let mut link: PairingLink = link.parse().map_err(|_| HubError::InvalidLink)?;
+    if let Some(relay) = relay.as_deref().and_then(mphant_protocol::relay::host) {
+        link.relay = Some(relay);
+    }
+    let checked = RUNTIME
+        .spawn(async move { mphant_client::Connection::check(&link).await })
+        .await
+        .map_err(|e| HubError::Closed {
+            message: e.to_string(),
+        })?;
+    Ok(match checked {
+        mphant_client::check::Checked::Reached { route, control } => ConnectionCheck::Reached {
+            route: route.into(),
+            control,
+        },
+        mphant_client::check::Checked::Unreached(unreached) => ConnectionCheck::Unreached {
+            hints: unreached.hints().into_iter().map(Into::into).collect(),
+            direct_unanswered: unreached.direct == Some(mphant_client::check::Miss::NoHub),
+            detail: unreached.detail,
+        },
+    })
+}
+
 /// A live connection to one machine's hub.
 #[derive(uniffi::Object)]
 pub struct Hub {
@@ -1182,11 +1288,7 @@ impl Hub {
     /// How the hub is reached right now. Read it again when the status
     /// changes.
     pub fn route(&self) -> Route {
-        match self.client.route() {
-            None => Route::None,
-            Some(mphant_client::Route::Direct) => Route::Direct,
-            Some(mphant_client::Route::Relay) => Route::Relay,
-        }
+        self.client.route().map_or(Route::None, Into::into)
     }
 
     /// Reaches the hub through the relay `host` (see [`relay_host`]) from

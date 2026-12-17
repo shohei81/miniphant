@@ -1,6 +1,7 @@
 //! Miniphant client core: an authenticated, certificate-pinned connection to
 //! a hub. The CLI and the native apps all connect through this crate.
 
+pub mod check;
 mod client;
 pub mod pipe;
 pub mod relay;
@@ -26,7 +27,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, SignatureScheme};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::WebSocketStream;
@@ -171,6 +172,76 @@ fn detail(error: &Error) -> String {
     }
 }
 
+/// Why a relayed attempt failed: the relay's own answer, or what came
+/// after it let the device in.
+enum RelayFailure {
+    Dial(relay::DialError),
+    Hub(Error),
+}
+
+impl RelayFailure {
+    fn rejected(&self) -> bool {
+        matches!(self, Self::Hub(Error::Rejected))
+    }
+}
+
+impl From<Error> for RelayFailure {
+    fn from(error: Error) -> Self {
+        Self::Hub(error)
+    }
+}
+
+impl From<RelayFailure> for Error {
+    fn from(failure: RelayFailure) -> Self {
+        match failure {
+            RelayFailure::Dial(e) => Error::Unreachable(format!("through the relay: {e}")),
+            RelayFailure::Hub(e) => e,
+        }
+    }
+}
+
+/// What kept each route [`Connection::open`] tried from the hub.
+enum Failures {
+    Direct(Error),
+    Relay(RelayFailure),
+    Both(Error, RelayFailure),
+}
+
+impl Failures {
+    fn into_error(self) -> Error {
+        match self {
+            Self::Direct(e) => e,
+            Self::Relay(r) => r.into(),
+            Self::Both(e, r) => either(e, r.into()),
+        }
+    }
+
+    fn into_unreached(self) -> check::Unreached {
+        use check::Miss;
+        let direct = |e: &Error| match e {
+            Error::Rejected => Miss::Revoked,
+            Error::Untrusted(_) => Miss::OtherHub,
+            _ => Miss::NoHub,
+        };
+        let relayed = |r: &RelayFailure| match r {
+            RelayFailure::Dial(relay::DialError::Refused(status)) => Miss::RelayRefused(*status),
+            RelayFailure::Dial(relay::DialError::Failed(_)) => Miss::NoRelay,
+            RelayFailure::Hub(Error::Rejected) => Miss::Revoked,
+            RelayFailure::Hub(_) => Miss::NoHub,
+        };
+        let (direct, relay) = match &self {
+            Self::Direct(e) => (Some(direct(e)), None),
+            Self::Relay(r) => (None, Some(relayed(r))),
+            Self::Both(e, r) => (Some(direct(e)), Some(relayed(r))),
+        };
+        check::Unreached {
+            direct,
+            relay,
+            detail: detail(&self.into_error()),
+        }
+    }
+}
+
 /// What the hub sent.
 pub enum Received {
     Message(ServerMessage),
@@ -241,18 +312,32 @@ impl Connection {
             let _ = tcp.set_nodelay(true);
             Ok(Box::new(tcp) as Box<dyn Io>)
         };
-        Self::through(direct, addr, code, Route::Direct).await
+        Self::through(
+            direct,
+            addr,
+            code,
+            Route::Direct,
+            Instant::now() + CONNECT_TIMEOUT,
+        )
+        .await
     }
 
     /// Connects to the hub of `code` through the relay `relay_host`.
     pub async fn connect_relay(relay_host: &str, code: &PairingCode) -> Result<Self> {
-        let pipe = async {
-            relay::connect(relay_host, code)
-                .await
-                .map(|pipe| Box::new(pipe) as Box<dyn Io>)
-                .map_err(|e| Error::Unreachable(format!("through the relay: {e}")))
-        };
-        Self::through(pipe, "mphantd", code, Route::Relay).await
+        Ok(Self::relayed(relay_host, code).await?)
+    }
+
+    /// Like [`connect_relay`](Self::connect_relay), keeping the relay's
+    /// own refusal apart from what the hub did after it.
+    async fn relayed(relay_host: &str, code: &PairingCode) -> Result<Self, RelayFailure> {
+        // The relay and the session through it share the time an attempt has.
+        let deadline = Instant::now() + CONNECT_TIMEOUT;
+        let pipe = timeout_at(deadline, relay::connect(relay_host, code))
+            .await
+            .map_err(|_| RelayFailure::Dial(relay::DialError::Failed("timed out".into())))?
+            .map_err(RelayFailure::Dial)?;
+        let pipe = async { Ok(Box::new(pipe) as Box<dyn Io>) };
+        Ok(Self::through(pipe, "mphantd", code, Route::Relay, deadline).await?)
     }
 
     /// Connects the way a pairing link says: directly when it has an
@@ -260,51 +345,74 @@ impl Connection {
     /// when there is no address or the direct attempt failed. The first to
     /// be welcomed by the hub wins; the other is dropped.
     pub async fn open(link: &PairingLink) -> Result<Self> {
+        Self::race(link).await.map_err(Failures::into_error)
+    }
+
+    /// Connects once as [`open`](Self::open) does, from wherever the device
+    /// is, and says how that went: the route and the access the hub
+    /// granted, or what each route ran into. The connection is closed
+    /// again.
+    pub async fn check(link: &PairingLink) -> check::Checked {
+        match Self::race(link).await {
+            Ok(hub) => check::Checked::Reached {
+                route: hub.route,
+                control: hub.control,
+            },
+            Err(failures) => check::Checked::Unreached(failures.into_unreached()),
+        }
+    }
+
+    async fn race(link: &PairingLink) -> Result<Self, Failures> {
         let code = &link.code;
         let Some(relay_host) = link.relay.as_deref() else {
-            return Self::connect(&link.addr, code).await;
+            return Self::connect(&link.addr, code)
+                .await
+                .map_err(Failures::Direct);
         };
         if link.addr.is_empty() {
-            return Self::connect_relay(relay_host, code).await;
+            return Self::relayed(relay_host, code)
+                .await
+                .map_err(Failures::Relay);
         }
         let direct = Self::connect(&link.addr, code);
         tokio::pin!(direct);
         let failed = tokio::select! {
             result = &mut direct => match result {
                 Err(e) if !matches!(e, Error::Rejected) => e,
-                done => return done,
+                done => return done.map_err(Failures::Direct),
             },
             () = sleep(RELAY_DELAY) => {
-                let relayed = Self::connect_relay(relay_host, code);
+                let relayed = Self::relayed(relay_host, code);
                 tokio::pin!(relayed);
                 return tokio::select! {
                     result = &mut direct => match result {
                         Err(e) if !matches!(e, Error::Rejected) => {
-                            relayed.await.map_err(|r| either(e, r))
+                            relayed.await.map_err(|r| Failures::Both(e, r))
                         }
-                        done => done,
+                        done => done.map_err(Failures::Direct),
                     },
                     result = &mut relayed => match result {
-                        Err(r) if !matches!(r, Error::Rejected) => {
-                            direct.await.map_err(|e| either(e, r))
+                        Err(r) if !r.rejected() => {
+                            direct.await.map_err(|e| Failures::Both(e, r))
                         }
-                        done => done,
+                        done => done.map_err(Failures::Relay),
                     },
                 };
             }
         };
-        Self::connect_relay(relay_host, code)
+        Self::relayed(relay_host, code)
             .await
-            .map_err(|r| either(failed, r))
+            .map_err(|r| Failures::Both(failed, r))
     }
 
     /// TLS pinned to the code's certificate over what `stream` opens, then
-    /// the WebSocket upgrade with the device's secret.
+    /// the WebSocket upgrade with the device's secret, all by `deadline`.
     async fn through(
         stream: impl Future<Output = Result<Box<dyn Io>>>,
         host: &str,
         code: &PairingCode,
         route: Route,
+        deadline: Instant,
     ) -> Result<Self> {
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let tls = ClientConfig::builder_with_provider(provider.clone())
@@ -336,7 +444,14 @@ impl Connection {
                 .connect(name, stream)
                 .await
                 .map_err(|e| match route {
-                    Route::Direct => Error::Untrusted(e.to_string()),
+                    // Only TLS itself says the certificate is not the pinned
+                    // one; a connection cut short says nothing about it.
+                    Route::Direct
+                        if e.get_ref().is_some_and(|inner| inner.is::<rustls::Error>()) =>
+                    {
+                        Error::Untrusted(e.to_string())
+                    }
+                    Route::Direct => Error::Unreachable(e.to_string()),
                     // A relay can always break the handshake; that must not
                     // make the app ask for a new pairing.
                     Route::Relay => Error::Unreachable(format!("through the relay: {e}")),
@@ -348,7 +463,7 @@ impl Connection {
                     e => Error::Protocol(e.to_string()),
                 })
         };
-        let (socket, _) = timeout(CONNECT_TIMEOUT, handshake)
+        let (socket, _) = timeout_at(deadline, handshake)
             .await
             .map_err(|_| Error::Unreachable("timed out".into()))??;
         let (sink, source) = socket.split();

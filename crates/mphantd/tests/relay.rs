@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, UnparsedPublicKey};
 use futures_util::{SinkExt, StreamExt};
+use mphant_client::check::{Checked, Hint};
 use mphant_client::{
     Client, Connection, Error, KeepAlive, Machine, Notice, Observer, Route, Status,
 };
@@ -1049,6 +1050,83 @@ async fn direct_comes_first_and_the_relay_takes_over_when_it_fails() {
             .unwrap(),
         ServerMessage::Done { .. }
     ));
+}
+
+#[tokio::test]
+async fn a_check_reports_the_route_and_access_or_what_to_check() {
+    let home = Home::new("check");
+    let relay = Relay::start(Mode::Honest).await;
+    let addr = start_hub(&home.0, &relay).await;
+    let phone = pair_relayed(&home.0, &relay, "phone").await;
+    let watcher = pair(&home.0, "watcher", false);
+    let wanted = verifier(&watcher.secret);
+    relay
+        .until(|s| s.admits.last().is_some_and(|set| set.contains(&wanted)))
+        .await;
+    let away = Away::hold(addr.clone()).await;
+
+    // At home: direct, with the access the hub granted.
+    assert_eq!(
+        Connection::check(&link(&addr, &relay, &phone)).await,
+        Checked::Reached {
+            route: Route::Direct,
+            control: true
+        }
+    );
+    // Away from home, the address answers no more: the relay.
+    assert_eq!(
+        Connection::check(&link(&away.addr, &relay, &phone)).await,
+        Checked::Reached {
+            route: Route::Relay,
+            control: true
+        }
+    );
+    assert_eq!(
+        Connection::check(&link(&away.addr, &relay, &watcher)).await,
+        Checked::Reached {
+            route: Route::Relay,
+            control: false
+        }
+    );
+
+    // The relay is down too: the hub and the relay are what to check.
+    let down = Away::hold(addr.clone()).await;
+    let gone = PairingLink {
+        addr: away.addr.clone(),
+        relay: Some(down.addr.clone()),
+        code: phone.clone(),
+    };
+    let Checked::Unreached(unreached) = Connection::check(&gone).await else {
+        panic!("reached the hub through a relay that is down");
+    };
+    assert_eq!(unreached.hints(), [Hint::HubAwake, Hint::RelayReachable]);
+
+    // A relay the hub is not connected to.
+    let other = Relay::start(Mode::Honest).await;
+    let Checked::Unreached(unreached) = Connection::check(&link(&away.addr, &other, &phone)).await
+    else {
+        panic!("reached the hub through a relay it never joined");
+    };
+    assert_eq!(unreached.hints(), [Hint::HubAwake, Hint::HubOnRelay]);
+
+    // No relay at all.
+    let alone = PairingLink {
+        addr: away.addr.clone(),
+        relay: None,
+        code: phone.clone(),
+    };
+    let Checked::Unreached(unreached) = Connection::check(&alone).await else {
+        panic!("reached the hub at an address that does not answer");
+    };
+    assert_eq!(unreached.hints(), [Hint::HubAwake, Hint::NoRelay]);
+
+    // A revoked device hears only that, on either route.
+    devices::revoke(&home.0, "phone").unwrap();
+    let Checked::Unreached(unreached) = Connection::check(&link(&addr, &relay, &phone)).await
+    else {
+        panic!("a revoked device reached the hub");
+    };
+    assert_eq!(unreached.hints(), [Hint::Revoked]);
 }
 
 #[tokio::test]
