@@ -20,15 +20,31 @@ use tokio::time::timeout;
 use crate::family::Family;
 use crate::problem::{self, Cause};
 
-/// A harness may have to be downloaded on first use.
-const START_TIMEOUT: Duration = Duration::from_secs(180);
-const OPEN_TIMEOUT: Duration = Duration::from_secs(60);
 const PROTOCOL_VERSION: u64 = 1;
 /// JSON-RPC's "method not found".
 const METHOD_NOT_FOUND: i64 = -32601;
 /// How much of the end of a harness's error output explains its failure.
 const SAID_BYTES: u64 = 4096;
 const SAID_LINES: usize = 6;
+
+/// How long the agent has to answer before the hub gives up on it.
+#[derive(Clone, Copy, Debug)]
+pub struct Timeouts {
+    /// For `initialize`.
+    pub start: Duration,
+    /// For opening a session (new, resumed or loaded) and changing its mode.
+    pub open: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            // A harness may have to be downloaded on first use.
+            start: Duration::from_secs(180),
+            open: Duration::from_secs(60),
+        }
+    }
+}
 
 /// What the agent sent.
 pub enum Incoming {
@@ -57,6 +73,7 @@ pub struct Agent {
     can_resume: bool,
     /// Where the harness's error output goes.
     log: PathBuf,
+    open_timeout: Duration,
 }
 
 impl Agent {
@@ -69,6 +86,18 @@ impl Agent {
         env: &[(&str, &str)],
         log: &Path,
         forms: bool,
+    ) -> Result<Self> {
+        Self::start_within(command, cwd, env, log, forms, Timeouts::default()).await
+    }
+
+    /// [`Agent::start`], giving the agent `timeouts` to answer.
+    pub async fn start_within(
+        command: &[String],
+        cwd: &Path,
+        env: &[(&str, &str)],
+        log: &Path,
+        forms: bool,
+        timeouts: Timeouts,
     ) -> Result<Self> {
         let (program, args) = command.split_first().context("the engine has no command")?;
         let log_path = log;
@@ -110,6 +139,7 @@ impl Agent {
             can_load: false,
             can_resume: false,
             log: log_path.to_owned(),
+            open_timeout: timeouts.open,
         };
         // The hub offers the agent neither its files nor a terminal: a
         // harness has its own, and the hub's are not the bot's to use.
@@ -128,7 +158,7 @@ impl Agent {
         if forms {
             hello["clientCapabilities"]["elicitation"] = json!({ "form": {} });
         }
-        let reply = match timeout(START_TIMEOUT, agent.request("initialize", hello)).await {
+        let reply = match timeout(timeouts.start, agent.request("initialize", hello)).await {
             Ok(Ok(reply)) => reply,
             Ok(Err(e)) => {
                 let e = e.context(format!("`{program}` did not start as an ACP agent"));
@@ -255,6 +285,11 @@ impl Agent {
     /// starts a new one, with the MCP servers `servers` and the agent's own
     /// options `meta` (ACP `_meta`) either way. Returns the session id and
     /// whether it is new.
+    ///
+    /// A conversation the agent cannot continue for a reason that is not
+    /// the conversation's own (signing in, the network, the account or
+    /// provider) is not started over: the error, with its kind, is
+    /// returned, and `saved` may be continued once that is put right.
     pub async fn open(
         &mut self,
         saved: Option<&str>,
@@ -274,11 +309,14 @@ impl Agent {
             if let Some(meta) = meta {
                 params["_meta"] = meta.clone();
             }
-            match timeout(OPEN_TIMEOUT, self.request(method, params)).await {
+            match timeout(self.open_timeout, self.request(method, params)).await {
                 Ok(Ok(_)) => return Ok((saved.to_owned(), false)),
-                // The harness may have forgotten it; start over below.
                 Ok(Err(e)) => {
                     let e = explained(e, &self.log);
+                    if beyond_the_session(problem::Trouble::of(&e).kind) {
+                        return Err(e.context("the harness did not continue its session"));
+                    }
+                    // The harness may have forgotten it; start over below.
                     eprintln!("mphd: could not continue session {saved}: {e:#}");
                 }
                 Err(_) => {
@@ -291,7 +329,7 @@ impl Agent {
         if let Some(meta) = meta {
             params["_meta"] = meta.clone();
         }
-        let reply = match timeout(OPEN_TIMEOUT, self.request("session/new", params)).await {
+        let reply = match timeout(self.open_timeout, self.request("session/new", params)).await {
             Ok(Ok(reply)) => reply,
             // A harness that needs signing in says so here. That is between
             // the user and the harness; the hub never sees those credentials.
@@ -314,11 +352,26 @@ impl Agent {
     /// that refuses it, or does not have it, fails here.
     pub async fn set_mode(&mut self, session: &str, mode: &str) -> Result<()> {
         let params = json!({"sessionId": session, "modeId": mode});
-        timeout(OPEN_TIMEOUT, self.request("session/set_mode", params))
+        timeout(self.open_timeout, self.request("session/set_mode", params))
             .await
             .context("the agent did not change its mode in time")??;
         Ok(())
     }
+}
+
+/// Whether a failure of this kind to continue a session would fail a new
+/// one as well, so that starting over would only lose the conversation.
+fn beyond_the_session(kind: ProblemKind) -> bool {
+    matches!(
+        kind,
+        ProblemKind::SignIn
+            | ProblemKind::KeyMissing
+            | ProblemKind::KeyRefused
+            | ProblemKind::Quota
+            | ProblemKind::RateLimited
+            | ProblemKind::Network
+            | ProblemKind::Unavailable
+    )
 }
 
 /// The last lines a harness printed to its error output `log`, if any: a
@@ -539,10 +592,27 @@ mod tests {
     }
 
     fn start(dir: &Path, script: &str) -> impl Future<Output = Result<Agent>> {
+        start_within(dir, script, Timeouts::default())
+    }
+
+    fn start_within(
+        dir: &Path,
+        script: &str,
+        timeouts: Timeouts,
+    ) -> impl Future<Output = Result<Agent>> {
         let command = vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()];
         let (dir, log) = (dir.to_owned(), dir.join("agent.log"));
-        async move { Agent::start(&command, &dir, &[], &log, false).await }
+        async move { Agent::start_within(&command, &dir, &[], &log, false, timeouts).await }
     }
+
+    /// Short enough for a test.
+    const SOON: Timeouts = Timeouts {
+        start: Duration::from_secs(1),
+        open: Duration::from_secs(1),
+    };
+    /// An agent that reads a request and never answers it, for far longer
+    /// than [`SOON`].
+    const SILENT: &str = "read line; sleep 30";
 
     #[test]
     fn only_the_last_lines_printed_are_kept() {
@@ -619,14 +689,121 @@ mod tests {
         } else {
             "{}"
         };
+        able_to(able, then)
+    }
+
+    /// A fake agent that starts with the capabilities `able`, then runs
+    /// `then` for its later requests.
+    fn able_to(able: &str, then: &str) -> String {
         format!(
             r#"read line; echo '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentCapabilities":{able}}}}}'; {then}"#
         )
     }
 
     async fn open(dir: &Path, script: &str, saved: Option<&str>) -> Result<(String, bool)> {
-        let mut agent = start(dir, script).await?;
+        open_within(dir, script, saved, Timeouts::default()).await
+    }
+
+    async fn open_within(
+        dir: &Path,
+        script: &str,
+        saved: Option<&str>,
+        timeouts: Timeouts,
+    ) -> Result<(String, bool)> {
+        let mut agent = start_within(dir, script, timeouts).await?;
         agent.open(saved, dir, &json!([]), None).await
+    }
+
+    const LOADS: &str = r#"{"loadSession":true}"#;
+
+    #[tokio::test]
+    async fn an_agent_that_does_not_answer_in_time_says_why() {
+        let dir = scratch("timeouts");
+        let began = std::time::Instant::now();
+        let error = start_within(&dir, &format!("echo 'downloading' >&2; {SILENT}"), SOON)
+            .await
+            .err()
+            .unwrap();
+        let text = format!("{error:#}");
+        assert!(text.contains("did not start in time"), "{text}");
+        assert!(text.contains("downloading"), "{text}");
+
+        // A new session.
+        let script = opening(false, &format!("echo 'fetching models' >&2; {SILENT}"));
+        let error = open_within(&dir, &script, None, SOON).await.err().unwrap();
+        let text = format!("{error:#}");
+        assert!(text.contains("did not open a session in time"), "{text}");
+        assert!(text.contains("fetching models"), "{text}");
+
+        // Resuming or loading one: the saved session is not started over.
+        for able in [r#"{"sessionCapabilities":{"resume":{}}}"#, LOADS] {
+            let script = able_to(able, SILENT);
+            let error = open_within(&dir, &script, Some("old"), SOON)
+                .await
+                .err()
+                .unwrap();
+            let text = format!("{error:#}");
+            assert!(text.contains("did not open its session in time"), "{text}");
+        }
+        // Every wait above ended at its timeout, not the agent's silence.
+        assert!(
+            began.elapsed() < Duration::from_secs(20),
+            "{:?}",
+            began.elapsed()
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_session_not_continued_for_want_of_sign_in_or_network_is_kept() {
+        let dir = scratch("resume-kind");
+        // Would open "fresh" if asked; it must not be.
+        let fresh =
+            r#"read line; echo '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"fresh"}}'; sleep 1"#;
+        for (able, said, kind) in [
+            (
+                r#"{"sessionCapabilities":{"resume":{}}}"#,
+                "Error: not logged in",
+                ProblemKind::SignIn,
+            ),
+            (
+                LOADS,
+                "connection refused by api.example.com",
+                ProblemKind::Network,
+            ),
+        ] {
+            let script = able_to(
+                able,
+                &format!(
+                    "read line; echo '{said}' >&2; {}; {fresh}",
+                    REFUSED.replace("ID", "2")
+                ),
+            );
+            let error = open(&dir, &script, Some("old")).await.err().unwrap();
+            let text = format!("{error:#}");
+            assert!(text.contains("did not continue its session"), "{text}");
+            assert!(text.contains(said), "{text}");
+            assert_eq!(problem::Trouble::of(&error).kind, kind);
+        }
+
+        // A kind the agent reported is kept as well.
+        let script = opening(
+            true,
+            &format!(
+                r#"read line; echo '{{"jsonrpc":"2.0","id":2,"error":{{"code":-32000,"message":"Authentication required"}}}}'; {fresh}"#
+            ),
+        );
+        let error = open(&dir, &script, Some("old")).await.err().unwrap();
+        assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::SignIn);
+
+        // Loading that fails for no named reason starts over, as resuming does.
+        let script = able_to(
+            LOADS,
+            &format!("read line; {}; {fresh}", REFUSED.replace("ID", "2")),
+        );
+        let opened = open(&dir, &script, Some("old")).await.unwrap();
+        assert_eq!(opened, ("fresh".to_owned(), true));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     const REFUSED: &str =
