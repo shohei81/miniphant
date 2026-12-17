@@ -1,5 +1,6 @@
-/* The apps' language: black on white or white on black. Every fill and line
-   is the ink at a low opacity. No colour; the system decides the theme. */
+/* The apps' language: black on white or white on near-black (#151517, the
+   apps' dark background). Every fill and line is the ink at a low opacity.
+   No colour; the system decides the theme. */
 :root {
   --bg: #ffffff;
   --ink: 13, 13, 13;
@@ -15,7 +16,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #000000;
+    --bg: #151517;
     --ink: 245, 245, 245;
     --fill: rgba(var(--ink), .09);
     --line: rgba(var(--ink), .15);
@@ -118,7 +119,7 @@ code {
   margin: 0 auto 24px;
 }
 
-/* On a black page the black icon needs a light edge to be seen. */
+/* On a dark page the black icon needs a light edge to be seen. */
 @media (prefers-color-scheme: dark) {
 
   .mark-icon,

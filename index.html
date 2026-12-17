@@ -6,10 +6,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Miniphant: your assistants and coding agents, on every machine you own</title>
   <meta name="description"
-    content="Miniphant puts bots you chat with and the coding agents in your terminals in one quiet app for Mac and Android. A small hub runs on each of your machines; there is no server and no account.">
+    content="Miniphant puts bots you chat with and the coding agents in your terminals in one quiet app for Mac, Linux and Android. A small hub runs on each of your machines; there is no server and no account.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#151517" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="https://shohei81.github.io/miniphant/">
   <link rel="icon" type="image/png" href="icon.png">
   <link rel="apple-touch-icon" href="icon.png">
@@ -47,14 +47,14 @@
         <a class="btn primary" href="#download">Download</a>
         <a class="btn plain" href="https://github.com/shohei81/miniphant">View on GitHub</a>
       </p>
-      <p class="fine">For Mac and Android. Free and open source.</p>
+      <p class="fine">For Mac, Linux and Android. Free and open source.</p>
     </section>
 
     <figure class="shot">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="images/chat-dark.webp">
-        <img src="images/chat-light.webp" width="1577" height="1017"
-          alt="The Mac app. A bot has read a mail and drafted the reply; the send waits for Allow or Deny.">
+        <img src="images/chat-light.webp" width="1442" height="902"
+          alt="The Mac app. A bot has read a mail and drafted the reply; its finished steps are folded into one line, and the send waits for Allow or Deny.">
       </picture>
     </figure>
 
@@ -64,17 +64,19 @@
         <div class="card">
           <h3>Bots</h3>
           <p>Assistants you chat with or call. Each keeps its own instructions, memory, routines and apps. What answers
-            is the harness or model you already use (opencode, Codex, Claude Code, Gemini, or any OpenAI-compatible
-            API), and you can change it without losing the conversation.</p>
+            is the coding agent or model you already use (Claude Code, Codex, OpenCode, omp, Grok Build, or a model from
+            OpenAI, Anthropic, xAI, DeepSeek, Meta and others), and you can change it without losing the
+            conversation.</p>
         </div>
         <div class="card">
           <h3>Sessions</h3>
           <p>The coding agents running in terminals on your machines. You see which are working and which wait for you,
-            and you answer from the Mac or from your phone.</p>
+            read and answer them as a chat, look at their terminal, files and changes, and start new ones, from the
+            desktop or from your phone.</p>
         </div>
       </div>
       <p>There is no Miniphant server and no account. A small hub runs on each of your machines, and your devices
-        connect to it directly.</p>
+        connect to it directly, or through a relay of your own that cannot read the traffic.</p>
     </section>
 
     <section class="text">
@@ -88,29 +90,32 @@
     <figure class="shot">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="images/inbox-dark.webp">
-        <img src="images/inbox.webp" width="1577" height="1017" loading="lazy"
-          alt="The inbox: an approval for sending a mail, and a coding agent that asks to run a command.">
+        <img src="images/inbox.webp" width="1442" height="902" loading="lazy"
+          alt="The inbox: an approval for sending a mail, and a coding agent that asks to run a command, with its answer keys.">
       </picture>
     </figure>
 
     <section class="text">
       <h3>Your agents, from anywhere</h3>
-      <p>Sessions come from <a href="https://github.com/herdrdev/herdr">herdr</a>, which keeps agent terminals alive. On
-        the Mac a session is the real terminal. On the phone you read it, answer its question, or send it a prompt.</p>
+      <p>Sessions come from <a href="https://github.com/herdrdev/herdr">herdr</a>, which keeps agent terminals alive. A
+        session reads as a chat, its finished steps folded into one line. Beside it, one pane holds the session's
+        Terminal, its Files and its Diff, per turn or since the session began. New session starts an agent in a
+        folder you pick. On the phone the same pane is a screen of its own.</p>
     </section>
 
     <figure class="shot">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="images/sessions-dark.webp">
-        <img src="images/sessions.webp" width="1577" height="1017" loading="lazy"
-          alt="A coding session on the Mac: the agent's real terminal, with the sessions on two machines beside it.">
+        <img src="images/sessions.webp" width="1442" height="902" loading="lazy"
+          alt="A coding session as a chat, with the right pane on Diff, and the sessions on two machines in the sidebar, one line each.">
       </picture>
     </figure>
 
     <section class="text">
       <h3>Bots that act, and ask first</h3>
-      <p>A bot uses apps for you: mail, a calendar, notes. Anything that sends, shares, posts or deletes waits for your
-        approval. Anything that pays is refused. Credentials stay in the hub's vault and a bot never sees them.</p>
+      <p>A bot uses apps for you: mail, a calendar, files, chat, notes, tasks, issues, code, web search, maps, and a
+        browser of its own. Anything that sends, shares, posts, creates or deletes waits for your approval. Anything
+        that pays is refused. Credentials stay in the hub's vault and a bot never sees them.</p>
 
       <h3>Bots that work while you are away</h3>
       <p>“Summarize my inbox every weekday at eight” becomes a routine. The answer is in the chat when you look.</p>
@@ -124,29 +129,57 @@
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="images/phone-dark.webp">
         <img src="images/phone.webp" width="1830" height="896" loading="lazy"
-          alt="The Android app: bots, a chat with an approval, the inbox, and a call.">
+          alt="The Android app: sessions, a session as a chat, a bot's chat with an approval, and the inbox.">
       </picture>
     </figure>
 
     <section class="text">
-      <h3>Nothing to trust but your own machines</h3>
-      <p>Bots are directories of plain files. Secrets live in the macOS Keychain. Every connection is encrypted and
-        pinned, and a device can be revoked in one command.</p>
-      <p class="fine">The pictures show the design the apps are being moved to.</p>
+      <h3>One quiet design, light or dark</h3>
+      <p>Black and white, with colour only for what needs you or what failed. One-line rows with the age of the last
+        activity, a two-row composer with the model and effort, and Settings as a sheet. Light, dark or the system's
+        choice.</p>
+    </section>
+
+    <figure class="shot">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="images/settings-dark.webp">
+        <img src="images/settings.webp" width="1442" height="902" loading="lazy"
+          alt="Settings as a sheet over the Mac app, with the appearance as Light, Dark and System tiles.">
+      </picture>
+    </figure>
+
+    <section class="text">
+      <h2>What answers</h2>
+      <ul class="list">
+        <li><b>Coding agents you already use.</b> Claude Code, Codex, OpenCode, omp and Grok Build, each with its own
+          sign-in, put in a mode where they ask before they act, so their questions reach you as approvals. Gemini
+          CLI, Hermes and Kimi Code work too, without asking first.</li>
+        <li><b>Models, called directly.</b> OpenAI, Anthropic, Google, xAI, OpenRouter, Groq, DeepSeek, GLM, Kimi, Meta
+          and Ollama, with a key from the hub's vault. They get only the tools Miniphant hands them: no shell.</li>
+        <li><b>Remote agents, in beta.</b> OpenAI's Agents API, with the agent's session kept at OpenAI.</li>
+      </ul>
+      <p>Connectors come from the vendors' own MCP servers: Gmail, Google Calendar and Drive, Microsoft 365, Slack,
+        Notion, Todoist, Linear, Jira and Confluence, GitLab, GitHub, Brave Search, Google Maps, a headless browser of
+        the bot's own, and a webhook that starts a Grok Bot routine. A bot's tools can also be served over MCP to a
+        remote agent, with a token naming the tools it may call, locally or, if you turn it on, through your own
+        relay.</p>
     </section>
 
     <section class="text">
       <h2>Security, in plain words</h2>
       <ul class="list">
-        <li><b>Encrypted.</b> Every connection is TLS 1.3, straight from your device to your machine.</li>
+        <li><b>Encrypted.</b> Every connection is TLS 1.3, from your device to your machine.</li>
         <li><b>Pinned.</b> Pairing tells a device the exact certificate of your hub, and it accepts no other. There is
           no certificate authority to trust or to compromise.</li>
+        <li><b>A relay that cannot read.</b> When your phone cannot reach your machine, a Cloudflare Worker you deploy
+          yourself carries the same pinned session as opaque bytes.</li>
         <li><b>Your devices only.</b> A device joins with a pairing link you make on the machine, shown once. You can
           list your devices and revoke one; its connections close within a second.</li>
         <li><b>Watch, but not touch.</b> A device can be paired read-only: it reads terminals and conversations, but
-          cannot type, send prompts or change a bot.</li>
-        <li><b>Bots never hold keys.</b> App credentials stay in the hub's vault and go only to the app's own server.
-          Anything that reaches other people or destroys data asks you each time, and bots cannot approve.</li>
+          cannot type, send prompts, approve or change a bot.</li>
+        <li><b>Bots never hold keys.</b> Keys and sign-ins stay in the hub's vault (the macOS Keychain, or an owner-only
+          file or the desktop keyring on Linux) and go only to the connector's own server. Anything that reaches
+          other people or destroys data asks you each time, and bots cannot approve.</li>
         <li><b>Your data is yours.</b> Read and correct what a bot remembers, export a bot as one zip of plain files,
           and import it on another hub. An export never contains a secret.</li>
       </ul>
@@ -158,8 +191,8 @@
     <section class="text" id="download">
       <h2>Download</h2>
       <p>On a Mac or Linux, one command installs the hub and, on a desktop, the app. The hub runs where your coding
-        agents run; a phone gets only the app. Releases are pre-releases so far: Miniphant is early, and nobody uses it
-        day to day yet.</p>
+        agents run; a phone gets only the app. Releases are pre-releases so far (the latest is 0.1.2): Miniphant is
+        early, and nobody uses it day to day yet.</p>
       <div class="code"><code>curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh</code></div>
       <p>It checks every download against the release's checksums and installs for your user only. <a
           href="https://github.com/shohei81/miniphant/blob/main/docs/install.md">The install guide</a> covers its
@@ -171,23 +204,29 @@
           <p class="sub">Apple silicon, macOS 14 or later. The app carries the hub and the <code>mph</code> command.</p>
           <p>The command above puts Miniphant in Applications. Open it, choose <b>Run the hub</b>, then <b>New bot</b>,
             pick an engine you use, and say something.</p>
-          <p>Or download the <a href="https://github.com/shohei81/miniphant/releases/download/v0.1.2/Miniphant-0.1.2.dmg">disk image</a> and drag Miniphant to Applications. It is not notarized,
+          <p>Or download the <a
+              href="https://github.com/shohei81/miniphant/releases/download/v0.1.2/Miniphant-0.1.2.dmg">disk image</a>
+            and drag Miniphant to Applications. It is not notarized,
             so macOS refuses it the first time: try to open it, then choose <b>Open Anyway</b> in System Settings ›
             Privacy &amp; Security (on macOS 14, Control-click it and choose Open).</p>
         </div>
         <div class="card">
           <h3>Android</h3>
           <p class="sub">Android 8 or later.</p>
-          <p class="actions"><a class="btn" href="https://github.com/shohei81/miniphant/releases/download/v0.1.2/Miniphant-0.1.2-debug-signed.apk">Download the APK</a></p>
+          <p class="actions"><a class="btn"
+              href="https://github.com/shohei81/miniphant/releases/download/v0.1.2/Miniphant-0.1.2-debug-signed.apk">Download
+              the APK</a></p>
           <img class="qr" src="apk-qr.svg" width="132" height="132" alt="A QR code for the APK's download address.">
-          <p>Scan it with the phone, open the file, and allow the browser to install it. Then, in the Mac app, Settings ›
+          <p>Scan it with the phone, open the file, and allow the browser to install it. Then, in the Mac app, Settings
+            ›
             Devices › Pair a phone shows a code to scan with <b>Pair a machine</b>.</p>
           <p>The APK is signed with a debug key: a properly signed version cannot replace it later without uninstalling
             it first, which removes the app's pairings.</p>
         </div>
         <div class="card">
           <h3>Linux</h3>
-          <p class="sub">x86_64 or arm64; the app is a Flatpak, for arm64 so far.</p>
+          <p class="sub">x86_64 or arm64. The app is a Flatpak; the published one is for arm64 so far, and the x86_64
+            one builds from source.</p>
           <p>The command above installs the hub as a systemd user service and, with <code>flatpak</code> on a desktop,
             the app. Open Miniphant and choose <b>Use the hub on this computer</b>.</p>
         </div>
@@ -199,8 +238,15 @@
           <p>Homebrew 7 installs from other people's taps once you trust them.</p>
         </div>
         <div class="card">
+          <h3>iPhone</h3>
+          <p class="sub">Not distributed yet.</p>
+          <p>The iOS app is source only: it is built with Xcode and XcodeGen, for the simulator or, with a free
+            personal team, your own phone, and has not been tried that way yet. <a
+              href="https://github.com/shohei81/miniphant/blob/main/ios/README.md">Its README</a> says how.</p>
+        </div>
+        <div class="card">
           <h3>From source</h3>
-          <p class="sub">With a Rust toolchain. Developed and tested on macOS, Apple silicon.</p>
+          <p class="sub">With a Rust toolchain. Developed on macOS, Apple silicon; the hub is tested on Linux too.</p>
           <div class="code"><code>git clone https://github.com/shohei81/miniphant</code><code>cd
               miniphant</code><code>cargo install --locked --path crates/mphantd</code><code>cargo install --locked
               --path crates/mphant</code></div>
@@ -216,7 +262,10 @@
     <nav aria-label="More about Miniphant">
       <a href="https://github.com/shohei81/miniphant">GitHub</a>
       <a href="https://github.com/shohei81/miniphant#readme">README</a>
+      <a href="https://github.com/shohei81/miniphant/blob/main/docs/install.md">Install guide</a>
       <a href="https://github.com/shohei81/miniphant/blob/main/docs/design.md">Design and protocol</a>
+      <a href="https://github.com/shohei81/miniphant/blob/main/docs/relay.md">Relay</a>
+      <a href="https://github.com/shohei81/miniphant/blob/main/docs/remote-mcp.md">Remote MCP</a>
       <a href="https://github.com/shohei81/miniphant/blob/main/docs/packaging.md">Packaging and releases</a>
       <a href="https://github.com/shohei81/miniphant/releases">Releases</a>
     </nav>
