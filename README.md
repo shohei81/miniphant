@@ -197,9 +197,40 @@ mph status                # what is on the hub and what waits for you
 
 `mph status` sums the hub up on one screen: the machine's sessions and
 which wait for an answer, the bots and which are busy, and what waits for
-your approval, each with the command that answers it. `mph status --json`
-gives the same to a script on one line, with `needs_you` true while a
-session or an approval waits.
+your approval, each with the command that answers it.
+
+For scripts, `status`, `sessions`, `bots` and `approvals` take `--json` and
+print one JSON object on one line:
+
+| Command | Object |
+| --- | --- |
+| `mph status --json` | `machine`, `herdr`, `sessions` and `bots` (counts), `busy` (the busy bots' names), `needs_you`, `waiting` (sessions), `approvals` |
+| `mph sessions --json` | `machine`, `herdr`, `sessions` |
+| `mph bots --json` | `bots` |
+| `mph approvals --json` | `approvals` |
+
+A session is `{session, agent, workspace, title, status, cwd}`: `session`
+is the pane the other commands take (`w1:p2`), `status` herdr's (such as
+`working`, `blocked`, `idle`), and `title` and `cwd` may be null. A bot is
+`{name, title, engine, model, cwd, busy, routines}`, each routine `{name,
+schedule, what, report}` with the schedule as `mph` shows it (`08:00
+mon,fri`, `every 30m`). An approval is `{id, bot, title, detail}`: `bot` is
+null when no bot asked, and `detail` holds the exact arguments, shortened
+if very long. `herdr` is false when herdr is not running on the hub's
+machine; `waiting` holds the `blocked` sessions, and `needs_you` is true
+while a session or an approval waits. A session, bot or approval reads the
+same in every command, so a waiting session in `mph status --json` is the
+one `mph sessions --json` lists. `sessions --json` prints one answer, so it
+is refused with `--watch`.
+
+`mph` exits 0 when it did what was asked and 1 when it could not (not
+logged in, the hub unreachable or refusing), with `mph: <why>` on standard
+error. A command given arguments it does not take exits 2 with nothing on
+standard output; standard error says why and shows only that command's
+lines of the usage: ``mph bots: unknown option `--yaml` ``, then `usage:`
+and the `bots [--json]` line. A command `mph` does not know exits 2 too.
+`mph --help`, or `--help` after any command, prints the whole usage on
+standard output.
 
 Make a bot and talk to it. A harness uses its own sign-in; a provider needs a
 key in the vault.
@@ -648,6 +679,8 @@ passes on "allow once" only for a call you allowed.
 
 `mph approvals` lists what is waiting with the exact arguments, and
 `mph approve <id>` or `mph deny <id>` answers. Bots cannot answer.
+`mph approvals --json` gives the list to a script; [From
+source](#from-source) has its shape.
 
 ### Voice
 
