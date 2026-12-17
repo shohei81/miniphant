@@ -6,7 +6,8 @@
     /// without Screen Recording. With `MPHANT_SNAPSHOT_DIR` set, the window's
     /// content is drawn into a PNG there after launch and after each change
     /// of what it shows, and the app steps once through the Sessions tab's
-    /// first session, the Bots tab's first bot, the inbox and the settings.
+    /// first session, the Bots tab's first bot, its page and its sheet, the
+    /// inbox and the settings.
     /// `MPHANT_SNAPSHOT_APPEARANCE=light|dark` forces the appearance, and
     /// `MPHANT_SNAPSHOT_LINK` pairs a machine when there is none, and
     /// `MPHANT_SNAPSHOT_SIZE=<width>x<height>` sizes the window, and
@@ -96,6 +97,19 @@
                 }
                 model.show(.bots)
                 try? await Task.sleep(for: .seconds(3))
+                // Its page, then the sheet that changes it.
+                if let ref = model.bot {
+                    model.botPage = ref
+                    take("bot-page")
+                    try? await Task.sleep(for: .seconds(3))
+                    model.botSheet = .edit(ref)
+                    try? await Task.sleep(for: .seconds(2))
+                    take("bot-sheet", sheet: true)
+                    try? await Task.sleep(for: .seconds(2))
+                    model.botSheet = nil
+                    model.botPage = nil
+                    try? await Task.sleep(for: .seconds(1))
+                }
                 model.show(.inbox)
                 try? await Task.sleep(for: .seconds(3))
                 // A new session, with nothing said yet.
