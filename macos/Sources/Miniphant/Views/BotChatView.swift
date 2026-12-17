@@ -526,7 +526,8 @@ private struct EntryView: View {
                         .padding(.top, Space.x4)
                 }
             }
-            .padding(.bottom, Space.x6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, Space.x8)
             .overlay(alignment: .bottom) {
                 Rectangle().fill(theme.line).frame(height: Size.line)
             }

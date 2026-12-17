@@ -82,7 +82,7 @@ pub fn blocks(lines: &[Line], running: bool) -> Vec<Block> {
 }
 
 /// The line a folded run of `steps` steps reads, e.g.
-/// `Worked · 3 steps · 1m 4s`.
+/// `Worked · 3 steps · 1 min 4 s`.
 pub fn summary(steps: usize, failed: bool, seconds: u64) -> String {
     let verb = if failed { "Failed" } else { "Worked" };
     let noun = if steps == 1 { "step" } else { "steps" };
@@ -91,9 +91,9 @@ pub fn summary(steps: usize, failed: bool, seconds: u64) -> String {
 
 fn duration(seconds: u64) -> String {
     match seconds {
-        0..60 => format!("{seconds}s"),
-        60..3600 => format!("{}m {}s", seconds / 60, seconds % 60),
-        _ => format!("{}h {}m", seconds / 3600, seconds % 3600 / 60),
+        0..60 => format!("{seconds} s"),
+        60..3600 => format!("{} min {} s", seconds / 60, seconds % 60),
+        _ => format!("{} h {} min", seconds / 3600, seconds % 3600 / 60),
     }
 }
 
@@ -142,9 +142,9 @@ mod tests {
                 Block::Message(4),
             ]
         );
-        assert_eq!(summary(3, false, 64), "Worked · 3 steps · 1m 4s");
-        assert_eq!(summary(1, true, 5), "Failed · 1 step · 5s");
-        assert_eq!(summary(2, false, 3700), "Worked · 2 steps · 1h 1m");
+        assert_eq!(summary(3, false, 64), "Worked · 3 steps · 1 min 4 s");
+        assert_eq!(summary(1, true, 5), "Failed · 1 step · 5 s");
+        assert_eq!(summary(2, false, 3700), "Worked · 2 steps · 1 h 1 min");
     }
 
     #[test]
