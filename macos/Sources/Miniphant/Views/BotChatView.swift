@@ -664,26 +664,35 @@ private struct FoldLine: View {
     }
 }
 
-/// A finished reply, with one Copy button under it, drawn only while the
-/// pointer is over the reply or the button has the keyboard. It copies the
+/// A finished reply, with one Copy button laid under it, drawn only while
+/// the pointer is over the reply or the button has the keyboard. It copies the
 /// reply as Markdown.
 private struct Reply<Content: View>: View {
     let message: ChatMessage
     @ViewBuilder let content: Content
     @ViewState private var hovered = false
+    @ViewState private var overButton = false
     @FocusState private var focused: Bool
 
+    private var shown: Bool { hovered || overButton || focused }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.x4) {
-            content
-            IconButton(symbol: "doc.on.doc", label: "Copy") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(message.text, forType: .string)
+        // Laid over the space below the reply, so it takes no room of its own.
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottomLeading) {
+                IconButton(symbol: "doc.on.doc", label: "Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(message.text, forType: .string)
+                }
+                .focused($focused)
+                // Over the button counts as over the reply.
+                .onHover { overButton = $0 }
+                .opacity(shown ? 1 : 0)
+                .allowsHitTesting(shown)
+                .alignmentGuide(.bottom) { $0[.top] - Space.x4 }
             }
-            .focused($focused)
-            .opacity(hovered || focused ? 1 : 0)
-        }
-        .onHover { hovered = $0 }
+            .onHover { hovered = $0 }
     }
 }
 
