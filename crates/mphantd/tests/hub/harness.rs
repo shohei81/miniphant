@@ -605,6 +605,49 @@ async fn harness_turns_that_end_badly_say_which_way() {
 }
 
 #[tokio::test]
+async fn a_session_that_cannot_be_continued_for_sign_in_or_network_is_kept() {
+    let home = Home::new("resumekept");
+    let (client, mut seen) = observed(&home.0, "laptop", true).await;
+    create_fake_bot(&client, &home.0).await;
+    client.call(say("hi")).await.unwrap();
+    bot_says(&mut seen).await;
+    let saved = home.0.join("bots/pal/session");
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), "first-session");
+
+    // Each new extra restarts the harness, which then fails to continue.
+    for (extra, kind) in [
+        ("locked", ProblemKind::SignIn),
+        ("offline", ProblemKind::Network),
+    ] {
+        point_at_fake_agent(&home.0, extra);
+        client.call(say("still there?")).await.unwrap();
+        bot_says(&mut seen).await;
+        let (_, problem) = last_problem(&client).await;
+        assert_eq!(problem.kind, kind, "{extra}");
+        assert_eq!(
+            std::fs::read_to_string(&saved).unwrap(),
+            "first-session",
+            "{extra}"
+        );
+    }
+
+    // Once that is put right, the same session is continued.
+    point_at_fake_agent(&home.0, "");
+    client.call(say("back")).await.unwrap();
+    assert_eq!(bot_says(&mut seen).await.last().unwrap(), "You said: back");
+    let log = agent_log(&home.0);
+    assert!(
+        log.iter()
+            .all(|entry| entry[0] != "new" || entry == &log[0]),
+        "{log:?}"
+    );
+    assert!(
+        log.contains(&vec!["load".to_owned(), "first-session".to_owned()]),
+        "{log:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_harness_that_lost_its_session_is_told_the_conversation_again() {
     let home = Home::new("handoverlost");
     let (client, mut seen) = observed(&home.0, "laptop", true).await;

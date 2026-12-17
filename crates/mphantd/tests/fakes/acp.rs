@@ -21,6 +21,7 @@ fn send(message: &Value) {
 /// in a form, as omp does before it writes a file, "drift" leaves its mode,
 /// and "refuse", "tiny", "fumble" and "explode" end the turn badly. Started
 /// with the extra argument `locked` it wants the user to sign in first,
+/// with `offline` it cannot reach its provider to open any session,
 /// with `forgetful` it cannot load a session it had before, with `stubborn`
 /// it refuses to change its mode, and with `fickle` it changes it only once.
 pub fn agent(args: &[String]) {
@@ -35,6 +36,7 @@ pub fn agent(args: &[String]) {
         },
         forgetful: extra == ["forgetful"],
         locked: extra == ["locked"],
+        offline: extra == ["offline"],
     }
     .run();
 }
@@ -45,6 +47,7 @@ struct Agent {
     mode_changes: u32,
     forgetful: bool,
     locked: bool,
+    offline: bool,
 }
 
 impl Agent {
@@ -110,6 +113,9 @@ impl Agent {
                 }
                 "session/new" | "session/load" if self.locked => {
                     error(-32000, "Authentication required");
+                }
+                "session/new" | "session/load" if self.offline => {
+                    error(-32603, "network connection lost");
                 }
                 "session/new" => {
                     self.opened(&method, &params);
