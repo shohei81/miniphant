@@ -18,3 +18,8 @@
   --diff-removed: #f85149;
   --diff-removed-line: rgb(60 31 27);
 }
+
+/* The lift: the raised fill with a faint white ring and one deep shadow. */
+.composer {
+  box-shadow: 0 0 0 0.5px rgb(255 255 255 / 0.12), 0 8px 24px rgb(0 0 0 / 0.30);
+}

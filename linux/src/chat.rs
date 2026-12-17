@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gio, glib, pango};
+use mphant_client::steps;
 use mphant_protocol::{ChatMessage, Command, Fix, Role, ServerMessage};
 
 use crate::app::{self, App};
@@ -19,34 +20,66 @@ use crate::model::{self, BotRef, Machine};
 use crate::widgets::{self, Pill, SearchField};
 use crate::{markdown, sheets};
 
-/// One thing in the column: a message, or the steps a bot took in a row,
-/// which sit together as one block. A line Miniphant wrote itself, saying
-/// that another engine answers from here on, is not one of the steps.
+/// One thing in the column: a message, the steps of a turn that runs one
+/// per line, or the steps of a turn that is over folded into one line
+/// (`mphant_client::steps`, the rule every app shows a conversation by). A
+/// line Miniphant wrote itself, saying that another engine answers from
+/// here on, is not one of the steps.
 pub(crate) enum Entry<'a> {
     Message(&'a ChatMessage),
-    Steps(Vec<&'a ChatMessage>),
+    Steps(&'a [ChatMessage]),
+    Folded {
+        steps: &'a [ChatMessage],
+        summary: String,
+        failed: bool,
+    },
 }
 
 impl Entry<'_> {
     pub(crate) fn first(&self) -> u64 {
+        self.messages()[0].seq
+    }
+
+    pub(crate) fn messages(&self) -> &[ChatMessage] {
         match self {
-            Entry::Message(m) => m.seq,
-            Entry::Steps(steps) => steps[0].seq,
+            Entry::Message(m) => std::slice::from_ref(*m),
+            Entry::Steps(steps) | Entry::Folded { steps, .. } => steps,
         }
     }
 }
 
-pub(crate) fn grouping(messages: &[ChatMessage]) -> Vec<Entry<'_>> {
-    let mut entries: Vec<Entry> = Vec::new();
-    for message in messages {
-        let step = message.role == Role::Action && !model::is_engine_change(message);
-        match entries.last_mut() {
-            Some(Entry::Steps(steps)) if step => steps.push(message),
-            _ if step => entries.push(Entry::Steps(vec![message])),
-            _ => entries.push(Entry::Message(message)),
-        }
-    }
-    entries
+/// `running`: the conversation's last turn still runs.
+pub(crate) fn grouping(messages: &[ChatMessage], running: bool) -> Vec<Entry<'_>> {
+    let lines: Vec<steps::Line> = messages
+        .iter()
+        .map(|m| steps::Line {
+            kind: match m.role {
+                Role::User | Role::Routine => steps::LineKind::Said,
+                Role::Action if !model::is_engine_change(m) => steps::LineKind::Step,
+                _ => steps::LineKind::Other,
+            },
+            done: m.done,
+            failed: m.failed,
+            at: m.at,
+        })
+        .collect();
+    steps::blocks(&lines, running)
+        .into_iter()
+        .map(|block| match block {
+            steps::Block::Message(i) => Entry::Message(&messages[i]),
+            steps::Block::Steps { start, end } => Entry::Steps(&messages[start..end]),
+            steps::Block::Folded {
+                start,
+                end,
+                failed,
+                seconds,
+            } => Entry::Folded {
+                steps: &messages[start..end],
+                summary: steps::summary(end - start, failed, seconds),
+                failed,
+            },
+        })
+        .collect()
 }
 
 /// An entry as drawn, and what it was drawn from.
@@ -84,6 +117,9 @@ pub struct ChatPage {
     empty: gtk::Box,
     dock: gtk::Box,
     composer: Rc<widgets::Composer>,
+    /// The bot's permission modes, where its harness has two that ask.
+    mode: widgets::Select,
+    mode_drawn: Cell<u64>,
     call_bar: RefCell<Option<(CallBar, gtk::Widget)>>,
     send_error: gtk::Label,
     drawn: RefCell<Vec<Drawn>>,
@@ -177,6 +213,8 @@ impl ChatPage {
         conversation.append(&overlay);
 
         let composer = widgets::Composer::new("Message");
+        let mode = widgets::Select::new("Permission mode");
+        composer.leading.append(&mode.button);
         let dock = widgets::vbox(8);
         let send_error = widgets::error_line("");
         send_error.set_visible(false);
@@ -246,6 +284,8 @@ impl ChatPage {
                 empty,
                 dock,
                 composer,
+                mode,
+                mode_drawn: Cell::new(0),
                 call_bar: RefCell::new(None),
                 send_error,
                 drawn: RefCell::new(Vec::new()),
@@ -355,6 +395,14 @@ impl ChatPage {
                 app.stop_bot(&to);
             }
         });
+        // `+` offers a call.
+        let weak = Rc::downgrade(app);
+        let to = bot.clone();
+        page.composer.more.item("Call", false, move || {
+            if let Some(app) = weak.upgrade() {
+                app.start_call(to.clone());
+            }
+        });
 
         // Again whenever the page is built for the bot; reconnects reload
         // through the app.
@@ -457,6 +505,11 @@ impl ChatPage {
         });
         self.composer.set_enabled(machine.control);
         self.composer.set_can_stop(bot.busy && machine.control);
+        self.composer
+            .more
+            .button
+            .set_visible(machine.control && machine.connected());
+        self.draw_mode(app, machine.control, bot);
         let live = call.filter(|c| c.is_up());
         let ended = call.and_then(|c| match &c.phase {
             Phase::Ended(why) => Some(why.clone()),
@@ -507,6 +560,50 @@ impl ChatPage {
         drop(call_bar);
         drop(state);
         self.update_browser(app);
+    }
+
+    /// The permission switch: only the modes in which the bot's harness
+    /// still asks before it acts, and only where there are two (the hub
+    /// offers no others). Absent otherwise, with nothing in its place.
+    fn draw_mode(&self, app: &Rc<App>, control: bool, bot: &mphant_protocol::Bot) {
+        let shown = control && bot.modes.len() > 1;
+        self.mode.button.set_visible(shown);
+        let drawn = hash(&(shown, &bot.modes, &bot.mode));
+        if !shown || self.mode_drawn.replace(drawn) == drawn {
+            return;
+        }
+        let current = bot
+            .modes
+            .iter()
+            .find(|m| Some(&m.id) == bot.mode.as_ref())
+            .unwrap_or(&bot.modes[0]);
+        self.mode.set_title(&current.name);
+        self.mode.clear();
+        self.mode
+            .header(&format!("Modes in which {} asks before acting", bot.title));
+        for mode in &bot.modes {
+            let weak = Rc::downgrade(app);
+            let (to, id) = (self.bot.clone(), mode.id.clone());
+            let error = self.send_error.clone();
+            self.mode.item(&mode.name, mode.id == current.id, move || {
+                let Some(app) = weak.upgrade() else { return };
+                let error = error.clone();
+                app.call(
+                    &to.machine,
+                    Command::SetBotMode {
+                        bot: to.bot.clone(),
+                        mode: id.clone(),
+                    },
+                    move |_, answer| match answer {
+                        Ok(_) => error.set_visible(false),
+                        Err(why) => {
+                            error.set_text(&why);
+                            error.set_visible(true);
+                        }
+                    },
+                );
+            });
+        }
     }
 
     /// Draws the bot's browser while it is watched; true when it is.
@@ -561,7 +658,7 @@ impl ChatPage {
     fn draw_entries(&self, app: &Rc<App>, machine: &Machine, messages: &[ChatMessage]) {
         let bot = machine.bot(&self.bot.bot).expect("checked by the caller");
         let chat = machine.chats.get(&self.bot.bot);
-        let entries = grouping(messages);
+        let entries = grouping(messages, bot.busy);
         let mut drawn = self.drawn.borrow_mut();
         let mut changed = false;
         for (index, entry) in entries.iter().enumerate() {
@@ -581,10 +678,7 @@ impl ChatPage {
                     |c| matches!(entry, Entry::Message(m) if c.fixed.contains(&m.seq)),
                 ),
             );
-            widget.set_tooltip_text(Some(&time_of(match entry {
-                Entry::Message(m) => m,
-                Entry::Steps(steps) => steps[0],
-            })));
+            widget.set_tooltip_text(Some(&time_of(&entry.messages()[0])));
             let fresh = Drawn {
                 first: entry.first(),
                 signature,
@@ -752,16 +846,15 @@ fn signature(
     busy: bool,
     fixed: Option<&std::collections::HashSet<u64>>,
 ) -> u64 {
-    let messages: Vec<&ChatMessage> = match entry {
-        Entry::Message(m) => vec![m],
-        Entry::Steps(steps) => steps.clone(),
-    };
+    let messages = entry.messages();
+    let folded = matches!(entry, Entry::Folded { .. });
     let problem = messages.iter().any(|m| m.role == Role::Problem);
     hash(&(
         messages
             .iter()
             .map(|m| (m.seq, &m.text, m.done, m.failed))
             .collect::<Vec<_>>(),
+        folded,
         problem && busy,
         problem && fixed.is_some_and(|f| messages.iter().any(|m| f.contains(&m.seq))),
         problem && machine.control,
@@ -796,15 +889,39 @@ fn draw(
 pub(crate) fn draw_plain(entry: &Entry) -> (gtk::Widget, Vec<gtk::Label>) {
     match entry {
         Entry::Steps(steps) => {
+            let (block, labels) = step_lines(steps);
+            (block.upcast(), labels)
+        }
+        Entry::Folded {
+            steps,
+            summary,
+            failed,
+        } => {
+            // `Worked · N steps · T ›`, opening in place to the steps; the
+            // hairline under it moves under the last step.
             let block = widgets::vbox(0);
-            let labels = steps
-                .iter()
-                .map(|step| {
-                    let (line, label) = step_line(step);
-                    block.append(&line);
-                    label
-                })
-                .collect();
+            block.add_css_class("folded");
+            let fold = gtk::Button::with_label(&format!("{summary} ›"));
+            fold.add_css_class("fold");
+            fold.add_css_class("step");
+            if *failed {
+                fold.add_css_class("failed");
+            }
+            fold.set_halign(gtk::Align::Start);
+            widgets::name(&fold, summary);
+            fold.update_state(&[gtk::accessible::State::Expanded(Some(false))]);
+            let (lines, labels) = step_lines(steps);
+            lines.set_visible(false);
+            lines.set_margin_bottom(6);
+            let (shown, summary) = (lines.clone(), summary.clone());
+            fold.connect_clicked(move |fold| {
+                let open = !shown.is_visible();
+                shown.set_visible(open);
+                fold.set_label(&format!("{summary} {}", if open { "⌄" } else { "›" }));
+                fold.update_state(&[gtk::accessible::State::Expanded(Some(open))]);
+            });
+            block.append(&fold);
+            block.append(&lines);
             (block.upcast(), labels)
         }
         Entry::Message(message) => match message.role {
@@ -832,6 +949,17 @@ pub(crate) fn draw_plain(entry: &Entry) -> (gtk::Widget, Vec<gtk::Label>) {
                     block.append(&widget);
                     labels.extend(label);
                 }
+                if message.done {
+                    // Copy, drawn only while the pointer is over the reply
+                    // or it has the keyboard: the reply as Markdown.
+                    block.add_css_class("reply");
+                    let copy = widgets::icon_button("edit-copy-symbolic", "Copy");
+                    copy.add_css_class("copy");
+                    copy.set_halign(gtk::Align::Start);
+                    let text = message.text.clone();
+                    copy.connect_clicked(move |copy| copy.clipboard().set_text(&text));
+                    block.append(&copy);
+                }
                 (block.upcast(), labels)
             }
             Role::Action if model::is_engine_change(message) => {
@@ -849,6 +977,20 @@ pub(crate) fn draw_plain(entry: &Entry) -> (gtk::Widget, Vec<gtk::Label>) {
             }
         },
     }
+}
+
+/// Steps one per line.
+fn step_lines(steps: &[ChatMessage]) -> (gtk::Box, Vec<gtk::Label>) {
+    let block = widgets::vbox(0);
+    let labels = steps
+        .iter()
+        .map(|step| {
+            let (line, label) = step_line(step);
+            block.append(&line);
+            label
+        })
+        .collect();
+    (block, labels)
 }
 
 /// Your message: a fill bubble at the right.

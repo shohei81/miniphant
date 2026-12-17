@@ -428,14 +428,97 @@ paned.browser-split>separator {
   box-shadow: none;
 }
 
-/* The composer and a call's bar: one raised card at the bottom. */
+/* The composer and a call's bar: one raised card at the bottom, with the
+   lift shadow; its 0.5 px ring is the only outline. */
 
 .composer {
-  border: 1px solid var(--line);
   border-radius: 28px;
   background: var(--raised);
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.10), 0 2px 6px rgb(0 0 0 / 0.03),
+    0 10px 28px rgb(0 0 0 / 0.03);
+  margin: 0 0 4px 0;
+}
+
+.call-bar {
   padding: 6px 6px 6px 16px;
   min-height: 32px;
+}
+
+/* The field: 14 / 24 text, padding 14 / 18. */
+.composer-field {
+  padding: 14px 18px 6px 18px;
+}
+
+.composer textview text {
+  line-height: 24px;
+}
+
+/* The control row: 32 tall, radius 12, secondary, a fill on hover. */
+.composer-controls {
+  padding: 0 8px 8px 8px;
+}
+
+button.composer-control,
+menubutton.composer-control>button {
+  min-height: 32px;
+  min-width: 32px;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: none;
+  box-shadow: none;
+  color: var(--secondary);
+  font-weight: normal;
+}
+
+menubutton.composer-control>button:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+menubutton.composer-control>button:active,
+menubutton.composer-control>button:checked {
+  background: var(--fill-pressed);
+}
+
+.menu-list {
+  padding: 4px;
+}
+
+.menu-header {
+  padding: 6px 10px;
+}
+
+button.menu-item {
+  font-weight: normal;
+  border-radius: 8px;
+}
+
+button.menu-item.on {
+  background: var(--fill);
+}
+
+/* Finished steps folded into one line, a hairline under it or, open,
+   under the last step. */
+button.fold {
+  padding: 0 0 6px 0;
+  min-height: 0;
+  background: none;
+  box-shadow: none;
+  font-weight: normal;
+}
+
+.folded {
+  border-bottom: 1px solid var(--line);
+}
+
+/* A reply's Copy: drawn only while the pointer is over it. */
+button.copy {
+  opacity: 0;
+}
+
+.reply:hover button.copy,
+button.copy:focus-visible {
+  opacity: 1;
 }
 
 .composer textview,

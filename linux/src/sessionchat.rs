@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::glib;
+use mphant_client::turn;
 use mphant_protocol::{ChatMessage, Command, ServerMessage};
 
 use crate::app::App;
@@ -46,6 +47,14 @@ pub struct SessionChat {
     screen: gtk::Label,
     keys: gtk::Box,
     composer: Rc<widgets::Composer>,
+    /// The model and effort of the next turn, where the harness takes them
+    /// as slash commands. No permission switch: a harness in a terminal
+    /// changes its mode only in ways the app cannot aim (docs/engines.md).
+    model: widgets::Select,
+    effort: widgets::Select,
+    /// What the next turn was last set to from here, by label.
+    chosen: RefCell<(Option<String>, Option<String>)>,
+    turn_drawn: Cell<u64>,
     send_error: gtk::Label,
     drawn: RefCell<Vec<Drawn>>,
     at_bottom: Cell<bool>,
@@ -126,6 +135,10 @@ impl SessionChat {
         root.append(&overlay);
 
         let composer = widgets::Composer::new("Message");
+        let model = widgets::Select::new("Model of the next turn");
+        let effort = widgets::Select::new("Effort of the next turn");
+        composer.trailing.append(&model.button);
+        composer.trailing.append(&effort.button);
         let send_error = widgets::error_line("");
         send_error.set_visible(false);
         let dock = widgets::vbox(8);
@@ -181,6 +194,10 @@ impl SessionChat {
                 screen,
                 keys,
                 composer,
+                model,
+                effort,
+                chosen: RefCell::new((None, None)),
+                turn_drawn: Cell::new(0),
                 send_error,
                 drawn: RefCell::new(Vec::new()),
                 at_bottom: Cell::new(true),
@@ -249,6 +266,30 @@ impl SessionChat {
                 }
             });
         });
+        // Stops a running turn the way its terminal does: with esc.
+        let (weak, back) = (Rc::downgrade(app), Rc::downgrade(&page));
+        page.composer.on_stop(move || {
+            let (Some(app), Some(page)) = (weak.upgrade(), back.upgrade()) else {
+                return;
+            };
+            page.send(
+                &app,
+                Command::Keys {
+                    session: page.session.session.clone(),
+                    keys: vec!["esc".to_owned()],
+                },
+            );
+        });
+        // `+` offers the harness's own commands, typed.
+        let back = Rc::downgrade(&page);
+        page.composer.more.item("Command", false, move || {
+            if let Some(page) = back.upgrade() {
+                if page.composer.draft().is_empty() {
+                    page.composer.set_draft("/");
+                }
+                page.composer.focus();
+            }
+        });
         let mut child = page.keys.first_child();
         for (key, _) in KEYS {
             let Some(button) = child.and_downcast::<gtk::Button>() else {
@@ -301,7 +342,7 @@ impl SessionChat {
         self.scroller.set_visible(!nothing);
         self.failure.set_visible(log.failure.is_some());
         self.failure.set_text(log.failure.as_deref().unwrap_or(""));
-        self.draw_entries(messages);
+        self.draw_entries(messages, session.status == "working");
 
         let blocked = session.status == "blocked";
         self.question.set_visible(blocked && machine.connected());
@@ -316,11 +357,122 @@ impl SessionChat {
             "This device is paired read-only".to_owned()
         });
         self.composer.set_enabled(machine.control);
+        self.composer
+            .set_can_stop(session.status == "working" && machine.control);
+        self.composer.more.button.set_visible(machine.control);
+        let agent = session.agent.clone();
+        let control = machine.control;
         drop(state);
+        self.draw_turn(app, control, &agent);
         self.follow_end();
         if blocked && !self.reading.replace(true) {
             self.read_screen(app);
         }
+    }
+
+    /// Sends `command` to the session, saying under the composer if it fails.
+    fn send(self: &Rc<Self>, app: &Rc<App>, command: Command) {
+        let back = Rc::downgrade(self);
+        app.call(&self.session.machine, command, move |_, answer| {
+            if let Some(page) = back.upgrade() {
+                page.send_error
+                    .set_text(answer.as_ref().err().map_or("", |e| e));
+                page.send_error.set_visible(answer.is_err());
+            }
+        });
+    }
+
+    /// The Model and Effort menus, where the harness takes them as slash
+    /// commands; the model's says what changes only in a new session.
+    fn draw_turn(self: &Rc<Self>, app: &Rc<App>, control: bool, harness: &str) {
+        let (models, efforts) = turn::table(harness);
+        self.model.button.set_visible(control);
+        self.effort
+            .button
+            .set_visible(control && !efforts.is_empty());
+        let chosen = self.chosen.borrow().clone();
+        let drawn = chat::hash(&(control, harness, &chosen));
+        if !control || self.turn_drawn.replace(drawn) == drawn {
+            return;
+        }
+        self.model.set_title(chosen.0.as_deref().unwrap_or("Model"));
+        self.effort
+            .set_title(chosen.1.as_deref().unwrap_or("Effort"));
+        self.model.clear();
+        for (value, label) in models {
+            let command = turn::model_command(harness, value);
+            self.turn_item(
+                app,
+                &self.model,
+                label,
+                chosen.0.as_deref() == Some(label),
+                command,
+                true,
+            );
+        }
+        if models.is_empty() {
+            self.model
+                .header(&format!("{harness} picks its model in its terminal"));
+        }
+        self.model
+            .header("Provider and harness stay for this session");
+        self.effort.clear();
+        for (value, label) in efforts {
+            let command = turn::effort_command(harness, value);
+            self.turn_item(
+                app,
+                &self.effort,
+                label,
+                chosen.1.as_deref() == Some(label),
+                command,
+                false,
+            );
+        }
+    }
+
+    fn turn_item(
+        self: &Rc<Self>,
+        app: &Rc<App>,
+        select: &widgets::Select,
+        label: &'static str,
+        on: bool,
+        command: Option<String>,
+        model: bool,
+    ) {
+        let (weak, back) = (Rc::downgrade(app), Rc::downgrade(self));
+        select.item(label, on, move || {
+            let (Some(app), Some(page), Some(text)) =
+                (weak.upgrade(), back.upgrade(), command.clone())
+            else {
+                return;
+            };
+            let session = page.session.session.clone();
+            let back = Rc::downgrade(&page);
+            app.call(
+                &page.session.machine,
+                Command::Prompt { session, text },
+                move |app, answer| {
+                    let Some(page) = back.upgrade() else { return };
+                    match answer {
+                        Ok(_) => {
+                            let mut chosen = page.chosen.borrow_mut();
+                            if model {
+                                chosen.0 = Some(label.to_owned());
+                            } else {
+                                chosen.1 = Some(label.to_owned());
+                            }
+                            drop(chosen);
+                            page.send_error.set_visible(false);
+                            page.update(app);
+                        }
+                        Err(why) => {
+                            page.send_error.set_text(&why);
+                            page.send_error.set_visible(true);
+                        }
+                    }
+                },
+            );
+        });
     }
 
     /// Keeps the end in view once what grew there is laid out, unless the
@@ -380,20 +532,20 @@ impl SessionChat {
         glib::timeout_add_local(Duration::from_secs(1), read);
     }
 
-    fn draw_entries(&self, messages: &[ChatMessage]) {
-        let entries = chat::grouping(messages);
+    /// `working`: the session's turn still runs.
+    fn draw_entries(&self, messages: &[ChatMessage], working: bool) {
+        let entries = chat::grouping(messages, working);
         let mut drawn = self.drawn.borrow_mut();
         let mut changed = false;
         for (index, entry) in entries.iter().enumerate() {
-            let signature = chat::hash(
-                &match entry {
-                    Entry::Message(m) => vec![*m],
-                    Entry::Steps(steps) => steps.clone(),
-                }
-                .iter()
-                .map(|m| (m.seq, &m.text, m.done, m.failed))
-                .collect::<Vec<_>>(),
-            );
+            let signature = chat::hash(&(
+                entry
+                    .messages()
+                    .iter()
+                    .map(|m| (m.seq, &m.text, m.done, m.failed))
+                    .collect::<Vec<_>>(),
+                matches!(entry, Entry::Folded { .. }),
+            ));
             if drawn
                 .get(index)
                 .is_some_and(|d| d.first == entry.first() && d.signature == signature)
@@ -401,10 +553,7 @@ impl SessionChat {
                 continue;
             }
             let (widget, labels) = chat::draw_plain(entry);
-            widget.set_tooltip_text(Some(&chat::time_of(match entry {
-                Entry::Message(m) => m,
-                Entry::Steps(steps) => steps[0],
-            })));
+            widget.set_tooltip_text(Some(&chat::time_of(&entry.messages()[0])));
             let fresh = Drawn {
                 first: entry.first(),
                 signature,

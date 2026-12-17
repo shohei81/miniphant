@@ -518,7 +518,7 @@ pub struct Bot {
 }
 
 /// A permission mode of a bot's harness, in the harness's own words.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BotMode {
     /// The harness's ACP session mode, e.g. `plan`.
     pub id: String,

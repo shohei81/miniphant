@@ -178,6 +178,86 @@ pub fn small_pill(text: &str, kind: Pill) -> gtk::Button {
     button
 }
 
+/// A control of the composer's lower row that opens a list of choices: its
+/// title in secondary with a `⌄`, or an icon; a fill on hover.
+pub struct Select {
+    pub button: gtk::MenuButton,
+    list: gtk::Box,
+    popover: gtk::Popover,
+}
+
+impl Select {
+    /// `tooltip` says what it chooses.
+    pub fn new(tooltip: &str) -> Self {
+        let select = Self::bare(tooltip);
+        select.button.set_always_show_arrow(true);
+        select
+    }
+
+    pub fn icon(icon: &str, tooltip: &str) -> Self {
+        let select = Self::bare(tooltip);
+        select.button.set_icon_name(icon);
+        select
+    }
+
+    fn bare(tooltip: &str) -> Self {
+        let button = gtk::MenuButton::new();
+        button.add_css_class("composer-control");
+        button.set_tooltip_text(Some(tooltip));
+        name(&button, tooltip);
+        button.set_valign(gtk::Align::Center);
+        let list = vbox(0);
+        list.add_css_class("menu-list");
+        let popover = gtk::Popover::new();
+        popover.set_child(Some(&list));
+        popover.set_has_arrow(false);
+        button.set_popover(Some(&popover));
+        Self {
+            button,
+            list,
+            popover,
+        }
+    }
+
+    pub fn set_title(&self, title: &str) {
+        if self.button.label().as_deref() != Some(title) {
+            self.button.set_label(title);
+        }
+    }
+
+    pub fn clear(&self) {
+        while let Some(child) = self.list.first_child() {
+            self.list.remove(&child);
+        }
+    }
+
+    /// A word above the items that follow.
+    pub fn header(&self, text: &str) {
+        let header = label(text, &["detail"]);
+        header.add_css_class("menu-header");
+        self.list.append(&header);
+    }
+
+    /// One choice; `on` marks the chosen one. Choosing it closes the list.
+    pub fn item(&self, text: &str, on: bool, action: impl Fn() + 'static) {
+        let item = gtk::Button::with_label(text);
+        item.add_css_class("flat");
+        item.add_css_class("menu-item");
+        if on {
+            item.add_css_class("on");
+            item.update_state(&[gtk::accessible::State::Checked(
+                gtk::AccessibleTristate::True,
+            )]);
+        }
+        let popover = self.popover.clone();
+        item.connect_clicked(move |_| {
+            popover.popdown();
+            action();
+        });
+        self.list.append(&item);
+    }
+}
+
 /// A round button that is only an icon; `tooltip` says what it does.
 pub fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
     let button = gtk::Button::from_icon_name(icon);
@@ -539,6 +619,12 @@ pub struct Composer {
     pub root: gtk::Box,
     pub view: gtk::TextView,
     pub button: gtk::Button,
+    /// `+`: what it offers is filled in by the chat; hidden while empty.
+    pub more: Select,
+    /// At the left of the control row after `+`: a permission switch.
+    pub leading: gtk::Box,
+    /// At the right of the control row before the button: model, effort.
+    pub trailing: gtk::Box,
     placeholder: gtk::Label,
     /// Whether the button stops instead of sending while nothing is typed.
     can_stop: Cell<bool>,
@@ -549,7 +635,8 @@ pub struct Composer {
 
 impl Composer {
     pub fn new(placeholder: &str) -> Rc<Self> {
-        let root = hbox(8);
+        // One raised card of two rows: the field, then the controls.
+        let root = vbox(0);
         root.add_css_class("composer");
         let view = gtk::TextView::new();
         view.set_wrap_mode(gtk::WrapMode::WordChar);
@@ -560,7 +647,8 @@ impl Composer {
         // No scrollbar: one would give the field its own minimum height.
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::External);
         scroller.set_propagate_natural_height(true);
-        scroller.set_max_content_height(180);
+        // Ten lines of 14 / 24 text, then it scrolls.
+        scroller.set_max_content_height(240);
         scroller.set_hexpand(true);
         scroller.set_valign(gtk::Align::Center);
         scroller.set_child(Some(&view));
@@ -571,15 +659,32 @@ impl Composer {
         overlay.set_child(Some(&scroller));
         overlay.add_overlay(&placeholder_label);
         overlay.set_hexpand(true);
+        overlay.add_css_class("composer-field");
+        placeholder_label.set_valign(gtk::Align::Start);
         root.append(&overlay);
+        let controls = hbox(4);
+        controls.add_css_class("composer-controls");
+        let more = Select::icon("mph-plus-symbolic", "More");
+        more.button.set_visible(false);
+        controls.append(&more.button);
+        let leading = hbox(4);
+        controls.append(&leading);
+        let trailing = hbox(4);
+        trailing.set_hexpand(true);
+        trailing.set_halign(gtk::Align::End);
+        controls.append(&trailing);
         let button = gtk::Button::from_icon_name("mph-send-symbolic");
         button.add_css_class("send");
-        button.set_valign(gtk::Align::End);
-        root.append(&button);
+        button.set_valign(gtk::Align::Center);
+        controls.append(&button);
+        root.append(&controls);
         let composer = Rc::new(Self {
             root,
             view,
             button,
+            more,
+            leading,
+            trailing,
             placeholder: placeholder_label,
             can_stop: Cell::new(false),
             enabled: Cell::new(true),
