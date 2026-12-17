@@ -140,6 +140,11 @@ pub struct App {
     /// own.
     #[serde(skip)]
     pub cwd: Option<std::path::PathBuf>,
+    /// The hub serves the app's tools itself (Grok Bot's webhook, see
+    /// [`crate::grokbot`]): there is no command or url, and `env` names the
+    /// vault secrets the hub reads for it.
+    #[serde(default)]
+    pub hub: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -188,6 +193,17 @@ impl App {
         self.url.clone().or_else(|| self.command.first().cloned())
     }
 
+    /// A vault secret named in `env` as `var`, read for an app the hub
+    /// serves itself.
+    pub fn secret(&self, var: &str, vault: &crate::vault::Vault) -> Result<String> {
+        let name = self
+            .env
+            .get(var)
+            .and_then(|value| value.strip_prefix("vault:"));
+        let name = name.with_context(|| format!("app `{}` names no `{var}`", self.name))?;
+        vault.get(name).context(Fault::SignIn)
+    }
+
     /// What happens when a bot calls `tool`. `destructive` is the tool's own
     /// declaration (MCP `destructiveHint`), if it made one.
     ///
@@ -215,6 +231,15 @@ impl App {
         let name = &self.name;
         if !valid_name(name) {
             bail!("app names are 1 to 32 of a-z, 0-9 and `-`, not `{name}`");
+        }
+        if self.hub {
+            if name != crate::grokbot::NAME {
+                bail!("the hub serves only `{}` itself", crate::grokbot::NAME);
+            }
+            if self.url.is_some() || !self.command.is_empty() || !self.headers.is_empty() {
+                bail!("app `{name}` is served by the hub; it takes only `env`");
+            }
+            return Ok(());
         }
         match (&self.url, self.command.is_empty()) {
             (None, true) => bail!("app `{name}` has no command"),
@@ -254,6 +279,7 @@ impl App {
     pub fn runs(&self) -> String {
         match &self.url {
             Some(url) => url.clone(),
+            None if self.hub => "the hub itself".to_owned(),
             None => self.command.join(" "),
         }
     }

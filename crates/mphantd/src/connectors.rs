@@ -402,6 +402,8 @@ mod tests {
             assert!(source.starts_with("https://"), "{name} has no source");
             match &entry.app.url {
                 Some(url) => assert!(url.starts_with("https://"), "{name}: {url}"),
+                // The hub's own code, which runs nothing else.
+                None if entry.app.hub => {}
                 // A package run on the hub's machine is pinned to a version.
                 None => assert!(
                     entry.app.command.iter().any(|arg| arg

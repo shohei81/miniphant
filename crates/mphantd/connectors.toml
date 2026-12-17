@@ -358,3 +358,29 @@ ask = ["browser_file_upload", "browser_drop"]
 allow = ["browser_*"]
 reads = ["browser_snapshot", "browser_take_screenshot"]
 outward = ["browser_file_upload"]
+
+# Grok Bot (xAI): no API to converse with, but a routine can start from a
+# webhook. The hub serves this connector itself (`hub = true`): its one tool
+# POSTs to the routine's URL with the routine's key, after the user allows
+# each call, and says only whether a run started; the answer stays in Grok
+# Bot (docs/other-bots.md).
+[[connector]]
+name = "grok-bot"
+title = "Grok Bot routine"
+description = "Start a Grok Bot routine you set up with a webhook trigger. Its answer stays in Grok Bot."
+kind = "assistant"
+source = "https://docs.grok.com/grok-bot/routine-triggers.md"
+hub = true
+env = { GROK_BOT_URL = "secret:url", GROK_BOT_KEY = "secret:key" }
+ask = ["start_routine"]
+outward = ["start_routine"]
+[[connector.secret]]
+key = "url"
+label = "Webhook URL"
+help = "Ask your Grok Bot for a webhook trigger on the routine, then open the routine: its Webhook section has the URL (POST to)."
+link = "https://docs.grok.com/grok-bot/routine-triggers.md"
+[[connector.secret]]
+key = "key"
+label = "Webhook key"
+help = "The key shown next to that URL, without `Bearer`."
+link = "https://docs.grok.com/grok-bot/routine-triggers.md"

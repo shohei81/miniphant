@@ -1332,6 +1332,13 @@ pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result
              user what it will do.\n",
         );
     }
+    if apps.iter().any(|app| app == crate::grokbot::NAME) {
+        text.push_str(
+            "\nThe `grok-bot` app starts the user's Grok Bot routine. Grok Bot answers in \
+             its own chat, not here: the call only tells whether a run started, so tell \
+             the user to look in Grok Bot for the result.\n",
+        );
+    }
     Ok(text)
 }
 

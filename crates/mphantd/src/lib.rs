@@ -22,6 +22,7 @@ mod cdp;
 mod chat;
 mod family;
 mod git;
+mod grokbot;
 mod handover;
 mod problem;
 mod provider;
@@ -1114,6 +1115,9 @@ impl Hub {
         if name == browser::NAME {
             return self.browser_tools(bot, &app).await;
         }
+        if app.hub {
+            return self.grok_bot_tools(&app);
+        }
         let mut running = slot.lock().await;
         let server = self.server(&app, &mut running).await?;
         Ok(server.tools.clone())
@@ -1173,6 +1177,9 @@ impl Hub {
         let (app, slot) = self.app(bot, name).await?;
         if name == browser::NAME {
             return self.browser_call(bot, &app, tool, &arguments).await;
+        }
+        if app.hub {
+            return self.grok_bot_call(bot, &app, tool, &arguments).await;
         }
         let rule = {
             let mut running = slot.lock().await;

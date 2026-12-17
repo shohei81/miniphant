@@ -21,7 +21,7 @@ models and the coding agents, but not Grok Bot, dots, Muse or Meta AI.
 | --- | --- | --- | --- | --- | --- |
 | xAI | Grok API | HTTP, OpenAI-compatible, `https://api.x.ai` | API key | yes, it is the API | provider; already `xai` in `PROVIDERS` |
 | xAI | Grok Build CLI (`grok`) | ACP: `grok agent stdio` | `grok login`, or `XAI_API_KEY` | yes; headless mode is documented "for scripts, bots" | harness; built (#74) |
-| xAI | Grok Bot | its apps, X Chat, `@bot` on X, Slack, Teams; routine webhooks and a bot email address start runs | Grok Build account | no conversation API; webhooks are a documented entry for other services | not an engine |
+| xAI | Grok Bot | its apps, X Chat, `@bot` on X, Slack, Teams; routine webhooks and a bot email address start runs | Grok Build account | no conversation API; webhooks are a documented entry for other services | not an engine; a routine's webhook is the connector `grok-bot` (#72) |
 | xAI | Grok companions | Grok iOS app only | Grok account | no | nothing |
 | OpenAI | OpenAI API (Chat Completions, Responses) | HTTP | API key | yes | provider; already `openai` |
 | OpenAI | Codex | ACP via `codex-acp` | ChatGPT sign-in or API key | yes | harness; already `codex` |
@@ -270,8 +270,19 @@ Later, and only if wanted:
   and the hub listens on no port for MCP (see
   [Tools over MCP](engines.md#tools-over-mcp)). That is a design question for
   the hub and the relay, not a wrapper.
-- **Grok Bot's webhook trigger**: a hub tool could start a Grok Bot routine
-  the user set up, one way, with the answer left in Grok Bot.
+- **Grok Bot's webhook trigger** (built): the connector `grok-bot`, which
+  the hub serves itself (`hub = true` in the catalogue), has one tool,
+  `start_routine`. It POSTs to the routine's URL with
+  `Authorization: Bearer <key>` and, when the bot gives a message, the JSON
+  body `{"message": …}`, as the
+  [routine triggers](https://docs.grok.com/grok-bot/routine-triggers.md)
+  page describes (checked again on 2026-12-17). The URL and key are what
+  the user copies from the routine's Webhook section, kept in the vault as
+  `grok-bot.url` and `grok-bot.key`. Every call waits for the user; a `200`
+  comes back as "accepted, a run started", anything else as no run, said by
+  its status (key refused, no routine, over the hourly limits, paused). The
+  answer stays in Grok Bot. The hub test `grok_bot` checks this against a
+  scripted webhook; no real routine was called.
 
 What stays out: Grok Bot, dots, Muse and Meta AI as Miniphant bots.
 Without an API to converse, the only way would be to drive their apps or

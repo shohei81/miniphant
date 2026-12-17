@@ -30,6 +30,8 @@ use tokio::time::timeout;
 mod browser;
 #[path = "hub/conformance.rs"]
 mod conformance;
+#[path = "hub/grok_bot.rs"]
+mod grok_bot;
 
 const WAIT: Duration = Duration::from_secs(5);
 /// For what a machine busy with other work may take long over, such as a

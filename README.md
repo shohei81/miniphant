@@ -374,6 +374,7 @@ version:
 | `brave-search` | search | [Brave Search MCP server](https://github.com/brave/brave-search-mcp-server) (MIT) | `npx -y @brave/brave-search-mcp-server@2.2.0` on the hub's machine; needs Node.js | a Brave Search API key |
 | `google-maps` | maps | [Google Maps Experience agent tools](https://developers.google.com/maps/ai/maps-experience-agent-tools): places, routes, weather | `https://mapstools.googleapis.com/mcp` | a Google Maps Platform API key |
 | `browser` | browser | [Playwright MCP](https://github.com/microsoft/playwright-mcp) (Apache-2.0) | `npx -y @playwright/mcp@0.0.87` on the hub's machine, per bot, driving a headless Chromium of the bot's own; needs Node.js 20 and Chrome, Edge or Chromium | nothing |
+| `grok-bot` | assistant | the hub itself, posting to a [Grok Bot routine's webhook](https://docs.grok.com/grok-bot/routine-triggers.md) | nothing on the hub's machine | the routine's webhook URL and key |
 
 Not in the catalogue: Dropbox, whose server signs in only the clients it
 lists (an app of your own would have to name the exact port the browser
@@ -430,6 +431,17 @@ mph bot browser pal --forget               # close it and delete its profile
 While you have the browser, the bot waits. That is how you sign in to a site
 for the bot or type a card number. The apps do not show the browser yet; see
 [docs/computer-use.md](docs/computer-use.md).
+
+#### Starting a Grok Bot routine
+
+Grok Bot has no API to talk to, but a routine of yours can start from a
+webhook: ask your Grok Bot for a webhook trigger, then copy the URL and key
+from the routine's Webhook section into `mph connector add grok-bot`. A bot
+may then start that routine with a message (`grok-bot__start_routine`); every
+call waits for your approval. Grok Bot does the work and answers in its own
+chat: the bot only learns whether a run started (`200`), or why not (the key
+was refused, no such routine, over its hourly limits). See
+[docs/other-bots.md](docs/other-bots.md).
 
 `~/.mphant/connectors.toml`, in the shape of the built-in
 [catalogue](crates/mphantd/connectors.toml), adds connectors or replaces
