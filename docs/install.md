@@ -275,10 +275,31 @@ starts the hub with. With none found it says so: a hub started another way
 may run with another `PATH`, so a program found here may still be missing
 for the hub.
 
+Last come the relay and remote MCP ([remote-mcp.md](remote-mcp.md)), from
+the files in the hub's home only; the relay itself is not asked. It names
+the relay (`mphd relay <host>`) and whether the hub last said it is
+registered there, whether remote MCP through the relay is on, and the
+clients that may call a bot's tools, each with its kind (`token` or
+`oauth`) and bot. It warns, each time with the fix:
+
+- **A relay the hub is not registered at:** the hub has not reported on it
+  (is it running?), or it is waiting, with the reason it gave.
+- **Remote MCP on, but useless:** the relay did not say when the hub
+  registered that it is one you deployed yourself, so it carries no MCP; or
+  no client has a token or an OAuth registration.
+- **A client whose bot is gone.** Removing a bot leaves its clients; their
+  calls fail, and a bot made again under that name would be open to them.
+  The fix is `mphd mcp token revoke <client>` or `mphd mcp oauth revoke
+  <client>`.
+- **A file that cannot be read:** `relay.toml`, `mcp-clients.json` or
+  `mcp-oauth.json`.
+
 `mphd doctor --json` gives the same as JSON: `home`, `engines` (each with
 `ok`, its `problem` and `hint`, and its `warnings`, each a `problem` and a
-`hint`) and `services` (each hub service found, with the `PATH` it sets or
-why it could not be read).
+`hint`), `services` (each hub service found, with the `PATH` it sets or
+why it could not be read) and `remote` (`relay`, `registered`, which is
+null when the hub has not reported on the relay, `mcp`, `clients`, each a
+`name`, `bot` and `kind`, and `warnings`).
 
 ## Updating and removing
 

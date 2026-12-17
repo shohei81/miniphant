@@ -12,6 +12,11 @@
 //! Build without herdr's hook, which tells herdr the session in a pane, and
 //! a hub service — the launch agent or systemd user unit the hub was
 //! installed as — whose PATH lacks a harness this shell finds.
+//!
+//! After the engines, the relay and remote MCP as the hub's home records
+//! them: a relay the hub has not registered at, remote MCP turned on for a
+//! relay that carries none or with no client to use it, and a client left
+//! behind by a bot that is gone. Only the files are read, never the relay.
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -28,6 +33,7 @@ use tokio::process::Command;
 use crate::engines::{HARNESSES, PROVIDERS, REMOTES};
 use crate::family::Family;
 use crate::vault::{Backend, Vault};
+use crate::{bots, mcp, oauth_server, relay};
 
 /// How long a harness has to print its version.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(3);
@@ -167,6 +173,30 @@ struct Report {
     home: PathBuf,
     engines: Vec<Check>,
     services: Vec<Service>,
+    remote: Remote,
+}
+
+/// The relay and remote MCP, as the files in the hub's home record them.
+#[derive(Debug, Serialize)]
+struct Remote {
+    /// The relay the hub uses (`mphd relay <host>`).
+    relay: Option<String>,
+    /// Whether the hub last said it is registered at that relay; none when
+    /// it has not reported on it.
+    registered: Option<bool>,
+    /// Whether remote MCP through the relay is on (`mphd relay mcp on`).
+    mcp: bool,
+    /// The remote agents allowed to call a bot's tools.
+    clients: Vec<McpClient>,
+    warnings: Vec<Warning>,
+}
+
+#[derive(Debug, Serialize)]
+struct McpClient {
+    name: String,
+    bot: String,
+    /// `token` (`mphd mcp token new`) or `oauth` (`mphd mcp oauth new`).
+    kind: &'static str,
 }
 
 /// What the checks look at, so the tests can bring their own.
@@ -243,10 +273,12 @@ pub async fn run(args: &[&str]) -> Result<()> {
         services,
     };
     let engines = check(&machine).await;
+    let remote = remote(&home);
     let report = Report {
         home,
         engines,
         services: machine.services,
+        remote,
     };
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -381,6 +413,106 @@ fn grok_hook_problem(grok: &Path) -> Option<String> {
             config.display()
         )
     })
+}
+
+/// What the hub's home says about its relay and its remote MCP clients,
+/// with a warning for each thing that keeps a device or a remote agent
+/// from getting through. Only reads files; the relay is not asked.
+fn remote(home: &Path) -> Remote {
+    let mut warnings = Vec::new();
+    let mut warn = |problem: String, hint: String| warnings.push(Warning { problem, hint });
+    let settings = relay::configured(home).and_then(|host| Ok((host, relay::mcp_on(home)?)));
+    let (relay_host, mcp_on) = match settings {
+        Ok(settings) => settings,
+        Err(error) => {
+            warn(
+                format!("{error:#}"),
+                "point the hub at its relay again with `mphd relay <host>`, or `mphd relay off`"
+                    .to_owned(),
+            );
+            (None, false)
+        }
+    };
+    let mut clients = Vec::new();
+    let mut all_read = true;
+    match mcp::list(home) {
+        Ok(tokens) => clients.extend(tokens.into_iter().map(|c| McpClient {
+            name: c.name,
+            bot: c.bot,
+            kind: "token",
+        })),
+        Err(error) => {
+            all_read = false;
+            warn(
+                format!("{error:#}; no client's token is accepted while it cannot be read"),
+                "restore it from a backup, or move it away and make the tokens again with `mphd mcp token new`"
+                    .to_owned(),
+            )
+        }
+    }
+    match oauth_server::load(home) {
+        Ok(kept) => clients.extend(kept.clients.into_iter().map(|c| McpClient {
+            name: c.name,
+            bot: c.bot,
+            kind: "oauth",
+        })),
+        Err(error) => {
+            all_read = false;
+            warn(
+                format!("{error:#}; no OAuth client can sign in while it cannot be read"),
+                "restore it from a backup, or move it away and register the clients again with `mphd mcp oauth new`"
+                    .to_owned(),
+            )
+        }
+    }
+    let mut registered = None;
+    if let Some(host) = &relay_host {
+        let state = relay::state(home).filter(|state| state.host == *host);
+        match &state {
+            None => warn(
+                format!("the hub has not reported on the relay {host}, so devices cannot reach it there; is the hub running?"),
+                "start the hub, which follows `mphd relay <host>` within a second, then `mphd relay status`".to_owned(),
+            ),
+            Some(state) if !state.registered => warn(
+                format!(
+                    "the hub is not registered at {host}: {}",
+                    state.reason.as_deref().unwrap_or("no reason given")
+                ),
+                "the relay must be up and list this hub's id (`mphd relay id`) in its HUBS (relay/README.md); `mphd relay status` says since when".to_owned(),
+            ),
+            Some(state) if mcp_on && !state.mcp => warn(
+                format!("remote MCP is on, but {host} did not say when the hub registered that it is a relay you deployed yourself, so it carries no MCP"),
+                "deploy it again with relay/deploy.sh, which marks it SELF_DEPLOYED with this hub in HUBS; or `mphd relay mcp off`".to_owned(),
+            ),
+            Some(_) => {}
+        }
+        registered = state.map(|state| state.registered);
+    }
+    if mcp_on && clients.is_empty() && all_read {
+        warn(
+            "remote MCP is on, but no client has a token or an OAuth registration, so no agent can call a tool".to_owned(),
+            "make a token with `mphd mcp token new <client> --bot <bot> --tools <tool,…>`, or register a client that signs in with `mphd mcp oauth new`".to_owned(),
+        );
+    }
+    for client in &clients {
+        let exists = bots::dir(home, &client.bot).is_ok_and(|dir| dir.join("bot.toml").is_file());
+        if !exists {
+            warn(
+                format!(
+                    "the MCP client `{}` is for the bot `{}`, which no longer exists: its calls fail, and a bot made again under that name would be open to it",
+                    client.name, client.bot
+                ),
+                format!("mphd mcp {} revoke {}", client.kind, client.name),
+            );
+        }
+    }
+    Remote {
+        relay: relay_host,
+        registered,
+        mcp: mcp_on,
+        clients,
+        warnings,
+    }
 }
 
 /// A warning for each readable service that would not find `program`,
@@ -818,9 +950,9 @@ fn text(report: &Report) -> String {
         out.push_str(
             "\nPATH is this command's; found no hub service to compare it with: a hub started another way may run with another.\n",
         );
-        return out;
+    } else {
+        out.push_str("\nHub services: the PATH they start the hub with, compared above\n");
     }
-    out.push_str("\nHub services: the PATH they start the hub with, compared above\n");
     for service in &report.services {
         let manager = match service.manager {
             Manager::Launchd => "launchd",
@@ -839,7 +971,41 @@ fn text(report: &Report) -> String {
         };
         let _ = writeln!(out, "  {:<8} {detail}", "");
     }
+    remote_text(&mut out, &report.remote);
     out
+}
+
+fn remote_text(out: &mut String, remote: &Remote) {
+    use std::fmt::Write;
+
+    if remote.relay.is_none() && remote.clients.is_empty() && remote.warnings.is_empty() {
+        out.push_str("\nRelay and remote MCP: none set up\n");
+        return;
+    }
+    out.push_str("\nRelay and remote MCP\n");
+    let relay = match (&remote.relay, remote.registered) {
+        (None, _) => "none".to_owned(),
+        (Some(host), None) => format!("{host}: not reported on by the hub"),
+        (Some(host), Some(false)) => format!("{host}: not registered"),
+        (Some(host), Some(true)) => format!("{host}: registered"),
+    };
+    let _ = writeln!(out, "  {:<8} {relay}", "relay");
+    let mcp = if remote.mcp { "on" } else { "off" };
+    let _ = writeln!(out, "  {:<8} through the relay: {mcp}", "mcp");
+    let clients = match remote.clients.is_empty() {
+        true => "none".to_owned(),
+        false => remote
+            .clients
+            .iter()
+            .map(|c| format!("{} ({}, bot {})", c.name, c.kind, c.bot))
+            .collect::<Vec<_>>()
+            .join(", "),
+    };
+    let _ = writeln!(out, "  {:<8} {clients}", "clients");
+    for warning in &remote.warnings {
+        let _ = writeln!(out, "  {:<8} warning: {}", "", warning.problem);
+        let _ = writeln!(out, "  {:<8} fix: {}", "", warning.hint);
+    }
 }
 
 #[cfg(test)]
@@ -969,6 +1135,7 @@ mod tests {
             home: grok.clone(),
             engines: checks,
             services: Vec::new(),
+            remote: remote(&grok),
         });
         assert!(text.contains("  warn     grok "), "{text}");
         assert!(
@@ -1134,6 +1301,7 @@ mod tests {
             home: home.clone(),
             engines: checks,
             services: machine.services,
+            remote: remote(&home),
         };
         let value: serde_json::Value = serde_json::to_value(&report).unwrap();
         assert_eq!(value["services"][0]["manager"], "launchd");
@@ -1294,6 +1462,7 @@ mod tests {
             home: dir.clone(),
             engines: check(&machine).await,
             services: Vec::new(),
+            remote: remote(&dir),
         };
         let json = serde_json::to_string(&report).unwrap();
         let text = text(&report);
@@ -1310,5 +1479,106 @@ mod tests {
         assert_eq!(openai["key"], "present");
         assert!(text.contains("openai         OpenAI                 key present"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn relay_and_remote_mcp_problems_are_read_from_the_home() {
+        let home = temp("remote");
+        let problems = |home: &Path| {
+            remote(home)
+                .warnings
+                .into_iter()
+                .map(|w| w.problem)
+                .collect::<Vec<_>>()
+        };
+        let nothing = remote(&home);
+        assert!(nothing.relay.is_none() && nothing.clients.is_empty());
+        assert!(nothing.warnings.is_empty());
+        let mut out = String::new();
+        remote_text(&mut out, &nothing);
+        assert_eq!(out, "\nRelay and remote MCP: none set up\n");
+
+        // On for a relay the hub has not reported on: neither devices nor
+        // agents get through, and no agent could anyway.
+        write(
+            &home.join("relay.toml"),
+            "host = \"relay.example\"\nmcp = true\n",
+        );
+        let found = problems(&home);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].contains("has not reported on the relay relay.example"));
+        assert!(found[1].contains("no client has a token"));
+        // What the hub said about another relay does not count.
+        let state = home.join("relay-state");
+        write(&state, "old.example\tregistered\t100\tmcp");
+        assert!(problems(&home)[0].contains("has not reported"));
+
+        write(
+            &state,
+            "relay.example\twaiting\t100\tthe relay did not answer",
+        );
+        let waiting = remote(&home);
+        assert_eq!(waiting.registered, Some(false));
+        assert!(
+            waiting.warnings[0]
+                .problem
+                .ends_with("not registered at relay.example: the relay did not answer")
+        );
+        // Registered at a relay that is not the owner's own: no MCP there.
+        write(&state, "relay.example\tregistered\t100");
+        assert!(problems(&home)[0].contains("carries no MCP"));
+        write(&state, "relay.example\tregistered\t100\tmcp");
+        assert_eq!(problems(&home).len(), 1);
+
+        // A client of each kind; one bot goes away and leaves its client.
+        for bot in ["pal", "gone"] {
+            write(&home.join("bots").join(bot).join("bot.toml"), "");
+        }
+        mcp::new_token(&home, "grok", "pal", &["remember".to_owned()]).unwrap();
+        mcp::new_oauth_client(
+            &home,
+            "chatgpt",
+            "gone",
+            &["remember".to_owned()],
+            &["https://chatgpt.com/callback".to_owned()],
+            false,
+        )
+        .unwrap();
+        assert!(remote(&home).warnings.is_empty());
+        std::fs::remove_dir_all(home.join("bots/gone")).unwrap();
+        let report = remote(&home);
+        assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+        assert!(
+            report.warnings[0]
+                .problem
+                .contains("bot `gone`, which no longer exists")
+        );
+        assert_eq!(report.warnings[0].hint, "mphd mcp oauth revoke chatgpt");
+        let mut out = String::new();
+        remote_text(&mut out, &report);
+        assert!(
+            out.contains("relay    relay.example: registered\n"),
+            "{out}"
+        );
+        assert!(out.contains("mcp      through the relay: on\n"), "{out}");
+        assert!(
+            out.contains("clients  grok (token, bot pal), chatgpt (oauth, bot gone)\n"),
+            "{out}"
+        );
+        let value = serde_json::to_value(&report).unwrap();
+        assert_eq!(value["registered"], true);
+        assert_eq!(value["clients"][1]["kind"], "oauth");
+
+        // Unreadable files are said so, without a claim that no client exists.
+        write(&home.join("mcp-clients.json"), "not json");
+        std::fs::remove_file(home.join("mcp-oauth.json")).unwrap();
+        let found = problems(&home);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("no client's token is accepted"));
+        write(&home.join("relay.toml"), "host = 3\n");
+        let broken = remote(&home);
+        assert!(broken.relay.is_none() && !broken.mcp);
+        assert!(broken.warnings[0].problem.contains("relay.toml"));
+        std::fs::remove_dir_all(home).unwrap();
     }
 }

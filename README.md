@@ -168,8 +168,11 @@ reach it.
 fix the others: a harness's program on `PATH`, a provider's key in the
 vault. It also warns when Grok Build runs without herdr's hook (fix:
 `herdr integration install grok`) and when a harness found in your shell is
-missing from the `PATH` of the hub's service. `mphd doctor --json` gives the
-same as JSON; see [Checking the engines](docs/install.md#checking-the-engines).
+missing from the `PATH` of the hub's service. Then it checks the relay and
+remote MCP: a relay the hub has not registered at, remote MCP on with no
+client or through a relay that carries none, and a client whose bot is
+gone. `mphd doctor --json` gives the same as JSON; see
+[Checking the engines](docs/install.md#checking-the-engines).
 
 ### From source
 

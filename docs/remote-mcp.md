@@ -91,7 +91,9 @@ on your devices as it always does.
    rest itself (OAuth through the relay, below).
 
 `mphd relay mcp status` shows whether it is on, the URL, and whether the
-relay carries MCP for the hub.
+relay carries MCP for the hub. `mphd doctor` also warns when it is on but
+useless (the relay carries no MCP, or no client exists) and about clients
+whose bot is gone.
 
 **Turning it off and revoking.** `mphd relay mcp off` turns the relay path
 off for every client within a second or two; the relay then answers `403`.
