@@ -198,7 +198,7 @@ The FFI exposes `Session.chat`, `Hub::follow_session(session, limit,
 listener)` returning the history, a `SessionChatListener` (`message`,
 `cleared`) per followed session, and `Hub::leave_session`.
 
-### What the apps must do (milestone 3, not built here)
+### What the apps do (milestone 3)
 
 1. Show the conversation of a session whose `chat` is true; its terminal
    moves to the session's right pane (Android: the pane screen), beside

@@ -9,23 +9,26 @@ Your assistants and your coding agents, on every machine you own, in one quiet a
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp">
-    <img src="docs/images/chat-light.webp" width="840" alt="The Mac app. A bot has read a mail and drafted the reply; the send waits for Allow or Deny.">
+    <img src="docs/images/chat-light.webp" width="840" alt="The Mac app. A bot has read a mail and drafted the reply; its finished steps are folded into one line, and the send waits for Allow or Deny.">
   </picture>
 </p>
 
 Miniphant puts two things in one place:
 
 - **Bots** are assistants you chat with or call. Each keeps its own
-  instructions, memory, routines and apps. What answers is the harness or model
-  you already use (opencode, Codex, Claude Code, Gemini, or any OpenAI-compatible
-  API), and you can change it without losing the conversation.
+  instructions, memory, routines and apps. What answers is the coding agent
+  or model you already use (Claude Code, Codex, OpenCode, omp, Grok Build,
+  Gemini CLI, or a model from OpenAI, Anthropic, Google, xAI, DeepSeek, GLM,
+  Kimi, Meta and others), and you can change it without losing the
+  conversation.
 - **Sessions** are the coding agents running in terminals on your machines.
-  You see which are working and which wait for you, and you answer from the Mac
-  or from your phone.
+  You see which are working and which wait for you, read and answer them as
+  a chat, look at their terminal, files and changes, and start new ones,
+  from the desktop or from your phone.
 
 There is no Miniphant server and no account. A small hub runs on each of your
 machines, and your devices connect to it directly over TLS 1.3 with a pinned
-certificate.
+certificate, or through a relay of your own that cannot read the traffic.
 
 ## What you get
 
@@ -34,16 +37,26 @@ may run a command; a bot wants to send a mail. Both land in the same list on
 every device, with the exact command or arguments, and one tap answers.
 
 <p align="center">
-  <img src="docs/images/inbox.webp" width="840" alt="The inbox: an approval for sending a mail, and a coding agent that asks to run a command.">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/inbox-dark.webp">
+    <img src="docs/images/inbox.webp" width="840" alt="The inbox: an approval for sending a mail, and a coding agent that asks to run a command, with its answer keys.">
+  </picture>
 </p>
 
 **Your agents, from anywhere.** Sessions come from
 [herdr](https://github.com/herdrdev/herdr), which keeps agent terminals alive.
-On the Mac a session is the real terminal. On the phone you read it, answer its
-question, or send it a prompt.
+A session of Claude Code, Codex, OpenCode or omp reads as a chat, with its
+finished steps folded into one line; beside it, a right pane holds the
+session's **Terminal** (the real one on the machine it runs on), its
+**Files** and its **Diff**, per turn or since the session began. **New
+session** starts an agent in a folder you pick, from a composer in the
+middle of the window. On the phone the same pane is a screen of its own.
 
 <p align="center">
-  <img src="docs/images/sessions.webp" width="840" alt="Sessions on two machines. One is working, one waits for an answer, one has finished.">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/sessions-dark.webp">
+    <img src="docs/images/sessions.webp" width="840" alt="A Claude Code session as a chat, with the right pane on Diff: the turn changed two files. The sidebar lists sessions on two machines, one row each, with a spinner, a dot or the age of the last activity.">
+  </picture>
 </p>
 
 **Bots that act, and ask first.** A bot uses apps for you: mail, a calendar,
@@ -59,12 +72,47 @@ for the length of the call: same instructions, memory and approvals. It hands
 real work to the bot's engine and tells you the outcome.
 
 <p align="center">
-  <img src="docs/images/phone.webp" width="840" alt="The Android app: bots, a chat with an approval, the inbox, and a call.">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/phone-dark.webp">
+    <img src="docs/images/phone.webp" width="840" alt="The Android app: sessions, a session as a chat, a bot's chat with an approval, and the inbox.">
+  </picture>
 </p>
 
 **Nothing to trust but your own machines.** Bots are directories of plain
-files. Secrets live in the macOS Keychain. Every connection is encrypted and
-pinned, and a device can be revoked in one command.
+files. Secrets stay in the hub's vault (the macOS Keychain, or an
+owner-only file or the desktop keyring on Linux). Every connection is
+encrypted and pinned, and a device can be revoked in one command.
+
+### The apps
+
+The apps share one quiet design: black and white, with colour only for
+what needs you (an orange dot) or what failed or ends something (red), a
+light theme and a dark one (`#151517`) that follow the system or your
+choice. A sidebar has **New session** or **New bot**, the tabs Sessions,
+Bots and Inbox, and one-line rows whose single mark is a spinner, a dot,
+or the age of the last activity (`4m`, `2d`). The composer is one card of
+two rows: the message, then attach, in a bot's chat the permission mode
+where the engine has more than one in which it still asks (Claude Code's
+Default and Plan), the model, the effort, and send, which turns into stop
+while a turn runs.
+Settings is a sheet over the window: appearance, voice, machines and their
+connection check, and devices. [docs/visual-design.md](docs/visual-design.md)
+is the whole design, and [design/app](design/app) holds the mockups.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.webp">
+    <img src="docs/images/settings.webp" width="840" alt="Settings as a sheet over the Mac app: General, with the appearance as Light, Dark and System tiles, and the paired machines.">
+  </picture>
+</p>
+
+| Platform | App | Hub | How you get it |
+| --- | --- | --- | --- |
+| macOS 14 or later, Apple silicon | Miniphant.app, with an embedded Ghostty terminal; it carries the hub and runs it | yes | the installer, the disk image, or Homebrew |
+| Linux, arm64 and x86_64 | GTK 4 and libadwaita, with a VTE terminal, as a Flatpak | yes, as a systemd user service | the installer; the published Flatpak is arm64 only so far, x86_64 builds from source |
+| Android 8 or later | Jetpack Compose | no | the APK |
+| iOS | SwiftUI, phone first | no | builds from source with Xcode ([ios/README.md](ios/README.md)); not distributed yet |
+| Any terminal | `mph`, the command line | | with the hub, or `cargo install` |
 
 ## Get started
 
@@ -84,10 +132,10 @@ curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh
 
 It checks every download against the release's checksums and installs, for
 your user, `mphd` and `mph` and, on a desktop, the app: Miniphant.app on a
-Mac, the Flatpak on Linux (arm64 so far; it says what is missing). On Linux
-the hub runs as a systemd user service. Then open Miniphant: on a Mac choose
-**Run the hub**, on Linux **Use the hub on this computer**. Choose
-**New bot**, pick an engine you use, and say something.
+Mac, the Flatpak on Linux (the published one is arm64 so far; it says what
+is missing). On Linux the hub runs as a systemd user service. Then open
+Miniphant: on a Mac choose **Run the hub**, on Linux **Use the hub on this
+computer**. Choose **New bot**, pick an engine you use, and say something.
 
 **Without a terminal**, download `Miniphant-<version>.dmg` from the
 [Releases page](https://github.com/shohei81/miniphant/releases) and drag
@@ -189,8 +237,10 @@ instead: a small Cloudflare Worker you deploy yourself with one command,
 on your own `workers.dev` address
 ([relay/README.md](relay/README.md)), that both ends connect out to. The
 device's pinned TLS session runs through it unchanged, so the relay cannot
-read or change anything. Point the hub at it, and links from then on name
-it; a device tries the hub's address first and the relay 1.5 s later:
+read or change anything ([docs/relay.md](docs/relay.md) has the design and
+what a hostile relay could still do). Point the hub at it, and links from
+then on name it; a device tries the hub's address first and the relay
+1.5 s later:
 
 ```sh
 mphd relay miniphant-relay.you.workers.dev   # mphd relay status, mphd relay off
@@ -443,7 +493,9 @@ mph bot browser pal --forget               # close it and delete its profile
 ```
 
 While you have the browser, the bot waits. That is how you sign in to a site
-for the bot or type a card number. The apps do not show the browser yet; see
+for the bot or type a card number. The Mac, Linux and Android apps do the
+same from a bot's chat: watch its browser, take it over and hand it back
+(on a device paired for control), or forget it. See
 [docs/computer-use.md](docs/computer-use.md).
 
 #### Starting a Grok Bot routine
@@ -651,20 +703,23 @@ can read its conversation; it cannot change memory or import.
 ```mermaid
 flowchart LR
   subgraph devices["Your devices"]
-    mac["Mac app"]
-    phone["Android app"]
+    desktop["Mac and Linux apps"]
+    phone["Android and iOS apps"]
     cli["mph"]
   end
+  relay["Your relay (optional): a Cloudflare Worker"]
   subgraph machine["Each of your machines"]
     hub["mphd, the hub"]
     herdr["herdr: agent terminals"]
-    engines["Engines: opencode, codex, claude, …"]
-    apps["Apps: MCP servers"]
+    engines["Engines: claude, codex, opencode, omp, grok, …"]
+    apps["Connectors and apps: MCP servers"]
   end
-  providers["Model and voice providers"]
-  mac -- "TLS 1.3, pinned" --> hub
+  providers["Model, remote agent and voice providers"]
+  desktop -- "TLS 1.3, pinned" --> hub
   phone -- "TLS 1.3, pinned" --> hub
   cli -- "TLS 1.3, pinned" --> hub
+  phone -.->|"the same pinned TLS, as opaque bytes"| relay
+  relay -.-> hub
   hub --> herdr
   hub --> engines
   hub --> apps
@@ -697,10 +752,23 @@ protocol.
   can watch and read (terminals, conversations, memory, a bot's archive) but
   not send prompts or keys, change a bot, or import one.
 - **Files**: the hub's directory (`~/.mphant`, or `$MPHANT_HOME`) and the
-  client's saved link are readable by their owner only.
-- **Apps**: credentials stay in the hub's vault and are given only to the
-  app's own server process. Calls that reach other people or destroy data
-  need your approval each time, and bots cannot approve.
+  client's saved link are readable by their owner only. The apps keep
+  pairing links in the Keychain (Mac, iOS), encrypted with a key in the
+  Android Keystore, or in the desktop's Secret Service (Linux).
+- **Vault**: keys and sign-ins live in the macOS Keychain, or in an
+  owner-only file (`MPHANT_VAULT=file`, the default on Linux), or in the
+  desktop's keyring (`MPHANT_VAULT=secret-service`). `mphd vault` stores and
+  removes them on the hub's machine; no device and no bot can read one back,
+  and a server that repeats one in its answer has it replaced by `[hidden]`.
+- **Approvals**: calls that pay are refused; calls that send, share, post,
+  publish, create, write or delete wait for you on one of your devices
+  (15 minutes at most), with the exact arguments. Bots cannot approve, and
+  neither can a device paired read-only.
+- **Apps**: credentials are given only to the connector's own server
+  process, or sent only to its own address.
+- **Remote MCP**: off unless `MPHANT_MCP_LISTEN` names a loopback address;
+  each remote agent has its own token (the hub keeps its SHA-256) naming the
+  one bot and the tools it may call, revoked with `mphd mcp token revoke`.
 - **Bots' browsers**: each runs on a profile of its own under the hub's
   directory, never your own browser's, with the system keychain, sync and
   extensions off. Its DevTools connection is a pipe only the hub holds;
@@ -710,8 +778,9 @@ protocol.
 - **Harness bots**: Miniphant starts each harness it knows in the most
   careful setting in which it still works, and sets its mode again on
   every session (`session/set_mode`), so what the harness asks about
-  reaches your devices as an approval. A harness that refuses the mode is
-  not given the message.
+  reaches your devices as an approval. A harness that refuses the mode, or
+  leaves it for one that does not ask, is not given the message or is put
+  back. The apps' permission switch offers only modes that still ask.
 - **Archives**: an export never contains a secret, a login or anything
   outside the bot's directory. An import is checked before anything is
   written, and a program or address named by the archive is only taken over
@@ -746,18 +815,27 @@ shell access on the hub's machine. Treat pairing links like SSH keys.
 
 Early. Nobody uses it day to day yet.
 
-- The hub, the CLI and the apps do what this page describes. The pictures
-  show the design the apps are being moved to.
+- The hub, the CLI and the Mac, Linux and Android apps do what this page
+  describes. The pictures are drawn from the mockups in
+  [design/app](design/app), which the apps follow.
 - Voice calls have only run against a scripted provider, never a real one or
-  a real microphone.
-- 0.1.0 is a pre-release. Its Mac app is ad-hoc signed and not notarized,
-  its APK debug-signed, and it has no x86_64 Flatpak. It was built on a Mac
-  by hand; the release workflow (`.github/workflows/release.yml`) has not
-  run on GitHub yet. `packaging/release-all.sh` now builds and checks a
-  whole release on a Mac, signed once there is a Developer ID and a release
-  key ([docs/releasing.md](docs/releasing.md)). The iOS app (`ios/`)
-  exists as source only: it has not been built with Xcode or run on a phone
-  yet.
+  a real microphone. The `openai-agents` engine has only run against a
+  scripted server.
+- The latest release, 0.1.2, is a pre-release, as were 0.1.0 and 0.1.1. Its
+  Mac app is ad-hoc signed and not notarized, its APK debug-signed, and its
+  Flatpak is for arm64 only; the x86_64 Flatpak builds from source
+  ([docs/packaging.md](docs/packaging.md#the-linux-app)) but is not
+  published yet. Releases were built on a Mac by hand; the release workflow
+  (`.github/workflows/release.yml`) has not run on GitHub yet.
+  `packaging/release-all.sh` builds and checks a whole release on a Mac,
+  signed once there is a Developer ID and a release key
+  ([docs/releasing.md](docs/releasing.md)).
+- The iOS app (`ios/`) builds from source with Xcode and is not
+  distributed; it has not been built with Xcode or run on a phone yet
+  ([ios/README.md](ios/README.md)).
+- Remote MCP serves loopback only; reaching it through the relay is
+  designed, not built ([docs/remote-mcp.md](docs/remote-mcp.md#phases)).
+  The relay has no push notifications yet ([docs/relay.md](docs/relay.md)).
 
 ## Development
 
@@ -778,8 +856,12 @@ warnings denied, and the tests. `just fmt` formats. Neither covers the apps.
 | `apple` | The Swift rules the macOS and iOS apps share (`swift test` there). |
 | `android` | The Android app (Kotlin, Jetpack Compose). |
 | `linux` | The Linux app (Rust, GTK 4 and libadwaita, VTE terminal) and its Flatpak manifest. |
-| `design` | The icon and the app design. |
-| `packaging` | The Mac disk image, the Homebrew formula and the Linux installer. |
+| `relay` | The relay, a Cloudflare Worker with a Durable Object, deployed by you ([relay/README.md](relay/README.md)). |
+| `design` | The icon and the app mockups. |
+| `docs` | Design notes and guides; [docs/install.md](docs/install.md) is the place to start. |
+| `packaging` | The installer, the Mac disk image, the Homebrew formula and cask, the Flatpaks, and the release scripts. |
+| `scripts` | Maintenance scripts, such as `connectors-drift.sh`. |
+| `site` | The landing page, published from the `gh-pages` branch. |
 
 ## License
 

@@ -263,18 +263,11 @@ sessions, and manage its own routines. A provider bot gets the same as tools.
   reach a hub without a reachable address is built and self-deployable
   (`relay/`, `mphd relay`); the hosted service, its push gateway and the
   apps' display of the route are not. See [relay.md](relay.md).
-- **Chat view of a session in the apps**: the hub already serves a
-  session's conversation, read from the transcript of Claude Code, Codex,
-  opencode or omp; the apps do not show it yet. See
-  [session-view.md](session-view.md).
-- **Engine conformance suite**: the engine contract and capabilities are
-  in [engines.md](engines.md); the suite is planned there.
 - **Skills**: named procedures in `SKILL.md` format, shared across bots.
-- **Computer use, beyond the hub**: milestone 1 is built in the hub, `mph`
-  and the client core (a browser of the bot's own through Playwright MCP,
-  approvals by element, watching and taking over); the apps do not show
-  the browser yet, and desktop apps are later. See
-  [computer-use.md](computer-use.md).
+- **Computer use, beyond the bot's browser**: the hub, `mph` and the Mac,
+  Linux and Android apps have a browser of the bot's own through Playwright
+  MCP, approvals by element, watching and taking over; driving desktop
+  apps is later. See [computer-use.md](computer-use.md).
 - **Hosted sign-in broker** (with the relay, issue #5): Google signs in only
   registered clients, and an open-source project cannot keep a client
   secret, so today each user registers their own Google client. A broker

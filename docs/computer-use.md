@@ -371,7 +371,7 @@ Where the build differs from the plan above, or settles what it left open.
 - **Export.** The profile is outside the bot's directory, so an export
   cannot contain it; no test checks an archive for it.
 
-### What the apps must do (milestone 2)
+### What the apps do (milestone 2)
 
 - Show Watch in a bot's chat while `Bot::browser` is true; on Watch, call
   `watch_browser` with a listener, draw each JPEG, call `frame_seen` with
