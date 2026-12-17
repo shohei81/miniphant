@@ -275,8 +275,13 @@ enum Size {
     static let numberField: CGFloat = 64
     /// The words typed into a search field.
     static let searchText: CGFloat = 180
-    /// How tall the fields of a sheet grow before they scroll.
-    static let sheetFields: CGFloat = 600
+    /// How tall the fields of a sheet grow before they scroll: as tall as the
+    /// screen leaves room for, beside the sheet's title, buttons and the
+    /// window's title bar, and never less than every screen has.
+    @MainActor static var sheetFields: CGFloat {
+        let screen = NSScreen.main?.visibleFrame.height ?? 0
+        return max(600, screen - 240)
+    }
     /// A QR code, large enough for a phone held at arm's length.
     static let code: CGFloat = 220
     static let window = CGSize(width: 1180, height: 760)
