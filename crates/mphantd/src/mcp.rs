@@ -1,0 +1,626 @@
+//! One bot's tools for remote agents, over MCP Streamable HTTP
+//! (`docs/remote-mcp.md`). Off unless the hub is given an address
+//! (`MPHANT_MCP_LISTEN`), and then on loopback only: what reaches it from
+//! elsewhere will come through the relay.
+//!
+//! Each client holds a bearer token of its own, made with
+//! `mphd mcp token new`; the hub keeps only its SHA-256, with the one bot
+//! the client acts as and the tools it may call. A call is carried out as
+//! the bot's own (`Hub::bot_tool`, as `mph mcp` has it done): reading runs
+//! at once, sending, sharing, posting and deleting wait for the user on
+//! their devices, paying is refused.
+//!
+//! The server keeps no session: each POST is one JSON-RPC message, a
+//! `tools/call` answered as a server-sent event stream that says every
+//! [`KEEP_ALIVE`] that the call still waits, so a client does not give up
+//! while the user decides. A client that closes the stream cancels the call,
+//! and the hub withdraws what it asked the user.
+//!
+//! <https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http>
+
+use std::fs;
+use std::io::ErrorKind;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use mphant_protocol::hex;
+use mphant_protocol::mcp::{
+    INSTRUCTIONS, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR, SERVER_NAME,
+    SERVER_TITLE, VERSIONS, WAITING, version,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
+use tokio::time::{interval_at, timeout};
+
+use crate::bots::{self, Definition};
+use crate::{Hub, store, unix_now};
+
+/// Connections served at once; more are turned away with 503.
+const MAX_CONNECTIONS: usize = 16;
+
+/// The request line and headers.
+const MAX_HEAD_BYTES: usize = 16 << 10;
+
+/// One JSON-RPC message, as the hub's own protocol caps a message.
+const MAX_BODY_BYTES: usize = mphant_protocol::MAX_MESSAGE_BYTES;
+
+/// How long a client has to send its whole request.
+const READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How often a call that waits, for the user mostly, says it still does.
+const KEEP_ALIVE: Duration = Duration::from_secs(10);
+
+/// The one path the server answers on.
+const ENDPOINT: &str = "/mcp";
+
+/// Where the address the server listens on is written, for the owner and
+/// for tests that bind port 0.
+const LISTEN_FILE: &str = "mcp-listen";
+
+const TOKEN_PREFIX: &str = "mphmcp_";
+
+tokio::task_local! {
+    /// The remote client a call is carried out for, named in what the user
+    /// is asked to approve.
+    pub(crate) static CLIENT: String;
+}
+
+/// A remote agent allowed to call some of one bot's tools.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Client {
+    pub name: String,
+    pub bot: String,
+    /// The tools it may list and call, by the names `mph mcp` gives them.
+    pub tools: Vec<String>,
+    pub token_sha256: String,
+    /// When the token was made, in seconds since the Unix epoch.
+    pub created: u64,
+}
+
+fn path(home: &Path) -> PathBuf {
+    home.join("mcp-clients.json")
+}
+
+fn digest(token: &str) -> String {
+    hex::encode(&Sha256::digest(token.as_bytes()))
+}
+
+pub fn list(home: &Path) -> Result<Vec<Client>> {
+    let path = path(home);
+    match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .with_context(|| format!("{} is not valid", path.display())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
+
+fn save(home: &Path, clients: &[Client]) -> Result<()> {
+    store::write_private(&path(home), &serde_json::to_vec_pretty(clients)?)
+}
+
+fn lock(home: &Path) -> Result<fs::File> {
+    store::lock(&home.join("mcp-clients.lock"))
+}
+
+/// A client name is shown to the user in every approval it causes.
+fn check_name(name: &str) -> Result<()> {
+    let fine = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
+    if name.is_empty() || name.len() > 64 || name.starts_with('-') || !name.bytes().all(fine) {
+        bail!("a client name is 1 to 64 of A-Z, a-z, 0-9, `.`, `_` and `-`, not starting with `-`");
+    }
+    Ok(())
+}
+
+/// Registers `name` as a client of `bot`'s `tools` and returns its token,
+/// which cannot be shown again.
+pub fn new_token(home: &Path, name: &str, bot: &str, tools: &[String]) -> Result<String> {
+    check_name(name)?;
+    if !bots::dir(home, bot)?.join("bot.toml").is_file() {
+        bail!("no bot named `{bot}`");
+    }
+    let mut allowed: Vec<String> = Vec::new();
+    for tool in tools {
+        let fine = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-');
+        if tool.is_empty() || !tool.bytes().all(fine) {
+            bail!("`{tool}` is not a tool name");
+        }
+        if !allowed.contains(tool) {
+            allowed.push(tool.clone());
+        }
+    }
+    if allowed.is_empty() {
+        bail!(
+            "name the tools the client may call with --tools, e.g. --tools remember,mail__read_note"
+        );
+    }
+    let _held = lock(home)?;
+    let mut clients = list(home)?;
+    if clients.iter().any(|c| c.name == name) {
+        bail!("a client named `{name}` already has a token; revoke it first");
+    }
+    let mut secret = [0u8; 32];
+    getrandom::fill(&mut secret).context("no system randomness")?;
+    let token = format!("{TOKEN_PREFIX}{}", hex::encode(&secret));
+    clients.push(Client {
+        name: name.to_owned(),
+        bot: bot.to_owned(),
+        tools: allowed,
+        token_sha256: digest(&token),
+        created: unix_now(),
+    });
+    save(home, &clients)?;
+    Ok(token)
+}
+
+/// Takes a client's token away. Its calls already running finish; the next
+/// request is refused.
+pub fn revoke(home: &Path, name: &str) -> Result<()> {
+    let _held = lock(home)?;
+    let mut clients = list(home)?;
+    let Some(index) = clients.iter().position(|c| c.name == name) else {
+        bail!("no client named `{name}`");
+    };
+    clients.remove(index);
+    save(home, &clients)
+}
+
+/// The client whose token `authorization` carries. The registry is read on
+/// every request, so a revoked token stops working at once.
+fn client(home: &Path, authorization: Option<&str>) -> Option<Client> {
+    let token = authorization?.strip_prefix("Bearer ")?.trim();
+    if !token.starts_with(TOKEN_PREFIX) {
+        return None;
+    }
+    let digest = digest(token);
+    match list(home) {
+        Ok(clients) => clients.into_iter().find(|c| c.token_sha256 == digest),
+        Err(e) => {
+            eprintln!("mphd: {e:#}");
+            None
+        }
+    }
+}
+
+/// Binds the server's address, which must be loopback, and notes it.
+pub(crate) async fn bind(home: &Path, addr: SocketAddr) -> Result<TcpListener> {
+    if !addr.ip().is_loopback() {
+        bail!(
+            "MCP is served on loopback only, such as 127.0.0.1:4748, not {addr}; remote agents \
+             are to reach it through the relay"
+        );
+    }
+    let listener = TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("cannot listen for MCP on {addr}"))?;
+    let addr = listener.local_addr()?;
+    store::write_private(&home.join(LISTEN_FILE), addr.to_string().as_bytes())?;
+    eprintln!("mphd: MCP for remote agents at http://{addr}{ENDPOINT}");
+    Ok(listener)
+}
+
+/// Forgets the address of a server this hub no longer runs.
+pub(crate) fn unbound(home: &Path) {
+    let _ = fs::remove_file(home.join(LISTEN_FILE));
+}
+
+pub(crate) async fn serve(hub: Arc<Hub>, listener: TcpListener) {
+    let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    loop {
+        let (mut stream, peer) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(e) => {
+                // Out of descriptors, mostly: give the others time to end.
+                eprintln!("mphd: MCP: {e}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        let hub = hub.clone();
+        let Ok(permit) = connections.clone().try_acquire_owned() else {
+            tokio::spawn(async move {
+                let _ = respond(&mut stream, "503 Service Unavailable", &[], None).await;
+            });
+            continue;
+        };
+        tokio::spawn(async move {
+            let _permit = permit;
+            if let Err(e) = handle(&hub, &mut stream).await {
+                eprintln!("mphd: MCP {peer}: {e:#}");
+            }
+            let _ = stream.shutdown().await;
+        });
+    }
+}
+
+struct Request {
+    method: String,
+    path: String,
+    /// Names in lower case.
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Request {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// Reads one HTTP/1.1 request, or says with which status it is refused.
+async fn read_request(stream: &mut TcpStream) -> Result<Request, &'static str> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let end = loop {
+        if let Some(at) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+            break at;
+        }
+        if buffer.len() > MAX_HEAD_BYTES {
+            return Err("431 Request Header Fields Too Large");
+        }
+        match stream.read(&mut chunk).await {
+            Ok(0) | Err(_) => return Err("400 Bad Request"),
+            Ok(read) => buffer.extend_from_slice(&chunk[..read]),
+        }
+    };
+    let head = std::str::from_utf8(&buffer[..end]).map_err(|_| "400 Bad Request")?;
+    let mut lines = head.split("\r\n");
+    let mut words = lines.next().unwrap_or_default().split(' ');
+    let (Some(method), Some(target), Some("HTTP/1.1")) = (words.next(), words.next(), words.next())
+    else {
+        return Err("400 Bad Request");
+    };
+    let mut headers = Vec::new();
+    for line in lines {
+        let (name, value) = line.split_once(':').ok_or("400 Bad Request")?;
+        headers.push((name.trim().to_ascii_lowercase(), value.trim().to_owned()));
+    }
+    let mut request = Request {
+        method: method.to_owned(),
+        path: target.split('?').next().unwrap_or_default().to_owned(),
+        headers,
+        body: buffer[end + 4..].to_vec(),
+    };
+    if request.header("transfer-encoding").is_some() {
+        return Err("411 Length Required");
+    }
+    let length = match request.header("content-length") {
+        None => 0,
+        Some(length) => length.parse::<usize>().map_err(|_| "400 Bad Request")?,
+    };
+    if length > MAX_BODY_BYTES {
+        return Err("413 Content Too Large");
+    }
+    if length > request.body.len()
+        && request
+            .header("expect")
+            .is_some_and(|e| e.eq_ignore_ascii_case("100-continue"))
+    {
+        let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await;
+    }
+    while request.body.len() < length {
+        match stream.read(&mut chunk).await {
+            Ok(0) | Err(_) => return Err("400 Bad Request"),
+            Ok(read) => request.body.extend_from_slice(&chunk[..read]),
+        }
+    }
+    request.body.truncate(length);
+    Ok(request)
+}
+
+async fn respond(
+    stream: &mut TcpStream,
+    status: &str,
+    headers: &[(&str, &str)],
+    body: Option<&Value>,
+) -> std::io::Result<()> {
+    let body = body.map(Value::to_string).unwrap_or_default();
+    let mut response =
+        format!("HTTP/1.1 {status}\r\nCache-Control: no-store\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        response.push_str(&format!("{name}: {value}\r\n"));
+    }
+    if !body.is_empty() {
+        response.push_str("Content-Type: application/json\r\n");
+    }
+    response.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+    stream.write_all(response.as_bytes()).await
+}
+
+fn error(id: Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+/// Whether `host`, a `Host` header or the authority of an `Origin`, names
+/// this machine's loopback. Anything else is a page that rebound a name of
+/// its own to 127.0.0.1, or a proxy that should not be there.
+fn loopback(host: &str) -> bool {
+    let name = match host.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or_default(),
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    matches!(name, "127.0.0.1" | "localhost" | "::1")
+}
+
+async fn handle(hub: &Arc<Hub>, stream: &mut TcpStream) -> Result<()> {
+    let request = match timeout(READ_TIMEOUT, read_request(stream)).await {
+        Ok(Ok(request)) => request,
+        Ok(Err(status)) => return Ok(respond(stream, status, &[], None).await?),
+        Err(_) => return Ok(respond(stream, "408 Request Timeout", &[], None).await?),
+    };
+    let origin = request.header("origin").map(|origin| {
+        origin
+            .strip_prefix("http://")
+            .or_else(|| origin.strip_prefix("https://"))
+            .is_some_and(loopback)
+    });
+    if !request.header("host").is_some_and(loopback) || origin == Some(false) {
+        return Ok(respond(stream, "403 Forbidden", &[], None).await?);
+    }
+    if request.path != ENDPOINT {
+        return Ok(respond(stream, "404 Not Found", &[], None).await?);
+    }
+    let home = &hub.config.home;
+    let authorization = request.header("authorization");
+    let Some(client) = client(home, authorization) else {
+        eprintln!("mphd: MCP request refused: no token, or one not issued or revoked");
+        let challenge = match authorization {
+            None => r#"Bearer realm="miniphant""#,
+            Some(_) => r#"Bearer realm="miniphant", error="invalid_token""#,
+        };
+        let headers = [("WWW-Authenticate", challenge)];
+        return Ok(respond(stream, "401 Unauthorized", &headers, None).await?);
+    };
+    // No stream of its own for the server to talk on, and no session to
+    // end: every exchange is one POST.
+    if request.method != "POST" {
+        return Ok(respond(stream, "405 Method Not Allowed", &[("Allow", "POST")], None).await?);
+    }
+    if let Some(wanted) = request.header("mcp-protocol-version")
+        && !VERSIONS.contains(&wanted)
+    {
+        let refusal = json!({
+            "jsonrpc": "2.0",
+            "error": {
+                "code": INVALID_REQUEST,
+                "message": format!("unsupported MCP-Protocol-Version {wanted}"),
+                "data": { "supported": VERSIONS },
+            },
+        });
+        return Ok(respond(stream, "400 Bad Request", &[], Some(&refusal)).await?);
+    }
+    let Ok(Value::Object(mut message)) = serde_json::from_slice::<Value>(&request.body) else {
+        let refusal = error(Value::Null, PARSE_ERROR, "not one JSON-RPC message");
+        return Ok(respond(stream, "400 Bad Request", &[], Some(&refusal)).await?);
+    };
+    let id = message.remove("id").unwrap_or_default();
+    let mut params = message.remove("params").unwrap_or_default();
+    // Notifications, and answers to requests this server never makes.
+    let method = match message.get("method").and_then(Value::as_str) {
+        Some(method) if !id.is_null() => method,
+        _ => return Ok(respond(stream, "202 Accepted", &[], None).await?),
+    };
+    let ok = |result: Value| json!({ "jsonrpc": "2.0", "id": id, "result": result });
+    let answer = match method {
+        "initialize" => ok(json!({
+            "protocolVersion": version(params["protocolVersion"].as_str()),
+            "capabilities": { "tools": {} },
+            "serverInfo": {
+                "name": SERVER_NAME,
+                "title": SERVER_TITLE,
+                "version": env!("CARGO_PKG_VERSION"),
+            },
+            "instructions": INSTRUCTIONS,
+        })),
+        "ping" => ok(json!({})),
+        "tools/list" => match bot(hub, &client) {
+            Ok(bot) => {
+                let tools: Vec<Value> = hub
+                    .tools_for_mcp(&bot)
+                    .await
+                    .into_iter()
+                    .filter(|tool| tool["name"].as_str().is_some_and(|n| allowed(&client, n)))
+                    .collect();
+                ok(json!({ "tools": tools }))
+            }
+            Err(e) => error(id, INVALID_REQUEST, &format!("{e:#}")),
+        },
+        "tools/call" => {
+            let name = params["name"].as_str().unwrap_or_default().to_owned();
+            // Not told apart from a tool that does not exist.
+            if !allowed(&client, &name) {
+                eprintln!("mphd: MCP client `{}` refused {name:?}", client.name);
+                let refusal = error(id, INVALID_PARAMS, &format!("Unknown tool: {name}"));
+                return Ok(respond(stream, "200 OK", &[], Some(&refusal)).await?);
+            }
+            let bot = match bot(hub, &client) {
+                Ok(bot) => bot,
+                Err(e) => {
+                    let refusal = error(id, INVALID_REQUEST, &format!("{e:#}"));
+                    return Ok(respond(stream, "200 OK", &[], Some(&refusal)).await?);
+                }
+            };
+            let arguments = match params.get_mut("arguments").map(Value::take) {
+                None | Some(Value::Null) => json!({}),
+                Some(given) => given,
+            };
+            let token = params
+                .get_mut("_meta")
+                .and_then(|meta| meta.get_mut("progressToken"))
+                .map(Value::take)
+                .filter(|token| !token.is_null());
+            let streams = request
+                .header("accept")
+                .is_some_and(|accept| accept.contains("text/event-stream"));
+            eprintln!("mphd: MCP client `{}` calls {name}", client.name);
+            let call = CLIENT.scope(client.name.clone(), async {
+                hub.bot_tool(&bot, &name, &arguments.to_string()).await
+            });
+            return call_tool(stream, id, call, streams.then_some(token)).await;
+        }
+        _ => error(id, METHOD_NOT_FOUND, "not supported"),
+    };
+    Ok(respond(stream, "200 OK", &[], Some(&answer)).await?)
+}
+
+fn allowed(client: &Client, tool: &str) -> bool {
+    client.tools.iter().any(|t| t == tool)
+}
+
+/// The bot the client acts as, while the hub still has it.
+fn bot(hub: &Hub, client: &Client) -> Result<Definition> {
+    hub.bot_named(&client.bot)
+}
+
+/// Answers a `tools/call` with what `call` comes to. Given `events` (the
+/// client takes an event stream, and maybe gave a progress token), the
+/// answer is a stream that says every [`KEEP_ALIVE`] that the call still
+/// waits. A client that goes away drops the call.
+async fn call_tool(
+    stream: &mut TcpStream,
+    id: Value,
+    call: impl Future<Output = Result<String>>,
+    events: Option<Option<Value>>,
+) -> Result<()> {
+    if events.is_some() {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\
+                    X-Accel-Buffering: no\r\nConnection: close\r\n\r\n";
+        stream.write_all(head.as_bytes()).await?;
+    }
+    let answer = {
+        let (mut reader, mut writer) = stream.split();
+        let mut ticks = interval_at(tokio::time::Instant::now() + KEEP_ALIVE, KEEP_ALIVE);
+        let mut told = 0u64;
+        let mut gone = [0u8; 1];
+        tokio::pin!(call);
+        loop {
+            tokio::select! {
+                answer = &mut call => break answer,
+                // Nothing more is to come from the client: its end closing
+                // is its going away.
+                read = reader.read(&mut gone) => if !matches!(read, Ok(n) if n > 0) {
+                    eprintln!("mphd: MCP client went away; its call is dropped");
+                    return Ok(());
+                },
+                _ = ticks.tick(), if events.is_some() => {
+                    let event = match &events {
+                        Some(Some(token)) => {
+                            told += 1;
+                            let progress = json!({
+                                "jsonrpc": "2.0",
+                                "method": "notifications/progress",
+                                "params": { "progressToken": token, "progress": told, "message": WAITING },
+                            });
+                            format!("event: message\ndata: {progress}\n\n")
+                        }
+                        _ => ": waiting\n\n".to_owned(),
+                    };
+                    writer.write_all(event.as_bytes()).await?;
+                }
+            }
+        }
+    };
+    // What the hub refuses, the user denies or the app reports as failed is
+    // a result the model reads, not a protocol error.
+    let (text, failed) = match answer {
+        Ok(text) => (text, false),
+        Err(e) => (format!("{e:#}"), true),
+    };
+    let result = json!({ "content": [{ "type": "text", "text": text }], "isError": failed });
+    let answer = json!({ "jsonrpc": "2.0", "id": id, "result": result });
+    match events {
+        Some(_) => {
+            let event = format!("event: message\ndata: {answer}\n\n");
+            stream.write_all(event.as_bytes()).await?;
+        }
+        None => respond(stream, "200 OK", &[], Some(&answer)).await?,
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Home(PathBuf);
+
+    impl Home {
+        fn new(test: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("mphd-mcp-{test}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(dir.join("bots/pal")).unwrap();
+            fs::write(dir.join("bots/pal/bot.toml"), "engine = \"opencode\"\n").unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tools(names: &[&str]) -> Vec<String> {
+        names.iter().map(|&n| n.to_owned()).collect()
+    }
+
+    #[test]
+    fn a_token_is_kept_only_as_its_digest_and_stops_working_when_revoked() {
+        let home = Home::new("tokens");
+        let token = new_token(&home.0, "grok", "pal", &tools(&["remember", "remember"])).unwrap();
+        assert!(token.starts_with(TOKEN_PREFIX), "{token}");
+        let stored = fs::read_to_string(path(&home.0)).unwrap();
+        assert!(!stored.contains(&token[TOKEN_PREFIX.len()..]), "{stored}");
+
+        let bearer = format!("Bearer {token}");
+        let found = client(&home.0, Some(&bearer)).unwrap();
+        assert_eq!((found.name.as_str(), found.bot.as_str()), ("grok", "pal"));
+        assert_eq!(found.tools, ["remember"]);
+        assert!(client(&home.0, Some(&token)).is_none());
+        assert!(client(&home.0, None).is_none());
+
+        revoke(&home.0, "grok").unwrap();
+        assert!(client(&home.0, Some(&bearer)).is_none());
+        assert!(revoke(&home.0, "grok").is_err());
+    }
+
+    #[test]
+    fn a_token_names_a_bot_that_exists_tools_and_a_name_of_its_own() {
+        let home = Home::new("refused");
+        let refused = |name: &str, bot: &str, names: &[&str]| {
+            format!(
+                "{:#}",
+                new_token(&home.0, name, bot, &tools(names)).unwrap_err()
+            )
+        };
+        assert_eq!(
+            refused("grok", "nobody", &["remember"]),
+            "no bot named `nobody`"
+        );
+        assert!(refused("grok", "pal", &[]).contains("--tools"));
+        assert!(refused("grok", "pal", &["a b"]).contains("not a tool name"));
+        assert!(refused("--help", "pal", &["remember"]).contains("client name"));
+        new_token(&home.0, "grok", "pal", &tools(&["remember"])).unwrap();
+        assert!(refused("grok", "pal", &["remember"]).contains("already has a token"));
+    }
+
+    #[test]
+    fn only_loopback_names_are_this_machine() {
+        for host in ["127.0.0.1:4748", "localhost", "[::1]:4748", "localhost:80"] {
+            assert!(loopback(host), "{host}");
+        }
+        for host in ["evil.example:4748", "127.0.0.1.evil.example", "[::2]:1", ""] {
+            assert!(!loopback(host), "{host}");
+        }
+    }
+}

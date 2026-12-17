@@ -455,6 +455,20 @@ chat: the bot only learns whether a run started (`200`), or why not (the key
 was refused, no such routine, over its hourly limits). See
 [docs/other-bots.md](docs/other-bots.md).
 
+#### A bot's tools for remote agents (preview)
+
+The hub can serve one bot's tools over MCP to an agent elsewhere, such as
+Grok Bot, with a token per agent naming the tools it may call. It is off
+unless `MPHANT_MCP_LISTEN` gives a loopback address, and nothing outside
+the machine reaches it yet; calls that send, share, post or delete still
+wait for your approval. See [docs/remote-mcp.md](docs/remote-mcp.md).
+
+```sh
+mphd mcp token new grok --bot pal --tools remember,mail__read_note
+MPHANT_MCP_LISTEN=127.0.0.1:4748 mphd     # serves http://127.0.0.1:4748/mcp
+mphd mcp token list                       # mphd mcp token revoke grok
+```
+
 `~/.mphant/connectors.toml`, in the shape of the built-in
 [catalogue](crates/mphantd/connectors.toml), adds connectors or replaces
 them by name.

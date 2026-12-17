@@ -8,7 +8,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -53,17 +52,7 @@ fn save(home: &Path, devices: &[Device]) -> Result<()> {
 /// `mphantd pair`/`revoke`, so that two changes at once both stay. Released
 /// when dropped.
 fn lock(home: &Path) -> Result<fs::File> {
-    let path = home.join("devices.lock");
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .open(&path)
-        .with_context(|| format!("cannot open {}", path.display()))?;
-    file.lock()
-        .with_context(|| format!("cannot lock {}", path.display()))?;
-    Ok(file)
+    store::lock(&home.join("devices.lock"))
 }
 
 /// Refuses a device name that would read as an option on a command line,

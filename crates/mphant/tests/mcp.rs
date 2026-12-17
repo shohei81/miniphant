@@ -133,6 +133,7 @@ async fn start_hub(home: &Path) -> String {
         },
         // Written by the test that opens a bot's browser.
         browser: Some(home.join("fake-chrome")),
+        mcp_listen: None,
     };
     tokio::spawn(async move { mphantd::run(config, listener).await });
     addr

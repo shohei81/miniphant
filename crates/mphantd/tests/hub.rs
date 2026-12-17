@@ -32,6 +32,8 @@ mod browser;
 mod conformance;
 #[path = "hub/grok_bot.rs"]
 mod grok_bot;
+#[path = "hub/mcp_http.rs"]
+mod mcp_http;
 #[path = "hub/remote.rs"]
 mod remote;
 
@@ -76,6 +78,7 @@ fn config(home: &Path) -> Config {
         },
         // Written by the tests that open a bot's browser.
         browser: Some(home.join("fake-chrome")),
+        mcp_listen: None,
     }
 }
 

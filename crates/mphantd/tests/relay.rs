@@ -73,6 +73,7 @@ fn config(home: &Path) -> Config {
             claude_state: home.join("u/.claude.json"),
         },
         browser: None,
+        mcp_listen: None,
     }
 }
 

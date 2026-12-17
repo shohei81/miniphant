@@ -7,6 +7,7 @@ pub mod connectors;
 pub mod devices;
 pub mod herdr;
 pub mod identity;
+pub mod mcp;
 pub mod oauth;
 pub mod relay;
 pub mod roles;
@@ -135,6 +136,9 @@ pub struct Config {
     /// The program bots' browsers run: Chrome, Edge or Chromium. Looked for
     /// on the machine when absent.
     pub browser: Option<PathBuf>,
+    /// Where to serve bots' tools to remote agents over MCP; a loopback
+    /// address or nothing. Off when absent (`docs/remote-mcp.md`).
+    pub mcp_listen: Option<SocketAddr>,
 }
 
 /// What clients currently see.
@@ -1138,6 +1142,10 @@ impl Hub {
             detail.truncate(cut);
             detail.push('…');
         }
+        // A remote agent's call says whose it is.
+        let title = mcp::CLIENT
+            .try_with(|client| format!("{title} (for {client}, over MCP)"))
+            .unwrap_or(title);
         let (decide, decision) = oneshot::channel();
         let approval = Approval {
             id,
@@ -1270,6 +1278,10 @@ impl Hub {
             .name
             .strip_prefix("bot:")
             .context("only a bot's own login has a bot's tools")?;
+        self.bot_named(name)
+    }
+
+    fn bot_named(&self, name: &str) -> Result<Definition> {
         self.bots
             .lock()
             .expect("bots lock")
@@ -2506,6 +2518,13 @@ pub fn fingerprint(home: &Path) -> Result<[u8; 32]> {
 
 /// Serves on `listener` until it fails.
 pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
+    let mcp = match config.mcp_listen {
+        Some(addr) => Some(mcp::bind(&config.home, addr).await?),
+        None => {
+            mcp::unbound(&config.home);
+            None
+        }
+    };
     let identity = Identity::load_or_create(&config.home)?;
     let fingerprint = identity.fingerprint();
     let acceptor = TlsAcceptor::from(identity.server_config()?);
@@ -2588,6 +2607,9 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         let hub = hub.clone();
         async move { hub.close_idle_browsers().await }
     });
+    if let Some(listener) = mcp {
+        tokio::spawn(mcp::serve(hub.clone(), listener));
+    }
 
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     tokio::spawn({

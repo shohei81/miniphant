@@ -319,6 +319,9 @@ connector the bot may use) as MCP tools: `session/new`, `session/load` and
   (`session_prompt`, sending, deleting) is not, and is destructive and
   open-world unless the app says otherwise. The app's other annotations
   are kept. Codex then asks itself exactly where the hub asks too.
+- **Remote agents.** The same tools, judged the same way, can be offered to
+  an agent outside the machine over MCP Streamable HTTP, with a token and a
+  tool allow-list per client: see [remote-mcp.md](remote-mcp.md).
 - **The instructions.** A harness known to take the server (OpenCode,
   Codex, Claude Code, omp, Grok Build) is told its tools as a model is, about 1 KB
   shorter than with the `mph` command line, which only the others are

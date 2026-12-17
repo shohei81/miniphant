@@ -5,7 +5,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use mphant_protocol::{DEFAULT_ADDR, PairingCode, PairingLink, hex};
 use mphantd::vault::{Backend, Vault};
-use mphantd::{Config, devices, herdr, relay, store};
+use mphantd::{Config, devices, herdr, mcp, relay, store};
 use qrcode::QrCode;
 use qrcode::render::unicode::Dense1x2;
 use tokio::net::TcpListener;
@@ -22,7 +22,14 @@ const USAGE: &str = "usage: mphd [command]
   relay id                                      print this hub's id, for a relay's HUBS list
   vault set <name>                              store a secret for apps (read from stdin)
   vault remove <name>                           delete a secret
-  vault list                                    list secret names";
+  vault list                                    list secret names
+  mcp token new <client> --bot <bot> --tools <tool,…>
+                                                let a remote agent call these tools of a bot over MCP
+  mcp token list                                list the clients that have a token
+  mcp token revoke <client>                     take a client's token away
+
+MCP for remote agents is off unless MPHANT_MCP_LISTEN names a loopback
+address, e.g. 127.0.0.1:4748; see docs/remote-mcp.md.";
 
 async fn machine_name() -> Result<String> {
     let output = tokio::process::Command::new("hostname")
@@ -216,6 +223,44 @@ async fn main() -> Result<()> {
             return vault.set(name, secret.trim_end_matches(['\r', '\n']));
         }
         ["vault", "remove", name] => return vault.remove(name),
+        ["mcp", "token", "new", client, ref options @ ..] => {
+            let (mut bot, mut tools) = (None, Vec::new());
+            let mut options = options.iter();
+            while let Some(option) = options.next() {
+                match *option {
+                    "--bot" => bot = Some(*options.next().context("--bot needs a bot's name")?),
+                    "--tools" => {
+                        let names = options.next().context("--tools needs tool names")?;
+                        tools.extend(names.split(',').map(|t| t.trim().to_owned()));
+                    }
+                    other => bail!("unknown option `{other}`\n{USAGE}"),
+                }
+            }
+            let bot = bot.context("say which bot's tools with --bot <bot>")?;
+            let token = mcp::new_token(&home, client, bot, &tools)?;
+            println!("{token}");
+            eprintln!(
+                "Made a token for `{client}`, acting as the bot `{bot}`. Give it to the client as\n\
+                 `Authorization: Bearer <token>`; it cannot be shown again. Calls that send,\n\
+                 share, post or delete still wait for your approval."
+            );
+            return Ok(());
+        }
+        ["mcp", "token", "list"] => {
+            for client in mcp::list(&home)? {
+                let made = chrono::DateTime::from_timestamp(i64::try_from(client.created)?, 0)
+                    .map(|at| {
+                        at.with_timezone(&chrono::Local)
+                            .format("%Y-%m-%dT%H:%M:%S%:z")
+                            .to_string()
+                    })
+                    .unwrap_or_default();
+                let tools = client.tools.join(",");
+                println!("{}\t{}\t{tools}\t{made}", client.name, client.bot);
+            }
+            return Ok(());
+        }
+        ["mcp", "token", "revoke", client] => return mcp::revoke(&home, client),
         _ => {
             eprintln!("{USAGE}");
             std::process::exit(2);
@@ -235,6 +280,12 @@ async fn main() -> Result<()> {
             &std::env::var_os("HOME").context("HOME is not set")?,
         )),
         browser: std::env::var_os("MPHANT_BROWSER").map(Into::into),
+        mcp_listen: match std::env::var("MPHANT_MCP_LISTEN") {
+            Ok(addr) if !addr.is_empty() => Some(addr.parse().with_context(|| {
+                format!("MPHANT_MCP_LISTEN is `{addr}`, not an address such as 127.0.0.1:4748")
+            })?),
+            _ => None,
+        },
     };
     let listener = TcpListener::bind(&listen)
         .await

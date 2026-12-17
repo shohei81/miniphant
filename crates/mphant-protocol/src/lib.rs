@@ -47,6 +47,7 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 ///   [`Command::Answer`]).
 pub const PROTOCOL_VERSION: u32 = QUESTION_SINCE;
 
+pub mod mcp;
 pub mod question;
 
 /// The version that brought [`Command::Roles`] and

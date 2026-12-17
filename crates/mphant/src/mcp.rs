@@ -14,6 +14,10 @@ use std::time::Duration;
 
 use anyhow::{Result, bail};
 use mphant_protocol::Command;
+use mphant_protocol::mcp::{
+    INSTRUCTIONS, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, PARSE_ERROR, SERVER_NAME,
+    SERVER_TITLE, WAITING, version,
+};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc::{self, UnboundedSender};
@@ -26,21 +30,6 @@ use crate::{call, connect};
 /// Harnesses give up on a tool call after 30 to 60 s without news; the
 /// user may take minutes.
 const PROGRESS_EVERY: Duration = Duration::from_secs(10);
-
-/// The MCP revisions this server speaks, newest first. Its use of them is
-/// the same in each: tools, without pagination or change notices.
-const VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-
-/// JSON-RPC's error codes.
-const PARSE_ERROR: i64 = -32700;
-const METHOD_NOT_FOUND: i64 = -32601;
-const INVALID_PARAMS: i64 = -32602;
-const INTERNAL_ERROR: i64 = -32603;
-
-const INSTRUCTIONS: &str = "Miniphant's tools for this bot. Calls that send, share, post or \
-    delete wait until the user approves them on one of their devices, which can take \
-    minutes; wait for the result. A call that is denied or refused is final: do not try \
-    to reach the same end another way.";
 
 /// Sends `command` to the hub as this bot and returns what it answered.
 async fn ask_hub(command: Command) -> Result<String> {
@@ -84,7 +73,7 @@ async fn run(
                     "params": {
                         "progressToken": token,
                         "progress": told,
-                        "message": "Waiting for Miniphant, or for the user's approval",
+                        "message": WAITING,
                     },
                 }));
             }
@@ -106,16 +95,6 @@ fn reply(id: Value, result: Result<Value>) -> Value {
 
 fn error(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
-}
-
-/// The revision to speak: the client's if this server knows it, else the
-/// newest this server knows, which the client may then refuse.
-fn version(params: &Value) -> &'static str {
-    let wanted = params["protocolVersion"].as_str();
-    VERSIONS
-        .iter()
-        .find(|&&v| Some(v) == wanted)
-        .unwrap_or(&VERSIONS[0])
 }
 
 /// Serves until the client closes the standard input.
@@ -163,11 +142,11 @@ pub async fn serve() -> Result<()> {
                 "jsonrpc": "2.0",
                 "id": id,
                 "result": {
-                    "protocolVersion": version(&params),
+                    "protocolVersion": version(params["protocolVersion"].as_str()),
                     "capabilities": { "tools": {} },
                     "serverInfo": {
-                        "name": "miniphant",
-                        "title": "Miniphant",
+                        "name": SERVER_NAME,
+                        "title": SERVER_TITLE,
                         "version": env!("CARGO_PKG_VERSION"),
                     },
                     "instructions": INSTRUCTIONS,

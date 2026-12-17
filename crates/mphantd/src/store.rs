@@ -86,6 +86,22 @@ pub fn create_private(path: &Path, bytes: &[u8]) -> Result<bool> {
     }
 }
 
+/// Holds `path`, a lock file, so that a registry is read, changed and
+/// rewritten by one process at a time, the hub or an `mphd` command.
+/// Released when dropped.
+pub fn lock(path: &Path) -> Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+        .with_context(|| format!("cannot open {}", path.display()))?;
+    file.lock()
+        .with_context(|| format!("cannot lock {}", path.display()))?;
+    Ok(file)
+}
+
 /// Creates the directory `path` and those above it, for the owner only.
 pub fn create_private_dir(path: &Path) -> Result<()> {
     fs::DirBuilder::new()
