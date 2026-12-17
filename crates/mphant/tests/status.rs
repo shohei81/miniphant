@@ -175,7 +175,12 @@ async fn status_shows_the_hub_and_what_waits_with_the_commands_that_answer() {
             "busy": [],
             "needs_you": true,
             "waiting": [],
-            "approvals": [{ "id": approval.id, "bot": null, "title": "mail: send_mail" }],
+            "approvals": [{
+                "id": approval.id,
+                "bot": null,
+                "title": "mail: send_mail",
+                "detail": approval.detail,
+            }],
         }),
     );
 

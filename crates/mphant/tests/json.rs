@@ -1,0 +1,361 @@
+//! `--json` of `mph sessions`, `mph bots` and `mph approvals`: a real hub,
+//! a scripted herdr, the real `mph`, and the same shapes `mph status --json`
+//! prints.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command as Process, Output};
+use std::time::Duration;
+
+use mphant_client::Connection;
+use mphant_protocol::{Command, PairingCode, PairingLink, ServerMessage, Session};
+use mphantd::transcript::Roots;
+use mphantd::vault::Backend;
+use mphantd::{Config, devices};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, UnixListener};
+use tokio::time::timeout;
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// An app whose one tool sends, so calling it waits for the user.
+const FAKE_APP: &str = r#"
+import json, sys
+for line in sys.stdin:
+    message = json.loads(line)
+    if "id" not in message:
+        continue
+    method = message.get("method")
+    if method == "initialize":
+        result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "fake", "version": "1"}}
+    elif method == "tools/list":
+        result = {"tools": [{"name": "send_mail", "description": "Send a mail",
+                             "inputSchema": {"type": "object"}}]}
+    elif method == "tools/call":
+        result = {"content": [{"type": "text", "text": "sent"}]}
+    else:
+        result = {}
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}) + "\n")
+    sys.stdout.flush()
+"#;
+
+/// A private directory removed when the test ends, with a hub's home and a
+/// device's.
+struct Home(PathBuf);
+
+impl Home {
+    fn new(test: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("mph-json-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("hub")).unwrap();
+        std::fs::create_dir_all(dir.join("client")).unwrap();
+        Self(dir)
+    }
+
+    fn hub(&self) -> PathBuf {
+        self.0.join("hub")
+    }
+
+    fn mph(&self, args: &[&str]) -> Output {
+        Process::new(env!("CARGO_BIN_EXE_mph"))
+            .args(args)
+            .env("MPHANT_HOME", self.0.join("client"))
+            .env("HOME", &self.0)
+            .env("CARGO_HOME", real_home_dir("CARGO_HOME", ".cargo"))
+            .env("RUSTUP_HOME", real_home_dir("RUSTUP_HOME", ".rustup"))
+            .env("HERDR_SOCKET_PATH", self.0.join("herdr.sock"))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap()
+    }
+
+    /// The one JSON value `args` print, after checking they succeeded.
+    fn json(&self, args: &[&str]) -> Value {
+        let out = self.mph(args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(
+            text.lines().count(),
+            1,
+            "{args:?} printed more than one line: {text}"
+        );
+        serde_json::from_str(&text).unwrap()
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A toolchain home as resolved before a test's `HOME` replaces it.
+fn real_home_dir(var: &str, default: &str) -> PathBuf {
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()).join(default))
+}
+
+/// Starts a hub whose herdr socket is in its own home, and logs the device
+/// in. Returns the hub's address and the pairing code.
+async fn start_hub(home: &Home) -> (String, PairingCode) {
+    let hub = home.hub();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let config = Config {
+        home: hub.clone(),
+        herdr_socket: hub.join("herdr.sock"),
+        machine: "testbox".into(),
+        cli: env!("CARGO_BIN_EXE_mph").into(),
+        routine_tick: Duration::from_secs(60),
+        vault: Backend::File,
+        transcripts: Roots {
+            claude: hub.join("user/.claude/projects"),
+            codex: hub.join("user/.codex/sessions"),
+            omp: hub.join("user/.omp/agent/sessions"),
+            opencode: hub.join("user/.local/share/opencode/opencode.db"),
+            grok: hub.join("user/.grok/agent-host/sessions"),
+            claude_state: hub.join("user/.claude.json"),
+        },
+        browser: None,
+        mcp_listen: None,
+    };
+    tokio::spawn(async move { mphantd::run(config, listener).await });
+    let code = PairingCode {
+        fingerprint: mphantd::fingerprint(&hub).unwrap(),
+        secret: devices::pair(&hub, "laptop", true).unwrap(),
+    };
+    let link = PairingLink {
+        addr: addr.clone(),
+        relay: None,
+        code: code.clone(),
+    };
+    std::fs::write(home.0.join("client/login"), link.to_string()).unwrap();
+    (addr, code)
+}
+
+/// Answers like herdr with two agents in one workspace: one waiting for an
+/// answer, one working. Event subscriptions stay open and hear nothing.
+fn start_herdr(socket: &Path) {
+    let listener = UnixListener::bind(socket).unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut stream = BufReader::new(stream);
+                let mut line = String::new();
+                stream.read_line(&mut line).await.unwrap();
+                let request: Value = serde_json::from_str(&line).unwrap();
+                let result = match request["method"].as_str().unwrap() {
+                    "events.subscribe" => json!({ "type": "subscription_started" }),
+                    "session.snapshot" => json!({ "snapshot": {
+                        "workspaces": [{ "workspace_id": "w1", "label": "api" }],
+                        "agents": [
+                            {
+                                "agent": "codex", "agent_status": "blocked",
+                                "workspace_id": "w1", "pane_id": "w1:p1",
+                                "terminal_id": "term_a",
+                                "terminal_title_stripped": "fix tests", "cwd": "/src",
+                            },
+                            {
+                                "agent": "claude", "agent_status": "working",
+                                "workspace_id": "w1", "pane_id": "w1:p2",
+                                "terminal_id": "term_b", "cwd": "/docs",
+                            },
+                        ],
+                    }}),
+                    _ => json!({ "type": "ok" }),
+                };
+                let reply = json!({ "id": request["id"], "result": result });
+                let stream = stream.get_mut();
+                stream
+                    .write_all(format!("{reply}\n").as_bytes())
+                    .await
+                    .unwrap();
+                if request["method"] == "events.subscribe" {
+                    std::future::pending::<()>().await;
+                }
+            });
+        }
+    });
+}
+
+async fn online_sessions(hub: &mut Connection) -> Vec<Session> {
+    timeout(WAIT, async {
+        loop {
+            if let ServerMessage::Sessions {
+                online: true,
+                sessions,
+                ..
+            } = hub.recv().await.unwrap()
+                && !sessions.is_empty()
+            {
+                return sessions;
+            }
+        }
+    })
+    .await
+    .expect("the hub never saw herdr's sessions")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_hub_lists_nothing_as_json() {
+    let home = Home::new("empty");
+    start_hub(&home).await;
+
+    assert_eq!(
+        home.json(&["sessions", "--json"]),
+        json!({ "machine": "testbox", "herdr": false, "sessions": [] }),
+    );
+    assert_eq!(home.json(&["bots", "--json"]), json!({ "bots": [] }));
+    assert_eq!(
+        home.json(&["approvals", "--json"]),
+        json!({ "approvals": [] })
+    );
+    let summary = home.json(&["status", "--json"]);
+    assert_eq!(summary["waiting"], json!([]));
+    assert_eq!(summary["approvals"], json!([]));
+
+    // A misuse is still one, with a hub to ask.
+    let misused = home.mph(&["bots", "--json", "now"]);
+    assert_eq!(misused.status.code(), Some(2), "{misused:?}");
+    assert!(misused.stdout.is_empty(), "{misused:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_bots_and_approvals_print_the_shapes_status_does() {
+    let home = Home::new("full");
+    let hub = home.hub();
+    std::fs::write(hub.join("fake_app.py"), FAKE_APP).unwrap();
+    let apps = format!(
+        "[[app]]\nname = \"mail\"\ncommand = [\"python3\", {:?}]\n",
+        hub.join("fake_app.py"),
+    );
+    std::fs::write(hub.join("apps.toml"), apps).unwrap();
+    start_herdr(&hub.join("herdr.sock"));
+    let (addr, code) = start_hub(&home).await;
+
+    let mut user = Connection::connect(&addr, &code).await.unwrap();
+    let sessions = online_sessions(&mut user).await;
+    assert_eq!(sessions.len(), 2, "{sessions:?}");
+
+    // Sessions: every one, each as status shows those that wait.
+    let listed = home.json(&["sessions", "--json"]);
+    assert_eq!(listed["machine"], "testbox");
+    assert_eq!(listed["herdr"], true);
+    let expected: Vec<Value> = sessions
+        .iter()
+        .map(|s| {
+            json!({
+                "session": s.pane_id,
+                "agent": s.agent,
+                "workspace": s.workspace,
+                "title": s.title,
+                "status": s.status,
+                "cwd": s.cwd,
+            })
+        })
+        .collect();
+    assert_eq!(listed["sessions"], json!(expected));
+    let waiting = &listed["sessions"][0];
+    assert_eq!(waiting["session"], "w1:p1");
+    assert_eq!(waiting["agent"], "codex");
+    assert_eq!(waiting["status"], "blocked");
+    assert_eq!(waiting["cwd"], "/src");
+    assert_eq!(listed["sessions"][1]["session"], "w1:p2");
+
+    // A bot with a routine.
+    let create = Command::CreateBot {
+        name: "pal".into(),
+        title: "Pal".into(),
+        engine: "opencode".into(),
+        model: Some("small".into()),
+        cwd: None,
+        instructions: "Help.".into(),
+    };
+    let made = user.call(create).await.unwrap();
+    assert!(matches!(made, ServerMessage::Done { .. }), "{made:?}");
+    let routine = home.mph(&[
+        "routine", "add", "pal", "mail", "--every", "30m", "--report", "Check", "the", "mail",
+    ]);
+    assert!(routine.status.success(), "{routine:?}");
+    assert_eq!(
+        home.json(&["bots", "--json"]),
+        json!({ "bots": [{
+            "name": "pal",
+            "title": "Pal",
+            "engine": "opencode",
+            "model": "small",
+            "cwd": null,
+            "busy": false,
+            "routines": [{
+                "name": "mail",
+                "schedule": "every 30m",
+                "what": "Check the mail",
+                "report": true,
+            }],
+        }]}),
+    );
+
+    // A device's call that sends waits for the user.
+    let mut caller = Connection::connect(&addr, &code).await.unwrap();
+    let send = Command::AppCall {
+        app: "mail".into(),
+        tool: "send_mail".into(),
+        arguments: r#"{"to": "boss@example.com"}"#.into(),
+    };
+    let sending = tokio::spawn(async move { caller.call(send).await });
+    let approval = timeout(WAIT, async {
+        loop {
+            if let ServerMessage::Approvals { mut approvals } = user.recv().await.unwrap()
+                && let Some(approval) = approvals.pop()
+            {
+                return approval;
+            }
+        }
+    })
+    .await
+    .expect("sending did not ask the user");
+    let listed = home.json(&["approvals", "--json"]);
+    assert_eq!(
+        listed,
+        json!({ "approvals": [{
+            "id": approval.id,
+            "bot": null,
+            "title": "mail: send_mail",
+            "detail": approval.detail,
+        }]}),
+    );
+
+    // The summary prints the same objects.
+    let summary = home.json(&["status", "--json"]);
+    assert_eq!(summary["approvals"], listed["approvals"]);
+    assert_eq!(summary["waiting"], json!([expected[0]]));
+    assert_eq!(summary["sessions"], 2);
+    assert_eq!(summary["bots"], 1);
+    assert_eq!(summary["needs_you"], true);
+
+    // The text listings still read as before.
+    let text = home.mph(&["approvals"]);
+    assert!(
+        String::from_utf8_lossy(&text.stdout)
+            .starts_with(&format!("#{}  a device: mail: send_mail\n", approval.id)),
+        "{text:?}"
+    );
+
+    let deny = Command::Decide {
+        approval: approval.id,
+        allow: false,
+    };
+    assert!(matches!(
+        user.call(deny).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
+    let denied = timeout(WAIT, sending).await.unwrap().unwrap().unwrap();
+    assert!(matches!(denied, ServerMessage::Failed { .. }), "{denied:?}");
+    assert_eq!(
+        home.json(&["approvals", "--json"]),
+        json!({ "approvals": [] })
+    );
+}

@@ -7,6 +7,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
+use crate::usage::misuse;
 use crate::{bots, call, connect};
 
 async fn list(hub: &mut Connection) -> Result<Vec<Connector>> {
@@ -131,7 +132,7 @@ pub async fn remove(name: &str, options: &[&str]) -> Result<()> {
     let forget = match options {
         [] => false,
         ["--forget"] => true,
-        _ => bail!("usage: mph connector remove <name> [--forget]"),
+        _ => return Err(misuse("the only option is --forget")),
     };
     let remove = Command::RemoveConnector {
         connector: name.to_owned(),

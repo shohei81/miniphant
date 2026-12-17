@@ -1,11 +1,13 @@
 //! `mph status`: on one screen, what is on the hub and what waits for the
-//! user, with the command that answers each.
+//! user, with the command that answers each. Its JSON shapes are those of
+//! every `--json`: a session, a bot and an approval read the same wherever
+//! they are printed.
 
 use anyhow::Result;
-use mphant_protocol::{Approval, Bot, ServerMessage};
+use mphant_protocol::{Approval, Bot, Session};
 use serde_json::{Value, json};
 
-use crate::{Machine, bots, connect, machine};
+use crate::{Machine, approvals, bots, connect, machine};
 
 /// What a new connection hears first: the sessions, the bots and what waits
 /// for approval, in that order. Nothing is asked of the hub.
@@ -13,11 +15,7 @@ pub async fn run(as_json: bool) -> Result<()> {
     let mut hub = connect().await?;
     let machine = machine(&mut hub).await?;
     let bots = bots(&mut hub).await?;
-    let approvals = loop {
-        if let ServerMessage::Approvals { approvals } = hub.recv().await? {
-            break approvals;
-        }
-    };
+    let approvals = approvals(&mut hub).await?;
     if as_json {
         println!("{}", json(&machine, &bots, &approvals));
     } else {
@@ -26,7 +24,7 @@ pub async fn run(as_json: bool) -> Result<()> {
     Ok(())
 }
 
-fn waiting(machine: &Machine) -> impl Iterator<Item = &mphant_protocol::Session> {
+fn waiting(machine: &Machine) -> impl Iterator<Item = &Session> {
     machine.sessions.iter().filter(|s| s.status == "blocked")
 }
 
@@ -93,26 +91,73 @@ fn text(machine: &Machine, bots: &[Bot], approvals: &[Approval]) -> String {
     out
 }
 
-fn json(machine: &Machine, bots: &[Bot], approvals: &[Approval]) -> Value {
-    let waiting: Vec<Value> = waiting(machine)
-        .map(|s| {
+fn session(s: &Session) -> Value {
+    json!({
+        "session": s.pane_id,
+        "agent": s.agent,
+        "workspace": s.workspace,
+        "title": s.title,
+        "status": s.status,
+        "cwd": s.cwd,
+    })
+}
+
+fn bot(b: &Bot) -> Value {
+    let routines: Vec<Value> = b
+        .routines
+        .iter()
+        .map(|r| {
             json!({
-                "session": s.pane_id,
-                "agent": s.agent,
-                "workspace": s.workspace,
-                "title": s.title,
+                "name": r.name,
+                "schedule": r.schedule(),
+                "what": r.what,
+                "report": r.report,
             })
         })
         .collect();
+    json!({
+        "name": b.name,
+        "title": b.title,
+        "engine": b.engine,
+        "model": b.model,
+        "cwd": b.cwd,
+        "busy": b.busy,
+        "routines": routines,
+    })
+}
+
+fn approval(a: &Approval) -> Value {
+    json!({ "id": a.id, "bot": a.bot, "title": a.title, "detail": a.detail })
+}
+
+/// `mph sessions --json`
+pub fn sessions_json(machine: &Machine) -> Value {
+    let sessions: Vec<Value> = machine.sessions.iter().map(session).collect();
+    json!({
+        "machine": machine.name,
+        "herdr": machine.online,
+        "sessions": sessions,
+    })
+}
+
+/// `mph bots --json`
+pub fn bots_json(bots: &[Bot]) -> Value {
+    json!({ "bots": bots.iter().map(bot).collect::<Vec<_>>() })
+}
+
+/// `mph approvals --json`
+pub fn approvals_json(approvals: &[Approval]) -> Value {
+    json!({ "approvals": approvals.iter().map(approval).collect::<Vec<_>>() })
+}
+
+fn json(machine: &Machine, bots: &[Bot], approvals: &[Approval]) -> Value {
+    let waiting: Vec<Value> = waiting(machine).map(session).collect();
     let busy: Vec<&str> = bots
         .iter()
         .filter(|b| b.busy)
         .map(|b| b.name.as_str())
         .collect();
-    let approvals: Vec<Value> = approvals
-        .iter()
-        .map(|a| json!({ "id": a.id, "bot": a.bot, "title": a.title }))
-        .collect();
+    let approvals: Vec<Value> = approvals.iter().map(approval).collect();
     json!({
         "machine": machine.name,
         "herdr": machine.online,
@@ -200,7 +245,39 @@ mod tests {
         assert_eq!(summary["busy"], json!(["pal"]));
         assert_eq!(
             summary["approvals"][1],
-            json!({ "id": 5, "bot": null, "title": "rm -rf build" })
+            json!({ "id": 5, "bot": null, "title": "rm -rf build", "detail": "{}" })
+        );
+        assert_eq!(
+            summary["waiting"][0],
+            json!({
+                "session": "w1:p2",
+                "agent": "claude",
+                "workspace": "web",
+                "title": null,
+                "status": "blocked",
+                "cwd": null,
+            })
+        );
+        // The lists print each the same as the summary does.
+        assert_eq!(
+            sessions_json(&machine)["sessions"][1],
+            summary["waiting"][0]
+        );
+        assert_eq!(
+            approvals_json(&approvals)["approvals"],
+            summary["approvals"]
+        );
+        assert_eq!(
+            bots_json(&bots)["bots"][0],
+            json!({
+                "name": "pal",
+                "title": "pal",
+                "engine": "opencode",
+                "model": null,
+                "cwd": null,
+                "busy": true,
+                "routines": [],
+            })
         );
     }
 

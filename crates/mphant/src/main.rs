@@ -3,6 +3,7 @@ mod connectors;
 mod mcp;
 mod skills;
 mod status;
+mod usage;
 
 use std::fs;
 use std::io::{IsTerminal, Write};
@@ -13,15 +14,17 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use mphant_client::{Connection, ImportChoices, Imported, Received};
 use mphant_protocol::{
-    Bot, CALL_SAMPLE_RATE, ChatMessage, Command, EngineKind, Fix, MAX_NOTES_BYTES, PairingLink,
-    Role, Routine, ServerMessage, Session, VoiceSettings,
+    Approval, Bot, CALL_SAMPLE_RATE, ChatMessage, Command, EngineKind, Fix, MAX_NOTES_BYTES,
+    PairingLink, Role, Routine, ServerMessage, Session, VoiceSettings,
 };
+use usage::{Misuse, misuse};
 
 const USAGE: &str = "usage: mph <command>
   login <link>               save the link printed by `mphd pair`
   status [--json]            what is on the hub and what waits for you, with the
                              command that answers it; --json for scripts
-  sessions [--watch]         list sessions
+  sessions [--watch | --json]
+                             list sessions, and with --watch each change
   inbox                      show sessions waiting for an answer
   read <session> [lines]     print the end of a session's terminal
   prompt <session> <text>    send a prompt
@@ -30,7 +33,7 @@ const USAGE: &str = "usage: mph <command>
   voice                      show which speech-to-speech model calls use
   voice <provider> <model> <voice> | voice off
   call <bot>                 a voice call: raw 24 kHz mono 16-bit audio on stdin and stdout
-  bots                       list bots
+  bots [--json]              list bots
   roles                      list the roles a new bot can start from
   bot new <name> [engine] --role R [--model M] [--title T] [--about TEXT]
           [--routines a,b | --no-routines] [--start]
@@ -73,7 +76,8 @@ const USAGE: &str = "usage: mph <command>
   connectors                 list the services bots can be connected to, and
                              where each stands on the hub
   connector add <name>       add one: asks for its keys, signs in, checks it
-  connector key <name> <key> type in one of its keys again
+  connector key <name> <key>
+                             type in one of its keys again
   connector sign-in <name>   sign in to it (again) in a browser
   connector check <name>     start it and see that it works
   connector remove <name> [--forget]
@@ -86,7 +90,8 @@ const USAGE: &str = "usage: mph <command>
                              type `click X Y`, `type TEXT`, `key KEY`, `scroll X Y DY`
                              or `open URL` (X, Y in the pictures' pixels); the end of
                              the input hands it back
-  bot browser <bot> --forget close the bot's browser and delete its profile
+  bot browser <bot> --forget
+                             close the bot's browser and delete its profile
   bot connectors <bot> [<name>... | --all | --none]
                              show or choose the connectors and apps a bot may use
   bot skills list <bot>      show the skills a bot may use and those on the hub
@@ -102,9 +107,18 @@ const USAGE: &str = "usage: mph <command>
   app call <app> <tool> [json]  call a tool; may wait for approval
   mcp                        serve this bot's tools as an MCP server on the standard
                              streams; what a bot's harness is told to start
-  approvals                  list what waits for your approval
+  approvals [--json]         list what waits for your approval
   approve <id> | deny <id>   answer one
-<session> is the pane shown in `sessions`, e.g. w1:p1";
+<session> is the pane shown in `sessions`, e.g. w1:p1
+--json prints one JSON object for scripts:
+status     {machine, herdr, sessions: <count>, bots: <count>, busy: [<bot name>],
+           needs_you, waiting: [session], approvals: [approval]}
+sessions   {machine, herdr, sessions: [session]}
+bots       {bots: [bot]}
+approvals  {approvals: [approval]}
+where a session is {session, agent, workspace, title, status, cwd}, a bot
+{name, title, engine, model, cwd, busy, routines: [{name, schedule, what,
+report}]} and an approval {id, bot, title, detail}";
 
 /// Lines of terminal shown per waiting session in `inbox`.
 const INBOX_LINES: u32 = 15;
@@ -210,6 +224,15 @@ async fn sessions(watch: bool) -> Result<()> {
     }
 }
 
+/// What waits for approval, as the hub tells every new connection.
+async fn approvals(hub: &mut Connection) -> Result<Vec<Approval>> {
+    loop {
+        if let ServerMessage::Approvals { approvals } = hub.recv().await? {
+            return Ok(approvals);
+        }
+    }
+}
+
 /// Sends one command and turns a refusal into an error. Returns the terminal
 /// text, if the command produces any.
 async fn call(hub: &mut Connection, command: Command) -> Result<Option<String>> {
@@ -259,12 +282,14 @@ async fn import(file: &str, options: &[&str]) -> Result<()> {
     while let Some(option) = options.next() {
         match *option {
             "--name" => {
-                let name = options.next().context("--name needs a value")?;
+                let name = options
+                    .next()
+                    .ok_or_else(|| misuse("--name needs a value"))?;
                 choices.name = Some((*name).to_owned());
             }
             "--replace" => choices.replace = true,
             "--trust" => choices.trust = true,
-            other => bail!("unknown option `{other}`"),
+            other => return Err(misuse(format!("unknown option `{other}`"))),
         }
     }
     let mut hub = connect().await?;
@@ -374,7 +399,7 @@ async fn notes(bot: Option<&str>, options: &[&str]) -> Result<()> {
                 call(&mut connect().await?, replace(new)).await?;
             }
         }
-        _ => bail!("give --edit, --set <file>, or nothing to read"),
+        _ => return Err(misuse("give --edit, --set <file>, or nothing to read")),
     }
     Ok(())
 }
@@ -418,7 +443,7 @@ fn parse_routine(name: &str, options: &[&str]) -> Result<Routine> {
         let mut value = || {
             rest.next()
                 .map(|v| (*v).to_owned())
-                .with_context(|| format!("{option} needs a value"))
+                .ok_or_else(|| misuse(format!("{option} needs a value")))
         };
         match *option {
             "--at" => routine.at = Some(value()?),
@@ -444,7 +469,7 @@ async fn new_bot(name: &str, engine: &str, options: &[&str]) -> Result<()> {
     while let Some(option) = options.next() {
         let value = *options
             .next()
-            .with_context(|| format!("{option} needs a value"))?;
+            .ok_or_else(|| misuse(format!("{option} needs a value")))?;
         match *option {
             "--title" => title = value.to_owned(),
             "--model" => model = Some(value.to_owned()),
@@ -453,7 +478,7 @@ async fn new_bot(name: &str, engine: &str, options: &[&str]) -> Result<()> {
                 instructions =
                     fs::read_to_string(value).with_context(|| format!("cannot read {value}"))?;
             }
-            other => bail!("unknown option `{other}`"),
+            other => return Err(misuse(format!("unknown option `{other}`"))),
         }
     }
     let create = Command::CreateBot {
@@ -486,7 +511,7 @@ async fn new_bot_from_role(name: &str, options: &[&str]) -> Result<()> {
             options
                 .next()
                 .map(|value| (*value).to_owned())
-                .with_context(|| format!("{option} needs a value"))
+                .ok_or_else(|| misuse(format!("{option} needs a value")))
         };
         match *option {
             "--role" => role = Some(value()?),
@@ -498,11 +523,11 @@ async fn new_bot_from_role(name: &str, options: &[&str]) -> Result<()> {
             }
             "--no-routines" => routines = Some(Vec::new()),
             "--start" => start = true,
-            other => bail!("unknown option `{other}`"),
+            other => return Err(misuse(format!("unknown option `{other}`"))),
         }
     }
     let create = Command::CreateBotFromRole {
-        role: role.context("--role needs a value")?,
+        role: role.ok_or_else(|| misuse("--role needs a value"))?,
         name: Some(name.to_owned()),
         title,
         engine,
@@ -528,7 +553,7 @@ async fn switch_engine(name: &str, engine: &str, options: &[&str]) -> Result<()>
     let model = match options {
         [] => None,
         ["--model", model] => Some((*model).to_owned()),
-        _ => bail!("the only option is --model M"),
+        _ => return Err(misuse("the only option is --model M")),
     };
     let mut hub = connect().await?;
     let bot = bots(&mut hub)
@@ -587,10 +612,9 @@ fn advise(bot: &str, message: &ChatMessage) {
 }
 
 async fn voice(args: &[&str]) -> Result<()> {
-    let mut hub = connect().await?;
     let voice = match *args {
         [] => {
-            match hub.call(Command::Voice).await? {
+            match connect().await?.call(Command::Voice).await? {
                 ServerMessage::Voice { voice: Some(v), .. } => {
                     println!("{}\t{}\t{}", v.engine, v.model, v.voice);
                 }
@@ -608,9 +632,9 @@ async fn voice(args: &[&str]) -> Result<()> {
             model: model.to_owned(),
             voice: name.to_owned(),
         }),
-        _ => bail!("give a provider, a model and a voice, or `off`"),
+        _ => return Err(misuse("give a provider, a model and a voice, or `off`")),
     };
-    call(&mut hub, Command::SetVoice { voice }).await?;
+    call(&mut connect().await?, Command::SetVoice { voice }).await?;
     Ok(())
 }
 
@@ -791,10 +815,17 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         ["status", "--json"] => status::run(true).await?,
         ["sessions"] => sessions(false).await?,
         ["sessions", "--watch"] => sessions(true).await?,
+        ["sessions", "--json"] => {
+            let machine = machine(&mut connect().await?).await?;
+            println!("{}", status::sessions_json(&machine));
+        }
+        ["sessions", "--watch", "--json"] | ["sessions", "--json", "--watch"] => {
+            return Err(misuse("--json prints one answer, so not with --watch"));
+        }
         ["inbox"] => inbox().await?,
         ["read", pane] | ["read", pane, _] => {
             let lines = match args.get(2) {
-                Some(n) => n.parse().context("lines must be a number")?,
+                Some(n) => n.parse().map_err(|_| misuse("lines must be a number"))?,
                 None => DEFAULT_READ_LINES,
             };
             let mut hub = connect().await?;
@@ -838,6 +869,10 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             ServerMessage::Failed { message, .. } => bail!(message),
             _ => {}
         },
+        ["bots", "--json"] => {
+            let bots = bots(&mut connect().await?).await?;
+            println!("{}", status::bots_json(&bots));
+        }
         ["bots"] => {
             let bots = bots(&mut connect().await?).await?;
             if bots.is_empty() {
@@ -991,13 +1026,12 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             }
         }
         ["mcp"] => mcp::serve().await?,
+        ["approvals", "--json"] => {
+            let waiting = approvals(&mut connect().await?).await?;
+            println!("{}", status::approvals_json(&waiting));
+        }
         ["approvals"] => {
-            let mut hub = connect().await?;
-            let waiting = loop {
-                if let ServerMessage::Approvals { approvals } = hub.recv().await? {
-                    break approvals;
-                }
-            };
+            let waiting = approvals(&mut connect().await?).await?;
             if waiting.is_empty() {
                 println!("Nothing waits for approval.");
             }
@@ -1011,7 +1045,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
                 approval: id
                     .trim_start_matches('#')
                     .parse()
-                    .context("not an approval number")?,
+                    .map_err(|_| misuse("not an approval number"))?,
                 allow: verdict == "approve",
             };
             call(&mut connect().await?, decide).await?;
@@ -1034,12 +1068,18 @@ async fn main() -> ExitCode {
     match dispatch(&args).await {
         Ok(Some(())) => ExitCode::SUCCESS,
         Ok(None) => {
-            eprintln!("{USAGE}");
+            eprint!("{}", usage::explain(USAGE, &args, None));
             ExitCode::from(2)
         }
-        Err(e) => {
-            eprintln!("mph: {e:#}");
-            ExitCode::FAILURE
-        }
+        Err(e) => match e.downcast_ref::<Misuse>() {
+            Some(Misuse(reason)) => {
+                eprint!("{}", usage::explain(USAGE, &args, Some(reason)));
+                ExitCode::from(2)
+            }
+            None => {
+                eprintln!("mph: {e:#}");
+                ExitCode::FAILURE
+            }
+        },
     }
 }

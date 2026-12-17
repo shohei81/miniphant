@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail};
 use mphant_client::Connection;
 use mphant_protocol::{Command, ServerMessage, SkillInfo};
 
+use crate::usage::misuse;
 use crate::{bots, call, connect};
 
 /// Names that are one plain path component, as the hub takes them: 1 to 64
@@ -81,7 +82,7 @@ pub async fn add(bot: &str, args: &[&str]) -> Result<()> {
     let force = args.contains(&"--force");
     let names: Vec<&str> = args.iter().copied().filter(|a| *a != "--force").collect();
     if names.is_empty() {
-        bail!("name the skills to add");
+        return Err(misuse("name the skills to add"));
     }
     check_names(&names)?;
     let (mut hub, chosen, skills) = open(bot).await?;

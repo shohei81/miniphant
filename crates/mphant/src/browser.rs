@@ -7,6 +7,7 @@ use mphant_client::Received;
 use mphant_protocol::{BrowserInput, Command, PointerAction, PointerButton, ServerMessage};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
+use crate::usage::misuse;
 use crate::{call, connect};
 
 /// What a line typed during a take-over does.
@@ -58,17 +59,25 @@ pub(crate) async fn run(bot: &str, options: &[&str]) -> Result<()> {
         match *option {
             "--watch" => {
                 watch = Some(PathBuf::from(
-                    options.next().context("--watch needs a directory")?,
+                    options
+                        .next()
+                        .ok_or_else(|| misuse("--watch needs a directory"))?,
                 ))
             }
             "--frames" => {
-                let n: u64 = options.next().context("--frames needs a number")?.parse()?;
+                let n: u64 = options
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .ok_or_else(|| misuse("--frames needs a number"))?;
                 frames = Some(n);
             }
             "--take-over" => take = true,
             "--forget" => forget = true,
-            other => bail!("unknown option `{other}`"),
+            other => return Err(misuse(format!("unknown option `{other}`"))),
         }
+    }
+    if !forget && watch.is_none() && !take {
+        return Err(misuse("say --watch DIR, --take-over or --forget"));
     }
     let bot = bot.to_owned();
     let mut hub = connect().await?;
@@ -76,9 +85,6 @@ pub(crate) async fn run(bot: &str, options: &[&str]) -> Result<()> {
         call(&mut hub, Command::ForgetBrowser { bot }).await?;
         println!("The browser and its profile are gone.");
         return Ok(());
-    }
-    if watch.is_none() && !take {
-        bail!("say --watch DIR, --take-over or --forget");
     }
     if take {
         call(&mut hub, Command::TakeOver { bot: bot.clone() }).await?;
