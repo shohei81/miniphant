@@ -229,7 +229,9 @@ impl Hub {
                 bail!("a session chat belongs to the connection that follows it");
             }
             Command::Notify { title, body } => {
-                self.notify(device.name.strip_prefix("bot:"), &title, &body)?;
+                return self
+                    .notify(device.name.strip_prefix("bot:"), &title, &body)
+                    .map(Outcome::Noticed);
             }
             Command::SetRoutine { bot, routine } => {
                 let bot = bots::load(home, &bot)?;
@@ -455,7 +457,11 @@ impl Hub {
         command: Command,
     ) -> String {
         let reply = match self.execute(device, command).await {
-            Ok(Outcome::Done) => ServerMessage::Done { id },
+            Ok(Outcome::Done) => ServerMessage::Done { id, notice: None },
+            Ok(Outcome::Noticed(notice)) => ServerMessage::Done {
+                id,
+                notice: Some(notice),
+            },
             Ok(Outcome::Text(text)) => ServerMessage::Text { id, text },
             Ok(Outcome::History(messages)) => ServerMessage::History { id, messages },
             Ok(Outcome::Engines(engines)) => ServerMessage::Engines { id, engines },

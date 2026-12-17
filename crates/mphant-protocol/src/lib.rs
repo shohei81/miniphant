@@ -1342,7 +1342,9 @@ pub enum Command {
         bot: String,
     },
     EndCall,
-    /// Shows a notice on every connected device.
+    /// Shows a notice on every connected device, this one included.
+    /// Answered with [`ServerMessage::Done`] naming the notice, which tells
+    /// it from another device's notice with the same words.
     Notify {
         title: String,
         body: String,
@@ -1977,8 +1979,15 @@ pub enum ServerMessage {
         id: u64,
         skills: Vec<SkillInfo>,
     },
+    /// The command succeeded.
     Done {
         id: u64,
+        /// Answering [`Command::Notify`]: the id of the
+        /// [`ServerMessage::Notice`] it showed. Absent for other commands,
+        /// and from older hubs, which leave the device to find its notice
+        /// by its words.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notice: Option<u64>,
     },
     Text {
         id: u64,
@@ -2181,7 +2190,7 @@ impl ServerMessage {
     /// The request this message answers, if it is a reply.
     pub fn reply_id(&self) -> Option<u64> {
         match self {
-            Self::Done { id }
+            Self::Done { id, .. }
             | Self::Text { id, .. }
             | Self::History { id, .. }
             | Self::SessionHistory { id, .. }
@@ -2732,6 +2741,27 @@ mod tests {
             r#"{"type":"failed","id":7,"message":"taken","refusal":{"kind":"name_taken","name":"pal"}}"#
         );
         assert_eq!(serde_json::from_str::<ServerMessage>(&json).unwrap(), taken);
+
+        // An answer to a notice from an older hub does not name it, and an
+        // answer that names none looks to an older client as before.
+        let done = r#"{"type":"done","id":7}"#;
+        let ServerMessage::Done { notice, .. } = serde_json::from_str(done).unwrap() else {
+            panic!("not done");
+        };
+        assert_eq!(notice, None);
+        let plain = ServerMessage::Done {
+            id: 7,
+            notice: None,
+        };
+        assert_eq!(serde_json::to_string(&plain).unwrap(), done);
+        let named = ServerMessage::Done {
+            id: 7,
+            notice: Some(12),
+        };
+        let json = serde_json::to_string(&named).unwrap();
+        assert_eq!(json, r#"{"type":"done","id":7,"notice":12}"#);
+        assert_eq!(serde_json::from_str::<ServerMessage>(&json).unwrap(), named);
+        assert_eq!(named.reply_id(), Some(7));
     }
 
     #[test]

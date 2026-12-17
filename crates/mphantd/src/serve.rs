@@ -255,7 +255,7 @@ impl Hub {
                                 let reply = match self.start_call(&device, &bot) {
                                     Ok(started) => {
                                         call = Some(started);
-                                        ServerMessage::Done { id }
+                                        ServerMessage::Done { id, notice: None }
                                     }
                                     Err(e) => ServerMessage::Failed { id, message: format!("{e:#}"), refusal: None },
                                 };
@@ -263,7 +263,7 @@ impl Hub {
                             }
                             Command::EndCall => {
                                 call = None;
-                                serde_json::to_string(&ServerMessage::Done { id })?
+                                done(id)
                             }
                             Command::SessionChat { session, limit } => {
                                 let opened = match permit(&device, &Command::SessionChat { session: session.clone(), limit }) {
@@ -283,19 +283,18 @@ impl Hub {
                             }
                             Command::LeaveSessionChat { session } => {
                                 following.remove(&session);
-                                serde_json::to_string(&ServerMessage::Done { id })?
+                                done(id)
                             }
                             Command::FollowRelay => {
                                 follows_relay = true;
                                 let host = relay.borrow_and_update().clone();
-                                let done = serde_json::to_string(&ServerMessage::Done { id })?;
-                                sink.send(Message::text(done)).await?;
+                                sink.send(Message::text(done(id))).await?;
                                 serde_json::to_string(&ServerMessage::Relay { host })?
                             }
                             Command::WatchBrowser { bot } => match self.watch_browser(&device, &bot) {
                                 Ok(started) => {
                                     watching = Some(started);
-                                    serde_json::to_string(&ServerMessage::Done { id })?
+                                    done(id)
                                 }
                                 Err(e) => failed(id, format!("{e:#}")),
                             },
@@ -303,7 +302,7 @@ impl Hub {
                                 if watching.as_ref().is_some_and(|w| w.bot == bot) {
                                     watching = None;
                                 }
-                                serde_json::to_string(&ServerMessage::Done { id })?
+                                done(id)
                             }
                             Command::FrameSeen { bot, seq } => {
                                 if let Some(watched) = watching.as_mut().filter(|w| w.bot == bot && w.unseen == Some(seq)) {
@@ -311,12 +310,12 @@ impl Hub {
                                     // A newer frame may be waiting.
                                     watched.screen.mark_changed();
                                 }
-                                serde_json::to_string(&ServerMessage::Done { id })?
+                                done(id)
                             }
                             Command::TakeOver { bot } => match self.take_over(&device, connection, &bot).await {
                                 Ok(hold) => {
                                     holding.insert(bot, hold);
-                                    serde_json::to_string(&ServerMessage::Done { id })?
+                                    done(id)
                                 }
                                 Err(e) => failed(id, format!("{e:#}")),
                             },
@@ -326,13 +325,13 @@ impl Hub {
                                     None => Err(anyhow::anyhow!("this device has not taken over the browser of `{bot}`")),
                                 };
                                 match put {
-                                    Ok(()) => serde_json::to_string(&ServerMessage::Done { id })?,
+                                    Ok(()) => done(id),
                                     Err(e) => failed(id, format!("{e:#}")),
                                 }
                             }
                             Command::HandBack { bot } => {
                                 holding.remove(&bot);
-                                serde_json::to_string(&ServerMessage::Done { id })?
+                                done(id)
                             }
                             Command::NewSession { .. }
                             | Command::AppCall { .. }
@@ -394,7 +393,7 @@ impl Hub {
                             let taken = permit(&device, &push)
                                 .and_then(|()| named(&mut transfer, wanted)?.take(&data));
                             let reply = match taken {
-                                Ok(()) => serde_json::to_string(&ServerMessage::Done { id })?,
+                                Ok(()) => done(id),
                                 Err(e) => failed(id, format!("{e:#}")),
                             };
                             sink.send(Message::text(reply)).await?;

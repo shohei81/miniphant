@@ -381,6 +381,55 @@ async fn what_one_device_saw_clears_the_notifications_of_all() {
     assert!(matches!(report, Seen::NoticesViewed(_)), "{report:?}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_answer_to_a_notice_names_it_among_others_with_the_same_words() {
+    let home = Home::new("samewords");
+    let addr = start_hub(&home.0).await;
+    let code = |device| pair(&home.0, device, true);
+    let mut phone = Connection::connect(&addr, &code("phone")).await.unwrap();
+    let mut laptop = Connection::connect(&addr, &code("laptop")).await.unwrap();
+    let mut bot = Connection::connect(&addr, &code("bot:pal")).await.unwrap();
+    let notify = || Command::Notify {
+        title: "Backup done".into(),
+        body: "All of it.".into(),
+    };
+    let named = |answer: ServerMessage| match answer {
+        ServerMessage::Done {
+            notice: Some(id), ..
+        } => id,
+        answer => panic!("the answer names no notice: {answer:?}"),
+    };
+
+    // Shown at the same moment by two devices, with the same words.
+    let (by_laptop, by_bot) = tokio::join!(laptop.call(notify()), bot.call(notify()));
+    let (by_laptop, by_bot) = (named(by_laptop.unwrap()), named(by_bot.unwrap()));
+    assert_ne!(by_laptop, by_bot);
+
+    // Each answer names the notice its device showed, as every device got it.
+    let mut heard = std::collections::HashMap::new();
+    timeout(WAIT, async {
+        while heard.len() < 2 {
+            if let ServerMessage::Notice {
+                bot,
+                title,
+                body,
+                id,
+            } = phone.recv().await.unwrap()
+            {
+                assert_eq!(
+                    (title.as_str(), body.as_str()),
+                    ("Backup done", "All of it.")
+                );
+                heard.insert(id, bot);
+            }
+        }
+    })
+    .await
+    .expect("the phone did not hear both notices");
+    assert_eq!(heard[&by_laptop], None);
+    assert_eq!(heard[&by_bot].as_deref(), Some("pal"));
+}
+
 /// Passes bytes between clients and the hub at `hub`. Once `cut` is set,
 /// the connections open until then carry nothing more either way but stay
 /// open, as when a NAT or a Wi-Fi network forgets them; new ones work.

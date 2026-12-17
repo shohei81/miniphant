@@ -100,7 +100,7 @@ async fn request(ws: &mut Ws) -> Request {
             if request.command != Command::FollowRelay {
                 return request;
             }
-            send(ws, &ServerMessage::Done { id: request.id }).await;
+            send(ws, &done(request.id)).await;
         }
     })
     .await
@@ -120,6 +120,10 @@ fn fence() -> Command {
         title: "t".into(),
         body: "b".into(),
     }
+}
+
+fn done(id: u64) -> ServerMessage {
+    ServerMessage::Done { id, notice: None }
 }
 
 fn history(id: u64, messages: &[ChatMessage]) -> ServerMessage {
@@ -251,7 +255,7 @@ async fn a_reconnect_has_a_followed_sessions_history_read_once() {
             "the hub was asked for the session twice"
         );
         send(&mut ws, &history(resumed.id, &second)).await;
-        send(&mut ws, &ServerMessage::Done { id: next.id }).await;
+        send(&mut ws, &done(next.id)).await;
     });
     fenced.unwrap();
     assert_eq!(conversation(again.await.unwrap()), second);
@@ -300,7 +304,7 @@ async fn a_reconnect_has_a_followed_sessions_history_read_once() {
             fence(),
             "the hub was asked for the session twice"
         );
-        send(&mut ws, &ServerMessage::Done { id: next.id }).await;
+        send(&mut ws, &done(next.id)).await;
     });
     fenced.unwrap();
     assert_eq!(heard(&mut seen), []);

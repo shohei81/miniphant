@@ -350,6 +350,8 @@ impl std::error::Error for Denied {}
 /// What a command produced.
 enum Outcome {
     Done,
+    /// The notice [`Command::Notify`] showed, by id.
+    Noticed(u64),
     Text(String),
     History(Vec<ChatMessage>),
     Engines(Vec<EngineChoice>),
@@ -404,6 +406,11 @@ enum Step {
     Wait,
     /// Work that runs beside the connection and answers when it is done.
     Later(Pin<Box<dyn Future<Output = Finished> + Send>>),
+}
+
+fn done(id: u64) -> String {
+    let reply = ServerMessage::Done { id, notice: None };
+    serde_json::to_string(&reply).expect("replies serialize")
 }
 
 fn failed(id: u64, error: impl std::fmt::Display) -> String {
@@ -928,7 +935,8 @@ impl Hub {
         Ok((agent.pane_id, mphant_protocol::question::read(&screen)))
     }
 
-    fn notify(&self, bot: Option<&str>, title: &str, body: &str) -> Result<()> {
+    /// Shows a notice on every connected device and returns its id.
+    fn notify(&self, bot: Option<&str>, title: &str, body: &str) -> Result<u64> {
         let title = title.trim();
         if title.is_empty() || title.chars().count() > MAX_NOTICE_TITLE {
             bail!("a notice title has 1 to {MAX_NOTICE_TITLE} characters");
@@ -945,7 +953,7 @@ impl Hub {
         })?;
         // No receivers only means no device is connected right now.
         let _ = self.events.send(json.into());
-        Ok(())
+        Ok(id)
     }
 
     fn publish_approvals(&self) {
@@ -1504,7 +1512,7 @@ impl Hub {
                 if slot.as_ref().is_some_and(|held| held.id == transfer) {
                     *slot = None;
                 }
-                Ok(Step::Reply(ServerMessage::Done { id }))
+                Ok(Step::Reply(ServerMessage::Done { id, notice: None }))
             }
             _ => bail!("that is not about a transfer"),
         }

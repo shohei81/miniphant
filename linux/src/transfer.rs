@@ -664,7 +664,9 @@ mod tests {
                     },
                     Vec::new(),
                 ),
-                Command::Push { .. } => ("push", ServerMessage::Done { id }, Vec::new()),
+                Command::Push { .. } => {
+                    ("push", ServerMessage::Done { id, notice: None }, Vec::new())
+                }
                 Command::Pull { .. } => (
                     "pull",
                     ServerMessage::Chunk { id, bytes: 1000 },
@@ -679,7 +681,9 @@ mod tests {
                     },
                     Vec::new(),
                 ),
-                Command::EndTransfer { .. } => ("end", ServerMessage::Done { id }, Vec::new()),
+                Command::EndTransfer { .. } => {
+                    ("end", ServerMessage::Done { id, notice: None }, Vec::new())
+                }
                 other => panic!("{other:?}"),
             };
             self.asked.push(name);

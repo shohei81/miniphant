@@ -348,6 +348,59 @@ async fn notify_prints_the_notice_that_notices_streams() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn notify_prints_its_own_notice_among_others_with_the_same_words() {
+    let home = Home::new("samewords");
+    let (addr, _) = start_hub(&home).await;
+    let phone = PairingCode {
+        fingerprint: mphantd::fingerprint(&home.hub()).unwrap(),
+        secret: devices::pair(&home.hub(), "phone", true).unwrap(),
+    };
+    let mut other = Connection::connect(&addr, &phone).await.unwrap();
+    let notify = || Command::Notify {
+        title: "Backup".into(),
+        body: "done".into(),
+    };
+    async fn shown(device: &mut Connection, notice: Command) -> u64 {
+        match device.call(notice).await.unwrap() {
+            ServerMessage::Done {
+                notice: Some(id), ..
+            } => id,
+            answer => panic!("the answer names no notice: {answer:?}"),
+        }
+    }
+
+    // Another device shows notices with the same words before, while and
+    // after `mph` shows its own: at most 400, fewer than the hub lets a
+    // device fall behind by, so `mph` keeps its connection however slowly
+    // it reads.
+    let first = shown(&mut other, notify()).await;
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let showing = tokio::spawn(async move {
+        let mut ids = vec![first];
+        while !*stopped.borrow() && ids.len() < 400 {
+            ids.push(shown(&mut other, notify()).await);
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        stopped.wait_for(|stopped| *stopped).await.unwrap();
+        ids.push(shown(&mut other, notify()).await);
+        ids
+    });
+    let printed = home.json(&["notify", "--json", "Backup", "done"]);
+    stop.send(true).unwrap();
+    let others = showing.await.unwrap();
+
+    // Ids count up, so the one the other device did not get is the one
+    // `mph` showed.
+    let (low, high) = (others[0], *others.last().unwrap());
+    let mine: Vec<u64> = (low..=high).filter(|id| !others.contains(id)).collect();
+    assert_eq!(mine.len(), 1, "{mine:?}");
+    assert_eq!(
+        printed,
+        json!({ "notice": { "id": mine[0], "bot": null, "title": "Backup", "body": "done" } }),
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn sessions_bots_and_approvals_print_the_shapes_status_does() {
     let home = Home::new("full");
     let hub = home.hub();

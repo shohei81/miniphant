@@ -850,27 +850,38 @@ async fn notify(title: &str, body: String, as_json: bool) -> Result<()> {
         call(&mut hub, command).await?;
         return Ok(());
     }
-    // The hub tells every device, this one included, then answers.
+    // The hub tells every device, this one included, and answers with the
+    // notice's id, the notice coming before or after the answer. Another
+    // device's notice may have the same words: only an older hub, whose
+    // answer names none, leaves the first one heard to stand for this one.
     let sent = hub.send(command).await?;
     let title = title.trim();
-    let (mut notice, mut answered) = (None, false);
+    let mut heard = Vec::new();
+    // Once answered, the notice the answer names, if it names one.
+    let mut answered: Option<Option<u64>> = None;
     loop {
-        if answered && let Some(notice) = &notice {
-            println!("{notice}");
-            return Ok(());
+        if let Some(mine) = answered {
+            let found = heard
+                .iter()
+                .find(|(id, _)| mine.is_none_or(|mine| *id == mine));
+            if let Some((_, notice)) = found {
+                println!("{notice}");
+                return Ok(());
+            }
         }
         match hub.recv().await? {
             ServerMessage::Notice {
                 bot,
-                title: heard,
+                title: shown,
                 body: said,
                 id,
-            } if notice.is_none() && heard == title && said == body => {
-                notice = Some(status::notice_json(id, bot.as_deref(), &heard, &said));
+            } if shown == title && said == body => {
+                heard.push((id, status::notice_json(id, bot.as_deref(), &shown, &said)));
             }
             answer if answer.reply_id() == Some(sent) => match answer {
                 ServerMessage::Failed { message, .. } => bail!(message),
-                _ => answered = true,
+                ServerMessage::Done { notice, .. } => answered = Some(notice),
+                _ => answered = Some(None),
             },
             _ => {}
         }
