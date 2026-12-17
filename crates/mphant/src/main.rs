@@ -25,8 +25,9 @@ const USAGE: &str = "usage: mph <command>
                              command that answers it; --json for scripts
   sessions [--watch | --json]
                              list sessions, and with --watch each change
-  inbox                      show sessions waiting for an answer
-  read <session> [lines]     print the end of a session's terminal
+  inbox [--json]             show sessions waiting for an answer
+  read <session> [lines] [--json]
+                             print the end of a session's terminal
   prompt <session> <text>    send a prompt
   keys <session> <key>...    press keys, e.g. `enter`, `esc`, `1`
   engines                    list the engines a bot can have
@@ -67,8 +68,9 @@ const USAGE: &str = "usage: mph <command>
                              the place of a bot with its name; --trust accepts
                              what the archive asks for that only you can vouch
                              for, such as a command to run as the bot's engine
-  notify <title> <body>      show a notice on every connected device
-  notices                    print notices as they arrive
+  notify [--json] <title> <body>
+                             show a notice on every connected device
+  notices [--json]           print notices as they arrive
   routines                   list every bot's routines
   routine add <bot> <name> (--at HH:MM [--days mon,fri] | --every 30m)
               [--report] [--until YYYY-MM-DD] <what>
@@ -110,15 +112,20 @@ const USAGE: &str = "usage: mph <command>
   approvals [--json]         list what waits for your approval
   approve <id> | deny <id>   answer one
 <session> is the pane shown in `sessions`, e.g. w1:p1
---json prints one JSON object for scripts:
+--json prints one JSON object for scripts, and notices one per line as they come:
 status     {machine, herdr, sessions: <count>, bots: <count>, busy: [<bot name>],
            needs_you, waiting: [session], approvals: [approval]}
 sessions   {machine, herdr, sessions: [session]}
+inbox      {machine, herdr, waiting: [screen]}
+read       screen
 bots       {bots: [bot]}
+notify     {notice: notice}, the notice sent
+notices    {notice: notice}, a line for each
 approvals  {approvals: [approval]}
-where a session is {session, agent, workspace, title, status, cwd}, a bot
-{name, title, engine, model, cwd, busy, routines: [{name, schedule, what,
-report}]} and an approval {id, bot, title, detail}";
+where a session is {session, agent, workspace, title, status, cwd}, a screen
+the session with {screen, error}, a bot {name, title, engine, model, cwd, busy,
+routines: [{name, schedule, what, report}]}, a notice {id, bot, title, body}
+and an approval {id, bot, title, detail}";
 
 /// Lines of terminal shown per waiting session in `inbox`.
 const INBOX_LINES: u32 = 15;
@@ -404,19 +411,59 @@ async fn notes(bot: Option<&str>, options: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// The session whose pane is `pane`.
+async fn find(hub: &mut Connection, pane: &str) -> Result<Session> {
+    machine(hub)
+        .await?
+        .sessions
+        .into_iter()
+        .find(|s| s.pane_id == pane)
+        .with_context(|| format!("no session at `{pane}`; see `mph sessions`"))
+}
+
 /// Runs one command against the session whose pane is `pane`.
 async fn run(
     hub: &mut Connection,
     pane: &str,
     command: impl FnOnce(String) -> Command,
 ) -> Result<Option<String>> {
-    let machine = machine(hub).await?;
-    let session = machine
-        .sessions
-        .into_iter()
-        .find(|s| s.pane_id == pane)
-        .with_context(|| format!("no session at `{pane}`; see `mph sessions`"))?;
+    let session = find(hub, pane).await?;
     call(hub, command(session.id)).await
+}
+
+/// `read <session> [lines] [--json]`, given the words after `read`.
+async fn read(args: &[&str]) -> Result<()> {
+    let (mut pane, mut lines, mut as_json) = (None, None, false);
+    for &arg in args {
+        match arg {
+            "--json" if !as_json => as_json = true,
+            "--json" => return Err(misuse("unexpected `--json`")),
+            option if option.starts_with("--") => {
+                return Err(misuse(format!("unknown option `{option}`")));
+            }
+            _ if pane.is_none() => pane = Some(arg),
+            _ if lines.is_none() => {
+                lines = Some(arg.parse().map_err(|_| misuse("lines must be a number"))?);
+            }
+            _ => return Err(misuse(format!("unexpected `{arg}`"))),
+        }
+    }
+    let pane = pane.ok_or_else(|| misuse("missing <session>"))?;
+    let lines = lines.unwrap_or(DEFAULT_READ_LINES);
+    let mut hub = connect().await?;
+    let session = find(&mut hub, pane).await?;
+    let read = Command::Read {
+        session: session.id.clone(),
+        lines,
+    };
+    let text = call(&mut hub, read).await?;
+    let text = text.as_deref().map(str::trim_end);
+    if as_json {
+        println!("{}", status::screen(&session, Ok(text.unwrap_or_default())));
+    } else if let Some(text) = text {
+        println!("{text}");
+    }
+    Ok(())
 }
 
 async fn bots(hub: &mut Connection) -> Result<Vec<Bot>> {
@@ -770,39 +817,94 @@ async fn retry(bot: &str) -> Result<()> {
     }
 }
 
-async fn notices() -> Result<()> {
+/// Prints each notice as it arrives, as text or one JSON object per line,
+/// until the hub goes away.
+async fn notices(as_json: bool) -> Result<()> {
     let mut hub = connect().await?;
     loop {
         if let ServerMessage::Notice {
-            bot, title, body, ..
+            bot,
+            title,
+            body,
+            id,
         } = hub.recv().await?
         {
-            println!("[{}] {title}: {body}", bot.as_deref().unwrap_or("device"));
+            if as_json {
+                println!("{}", status::notice_json(id, bot.as_deref(), &title, &body));
+            } else {
+                println!("[{}] {title}: {body}", bot.as_deref().unwrap_or("device"));
+            }
         }
     }
 }
 
-async fn inbox() -> Result<()> {
+/// Shows a notice on every device. With `as_json`, prints it as the
+/// devices got it, with the id the hub gave it.
+async fn notify(title: &str, body: String, as_json: bool) -> Result<()> {
+    let mut hub = connect().await?;
+    let command = Command::Notify {
+        title: title.to_owned(),
+        body: body.clone(),
+    };
+    if !as_json {
+        call(&mut hub, command).await?;
+        return Ok(());
+    }
+    // The hub tells every device, this one included, then answers.
+    let sent = hub.send(command).await?;
+    let title = title.trim();
+    let (mut notice, mut answered) = (None, false);
+    loop {
+        if answered && let Some(notice) = &notice {
+            println!("{notice}");
+            return Ok(());
+        }
+        match hub.recv().await? {
+            ServerMessage::Notice {
+                bot,
+                title: heard,
+                body: said,
+                id,
+            } if notice.is_none() && heard == title && said == body => {
+                notice = Some(status::notice_json(id, bot.as_deref(), &heard, &said));
+            }
+            answer if answer.reply_id() == Some(sent) => match answer {
+                ServerMessage::Failed { message, .. } => bail!(message),
+                _ => answered = true,
+            },
+            _ => {}
+        }
+    }
+}
+
+async fn inbox(as_json: bool) -> Result<()> {
     let mut hub = connect().await?;
     let machine = machine(&mut hub).await?;
-    let waiting: Vec<_> = machine
-        .sessions
-        .iter()
-        .filter(|s| s.status == "blocked")
-        .collect();
-    if waiting.is_empty() {
-        println!("Nothing is waiting on {}.", machine.name);
-    }
-    for s in waiting {
-        println!("── {} · {} ({}) ──", s.workspace, s.agent, s.pane_id);
+    let mut screens = Vec::new();
+    for s in status::waiting(&machine) {
         let read = Command::Read {
             session: s.id.clone(),
             lines: INBOX_LINES,
         };
-        match hub.call(read).await? {
-            ServerMessage::Text { text, .. } => println!("{}", text.trim_end()),
-            ServerMessage::Failed { message, .. } => println!("(cannot read: {message})"),
-            _ => {}
+        let screen = match hub.call(read).await? {
+            ServerMessage::Text { text, .. } => Ok(text.trim_end().to_owned()),
+            ServerMessage::Failed { message, .. } => Err(message),
+            _ => Ok(String::new()),
+        };
+        screens.push((s, screen));
+    }
+    if as_json {
+        println!("{}", status::inbox_json(&machine, &screens));
+        return Ok(());
+    }
+    if screens.is_empty() {
+        println!("Nothing is waiting on {}.", machine.name);
+    }
+    for (s, screen) in &screens {
+        println!("── {} · {} ({}) ──", s.workspace, s.agent, s.pane_id);
+        match screen {
+            Ok(text) => println!("{text}"),
+            Err(message) => println!("(cannot read: {message})"),
         }
     }
     Ok(())
@@ -822,18 +924,9 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         ["sessions", "--watch", "--json"] | ["sessions", "--json", "--watch"] => {
             return Err(misuse("--json prints one answer, so not with --watch"));
         }
-        ["inbox"] => inbox().await?,
-        ["read", pane] | ["read", pane, _] => {
-            let lines = match args.get(2) {
-                Some(n) => n.parse().map_err(|_| misuse("lines must be a number"))?,
-                None => DEFAULT_READ_LINES,
-            };
-            let mut hub = connect().await?;
-            let read = |session| Command::Read { session, lines };
-            if let Some(text) = run(&mut hub, pane, read).await? {
-                println!("{}", text.trim_end());
-            }
-        }
+        ["inbox"] => inbox(false).await?,
+        ["inbox", "--json"] => inbox(true).await?,
+        ["read", ref rest @ ..] => read(rest).await?,
         ["prompt", pane, ref words @ ..] if !words.is_empty() => {
             let text = words.join(" ");
             let mut hub = connect().await?;
@@ -949,14 +1042,11 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             let bot = (*name).to_owned();
             call(&mut connect().await?, Command::RemoveBot { bot }).await?;
         }
-        ["notify", title, ref words @ ..] => {
-            let notify = Command::Notify {
-                title: (*title).to_owned(),
-                body: words.join(" "),
-            };
-            call(&mut connect().await?, notify).await?;
-        }
-        ["notices"] => notices().await?,
+        ["notify", "--json"] => return Err(misuse("missing <title>")),
+        ["notify", "--json", title, ref words @ ..] => notify(title, words.join(" "), true).await?,
+        ["notify", title, ref words @ ..] => notify(title, words.join(" "), false).await?,
+        ["notices"] => notices(false).await?,
+        ["notices", "--json"] => notices(true).await?,
         ["routines"] => {
             for bot in bots(&mut connect().await?).await? {
                 for r in &bot.routines {

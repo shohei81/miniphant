@@ -24,7 +24,8 @@ pub async fn run(as_json: bool) -> Result<()> {
     Ok(())
 }
 
-fn waiting(machine: &Machine) -> impl Iterator<Item = &Session> {
+/// The sessions waiting for an answer.
+pub fn waiting(machine: &Machine) -> impl Iterator<Item = &Session> {
     machine.sessions.iter().filter(|s| s.status == "blocked")
 }
 
@@ -128,6 +129,38 @@ fn bot(b: &Bot) -> Value {
 
 fn approval(a: &Approval) -> Value {
     json!({ "id": a.id, "bot": a.bot, "title": a.title, "detail": a.detail })
+}
+
+/// A session with the end of its terminal, `screen`, or with `error` when
+/// it could not be read: `mph read --json`, and each of `mph inbox --json`.
+pub fn screen(s: &Session, screen: Result<&str, &str>) -> Value {
+    let (screen, error) = match screen {
+        Ok(text) => (Some(text), None),
+        Err(why) => (None, Some(why)),
+    };
+    let mut value = session(s);
+    value["screen"] = json!(screen);
+    value["error"] = json!(error);
+    value
+}
+
+/// `mph inbox --json`: the waiting sessions, each with its screen.
+pub fn inbox_json(machine: &Machine, screens: &[(&Session, Result<String, String>)]) -> Value {
+    let waiting: Vec<Value> = screens
+        .iter()
+        .map(|(s, read)| screen(s, read.as_deref().map_err(String::as_str)))
+        .collect();
+    json!({
+        "machine": machine.name,
+        "herdr": machine.online,
+        "waiting": waiting,
+    })
+}
+
+/// A notice as `mph notify --json` and each line of `mph notices --json`
+/// print it.
+pub fn notice_json(id: u64, bot: Option<&str>, title: &str, body: &str) -> Value {
+    json!({ "notice": { "id": id, "bot": bot, "title": title, "body": body } })
 }
 
 /// `mph sessions --json`
@@ -278,6 +311,20 @@ mod tests {
                 "busy": true,
                 "routines": [],
             })
+        );
+    }
+
+    #[test]
+    fn an_unreadable_screen_says_why_beside_the_session() {
+        let blocked = session("w1:p2", "claude", "blocked");
+        let machine = machine(true, vec![blocked.clone()]);
+        let inbox = inbox_json(&machine, &[(&blocked, Err("pane is gone".into()))]);
+        let mut expected = sessions_json(&machine)["sessions"][0].clone();
+        expected["screen"] = Value::Null;
+        expected["error"] = json!("pane is gone");
+        assert_eq!(
+            inbox,
+            json!({ "machine": "testbox", "herdr": true, "waiting": [expected] })
         );
     }
 

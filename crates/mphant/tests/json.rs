@@ -1,9 +1,10 @@
-//! `--json` of `mph sessions`, `mph bots` and `mph approvals`: a real hub,
-//! a scripted herdr, the real `mph`, and the same shapes `mph status --json`
-//! prints.
+//! `--json` of `mph sessions`, `mph inbox`, `mph read`, `mph bots`,
+//! `mph notify`, `mph notices` and `mph approvals`: a real hub, a scripted
+//! herdr, the real `mph`, and the same shapes `mph status --json` prints.
 
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
-use std::process::{Command as Process, Output};
+use std::process::{Command as Process, Output, Stdio};
 use std::time::Duration;
 
 use mphant_client::Connection;
@@ -57,17 +58,29 @@ impl Home {
         self.0.join("hub")
     }
 
-    fn mph(&self, args: &[&str]) -> Output {
-        Process::new(env!("CARGO_BIN_EXE_mph"))
-            .args(args)
+    fn command(&self, args: &[&str]) -> Process {
+        let mut mph = Process::new(env!("CARGO_BIN_EXE_mph"));
+        mph.args(args)
             .env("MPHANT_HOME", self.0.join("client"))
             .env("HOME", &self.0)
             .env("CARGO_HOME", real_home_dir("CARGO_HOME", ".cargo"))
             .env("RUSTUP_HOME", real_home_dir("RUSTUP_HOME", ".rustup"))
             .env("HERDR_SOCKET_PATH", self.0.join("herdr.sock"))
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap()
+            .stdin(Stdio::null());
+        mph
+    }
+
+    fn mph(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
+    }
+
+    /// What `args` print on standard error, after checking they failed
+    /// with exit code 1 and printed nothing else.
+    fn failed(&self, args: &[&str]) -> String {
+        let out = self.mph(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+        String::from_utf8(out.stderr).unwrap()
     }
 
     /// The one JSON value `args` print, after checking they succeeded.
@@ -135,8 +148,13 @@ async fn start_hub(home: &Home) -> (String, PairingCode) {
     (addr, code)
 }
 
+/// What the scripted herdr shows of the waiting agent's terminal.
+const SCREEN: &str = "Edit src/lib.rs?\n  1. Yes\n  2. No\n\n";
+
 /// Answers like herdr with two agents in one workspace: one waiting for an
-/// answer, one working. Event subscriptions stay open and hear nothing.
+/// answer, one working. The waiting one's terminal reads as [`SCREEN`]; the
+/// working one's cannot be read. Event subscriptions stay open and hear
+/// nothing.
 fn start_herdr(socket: &Path) {
     let listener = UnixListener::bind(socket).unwrap();
     tokio::spawn(async move {
@@ -165,9 +183,19 @@ fn start_herdr(socket: &Path) {
                             },
                         ],
                     }}),
+                    "agent.read" if request["params"]["target"] == "w1:p1" => {
+                        json!({ "read": { "text": SCREEN } })
+                    }
+                    "agent.read" => Value::Null,
                     _ => json!({ "type": "ok" }),
                 };
-                let reply = json!({ "id": request["id"], "result": result });
+                let reply = if result.is_null() {
+                    json!({ "id": request["id"], "error": {
+                        "code": "pane_not_found", "message": "the pane is gone",
+                    }})
+                } else {
+                    json!({ "id": request["id"], "result": result })
+                };
                 let stream = stream.get_mut();
                 stream
                     .write_all(format!("{reply}\n").as_bytes())
@@ -216,11 +244,107 @@ async fn an_empty_hub_lists_nothing_as_json() {
     let summary = home.json(&["status", "--json"]);
     assert_eq!(summary["waiting"], json!([]));
     assert_eq!(summary["approvals"], json!([]));
+    assert_eq!(
+        home.json(&["inbox", "--json"]),
+        json!({ "machine": "testbox", "herdr": false, "waiting": [] }),
+    );
+
+    // No session to read is a failure, not an empty answer.
+    let said = home.failed(&["read", "w1:p1", "--json"]);
+    assert!(said.starts_with("mph: no session at `w1:p1`"), "{said}");
 
     // A misuse is still one, with a hub to ask.
-    let misused = home.mph(&["bots", "--json", "now"]);
-    assert_eq!(misused.status.code(), Some(2), "{misused:?}");
-    assert!(misused.stdout.is_empty(), "{misused:?}");
+    for args in [
+        &["bots", "--json", "now"][..],
+        &["inbox", "--json", "now"],
+        &["read", "w1:p1", "--json", "--json"],
+        &["notify", "--json"],
+        &["notices", "--json", "--watch"],
+    ] {
+        let misused = home.mph(args);
+        assert_eq!(misused.status.code(), Some(2), "{args:?}: {misused:?}");
+        assert!(misused.stdout.is_empty(), "{args:?}: {misused:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notify_prints_the_notice_that_notices_streams() {
+    let home = Home::new("notices");
+    let (addr, code) = start_hub(&home).await;
+
+    // A device that hears notices, as a check on what `mph` says.
+    let mut device = Connection::connect(&addr, &code).await.unwrap();
+    let sent = home.json(&["notify", "--json", "Build", "done", "in", "4m"]);
+    let heard = timeout(WAIT, async {
+        loop {
+            if let ServerMessage::Notice { id, .. } = device.recv().await.unwrap() {
+                return id;
+            }
+        }
+    })
+    .await
+    .expect("the notice did not reach the device");
+    assert_ne!(heard, 0);
+    assert_eq!(
+        sent,
+        json!({ "notice": { "id": heard, "bot": null, "title": "Build", "body": "done in 4m" } }),
+    );
+
+    // The hub refuses an empty title: nothing printed, exit 1.
+    let said = home.failed(&["notify", "--json", " "]);
+    assert!(said.starts_with("mph: a notice title"), "{said}");
+
+    // `notices --json` goes on, one object per line.
+    let mut watching = home
+        .command(&["notices", "--json"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (lines, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let stdout = watching.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout).lines() {
+            if lines.send(line.unwrap()).is_err() {
+                return;
+            }
+        }
+    });
+    // `mph notices` hears only what comes after it connects, so notify
+    // until it has heard twice.
+    let mut printed = Vec::new();
+    let mut count = 0;
+    timeout(WAIT, async {
+        while printed.len() < 2 {
+            count += 1;
+            let notify = Command::Notify {
+                title: format!("Tick {count}"),
+                body: "on time".into(),
+            };
+            let done = device.call(notify).await.unwrap();
+            assert!(matches!(done, ServerMessage::Done { .. }), "{done:?}");
+            if let Ok(Some(line)) = timeout(Duration::from_millis(200), heard.recv()).await {
+                printed.push(line);
+            }
+        }
+    })
+    .await
+    .expect("`mph notices --json` printed nothing");
+    // Stops the `mph` this test started, by its own pid.
+    watching.kill().unwrap();
+    watching.wait().unwrap();
+    let mut ids = Vec::new();
+    for line in &printed {
+        let notice: Value = serde_json::from_str(line).unwrap();
+        let id = notice["notice"]["id"].as_u64().unwrap();
+        let title = notice["notice"]["title"].as_str().unwrap();
+        assert!(title.starts_with("Tick "), "{line}");
+        assert_eq!(
+            notice,
+            json!({ "notice": { "id": id, "bot": null, "title": title, "body": "on time" } }),
+        );
+        ids.push(id);
+    }
+    assert!(ids[0] < ids[1], "{printed:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -264,6 +388,20 @@ async fn sessions_bots_and_approvals_print_the_shapes_status_does() {
     assert_eq!(waiting["status"], "blocked");
     assert_eq!(waiting["cwd"], "/src");
     assert_eq!(listed["sessions"][1]["session"], "w1:p2");
+
+    // A screen is the session with the end of its terminal.
+    let mut screen = expected[0].clone();
+    screen["screen"] = json!(SCREEN.trim_end());
+    screen["error"] = Value::Null;
+    assert_eq!(home.json(&["read", "w1:p1", "--json"]), screen);
+    assert_eq!(home.json(&["read", "--json", "w1:p1", "3"]), screen);
+    assert_eq!(
+        home.json(&["inbox", "--json"]),
+        json!({ "machine": "testbox", "herdr": true, "waiting": [screen] }),
+    );
+    // One that cannot be read fails, as it does without --json.
+    let said = home.failed(&["read", "w1:p2", "--json"]);
+    assert!(said.contains("the pane is gone"), "{said}");
 
     // A bot with a routine.
     let create = Command::CreateBot {

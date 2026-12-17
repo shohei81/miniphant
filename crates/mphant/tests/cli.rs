@@ -93,7 +93,14 @@ fn misused(home: &Home, args: &[&str]) -> String {
 #[test]
 fn a_misused_listing_shows_its_own_usage_and_why() {
     let home = Home::new("misuse-lists");
-    for command in ["status", "sessions", "bots", "approvals"] {
+    for command in [
+        "status",
+        "sessions",
+        "inbox",
+        "bots",
+        "notices",
+        "approvals",
+    ] {
         let said = misused(&home, &[command, "--yaml"]);
         let mut lines = said.lines();
         assert_eq!(
@@ -144,6 +151,17 @@ fn a_misused_command_says_why_with_its_own_lines() {
             "mph read: lines must be a number",
         ),
         (&["read", "w1:p1", "4", "5"], "mph read: unexpected `5`"),
+        (
+            &["read", "w1:p1", "--yaml"],
+            "mph read: unknown option `--yaml`",
+        ),
+        (
+            &["read", "w1:p1", "--json", "4", "--json"],
+            "mph read: unexpected `--json`",
+        ),
+        (&["read", "--json"], "mph read: missing <session>"),
+        (&["notify"], "mph notify: missing <title>"),
+        (&["notify", "--json"], "mph notify: missing <title>"),
         (&["keys", "w1:p1"], "mph keys: missing <key>"),
         (&["prompt", "w1:p1"], "mph prompt: missing <text>"),
         (&["approve", "first"], "mph approve: not an approval number"),
