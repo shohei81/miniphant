@@ -73,6 +73,64 @@ fn concrete(tool: &str) -> String {
     tool.replace('*', "issue")
 }
 
+fn files_under(dir: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files_under(&path, found);
+        } else {
+            found.push(path);
+        }
+    }
+}
+
+/// The tests run the repository's own scripts too, so those need nothing
+/// but the system's shell and awk either: no script a test names may start
+/// another language's interpreter.
+#[test]
+fn no_script_the_tests_run_starts_another_interpreter() {
+    // Spelled apart, so this file does not name it.
+    let interpreter = ["py", "thon"].concat();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut tests = Vec::new();
+    for entry in std::fs::read_dir(root.join("crates")).unwrap() {
+        let dir = entry.unwrap().path().join("tests");
+        if dir.is_dir() {
+            files_under(&dir, &mut tests);
+        }
+    }
+    let mut scripts: Vec<String> = Vec::new();
+    for test in &tests {
+        let text = String::from_utf8_lossy(&std::fs::read(test).unwrap()).into_owned();
+        for (at, _) in text.match_indices("scripts/") {
+            let name: String = text[at + "scripts/".len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                .collect();
+            if name.ends_with(".sh") && !scripts.contains(&name) {
+                scripts.push(name);
+            }
+        }
+    }
+    // It found the scripts the tests run: this file runs the drift check.
+    assert!(
+        scripts.iter().any(|name| name == "connectors-drift.sh"),
+        "{scripts:?}"
+    );
+    let named: Vec<&String> = scripts
+        .iter()
+        .filter(|name| {
+            String::from_utf8_lossy(&std::fs::read(root.join("scripts").join(name)).unwrap())
+                .to_lowercase()
+                .contains(&interpreter)
+        })
+        .collect();
+    assert!(
+        named.is_empty(),
+        "these scripts the tests run name {interpreter}; write them in sh and awk: {named:?}"
+    );
+}
+
 async fn done(hub: &mut Connection, command: Command) {
     let reply = hub.call(command).await.unwrap();
     assert!(matches!(reply, ServerMessage::Done { .. }), "{reply:?}");
