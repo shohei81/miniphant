@@ -48,9 +48,13 @@
         static func tour(_ model: AppModel) {
             guard directory != nil else { return }
             // A machine to show, paired by the app itself so that its own
-            // Keychain item needs no permission.
-            if model.machines.isEmpty, let link = environment["MPHANT_SNAPSHOT_LINK"] {
-                _ = try? model.addMachine(link: link, name: nil)
+            // pairing link lands in the snapshot directory, not the Keychain.
+            if let link = environment["MPHANT_SNAPSHOT_LINK"] {
+                if let unlinked = model.machines.first(where: { PairingStore.link(for: $0.id) == nil }) {
+                    try? model.repair(unlinked, link: link)
+                } else if model.machines.isEmpty {
+                    _ = try? model.addMachine(link: link, name: nil)
+                }
             }
             Task {
                 try? await Task.sleep(for: .seconds(6))
