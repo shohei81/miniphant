@@ -15,19 +15,15 @@ targets="aarch64-apple-ios aarch64-apple-ios-sim"
 # Keep in step with deploymentTarget in project.yml.
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 
-# A target directory given relative to where the script was started from is
-# made absolute, since the script runs cargo from the repository.
-if [ -n "${CARGO_TARGET_DIR:-}" ]; then
-    case $CARGO_TARGET_DIR in
-    /*) ;;
-    *) CARGO_TARGET_DIR="$(pwd)/$CARGO_TARGET_DIR" ;;
-    esac
-    export CARGO_TARGET_DIR
-fi
-
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$here")
-target_dir=${CARGO_TARGET_DIR:-$repo/target}
+# Before cargo runs from the repository. A relative CARGO_TARGET_DIR is the
+# directory this script was started from.
+# shellcheck source=../scripts/cargo-target.sh
+# shellcheck disable=SC1091
+. "$repo/scripts/cargo-target.sh"
+# shellcheck disable=SC2154 # cargo_target is set by the sourced file
+target_dir=$cargo_target
 generated=$here/Generated
 
 for sdk in iphoneos iphonesimulator; do

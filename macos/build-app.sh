@@ -21,7 +21,13 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$here")
-target_dir=${CARGO_TARGET_DIR:-$repo/target}
+# Before cargo runs in a subshell whose directory is the repository. A
+# relative CARGO_TARGET_DIR is the directory this script was started from.
+# shellcheck source=../scripts/cargo-target.sh
+# shellcheck disable=SC1091
+. "$repo/scripts/cargo-target.sh"
+# shellcheck disable=SC2154 # cargo_target is set by the sourced file
+target_dir=$cargo_target
 generated=$here/Generated
 vendor=$here/vendor
 identity=${MPH_SIGN_IDENTITY:--}

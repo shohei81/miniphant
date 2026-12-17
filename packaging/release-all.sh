@@ -46,6 +46,12 @@ tag=v$version
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$here")
+# Before cd. A relative CARGO_TARGET_DIR is the directory this script was
+# started from; cargo zigbuild and the Mac and Android builds each change
+# directory, and the Linux hub archives are copied from this path.
+# shellcheck source=../scripts/cargo-target.sh
+# shellcheck disable=SC1091
+. "$repo/scripts/cargo-target.sh"
 cd "$repo"
 out=${MPH_RELEASE_OUT:-$repo/dist/$version}
 
@@ -189,14 +195,17 @@ if heavy "miniphant-hub-$version-linux-x86_64.tar.gz" "cargo zigbuild"; then
         triple=$arch-unknown-linux-gnu
         [ "$arch" = arm64 ] && triple=aarch64-unknown-linux-gnu
         PATH="$toolchain:$PATH" cargo zigbuild --release --locked -p mphantd -p mphant --target "$triple.2.28"
-        packaging/pack-hub.sh "$version" "linux-$arch" "target/$triple/release" "$out"
+        # cargo_target is set by scripts/cargo-target.sh.
+        # shellcheck disable=SC2154
+        packaging/pack-hub.sh "$version" "linux-$arch" "$cargo_target/$triple/release" "$out"
     done
 fi
 
 step "Android app"
 if heavy "$apk" "android/build-rust.sh and ./gradlew assembleRelease"; then
-    # build-rust.sh expects Cargo's output in target/.
-    (unset CARGO_TARGET_DIR && android/build-rust.sh)
+    # In a subshell: build-rust.sh changes directory and PATH. It reads the
+    # CARGO_TARGET_DIR resolved above.
+    (android/build-rust.sh)
     (cd android && MPH_VERSION=$tag ./gradlew --quiet assembleRelease)
     built=android/app/build/outputs/apk/release/app-release.apk
     # The APK is named for its version, to which the build adds

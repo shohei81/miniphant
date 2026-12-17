@@ -15,7 +15,13 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$here")
-target_dir=${CARGO_TARGET_DIR:-$repo/target}
+# Before cargo runs from the repository. A relative CARGO_TARGET_DIR is the
+# directory this script was started from.
+# shellcheck source=../scripts/cargo-target.sh
+# shellcheck disable=SC1091
+. "$repo/scripts/cargo-target.sh"
+# shellcheck disable=SC2154 # cargo_target is set by the sourced file
+target_dir=$cargo_target
 out=${TMPDIR:-/tmp}/miniphant-ios-typecheck
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 catalyst="$sdk/System/iOSSupport"
