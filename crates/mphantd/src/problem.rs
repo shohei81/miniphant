@@ -51,7 +51,7 @@ impl fmt::Display for Cause {
             ProblemKind::Quota => "the account is out of quota",
             ProblemKind::RateLimited => "the provider limits the rate of requests",
             ProblemKind::Network => "the network failed",
-            ProblemKind::Unavailable => "the provider failed on its side",
+            ProblemKind::Unavailable => "the harness or its provider is not responding",
             ProblemKind::UnknownModel => "the provider does not know the model",
             ProblemKind::Refused => "the model refused",
             ProblemKind::CutShort => "the reply was cut short",
@@ -985,6 +985,19 @@ mod tests {
         assert_eq!(
             Trouble::of(&anyhow::anyhow!("odd")).kind,
             ProblemKind::Unknown
+        );
+    }
+
+    #[test]
+    fn unavailable_cause_does_not_blame_only_the_provider() {
+        let hung: Result<()> =
+            Err(anyhow::anyhow!("no reply from the harness")).kind(ProblemKind::Unavailable);
+        let error = hung.unwrap_err();
+        assert_eq!(Trouble::of(&error).kind, ProblemKind::Unavailable);
+        let said = format!("{error:#}");
+        assert!(
+            said.contains("the harness or its provider is not responding"),
+            "{said}"
         );
     }
 
