@@ -88,6 +88,95 @@ async fn bots_created_at_the_same_moment_are_all_made() {
     assert!(left.is_empty(), "{left:?}");
 }
 
+/// Sends `command` and returns its answer, with the last bot list the
+/// connection heard between sending it and the answer.
+async fn answer_and_bots_before(
+    hub: &mut Connection,
+    command: Command,
+) -> (ServerMessage, Option<Vec<Bot>>) {
+    let sent = hub.send(command).await.unwrap();
+    let mut heard = None;
+    let answer = timeout(WAIT, async {
+        loop {
+            match hub.recv().await.unwrap() {
+                ServerMessage::Bots { bots } => heard = Some(bots),
+                answer if answer.reply_id() == Some(sent) => return answer,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the command was not answered");
+    (answer, heard)
+}
+
+#[tokio::test]
+async fn a_bot_change_reaches_its_device_before_the_answer() {
+    let home = Home::new("botsfirst");
+    let addr = start_hub(&home.0).await;
+    let mut laptop = Connection::connect(&addr, &pair(&home.0, "laptop", true))
+        .await
+        .unwrap();
+    // What every connection hears first, the list without bots included.
+    timeout(WAIT, async {
+        while !matches!(
+            laptop.recv().await.unwrap(),
+            ServerMessage::Approvals { .. }
+        ) {}
+    })
+    .await
+    .unwrap();
+    let mail = |bots: Option<Vec<Bot>>| {
+        bots.expect("no bot list came before the answer")
+            .into_iter()
+            .find(|bot| bot.name == "mail")
+    };
+
+    let (answer, bots) =
+        answer_and_bots_before(&mut laptop, create_bot("mail", "codex", None)).await;
+    assert!(
+        !matches!(answer, ServerMessage::Failed { .. }),
+        "{answer:?}"
+    );
+    assert_eq!(mail(bots).expect("the new bot").title, "Mail bot");
+
+    let edit = Command::EditBot {
+        bot: "mail".into(),
+        title: "Post bot".into(),
+        engine: "codex".into(),
+        model: None,
+        cwd: None,
+        instructions: "Sort my post.".into(),
+    };
+    let (answer, bots) = answer_and_bots_before(&mut laptop, edit).await;
+    assert!(
+        !matches!(answer, ServerMessage::Failed { .. }),
+        "{answer:?}"
+    );
+    assert_eq!(mail(bots).unwrap().title, "Post bot");
+
+    let skills = Command::SetBotSkills {
+        bot: "mail".into(),
+        skills: Some(vec!["triage".into()]),
+    };
+    let (answer, bots) = answer_and_bots_before(&mut laptop, skills).await;
+    assert!(matches!(answer, ServerMessage::Done { .. }), "{answer:?}");
+    assert_eq!(mail(bots).unwrap().skills, Some(vec!["triage".into()]));
+
+    let routine = Command::SetRoutine {
+        bot: "mail".into(),
+        routine: every_minute("brief"),
+    };
+    let (answer, bots) = answer_and_bots_before(&mut laptop, routine).await;
+    assert!(matches!(answer, ServerMessage::Done { .. }), "{answer:?}");
+    assert_eq!(schedules(&[mail(bots).unwrap()]), ["every 1m"]);
+
+    let remove = Command::RemoveBot { bot: "mail".into() };
+    let (answer, bots) = answer_and_bots_before(&mut laptop, remove).await;
+    assert!(matches!(answer, ServerMessage::Done { .. }), "{answer:?}");
+    assert!(mail(bots).is_none());
+}
+
 /// Schedules of every routine of every bot, as people read them.
 fn schedules(bots: &[Bot]) -> Vec<String> {
     bots.iter()

@@ -1729,7 +1729,10 @@ pub enum ServerMessage {
         sessions: Vec<Session>,
     },
     /// Every bot on the hub's machine. Sent on connect and again whenever
-    /// it changes.
+    /// it changes. When a command changes it, the device that sent the
+    /// command hears the new list before the command's answer, so the list
+    /// that follows an answer already holds the change. Older hubs may send
+    /// it after the answer.
     Bots {
         bots: Vec<Bot>,
     },
