@@ -28,6 +28,7 @@ mod family;
 mod git;
 mod grokbot;
 mod handover;
+mod oauth_server;
 mod problem;
 mod provider;
 mod remote;

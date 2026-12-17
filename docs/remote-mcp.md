@@ -19,7 +19,7 @@ tried with a real Grok Bot or ChatGPT account.
 | Transport | MCP Streamable HTTP, one endpoint `/mcp`, POST only. Revisions 2024-11-05 to 2025-11-25 (with `initialize`), the ones `mph mcp` speaks. No protocol session. |
 | Who calls | A **client**: one remote agent, holding one token, acting as one bot. |
 | Auth, phase 1 | A per-client bearer token, `mphmcp_` and 64 hex digits, made on the hub machine with `mphd mcp token new`. The hub keeps its SHA-256 only. |
-| Auth, phase 3 | OAuth 2.1 as the MCP authorization spec has it, with the hub as resource server and the user's paired device as the consent screen. |
+| Auth, phase 3 | OAuth 2.1 as the MCP authorization spec has it: the hub is resource and authorization server, clients are registered by the owner (no DCR), PKCE S256 only, the user consents on a paired device, 1-hour access tokens and rotating refresh tokens kept as digests. Designed (OAuth 2.1, below); only the checks are written (`oauth_server.rs`), nothing served. |
 | Exposure | Loopback only (`MPHANT_MCP_LISTEN=127.0.0.1:<port>`), off when unset, a non-loopback address refused. From outside only through the owner's own relay, at `https://<relay>/mcp/<hub id>`, after `mphd relay mcp on`; the relay terminates TLS and so reads MCP traffic. Never an open port. |
 | Tools | An explicit allow-list per client, of tool names as `mph mcp` lists them. Anything else does not exist for the client. |
 | Approvals | Unchanged: the hub's own (`Hub::bot_tool`). Outward calls wait for the user on their devices; the request names the client (`mail: send_mail (for grok, over MCP)`). |
@@ -179,23 +179,177 @@ tools is the owner's act on the hub, like pairing, and no device or bot can
 do it remotely. Managing clients from the app is phase 4, for control
 devices only.
 
-**Phase 3: OAuth 2.1.** The hub becomes both resource and authorization
-server for its public `/mcp` URL (phase 2):
+**Phase 3: OAuth 2.1.** For ChatGPT, which takes no static token. Designed
+in [OAuth 2.1](#oauth-21-phase-3) below.
 
-- `/.well-known/oauth-protected-resource` and
-  `/.well-known/oauth-authorization-server`; `401` with `resource_metadata`.
-- Clients registered by CIMD (preferred; ChatGPT and Grok Bot support it)
-  or DCR, with redirect URIs checked against the vendor's documented ones.
-- **Consent on a paired device.** The authorization page shows a short code
-  and nothing else; the user's devices get an approval-like request ("Let
-  `chatgpt.com` act as Pal with these tools?", the code, the tools), and
-  picking the bot and its tools there makes the client. No password exists
-  to phish, and the decision travels on the pinned channel the relay
-  cannot forge.
-- Access tokens short-lived (1 hour), audience-bound to the `/mcp` URL,
-  stored hashed; refresh tokens rotated on use and revocable with the
-  client; `offline_access` offered, since ChatGPT needs it.
-- The phase-1 bearer token stays for clients that take one.
+## OAuth 2.1 (phase 3)
+
+The hub becomes both resource server and authorization server for its
+public `/mcp` URL on the owner's relay (phase 2). Nothing of it is served
+yet: `crates/mphantd/src/oauth_server.rs` holds the documents, checks and
+token rules below as pure, unit-tested functions, not wired to any
+listener.
+
+### Addresses
+
+The public URL `https://<relay>/mcp/<hub id>` is both the **resource**
+(RFC 8707, what tokens are bound to) and the **issuer** (RFC 8414). From
+it:
+
+| What | Where |
+| --- | --- |
+| Protected Resource Metadata (RFC 9728) | `https://<relay>/.well-known/oauth-protected-resource/mcp/<hub id>` |
+| Authorization Server Metadata (RFC 8414) | `https://<relay>/.well-known/oauth-authorization-server/mcp/<hub id>` |
+| Authorization endpoint | `<resource>/authorize`, and `<resource>/authorize/wait` for the page waiting on the user |
+| Token endpoint | `<resource>/token` |
+| Revocation endpoint (RFC 7009) | `<resource>/revoke` |
+
+The well-known names go before the path, as both RFCs say for a URL with a
+path; the MCP spec has clients look there first. A `401` from `/mcp` says
+`WWW-Authenticate: Bearer resource_metadata="<metadata URL>",
+scope="mcp"`. Protected Resource Metadata names the one authorization
+server, the scopes `mcp` and `offline_access` and `bearer_methods_supported:
+["header"]`. Authorization Server Metadata offers the `code` response type,
+the `authorization_code` and `refresh_token` grants, PKCE `S256` only,
+client authentication `none`, `client_secret_basic` and
+`client_secret_post`, the revocation endpoint, and `iss` in the
+authorization response (RFC 9207, against mix-up). It has no
+`registration_endpoint`.
+
+OAuth is only offered through the relay. The loopback server of phase 1
+has no public HTTPS issuer, and keeps taking phase 1 tokens only.
+
+### Clients: registered by the owner
+
+`mphd mcp oauth new <client> --bot <bot> --tools <list> --redirect <uri>
+[--secret]`, on the hub machine, prints a client id (`mphc_` and 32 hex
+digits) and, with `--secret`, a client secret (`mphcs_` and 64 hex
+digits), shown once. The owner types them into the vendor's settings, and
+copies the redirect URI from the same page. Bot and tools are fixed here,
+exactly as for a phase 1 token.
+
+Why pre-registration, and not Dynamic Client Registration (RFC 7591) or
+Client ID Metadata Documents, though both vendors take those too:
+
+- **DCR** is an unauthenticated endpoint on the internet that makes state
+  on the hub. Anyone can register, under any name and any redirect URI, so
+  a registration proves nothing about who the client is, and the consent
+  request would show a name the caller chose. It needs its own limits and
+  clean-up to stay bounded.
+- **CIMD** names the client by an HTTPS URL that the hub fetches: an
+  outbound request to an address any caller picks, made before the user
+  agreed to anything (server-side request forgery, caching, a vendor's
+  document changing under a running grant). It identifies the vendor well,
+  and is the likely next step if typing a client id proves too awkward.
+- **Pre-registration** adds nothing reachable from the internet beyond the
+  flow itself, fetches nothing, matches redirect URIs exactly against the
+  ones the owner typed, and is the same act as making a phase 1 token: the
+  owner on the hub machine decides which agent acts as which bot with
+  which tools. Grok Bot takes pre-registered clients, and ChatGPT static
+  client credentials. The cost is copying a client id once.
+
+Redirect URIs must be `https`, or `http` to `127.0.0.1` or `[::1]`
+(RFC 8252), without a fragment or user; they are compared as strings. A
+client is public (PKCE is its proof) unless made with `--secret`; whether
+each vendor accepts a client without a secret is not yet tried, hence the
+option. Client ids are random rather than readable, so a stranger who
+finds the hub's URL cannot start a sign-in for one without having seen it.
+
+### The flow, and consent on a paired device
+
+1. The client sends the browser to `/authorize` with `response_type=code`,
+   `client_id`, `redirect_uri`, `state`, `code_challenge`,
+   `code_challenge_method=S256`, `scope` and `resource`.
+2. The hub checks it. An unknown client or redirect URI is answered on the
+   page itself, never by sending the browser anywhere. Anything else wrong
+   (no S256, a malformed challenge, an unknown scope, another resource)
+   goes back to the redirect URI with `error`, `state` and `iss`. A
+   parameter given twice, or longer than 2 KiB, is refused.
+3. The page shows a short code (`BCDF-GHJK`, letters without vowels or
+   look-alikes) and asks the user to look at their device. The hub raises
+   an ordinary approval on the user's devices: title `mcp: let <client> use
+   <bot>'s tools`, the code and the tools in the detail, the redirect URI's
+   origin as destination. It travels on the devices' pinned channel, so the
+   relay can neither read nor forge the answer, and it uses today's
+   `Approval` and its answer, with no protocol change. The user approves
+   only if the code matches the page in front of them: a sign-in someone
+   else started, from their own vendor account with the hub's URL and a
+   leaked client id, shows a code the user is not looking at.
+4. The page waits (`/authorize/wait`, each request held up to 20 s, then
+   reloaded), and on approval sends the browser to the redirect URI with a
+   `code`, `state` and `iss`; on a denial, or no answer in 10 minutes, with
+   `error=access_denied`.
+5. The client redeems the code at `/token` with its `code_verifier` (43 to
+   128 unreserved characters, RFC 7636), and its secret if it has one.
+
+At most 4 sign-ins wait for the user at once per hub, and one per client:
+a newer one replaces the older and withdraws its approval request, so an
+abandoned page cannot lock the owner out. Pending sign-ins and codes live
+in the hub's memory only; a restart drops them and the client starts again.
+
+### Codes and tokens
+
+- **Authorization code**: 256 random bits, good for 60 s, single use, bound
+  to the client, redirect URI, challenge, scope and resource. Any failed
+  check at `/token` burns it. Presenting one a second time revokes the grant
+  it gave (RFC 6749 §4.1.2).
+- **Grant**: one consent, kept in the hub's store, `mcp-oauth.json`
+  (owner-only, locked for each change, beside `mcp-clients.json`). It lasts
+  90 days at most, then the user is asked again.
+- **Access token**: `mphat_` and 64 hex digits, good for 1 hour (never past
+  the grant), for the resource it was issued for only: pointing the hub at
+  another relay changes the resource, and old tokens stop working. A new
+  one replaces the previous one.
+- **Refresh token**: `mphrt_` and 64 hex digits, always issued (ChatGPT
+  needs `offline_access`, other clients lose nothing), good for 30 days
+  unused, rotated on every use. Presenting the one it replaced ends the
+  grant: one of the two holders has a copy. A refresh may ask for less
+  scope, never more.
+
+The hub keeps the SHA-256 of every token, code and client secret, never
+the secret itself, and compares digests in constant time. The secrets are
+256 random bits, so a plain hash suffices: a copy of the store yields
+nothing usable. **Nothing goes in the vault.** The vault holds secrets the
+hub must present to others (a connector's keys or sign-in); everything here
+is presented to the hub, which only verifies it. Tokens are opaque, so
+there is no signing key either.
+
+### Revocation
+
+- The client, at `/revoke` (RFC 7009), with an access or refresh token:
+  the whole grant ends. The answer is `200` whether or not anything was
+  revoked, and a token of another client is left alone.
+- The owner: `mphd mcp token revoke <client>` removes the client with all
+  its grants, whichever kind it is; `mphd mcp token list` shows OAuth
+  clients and their grants (made, last refreshed) beside phase 1 ones.
+- `mphd relay mcp off` closes every OAuth endpoint with `/mcp`.
+- Grants that ran out are dropped from the store.
+
+### Beside bearer tokens and the relay
+
+- `/mcp` takes `mphmcp_` (phase 1) tokens on both paths and `mphat_`
+  tokens through the relay; a client is either kind, and the names share
+  one namespace. A Grok Bot set up with a static header never sees OAuth.
+- The `401` carries `resource_metadata` only while OAuth is on: the relay
+  path is on and at least one OAuth client exists.
+- The relay has to learn the new paths: forward the two well-known
+  documents and `/authorize`, `/authorize/wait`, `/token` and `/revoke`
+  under `/mcp/<hub id>`; accept `mphat_` bearer tokens beside `mphmcp_`
+  for its per-token limit; limit the unauthenticated endpoints per hub
+  (about 30 requests a minute); allow GET and a browser's `Origin` on
+  `/authorize` only. The hub answers those pages with `Cache-Control:
+  no-store`, `Content-Security-Policy: default-src 'none'` and
+  `frame-ancestors 'none'`.
+- Through the relay, its operator (the owner) sees the codes, tokens and
+  secrets in transit, as with phase 1 tokens; approvals stay on the pinned
+  channel.
+
+### Not built yet
+
+The endpoints, the waiting page, the store file, `mphd mcp oauth`, the
+approval kind for consent, the relay routes and limits, and any run with a
+real ChatGPT or Grok Bot. CIMD is a possible later addition; DCR is left
+out by choice. Managing clients and grants from the app is phase 4.
 
 ## Exposure
 
@@ -321,8 +475,10 @@ returns.
 
 Residual risks the owner accepts by making a client: what allowed read
 tools return leaves for the vendor; approval fatigue (the request names the
-client to help the user tell it apart); a token that does not expire until
-phase 3.
+client to help the user tell it apart); a phase 1 token does not expire.
+With phase 3: a sign-in started by someone else and approved by mistake
+(the code on the page is the guard), and refresh tokens the vendor keeps
+for up to 90 days.
 
 ## Phases
 
@@ -345,9 +501,12 @@ phase 3.
    only from a self-deployed relay, limits per token and at once, device
    pipes unchanged); and a run with `wrangler dev`, the real `mphd` and
    `mph` and curl as the client. Next: a real Grok Bot with a bearer token.
-3. **OAuth 2.1.** Protected Resource Metadata, an authorization server with
-   CIMD and DCR, consent on a paired device, short-lived audience-bound
-   tokens, refresh rotation. Then a real ChatGPT.
+3. **OAuth 2.1.** Designed (OAuth 2.1, above): Protected Resource and
+   Authorization Server Metadata, owner-registered clients, consent on a
+   paired device, PKCE S256, short-lived audience-bound tokens, refresh
+   rotation. Written so far: `oauth_server.rs`, the documents, checks and
+   token rules with unit tests, not served. Next: the endpoints, the store,
+   the relay routes, then a real ChatGPT.
 4. **The app.** Clients listed, made and revoked from a control device
    (a protocol command, refused to bots and read-only devices), and
    2026-07-28 spoken natively.
