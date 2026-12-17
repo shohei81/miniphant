@@ -105,6 +105,17 @@ request is refused, through the relay and on loopback alike. A call
 already waiting for your approval can still be denied on your devices.
 Revoke a token you think was copied, and make a new one.
 
+**When a bot goes away.** A client is bound to the bot it was made for,
+not to the bot's name. Removing a bot revokes every client of it, token
+and OAuth, with all their grants; so does importing a bot in its place. A
+bot deleted by hand and made again under the same name is another bot too:
+the old clients' tokens, access and refresh tokens alike, are refused, and
+the hub's log says so. A token made by Miniphant 0.1.3 or earlier is kept
+only while its bot's directory is older than the token; where the file
+system does not record when a directory was made, it is refused. Make such
+a client again: `mphd mcp token revoke <client>`, then `mphd mcp token new
+<client> --bot <bot> --tools <tool,…>`.
+
 **Limits.** The relay allows 60 requests a minute per token (`MCP_RATE`),
 16 requests at once per hub (`MCP_OPEN`) and 1 MiB per request
 (`MCP_BODY`), and on the OAuth routes, which carry no token to count by,
