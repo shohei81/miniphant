@@ -152,6 +152,7 @@ harness, and sends input through herdr exactly as the terminal view does.
 | opencode | `opencode.db`, rows of the session id, read-only | built, recorded fixture |
 | omp | JSONL at the reported path | built, recorded fixture |
 | pi | same format as omp, not observed | not offered |
+| Grok Build | none yet: herdr 0.9.5 starts and detects it (`agent.start` kind `grok`) but reported no `agent_session` at start (2026-12-17) | terminal view |
 | others | none | terminal view |
 
 ### Mapping

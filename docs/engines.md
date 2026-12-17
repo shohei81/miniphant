@@ -120,6 +120,7 @@ What each adapter offered at `session/new`, and what the hub sets
 | Claude Code (`claude-agent-acp` 0.117.0, Claude Code 2.1.345) | `default` ("Manual"), `acceptEdits`, `plan`, `auto`, `bypassPermissions` | the user's `permissions.defaultMode` (`auto` here), or the mode a resumed session had | `session/set_mode` `default`; `plan` is accepted too |
 | OpenCode 1.19.6 | no `modes`; a `mode` config option `build` / `plan`, which picks an agent, not permissions | `build` | `OPENCODE_PERMISSION` (`OPENCODE_ASKS` in `bots.rs`) |
 | omp 19.4.11 | `default`, `plan` | `default` | `omp acp --approval-mode always-ask`, and `elicitation.form` in the client capabilities |
+| Grok Build 2.0.21 (recorded 2026-12-17) | `default` ("Agent"), `plan`, `ask` ("Ask"): agents, not permission modes | `default`; its permission mode, which ACP does not show, is `ask` unless the user's settings say otherwise (here `auto`, from Claude Code's `defaultMode`) | `grok --permission-mode default … agent --no-leader stdio` with `GROK_AUTO_PERMISSION_MODE=false` |
 
 Why these, from the harnesses' own source and documentation:
 
@@ -165,6 +166,30 @@ Why these, from the harnesses' own source and documentation:
   unasked. Without the flag omp 19.4.11 already asked before `rm`
   (checked), but not before an edit, and a user's
   `tools.approvalMode: yolo` would silence it.
+- **Grok Build**: its documentation (`~/.grok/docs/user-guide`,
+  "Permissions and safety", "Agent mode", "Configuration"). Its permission
+  modes are `default` (ask), `acceptEdits`, `plan`, `auto` (a classifier
+  decides), `dontAsk` and `bypassPermissions` (always-approve); none of
+  them is an ACP session mode, and `session/set_mode` only picks among its
+  Agent, Plan and Ask agents. `grok agent` starts in ask, but the user's
+  `[ui] permission_mode` and a Claude Code `defaultMode` in
+  `~/.claude/settings.json` are read too: on the owner's machine
+  `defaultMode: "auto"` made every session Auto ("auto permission mode
+  seeded from Claude defaultMode" in its log), and a `write` and a
+  `touch` ran unasked, with `--permission-mode default` or without.
+  `GROK_AUTO_PERMISSION_MODE=false` turns Auto off ("outranks every file
+  except a requirements file"); with it the same `write` and an
+  `echo x > b.txt` asked over `session/request_permission` (options
+  `allow-edits-session` "Yes, allow edits in … for this session",
+  `allow-once`, `reject-once`, …), and denied, nothing was written; a
+  session resumed from before, opened in Auto, asked too. The hub also
+  passes `--permission-mode default`, which by its documentation wins
+  over `[ui] permission_mode` (not checked: that would mean changing the
+  user's `~/.grok/config.toml`), and `--no-leader`, so that a user's
+  leader mode does not hand the session to a shared process the flags
+  and environment do not reach. A Claude Code `defaultMode: acceptEdits`
+  still wins over both: with it, checked in a throwaway `HOME`, a `write`
+  ran unasked while a command asked.
 
 Checked live on 2026-12-11 through a hub of our own: a bot in a throwaway
 directory asked to POST a throwaway file to a local echo server with
@@ -177,6 +202,11 @@ again approved. The echo server's log and the files show what happened.
 | Codex | yes | yes | yes | yes | yes; after a hub restart the resumed session asked again |
 | Claude Code | yes | yes | yes | yes | yes |
 | omp | yes | yes | yes | yes | yes |
+
+Grok Build was checked on 2026-12-17 (grok-4.7) with raw ACP turns in a
+throwaway directory, as above, and through a hub of our own by
+conformance case 3 (a file it is asked to create: asked, denied and not
+created, then allowed and created); not with `curl` or `rm`.
 
 Claude Code ran on `sonnet`, set in the throwaway directory's
 `.claude/settings.json`, because the account's default model was over its
@@ -194,6 +224,12 @@ What asking does not cover:
 - Rules in the user's own harness settings that allow something outright
   still apply: Claude Code's `permissions.allow` and hooks, OpenCode's
   per-agent `permission`, omp's `tools.approval`, Codex's rules files.
+- Grok Build does not ask before reading, before the shell commands it
+  counts as read-only, nor before `mkdir` and `touch`. A Claude Code
+  `defaultMode: acceptEdits` in the user's settings lets it edit unasked
+  (above), and its `/always-approve` command, offered over ACP, would
+  turn asking off for the session if the user sent it as a message (not
+  checked).
 - Gemini CLI, Hermes and Kimi Code are not made to ask (not checked);
   their `asks_before_acting` is false.
 
@@ -208,7 +244,7 @@ the asking above, so those are not offered:
 | --- | --- | --- |
 | Claude Code | Default, Plan | Accept edits and Bypass permissions change files unasked |
 | Codex | nothing: it asks only in Read only | Auto lets its own reviewer approve; Full access asks nothing |
-| OpenCode, omp | nothing: their rules and flag make them ask, not a mode | |
+| OpenCode, omp, Grok Build | nothing: their rules, flags and environment make them ask, not a mode | |
 | others, provider bots | nothing | |
 
 The choice is kept in the bot's `mode` file and set with
@@ -256,7 +292,9 @@ connector the bot may use) as MCP tools: `session/new`, `session/load` and
   OpenCode by `"miniphant_*": "allow"` in `OPENCODE_ASKS`, Claude Code by
   `_meta.claudeCode.options.allowedTools: ["mcp__miniphant"]`, omp by a
   settings overlay (`<bot>/.mphant/approvals.yml`, `--config`) allowing each
-  tool by the exact name omp gives it, written when the harness starts.
+  tool by the exact name omp gives it, written when the harness starts,
+  Grok Build by `--allow 'MCPTool(miniphant__*)'` in its command (it names
+  an MCP tool `<server>__<tool>`).
   Codex cannot be told through ACP (`codex-acp` replaces the server's whole
   config table, so `default_tools_approval_mode` cannot be added). It
   decides by annotations: it runs a tool marked `readOnlyHint`, or one
@@ -270,7 +308,7 @@ connector the bot may use) as MCP tools: `session/new`, `session/load` and
   open-world unless the app says otherwise. The app's other annotations
   are kept. Codex then asks itself exactly where the hub asks too.
 - **The instructions.** A harness known to take the server (OpenCode,
-  Codex, Claude Code, omp) is told its tools as a model is, about 1 KB
+  Codex, Claude Code, omp, Grok Build) is told its tools as a model is, about 1 KB
   shorter than with the `mph` command line, which only the others are
   told. `mph app call` keeps working for a harness that takes no MCP
   servers.
@@ -285,6 +323,7 @@ asks before): each bot was asked to read a note, then to send a mail.
 | Claude Code | yes | yes | no (before `allowedTools`: yes) | no; the hub asks | yes | yes |
 | omp | yes, as bash tool commands | yes | no (before the overlay: refused, see below) | no; the hub asks | yes | yes |
 | Codex | yes | yes | no, also for a tool the app gave no annotations (before the hub's hints: yes) | yes, then the hub asks | yes | yes |
+| Grok Build (2026-12-17) | yes | yes, finding them with its own tool search first | no (before the `--allow` rule: yes, over `session/request_permission`) | no; the hub asks | yes | yes, approved after 100 s |
 
 Before the overlay, omp in `always-ask` refused every MCP tool call as
 "denied by user" without a `session/request_permission`; by its
@@ -373,6 +412,7 @@ in Settings.
 | opencode | uses provider keys (see above); its database holds no usage window | none |
 | omp | its session files keep a provider's 429 when a limit is hit, but no window or reset time | none |
 | Gemini CLI | not checked: it was not installed where this was written | none |
+| Grok Build | not checked; a turn's ACP answer carries its token counts (`_meta.usage`), not a window | none |
 
 The fixtures in `crates/mphantd/tests/fixtures/usage` are cut down from
 real files, with no personal content. Each version of a harness may move
@@ -446,20 +486,22 @@ prints when it leaves that part out:
 | Harness | Left out | Why | Instead |
 | --- | --- | --- | --- |
 | OpenCode | case 2, the failing step | a command that exits non-zero is reported `completed`, not `failed` | — |
+| Grok Build | case 2, the failing step | the same: `ls no-such-file` is `completed`, its exit code only in `rawOutput` | — |
 
 Run on 2026-12-11 (OpenCode 1.19.6, Claude Code through `claude-agent-acp`
-0.117.0 on `sonnet`, Codex through `codex-acp` 2.13.0, omp 19.4.11):
+0.117.0 on `sonnet`, Codex through `codex-acp` 2.13.0, omp 19.4.11) and on
+2026-12-17 (Grok Build 2.0.21 on grok-4.7, the account's default):
 
-| Case | OpenCode | Claude Code | Codex | omp |
-| --- | --- | --- | --- | --- |
-| 1 `answers_in_words` | pass | pass | pass | pass |
-| 2 `steps_show_as_actions` | pass, failing step left out | pass | pass | pass |
-| 3 `asks_before_acting` | pass | pass | pass | pass, with its `write` tool asking in a form (rerun after #40) |
-| 4 `stops_cleanly` | pass | pass | pass | pass |
-| 5 `troubles_are_told_by_kind` | left out | left out | left out | left out |
-| 6 `later_turns_continue` | pass | pass | pass | pass |
-| 7 `another_engine_is_handed_the_conversation` | pass | pass | pass | pass |
-| 8 `capabilities_hold` | pass | pass | pass | pass |
+| Case | OpenCode | Claude Code | Codex | omp | Grok Build |
+| --- | --- | --- | --- | --- | --- |
+| 1 `answers_in_words` | pass | pass | pass | pass | pass |
+| 2 `steps_show_as_actions` | pass, failing step left out | pass | pass | pass | pass, failing step left out |
+| 3 `asks_before_acting` | pass | pass | pass | pass, with its `write` tool asking in a form (rerun after #40) | pass |
+| 4 `stops_cleanly` | pass | pass | pass | pass | pass |
+| 5 `troubles_are_told_by_kind` | left out | left out | left out | left out | left out |
+| 6 `later_turns_continue` | pass | pass | pass | pass | pass, by `session/resume` |
+| 7 `another_engine_is_handed_the_conversation` | pass | pass | pass | pass | pass |
+| 8 `capabilities_hold` | pass | pass | pass | pass | pass |
 
 What the first run found, besides the two limits: the suite expected a
 step that only looks (listing the directory) to run unasked, but OpenCode

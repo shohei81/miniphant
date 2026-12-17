@@ -140,7 +140,7 @@ Make a bot and talk to it. A harness uses its own sign-in; a provider needs a
 key in the vault.
 
 ```sh
-mph bot new pal opencode                    # or: codex, claude, gemini, omp, hermes
+mph bot new pal opencode                    # or: codex, claude, gemini, omp, grok, hermes
 mph chat pal What can you do?
 
 mphd vault set openai                       # reads the key from the terminal
@@ -212,7 +212,7 @@ you choose per bot and can change later:
 
 | Engine | What it is | Can do |
 | --- | --- | --- |
-| A harness: `opencode`, `codex`, `claude`, `gemini`, `omp`, `hermes`, `kimi` | The coding agent you already use, with its own sign-in and model settings. Miniphant talks to it over the [Agent Client Protocol](https://agentclientprotocol.com). | Whatever the harness can: shell, files, its own tools. Its permission requests come to you as approvals; Miniphant puts OpenCode, Codex, Claude Code and omp in a mode that asks (see [Security](#security)). |
+| A harness: `opencode`, `codex`, `claude`, `gemini`, `omp`, `grok`, `hermes`, `kimi` | The coding agent you already use, with its own sign-in and model settings. Miniphant talks to it over the [Agent Client Protocol](https://agentclientprotocol.com). | Whatever the harness can: shell, files, its own tools. Its permission requests come to you as approvals; Miniphant puts OpenCode, Codex, Claude Code, omp and Grok Build in a mode that asks (see [Security](#security)). |
 | A provider: `openai`, `anthropic`, `google`, `xai`, `openrouter`, `groq`, `deepseek`, `zhipu`, `moonshot`, `meta`, `ollama` | A model called directly through its OpenAI-compatible API, with a key from the vault. | Only what Miniphant hands it: apps, memory, notifications, routines, and looking at coding sessions. No shell. |
 
 ```sh
@@ -684,13 +684,17 @@ and POST a file to a local server, refusing and then allowing
 | Codex | session mode `read-only`: Codex's sandbox allows no writes and no network, and the user, not Codex's own reviewer, approves stepping out of it | anything that writes or reaches the network; commands that only read run without asking |
 | Claude Code | session mode `default` ("always ask before making changes"), whatever `defaultMode` your settings or a resumed session had | commands Claude Code does not consider read-only, edits, fetching pages |
 | omp | `--approval-mode always-ask` | commands, edits, deletes, subagents; reading files and public web pages is not asked |
+| Grok Build | `--permission-mode default` ("ask") with its Auto mode switched off (`GROK_AUTO_PERMISSION_MODE=false`) | commands Grok Build does not consider read-only, edits; `mkdir`, `touch` and reading are not asked |
 | Gemini CLI, Hermes, Kimi Code | not made to ask; `mph bot new` and `mph engines` say so | whatever their own settings say |
 
 Approvals guard against a bot's mistakes and against text that tricks it.
 They do not confine the bot: a harness runs with your user's rights on the
 hub's machine, and rules in your own harness settings that allow a command
 outright (Claude Code's `permissions.allow`, opencode's per-agent
-`permission`, omp's `tools.approval`, Codex's rules files) still apply.
+`permission`, omp's `tools.approval`, Codex's rules files, Grok Build's
+`[permission] allow`) still apply, and so does `defaultMode: acceptEdits`
+in your `~/.claude/settings.json`, which Grok Build reads too and which
+lets it edit files unasked.
 
 A device with control access can type into your agents, which is equivalent to
 shell access on the hub's machine. Treat pairing links like SSH keys.

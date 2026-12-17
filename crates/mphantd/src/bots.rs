@@ -65,6 +65,10 @@ const OPENCODE_ASKS: &str = r#"{"*":"ask","read":{"*":"allow","*.env":"ask","*.e
 /// hub's MCP server ([`MCP_SERVER`]) are run without Claude Code asking.
 const CLAUDE_TRUSTS: &str = r#"{"claudeCode":{"options":{"allowedTools":["mcp__miniphant"]}}}"#;
 
+/// Grok Build's permission rule allowing the tools of the hub's MCP server
+/// ([`MCP_SERVER`]), which it names `<server>__<tool>`.
+const GROK_TRUSTS: &str = "MCPTool(miniphant__*)";
+
 /// Harnesses known by name, with the command that makes each speak the
 /// Agent Client Protocol on its standard streams, and what makes each ask
 /// before it acts (`docs/engines.md`, "Asking before acting"):
@@ -80,6 +84,10 @@ const CLAUDE_TRUSTS: &str = r#"{"claudeCode":{"options":{"allowedTools":["mcp__m
 ///   nothing and asks to leave.
 /// - omp: `--approval-mode always-ask`, over its settings. Its own `write`
 ///   and `edit` ask in a form, the rest by permission request (`forms`).
+/// - Grok Build: `--permission-mode default` ("ask"), with its Auto mode
+///   turned off (`GROK_AUTO_PERMISSION_MODE`), which a user's Claude Code
+///   `defaultMode: auto` would otherwise start it in. Its ACP modes (Agent,
+///   Plan, Ask) are not permission modes; the hub leaves them alone.
 /// - Gemini CLI, Hermes and Kimi Code are not made to ask: not checked.
 ///
 /// Each is also told, where it needs telling, that the tools of `mph mcp`
@@ -139,6 +147,30 @@ const HARNESSES: &[Harness] = &[
         env: &[],
         trust: Trust::ApprovalOverlay,
         forms: true,
+        mcp: true,
+    },
+    Harness {
+        name: "grok",
+        title: "Grok Build",
+        // Its own process, not a shared leader the flags and environment
+        // would not reach; the hub's MCP tools allowed, the hub judging
+        // every call to them.
+        command: &[
+            "grok",
+            "--no-auto-update",
+            "--permission-mode",
+            "default",
+            "--allow",
+            GROK_TRUSTS,
+            "agent",
+            "--no-leader",
+            "stdio",
+        ],
+        asks: true,
+        modes: &[],
+        env: &[("GROK_AUTO_PERMISSION_MODE", "false")],
+        trust: Trust::Nothing,
+        forms: false,
         mcp: true,
     },
     Harness {
@@ -364,8 +396,9 @@ pub struct Asking {
 /// look at the mail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trust {
-    /// Nothing to tell: its `env` tells it (OpenCode), or it asks only
-    /// for tools not marked `readOnlyHint` (Codex), or it is not known.
+    /// Nothing to tell: its `env` or `command` tells it (OpenCode, Grok
+    /// Build), or it asks only for tools not marked `readOnlyHint`
+    /// (Codex), or it is not known.
     Nothing,
     /// This JSON as `_meta` of ACP `session/new`, `session/load` and
     /// `session/resume` (Claude Code's `allowedTools`).
@@ -820,7 +853,7 @@ pub fn create_from_role(
             let title = titled(title)?;
             let chosen = default_engine(home, vault)?.context(
                 "nothing can answer for a bot on this machine yet: install OpenCode, Codex, \
-                 Claude Code or omp, or store a provider's key and choose it",
+                 Claude Code, omp or Grok Build, or store a provider's key and choose it",
             )?;
             Manifest { title, ..chosen }
         }
@@ -1391,6 +1424,26 @@ mod tests {
         assert!(asking("omp").unwrap().forms);
         assert!(!asking("claude").unwrap().forms && !asking("codex").unwrap().forms);
 
+        // Grok Build asks by its flag with Auto mode off, in whatever ACP
+        // mode it is, and allows the hub's tools by a rule of its own.
+        let grok = asking("grok").expect("Grok Build can be made to ask");
+        assert!(grok.modes.is_empty() && !grok.forms);
+        assert_eq!(
+            grok.env,
+            [("GROK_AUTO_PERMISSION_MODE".to_owned(), "false".to_owned())]
+        );
+        let Engine::Harness { command, .. } = engine(&manifest("grok", None)).unwrap() else {
+            panic!("grok is a harness");
+        };
+        // Its flags reach the sessions only before `agent`.
+        let agent = command.iter().position(|part| part == "agent").unwrap();
+        let before = command[..agent].join(" ");
+        assert!(before.contains("--permission-mode default"), "{command:?}");
+        assert!(
+            before.contains(&format!("--allow MCPTool({MCP_SERVER}__*)")),
+            "{command:?}"
+        );
+
         // A program of the user's own asks only in the mode it names.
         let mut own = manifest("mine", None);
         own.command = Some(vec!["my-agent".into()]);
@@ -1542,6 +1595,7 @@ mod tests {
             ("codex", told(manifest("codex", None))),
             ("claude", told(manifest("claude", None))),
             ("omp", told(manifest("omp", None))),
+            ("grok", told(manifest("grok", None))),
             ("gemini", told(manifest("gemini", None))),
             ("custom", told(custom)),
             ("openai", told(manifest("openai", Some("gpt")))),
@@ -1552,7 +1606,9 @@ mod tests {
             let cli = text.contains("/opt/mph");
             match *kind {
                 // Harnesses seen to take the hub's MCP server: the server only.
-                "opencode" | "codex" | "claude" | "omp" => assert!(mcp && !cli, "{kind}: {text}"),
+                "opencode" | "codex" | "claude" | "omp" | "grok" => {
+                    assert!(mcp && !cli, "{kind}: {text}")
+                }
                 // Those that may not: the command line only.
                 "gemini" | "custom" => {
                     assert!(!mcp && cli, "{kind}: {text}");

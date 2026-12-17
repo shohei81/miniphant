@@ -37,7 +37,7 @@ const USAGE: &str = "usage: mph <command>
                              with; --start has it do its first task
   bot new <name> <engine> [--model M] [--title T] [--cwd DIR] [--instructions FILE]
                              <engine> is a harness (opencode, codex, claude, gemini,
-                             omp, hermes, kimi) or a provider with --model (openai,
+                             omp, grok, hermes, kimi) or a provider with --model (openai,
                              anthropic, google, xai, openrouter, groq, deepseek,
                              zhipu, moonshot, meta, ollama; zhipu-cn and moonshot-cn
                              are the mainland-China platforms)
