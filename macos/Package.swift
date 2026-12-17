@@ -8,13 +8,20 @@ let generated = "\(Context.packageDirectory)/Generated"
 let package = Package(
     name: "Miniphant",
     platforms: [.macOS(.v14)],
+    // The rules shared with the iOS app.
+    dependencies: [.package(path: "../apple")],
     targets: [
         .executableTarget(
             name: "Miniphant",
             dependencies: [
-                "MphantFFI", "GhosttyKit", "NotificationRules", "ImportRules", "DeviceRules",
-                "CodeRules",
-                "SessionRules", "UsageRules", "LayoutRules",
+                "MphantFFI", "GhosttyKit", "DeviceRules",
+                .product(name: "NotificationRules", package: "apple"),
+                .product(name: "ImportRules", package: "apple"),
+                .product(name: "CodeRules", package: "apple"),
+                .product(name: "SessionRules", package: "apple"),
+                .product(name: "UsageRules", package: "apple"),
+                .product(name: "LayoutRules", package: "apple"),
+                .product(name: "ConnectionRules", package: "apple"),
             ],
             path: "Sources/Miniphant",
             linkerSettings: [
@@ -31,48 +38,13 @@ let package = Package(
                 .linkedLibrary("c++"),
             ]
         ),
-        // What the app notifies about and withdraws, apart from showing it,
-        // so `swift test` can check it without the client core or banners.
-        .target(name: "NotificationRules", path: "Sources/NotificationRules"),
-        .testTarget(
-            name: "NotificationRulesTests", dependencies: ["NotificationRules"],
-            path: "Tests/NotificationRulesTests"),
-        // Which bot an archive's import names, and the name a new bot gets
-        // from its title, so `swift test` can check them.
-        .target(name: "ImportRules", path: "Sources/ImportRules"),
-        .testTarget(
-            name: "ImportRulesTests", dependencies: ["ImportRules"],
-            path: "Tests/ImportRulesTests"),
         // The devices paired with the hub on this Mac, as `mphd devices`
-        // lists them, so `swift test` can check reading that list.
+        // lists them, so `swift test` can check reading that list. The rules
+        // shared with the iOS app are in ../apple.
         .target(name: "DeviceRules", path: "Sources/DeviceRules"),
         .testTarget(
             name: "DeviceRulesTests", dependencies: ["DeviceRules"],
             path: "Tests/DeviceRulesTests"),
-        // The QR code the pairing sheet shows, so `swift test` can check that
-        // a scanner reads the exact pairing link back from it.
-        .target(name: "CodeRules", path: "Sources/CodeRules"),
-        .testTarget(
-            name: "CodeRulesTests", dependencies: ["CodeRules"],
-            path: "Tests/CodeRulesTests"),
-        // Which folders New session offers, so `swift test` can check their
-        // order.
-        .target(name: "SessionRules", path: "Sources/SessionRules"),
-        .testTarget(
-            name: "SessionRulesTests", dependencies: ["SessionRules"],
-            path: "Tests/SessionRulesTests"),
-        // What is left of each engine's usage windows, in words, so `swift
-        // test` can check them.
-        // The widths of the window's regions and a row's age, so `swift test`
-        // can check them without the window.
-        .target(name: "LayoutRules", path: "Sources/LayoutRules"),
-        .testTarget(
-            name: "LayoutRulesTests", dependencies: ["LayoutRules"],
-            path: "Tests/LayoutRulesTests"),
-        .target(name: "UsageRules", path: "Sources/UsageRules"),
-        .testTarget(
-            name: "UsageRulesTests", dependencies: ["UsageRules"],
-            path: "Tests/UsageRulesTests"),
         .target(
             name: "MphantFFI",
             dependencies: ["mphant_ffiFFI"],

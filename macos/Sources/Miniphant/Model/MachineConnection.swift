@@ -1,3 +1,4 @@
+import ConnectionRules
 import Foundation
 import MphantFFI
 import Observation
@@ -910,30 +911,6 @@ private final class SessionChatEvents: SessionChatListener {
         DispatchQueue.main.async { [deliver] in
             MainActor.assumeIsolated { deliver(event) }
         }
-    }
-}
-
-enum HubAddress {
-    /// Whether a `host:port` hub address names this machine itself.
-    static func isLoopback(_ address: String) -> Bool {
-        var host = address
-        if let colon = host.lastIndex(of: ":") {
-            host = String(host[..<colon])
-        }
-        host = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        if host.lowercased() == "localhost" { return true }
-
-        var v4 = in_addr()
-        if inet_pton(AF_INET, host, &v4) == 1 {
-            // 127.0.0.0/8; the address is in network byte order.
-            return UInt32(bigEndian: v4.s_addr) >> 24 == 127
-        }
-        var v6 = in6_addr()
-        if inet_pton(AF_INET6, host, &v6) == 1 {
-            var loopback = in6addr_loopback
-            return memcmp(&v6, &loopback, MemoryLayout<in6_addr>.size) == 0
-        }
-        return false
     }
 }
 
