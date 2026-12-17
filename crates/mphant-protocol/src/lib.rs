@@ -110,6 +110,9 @@ pub const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 /// connection.
 pub const MAX_NOTES_BYTES: usize = 256 * 1024;
 
+/// Largest [`ApprovalPicture`] a hub attaches, in JPEG bytes before base64.
+pub const MAX_APPROVAL_PICTURE_BYTES: usize = 96 * 1024;
+
 pub mod hex {
     pub fn encode(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -868,6 +871,33 @@ pub struct Approval {
     /// hubs that do not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_at: Option<u64>,
+    /// What the request would act on, when the hub can show it: a bot's
+    /// browser page with the element marked. Absent when there is nothing
+    /// to show, when showing it is never done (a payment page), when it
+    /// could not be taken, and from hubs that do not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<ApprovalPicture>,
+}
+
+/// A picture on an [`Approval`]: a JPEG of at most
+/// [`MAX_APPROVAL_PICTURE_BYTES`], with what it shows already marked in it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalPicture {
+    /// The JPEG, base64 (standard alphabet, padded).
+    pub jpeg: String,
+    /// Its size in pixels.
+    pub width: u32,
+    pub height: u32,
+}
+
+impl std::fmt::Debug for ApprovalPicture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApprovalPicture")
+            .field("jpeg", &format_args!("<{} base64 chars>", self.jpeg.len()))
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .finish()
+    }
 }
 
 /// Who a [`ChatMessage`] is from.
@@ -2194,11 +2224,57 @@ mod tests {
         let read: Approval = serde_json::from_str(&json).unwrap();
         assert_eq!(read.active_at, Some(1_700_000_000));
         assert!(!serde_json::to_string(&old).unwrap().contains("active_at"));
+        assert_eq!(old.picture, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("picture"));
         let session: Session = serde_json::from_str(
             r#"{"id":"t","pane_id":"w1:p1","workspace":"w","agent":"codex","status":"idle","title":null,"cwd":null,"active_at":5}"#,
         )
         .unwrap();
         assert_eq!(session.active_at, Some(5));
+    }
+
+    #[test]
+    fn approval_pictures_are_optional_both_ways() {
+        let old: Approval = serde_json::from_str(
+            r#"{"id":4,"bot":"shop","title":"browser: Submit","detail":"d","destination":"https://shop.example/"}"#,
+        )
+        .unwrap();
+        assert_eq!(old.picture, None);
+        let mut new = old.clone();
+        new.picture = Some(ApprovalPicture {
+            jpeg: "/9j/2Q==".into(),
+            width: 800,
+            height: 450,
+        });
+        let json = serde_json::to_string(&ServerMessage::Approvals {
+            approvals: vec![new.clone()],
+        })
+        .unwrap();
+        assert!(
+            json.contains(r#""picture":{"jpeg":"/9j/2Q==","width":800,"height":450}"#),
+            "{json}"
+        );
+        let ServerMessage::Approvals { approvals } = serde_json::from_str(&json).unwrap() else {
+            panic!("not approvals: {json}");
+        };
+        assert_eq!(approvals, vec![new]);
+        // What an older client keeps of it: everything but the picture.
+        #[derive(Deserialize)]
+        struct Before {
+            id: u64,
+            title: String,
+            destination: Option<String>,
+        }
+        let before: Before =
+            serde_json::from_value(serde_json::to_value(&approvals[0]).unwrap()).unwrap();
+        assert_eq!(
+            (
+                before.id,
+                before.title.as_str(),
+                before.destination.as_deref()
+            ),
+            (4, "browser: Submit", Some("https://shop.example/"))
+        );
     }
 
     #[test]
