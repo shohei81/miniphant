@@ -88,6 +88,11 @@ private struct RootView: View {
         Themed {
             Shell(model: model)
         }
+        #if DEBUG
+            .onChange(of: model.selection, initial: true) { Snapshot.take(snapshotLabel) }
+            .onChange(of: model.settings) { Snapshot.take(snapshotLabel) }
+            .onAppear { Snapshot.tour(model) }
+        #endif
         .sheet(item: $model.pairing) { request in
             PairingSheet(model: model, request: request)
         }
@@ -213,6 +218,18 @@ private struct RootView: View {
             }
         }
     }
+
+    #if DEBUG
+        private var snapshotLabel: String {
+            if model.settings != nil { return "settings" }
+            return switch model.selection {
+            case .session: "session"
+            case .bot: "bot"
+            case .inbox: "inbox"
+            case nil: model.tab.rawValue
+            }
+        }
+    #endif
 
     private func title(of ref: BotRef) -> String {
         model.machine(id: ref.machine)?.bot(named: ref.bot)?.title ?? ref.bot

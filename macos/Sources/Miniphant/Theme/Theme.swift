@@ -55,7 +55,8 @@ struct Theme: Equatable, Sendable {
     private init(
         isDark: Bool, background: UInt32, raised: UInt32, ink inkHex: UInt32, secondary: Double,
         tertiary: Double, fill: Double, fillPressed: Double, line: Double, attention: Color,
-        danger: Color, diff: (added: UInt32, addedLine: UInt32, removed: UInt32, removedLine: UInt32)
+        danger: Color,
+        diff: (added: UInt32, addedLine: UInt32, removed: UInt32, removedLine: UInt32)
     ) {
         let ink = Self.rgb(inkHex)
         self.isDark = isDark
@@ -81,7 +82,8 @@ struct Theme: Equatable, Sendable {
     /// `top` at `opacity` over `bottom`, as one opaque colour.
     private static func mix(_ top: UInt32, over bottom: UInt32, _ opacity: Double) -> UInt32 {
         [16, 8, 0].reduce(0) { result, shift in
-            let a = Double((top >> shift) & 0xff), b = Double((bottom >> shift) & 0xff)
+            let a = Double((top >> shift) & 0xff)
+            let b = Double((bottom >> shift) & 0xff)
             return result | UInt32((a * opacity + b * (1 - opacity)).rounded()) << shift
         }
     }
@@ -127,6 +129,9 @@ enum ThemeChoice: String, CaseIterable, Identifiable {
             case .light: NSAppearance(named: .aqua)
             case .dark: NSAppearance(named: .darkAqua)
             }
+        #if DEBUG
+            if let forced = Snapshot.appearance { NSApplication.shared.appearance = forced }
+        #endif
     }
 }
 

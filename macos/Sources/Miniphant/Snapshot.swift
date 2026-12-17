@@ -1,0 +1,74 @@
+#if DEBUG
+    import AppKit
+
+    /// Test-only, absent from release builds: pictures of the main window
+    /// without Screen Recording. With `MPHANT_SNAPSHOT_DIR` set, the window's
+    /// content is drawn into a PNG there after launch and after each change
+    /// of what it shows, and the app steps once through the Sessions tab's
+    /// first session, the Bots tab's first bot, the inbox and the settings.
+    /// `MPHANT_SNAPSHOT_APPEARANCE=light|dark` forces the appearance, and
+    /// `MPHANT_SNAPSHOT_LINK` pairs a machine when there is none.
+    @MainActor
+    enum Snapshot {
+        private static let environment = ProcessInfo.processInfo.environment
+        private static let directory = environment["MPHANT_SNAPSHOT_DIR"].map(
+            URL.init(fileURLWithPath:))
+        private static var count = 0
+
+        /// The forced appearance, if any.
+        static var appearance: NSAppearance? {
+            switch environment["MPHANT_SNAPSHOT_APPEARANCE"] {
+            case "light": NSAppearance(named: .aqua)
+            case "dark": NSAppearance(named: .darkAqua)
+            default: nil
+            }
+        }
+
+        /// Draws the main window once what it shows has settled.
+        static func take(_ label: String) {
+            guard let directory else { return }
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                guard let view = MiniphantApp.window?.contentView else { return }
+                guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                    return
+                }
+                view.cacheDisplay(in: view.bounds, to: rep)
+                count += 1
+                let mode = environment["MPHANT_SNAPSHOT_APPEARANCE"] ?? "system"
+                let url = directory.appendingPathComponent(
+                    String(format: "mac-%02d-%@-%@.png", count, label, mode))
+                try? FileManager.default.createDirectory(
+                    at: directory, withIntermediateDirectories: true)
+                try? rep.representation(using: .png, properties: [:])?.write(to: url)
+            }
+        }
+
+        /// Steps through the main views once machines have had time to connect.
+        static func tour(_ model: AppModel) {
+            guard directory != nil else { return }
+            // A machine to show, paired by the app itself so that its own
+            // Keychain item needs no permission.
+            if model.machines.isEmpty, let link = environment["MPHANT_SNAPSHOT_LINK"] {
+                _ = try? model.addMachine(link: link, name: nil)
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(6))
+                model.selectSession(offset: 1)
+                try? await Task.sleep(for: .seconds(3))
+                if let machine = model.machines.first(where: { !$0.bots.isEmpty }),
+                    let bot = machine.bots.first
+                {
+                    model.bot = BotRef(machine: machine.id, bot: bot.name)
+                }
+                model.show(.bots)
+                try? await Task.sleep(for: .seconds(3))
+                model.show(.inbox)
+                try? await Task.sleep(for: .seconds(3))
+                model.settings = .general
+                try? await Task.sleep(for: .seconds(3))
+                NSApp.terminate(nil)
+            }
+        }
+    }
+#endif
