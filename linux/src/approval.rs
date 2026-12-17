@@ -152,19 +152,35 @@ fn asked_well(asked: &browser::Asked) -> gtk::Grid {
 
 /// What an approval would act on, as the hub pictured it; `None` when the
 /// JPEG does not decode.
-fn picture(picture: &mphant_protocol::ApprovalPicture) -> Option<gtk::Picture> {
+fn picture(picture: &mphant_protocol::ApprovalPicture) -> Option<adw::Clamp> {
     let jpeg = decode_base64(&picture.jpeg)?;
     let texture = gdk::Texture::from_bytes(&glib::Bytes::from_owned(jpeg)).ok()?;
     let view = gtk::Picture::for_paintable(&texture);
     view.set_can_shrink(true);
     view.set_content_fit(gtk::ContentFit::Contain);
-    view.set_halign(gtk::Align::Start);
-    // At most its own size, and never taller than a card should be.
-    let height = picture.height.min(320) as i32;
-    view.set_size_request(-1, height);
     view.add_css_class("well");
     widgets::name(&view, "What it would act on");
-    Some(view)
+    // At most its own size, and never much taller than a card should be: the
+    // width is held to that, and the height follows it, so the well around
+    // the picture hugs it with nothing left over below or beside it.
+    let widest = widest(picture.width, picture.height, 320);
+    let clamp = adw::Clamp::builder()
+        .maximum_size(widest)
+        // Exactly that wide, or the room there is; never eased in between.
+        .tightening_threshold(widest)
+        .unit(adw::LengthUnit::Px)
+        .hexpand(false)
+        .halign(gtk::Align::Start)
+        .child(&view)
+        .build();
+    Some(clamp)
+}
+
+/// How wide a `width` × `height` picture is shown at most `most` tall.
+fn widest(width: u32, height: u32, most: u32) -> i32 {
+    let shown = height.clamp(1, most);
+    let wide = u64::from(width) * u64::from(shown) / u64::from(height.max(1));
+    i32::try_from(wide).unwrap_or(i32::MAX)
 }
 
 /// Standard, padded base64; `None` on anything else.
