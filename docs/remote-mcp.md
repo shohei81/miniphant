@@ -101,10 +101,14 @@ that make it again. No token, secret or digest is shown. `--json` gives
 the same as JSON: `refused` is the count, and each client has `state` and,
 when refused, `reason` and `hint`. `mphd doctor` also warns when it is on but
 useless (the relay carries no MCP, or no client exists), about clients
-whose bot is gone (fix: the revoke command), and about every other client
-the hub refuses, in the words of the hub's log (`mcp::Refusal`, which both
-use): its reason, then "to let it use the bot `<bot>` there now, make it
-again: `<revoke>`, then `<new>`".
+whose bot is gone and about every other client the hub refuses, in the
+words of the hub's log (`mcp::Refusal`, which both use): its reason, then
+"to let it use the bot `<bot>` there now, make it again: `<revoke>`, then
+`<new>`", or, when the bot is gone, "to remove it if the bot `<bot>` is
+not coming back: `<revoke>`; or, to bring the bot back, make the bot
+`<bot>` again, then make the client again: `<revoke>`, then `<new>`".
+Doctor adds "and give the agent its new token" (or client id) after
+`<new>` only, never after the revoke-only way.
 
 **Turning it off and revoking.** `mphd relay mcp off` turns the relay path
 off for every client within a second or two; the relay then answers `403`.
@@ -132,8 +136,9 @@ a client again: `mphd mcp token revoke <client>`, then `mphd mcp token new
 refuses, by the rule the hub applies to every request, so the list and the
 hub agree. Each line ends in `ok` or `refused (<why>)`:
 
-- `deleted`: the client's bot is gone, deleted by hand. Revoke the client;
-  to keep it, make the bot again, then the client.
+- `deleted`: the client's bot is gone, deleted by hand. If the bot is not
+  coming back, revoke the client; to bring it back, make the bot again,
+  then revoke the client and make it again.
 - `replaced`: the bot of that name is another than the one the client was
   made for (deleted by hand and made again).
 - `legacy`: made by Miniphant 0.1.3 or earlier, and its bot is not provably

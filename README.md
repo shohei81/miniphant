@@ -648,7 +648,10 @@ Miniphant 0.1.3 or earlier is kept only while its bot's directory is older
 than the token, and refused where the file system cannot say; make it
 again with `mphd mcp token revoke` and `mphd mcp token new`. The hub's log
 says so on each refused request, with the exact two commands for that
-client: its tools, and for OAuth its redirect URIs and `--secret`. See
+client: its tools, and for OAuth its redirect URIs and `--secret`. When
+the bot is gone, it gives both ways out: revoke the client if the bot is
+not coming back, or make the bot again, then revoke and make the client
+again. See
 [docs/remote-mcp.md](docs/remote-mcp.md).
 
 `mphd mcp token list` and `mphd mcp oauth list` mark each client by the

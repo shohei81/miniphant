@@ -404,12 +404,20 @@ older hub; a refusal is `HubError::Refused`, and any other answer a
 `Protocol` error (the Linux app sends no notices); `mph notify --json`
 prints the notice with it.
 
-**Commands with an answer.** The FFI reads no reply itself: opening a
-session, a session's pending question and its answer, a folder's files, a
-file's text, a turn's diff and the skills each go through a typed method
-of `mphant_client::Client` (`replies.rs`). A refusal is
-`HubError::Refused` in the hub's words; an answer of the wrong kind is a
-`Protocol` error.
+**Commands with an answer.** The FFI reads no reply itself: every command
+goes through a typed method of `mphant_client::Client` (`replies.rs`) that
+reads the hub's answer, from opening a session, files, diffs and skills to
+history, retries, usage, engines, voice, connectors, sign-ins, roles and
+bots made from them, and the instructions, memory and notes. A command the
+hub answers with no more than a sentence goes through `Client::run`: `None`
+when it is done, or the text it said (a warning about the bot it made or
+changed). A refusal is `HubError::Refused` in the hub's words; an answer
+of the wrong kind is always a `Protocol` error, where some commands used
+to take it for an empty list or a refusal. The FFI only turns the readings
+into its UniFFI records (`From` impls, each tested). `mph` reads its
+answers through one helper (`reply` in `main.rs`): a refusal is an error
+in the hub's words, and any other unexpected answer is `unexpected answer:
+…`, naming it.
 
 **Keep-alive.** `mphant_client::Client` pings the hub after 20 s without a
 word from it, and counts the connection as lost when 10 s more pass without

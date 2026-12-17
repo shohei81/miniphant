@@ -91,15 +91,20 @@ Everything becomes `ChatMessage`s through `chat::Reply`:
   "api key" and the like; network for "connection", "timed out") unless
   the agent's own reply already did, as ACP's `auth_required` does; a
   harness that does not answer in time and printed nothing naming a cause
-  is unavailable;
+  is unavailable. A harness that does not change its mode (`session/set_mode`)
+  in time is treated the same. The error names the harness and the wait,
+  e.g. "the harness did not open a session within 1 minute";
 - a harness that refuses to resume or load the saved session: when the
   error's kind is sign-in, a missing or refused key, quota, rate limit,
   network or unavailable, a new session would fail the same way, so none
   is opened: the turn ends in that problem and the saved session is kept,
   to be continued once that is put right (`acp.rs`
   `beyond_the_session`; a hub test checks the session is kept when resuming
-  fails for sign-in or network). Any other refusal is only logged, and a new
-  session is opened instead.
+  fails for sign-in or network). Resuming or loading that times out ends the
+  turn unavailable and keeps the saved session too; the hub test that checks
+  it (`a_session_whose_resume_times_out_is_kept_and_reported_unavailable`)
+  is ignored unless asked for, since it waits out the 60 s default. Any
+  other refusal is only logged, and a new session is opened instead.
 
 ## What the hub guarantees
 
@@ -111,7 +116,9 @@ Everything becomes `ChatMessage`s through `chat::Reply`:
   calls per round; a harness must start (answer `initialize`) within
   180 s and open a session (new, resumed or loaded, and set its mode)
   within 60 s. Those are the defaults of `acp::Timeouts`, which
-  `Agent::start_within` takes for other limits (the tests use short ones).
+  `Agent::start_within` takes for other limits (its unit tests use short
+  ones); the hub always uses the defaults and has no way to shorten them,
+  so hub tests that wait one out take a minute or more.
 - The conversation (`chat.jsonl`) belongs to the hub, not the engine;
   changing engine or model keeps it (`engine.json` notices the change and
   the next engine is handed the transcript).
