@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use mphant_client::{Client, ImportChoices, Imported, Observer, TransferError};
-use mphant_protocol::{Command, MAX_NOTES_BYTES, PairingLink, ServerMessage};
+use mphant_protocol::{Command, MAX_NOTES_BYTES, PairingLink};
 use tokio::runtime::Runtime;
 
 uniffi::setup_scaffolding!();
@@ -277,6 +277,20 @@ pub struct BotRole {
     pub first: String,
 }
 
+impl From<mphant_protocol::BotRole> for BotRole {
+    fn from(r: mphant_protocol::BotRole) -> Self {
+        Self {
+            name: r.name,
+            title: r.title,
+            summary: r.summary,
+            instructions: r.instructions,
+            connectors: r.connectors,
+            routines: r.routines.into_iter().map(Routine::from).collect(),
+            first: r.first,
+        }
+    }
+}
+
 /// A bot made from a role.
 #[derive(uniffi::Record)]
 pub struct CreatedBot {
@@ -285,6 +299,15 @@ pub struct CreatedBot {
     /// Sentences the user should read, e.g. that its engine acts without
     /// asking.
     pub notes: Vec<String>,
+}
+
+impl From<mphant_client::Created> for CreatedBot {
+    fn from(c: mphant_client::Created) -> Self {
+        Self {
+            bot: c.bot,
+            notes: c.notes,
+        }
+    }
 }
 
 /// Where a connector stands on a hub.
@@ -303,6 +326,19 @@ pub enum ConnectorState {
     Unknown,
 }
 
+impl From<mphant_protocol::ConnectorState> for ConnectorState {
+    fn from(state: mphant_protocol::ConnectorState) -> Self {
+        use mphant_protocol::ConnectorState as S;
+        match state {
+            S::NotAdded => Self::NotAdded,
+            S::NeedsSignIn => Self::NeedsSignIn,
+            S::Ready => Self::Ready,
+            S::Failing => Self::Failing,
+            S::Unknown => Self::Unknown,
+        }
+    }
+}
+
 /// Something the user types in once for a connector. It is kept in the
 /// hub's vault and never sent back.
 #[derive(uniffi::Record)]
@@ -317,6 +353,19 @@ pub struct ConnectorSecret {
     pub optional: bool,
     /// Whether the hub holds one.
     pub set: bool,
+}
+
+impl From<mphant_protocol::ConnectorSecret> for ConnectorSecret {
+    fn from(s: mphant_protocol::ConnectorSecret) -> Self {
+        Self {
+            key: s.key,
+            label: s.label,
+            help: s.help,
+            link: s.link,
+            optional: s.optional,
+            set: s.set,
+        }
+    }
 }
 
 /// A service bots can reach: one of the hub's catalogue, or an app written
@@ -346,6 +395,26 @@ pub struct Connector {
     pub signed_in: bool,
 }
 
+impl From<mphant_protocol::Connector> for Connector {
+    fn from(c: mphant_protocol::Connector) -> Self {
+        Self {
+            name: c.name,
+            title: c.title,
+            description: c.description,
+            kind: c.kind,
+            custom: c.custom,
+            state: c.state.into(),
+            problem: c.problem,
+            runs: c.runs,
+            requires: c.requires,
+            source: c.source,
+            secrets: c.secrets.into_iter().map(Into::into).collect(),
+            oauth: c.oauth,
+            signed_in: c.signed_in,
+        }
+    }
+}
+
 /// What to do to sign in, from [`Hub::sign_in`].
 #[derive(uniffi::Record)]
 pub struct SignIn {
@@ -362,6 +431,17 @@ pub struct SignIn {
     pub redirect: Option<String>,
     /// Seconds until the hub gives up on this sign-in.
     pub expires: u32,
+}
+
+impl From<mphant_client::SignIn> for SignIn {
+    fn from(s: mphant_client::SignIn) -> Self {
+        Self {
+            url: s.url,
+            code: s.code,
+            redirect: s.redirect,
+            expires: s.expires,
+        }
+    }
 }
 
 /// Work a bot starts by itself. Set exactly one of `at` and `every`.
@@ -729,6 +809,26 @@ pub struct VoiceSettings {
     pub voice: String,
 }
 
+impl From<mphant_protocol::VoiceSettings> for VoiceSettings {
+    fn from(v: mphant_protocol::VoiceSettings) -> Self {
+        Self {
+            engine: v.engine,
+            model: v.model,
+            voice: v.voice,
+        }
+    }
+}
+
+impl From<VoiceSettings> for mphant_protocol::VoiceSettings {
+    fn from(v: VoiceSettings) -> Self {
+        Self {
+            engine: v.engine,
+            model: v.model,
+            voice: v.voice,
+        }
+    }
+}
+
 /// An engine a bot can be given.
 #[derive(uniffi::Record)]
 pub struct EngineChoice {
@@ -741,6 +841,19 @@ pub struct EngineChoice {
     pub ready: bool,
     /// What a bot on it can do; show it instead of guessing from the name.
     pub capabilities: Capabilities,
+}
+
+impl From<mphant_protocol::EngineChoice> for EngineChoice {
+    fn from(e: mphant_protocol::EngineChoice) -> Self {
+        Self {
+            name: e.name,
+            // A remote agent made from a device needs a model and a key as
+            // a provider does.
+            provider: e.kind != mphant_protocol::EngineKind::Harness,
+            ready: e.ready,
+            capabilities: e.capabilities.into(),
+        }
+    }
 }
 
 /// One usage window of an engine's account, as the engine last recorded it
@@ -757,6 +870,17 @@ pub struct UsageWindow {
     pub resets_at: Option<u64>,
 }
 
+impl From<mphant_protocol::UsageWindow> for UsageWindow {
+    fn from(w: mphant_protocol::UsageWindow) -> Self {
+        Self {
+            minutes: w.minutes,
+            models: w.models,
+            used_percent: w.used_percent,
+            resets_at: w.resets_at,
+        }
+    }
+}
+
 /// What an engine last recorded of its account's usage windows.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct EngineUsage {
@@ -767,6 +891,16 @@ pub struct EngineUsage {
     pub as_of: u64,
     /// Shortest window first.
     pub windows: Vec<UsageWindow>,
+}
+
+impl From<mphant_protocol::EngineUsage> for EngineUsage {
+    fn from(e: mphant_protocol::EngineUsage) -> Self {
+        Self {
+            engine: e.engine,
+            as_of: e.as_of,
+            windows: e.windows.into_iter().map(Into::into).collect(),
+        }
+    }
 }
 
 /// What an engine can do for a bot. All false from hubs that do not say.
@@ -1305,22 +1439,15 @@ impl Hub {
     /// What the session asks, read from its screen here: for a hub too old
     /// to read it itself.
     async fn question_read_here(&self, session: &str) -> Result<Option<Question>, HubError> {
-        let screen = self
-            .call(Command::Read {
-                session: session.to_owned(),
-                lines: QUESTION_LINES,
-            })
-            .await?
-            .unwrap_or_default();
+        let screen = reply(self.client.read(session.to_owned(), QUESTION_LINES).await)?;
         Ok(mphant_protocol::question::read(&screen).map(Into::into))
     }
 
-    async fn call(&self, command: Command) -> Result<Option<String>, HubError> {
-        match self.client.call(command).await? {
-            ServerMessage::Text { text, .. } => Ok(Some(text)),
-            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
-            _ => Ok(None),
-        }
+    /// Runs a command whose answer is no more than that it was done; what
+    /// the hub says beside, e.g. a warning about the bot it made, is left
+    /// out.
+    async fn call(&self, command: Command) -> Result<(), HubError> {
+        reply(self.client.run(command).await).map(drop)
     }
 }
 
@@ -1509,10 +1636,7 @@ impl Hub {
 
     /// The last `lines` lines of the session's terminal.
     pub async fn read(&self, session: String, lines: u32) -> Result<String, HubError> {
-        Ok(self
-            .call(Command::Read { session, lines })
-            .await?
-            .unwrap_or_default())
+        reply(self.client.read(session, lines).await)
     }
 
     /// Defines a bot on the hub's machine. `engine` is one of the names
@@ -1561,13 +1685,10 @@ impl Hub {
     /// and again whenever the status returns to connected, then apply
     /// `chat_message` on top: a message replaces the one with its `seq`.
     pub async fn history(&self, bot: String, limit: u32) -> Result<Vec<ChatMessage>, HubError> {
-        match self.client.call(Command::History { bot, limit }).await? {
-            ServerMessage::History { messages, .. } => {
-                Ok(messages.into_iter().map(ChatMessage::from).collect())
-            }
-            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
-            _ => Ok(Vec::new()),
-        }
+        Ok(reply(self.client.history(bot, limit).await)?
+            .into_iter()
+            .map(ChatMessage::from)
+            .collect())
     }
 
     /// The last `limit` messages of a session's conversation, oldest first,
@@ -1592,32 +1713,14 @@ impl Hub {
             .lock()
             .expect("listeners lock")
             .insert(session.clone(), listener);
-        let answer = self
-            .client
-            .call(Command::SessionChat {
-                session: session.clone(),
-                limit,
-            })
-            .await;
-        let refused = |message| {
-            self.listeners
-                .lock()
-                .expect("listeners lock")
-                .remove(&session);
-            Err(HubError::Refused { message })
-        };
-        match answer {
-            Ok(ServerMessage::SessionHistory { messages, .. }) => {
-                Ok(messages.into_iter().map(ChatMessage::from).collect())
-            }
-            Ok(ServerMessage::Failed { message, .. }) => refused(message),
-            Ok(_) => refused("unexpected answer".into()),
+        match reply(self.client.follow_session(session.clone(), limit).await) {
+            Ok(messages) => Ok(messages.into_iter().map(ChatMessage::from).collect()),
             Err(e) => {
                 self.listeners
                     .lock()
                     .expect("listeners lock")
                     .remove(&session);
-                Err(e.into())
+                Err(e)
             }
         }
     }
@@ -1654,13 +1757,7 @@ impl Hub {
     /// original message at the end of the conversation. A problem from a
     /// voice call has nothing to send again and is refused.
     pub async fn retry(&self, bot: String, problem: Option<u64>) -> Result<u64, HubError> {
-        match self.client.call(Command::Retry { bot, problem }).await? {
-            ServerMessage::Retrying { seq, .. } => Ok(seq),
-            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
-            _ => Err(HubError::Protocol {
-                message: "the hub did not say what it is answering".into(),
-            }),
-        }
+        reply(self.client.retry(bot, problem).await)
     }
 
     /// The technical detail the hub kept for a `Problem` message, for a
@@ -1672,10 +1769,7 @@ impl Hub {
         bot: String,
         problem: Option<u64>,
     ) -> Result<String, HubError> {
-        Ok(self
-            .call(Command::ProblemDetail { bot, problem })
-            .await?
-            .unwrap_or_default())
+        reply(self.client.problem_detail(bot, problem).await)
     }
 
     /// Replaces a bot's title, engine, model, working directory and
@@ -1706,30 +1800,16 @@ impl Hub {
 
     /// The bot's instructions, for showing and editing.
     pub async fn instructions(&self, bot: String) -> Result<String, HubError> {
-        Ok(self
-            .call(Command::Instructions { bot })
-            .await?
-            .unwrap_or_default())
+        reply(self.client.instructions(bot).await)
     }
 
     /// The engines a bot on this hub can have. Ask each time the list is
     /// shown: `ready` changes when a harness is installed or a key stored.
     pub async fn engines(&self) -> Result<Vec<EngineChoice>, HubError> {
-        match self.client.call(Command::Engines).await? {
-            ServerMessage::Engines { engines, .. } => Ok(engines
-                .into_iter()
-                .map(|e| EngineChoice {
-                    name: e.name,
-                    // A remote agent made from a device needs a model and a
-                    // key as a provider does.
-                    provider: e.kind != mphant_protocol::EngineKind::Harness,
-                    ready: e.ready,
-                    capabilities: e.capabilities.into(),
-                })
-                .collect()),
-            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
-            _ => Ok(Vec::new()),
-        }
+        Ok(reply(self.client.engines().await)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
     }
 
     /// How much of each engine's usage windows is used, as the engines
@@ -1737,29 +1817,10 @@ impl Hub {
     /// any. Nothing is asked of them, so it is cheap to ask again, e.g.
     /// every minute while it is shown. Needs a hub of protocol 11.
     pub async fn usage(&self) -> Result<Vec<EngineUsage>, HubError> {
-        match self.client.call(Command::Usage).await? {
-            ServerMessage::Usage { engines, .. } => Ok(engines
-                .into_iter()
-                .map(|e| EngineUsage {
-                    engine: e.engine,
-                    as_of: e.as_of,
-                    windows: e
-                        .windows
-                        .into_iter()
-                        .map(|w| UsageWindow {
-                            minutes: w.minutes,
-                            models: w.models,
-                            used_percent: w.used_percent,
-                            resets_at: w.resets_at,
-                        })
-                        .collect(),
-                })
-                .collect()),
-            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
-            other => Err(HubError::Refused {
-                message: format!("unexpected answer: {other:?}"),
-            }),
-        }
+        Ok(reply(self.client.usage().await)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
     }
 
     /// Stores a secret in the hub's vault. A provider's API key is the
@@ -1773,25 +1834,13 @@ impl Hub {
     /// The speech-to-speech model this hub uses for calls, if one is
     /// chosen. Without one, calls cannot be placed.
     pub async fn voice(&self) -> Result<Option<VoiceSettings>, HubError> {
-        match self.client.call(Command::Voice).await? {
-            ServerMessage::Voice { voice, .. } => Ok(voice.map(|v| VoiceSettings {
-                engine: v.engine,
-                model: v.model,
-                voice: v.voice,
-            })),
-            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
-            _ => Ok(None),
-        }
+        Ok(reply(self.client.voice().await)?.map(Into::into))
     }
 
     /// Chooses the voice model, or none. The provider's API key is the
     /// secret named like its engine; store it with `set_secret` first.
     pub async fn set_voice(&self, voice: Option<VoiceSettings>) -> Result<(), HubError> {
-        let voice = voice.map(|v| mphant_protocol::VoiceSettings {
-            engine: v.engine,
-            model: v.model,
-            voice: v.voice,
-        });
+        let voice = voice.map(Into::into);
         self.call(Command::SetVoice { voice }).await?;
         Ok(())
     }
@@ -1799,46 +1848,10 @@ impl Hub {
     /// The hub's catalogue of connectors with where each stands, then the
     /// apps written by hand. Read-only devices may ask.
     pub async fn connectors(&self) -> Result<Vec<Connector>, HubError> {
-        use mphant_protocol::ConnectorState as State;
-        match self.client.call(Command::Connectors).await? {
-            ServerMessage::Connectors { connectors, .. } => Ok(connectors
-                .into_iter()
-                .map(|c| Connector {
-                    name: c.name,
-                    title: c.title,
-                    description: c.description,
-                    kind: c.kind,
-                    custom: c.custom,
-                    state: match c.state {
-                        State::NotAdded => ConnectorState::NotAdded,
-                        State::NeedsSignIn => ConnectorState::NeedsSignIn,
-                        State::Ready => ConnectorState::Ready,
-                        State::Failing => ConnectorState::Failing,
-                        State::Unknown => ConnectorState::Unknown,
-                    },
-                    problem: c.problem,
-                    runs: c.runs,
-                    requires: c.requires,
-                    source: c.source,
-                    secrets: c
-                        .secrets
-                        .into_iter()
-                        .map(|s| ConnectorSecret {
-                            key: s.key,
-                            label: s.label,
-                            help: s.help,
-                            link: s.link,
-                            optional: s.optional,
-                            set: s.set,
-                        })
-                        .collect(),
-                    oauth: c.oauth,
-                    signed_in: c.signed_in,
-                })
-                .collect()),
-            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
-            _ => Ok(Vec::new()),
-        }
+        Ok(reply(self.client.connectors().await)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
     }
 
     /// Starts using a connector of the catalogue.
@@ -1875,24 +1888,7 @@ impl Hub {
     /// Starts signing in to a connector in a browser. Then call
     /// [`Hub::await_sign_in`] to learn how it ended.
     pub async fn sign_in(&self, connector: String) -> Result<SignIn, HubError> {
-        match self.client.call(Command::SignIn { connector }).await? {
-            ServerMessage::SignIn {
-                url,
-                code,
-                redirect,
-                expires,
-                ..
-            } => Ok(SignIn {
-                url,
-                code,
-                redirect,
-                expires,
-            }),
-            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
-            _ => Err(HubError::Protocol {
-                message: "the hub answered a sign-in with something else".into(),
-            }),
-        }
+        reply(self.client.sign_in(connector).await).map(Into::into)
     }
 
     /// Hands the hub the address the browser was sent back to, for a
@@ -1959,22 +1955,10 @@ impl Hub {
     /// The roles a new bot can start from, in the hub's order. Read-only
     /// devices may ask. Needs a hub of protocol 5.
     pub async fn roles(&self) -> Result<Vec<BotRole>, HubError> {
-        match self.client.call(Command::Roles).await? {
-            ServerMessage::Roles { roles, .. } => Ok(roles
-                .into_iter()
-                .map(|r| BotRole {
-                    name: r.name,
-                    title: r.title,
-                    summary: r.summary,
-                    instructions: r.instructions,
-                    connectors: r.connectors,
-                    routines: r.routines.into_iter().map(Routine::from).collect(),
-                    first: r.first,
-                })
-                .collect()),
-            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
-            _ => Ok(Vec::new()),
-        }
+        Ok(reply(self.client.roles().await)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
     }
 
     /// Makes a bot from the role `role` and returns its name and sentences
@@ -1997,23 +1981,11 @@ impl Hub {
         routines: Option<Vec<String>>,
         start: bool,
     ) -> Result<CreatedBot, HubError> {
-        let create = Command::CreateBotFromRole {
-            role,
-            name,
-            title,
-            engine,
-            model,
-            about,
-            routines,
-            start,
-        };
-        match self.client.call(create).await? {
-            ServerMessage::BotCreated { bot, notes, .. } => Ok(CreatedBot { bot, notes }),
-            ServerMessage::Failed { message, .. } => Err(HubError::Refused { message }),
-            other => Err(HubError::Refused {
-                message: format!("unexpected answer: {other:?}"),
-            }),
-        }
+        let created = self
+            .client
+            .create_bot_from_role(role, name, title, engine, model, about, routines, start)
+            .await;
+        reply(created).map(Into::into)
     }
 
     /// Starts a voice call with a bot. One call at a time per hub. Once it
@@ -2181,10 +2153,7 @@ impl Hub {
     /// the user may read and correct. A device paired read-only can read
     /// it.
     pub async fn memory(&self, bot: String) -> Result<String, HubError> {
-        Ok(self
-            .call(Command::Memory { bot })
-            .await?
-            .unwrap_or_default())
+        reply(self.client.memory(bot).await)
     }
 
     /// Replaces what the bot remembers; at most `max_notes_bytes()` of
@@ -2200,7 +2169,7 @@ impl Hub {
     /// What every bot on this hub is told about the user: the hub's
     /// `USER.md`.
     pub async fn user_notes(&self) -> Result<String, HubError> {
-        Ok(self.call(Command::UserNotes).await?.unwrap_or_default())
+        reply(self.client.user_notes().await)
     }
 
     /// Replaces what every bot on this hub is told about the user; at most
@@ -2440,5 +2409,95 @@ mod tests {
                 description: "Triage the inbox.".into(),
             }
         );
+    }
+
+    #[test]
+    fn engines_other_than_harnesses_need_a_model_and_key() {
+        use mphant_protocol::EngineKind;
+        let engine = |kind| {
+            EngineChoice::from(mphant_protocol::EngineChoice {
+                name: "e".into(),
+                kind,
+                ready: true,
+                capabilities: mphant_protocol::Capabilities {
+                    shell: true,
+                    ..Default::default()
+                },
+            })
+        };
+        assert!(!engine(EngineKind::Harness).provider);
+        assert!(engine(EngineKind::Provider).provider);
+        assert!(engine(EngineKind::Remote).provider);
+        let harness = engine(EngineKind::Harness);
+        assert!(harness.ready && harness.capabilities.shell && !harness.capabilities.files);
+    }
+
+    #[test]
+    fn usage_keeps_its_windows() {
+        let usage = EngineUsage::from(mphant_protocol::EngineUsage {
+            engine: "claude".into(),
+            as_of: 7,
+            windows: vec![mphant_protocol::UsageWindow {
+                minutes: 10080,
+                models: Some("Opus".into()),
+                used_percent: 12,
+                resets_at: None,
+            }],
+        });
+        assert_eq!(
+            usage,
+            EngineUsage {
+                engine: "claude".into(),
+                as_of: 7,
+                windows: vec![UsageWindow {
+                    minutes: 10080,
+                    models: Some("Opus".into()),
+                    used_percent: 12,
+                    resets_at: None,
+                }],
+            }
+        );
+    }
+
+    #[test]
+    fn connectors_keep_their_state_and_secrets() {
+        let connector: mphant_protocol::Connector = serde_json::from_value(serde_json::json!({
+            "name": "notion", "title": "Notion", "state": "some_new_state",
+            "secrets": [{"key": "token", "label": "API key", "set": true}],
+            "oauth": true,
+        }))
+        .unwrap();
+        let connector = Connector::from(connector);
+        assert!(matches!(connector.state, ConnectorState::Unknown));
+        assert_eq!(connector.secrets.len(), 1);
+        let secret = &connector.secrets[0];
+        assert_eq!((secret.key.as_str(), secret.set), ("token", true));
+        assert!(connector.oauth && !connector.signed_in && !connector.custom);
+        let failing = mphant_protocol::Connector {
+            state: mphant_protocol::ConnectorState::Failing,
+            problem: Some("it stopped".into()),
+            ..serde_json::from_value(serde_json::json!({
+                "name": "x", "title": "X", "state": "ready",
+            }))
+            .unwrap()
+        };
+        let failing = Connector::from(failing);
+        assert!(matches!(failing.state, ConnectorState::Failing));
+        assert_eq!(failing.problem.as_deref(), Some("it stopped"));
+    }
+
+    #[test]
+    fn roles_keep_their_routines_with_a_schedule() {
+        let role: mphant_protocol::BotRole = serde_json::from_value(serde_json::json!({
+            "name": "secretary", "title": "Secretary",
+            "routines": [{"name": "inbox", "what": "Read the inbox.", "at": "08:00",
+                          "days": ["mon"], "report": true}],
+        }))
+        .unwrap();
+        let role = BotRole::from(role);
+        assert_eq!(role.name, "secretary");
+        assert_eq!(role.routines.len(), 1);
+        assert_eq!(role.routines[0].schedule, "08:00 mon");
+        assert!(role.routines[0].report);
     }
 }
