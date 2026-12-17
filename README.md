@@ -109,7 +109,7 @@ is the whole design, and [design/app](design/app) holds the mockups.
 | Platform | App | Hub | How you get it |
 | --- | --- | --- | --- |
 | macOS 14 or later, Apple silicon | Miniphant.app, with an embedded Ghostty terminal; it carries the hub and runs it | yes | the installer, the disk image, or Homebrew |
-| Linux, arm64 and x86_64 | GTK 4 and libadwaita, with a VTE terminal, as a Flatpak | yes, as a systemd user service | the installer; the published Flatpak is arm64 only so far, x86_64 builds from source |
+| Linux, arm64 and x86_64 | GTK 4 and libadwaita, with a VTE terminal, as a Flatpak | yes, as a systemd user service | the installer |
 | Android 8 or later | Jetpack Compose | no | the APK |
 | iOS | SwiftUI, phone first | no | builds from source with Xcode ([ios/README.md](ios/README.md)); not distributed yet |
 | Any terminal | `mph`, the command line | | with the hub, or `cargo install` |
@@ -132,7 +132,7 @@ curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh
 
 It checks every download against the release's checksums and installs, for
 your user, `mphd` and `mph` and, on a desktop, the app: Miniphant.app on a
-Mac, the Flatpak on Linux (the published one is arm64 so far; it says what
+Mac, the Flatpak on Linux (it says what
 is missing). On Linux the hub runs as a systemd user service. Then open
 Miniphant: on a Mac choose **Run the hub**, on Linux **Use the hub on this
 computer**. Choose **New bot**, pick an engine you use, and say something.
@@ -153,7 +153,7 @@ brew install shohei81/tap/miniphant               # or the hub alone, built from
 ```
 
 **Android** (8 or later): open
-[Miniphant-0.1.2-debug-signed.apk](https://github.com/shohei81/miniphant/releases/download/v0.1.2/Miniphant-0.1.2-debug-signed.apk)
+[Miniphant-0.1.3-debug-signed.apk](https://github.com/shohei81/miniphant/releases/download/v0.1.3/Miniphant-0.1.3-debug-signed.apk)
 on the phone and allow your browser to install it. Then, in the Mac app,
 Settings › Devices › Pair a phone shows a code to scan with **Pair a
 machine**.
@@ -826,15 +826,13 @@ Early. Nobody uses it day to day yet.
 - Voice calls have only run against a scripted provider, never a real one or
   a real microphone. The `openai-agents` engine has only run against a
   scripted server.
-- The latest release, 0.1.2, is a pre-release, as were 0.1.0 and 0.1.1. Its
-  Mac app is ad-hoc signed and not notarized, its APK debug-signed, and its
-  Flatpak is for arm64 only; the x86_64 Flatpak builds from source
-  ([docs/packaging.md](docs/packaging.md#the-linux-app)) but is not
-  published yet. Releases were built on a Mac by hand; the release workflow
-  (`.github/workflows/release.yml`) has not run on GitHub yet.
-  `packaging/release-all.sh` builds and checks a whole release on a Mac,
+- The latest release, 0.1.3, is a pre-release, as were 0.1.0 to 0.1.2. Its
+  Mac app is ad-hoc signed and not notarized and its APK debug-signed; it
+  has Flatpaks for arm64 and x86_64. Releases are built on a Mac by
+  `packaging/release-all.sh`, which builds and checks a whole release,
   signed once there is a Developer ID and a release key
-  ([docs/releasing.md](docs/releasing.md)).
+  ([docs/releasing.md](docs/releasing.md)); the release workflow
+  (`.github/workflows/release.yml`) has not run on GitHub yet.
 - The iOS app (`ios/`) builds from source with Xcode and is not
   distributed; it has not been built with Xcode or run on a phone yet
   ([ios/README.md](ios/README.md)).

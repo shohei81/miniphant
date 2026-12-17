@@ -103,9 +103,9 @@ What it cannot do, it says:
 
 - Without `flatpak` it skips the app; install flatpak
   (`sudo apt install flatpak`, `sudo dnf install flatpak`) and run it again.
-- The releases have a Flatpak for arm64 only so far. On x86_64 build it from
-  source ([packaging.md](packaging.md#the-linux-app)), or on an arm64 machine
-  with Docker with `packaging/linux/flatpak-x86_64.sh`.
+- The releases have a Flatpak for arm64 and, from 0.1.3, for x86_64. For
+  0.1.2 and earlier on x86_64, build it from source
+  ([packaging.md](packaging.md#the-linux-app)).
 - Without a systemd user session (a container, some WSL setups) run it with
   `--no-service` and start `mphd` yourself.
 
@@ -115,7 +115,7 @@ The hub starts when you log in. For it to run while you are logged out:
 ## On Android
 
 Download the APK on the phone and open it:
-[Miniphant-0.1.2-debug-signed.apk](https://github.com/shohei81/miniphant/releases/download/v0.1.2/Miniphant-0.1.2-debug-signed.apk)
+[Miniphant-0.1.3-debug-signed.apk](https://github.com/shohei81/miniphant/releases/download/v0.1.3/Miniphant-0.1.3-debug-signed.apk)
 (the [landing page](https://shohei81.github.io/miniphant/#download) has a
 QR code for it). Android asks you to allow installing apps from your
 browser; allow it for this install. It needs Android 8 or later.
@@ -131,7 +131,7 @@ or set the variable beside each.
 
 | Option | Variable | Default |
 | --- | --- | --- |
-| `--version v0.1.2` | `MINIPHANT_VERSION` | The latest release, or the newest pre-release while there is no release |
+| `--version v0.1.3` | `MINIPHANT_VERSION` | The latest release, or the newest pre-release while there is no release |
 | `--app`, `--no-app` | `MINIPHANT_APP=yes\|no` | Yes on a Mac and on a Linux desktop |
 | `--app-dir DIR` | `MINIPHANT_APP_DIR` | `/Applications`, or `~/Applications` |
 | `--bin DIR` | `MINIPHANT_BIN` | `~/.local/bin` |
