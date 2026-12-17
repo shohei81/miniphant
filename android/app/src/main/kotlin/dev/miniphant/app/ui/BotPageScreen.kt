@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import dev.miniphant.app.BotKey
 import dev.miniphant.app.Days
 import dev.miniphant.app.Flipped
+import dev.miniphant.app.HubChoice
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
@@ -372,30 +373,26 @@ private fun EngineChoiceSelect(
 
 /**
  * The switches of one choice on a bot's page, its skills or its connectors,
- * while the hub's list of bots says [hub]. Each flip is sent with [set] in
- * the order made, so the last one decides; a refusal is shown and puts the
- * switches back.
+ * while the hub's list of bots says what [hub] reads. Each flip is sent with
+ * [set] in the order made, so the last one decides; a refusal is shown and
+ * puts the switches back.
  */
 private class PageSwitches(
     private val commands: Commands,
-    private val hub: State<List<String>?>,
+    private val hub: () -> HubChoice,
     private val set: State<suspend (List<String>?) -> Unit>,
 ) {
     private var switches by mutableStateOf(Switches())
     private val order = Mutex()
 
     /** What the switches show: null for every one. */
-    val shown: List<String>? get() = switches.shown(hub.value)
-
-    fun heard() {
-        switches = switches.heard()
-    }
+    val shown: List<String>? get() = switches.shown(hub())
 
     /** The switch for every one set to [on], with [all] the machine has. */
-    fun every(on: Boolean, all: List<String>) = choose(switches.every(on, hub.value, all))
+    fun every(on: Boolean, all: List<String>) = choose(switches.every(on, hub(), all))
 
     /** The switch of [name] set to [on]. */
-    fun one(name: String, on: Boolean, all: List<String>) = choose(switches.one(name, on, hub.value, all))
+    fun one(name: String, on: Boolean, all: List<String>) = choose(switches.one(name, on, hub(), all))
 
     private fun choose(flipped: Flipped) {
         switches = flipped.switches
@@ -404,27 +401,40 @@ private class PageSwitches(
             try {
                 order.withLock { set.value(flip.names) }
             } catch (refusal: HubException) {
-                switches = switches.refused(flip.number, hub.value)
+                switches = switches.refused(flip.number, hub())
                 throw refusal
             }
-            switches = switches.answered(hub.value)
+            switches = switches.answered(hub())
         }
     }
 }
 
+/**
+ * The switches for what [choice] picks out of a bot, [bot] as the page draws
+ * it. They read the hub's list as it last came, which the page may not have
+ * drawn yet: a flip answered between the two would otherwise be weighed
+ * against an older list than the hub has sent.
+ */
 @Composable
 private fun rememberPageSwitches(
+    hubs: HubRepository,
     key: BotKey,
-    hub: List<String>?,
+    bot: Bot,
+    choice: (Bot) -> List<String>?,
     commands: Commands,
     set: suspend (List<String>?) -> Unit,
 ): PageSwitches {
-    // What the hub's list of bots says now, for flips answered later.
-    val heard = rememberUpdatedState(hub)
+    val drawn = rememberUpdatedState(choice(bot))
     val sending = rememberUpdatedState(set)
-    val switches = remember(key) { PageSwitches(commands, heard, sending) }
-    LaunchedEffect(switches, hub) { switches.heard() }
-    return switches
+    return remember(key) {
+        val hub = {
+            val machine = hubs.machines.value.find { it.id == key.machineId }
+            val now = machine?.bots?.find { it.name == key.name }
+            // Once the hub has dropped the bot, the page is about to go too.
+            HubChoice(if (now == null) drawn.value else choice(now), machine?.botLists ?: 0)
+        }
+        PageSwitches(commands, hub, sending)
+    }
 }
 
 /** A row's switch, or nothing to touch on a read-only phone. */
@@ -458,7 +468,7 @@ private fun MayFollow(hubs: HubRepository, machine: MachineState, bot: Bot, comm
     LaunchedEffect(connected) {
         if (connected) commands.ask { hubs.skills(machine.id) }?.let { all = it }
     }
-    val switches = rememberPageSwitches(key, bot.skills, commands) { hubs.setBotSkills(key, it) }
+    val switches = rememberPageSwitches(hubs, key, bot, Bot::skills, commands) { hubs.setBotSkills(key, it) }
 
     SettingsGroup(stringResource(R.string.bot_skills)) {
         val skills = all
@@ -521,7 +531,7 @@ private fun MayTouch(
     val able = machine.controllable
     val present = list.filter { it.custom || it.state != ConnectorState.NOT_ADDED }
     val names = present.map { it.name }
-    val switches = rememberPageSwitches(key, bot.connectors, commands) {
+    val switches = rememberPageSwitches(hubs, key, bot, Bot::connectors, commands) {
         hubs.setBotConnectors(key, it)
         askAgain()
     }

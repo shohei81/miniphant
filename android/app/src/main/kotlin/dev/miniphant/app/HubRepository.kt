@@ -78,6 +78,12 @@ data class MachineState(
     val snapshot: Machine?,
     /** The machine's bots, kept and dropped like [snapshot]. Null until the hub has listed them. */
     val bots: List<Bot>?,
+    /**
+     * The number of the hub's last list of [bots], the lists of every hub
+     * numbered as they come: one numbered higher came later, so a list sent
+     * after an answer is told from one sent before it.
+     */
+    val botLists: Int = 0,
     /** What waits for a decision on this machine, kept and dropped like [snapshot]. */
     val approvals: List<Approval>,
     /** The relay chosen for this machine on this phone, used over [hubRelay]. */
@@ -142,6 +148,9 @@ class HubRepository(
     private val lock = Any()
     private val connections = HashMap<String, Connection>()
     private val state = MutableStateFlow(emptyList<MachineState>())
+
+    /** How many lists of bots the hubs have sent, numbering each [MachineState.botLists]. Guarded by [lock]. */
+    private var listsHeard = 0
 
     private val conversations = MutableStateFlow(emptyMap<BotKey, List<ChatMessage>>())
 
@@ -859,7 +868,7 @@ class HubRepository(
         override fun botsChanged(bots: List<Bot>) {
             synchronized(lock) {
                 if (!active) return
-                update(id) { it.copy(bots = bots) }
+                update(id) { it.copy(bots = bots, botLists = ++listsHeard) }
                 // A removed bot's conversation is gone on the hub as well.
                 conversations.value = conversations.value.filterKeys { chat ->
                     chat.machineId != id || bots.any { it.name == chat.name }
