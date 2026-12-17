@@ -303,7 +303,7 @@ pub(crate) fn bound(
 
 /// Why the client named `name` is refused, with the commands that make it
 /// again for the bot there now, or `None` when its bot is still its own.
-fn refusal(
+pub(crate) fn refusal(
     home: &Path,
     kind: &str,
     name: &str,

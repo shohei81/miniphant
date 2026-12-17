@@ -223,19 +223,7 @@ impl McpClient {
         let refused = bots::bound(home, &bot, incarnation, created)
             .err()
             .map(|e| format!("{e:#}"));
-        let mut remake = format!(
-            "mphd mcp {kind} new {} --bot {} --tools {}",
-            shell_word(&name),
-            shell_word(&bot),
-            shell_word(&tools.join(","))
-        );
-        for uri in redirects {
-            remake.push_str(" --redirect ");
-            remake.push_str(&shell_word(uri));
-        }
-        if secret {
-            remake.push_str(" --secret");
-        }
+        let remake = mcp::new_command(kind, &name, &bot, tools, redirects, secret);
         Self {
             name,
             bot,
@@ -243,17 +231,6 @@ impl McpClient {
             refused,
             remake,
         }
-    }
-}
-
-/// `word` as one word to a POSIX shell: as it is when nothing in it is
-/// special, else single-quoted.
-fn shell_word(word: &str) -> String {
-    let plain = |b: u8| b.is_ascii_alphanumeric() || b"_-.,/:@%+=".contains(&b);
-    if !word.is_empty() && word.bytes().all(plain) {
-        word.to_owned()
-    } else {
-        format!("'{}'", word.replace('\'', r"'\''"))
     }
 }
 
@@ -575,11 +552,7 @@ fn remote(home: &Path) -> Remote {
         let Some(reason) = &client.refused else {
             continue;
         };
-        let revoke = format!(
-            "mphd mcp {} revoke {}",
-            client.kind,
-            shell_word(&client.name)
-        );
+        let revoke = mcp::revoke_command(client.kind, &client.name);
         let exists = bots::dir(home, &client.bot).is_ok_and(|dir| dir.join("bot.toml").is_file());
         if !exists {
             warn(
@@ -1883,13 +1856,133 @@ mod tests {
         std::fs::remove_dir_all(home).unwrap();
     }
 
+    /// The commands in the hub's log line refusing `client`, read from the
+    /// registries as the hub reads them.
+    fn hub_commands(home: &Path, client: &McpClient) -> String {
+        let (incarnation, created) = match client.kind {
+            "token" => {
+                let c = mcp::list(home).unwrap();
+                let c = c.into_iter().find(|c| c.name == client.name).unwrap();
+                (c.bot_incarnation, c.created)
+            }
+            _ => {
+                let c = oauth_server::load(home).unwrap().clients;
+                let c = c.into_iter().find(|c| c.name == client.name).unwrap();
+                (c.bot_incarnation, c.created)
+            }
+        };
+        let line = mcp::refusal(
+            home,
+            client.kind,
+            &client.name,
+            &client.bot,
+            incarnation.as_deref(),
+            created,
+        )
+        .unwrap();
+        line.split_once("make it again: ").unwrap().1.to_owned()
+    }
+
+    /// Doctor's fix for each refused client gives the very commands the
+    /// hub's log does: both of them where the bot is there, the revoke
+    /// alone where it is gone.
+    fn fixes_match_the_hub(home: &Path, report: &Remote) {
+        let refused: Vec<_> = report
+            .clients
+            .iter()
+            .filter(|c| c.refused.is_some())
+            .collect();
+        assert!(!refused.is_empty());
+        assert_eq!(
+            refused.len(),
+            report.warnings.len(),
+            "{:?}",
+            report.warnings
+        );
+        for (client, warning) in refused.iter().zip(&report.warnings) {
+            let hub = hub_commands(home, client);
+            let (revoke, remake) = hub.split_once(", then ").unwrap();
+            let revoke = revoke.trim_matches('`');
+            let remake = remake.trim_matches('`');
+            if warning.problem.contains("which no longer exists") {
+                assert_eq!(warning.hint, revoke);
+            } else {
+                assert!(
+                    warning
+                        .hint
+                        .contains(&format!("make it again: {hub}, and give")),
+                    "{} vs {hub}",
+                    warning.hint
+                );
+            }
+            assert_eq!(client.remake, remake);
+        }
+    }
+
     #[test]
-    fn shell_words_are_quoted_only_when_they_must_be() {
-        assert_eq!(shell_word("remember,share"), "remember,share");
-        assert_eq!(shell_word("https://x.example/cb"), "https://x.example/cb");
-        assert_eq!(shell_word(""), "''");
-        assert_eq!(shell_word("a b"), "'a b'");
-        assert_eq!(shell_word("it's"), r"'it'\''s'");
-        assert_eq!(shell_word("$(x)"), "'$(x)'");
+    fn fixes_give_the_hubs_commands_when_replaced_legacy_or_deleted() {
+        let home = temp("fixes");
+        write(&home.join("bots/pal/bot.toml"), "");
+        let tools = ["remember".to_owned(), "share".to_owned()];
+        mcp::new_token(&home, "grok", "pal", &tools).unwrap();
+        mcp::new_oauth_client(
+            &home,
+            "gpt",
+            "pal",
+            &tools,
+            &["https://x.example/cb?a=1&b=it's".to_owned()],
+            true,
+        )
+        .unwrap();
+        mcp::new_oauth_client(
+            &home,
+            "web",
+            "pal",
+            &tools,
+            &["https://w.example/cb".to_owned()],
+            false,
+        )
+        .unwrap();
+
+        // Replaced by hand.
+        std::fs::remove_dir_all(home.join("bots/pal")).unwrap();
+        write(&home.join("bots/pal/bot.toml"), "");
+        fixes_match_the_hub(&home, &remote(&home));
+
+        // Deleted.
+        std::fs::remove_dir_all(home.join("bots/pal")).unwrap();
+        fixes_match_the_hub(&home, &remote(&home));
+
+        // Legacy: no incarnation, made before the bot there now.
+        write(&home.join("bots/pal/bot.toml"), "");
+        let mut clients: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(home.join("mcp-clients.json")).unwrap())
+                .unwrap();
+        for c in clients.as_array_mut().unwrap() {
+            c.as_object_mut().unwrap().remove("bot_incarnation");
+            c["created"] = 0.into();
+        }
+        write(&home.join("mcp-clients.json"), &clients.to_string());
+        let mut oauth: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(home.join("mcp-oauth.json")).unwrap())
+                .unwrap();
+        for c in oauth["clients"].as_array_mut().unwrap() {
+            c.as_object_mut().unwrap().remove("bot_incarnation");
+            c["created"] = 0.into();
+        }
+        write(&home.join("mcp-oauth.json"), &oauth.to_string());
+        let legacy = remote(&home);
+        assert!(
+            legacy
+                .warnings
+                .iter()
+                .all(|w| w.problem.contains("before Miniphant"))
+        );
+        fixes_match_the_hub(&home, &legacy);
+
+        // Legacy and deleted.
+        std::fs::remove_dir_all(home.join("bots/pal")).unwrap();
+        fixes_match_the_hub(&home, &remote(&home));
+        std::fs::remove_dir_all(home).unwrap();
     }
 }
