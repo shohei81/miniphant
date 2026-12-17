@@ -1,5 +1,9 @@
 //! Commands whose answer the client reads for the caller. Each returns the
 //! connection's error outside and the hub's refusal, in its words, inside.
+//!
+//! The readings themselves are functions over the hub's answer, for a
+//! caller that sends through a [`crate::Connection`]: each takes an
+//! answer of another kind for [`Error::Protocol`].
 
 use mphant_protocol::{
     BotRole, ChatMessage, Command, Connector, DiffTurn, EngineChoice, EngineUsage, FileBody,
@@ -76,7 +80,10 @@ pub struct Created {
     pub notes: Vec<String>,
 }
 
-type Reply<T> = Result<std::result::Result<T, String>>;
+/// What the hub answered: the reading, or its refusal in its words; the
+/// error outside is the connection's, or [`Error::Protocol`] for an answer
+/// of another kind.
+pub type Reply<T> = Result<std::result::Result<T, String>>;
 
 impl Client {
     /// Runs a command the hub answers with no more than a sentence: `None`
@@ -276,14 +283,25 @@ fn read<T>(
     }
 }
 
-fn notice_shown(answer: ServerMessage) -> Reply<Option<u64>> {
+/// The answer to a command that answers `Done` and nothing else.
+pub fn done(answer: ServerMessage) -> Reply<()> {
+    read(answer, "a command", |answer| match answer {
+        ServerMessage::Done { .. } => Ok(()),
+        other => Err(other),
+    })
+}
+
+/// The answer to [`Command::Notify`]: the notice's id, as in
+/// [`Client::notify`].
+pub fn notice_shown(answer: ServerMessage) -> Reply<Option<u64>> {
     read(answer, "a notice", |answer| match answer {
         ServerMessage::Done { notice, .. } => Ok(notice),
         other => Err(other),
     })
 }
 
-fn opened(answer: ServerMessage) -> Reply<Opened> {
+/// The answer to [`Command::NewSession`].
+pub fn opened(answer: ServerMessage) -> Reply<Opened> {
     read(answer, "a new session", |answer| match answer {
         ServerMessage::SessionOpened {
             session, unsent, ..
@@ -292,14 +310,16 @@ fn opened(answer: ServerMessage) -> Reply<Opened> {
     })
 }
 
-fn asked(answer: ServerMessage) -> Reply<Option<Question>> {
+/// The answer to [`Command::Question`].
+pub fn asked(answer: ServerMessage) -> Reply<Option<Question>> {
     read(answer, "a question", |answer| match answer {
         ServerMessage::Question { question, .. } => Ok(question),
         other => Err(other),
     })
 }
 
-fn answered(answer: ServerMessage) -> Reply<Answered> {
+/// The answer to [`Command::Answer`].
+pub fn answered(answer: ServerMessage) -> Reply<Answered> {
     read(answer, "an answer", |answer| match answer {
         ServerMessage::Done { .. } => Ok(Answered::Pressed),
         ServerMessage::Question { question, .. } => Ok(Answered::Changed(question)),
@@ -307,7 +327,8 @@ fn answered(answer: ServerMessage) -> Reply<Answered> {
     })
 }
 
-fn folder(answer: ServerMessage) -> Reply<Folder> {
+/// The answer to [`Command::Files`].
+pub fn folder(answer: ServerMessage) -> Reply<Folder> {
     read(answer, "a folder", |answer| match answer {
         ServerMessage::Files {
             path,
@@ -323,7 +344,8 @@ fn folder(answer: ServerMessage) -> Reply<Folder> {
     })
 }
 
-fn file_text(answer: ServerMessage) -> Reply<FileText> {
+/// The answer to [`Command::ReadFile`].
+pub fn file_text(answer: ServerMessage) -> Reply<FileText> {
     read(answer, "a file", |answer| match answer {
         ServerMessage::FileText {
             path, size, body, ..
@@ -332,21 +354,25 @@ fn file_text(answer: ServerMessage) -> Reply<FileText> {
     })
 }
 
-fn changes(answer: ServerMessage) -> Reply<Changes> {
+/// The answer to [`Command::Diff`].
+pub fn changes(answer: ServerMessage) -> Reply<Changes> {
     read(answer, "a diff", |answer| match answer {
         ServerMessage::Diff { files, turns, .. } => Ok(Changes { files, turns }),
         other => Err(other),
     })
 }
 
-fn skills(answer: ServerMessage) -> Reply<Vec<SkillInfo>> {
+/// The answer to [`Command::Skills`].
+pub fn skills(answer: ServerMessage) -> Reply<Vec<SkillInfo>> {
     read(answer, "the skills", |answer| match answer {
         ServerMessage::Skills { skills, .. } => Ok(skills),
         other => Err(other),
     })
 }
 
-fn ran(answer: ServerMessage) -> Reply<Option<String>> {
+/// The answer to a command that answers `Done`, or the text it said, as
+/// in [`Client::run`].
+pub fn ran(answer: ServerMessage) -> Reply<Option<String>> {
     read(answer, "a command", |answer| match answer {
         ServerMessage::Done { .. } => Ok(None),
         ServerMessage::Text { text, .. } => Ok(Some(text)),
@@ -354,63 +380,73 @@ fn ran(answer: ServerMessage) -> Reply<Option<String>> {
     })
 }
 
-fn said(answer: ServerMessage) -> Reply<String> {
+/// The answer to a reading that answers with text, such as
+/// [`Command::Read`].
+pub fn said(answer: ServerMessage) -> Reply<String> {
     read(answer, "a reading", |answer| match answer {
         ServerMessage::Text { text, .. } => Ok(text),
         other => Err(other),
     })
 }
 
-fn history(answer: ServerMessage) -> Reply<Vec<ChatMessage>> {
+/// The answer to [`Command::History`].
+pub fn history(answer: ServerMessage) -> Reply<Vec<ChatMessage>> {
     read(answer, "a bot's history", |answer| match answer {
         ServerMessage::History { messages, .. } => Ok(messages),
         other => Err(other),
     })
 }
 
-fn session_history(answer: ServerMessage) -> Reply<Vec<ChatMessage>> {
+/// The answer to [`Command::SessionChat`].
+pub fn session_history(answer: ServerMessage) -> Reply<Vec<ChatMessage>> {
     read(answer, "a session's chat", |answer| match answer {
         ServerMessage::SessionHistory { messages, .. } => Ok(messages),
         other => Err(other),
     })
 }
 
-fn retrying(answer: ServerMessage) -> Reply<u64> {
+/// The answer to [`Command::Retry`].
+pub fn retrying(answer: ServerMessage) -> Reply<u64> {
     read(answer, "a retry", |answer| match answer {
         ServerMessage::Retrying { seq, .. } => Ok(seq),
         other => Err(other),
     })
 }
 
-fn engines(answer: ServerMessage) -> Reply<Vec<EngineChoice>> {
+/// The answer to [`Command::Engines`].
+pub fn engines(answer: ServerMessage) -> Reply<Vec<EngineChoice>> {
     read(answer, "the engines", |answer| match answer {
         ServerMessage::Engines { engines, .. } => Ok(engines),
         other => Err(other),
     })
 }
 
-fn usage(answer: ServerMessage) -> Reply<Vec<EngineUsage>> {
+/// The answer to [`Command::Usage`].
+pub fn usage(answer: ServerMessage) -> Reply<Vec<EngineUsage>> {
     read(answer, "the usage", |answer| match answer {
         ServerMessage::Usage { engines, .. } => Ok(engines),
         other => Err(other),
     })
 }
 
-fn voice(answer: ServerMessage) -> Reply<Option<VoiceSettings>> {
+/// The answer to [`Command::Voice`].
+pub fn voice(answer: ServerMessage) -> Reply<Option<VoiceSettings>> {
     read(answer, "the voice", |answer| match answer {
         ServerMessage::Voice { voice, .. } => Ok(voice),
         other => Err(other),
     })
 }
 
-fn connectors(answer: ServerMessage) -> Reply<Vec<Connector>> {
+/// The answer to [`Command::Connectors`].
+pub fn connectors(answer: ServerMessage) -> Reply<Vec<Connector>> {
     read(answer, "the connectors", |answer| match answer {
         ServerMessage::Connectors { connectors, .. } => Ok(connectors),
         other => Err(other),
     })
 }
 
-fn sign_in(answer: ServerMessage) -> Reply<SignIn> {
+/// The answer to [`Command::SignIn`].
+pub fn sign_in(answer: ServerMessage) -> Reply<SignIn> {
     read(answer, "a sign-in", |answer| match answer {
         ServerMessage::SignIn {
             url,
@@ -428,14 +464,16 @@ fn sign_in(answer: ServerMessage) -> Reply<SignIn> {
     })
 }
 
-fn roles(answer: ServerMessage) -> Reply<Vec<BotRole>> {
+/// The answer to [`Command::Roles`].
+pub fn roles(answer: ServerMessage) -> Reply<Vec<BotRole>> {
     read(answer, "the roles", |answer| match answer {
         ServerMessage::Roles { roles, .. } => Ok(roles),
         other => Err(other),
     })
 }
 
-fn created(answer: ServerMessage) -> Reply<Created> {
+/// The answer to [`Command::CreateBotFromRole`].
+pub fn created(answer: ServerMessage) -> Reply<Created> {
     read(answer, "a bot from a role", |answer| match answer {
         ServerMessage::BotCreated { bot, notes, .. } => Ok(Created { bot, notes }),
         other => Err(other),
@@ -448,6 +486,7 @@ mod tests {
         Capabilities, Choice, ConnectorState, EngineKind, FileKind, Role, UsageWindow,
     };
 
+    use super::done as done_reading;
     use super::*;
 
     fn done() -> ServerMessage {
@@ -513,6 +552,14 @@ mod tests {
         assert_eq!(ran(done()).unwrap(), Ok(None));
         assert_eq!(ran(text()).unwrap(), Ok(Some("x".to_owned())));
         refuses_and_rejects(ran);
+    }
+
+    #[test]
+    fn done_answers_done_only() {
+        assert_eq!(done_reading(done()).unwrap(), Ok(()));
+        // Text where nothing was to be said is another kind of answer.
+        assert!(matches!(done_reading(text()), Err(Error::Protocol(_))));
+        refuses_and_rejects(done_reading);
     }
 
     #[test]
@@ -689,6 +736,14 @@ mod tests {
     }
 
     #[test]
+    fn a_wrong_kind_of_answer_names_the_command_and_the_answer() {
+        let Err(Error::Protocol(said)) = voice(done()) else {
+            panic!("a Done answered the voice");
+        };
+        assert!(said.starts_with("the voice answered with Done"), "{said}");
+    }
+
+    #[test]
     fn create_bot_from_role_answers_with_the_bot_and_notes() {
         let answer = ServerMessage::BotCreated {
             id: 3,
@@ -709,6 +764,8 @@ mod tests {
     #[test]
     fn notify_answers_with_the_notice_it_showed() {
         let done = |notice| ServerMessage::Done { id: 3, notice };
+        // Text is not a notice shown.
+        assert!(matches!(notice_shown(text()), Err(Error::Protocol(_))));
         assert_eq!(notice_shown(done(Some(17))).unwrap(), Ok(Some(17)));
         // An older hub does not name it.
         assert_eq!(notice_shown(done(None)).unwrap(), Ok(None));

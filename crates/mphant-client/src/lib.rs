@@ -5,7 +5,7 @@ pub mod check;
 mod client;
 pub mod pipe;
 pub mod relay;
-mod replies;
+pub mod replies;
 pub mod steps;
 mod transfer;
 pub mod turn;
