@@ -26,7 +26,10 @@ use crate::store;
 
 /// Problems kept per conversation; older ones are dropped.
 const KEPT: usize = 50;
+/// Characters of a problem's detail kept; the end, where errors say why.
 const MAX_DETAIL_CHARS: usize = 4000;
+/// Leads a detail whose beginning was dropped.
+const CUT: &str = "[…earlier detail cut] ";
 /// Stands where a key or token was.
 const HIDDEN: &str = "[hidden]";
 /// JSON-RPC error code the Agent Client Protocol reserves for "sign in first".
@@ -521,14 +524,19 @@ fn records(bot_dir: &Path) -> Result<Vec<Record>> {
         .collect())
 }
 
+/// The last [`MAX_DETAIL_CHARS`] characters of `detail`, redacted before it
+/// is cut so a key split at the cut cannot survive as a fragment.
+fn shorten(detail: &str) -> String {
+    let detail = redact(detail.trim(), None);
+    match detail.char_indices().rev().nth(MAX_DETAIL_CHARS - 1) {
+        Some((cut, _)) if cut > 0 => format!("{CUT}{}", &detail[cut..]),
+        _ => detail,
+    }
+}
+
 /// Keeps a problem's detail, redacted once more on the way in.
 pub(crate) fn keep(bot_dir: &Path, mut record: Record) -> Result<()> {
-    let mut detail = redact(record.detail.trim(), None);
-    if let Some((cut, _)) = detail.char_indices().nth(MAX_DETAIL_CHARS) {
-        detail.truncate(cut);
-        detail.push('…');
-    }
-    record.detail = detail;
+    record.detail = shorten(&record.detail);
     let mut kept = records(bot_dir)?;
     if kept.len() >= 2 * KEPT {
         kept.drain(..kept.len() - KEPT);
@@ -576,6 +584,45 @@ pub(crate) fn clear(bot_dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shorten_keeps_short_and_exact_details_whole() {
+        assert_eq!(shorten("  short  "), "short");
+        let exact = "a ".repeat(MAX_DETAIL_CHARS / 2);
+        let exact = exact.trim_end().to_owned() + "!";
+        assert_eq!(exact.chars().count(), MAX_DETAIL_CHARS);
+        assert_eq!(shorten(&exact), exact);
+    }
+
+    #[test]
+    fn shorten_keeps_the_tail() {
+        let long = format!("{}the real reason", "x ".repeat(MAX_DETAIL_CHARS));
+        let kept = shorten(&long);
+        assert!(kept.starts_with(CUT));
+        assert!(kept.ends_with("the real reason"));
+        assert_eq!(kept.chars().count(), CUT.chars().count() + MAX_DETAIL_CHARS);
+    }
+
+    #[test]
+    fn shorten_cuts_multibyte_text_on_a_char_boundary() {
+        let long = "é".repeat(MAX_DETAIL_CHARS + 1) + "終";
+        let kept = shorten(&long);
+        let tail = kept.strip_prefix(CUT).unwrap();
+        assert_eq!(tail.chars().count(), MAX_DETAIL_CHARS);
+        assert!(tail.ends_with("é終"));
+    }
+
+    #[test]
+    fn shorten_hides_a_key_split_by_the_cut() {
+        let key = format!("sk-{}", "abcdefghij0123456789".repeat(2));
+        // The cut falls in the middle of the key.
+        let tail = "y ".repeat((MAX_DETAIL_CHARS - 20) / 2);
+        let long = format!("{} {key} {tail}", "x ".repeat(100));
+        let kept = shorten(&long);
+        assert!(kept.starts_with(CUT));
+        assert!(!kept.contains("abcdefghij"), "{kept:.80}");
+        assert!(!kept.contains("0123456789"), "{kept:.80}");
+    }
 
     fn subject(voice: bool) -> Subject {
         Subject {
