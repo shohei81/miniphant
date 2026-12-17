@@ -390,8 +390,8 @@ you have said more since, the message is repeated at the end of the
 conversation first. The error as the hub saw it is kept out of the chat, in
 the bot's directory with keys and tokens removed, and shown when you ask for
 the details: `mph bot details`, or Details under the problem in the Mac,
-iOS and Android apps, as selectable monospace text with Copy (they say so
-when the hub kept none).
+iOS, Android and Linux apps, as selectable monospace text with Copy (the
+Mac, iOS and Android apps say so when the hub kept none).
 
 A bot is a directory of plain files on the hub's machine,
 `~/.mphant/bots/<name>/`:
