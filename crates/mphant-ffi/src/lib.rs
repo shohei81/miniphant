@@ -5,9 +5,14 @@
 //! app's own language.
 
 mod turn;
+mod worktree;
 
 pub use turn::{
     ChatBlock, StepLine, TurnChoices, chat_blocks, effort_command, model_command, turn_choices,
+};
+pub use worktree::{
+    Changes, DiffHunk, DiffLine, DiffTurn, FileBody, FileDiff, FileEntry, FileKind, FileText,
+    Folder, LineKind,
 };
 
 use std::collections::HashMap;
@@ -660,6 +665,16 @@ pub enum HubError {
     Refused { message: String },
 }
 
+/// The error for an answer that is not the one asked for.
+fn refused(answer: ServerMessage) -> HubError {
+    match answer {
+        ServerMessage::Failed { message, .. } => HubError::Refused { message },
+        other => HubError::Refused {
+            message: format!("unexpected answer: {other:?}"),
+        },
+    }
+}
+
 impl fmt::Display for HubError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -1142,6 +1157,57 @@ impl Hub {
     pub async fn open_pane(&self, session: String) -> Result<(), HubError> {
         self.call(Command::OpenPane { session }).await?;
         Ok(())
+    }
+
+    /// One folder of the session's working folder, `path` relative to it
+    /// (empty for the folder itself). What git ignores is left out. Needs a
+    /// hub of protocol 14.
+    pub async fn files(&self, session: String, path: String) -> Result<Folder, HubError> {
+        match self.client.call(Command::Files { session, path }).await? {
+            ServerMessage::Files {
+                path,
+                entries,
+                truncated,
+                ..
+            } => Ok(Folder {
+                path,
+                entries: entries.into_iter().map(Into::into).collect(),
+                truncated,
+            }),
+            other => Err(refused(other)),
+        }
+    }
+
+    /// A file of the session's working folder, `path` as in `files`.
+    /// Needs a hub of protocol 14.
+    pub async fn read_file(&self, session: String, path: String) -> Result<FileText, HubError> {
+        match self
+            .client
+            .call(Command::ReadFile { session, path })
+            .await?
+        {
+            ServerMessage::FileText {
+                path, size, body, ..
+            } => Ok(FileText {
+                path,
+                size,
+                body: body.into(),
+            }),
+            other => Err(refused(other)),
+        }
+    }
+
+    /// What changed in the session's working folder: the working tree
+    /// against `HEAD` without `turn`, or during that turn. Needs a hub of
+    /// protocol 14.
+    pub async fn diff(&self, session: String, turn: Option<u32>) -> Result<Changes, HubError> {
+        match self.client.call(Command::Diff { session, turn }).await? {
+            ServerMessage::Diff { files, turns, .. } => Ok(Changes {
+                files: files.into_iter().map(Into::into).collect(),
+                turns: turns.into_iter().map(Into::into).collect(),
+            }),
+            other => Err(refused(other)),
+        }
     }
 
     /// The last `lines` lines of the session's terminal.

@@ -5988,3 +5988,128 @@ async fn model_is_handed_a_tool_result_cut_to_size() {
         )
     );
 }
+
+fn git(dir: &Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+#[tokio::test]
+async fn a_session_shows_its_files_and_what_each_turn_changed() {
+    let home = Home::new("worktree");
+    let repo = home.0.join("proj");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "t@example.com"]);
+    git(&repo, &["config", "user.name", "t"]);
+    write_file(&repo.join("src/call.rs"), "one\ntwo\n");
+    write_file(&repo.join(".gitignore"), "target/\n");
+    write_file(&repo.join("target/out"), "built\n");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "start"]);
+    write_file(&repo.join("notes.txt"), "before the turn\n");
+
+    let cwd = repo.to_str().unwrap();
+    let agent = |status: &str| {
+        json!([{
+            "agent": "claude", "agent_status": status, "workspace_id": "w1",
+            "pane_id": "w1:p1", "terminal_id": "term_a", "cwd": cwd,
+        }])
+    };
+    let agents = Arc::new(std::sync::Mutex::new(agent("idle")));
+    let changed = start_herdr_with(&home.0, agents.clone());
+    let addr = start_hub(&home.0).await;
+    // A read-only device may look.
+    let code = pair(&home.0, "tablet", false);
+    let mut hub = Connection::connect(&addr, &code).await.unwrap();
+    let session = online_session_id(&mut hub).await;
+
+    let files = |path: &str| Command::Files {
+        session: session.clone(),
+        path: path.into(),
+    };
+    let ServerMessage::Files { entries, .. } = hub.call(files("")).await.unwrap() else {
+        panic!("no listing");
+    };
+    let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["src", ".gitignore", "notes.txt"]);
+    for outside in ["..", "/etc", "src/../.."] {
+        let ServerMessage::Failed { message, .. } = hub.call(files(outside)).await.unwrap() else {
+            panic!("`{outside}` was listed");
+        };
+        assert_eq!(
+            message,
+            format!("`{outside}` is not inside the session's folder")
+        );
+    }
+    let read = Command::ReadFile {
+        session: session.clone(),
+        path: "src/call.rs".into(),
+    };
+    let ServerMessage::FileText { size, body, .. } = hub.call(read).await.unwrap() else {
+        panic!("no text");
+    };
+    assert_eq!(size, 8);
+    assert_eq!(
+        body,
+        mphant_protocol::FileBody::Text {
+            text: "one\ntwo\n".into()
+        }
+    );
+
+    // A turn: the agent goes to work, changes a file, and stops.
+    *agents.lock().unwrap() = agent("working");
+    changed.send(()).unwrap();
+    let diff = |turn: Option<u32>| Command::Diff {
+        session: session.clone(),
+        turn,
+    };
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let ServerMessage::Diff { turns, .. } = hub.call(diff(None)).await.unwrap() else {
+            panic!("no diff");
+        };
+        if !turns.is_empty() {
+            assert_eq!((turns[0].number, turns[0].files), (1, None));
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "no turn began");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    write_file(&repo.join("src/call.rs"), "one\n2\n");
+    *agents.lock().unwrap() = agent("idle");
+    changed.send(()).unwrap();
+    let turn = loop {
+        let ServerMessage::Diff { files, turns, .. } = hub.call(diff(None)).await.unwrap() else {
+            panic!("no diff");
+        };
+        if turns[0].files.is_some() {
+            // The working tree: the turn's change and the file from before.
+            let paths: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
+            assert_eq!(paths, ["notes.txt", "src/call.rs"]);
+            break turns[0].clone();
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the turn did not end"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(turn.files, Some(1));
+    let ServerMessage::Diff { files, .. } = hub.call(diff(Some(1))).await.unwrap() else {
+        panic!("no turn diff");
+    };
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "src/call.rs");
+    assert_eq!((files[0].added, files[0].removed), (1, 1));
+    assert_eq!(files[0].hunks[0].lines, [" one", "-two", "+2"]);
+    let ServerMessage::Failed { message, .. } = hub.call(diff(Some(7))).await.unwrap() else {
+        panic!("an unknown turn was shown");
+    };
+    assert_eq!(message, "no such turn");
+}

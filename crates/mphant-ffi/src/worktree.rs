@@ -1,0 +1,171 @@
+//! A session's working folder for the apps: its files and its changes.
+
+use mphant_protocol as protocol;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FileKind {
+    Folder,
+    File,
+    /// Points out of the working folder or nowhere: show it, but it does
+    /// not open.
+    Link,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FileEntry {
+    pub name: String,
+    pub kind: FileKind,
+    /// In bytes, for a file.
+    pub size: Option<u64>,
+}
+
+/// One folder of a session's working folder: folders first, then files.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Folder {
+    /// Relative to the working folder; empty for the folder itself.
+    pub path: String,
+    pub entries: Vec<FileEntry>,
+    /// It held more than these.
+    pub truncated: bool,
+}
+
+/// A file's content, or why it is not shown.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FileBody {
+    Text { text: String },
+    TooLarge,
+    Binary,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FileText {
+    pub path: String,
+    /// In bytes.
+    pub size: u64,
+    pub body: FileBody,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LineKind {
+    Kept,
+    Added,
+    Removed,
+}
+
+/// A line of a unified diff with its numbers in the old and new file.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DiffLine {
+    pub kind: LineKind,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DiffHunk {
+    /// As `git diff` writes it: `@@ -212,6 +212,10 @@ impl Call {`.
+    pub header: String,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FileDiff {
+    /// Relative to the session's working folder.
+    pub path: String,
+    /// Where a renamed file was before.
+    pub old_path: Option<String>,
+    pub added: u32,
+    pub removed: u32,
+    /// Changed, but not as lines: no hunks.
+    pub binary: bool,
+    /// Too many changes to show: the counts stand, but no hunks.
+    pub too_large: bool,
+    pub hunks: Vec<DiffHunk>,
+}
+
+/// A turn of the session the hub saw, whose changes it can show.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DiffTurn {
+    /// From 1, for "Turn 1".
+    pub number: u32,
+    /// Unix seconds.
+    pub started_at: u64,
+    /// How many files it changed; none while it goes on.
+    pub files: Option<u32>,
+}
+
+/// The changes [`crate::Hub::diff`] was asked for, and the turns there are.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Changes {
+    pub files: Vec<FileDiff>,
+    /// Oldest first.
+    pub turns: Vec<DiffTurn>,
+}
+
+impl From<protocol::FileEntry> for FileEntry {
+    fn from(e: protocol::FileEntry) -> Self {
+        Self {
+            name: e.name,
+            kind: match e.kind {
+                protocol::FileKind::Folder => FileKind::Folder,
+                protocol::FileKind::File => FileKind::File,
+                protocol::FileKind::Link | protocol::FileKind::Other => FileKind::Link,
+            },
+            size: e.size,
+        }
+    }
+}
+
+impl From<protocol::FileBody> for FileBody {
+    fn from(body: protocol::FileBody) -> Self {
+        match body {
+            protocol::FileBody::Text { text } => Self::Text { text },
+            protocol::FileBody::TooLarge => Self::TooLarge,
+            protocol::FileBody::Binary | protocol::FileBody::Unknown => Self::Binary,
+        }
+    }
+}
+
+impl From<protocol::FileDiff> for FileDiff {
+    fn from(f: protocol::FileDiff) -> Self {
+        let hunks = f
+            .hunks
+            .iter()
+            .map(|hunk| DiffHunk {
+                header: hunk.header(),
+                lines: hunk
+                    .numbered()
+                    .map(|line| DiffLine {
+                        kind: match line.mark {
+                            '+' => LineKind::Added,
+                            '-' => LineKind::Removed,
+                            _ => LineKind::Kept,
+                        },
+                        old: line.old,
+                        new: line.new,
+                        text: line.text.to_owned(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        Self {
+            path: f.path,
+            old_path: f.old_path,
+            added: f.added,
+            removed: f.removed,
+            binary: f.binary,
+            too_large: f.too_large,
+            hunks,
+        }
+    }
+}
+
+impl From<protocol::DiffTurn> for DiffTurn {
+    fn from(t: protocol::DiffTurn) -> Self {
+        Self {
+            number: t.number,
+            started_at: t.started_at,
+            files: t.files,
+        }
+    }
+}

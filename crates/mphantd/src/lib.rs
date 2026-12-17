@@ -30,6 +30,7 @@ mod seen;
 mod transfer;
 mod usage;
 mod voice;
+mod worktree;
 mod zip;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -45,9 +46,10 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
-    Approval, Bot, BotRole, BrowserFrame, ChatMessage, Command, Connector, EngineChoice,
-    EngineUsage, FEATURE_RELAY, MAX_ARCHIVE_BYTES, MAX_MESSAGE_BYTES, PROTOCOL_VERSION,
-    PairingCode, PairingLink, Refusal, Request, Role, ServerMessage, Session, VoiceSettings,
+    Approval, Bot, BotRole, BrowserFrame, ChatMessage, Command, Connector, DiffTurn, EngineChoice,
+    EngineUsage, FEATURE_RELAY, FileBody, FileDiff, FileEntry, MAX_ARCHIVE_BYTES,
+    MAX_MESSAGE_BYTES, PROTOCOL_VERSION, PairingCode, PairingLink, Refusal, Request, Role,
+    ServerMessage, Session, VoiceSettings,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -132,6 +134,8 @@ struct Published {
     panes: HashMap<String, String>,
     /// [`Session::id`] to the transcript of a session the hub can read.
     chats: HashMap<String, transcript::Reference>,
+    /// [`Session::id`] to its working folder, where it says one.
+    cwds: HashMap<String, String>,
 }
 
 /// A change in a followed session's conversation, for the connections that
@@ -194,6 +198,8 @@ struct Hub {
     browsers: browser::Browsers,
     /// When each session last did something, by session id.
     activity: Mutex<HashMap<String, Activity>>,
+    /// The turns each session took while the hub watched, by session id.
+    turns: Arc<Mutex<HashMap<String, worktree::Turns>>>,
 }
 
 /// What tells when a session last did something: its transcript's last
@@ -282,9 +288,26 @@ enum Outcome {
     Retrying(u64),
     Connectors(Vec<Connector>),
     Roles(Vec<BotRole>),
-    BotCreated { bot: String, notes: Vec<String> },
+    BotCreated {
+        bot: String,
+        notes: Vec<String>,
+    },
     SessionOpened(String),
     SignIn(oauth::Started),
+    Files {
+        path: String,
+        entries: Vec<FileEntry>,
+        truncated: bool,
+    },
+    FileText {
+        path: String,
+        size: u64,
+        body: FileBody,
+    },
+    Diff {
+        files: Vec<FileDiff>,
+        turns: Vec<DiffTurn>,
+    },
 }
 
 /// The answer to a command that ran beside its connection, and the
@@ -328,6 +351,9 @@ fn permit(device: &Device, command: &Command) -> Result<()> {
             | Command::ProblemDetail { .. }
             | Command::Engines
             | Command::Usage
+            | Command::Files { .. }
+            | Command::ReadFile { .. }
+            | Command::Diff { .. }
             | Command::Voice
             | Command::Memory { .. }
             | Command::UserNotes
@@ -419,6 +445,7 @@ impl Hub {
         sessions: Vec<Session>,
         panes: HashMap<String, String>,
         chats: HashMap<String, transcript::Reference>,
+        cwds: HashMap<String, String>,
     ) {
         let json = serde_json::to_string(&ServerMessage::Sessions {
             machine: self.config.machine.clone(),
@@ -434,6 +461,7 @@ impl Hub {
                     online,
                     panes,
                     chats,
+                    cwds,
                 });
             }
             changed
@@ -521,9 +549,14 @@ impl Hub {
         let mut sessions = Vec::with_capacity(snapshot.agents.len());
         let mut panes = HashMap::with_capacity(snapshot.agents.len());
         let mut chats = HashMap::new();
+        let mut cwds = HashMap::new();
         let now = unix_now();
         let mut activity = self.activity.lock().expect("activity lock");
         activity.retain(|id, _| snapshot.agents.iter().any(|a| &a.terminal_id == id));
+        let mut turns = self.turns.lock().expect("turns lock");
+        turns.retain(|id, _| snapshot.agents.iter().any(|a| &a.terminal_id == id));
+        // Turns that began or ended, to read the folder at.
+        let mut boundaries = Vec::new();
         for ws in &snapshot.workspaces {
             for a in snapshot
                 .agents
@@ -531,6 +564,9 @@ impl Hub {
                 .filter(|a| a.workspace_id == ws.workspace_id)
             {
                 panes.insert(a.terminal_id.clone(), a.pane_id.clone());
+                if let Some(cwd) = &a.cwd {
+                    cwds.insert(a.terminal_id.clone(), cwd.clone());
+                }
                 let chat = a.agent_session.as_ref().filter(|s| transcript::readable(s));
                 if let Some(session) = chat {
                     let reference = transcript::Reference {
@@ -542,6 +578,22 @@ impl Hub {
                 let place = a.cwd.as_deref().and_then(|cwd| places.get(cwd));
                 let seen = activity.entry(a.terminal_id.clone()).or_default();
                 if seen.status != a.agent_status {
+                    // A status first seen says nothing of when its turn began.
+                    if !seen.status.is_empty()
+                        && let Some(cwd) = &a.cwd
+                    {
+                        let was = worktree::in_turn(&seen.status);
+                        let is = worktree::in_turn(&a.agent_status);
+                        let session = turns.entry(a.terminal_id.clone()).or_default();
+                        let turn = match (was, is) {
+                            (false, true) => Some((session.begin(now), true)),
+                            (true, false) => session.end().map(|n| (n, false)),
+                            _ => None,
+                        };
+                        if let Some((number, start)) = turn {
+                            boundaries.push((a.terminal_id.clone(), cwd.clone(), number, start));
+                        }
+                    }
                     seen.status.clone_from(&a.agent_status);
                     seen.changed = now;
                 }
@@ -583,9 +635,81 @@ impl Hub {
             }
         }
         drop(activity);
+        drop(turns);
+        for (session, cwd, number, start) in boundaries {
+            let turns = self.turns.clone();
+            tokio::task::spawn_blocking(move || {
+                // Outside a repository there is nothing to compare.
+                if let Ok(tree) = worktree::snapshot(&cwd)
+                    && let Some(turns) = turns.lock().expect("turns lock").get_mut(&session)
+                {
+                    turns.record(number, start, tree);
+                }
+            });
+        }
         let agent_panes = panes.values().cloned().collect();
-        self.publish(true, sessions, panes, chats);
+        self.publish(true, sessions, panes, chats, cwds);
         Ok(agent_panes)
+    }
+
+    /// The working folder of a session the hub knows.
+    fn cwd(&self, session: &str) -> Result<String> {
+        let state = self.state.borrow();
+        if !state.panes.contains_key(session) {
+            bail!("no such session");
+        }
+        state
+            .cwds
+            .get(session)
+            .cloned()
+            .context("this session has no working folder")
+    }
+
+    /// What changed in a session's folder: in its working tree against
+    /// `HEAD`, or during one of its turns; and the turns there are.
+    async fn diff(&self, session: &str, turn: Option<u32>) -> Result<Outcome> {
+        let cwd = self.cwd(session)?;
+        let trees = match turn {
+            Some(number) => Some(
+                self.turns
+                    .lock()
+                    .expect("turns lock")
+                    .get(session)
+                    .context("no such turn")?
+                    .trees(number)?,
+            ),
+            None => None,
+        };
+        let uncounted = self
+            .turns
+            .lock()
+            .expect("turns lock")
+            .get(session)
+            .map(worktree::Turns::uncounted)
+            .unwrap_or_default();
+        let (files, counts) = tokio::task::spawn_blocking(move || -> Result<_> {
+            let (from, to) = match trees {
+                Some((start, Some(end))) => (start, end),
+                // A turn that goes on: up to now.
+                Some((start, None)) => (start, worktree::snapshot(&cwd)?),
+                None => (worktree::head(&cwd)?, worktree::snapshot(&cwd)?),
+            };
+            let files = worktree::diff(&cwd, &from, &to)?;
+            let counts: Vec<(u32, u32)> = uncounted
+                .into_iter()
+                .filter_map(|(n, start, end)| Some((n, worktree::count(&cwd, &start, &end).ok()?)))
+                .collect();
+            Ok((files, counts))
+        })
+        .await??;
+        let mut all = self.turns.lock().expect("turns lock");
+        let turns = all.get_mut(session).map_or_else(Vec::new, |turns| {
+            for (number, files) in counts {
+                turns.counted(number, files);
+            }
+            turns.list()
+        });
+        Ok(Outcome::Diff { files, turns })
     }
 
     /// Runs until the herdr connection fails.
@@ -623,7 +747,13 @@ impl Hub {
                 eprintln!("mphd: {e:#}; retrying");
                 reported = true;
             }
-            self.publish(false, Vec::new(), HashMap::new(), HashMap::new());
+            self.publish(
+                false,
+                Vec::new(),
+                HashMap::new(),
+                HashMap::new(),
+                HashMap::new(),
+            );
             sleep(RETRY).await;
         }
     }
@@ -1385,6 +1515,29 @@ impl Hub {
                     .context("no such session")?;
                 herdr::split_pane(socket, &agent.pane_id, agent.cwd.as_deref()).await?;
             }
+            Command::Files { session, path } => {
+                let cwd = self.cwd(&session)?;
+                let listed = tokio::task::spawn_blocking(move || {
+                    worktree::list(&cwd, &path).map(|(entries, truncated)| Outcome::Files {
+                        path,
+                        entries,
+                        truncated,
+                    })
+                });
+                return listed.await?;
+            }
+            Command::ReadFile { session, path } => {
+                let cwd = self.cwd(&session)?;
+                let read = tokio::task::spawn_blocking(move || {
+                    worktree::read(&cwd, &path).map(|(size, body)| Outcome::FileText {
+                        path,
+                        size,
+                        body,
+                    })
+                });
+                return read.await?;
+            }
+            Command::Diff { session, turn } => return self.diff(&session, turn).await,
             Command::NewSession { cwd, harness } => {
                 no_bot(device, "open sessions")?;
                 return self
@@ -1821,6 +1974,23 @@ impl Hub {
             Ok(Outcome::Roles(roles)) => ServerMessage::Roles { id, roles },
             Ok(Outcome::BotCreated { bot, notes }) => ServerMessage::BotCreated { id, bot, notes },
             Ok(Outcome::SessionOpened(session)) => ServerMessage::SessionOpened { id, session },
+            Ok(Outcome::Files {
+                path,
+                entries,
+                truncated,
+            }) => ServerMessage::Files {
+                id,
+                path,
+                entries,
+                truncated,
+            },
+            Ok(Outcome::FileText { path, size, body }) => ServerMessage::FileText {
+                id,
+                path,
+                size,
+                body,
+            },
+            Ok(Outcome::Diff { files, turns }) => ServerMessage::Diff { id, files, turns },
             Ok(Outcome::SignIn(started)) => ServerMessage::SignIn {
                 id,
                 url: started.url,
@@ -2250,6 +2420,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
             online: false,
             panes: HashMap::new(),
             chats: HashMap::new(),
+            cwds: HashMap::new(),
         })),
         paired: watch::Sender::new(Arc::new(paired)),
         bots: Mutex::new(Vec::new()),
@@ -2275,6 +2446,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         notices: Mutex::new(seen::Notices::new()),
         browsers: browser::Browsers::default(),
         activity: Mutex::default(),
+        turns: Arc::default(),
     });
     hub.reload_bots()?;
     hub.publish_approvals();

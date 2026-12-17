@@ -40,7 +40,9 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// - 12: opening a shell beside a session in herdr ([`Command::OpenPane`]).
 /// - 13: switching a bot's permission mode ([`Bot::modes`],
 ///   [`Command::SetBotMode`]).
-pub const PROTOCOL_VERSION: u32 = BOT_MODE_SINCE;
+/// - 14: a session's working folder and its changes ([`Command::Files`],
+///   [`Command::ReadFile`], [`Command::Diff`]).
+pub const PROTOCOL_VERSION: u32 = FILES_SINCE;
 
 /// The version that brought [`Command::Roles`] and
 /// [`Command::CreateBotFromRole`].
@@ -66,6 +68,17 @@ const OPEN_PANE_SINCE: u32 = 12;
 
 /// The version that brought [`Command::SetBotMode`].
 const BOT_MODE_SINCE: u32 = 13;
+
+/// The version that brought [`Command::Files`], [`Command::ReadFile`] and
+/// [`Command::Diff`].
+const FILES_SINCE: u32 = 14;
+
+/// The most of a file [`Command::ReadFile`] sends; a larger one reads as
+/// [`FileBody::TooLarge`].
+pub const MAX_FILE_BYTES: u64 = 256 * 1024;
+
+/// The most entries [`ServerMessage::Files`] lists of one folder.
+pub const MAX_FOLDER_ENTRIES: usize = 1000;
 
 /// Named in [`ServerMessage::Welcome`] by hubs that can be reached through
 /// a relay (`mphd relay`).
@@ -1044,6 +1057,31 @@ pub enum Command {
     OpenPane {
         session: String,
     },
+    /// Lists one folder of the session's working folder: `path` is relative
+    /// to it, empty for the working folder itself, and may not leave it
+    /// (`..`, an absolute path, a link pointing out). In a git repository
+    /// what git ignores is left out, and `.git` always. Answered with
+    /// [`ServerMessage::Files`]. Read-only devices may ask.
+    Files {
+        session: String,
+        #[serde(default)]
+        path: String,
+    },
+    /// Reads a text file in the session's working folder, `path` as in
+    /// [`Command::Files`]. Answered with [`ServerMessage::FileText`].
+    ReadFile {
+        session: String,
+        path: String,
+    },
+    /// The changes in the session's working folder as unified diffs:
+    /// without `turn`, the working tree against `HEAD`, untracked files
+    /// included; with it, what changed during that [`DiffTurn`]. Only in a
+    /// git repository. Answered with [`ServerMessage::Diff`].
+    Diff {
+        session: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<u32>,
+    },
     /// Defines a bot. `engine` names a harness (`opencode`, `codex`, ...) or
     /// a model provider (`openai`, `ollama`, ...); a provider needs `model`.
     /// `cwd` must be an existing absolute directory. Answered with
@@ -1483,6 +1521,7 @@ impl Command {
             Self::Usage => USAGE_SINCE,
             Self::OpenPane { .. } => OPEN_PANE_SINCE,
             Self::SetBotMode { .. } => BOT_MODE_SINCE,
+            Self::Files { .. } | Self::ReadFile { .. } | Self::Diff { .. } => FILES_SINCE,
             _ => 0,
         }
     }
@@ -1615,6 +1654,30 @@ pub enum ServerMessage {
         id: u64,
         engines: Vec<EngineUsage>,
     },
+    /// Answers [`Command::Files`]: folders first, then files, each by name.
+    /// `truncated` when the folder held more than [`MAX_FOLDER_ENTRIES`].
+    Files {
+        id: u64,
+        path: String,
+        entries: Vec<FileEntry>,
+        #[serde(default)]
+        truncated: bool,
+    },
+    /// Answers [`Command::ReadFile`].
+    FileText {
+        id: u64,
+        path: String,
+        /// In bytes.
+        size: u64,
+        body: FileBody,
+    },
+    /// Answers [`Command::Diff`]: the changed files, and the turns the hub
+    /// can show the changes of, oldest first.
+    Diff {
+        id: u64,
+        files: Vec<FileDiff>,
+        turns: Vec<DiffTurn>,
+    },
     /// Answers [`Command::Retry`]: the bot is answering the message `seq`
     /// again, and [`ServerMessage::Answered`] with that `seq` follows.
     Retrying {
@@ -1738,6 +1801,148 @@ pub enum ServerMessage {
     },
 }
 
+/// What an entry of a folder is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileKind {
+    Folder,
+    File,
+    /// A link that points out of the working folder or nowhere: listed, but
+    /// not read.
+    Link,
+    /// A kind added after this client.
+    #[serde(other)]
+    Other,
+}
+
+/// One entry of [`ServerMessage::Files`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub name: String,
+    pub kind: FileKind,
+    /// In bytes, for a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+}
+
+/// A file's content, or why it is not sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FileBody {
+    Text {
+        text: String,
+    },
+    /// Larger than [`MAX_FILE_BYTES`].
+    TooLarge,
+    /// Not text: it holds a NUL byte or is not UTF-8.
+    Binary,
+    /// A reason added after this client.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One file's changes in [`ServerMessage::Diff`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileDiff {
+    /// Relative to the session's working folder.
+    pub path: String,
+    /// Where a renamed file was before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    pub added: u32,
+    pub removed: u32,
+    /// Changes git does not show as lines; no hunks.
+    #[serde(default)]
+    pub binary: bool,
+    /// Too many changes to send; the counts stand, but no hunks.
+    #[serde(default)]
+    pub too_large: bool,
+    pub hunks: Vec<Hunk>,
+}
+
+/// A hunk of a unified diff.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hunk {
+    /// The first line's number in the old file and the new one.
+    pub old_start: u32,
+    pub new_start: u32,
+    /// What follows the second `@@`, e.g. the enclosing function; may be
+    /// empty.
+    #[serde(default)]
+    pub context: String,
+    /// Each line led by its mark: ` ` kept, `+` added, `-` removed.
+    pub lines: Vec<String>,
+}
+
+/// A line of a [`Hunk`] with its numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiffLine<'a> {
+    /// `' '`, `'+'` or `'-'`.
+    pub mark: char,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    pub text: &'a str,
+}
+
+impl Hunk {
+    /// The hunk's header as `git diff` writes it:
+    /// `@@ -212,6 +212,10 @@ impl Call {`.
+    pub fn header(&self) -> String {
+        let old = self.lines.iter().filter(|l| !l.starts_with('+')).count();
+        let new = self.lines.iter().filter(|l| !l.starts_with('-')).count();
+        let header = format!("@@ -{},{old} +{},{new} @@", self.old_start, self.new_start);
+        if self.context.is_empty() {
+            header
+        } else {
+            format!("{header} {}", self.context)
+        }
+    }
+
+    /// The hunk's lines with their old and new line numbers.
+    pub fn numbered(&self) -> impl Iterator<Item = DiffLine<'_>> {
+        let (mut old, mut new) = (self.old_start, self.new_start);
+        self.lines.iter().map(move |line| {
+            let mark = line.chars().next().unwrap_or(' ');
+            let text = line.get(1..).unwrap_or("");
+            let (o, n) = match mark {
+                '+' => (None, Some(new)),
+                '-' => (Some(old), None),
+                _ => (Some(old), Some(new)),
+            };
+            if o.is_some() {
+                old += 1;
+            }
+            if n.is_some() {
+                new += 1;
+            }
+            DiffLine {
+                mark: if o.is_some() && n.is_some() {
+                    ' '
+                } else {
+                    mark
+                },
+                old: o,
+                new: n,
+                text,
+            }
+        })
+    }
+}
+
+/// A turn of the session the hub saw, from the agent starting to work to
+/// it stopping, whose changes [`Command::Diff`] shows. The hub keeps the
+/// last few turns since it started.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffTurn {
+    /// Counts up from 1 for each session.
+    pub number: u32,
+    /// In seconds since the Unix epoch.
+    pub started_at: u64,
+    /// How many files it changed; absent while the turn goes on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<u32>,
+}
+
 /// Why a command was refused, beside the sentence in
 /// [`ServerMessage::Failed`], where a client does something other than
 /// show it.
@@ -1765,6 +1970,9 @@ impl ServerMessage {
             | Self::SessionHistory { id, .. }
             | Self::Engines { id, .. }
             | Self::Usage { id, .. }
+            | Self::Files { id, .. }
+            | Self::FileText { id, .. }
+            | Self::Diff { id, .. }
             | Self::Retrying { id, .. }
             | Self::Voice { id, .. }
             | Self::Transfer { id, .. }
@@ -2304,6 +2512,52 @@ mod tests {
         // A hub before usage would close the connection on it.
         assert!(Command::Usage.since() > NEW_SESSION_SINCE);
         assert!(Command::Usage.since() <= PROTOCOL_VERSION);
+        let diff = Command::Diff {
+            session: "t".into(),
+            turn: None,
+        };
+        assert!(
+            diff.since()
+                > Command::SetBotMode {
+                    bot: "b".into(),
+                    mode: "m".into()
+                }
+                .since()
+        );
+        assert_eq!(diff.since(), PROTOCOL_VERSION);
+    }
+
+    #[test]
+    fn hunk_lines_are_numbered_on_both_sides() {
+        let hunk = Hunk {
+            old_start: 212,
+            new_start: 212,
+            context: "impl Call {".into(),
+            lines: [" a", "-b", "+c", "+d", " e"].map(String::from).to_vec(),
+        };
+        let numbered: Vec<_> = hunk
+            .numbered()
+            .map(|l| (l.mark, l.old, l.new, l.text))
+            .collect();
+        assert_eq!(
+            numbered,
+            [
+                (' ', Some(212), Some(212), "a"),
+                ('-', Some(213), None, "b"),
+                ('+', None, Some(213), "c"),
+                ('+', None, Some(214), "d"),
+                (' ', Some(214), Some(215), "e"),
+            ]
+        );
+        assert_eq!(hunk.header(), "@@ -212,3 +212,4 @@ impl Call {");
+    }
+
+    #[test]
+    fn file_bodies_say_why_they_are_not_text() {
+        let large: FileBody = serde_json::from_str(r#"{"kind":"too_large"}"#).unwrap();
+        assert_eq!(large, FileBody::TooLarge);
+        let later: FileBody = serde_json::from_str(r#"{"kind":"secret"}"#).unwrap();
+        assert_eq!(later, FileBody::Unknown);
     }
 
     #[test]
