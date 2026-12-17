@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use chrono::DateTime;
 use mphant_protocol::{ChatMessage, Problem, ProblemKind, Role};
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -50,6 +50,9 @@ pub struct Roots {
     pub omp: PathBuf,
     /// opencode's database.
     pub opencode: PathBuf,
+    /// Grok Build's `agent-host/sessions` directory, one directory with a
+    /// SQLite store per session.
+    pub grok: PathBuf,
     /// Claude Code's state file, `.claude.json`, where it keeps the last
     /// usage it read. Only that is read out of it ([`crate::usage`]).
     pub claude_state: PathBuf,
@@ -80,6 +83,9 @@ impl Roots {
             opencode: var("XDG_DATA_HOME")
                 .unwrap_or_else(|| home.join(".local/share"))
                 .join("opencode/opencode.db"),
+            grok: var("GROK_HOME")
+                .unwrap_or_else(|| home.join(".grok"))
+                .join("agent-host/sessions"),
         }
     }
 }
@@ -100,6 +106,10 @@ pub(crate) enum Source {
         db: PathBuf,
         session: String,
     },
+    /// Grok Build keeps each session in a SQLite store of its own.
+    Grok {
+        db: PathBuf,
+    },
 }
 
 /// A harness session id as harnesses make them: letters, digits, `-`, `_`.
@@ -114,7 +124,7 @@ fn plain_id(id: &str) -> bool {
 /// Whether herdr's reference names a transcript of a kind the hub reads.
 pub(crate) fn readable(session: &AgentSession) -> bool {
     match (session.agent.as_str(), session.kind.as_str()) {
-        ("claude" | "codex" | "opencode", "id") => plain_id(&session.value),
+        ("claude" | "codex" | "opencode" | "grok", "id") => plain_id(&session.value),
         ("omp", "path") => session.value.starts_with('/') && session.value.ends_with(".jsonl"),
         _ => false,
     }
@@ -195,6 +205,8 @@ pub(crate) fn locate(roots: &Roots, session: &AgentSession, cwd: Option<&str>) -
             db: roots.opencode.clone(),
             session: value.to_owned(),
         }),
+        "grok" => inside(&roots.grok, &roots.grok.join(value).join("session.sqlite"))
+            .map(|db| Source::Grok { db }),
         _ => None,
     }
 }
@@ -710,6 +722,244 @@ fn opencode_error(id: &str, created: i64, data: &str) -> Option<Event> {
     Some(failure(key, at, said))
 }
 
+/// One field of a protobuf message: a number, or bytes (a string, a nested
+/// message or a hash).
+enum Wire<'a> {
+    Int(u64),
+    Bytes(&'a [u8]),
+}
+
+fn varint(bytes: &mut &[u8]) -> Option<u64> {
+    let mut value = 0u64;
+    for shift in (0..64).step_by(7) {
+        let (&byte, rest) = bytes.split_first()?;
+        *bytes = rest;
+        value |= u64::from(byte & 0x7f) << shift;
+        if byte < 0x80 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// The fields of a protobuf message, as far as they can be read.
+fn proto(mut bytes: &[u8]) -> Vec<(u64, Wire<'_>)> {
+    let mut fields = Vec::new();
+    while let Some(key) = varint(&mut bytes) {
+        let value = match key & 7 {
+            0 => match varint(&mut bytes) {
+                Some(value) => Wire::Int(value),
+                None => break,
+            },
+            2 => match varint(&mut bytes).and_then(|len| usize::try_from(len).ok()) {
+                Some(len) if len <= bytes.len() => {
+                    let (value, rest) = bytes.split_at(len);
+                    bytes = rest;
+                    Wire::Bytes(value)
+                }
+                _ => break,
+            },
+            wide @ (1 | 5) => {
+                let len = if wide == 1 { 8 } else { 4 };
+                match bytes.get(len..) {
+                    Some(rest) => bytes = rest,
+                    None => break,
+                }
+                continue;
+            }
+            _ => break,
+        };
+        fields.push((key >> 3, value));
+    }
+    fields
+}
+
+fn bytes_of<'a>(fields: &[(u64, Wire<'a>)], number: u64) -> Option<&'a [u8]> {
+    fields.iter().find_map(|(n, value)| match value {
+        Wire::Bytes(bytes) if *n == number => Some(*bytes),
+        _ => None,
+    })
+}
+
+fn int_of(fields: &[(u64, Wire<'_>)], number: u64) -> Option<u64> {
+    fields.iter().find_map(|(n, value)| match value {
+        Wire::Int(int) if *n == number => Some(*int),
+        _ => None,
+    })
+}
+
+/// The blob hashes a Grok Build root lists under `number`, in order.
+fn hashes<'a>(fields: &'a [(u64, Wire<'_>)], number: u64) -> impl Iterator<Item = String> + 'a {
+    fields.iter().filter_map(move |(n, value)| match value {
+        Wire::Bytes(hash) if *n == number && hash.len() == 32 => {
+            Some(hash.iter().fold(String::with_capacity(64), |mut hex, b| {
+                use std::fmt::Write;
+                let _ = write!(hex, "{b:02x}");
+                hex
+            }))
+        }
+        _ => None,
+    })
+}
+
+/// What Grok Build's record of one turn says: the request it answered,
+/// when it started, and how it ended when that was not well.
+struct GrokTurn {
+    request: String,
+    at: Option<i64>,
+    end: Option<Event>,
+}
+
+/// A turn record: `{1: {3: request, 17: {3: started ms}, 1000: {5:
+/// {2: outcome, 3: reason, 9: ended ms}}}}`, the outcome 1 when it
+/// finished, 2 when it was cancelled and 3 on an error.
+fn grok_turn(blob: &[u8]) -> Option<GrokTurn> {
+    let turn = proto(bytes_of(&proto(blob), 1)?);
+    let request = std::str::from_utf8(bytes_of(&turn, 3)?).ok()?.to_owned();
+    let started = bytes_of(&turn, 17).and_then(|status| int_of(&proto(status), 3));
+    let outcome = bytes_of(&turn, 1000)
+        .and_then(|meta| bytes_of(&proto(meta), 5))
+        .map(proto)
+        .unwrap_or_default();
+    let secs = |ms: u64| i64::try_from(ms / 1000).unwrap_or_default();
+    let ended = int_of(&outcome, 9);
+    let at = ended.or(started).map_or_else(now, secs);
+    let key = format!("{request}:end");
+    let end = match int_of(&outcome, 2) {
+        Some(2) => Some(stopped(key, at)),
+        Some(3) => {
+            let reason = bytes_of(&outcome, 3).and_then(|r| std::str::from_utf8(r).ok());
+            Some(failure(key, at, reason.unwrap_or("The agent failed.")))
+        }
+        _ => None,
+    };
+    // A turn that failed at once has no start of its own.
+    Some(GrokTurn {
+        request,
+        at: started.or(ended).map(secs),
+        end,
+    })
+}
+
+/// The request a user's message in Grok Build's store starts.
+fn grok_request(message: &Value) -> Option<&str> {
+    (message["role"] == "user")
+        .then(|| message["providerOptions"]["cursor"]["requestId"].as_str())
+        .flatten()
+}
+
+/// What the user typed, out of `<user_query>…</user_query>`.
+fn user_query(text: &str) -> Option<&str> {
+    let start = text.find("<user_query>")? + "<user_query>".len();
+    let end = text[start..].rfind("</user_query>")? + start;
+    Some(text[start..end].trim())
+}
+
+/// Whether a Grok Build tool message reports a step that failed, was
+/// rejected or was declined.
+fn grok_failed(message: &Value) -> bool {
+    let result = &message["providerOptions"]["cursor"]["highLevelToolCallResult"];
+    let outcome = if result["outputDigest"].is_object() {
+        &result["outputDigest"]
+    } else {
+        &result["output"]
+    };
+    result["isError"].as_bool() == Some(true)
+        || outcome
+            .as_object()
+            .is_some_and(|outcome| !outcome.contains_key("success"))
+}
+
+/// One message of the conversation Grok Build keeps, as the model sees it:
+/// `{"role":"user"|"assistant"|"tool","content":[…]}`. The context and
+/// reminders Grok adds to the user's turn are left out.
+fn grok_message(key: &str, at: i64, message: &Value, events: &mut Vec<Event>) {
+    let parts = message["content"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    match message["role"].as_str() {
+        Some("user") => {
+            let typed: Vec<&str> = parts
+                .iter()
+                .filter_map(|part| part["text"].as_str().and_then(user_query))
+                .filter(|text| !text.is_empty())
+                .collect();
+            if !typed.is_empty() {
+                events.push(put(key.to_owned(), at, Role::User, typed.join("\n")));
+            }
+        }
+        Some("assistant") => {
+            for (i, part) in parts.iter().enumerate() {
+                match part["type"].as_str() {
+                    Some("text") => {
+                        let text = part["text"].as_str().unwrap_or_default();
+                        if !text.trim().is_empty() {
+                            events.push(put(format!("{key}:{i}"), at, Role::Bot, text.to_owned()));
+                        }
+                    }
+                    Some("tool-call") => {
+                        let call = part["toolCallId"]
+                            .as_str()
+                            .map_or_else(|| format!("{key}:{i}"), str::to_owned);
+                        let name = part["toolName"].as_str().unwrap_or_default();
+                        events.push(put(call, at, Role::Action, title(name, &part["args"])));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Some("tool") => {
+            let failed = grok_failed(message);
+            for part in parts {
+                if let Some(call) = part["toolCallId"].as_str() {
+                    events.push(Event::Finish {
+                        key: call.to_owned(),
+                        failed,
+                    });
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The root of the conversation a Grok Build store holds now.
+fn grok_root(db: &Connection) -> Result<Option<String>> {
+    let manifest: Option<Vec<u8>> = db
+        .prepare_cached("SELECT value FROM ItemTable WHERE key = 'agentHost:sessionManifest'")?
+        .query_row([], |row| Ok(row.get_ref(0)?.as_bytes()?.to_vec()))
+        .optional()?;
+    let Some(manifest) = manifest else {
+        return Ok(None);
+    };
+    let manifest: Value = serde_json::from_slice(&manifest).unwrap_or_default();
+    Ok(manifest["latestRootBlobIdHex"]
+        .as_str()
+        .filter(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_owned))
+}
+
+/// A blob of a Grok Build store by its hash, unless it is missing or
+/// too large.
+fn grok_blob(db: &Connection, hash: &str) -> Result<Option<Vec<u8>>> {
+    Ok(db
+        .prepare_cached("SELECT value FROM cursorDiskKV WHERE key = ?1 AND length(value) <= ?2")?
+        .query_row(
+            params![format!("agentKv:blob:{hash}"), MAX_LINE as i64],
+            |row| Ok(row.get_ref(0)?.as_bytes()?.to_vec()),
+        )
+        .optional()?)
+}
+
+fn open_read_only(path: &Path) -> Result<Connection> {
+    Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .with_context(|| format!("cannot open {}", path.display()))
+}
+
 /// A session's messages as the hub numbered them.
 #[derive(Default)]
 pub(crate) struct Transcript {
@@ -849,6 +1099,17 @@ enum Position {
         parts: Seen,
         errors: Seen,
     },
+    Grok {
+        db: Option<Connection>,
+        /// The root of the conversation last read.
+        root: String,
+        /// Messages already read.
+        seen: HashSet<String>,
+        /// The request each user message already read started.
+        requests: HashMap<String, String>,
+        /// Turn records by blob, as the last root listed them.
+        turns: HashMap<String, Option<GrokTurn>>,
+    },
 }
 
 /// Reads one transcript as it grows.
@@ -869,6 +1130,13 @@ impl Follow {
                 db: None,
                 parts: Seen::default(),
                 errors: Seen::default(),
+            },
+            Source::Grok { .. } => Position::Grok {
+                db: None,
+                root: String::new(),
+                seen: HashSet::new(),
+                requests: HashMap::new(),
+                turns: HashMap::new(),
             },
         };
         Self { source, position }
@@ -943,13 +1211,7 @@ impl Follow {
             (Source::Opencode { db: path, session }, Position::Opencode { db, parts, errors }) => {
                 let db = match db {
                     Some(db) => db,
-                    None => db.insert(
-                        Connection::open_with_flags(
-                            path,
-                            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-                        )
-                        .with_context(|| format!("cannot open {}", path.display()))?,
-                    ),
+                    None => db.insert(open_read_only(path)?),
                 };
                 let first = parts.since == 0;
                 // On the first read only the latest parts, newest first;
@@ -1018,6 +1280,98 @@ impl Follow {
                     }
                     errors.read(&id, updated);
                 }
+            }
+            (
+                Source::Grok { db: path },
+                Position::Grok {
+                    db,
+                    root,
+                    seen,
+                    requests,
+                    turns,
+                },
+            ) => {
+                let db = match db {
+                    Some(db) => db,
+                    None => db.insert(open_read_only(path)?),
+                };
+                // Grok writes a new root whenever the conversation changes.
+                let Some(latest) = grok_root(db)?.filter(|latest| latest != root) else {
+                    return Ok(Some(changed));
+                };
+                let Some(top) = grok_blob(db, &latest)? else {
+                    return Ok(Some(changed));
+                };
+                let fields = proto(&top);
+                let mut listed = HashMap::new();
+                for hash in hashes(&fields, 8) {
+                    let turn = match turns.remove(&hash) {
+                        Some(turn) => turn,
+                        None => grok_blob(db, &hash)?.and_then(|blob| grok_turn(&blob)),
+                    };
+                    listed.insert(hash, turn);
+                }
+                *turns = listed;
+                let by_request: HashMap<&str, &GrokTurn> = turns
+                    .values()
+                    .flatten()
+                    .map(|turn| (turn.request.as_str(), turn))
+                    .collect();
+                // A turn that was stopped or failed ends where the next
+                // request starts.
+                let end = |request: &Option<String>| {
+                    request
+                        .as_deref()
+                        .and_then(|r| by_request.get(r))
+                        .and_then(|turn| turn.end.clone())
+                };
+                let start = |request: &mut Option<String>, next: &str, events: &mut Vec<Event>| {
+                    if request.as_deref() != Some(next) {
+                        events.extend(end(request));
+                        *request = Some(next.to_owned());
+                    }
+                };
+                let mut events = Vec::new();
+                let mut request: Option<String> = None;
+                let mut times: HashMap<String, usize> = HashMap::new();
+                for hash in hashes(&fields, 1) {
+                    // The same message twice is two messages.
+                    let time = times.entry(hash.clone()).or_default();
+                    let key = match *time {
+                        0 => hash.clone(),
+                        n => format!("{hash}:{n}"),
+                    };
+                    *time += 1;
+                    if let Some(next) = requests.get(&key) {
+                        start(&mut request, next, &mut events);
+                        continue;
+                    }
+                    if seen.contains(&key) {
+                        continue;
+                    }
+                    let Some(blob) = grok_blob(db, &hash)? else {
+                        continue;
+                    };
+                    seen.insert(key.clone());
+                    let message: Value = serde_json::from_slice(&blob).unwrap_or_default();
+                    if let Some(next) = grok_request(&message) {
+                        start(&mut request, next, &mut events);
+                        requests.insert(key.clone(), next.to_owned());
+                    }
+                    let at = request
+                        .as_deref()
+                        .and_then(|r| by_request.get(r))
+                        .and_then(|turn| turn.at)
+                        .unwrap_or_else(now);
+                    grok_message(&key, at, &message, &mut events);
+                }
+                events.extend(end(&request));
+                for event in events {
+                    if let Some(message) = transcript.apply(event) {
+                        note(&mut changed, message);
+                    }
+                }
+                *root = latest;
             }
             _ => unreachable!("a follow reads the source it was made for"),
         }
@@ -1477,6 +1831,156 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A Grok Build session store holding the fixture's blobs, its root at
+    /// `root`.
+    fn grok_store(path: &Path, fixture: &Value, root: &str) -> Connection {
+        let db = Connection::open(path).unwrap();
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);
+             CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);",
+        )
+        .unwrap();
+        let blob = |hash: &str, value: Vec<u8>| {
+            db.execute(
+                "INSERT INTO cursorDiskKV VALUES (?1, ?2)",
+                params![format!("agentKv:blob:{hash}"), value],
+            )
+            .unwrap();
+        };
+        for (hash, text) in fixture["messages"].as_object().unwrap() {
+            blob(hash, text.as_str().unwrap().as_bytes().to_vec());
+        }
+        for (hash, hex) in fixture["protos"].as_object().unwrap() {
+            let hex = hex.as_str().unwrap();
+            let bytes = (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect();
+            blob(hash, bytes);
+        }
+        // A session before its first prompt: the root is the empty blob.
+        blob(EMPTY, Vec::new());
+        grok_point(&db, fixture, root);
+        db
+    }
+
+    const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+    /// Points the store at another root, as Grok does after each step.
+    fn grok_point(db: &Connection, fixture: &Value, root: &str) {
+        let manifest = serde_json::json!({
+            "sessionId": fixture["session"],
+            "origin": "host-native",
+            "manifestVersion": 1,
+            "latestRootBlobIdHex": root,
+        });
+        db.execute(
+            "INSERT INTO ItemTable VALUES ('agentHost:sessionManifest', ?1)",
+            params![manifest.to_string().into_bytes()],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn grok_session_reads_as_a_chat_and_follows_its_store() {
+        let fixture: Value = serde_json::from_str(&fixture("grok.json")).unwrap();
+        let dir = std::env::temp_dir().join(format!("mphantd-grok-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("session.sqlite");
+        let db = grok_store(&path, &fixture, EMPTY);
+        let mut follow = Follow::new(Source::Grok { db: path.clone() });
+        let mut transcript = Transcript::default();
+        assert_eq!(follow.read(&mut transcript).unwrap().unwrap(), []);
+
+        // Waiting for permission: Grok stores the step only once it ran.
+        grok_point(&db, &fixture, fixture["roots"]["blocked"].as_str().unwrap());
+        let before = follow.read(&mut transcript).unwrap().unwrap();
+        assert_eq!(
+            shown(&before),
+            [
+                line(Role::User, "Reply with exactly: hello"),
+                line(Role::Bot, "hello"),
+                line(Role::User, "Read notes.txt and tell me its first line."),
+                line(Role::Action, "Read: notes.txt"),
+                line(
+                    Role::Bot,
+                    "The first line of notes.txt is `alpha line one`."
+                ),
+                // Grok's reminders of the mode are not the user's.
+                line(
+                    Role::User,
+                    "Create a file named out.txt containing the word "
+                ),
+                // Ask mode refused it.
+                (
+                    Role::Action,
+                    "Shell: printf 'done\\n' > out.txt".into(),
+                    true,
+                    true
+                ),
+                line(Role::Bot, "Created out.txt containing `done`."),
+                line(
+                    Role::User,
+                    "Now really create the file out.txt containing th"
+                ),
+            ]
+        );
+        // Messages carry the time their turn started.
+        assert_eq!(before[0].at, 1797529624);
+        assert_eq!(follow.read(&mut transcript).unwrap().unwrap(), []);
+
+        grok_point(&db, &fixture, fixture["roots"]["end"].as_str().unwrap());
+        let after = follow.read(&mut transcript).unwrap().unwrap();
+        assert_eq!(
+            shown(&after),
+            [
+                line(Role::Action, "Shell: printf 'done\\n' > out.txt"),
+                line(Role::Bot, "Created out.txt containing `done`."),
+                line(Role::User, "Run cat missing.txt and tell me what it says."),
+                (Role::Action, "Shell: cat missing.txt".into(), true, true),
+                line(Role::Bot, "That file does not exist."),
+                line(
+                    Role::User,
+                    "Use your question tool to ask me whether to crea"
+                ),
+                line(Role::Action, "AskQuestion"),
+                line(
+                    Role::Bot,
+                    "You answered: \"User questions responses:\\nQuesti"
+                ),
+                line(
+                    Role::User,
+                    "In English, list the numbers one to sixty as wor"
+                ),
+                line(Role::Bot, "1\n2\n3\n4\n5\n"),
+                line(Role::Problem, "Stopped."),
+                line(Role::User, "fail please"),
+                line(Role::Problem, "Stopped."),
+                line(Role::User, "fail please once more"),
+                line(
+                    Role::Problem,
+                    "API error (status 400 Bad Request): invalid_requ"
+                ),
+            ]
+        );
+        assert!(after.windows(2).all(|w| w[0].seq < w[1].seq));
+        assert!(after.last().unwrap().problem.is_some());
+        assert_eq!(follow.read(&mut transcript).unwrap().unwrap(), []);
+
+        // Read whole from the start, the store says the same; only the turn
+        // that was running when it was first read got the time it was read.
+        let mut again = Transcript::default();
+        Follow::new(Source::Grok { db: path })
+            .read(&mut again)
+            .unwrap();
+        assert_eq!(shown(&again.last(KEPT)), shown(&transcript.last(KEPT)));
+
+        drop(db);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn transcripts_are_found_only_inside_the_harness_directory() {
         let home = std::env::temp_dir().join(format!("mphantd-roots-{}", std::process::id()));
@@ -1486,6 +1990,7 @@ mod tests {
             codex: home.join("codex/sessions"),
             omp: home.join("omp/sessions"),
             opencode: home.join("opencode.db"),
+            grok: home.join("grok/agent-host/sessions"),
             claude_state: home.join("claude.json"),
         };
         let claude_file = roots.claude.join("-work-proj/d8282b37-d2b0.jsonl");
@@ -1493,8 +1998,17 @@ mod tests {
             .codex
             .join("2026/12/11/rollout-2026-12-11T10-01-37-01a2629e-b23c.jsonl");
         let omp_file = roots.omp.join("-work-proj/2026_01a262a1.jsonl");
+        let grok_file = roots.grok.join("0199000a-0000-7000-8000/session.sqlite");
         let elsewhere = home.join("secret.jsonl");
-        for file in [&claude_file, &codex_file, &omp_file, &elsewhere] {
+        let grok_elsewhere = home.join("grok/session.sqlite");
+        for file in [
+            &claude_file,
+            &codex_file,
+            &omp_file,
+            &grok_file,
+            &elsewhere,
+            &grok_elsewhere,
+        ] {
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(file, "").unwrap();
         }
@@ -1522,6 +2036,13 @@ mod tests {
         );
         let omp = reference("omp", "path", omp_file.to_str().unwrap());
         assert_eq!(locate(&roots, &omp, None), file(Format::Omp, &omp_file));
+        let grok = reference("grok", "id", "0199000a-0000-7000-8000");
+        assert_eq!(
+            locate(&roots, &grok, None),
+            Some(Source::Grok {
+                db: grok_file.canonicalize().unwrap()
+            })
+        );
 
         for refused in [
             reference("omp", "path", elsewhere.to_str().unwrap()),
@@ -1532,6 +2053,9 @@ mod tests {
             ),
             reference("claude", "id", "../../secret"),
             reference("codex", "id", "nothing-like-it"),
+            reference("grok", "id", "../.."),
+            reference("grok", "id", "0199000b-0000-7000-8000"),
+            reference("grok", "path", grok_file.to_str().unwrap()),
             reference("opencode", "id", "ses_1"),
             reference("gemini", "id", "abc"),
         ] {
@@ -1542,6 +2066,21 @@ mod tests {
             );
         }
         assert!(!readable(&reference("claude", "id", "a/b")));
+        assert!(!readable(&reference("grok", "id", "../grok")));
+        // A session directory that leads out of Grok's own is refused.
+        #[cfg(unix)]
+        {
+            let out = roots.grok.join("0199000c-0000-7000-8000");
+            std::os::unix::fs::symlink(grok_elsewhere.parent().unwrap(), &out).unwrap();
+            assert_eq!(
+                locate(
+                    &roots,
+                    &reference("grok", "id", "0199000c-0000-7000-8000"),
+                    None
+                ),
+                None
+            );
+        }
         fs::remove_dir_all(home).unwrap();
     }
 

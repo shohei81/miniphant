@@ -40,6 +40,7 @@ pub(crate) fn config(home: &Path) -> Config {
             codex: home.join("user/.codex/sessions"),
             omp: home.join("user/.omp/agent/sessions"),
             opencode: home.join("user/.local/share/opencode/opencode.db"),
+            grok: home.join("user/.grok/agent-host/sessions"),
             claude_state: home.join("user/.claude.json"),
         },
         // Written by the tests that open a bot's browser.

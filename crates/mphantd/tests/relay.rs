@@ -70,6 +70,7 @@ fn config(home: &Path) -> Config {
             codex: home.join("u/.codex"),
             omp: home.join("u/.omp"),
             opencode: home.join("u/opencode.db"),
+            grok: home.join("u/.grok"),
             claude_state: home.join("u/.claude.json"),
         },
         browser: None,

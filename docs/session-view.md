@@ -18,6 +18,19 @@ that needs the user's permission, the answer to it, a long reply, and an
 interruption. Sanitised copies of what was recorded are the test fixtures
 in `crates/mphantd/tests/fixtures/sessions/`.
 
+Grok Build was added in a third round (herdr 0.9.5, Grok Build 2.0.21
+"unified", macOS, 2026-12-18), in a herdr of its own as above. Its account
+had no usage left, so Grok ran with a `GROK_HOME` of its own in the scratch
+directory, signed in with an API key for a scripted OpenAI-compatible
+endpoint on `127.0.0.1` (a custom `[model.*]` in that `config.toml`). The
+store, the hook and the TUI were Grok's own; only the model's words were
+scripted. herdr's Grok hook was installed into that `GROK_HOME` with
+`herdr integration install grok`. Same prompts, plus a failing command, a
+question (`AskQuestion`), Ask mode refusing a command and a model error.
+Its fixture, `grok.json`, holds the store's blobs at two moments (waiting
+for permission, and the end); its protobuf blobs keep only the fields the
+hub reads.
+
 ## What herdr reports
 
 herdr keeps an `agent_session` per pane, reported by the integration hooks
@@ -40,6 +53,13 @@ Code's and Codex's files from the id.
 | Codex | id | with the first prompt (its `SessionStart` hook runs then) |
 | opencode | id (`ses_…`) | with the first prompt |
 | omp | path | at start |
+| Grok Build | id (a UUID, `GROK_SESSION_ID`) | at start and on `/new` (`SessionStart` hook), only with herdr's Grok hook installed |
+
+herdr's Grok hook lives in Grok's config directory (`$GROK_HOME/hooks/`,
+`herdr.json` and `herdr-agent-state.sh`) and is not installed by default:
+without it herdr detects Grok in the pane but keeps no `agent_session`,
+which is what was seen on 2026-12-17. Grok runs it once folder trust allows
+the user's hooks (a trusted folder, or `GROK_FOLDER_TRUST=0`).
 
 ## Evidence per harness
 
@@ -122,12 +142,52 @@ Code's and Codex's files from the id.
   tool. The `toolCall` was written as herdr reported `blocked`, the
   `toolResult` ("User answers: …") when enter was pressed.
 
+### Grok Build
+
+- **Where**: `$GROK_HOME/agent-host/sessions/<id>/session.sqlite`
+  (`GROK_HOME` defaults to `~/.grok`), SQLite in WAL mode, made when the
+  session starts (before its first prompt), beside `meta.json`. Grok's own
+  guide describes `~/.grok/sessions/<cwd>/<id>/updates.jsonl`; 2.0.21 on
+  its default ("daemon") route wrote only `prompt_history.jsonl` there.
+- **Format**: Cursor's agent store. `ItemTable` row
+  `agentHost:sessionManifest` is JSON naming the current root,
+  `latestRootBlobIdHex`; `cursorDiskKV` rows `agentKv:blob:<sha256>` hold
+  content-addressed blobs. The root blob is protobuf: field 1 lists, in
+  order, the hashes of the conversation as the model sees it, each a JSON
+  message `{"role", "content": [parts]}`: `system`; `user` (Grok's context,
+  `<user_info>…`, `<system_reminder>…` and what the user typed as
+  `<user_query>…</user_query>`, with `providerOptions.cursor.requestId`);
+  `assistant` (parts `text`, `tool-call` with `toolCallId`, `toolName`,
+  `args`); `tool` (parts `tool-result`, and
+  `providerOptions.cursor.highLevelToolCallResult` with `isError` and an
+  `output`/`outputDigest` of `success`, `failure` (with `exitCode`) or
+  `rejected`). Field 8 lists one blob per turn (protobuf): its request id
+  (1.3), start time (1.17.3, ms) and outcome (1.1000.5: 1 finished,
+  2 cancelled with "cancelled from grok TUI", 3 error with its message,
+  end time at 9). A new session's root is the empty blob.
+- **Timing**: Grok writes a new root as a step completes: the user's
+  message when the turn starts, a tool call together with its result, a
+  reply whole when it ends (a slow reply streamed for 5 s was not in the
+  store until it was cancelled; the part shown so far was then stored).
+- **Permission**: in Auto-review mode a shell write asked "Allow `printf`?"
+  and herdr reported `blocked`; `AskQuestion` showed its options and herdr
+  reported `blocked` too. Unlike the others, **neither pending step is in
+  the store** until it was answered: only the user's message is. In Ask
+  mode the same command was refused without asking (`rejected`).
+- **Interruption**: Ctrl+C ("Turn cancelled by user") kept the partial
+  reply as an assistant message and set the turn's outcome to cancelled.
+- **Errors**: an HTTP 400 from the model ended the turn with outcome 3 and
+  the message "API error (status 400 Bad Request): …"; a 503 was retried
+  without end until cancelled.
+
 ### Latency through the hub
 
 Measured live: the hub polls a followed transcript every 300 ms. A prompt
 appeared in the chat 0.3–1.1 s after it was sent, a pending step together
 with (within one poll of) herdr's `blocked`, and the end of a step 0.3 s
-after the key that answered it, for all four harnesses.
+after the key that answered it, for all four harnesses. Grok's reader was
+checked against the live store of the scratch session while Grok had it
+open; it was not measured through the hub.
 
 ### What does not work
 
@@ -152,7 +212,7 @@ harness, and sends input through herdr exactly as the terminal view does.
 | opencode | `opencode.db`, rows of the session id, read-only | built, recorded fixture |
 | omp | JSONL at the reported path | built, recorded fixture |
 | pi | same format as omp, not observed | not offered |
-| Grok Build | none yet: herdr 0.9.5 starts and detects it (`agent.start` kind `grok`) but reported no `agent_session` at start (2026-12-17) | terminal view |
+| Grok Build | `agent-host/sessions/<id>/session.sqlite`, found by id, read-only | built, recorded fixture; needs herdr's Grok hook |
 | others | none | terminal view |
 
 ### Mapping
@@ -171,10 +231,17 @@ Messages use the bot chat's `ChatMessage` unchanged:
   guessed like an ACP error;
 - Claude Code's own injections (`<system-reminder>`, `<local-command-…>`,
   `isMeta`, sidechains) are left out; a slash command shows as `/name args`.
+- Grok Build: the user's words are what is inside `<user_query>`; its
+  context and reminders are left out. A step is `failed` when its result
+  is an error, a failure (non-zero exit) or rejected. A cancelled turn ends
+  in `Stopped` and a failed one in its error, where the next prompt starts.
+  Messages carry their turn's start time.
 
 A pending question or permission prompt is the `Action` that is not `done`
 while the session's status is `blocked`. Its options are only on the
 screen, so the app offers the terminal's answer keys there, as today.
+Grok Build stores no pending step, so for it `blocked` shows only the
+screen text and the answer keys; the step appears, done, once answered.
 
 ## Protocol (built, protocol 2)
 
@@ -241,6 +308,9 @@ asked for, stopping when none does.
 - Codex's older rollout layout (`event_msg` `user_message` /
   `agent_message` instead of items) was not seen and is not read: such
   sessions show tool steps only.
+- Grok Build: messages Grok drops from its root (`/rewind`, compaction)
+  stay in the chat until it is followed again; neither was observed.
+  Its older `updates.jsonl` sessions are not read.
 
 ## Milestones
 
@@ -251,6 +321,9 @@ asked for, stopping when none does.
 2. (Merged into 1.)
 3. Apps, as listed above.
 4. pi once its transcript is observed; Codex's older layout if it matters.
+5. Grok Build — built, tested on the recorded store (`transcript.rs`
+   `grok_session_reads_as_a_chat_and_follows_its_store`) and read once
+   from a live store; not yet through the hub and the apps.
 
 ## Model and effort of the next turn (#69)
 
