@@ -361,9 +361,10 @@ asked for, stopping when none does.
   then the new transcript.
 - Transcript cut short, or another file put in its place: `SessionCleared`,
   read again from the start.
-- A rewind (Claude Code, Codex, Grok Build): `SessionCleared`, then the
-  latest 200 messages that are still the conversation, with their old
-  numbers (Codex: the new chain of rollouts, read from the start).
+- A rewind (Claude Code, Codex, Grok Build) or an omp branch switch:
+  `SessionCleared`, then the latest 200 messages that are still the
+  conversation, with their old numbers (Codex: the new chain of rollouts,
+  read from the start).
 - A line that is not JSON, or one the hub does not know, is skipped; a line
   still being written waits for its end.
 - File not there yet (Claude before its first prompt): empty history; the
@@ -376,8 +377,13 @@ asked for, stopping when none does.
 - Grok Build: messages its root drops other than by a rewind (as above)
   stay in the chat until it is followed again. Its older `updates.jsonl`
   sessions are not read.
-- omp: its entries form a tree too (`id`, `parentId`), but moving within
-  that tree was not observed and is not read: the chat keeps every branch.
+- omp: its entries form a tree too (`id`, `parentId`); the chat is the path
+  from the root to the active leaf: the last entry, or the one its
+  `activeLeafId` names (`null`: no leaf; unknown: the last entry without
+  one). Going on from an entry off that path (`/tree`) is a branch switch,
+  as above. An entry whose parent was not read follows the leaf; a repeated
+  id is skipped. Read from omp's published format and synthetic fixtures;
+  a branch switch was not recorded live.
 
 ## Milestones
 
