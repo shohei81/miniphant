@@ -197,6 +197,64 @@ struct McpClient {
     bot: String,
     /// `token` (`mphd mcp token new`) or `oauth` (`mphd mcp oauth new`).
     kind: &'static str,
+    /// Why the hub refuses it, as the hub's log says (`bots::bound`): its
+    /// bot is gone or another bot of that name; none while it is accepted.
+    refused: Option<String>,
+    /// The command that makes it again, as it is, for the bot there now.
+    #[serde(skip)]
+    remake: String,
+}
+
+impl McpClient {
+    /// A client as the hub sees it: refused by the very rule the hub
+    /// applies to each request, so the two never disagree.
+    #[allow(clippy::too_many_arguments)]
+    fn read(
+        home: &Path,
+        kind: &'static str,
+        name: String,
+        bot: String,
+        incarnation: Option<&str>,
+        created: u64,
+        tools: &[String],
+        redirects: &[String],
+        secret: bool,
+    ) -> Self {
+        let refused = bots::bound(home, &bot, incarnation, created)
+            .err()
+            .map(|e| format!("{e:#}"));
+        let mut remake = format!(
+            "mphd mcp {kind} new {} --bot {} --tools {}",
+            shell_word(&name),
+            shell_word(&bot),
+            shell_word(&tools.join(","))
+        );
+        for uri in redirects {
+            remake.push_str(" --redirect ");
+            remake.push_str(&shell_word(uri));
+        }
+        if secret {
+            remake.push_str(" --secret");
+        }
+        Self {
+            name,
+            bot,
+            kind,
+            refused,
+            remake,
+        }
+    }
+}
+
+/// `word` as one word to a POSIX shell: as it is when nothing in it is
+/// special, else single-quoted.
+fn shell_word(word: &str) -> String {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"_-.,/:@%+=".contains(&b);
+    if !word.is_empty() && word.bytes().all(plain) {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
 }
 
 /// What the checks look at, so the tests can bring their own.
@@ -436,10 +494,19 @@ fn remote(home: &Path) -> Remote {
     let mut clients = Vec::new();
     let mut all_read = true;
     match mcp::list(home) {
-        Ok(tokens) => clients.extend(tokens.into_iter().map(|c| McpClient {
-            name: c.name,
-            bot: c.bot,
-            kind: "token",
+        Ok(tokens) => clients.extend(tokens.into_iter().map(|c| {
+            let incarnation = c.bot_incarnation.as_deref();
+            McpClient::read(
+                home,
+                "token",
+                c.name,
+                c.bot,
+                incarnation,
+                c.created,
+                &c.tools,
+                &[],
+                false,
+            )
         })),
         Err(error) => {
             all_read = false;
@@ -451,10 +518,20 @@ fn remote(home: &Path) -> Remote {
         }
     }
     match oauth_server::load(home) {
-        Ok(kept) => clients.extend(kept.clients.into_iter().map(|c| McpClient {
-            name: c.name,
-            bot: c.bot,
-            kind: "oauth",
+        Ok(kept) => clients.extend(kept.clients.into_iter().map(|c| {
+            let incarnation = c.bot_incarnation.as_deref();
+            let secret = c.secret_sha256.is_some();
+            McpClient::read(
+                home,
+                "oauth",
+                c.name,
+                c.bot,
+                incarnation,
+                c.created,
+                &c.tools,
+                &c.redirect_uris,
+                secret,
+            )
         })),
         Err(error) => {
             all_read = false;
@@ -495,16 +572,39 @@ fn remote(home: &Path) -> Remote {
         );
     }
     for client in &clients {
+        let Some(reason) = &client.refused else {
+            continue;
+        };
+        let revoke = format!(
+            "mphd mcp {} revoke {}",
+            client.kind,
+            shell_word(&client.name)
+        );
         let exists = bots::dir(home, &client.bot).is_ok_and(|dir| dir.join("bot.toml").is_file());
         if !exists {
             warn(
                 format!(
-                    "the MCP client `{}` is for the bot `{}`, which no longer exists: its calls fail, and a bot made again under that name would be open to it",
+                    "the MCP client `{}` is for the bot `{}`, which no longer exists: the hub refuses its calls, and a bot made again under that name will refuse it too",
                     client.name, client.bot
                 ),
-                format!("mphd mcp {} revoke {}", client.kind, client.name),
+                revoke,
             );
+            continue;
         }
+        let anew = match client.kind {
+            "oauth" => "its new client id",
+            _ => "its new token",
+        };
+        warn(
+            format!(
+                "the hub refuses the MCP client `{}` ({}): {reason}",
+                client.name, client.kind
+            ),
+            format!(
+                "to let it use the bot `{}` there now, make it again: `{revoke}`, then `{}`, and give the agent {anew}",
+                client.bot, client.remake
+            ),
+        );
     }
     Remote {
         relay: relay_host,
@@ -997,7 +1097,10 @@ fn remote_text(out: &mut String, remote: &Remote) {
         false => remote
             .clients
             .iter()
-            .map(|c| format!("{} ({}, bot {})", c.name, c.kind, c.bot))
+            .map(|c| match c.refused {
+                None => format!("{} ({}, bot {})", c.name, c.kind, c.bot),
+                Some(_) => format!("{} ({}, bot {}, refused)", c.name, c.kind, c.bot),
+            })
             .collect::<Vec<_>>()
             .join(", "),
     };
@@ -1549,9 +1652,11 @@ mod tests {
         let report = remote(&home);
         assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
         assert!(
-            report.warnings[0]
-                .problem
-                .contains("bot `gone`, which no longer exists")
+            report.warnings[0].problem.contains(
+                "bot `gone`, which no longer exists: the hub refuses its calls, and a bot made again under that name will refuse it too"
+            ),
+            "{:?}",
+            report.warnings
         );
         assert_eq!(report.warnings[0].hint, "mphd mcp oauth revoke chatgpt");
         let mut out = String::new();
@@ -1562,12 +1667,28 @@ mod tests {
         );
         assert!(out.contains("mcp      through the relay: on\n"), "{out}");
         assert!(
-            out.contains("clients  grok (token, bot pal), chatgpt (oauth, bot gone)\n"),
+            out.contains("clients  grok (token, bot pal), chatgpt (oauth, bot gone, refused)\n"),
             "{out}"
         );
         let value = serde_json::to_value(&report).unwrap();
         assert_eq!(value["registered"], true);
         assert_eq!(value["clients"][1]["kind"], "oauth");
+        assert_eq!(value["clients"][0]["refused"], serde_json::Value::Null);
+        assert_eq!(
+            value["clients"][1]["refused"],
+            "its bot `gone` no longer exists"
+        );
+        // A bot made again under the name does not take the client.
+        write(&home.join("bots/gone/bot.toml"), "");
+        let again = remote(&home);
+        assert!(again.clients[1].refused.is_some());
+        assert!(
+            again.warnings[0]
+                .problem
+                .starts_with("the hub refuses the MCP client `chatgpt` (oauth): its bot `gone` was removed or replaced"),
+            "{:?}",
+            again.warnings
+        );
 
         // Unreadable files are said so, without a claim that no client exists.
         write(&home.join("mcp-clients.json"), "not json");
@@ -1580,5 +1701,195 @@ mod tests {
         assert!(broken.relay.is_none() && !broken.mcp);
         assert!(broken.warnings[0].problem.contains("relay.toml"));
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Whether the hub itself would take each client doctor lists: doctor
+    /// must say refused exactly when the hub refuses.
+    fn agrees_with_the_hub(home: &Path, report: &Remote) {
+        let tokens = mcp::list(home).unwrap();
+        let oauth = oauth_server::load(home).unwrap().clients;
+        for client in &report.clients {
+            let hub = match client.kind {
+                "token" => {
+                    let c = tokens.iter().find(|c| c.name == client.name).unwrap();
+                    let incarnation = c.bot_incarnation.as_deref();
+                    mcp::bound(home, "token", &c.name, &c.bot, incarnation, c.created)
+                }
+                _ => oauth
+                    .iter()
+                    .find(|c| c.name == client.name)
+                    .unwrap()
+                    .bound(home),
+            };
+            assert_eq!(client.refused.is_none(), hub, "{client:?}");
+        }
+    }
+
+    #[test]
+    fn clients_of_a_bot_replaced_by_hand_are_refused_with_how_to_make_them_again() {
+        let home = temp("replaced");
+        write(&home.join("bots/pal/bot.toml"), "");
+        mcp::new_token(&home, "grok", "pal", &["remember".to_owned()]).unwrap();
+        mcp::new_oauth_client(
+            &home,
+            "chatgpt",
+            "pal",
+            &["remember".to_owned()],
+            &["https://chatgpt.com/cb?a=1&b=it's".to_owned()],
+            true,
+        )
+        .unwrap();
+        let fine = remote(&home);
+        assert!(fine.warnings.is_empty(), "{:?}", fine.warnings);
+        agrees_with_the_hub(&home, &fine);
+
+        // Deleted and made again by hand: the same name, another bot.
+        std::fs::remove_dir_all(home.join("bots/pal")).unwrap();
+        write(&home.join("bots/pal/bot.toml"), "");
+        let replaced = remote(&home);
+        agrees_with_the_hub(&home, &replaced);
+        assert!(replaced.clients.iter().all(|c| c.refused.is_some()));
+        assert_eq!(replaced.warnings.len(), 2, "{:?}", replaced.warnings);
+        let reason =
+            "its bot `pal` was removed or replaced since, and the bot of that name now is another";
+        assert_eq!(
+            replaced.warnings[0].problem,
+            format!("the hub refuses the MCP client `grok` (token): {reason}")
+        );
+        assert_eq!(
+            replaced.warnings[0].hint,
+            "to let it use the bot `pal` there now, make it again: `mphd mcp token revoke grok`, \
+             then `mphd mcp token new grok --bot pal --tools remember`, and give the agent its new token"
+        );
+        assert_eq!(
+            replaced.warnings[1].problem,
+            format!("the hub refuses the MCP client `chatgpt` (oauth): {reason}")
+        );
+        assert_eq!(
+            replaced.warnings[1].hint,
+            "to let it use the bot `pal` there now, make it again: `mphd mcp oauth revoke chatgpt`, \
+             then `mphd mcp oauth new chatgpt --bot pal --tools remember \
+             --redirect 'https://chatgpt.com/cb?a=1&b=it'\\''s' --secret`, and give the agent its new client id"
+        );
+        let value = serde_json::to_value(&replaced).unwrap();
+        assert_eq!(value["clients"][0]["refused"], reason);
+        assert_eq!(value["clients"][1]["refused"], reason);
+        assert!(value["clients"][0].get("remake").is_none());
+        let mut out = String::new();
+        remote_text(&mut out, &replaced);
+        assert!(
+            out.contains(
+                "clients  grok (token, bot pal, refused), chatgpt (oauth, bot pal, refused)\n"
+            ),
+            "{out}"
+        );
+
+        // The new bot getting an incarnation of its own does not help.
+        bots::incarnation(&home, "pal").unwrap();
+        let still = remote(&home);
+        agrees_with_the_hub(&home, &still);
+        assert_eq!(still.warnings.len(), 2, "{:?}", still.warnings);
+
+        // Made again as the hint says, it is taken.
+        mcp::revoke(&home, "grok").unwrap();
+        mcp::new_token(&home, "grok", "pal", &["remember".to_owned()]).unwrap();
+        let remade = remote(&home);
+        agrees_with_the_hub(&home, &remade);
+        assert_eq!(remade.warnings.len(), 1, "{:?}", remade.warnings);
+        assert!(remade.warnings[0].problem.contains("`chatgpt` (oauth)"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn legacy_clients_are_refused_where_their_bot_is_newer_than_they_are() {
+        let home = temp("legacy");
+        write(&home.join("bots/pal/bot.toml"), "");
+        let token = |name: &str, created: u64| {
+            serde_json::json!({
+                "name": name, "bot": "pal", "tools": ["remember"],
+                "token_sha256": "00", "created": created,
+            })
+        };
+        let oauth = |name: &str, created: u64| {
+            serde_json::json!({
+                "name": name, "client_id": format!("mph_client_{name}"), "bot": "pal",
+                "tools": ["remember"], "redirect_uris": ["https://example.com/cb"],
+                "created": created,
+            })
+        };
+        // Made long after the bot was: the bot was there for them.
+        let later = crate::unix_now() + 3600;
+        write(
+            &home.join("mcp-clients.json"),
+            &serde_json::json!([token("old", later)]).to_string(),
+        );
+        write(
+            &home.join("mcp-oauth.json"),
+            &serde_json::json!({"clients": [oauth("web", later)]}).to_string(),
+        );
+        let kept = remote(&home);
+        agrees_with_the_hub(&home, &kept);
+        assert!(kept.warnings.is_empty(), "{:?}", kept.warnings);
+        assert!(kept.clients.iter().all(|c| c.refused.is_none()));
+
+        // Made before the bot of that name now: another bot's clients.
+        write(
+            &home.join("mcp-clients.json"),
+            &serde_json::json!([token("old", 0)]).to_string(),
+        );
+        write(
+            &home.join("mcp-oauth.json"),
+            &serde_json::json!({"clients": [oauth("web", 0)]}).to_string(),
+        );
+        let refused = remote(&home);
+        agrees_with_the_hub(&home, &refused);
+        assert_eq!(refused.warnings.len(), 2, "{:?}", refused.warnings);
+        let reason = "it was made before Miniphant told bots of one name apart, and the bot `pal` \
+                      was made after it, so it is not the client's";
+        assert_eq!(
+            refused.warnings[0].problem,
+            format!("the hub refuses the MCP client `old` (token): {reason}")
+        );
+        assert!(
+            refused.warnings[0].hint.contains(
+                "`mphd mcp token revoke old`, then `mphd mcp token new old --bot pal --tools remember`"
+            ),
+            "{}",
+            refused.warnings[0].hint
+        );
+        assert_eq!(
+            refused.warnings[1].problem,
+            format!("the hub refuses the MCP client `web` (oauth): {reason}")
+        );
+        assert!(
+            refused.warnings[1].hint.contains(
+                "`mphd mcp oauth revoke web`, then `mphd mcp oauth new web --bot pal --tools remember \
+                 --redirect https://example.com/cb`, and give"
+            ),
+            "{}",
+            refused.warnings[1].hint
+        );
+        let value = serde_json::to_value(&refused).unwrap();
+        assert_eq!(value["clients"][0]["refused"], reason);
+        assert_eq!(value["clients"][1]["refused"], reason);
+
+        // Their bot gone, they are orphans, not replaced.
+        std::fs::remove_dir_all(home.join("bots/pal")).unwrap();
+        let gone = remote(&home);
+        agrees_with_the_hub(&home, &gone);
+        assert!(gone.warnings[0].problem.contains("which no longer exists"));
+        assert_eq!(gone.warnings[0].hint, "mphd mcp token revoke old");
+        assert_eq!(gone.warnings[1].hint, "mphd mcp oauth revoke web");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn shell_words_are_quoted_only_when_they_must_be() {
+        assert_eq!(shell_word("remember,share"), "remember,share");
+        assert_eq!(shell_word("https://x.example/cb"), "https://x.example/cb");
+        assert_eq!(shell_word(""), "''");
+        assert_eq!(shell_word("a b"), "'a b'");
+        assert_eq!(shell_word("it's"), r"'it'\''s'");
+        assert_eq!(shell_word("$(x)"), "'$(x)'");
     }
 }
