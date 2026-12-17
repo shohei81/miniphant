@@ -727,14 +727,16 @@ impl App {
                     let settings = settings::Settings::new(self);
                     ui.overlay.add_overlay(&settings.root);
                     // What lies under the sheet keeps its state, out of
-                    // reach of the pointer meanwhile.
+                    // reach of the pointer and of Tab meanwhile.
                     ui.split.set_can_target(false);
+                    ui.split.set_can_focus(false);
                     ui.settings = Some(settings.clone());
                     Some(settings)
                 }
                 (None, Some(settings)) => {
                     ui.overlay.remove_overlay(&settings.root);
                     ui.split.set_can_target(true);
+                    ui.split.set_can_focus(true);
                     ui.settings = None;
                     None
                 }
