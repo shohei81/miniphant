@@ -40,17 +40,30 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(MPH_BUNDLE_ID).ffi
         GENERATE_INFOPLIST_FILE: YES
         SKIP_INSTALL: YES
+  # The hub connection shared with the Mac app (../apple/Sources/HubSession),
+  # built over this app's bindings, as the Mac's package builds it over its own.
+  HubSession:
+    type: framework.static
+    platform: iOS
+    sources:
+      - path: ../apple/Sources/HubSession
+    dependencies:
+      - target: MphantFFI
+      - package: MiniphantShared
+        product: ConnectionRules
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(MPH_BUNDLE_ID).hubsession
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
   Miniphant:
     type: application
     platform: iOS
     sources:
       - Miniphant
-      # One conversation as far as this device has seen it: the Mac's own
-      # file, used as it is.
-      - path: ../macos/Sources/Miniphant/Model/ChatLog.swift
-        group: Miniphant/Model
     dependencies:
       - target: MphantFFI
+      - target: HubSession
       - package: MiniphantShared
         product: NotificationRules
       - package: MiniphantShared

@@ -1,3 +1,4 @@
+import HubSession
 import MphantFFI
 import SwiftUI
 import UIKit
@@ -116,9 +117,9 @@ private struct ScreenView: View {
 /// The machines' rows, a section each when more than one is paired.
 private struct MachineSections<Item: Identifiable, RowContent: View>: View {
     let model: AppModel
-    let items: (MachineConnection) -> [Item]
+    let items: (HubSession) -> [Item]
     let empty: String
-    @ViewBuilder let row: (MachineConnection, Item) -> RowContent
+    @ViewBuilder let row: (HubSession, Item) -> RowContent
 
     var body: some View {
         ScrollView {
@@ -200,7 +201,7 @@ struct BotsTab: View {
         .navigationTitle("Bots")
     }
 
-    private func mark(of bot: Bot, on machine: MachineConnection, now: Date) -> Mark {
+    private func mark(of bot: Bot, on machine: HubSession, now: Date) -> Mark {
         if bot.busy { return .working }
         if machine.approvals.contains(where: { $0.bot == bot.name }) { return .attention }
         return .age(bot.activeAt, now: now)

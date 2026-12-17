@@ -1,5 +1,6 @@
 import AppKit
 import DeviceRules
+import HubSession
 import MphantFFI
 import NotificationRules
 import Observation
@@ -13,7 +14,7 @@ final class AppModel {
     /// The pairing sheet: a new machine, or a new link for an existing one.
     enum PairingRequest: Identifiable {
         case add
-        case repair(MachineConnection)
+        case repair(HubSession)
 
         var id: UUID? {
             if case .repair(let machine) = self { return machine.id }
@@ -22,14 +23,14 @@ final class AppModel {
     }
 
     struct WaitingSession: Identifiable {
-        let machine: MachineConnection
+        let machine: HubSession
         let session: Session
         var ref: SessionRef { SessionRef(machine: machine.id, session: session.id) }
         var id: SessionRef { ref }
     }
 
     struct PendingApproval: Identifiable {
-        let machine: MachineConnection
+        let machine: HubSession
         let approval: Approval
         var ref: ApprovalRef { ApprovalRef(machine: machine.id, id: approval.id) }
         var id: ApprovalRef { ref }
@@ -57,7 +58,7 @@ final class AppModel {
         }
     }
 
-    private(set) var machines: [MachineConnection] = []
+    private(set) var machines: [HubSession] = []
     /// The pages of the settings: what is the app's, not one bot's.
     enum SettingsPage: String, CaseIterable, Identifiable {
         case general, notifications, voice, devices
@@ -168,12 +169,12 @@ final class AppModel {
     var voiceForCall = false
     var pairing: PairingRequest?
     /// The machine whose rename sheet or removal confirmation is showing.
-    var renaming: MachineConnection?
-    var removing: MachineConnection?
+    var renaming: HubSession?
+    var removing: HubSession?
     /// The machine whose relay sheet is showing.
-    var relaying: MachineConnection?
+    var relaying: HubSession?
     /// The machine whose connection check is showing.
-    var checking: MachineConnection?
+    var checking: HubSession?
     /// True while the sheet for the relay of this Mac's hub is showing.
     var changingHubRelay = false
     var botSheet: BotSheetRequest?
@@ -220,7 +221,7 @@ final class AppModel {
     /// A key a bot's problem can be fixed with: the sentence that asks for
     /// it, and the name the hub's vault keeps it under.
     struct KeyRequest: Identifiable {
-        let machine: MachineConnection
+        let machine: HubSession
         let sentence: String
         let secret: String
         var id: String { secret }
@@ -310,13 +311,13 @@ final class AppModel {
         sessionPanes = [:]
         themeChoice.apply()
         machines = loadRecords().map { record in
-            MachineConnection(
+            HubSession(
                 id: record.id, customName: record.name, link: PairingStore.link(for: record.id),
-                relay: record.relay)
+                relay: record.relay, delegate: MacSession())
         }
         localMachine = defaults.string(forKey: DefaultsKey.localMachine).flatMap(UUID.init)
         machines.forEach { machine in
-            machine.onThisMac = machine.id == localMachine
+            machine.onThisDevice = machine.id == localMachine
             observe(machine)
         }
         panes = load(DefaultsKey.panes) ?? PaneLayout()
@@ -359,13 +360,13 @@ final class AppModel {
 
     // MARK: - Machines
 
-    func machine(id: UUID) -> MachineConnection? {
+    func machine(id: UUID) -> HubSession? {
         machines.first { $0.id == id }
     }
 
     /// The machine of the selected session or bot, which the Machine menu
     /// acts on.
-    var selectedMachine: MachineConnection? {
+    var selectedMachine: HubSession? {
         switch selection {
         case .session(let ref): machine(id: ref.machine)
         case .bot(let ref): machine(id: ref.machine)
@@ -376,11 +377,11 @@ final class AppModel {
     /// Pairs a new machine. The link goes to the keychain before anything
     /// connects, so a machine never exists without its stored credential.
     @discardableResult
-    func addMachine(link: String, name: String?) throws -> MachineConnection {
+    func addMachine(link: String, name: String?) throws -> HubSession {
         let id = UUID()
         _ = try pairingLinkAddress(link: link)
         try PairingStore.save(link, for: id)
-        let machine = MachineConnection(id: id, customName: name, link: link)
+        let machine = HubSession(id: id, customName: name, link: link, delegate: MacSession())
         observe(machine)
         machines.append(machine)
         saveRecords()
@@ -389,13 +390,13 @@ final class AppModel {
     }
 
     /// Gives an existing machine a new pairing link, e.g. after a revoke.
-    func repair(_ machine: MachineConnection, link: String) throws {
+    func repair(_ machine: HubSession, link: String) throws {
         _ = try pairingLinkAddress(link: link)
         try PairingStore.save(link, for: machine.id)
         try machine.connect(link: link)
     }
 
-    func rename(_ machine: MachineConnection, to name: String) {
+    func rename(_ machine: HubSession, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         machine.customName = name.isEmpty ? nil : name
         saveRecords()
@@ -403,12 +404,12 @@ final class AppModel {
 
     /// Reaches `machine` through the relay `host` instead of its hub's, or
     /// through the hub's again when `host` is empty.
-    func setRelay(_ machine: MachineConnection, to host: String) throws {
+    func setRelay(_ machine: HubSession, to host: String) throws {
         try machine.setRelay(host)
         saveRecords()
     }
 
-    func remove(_ machine: MachineConnection) {
+    func remove(_ machine: HubSession) {
         machine.disconnect()
         plan { $0.machineGone(machine.id) }
         if call?.machine === machine { endCall() }
@@ -424,7 +425,7 @@ final class AppModel {
         updateBadge()
     }
 
-    private func observe(_ machine: MachineConnection) {
+    private func observe(_ machine: HubSession) {
         machine.onChange = { [weak self, weak machine] in
             guard let self, let machine else { return }
             self.updateBadge()
@@ -483,7 +484,7 @@ final class AppModel {
 
     /// The connection to the hub on this Mac: the one the app paired by
     /// itself, or one paired by hand with the hub that answers here.
-    var localConnection: MachineConnection? {
+    var localConnection: HubSession? {
         localMachine.flatMap(machine(id:))
             ?? (localHub.canPair ? machines.first { $0.address == localHub.ownAddress } : nil)
     }
@@ -557,7 +558,7 @@ final class AppModel {
 
     /// Pairs a machine again. With the hub on this Mac the app does it by
     /// itself; for any other the user brings a new link.
-    func pairAgain(_ machine: MachineConnection) {
+    func pairAgain(_ machine: HubSession) {
         guard machine.id == localMachine, localHub.canPair else {
             pairing = .repair(machine)
             return
@@ -594,14 +595,14 @@ final class AppModel {
             device: HubInstall.device, control: true, address: address, replacing: true)
         let machine = try known ?? addMachine(link: link, name: nil)
         if known != nil { try repair(machine, link: link) }
-        machine.onThisMac = true
+        machine.onThisDevice = true
         localMachine = machine.id
     }
 
     // MARK: - Sessions
 
     /// The machine's sessions matching the search, in the hub's order.
-    func sessions(of machine: MachineConnection) -> [Session] {
+    func sessions(of machine: HubSession) -> [Session] {
         machine.sessions.filter { matchesSearch($0, on: machine) }
     }
 
@@ -625,7 +626,7 @@ final class AppModel {
     }
 
     /// Opens the Voice page of the settings for a machine.
-    func showVoiceSettings(for machine: MachineConnection?, forCall: Bool = false) {
+    func showVoiceSettings(for machine: HubSession?, forCall: Bool = false) {
         settingsMachine = machine?.id
         voiceForCall = forCall
         settings = .voice
@@ -787,7 +788,7 @@ final class AppModel {
         findRequest = FindRequest(kind: kind, count: findRequest.count + 1)
     }
 
-    private func matchesSearch(_ session: Session, on machine: MachineConnection) -> Bool {
+    private func matchesSearch(_ session: Session, on machine: HubSession) -> Bool {
         let query = searchText.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return true }
         return [
@@ -800,13 +801,13 @@ final class AppModel {
     // MARK: - New sessions
 
     /// Machines a session can be opened on: connected, with control access.
-    var machinesForNewSession: [MachineConnection] {
+    var machinesForNewSession: [HubSession] {
         machines.filter { $0.state == .connected && $0.control }
     }
 
     /// The folders New session offers on `machine`: where sessions were
     /// opened from this Mac, most recent first, then where its sessions work.
-    func sessionFolders(on machine: MachineConnection) -> [String] {
+    func sessionFolders(on machine: HubSession) -> [String] {
         SessionRules.sessionFolders(
             recent: recentFolders(on: machine), working: machine.sessions.map(\.cwd))
     }
@@ -817,7 +818,7 @@ final class AppModel {
     /// session is selected all the same, with `prompt` in its composer. A
     /// plain shell is no agent, so it only opens in herdr.
     func openSession(
-        on machine: MachineConnection, in folder: String, harness: String?, prompt: String?
+        on machine: HubSession, in folder: String, harness: String?, prompt: String?
     ) async throws {
         let opened = try await machine.openSession(in: folder, harness: harness, text: prompt)
         defaults.set(
@@ -844,14 +845,14 @@ final class AppModel {
     /// First messages waiting in their sessions' composers until sent.
     var unsent: [SessionRef: UnsentMessage] = [:]
 
-    private func recentFolders(on machine: MachineConnection) -> [String] {
+    private func recentFolders(on machine: HubSession) -> [String] {
         defaults.stringArray(forKey: DefaultsKey.sessionFolders(machine.id)) ?? []
     }
 
     // MARK: - Bots
 
     /// Machines a bot can be created on: connected, with control access.
-    var machinesForNewBot: [MachineConnection] {
+    var machinesForNewBot: [HubSession] {
         machines.filter { $0.state == .connected && $0.control }
     }
 
@@ -888,7 +889,7 @@ final class AppModel {
 
     /// A call cannot go on without its bot. A lost connection ends it
     /// through the hub's own report.
-    private func endCallIfLost(on machine: MachineConnection) {
+    private func endCallIfLost(on machine: HubSession) {
         guard let call, call.machine === machine, machine.bot(named: call.ref.bot) == nil else {
             return
         }
@@ -1101,7 +1102,7 @@ final class AppModel {
         }
     }
 
-    private func snapshot(of machine: MachineConnection) -> MachineSnapshot {
+    private func snapshot(of machine: HubSession) -> MachineSnapshot {
         MachineSnapshot(id: machine.id, name: machine.name, control: machine.control)
     }
 
@@ -1118,7 +1119,7 @@ final class AppModel {
     }
 
     /// Tells the user a bot answered: the user, or one of its routines.
-    private func announceReply(of bot: String, to seq: UInt64, on machine: MachineConnection) {
+    private func announceReply(of bot: String, to seq: UInt64, on machine: HubSession) {
         let chat = machine.chat(for: bot)
         guard let reply = chat.lastReply else { return }
         let routine = chat.messages.first { $0.seq == seq && $0.role == .routine }
@@ -1132,7 +1133,7 @@ final class AppModel {
     }
 
     /// Something a bot or another device wants the user to see now.
-    private func announce(_ notice: Notice, from machine: MachineConnection) {
+    private func announce(_ notice: Notice, from machine: HubSession) {
         let snapshot = NoticeSnapshot(
             id: notice.id, title: notice.title, body: notice.body, bot: notice.bot,
             botTitle: notice.bot.flatMap { machine.bot(named: $0)?.title })

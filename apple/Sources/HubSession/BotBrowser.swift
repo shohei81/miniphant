@@ -4,13 +4,13 @@ import ImageIO
 import MphantFFI
 import Observation
 
-/// A bot's browser as this Mac shows it: the latest picture and the page in
+/// A bot's browser as this device shows it: the latest picture and the page in
 /// it, and whether the user has the browser. One per connection, made by
-/// `MachineConnection.browser(for:)`.
+/// `HubSession.browser(for:)`.
 @MainActor
 @Observable
-final class BotBrowser {
-    enum Phase: Equatable {
+public final class BotBrowser {
+    public enum Phase: Equatable {
         /// Asked for; no picture yet.
         case waiting
         case showing
@@ -19,36 +19,36 @@ final class BotBrowser {
         case closed
     }
 
-    let bot: String
-    private(set) var phase = Phase.closed
+    public let bot: String
+    public private(set) var phase = Phase.closed
     /// The latest picture, and what it shows.
-    private(set) var image: CGImage?
-    private(set) var frame: BrowserFrame?
+    public private(set) var image: CGImage?
+    public private(set) var frame: BrowserFrame?
     /// True from taking the browser over until handing it back; the hub
     /// takes it back by itself when the connection ends.
-    var held = false
+    public var held = false
     /// Text an input method is composing, before it goes to the page.
-    var composing = ""
+    public var composing = ""
     /// Why the last thing done with the browser failed, in the hub's words.
-    var failure: String?
+    public var failure: String?
 
     /// Confirms a picture to the hub, so the next one comes; set by
-    /// `MachineConnection.watch(_:)`.
-    @ObservationIgnored var confirm: ((UInt64) -> Void)?
-    /// Puts one input into the browser; set by `MachineConnection`.
-    @ObservationIgnored var deliver: ((BrowserInput) async throws -> Void)?
+    /// `HubSession.watch(_:)`.
+    @ObservationIgnored public var confirm: ((UInt64) -> Void)?
+    /// Puts one input into the browser; set by `HubSession`.
+    @ObservationIgnored public var deliver: ((BrowserInput) async throws -> Void)?
     /// The picture last confirmed, so each is confirmed once.
     @ObservationIgnored private var confirmed: UInt64?
     /// Input not yet sent, in order; one is on its way at a time.
     @ObservationIgnored private var queue: [BrowserInput] = []
     @ObservationIgnored private var sending = false
 
-    init(bot: String) {
+    public init(bot: String) {
         self.bot = bot
     }
 
     /// The picture `seq` is on screen: the hub may send the next.
-    func drawn(_ seq: UInt64) {
+    public func drawn(_ seq: UInt64) {
         guard confirmed != seq else { return }
         confirmed = seq
         confirm?(seq)
@@ -57,7 +57,7 @@ final class BotBrowser {
     /// Puts what the user does into the browser, in the order done. Moves
     /// and wheel turns that pile up behind a slow hub are merged, so the
     /// page follows the pointer rather than its history.
-    func send(_ input: BrowserInput) {
+    public func send(_ input: BrowserInput) {
         guard held else { return }
         switch (queue.last, input) {
         case (.pointer(.move, _, _, let before, _)?, .pointer(.move, _, _, let button, _))
@@ -89,25 +89,25 @@ final class BotBrowser {
     }
 
     /// Pictures were asked for.
-    func waitForPictures() {
+    public func waitForPictures() {
         phase = image == nil ? .waiting : .showing
         failure = nil
     }
 
     /// The browser is not open, so no pictures are asked for.
-    func notOpen() {
+    public func notOpen() {
         phase = .closed
     }
 
     /// A new picture came.
-    func show(_ frame: BrowserFrame, _ image: CGImage) {
+    public func show(_ frame: BrowserFrame, _ image: CGImage) {
         self.frame = frame
         self.image = image
         phase = .showing
     }
 
     /// No more pictures come, and the hub has taken the browser back.
-    func close() {
+    public func close() {
         phase = .closed
         // What it showed is gone with it.
         image = nil

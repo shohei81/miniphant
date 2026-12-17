@@ -1,4 +1,5 @@
 import AppKit
+import HubSession
 import MphantFFI
 import SwiftUI
 
@@ -7,7 +8,7 @@ import SwiftUI
 /// an interactive stream yet.
 struct RemoteSessionView: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     let session: Session
     /// Set when a session on this Mac falls back to this view; says why.
     let notice: String?

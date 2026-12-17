@@ -53,7 +53,7 @@ and a signed app. Its design, and the owner's steps, are in
 | `MiniphantTests/` | Unit tests that run in the simulator (Keychain, notification targets, Markdown). |
 | `build-rust.sh` | The client core for `aarch64-apple-ios` and `aarch64-apple-ios-sim`, as `Generated/MphantFFI.xcframework`, and its Swift bindings. |
 | `typecheck.sh` | The type check without Xcode. |
-| `../apple/` | The Swift package of rules shared with the Mac app. |
+| `../apple/` | The Swift package of rules shared with the Mac app, and `Sources/HubSession`, the hub connection both apps build. |
 
 **XcodeGen, not a SwiftPM app.** SwiftPM cannot describe an iOS application
 (no Info.plist, entitlements, app icon or test host) outside Xcode's own
@@ -67,18 +67,19 @@ project with XcodeGen 2.49.1 on this Mac; the project was not built.
 moved from `macos/` to the package `apple/`, which both apps depend on:
 `NotificationRules`, `CodeRules`, `SessionRules`, `ImportRules`,
 `UsageRules`, `LayoutRules` (for a row's age) and the new `ConnectionRules`
-(hub addresses and Check connection's advice). `ChatLog.swift`, which needs
-only the bindings, is compiled from `macos/` as it is.
+(hub addresses and Check connection's advice).
 
-The machine connection model is duplicated: `Miniphant/Model/MachineConnection.swift`
-is the phone's part of the Mac's. Sharing it would mean moving it with
-everything it touches (`CallAudio`, `BotBrowser`, `LocalHub`, the export and
-import observers) into a library, making all of it `public`, and moving the
-generated bindings out of each app's build into the package, with the Mac's
-static library linked through `unsafeFlags` and the phone's through an
-XCFramework. That is a refactor of the Mac app this issue should not carry;
-the duplicate is the connection, its commands and the event relay, about
-480 lines.
+The hub connection is shared too: `apple/Sources/HubSession` holds
+`HubSession` (one paired machine's connection, what its hub reports, and every
+command), its conversations (`ChatLog`), the bot's browser and the relay of
+hub events to the main actor. It needs the client core's bindings, which each
+app generates for itself, so it is not a product of the `apple/` package:
+`project.yml` builds it as a framework over this app's `MphantFFI`,
+`typecheck.sh` as a module, and the Mac's package as a target of its own (a
+link to the same folder). What the apps do differently is the small
+`HubSessionDelegate` each passes in, here `Miniphant/Model/PhoneSession.swift`:
+where a moved pairing link is kept, and how a refusal names the device. The
+phone does not use the calls, connectors, archives or the browser yet.
 
 ## Without Xcode
 

@@ -4,6 +4,10 @@ import PackageDescription
 // The rules the macOS and iOS apps share: what they decide apart from
 // showing it, with nothing from AppKit, UIKit or the client core, so
 // `swift test` checks them on a Mac with the Command Line Tools alone.
+//
+// Sources/HubSession, the hub connection both apps share, is not a target
+// here: it needs the client core's bindings, which each app generates for
+// itself. macos/Package.swift (through a link) and ios/project.yml build it.
 let rules = [
     // What the apps notify about and withdraw.
     "NotificationRules",

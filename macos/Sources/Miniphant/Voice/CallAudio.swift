@@ -1,4 +1,5 @@
 import AVFoundation
+import HubSession
 import MphantFFI
 
 /// Why a call cannot start or go on, in words for the call panel.
@@ -300,18 +301,4 @@ final class CallAudio: @unchecked Sendable {
     }
 }
 
-/// A value shared between threads.
-final class Guarded<Value>: @unchecked Sendable {
-    private var value: Value
-    private let lock = NSLock()
-
-    init(_ value: Value) {
-        self.value = value
-    }
-
-    func withLock<Result>(_ body: (inout Value) throws -> Result) rethrows -> Result {
-        lock.lock()
-        defer { lock.unlock() }
-        return try body(&value)
-    }
-}
+extension CallAudio: CallSound {}

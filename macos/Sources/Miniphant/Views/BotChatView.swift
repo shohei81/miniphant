@@ -1,3 +1,4 @@
+import HubSession
 import LayoutRules
 import MphantFFI
 import SwiftUI
@@ -7,7 +8,7 @@ import SwiftUI
 /// or the bar of a call in its place.
 struct BotChatView: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     let bot: Bot
 
     @ViewState private var draft = ""
@@ -192,7 +193,7 @@ private struct ReadingColumn: ViewModifier {
 /// `trailer` comes after the last message, for what waits for the user.
 struct Conversation<Trailer: View>: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     let chat: ChatLog
     /// The bot it is with; `nil` for a session, whose problems offer nothing
     /// to do but read them.
@@ -532,7 +533,7 @@ private final class ChatSearch {
 
 private struct EntryView: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     /// `nil` in a session's conversation.
     let bot: Bot?
     let entry: Entry

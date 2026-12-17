@@ -1,4 +1,5 @@
 import Foundation
+import HubSession
 import MphantFFI
 import SwiftUI
 
@@ -7,7 +8,7 @@ import SwiftUI
 /// page does, under More.
 struct BotDetailView: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     let ref: BotRef
 
     var body: some View {

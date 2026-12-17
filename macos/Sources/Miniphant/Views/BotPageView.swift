@@ -1,3 +1,4 @@
+import HubSession
 import MphantFFI
 import SwiftUI
 
@@ -7,7 +8,7 @@ import SwiftUI
 /// device paired read-only sees the same page without controls.
 struct BotPageView: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     let bot: Bot
 
     @ViewState private var memory: String?

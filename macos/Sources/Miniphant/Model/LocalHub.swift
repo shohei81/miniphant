@@ -1,6 +1,7 @@
 import ConnectionRules
 import DeviceRules
 import Foundation
+import HubSession
 import Observation
 
 /// Where the pieces of this Mac's hub are. Everything outside the bundle is

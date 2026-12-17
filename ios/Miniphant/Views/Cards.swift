@@ -1,10 +1,11 @@
+import HubSession
 import MphantFFI
 import SwiftUI
 
 /// Something that waits for the user's decision: what would be done, who
 /// asks, the exact input, and Deny / Allow in equal halves.
 struct ApprovalCard: View {
-    let machine: MachineConnection
+    let machine: HubSession
     let approval: Approval
     @ViewState private var busy = false
     @ViewState private var failure: String?
@@ -50,7 +51,7 @@ struct ApprovalCard: View {
 /// A session that waits for an answer: what it asks and the answers its
 /// screen offers, read again on the hub before a key is pressed.
 struct QuestionCard: View {
-    let machine: MachineConnection
+    let machine: HubSession
     let session: Session
     /// Leads to the session, from the inbox.
     var onOpen: (() -> Void)?

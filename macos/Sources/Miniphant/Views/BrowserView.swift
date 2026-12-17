@@ -1,4 +1,5 @@
 import AppKit
+import HubSession
 import MphantFFI
 import SwiftUI
 
@@ -7,7 +8,7 @@ import SwiftUI
 /// the user to allow there. A device paired read-only watches only.
 struct BrowserView: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     let bot: Bot
 
     /// The browser this view asked the connection for.

@@ -1,5 +1,6 @@
 import AppKit
 import DeviceRules
+import HubSession
 import MphantFFI
 import SwiftUI
 

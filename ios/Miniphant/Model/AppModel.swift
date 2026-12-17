@@ -1,4 +1,5 @@
 import Foundation
+import HubSession
 import MphantFFI
 import NotificationRules
 import Observation
@@ -32,8 +33,8 @@ final class AppModel {
 
     /// Something that waits for the user, as the inbox lists it.
     enum InboxItem: Identifiable {
-        case approval(MachineConnection, Approval)
-        case session(MachineConnection, Session)
+        case approval(HubSession, Approval)
+        case session(HubSession, Session)
 
         var id: String {
             switch self {
@@ -43,7 +44,7 @@ final class AppModel {
         }
     }
 
-    private(set) var machines: [MachineConnection] = []
+    private(set) var machines: [HubSession] = []
     var tab: Tab = .sessions
     var sessionsPath: [Screen] = []
     var botsPath: [Screen] = []
@@ -92,9 +93,9 @@ final class AppModel {
             (defaults.data(forKey: Key.machines))
             .flatMap { try? JSONDecoder().decode([MachineRecord].self, from: $0) } ?? []
         machines = records.map {
-            MachineConnection(
+            HubSession(
                 id: $0.id, customName: $0.name, link: PairingStore.link(for: $0.id),
-                relay: $0.relay)
+                relay: $0.relay, delegate: PhoneSession())
         }
         machines.forEach(observe)
         notifier.onRespond = { [weak self] id, target, response in
@@ -106,7 +107,7 @@ final class AppModel {
 
     // MARK: - Machines
 
-    func machine(id: UUID) -> MachineConnection? {
+    func machine(id: UUID) -> HubSession? {
         machines.first { $0.id == id }
     }
 
@@ -116,7 +117,7 @@ final class AppModel {
         let id = UUID()
         _ = try pairingLinkAddress(link: link)
         try PairingStore.save(link, for: id)
-        let machine = MachineConnection(id: id, customName: name, link: link)
+        let machine = HubSession(id: id, customName: name, link: link, delegate: PhoneSession())
         observe(machine)
         machines.append(machine)
         saveRecords()
@@ -124,24 +125,24 @@ final class AppModel {
     }
 
     /// Gives an existing machine a new pairing link, e.g. after a revoke.
-    func repair(_ machine: MachineConnection, link: String) throws {
+    func repair(_ machine: HubSession, link: String) throws {
         _ = try pairingLinkAddress(link: link)
         try PairingStore.save(link, for: machine.id)
         try machine.connect(link: link)
     }
 
-    func rename(_ machine: MachineConnection, to name: String) {
+    func rename(_ machine: HubSession, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         machine.customName = name.isEmpty ? nil : name
         saveRecords()
     }
 
-    func setRelay(_ machine: MachineConnection, to host: String) throws {
+    func setRelay(_ machine: HubSession, to host: String) throws {
         try machine.setRelay(host)
         saveRecords()
     }
 
-    func remove(_ machine: MachineConnection) {
+    func remove(_ machine: HubSession) {
         machine.disconnect()
         plan { $0.machineGone(machine.id) }
         PairingStore.remove(for: machine.id)
@@ -172,7 +173,7 @@ final class AppModel {
         defaults.set(try? JSONEncoder().encode(records), forKey: Key.machines)
     }
 
-    private func observe(_ machine: MachineConnection) {
+    private func observe(_ machine: HubSession) {
         machine.onChange = { [weak self] in self?.updateBadge() }
         machine.onSessions = { [weak self, weak machine] sessions in
             guard let self, let machine else { return }
@@ -218,10 +219,6 @@ final class AppModel {
         machine.onNoticesSeen = { [weak self, weak machine] ids in
             guard let self, let machine else { return }
             self.plan { $0.noticesSeen(ids, machine: machine.id) }
-        }
-        machine.onLinkChanged = { [id = machine.id] link in
-            // Kept in place of the old link, so the next start goes there.
-            try? PairingStore.save(link, for: id)
         }
     }
 
@@ -347,7 +344,7 @@ final class AppModel {
         }
     }
 
-    private static func snapshot(of machine: MachineConnection) -> MachineSnapshot {
+    private static func snapshot(of machine: HubSession) -> MachineSnapshot {
         MachineSnapshot(id: machine.id, name: machine.name, control: machine.control)
     }
 
@@ -363,7 +360,7 @@ final class AppModel {
             workspace: session.workspace, status: status)
     }
 
-    private func announceReply(of bot: String, to seq: UInt64, on machine: MachineConnection) {
+    private func announceReply(of bot: String, to seq: UInt64, on machine: HubSession) {
         let chat = machine.chat(for: bot)
         guard let reply = chat.lastReply else { return }
         let routine = chat.messages.first { $0.seq == seq && $0.role == .routine }

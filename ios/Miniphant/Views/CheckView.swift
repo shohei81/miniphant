@@ -1,4 +1,5 @@
 import ConnectionRules
+import HubSession
 import MphantFFI
 import SwiftUI
 import UIKit
@@ -7,7 +8,7 @@ import UIKit
 /// says whether that reached the paired hub, by which route and with what
 /// access, or what to check.
 struct CheckView: View {
-    let machine: MachineConnection
+    let machine: HubSession
     @ViewState private var round = 0
     @ViewState private var found: ConnectionCheck?
     @ViewState private var failure: String?

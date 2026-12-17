@@ -1,3 +1,4 @@
+import HubSession
 import MphantFFI
 import SwiftUI
 
@@ -6,7 +7,7 @@ import SwiftUI
 /// top bar pushes the right pane's screen.
 struct SessionScreen: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     let session: Session
     @ViewState private var draft = ""
     @ViewState private var failure: String?
@@ -97,7 +98,7 @@ struct SessionScreen: View {
 /// Model and Effort for the session's next turn, where its harness lets the
 /// app set them: each sends the harness's own command as a prompt.
 private struct TurnControls: View {
-    let machine: MachineConnection
+    let machine: HubSession
     let session: Session
     @Binding var failure: String?
 
@@ -140,7 +141,7 @@ private struct TurnControls: View {
 /// half while it is on screen. The terminal keeps its own colours on the
 /// machine; here it is monospace text on the background.
 struct TerminalText: View {
-    let machine: MachineConnection
+    let machine: HubSession
     let session: Session
     var lines: UInt32 = 200
     @ViewState private var text = ""
@@ -182,7 +183,7 @@ struct TerminalText: View {
 
 /// The keys a terminal on a phone keyboard lacks.
 struct KeyRow: View {
-    let machine: MachineConnection
+    let machine: HubSession
     let session: Session
     private static let keys: [(key: String, cap: String, spoken: String)] = [
         ("enter", "Enter", "Enter"), ("esc", "Esc", "Escape"), ("tab", "Tab", "Tab"),

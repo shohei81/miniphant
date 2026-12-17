@@ -1,4 +1,5 @@
 import AppKit
+import HubSession
 import ImportRules
 import MphantFFI
 import SwiftUI
@@ -236,7 +237,7 @@ struct ImportSheet: View {
         if case .sending = phase { true } else { false }
     }
 
-    private var machine: MachineConnection? {
+    private var machine: HubSession? {
         model.machinesForNewBot.first { $0.id == machineID }
     }
 
@@ -357,7 +358,7 @@ struct MemorySheet: View {
 /// What every bot on a machine is told about the user: its hub's `USER.md`.
 /// Opened from a bot's page; a device paired read-only reads it.
 struct AboutYouSheet: View {
-    let machine: MachineConnection
+    let machine: HubSession
 
     @Environment(\.dismiss) private var dismiss
     @ViewState private var notes = NotesEditor()

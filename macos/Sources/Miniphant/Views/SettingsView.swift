@@ -1,4 +1,5 @@
 import AppKit
+import HubSession
 import MphantFFI
 import NotificationRules
 import SessionRules
@@ -241,7 +242,7 @@ private struct GeneralPage: View {
     }
 
     /// Where the machine is, and what is the matter with it if anything is.
-    private func detail(of machine: MachineConnection) -> String {
+    private func detail(of machine: HubSession) -> String {
         let place = machine.isLocal ? "This Mac" : machine.address ?? "No pairing link"
         switch machine.state {
         case .connected: return machine.control ? place : "\(place) · read-only"
@@ -322,7 +323,7 @@ private struct MachinePage<Content: View>: View {
     @Bindable var model: AppModel
     /// What the machine choice is for, e.g. "Voice calls with bots on".
     let label: String
-    @ViewBuilder let content: (MachineConnection) -> Content
+    @ViewBuilder let content: (HubSession) -> Content
 
     var body: some View {
         if let machine {
@@ -354,7 +355,7 @@ private struct MachinePage<Content: View>: View {
 
     /// The machine asked for, else the one in front of the user, else the
     /// first this device may change things on.
-    private var machine: MachineConnection? {
+    private var machine: HubSession? {
         model.settingsMachine.flatMap(model.machine(id:))
             ?? model.selectedMachine
             ?? model.machines.first(where: \.canChangeVoice)
@@ -376,7 +377,7 @@ private struct VoicePage: View {
 }
 
 private struct VoiceForm: View {
-    let machine: MachineConnection
+    let machine: HubSession
     /// A call the hub has no voice model for led here.
     let forCall: Bool
 
@@ -615,7 +616,7 @@ private struct DevicesPage: View {
     }
 
     /// What this Mac may do on the machine, or why it can do nothing.
-    private func pairing(of machine: MachineConnection) -> String {
+    private func pairing(of machine: HubSession) -> String {
         switch machine.state {
         case .connected: machine.control ? "Can control" : "Read-only"
         case .connecting, .retrying: "Not connected"

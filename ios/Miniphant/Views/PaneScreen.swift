@@ -1,3 +1,4 @@
+import HubSession
 import MphantFFI
 import SessionRules
 import SwiftUI
@@ -5,7 +6,7 @@ import SwiftUI
 /// The right pane of a session, a screen of its own on a phone: the tabs
 /// Terminal · Files · Diff under the top bar, with the same content.
 struct PaneScreen: View {
-    let machine: MachineConnection
+    let machine: HubSession
     let session: Session
     @ViewState private var tab: PaneTab = .terminal
 
@@ -36,7 +37,7 @@ struct PaneScreen: View {
 
 /// The session's working folder as a list, the path as a breadcrumb above it.
 private struct FilesView: View {
-    let machine: MachineConnection
+    let machine: HubSession
     let session: Session
     @ViewState private var path = ""
     @ViewState private var folder: Folder?
@@ -152,7 +153,7 @@ private struct FileBodyView: View {
 /// What changed in the session's folder: everything since the session
 /// began, or one turn, file by file as unified diffs.
 private struct DiffView: View {
-    let machine: MachineConnection
+    let machine: HubSession
     let session: Session
     @ViewState private var turn: UInt32?
     @ViewState private var changes: Changes?

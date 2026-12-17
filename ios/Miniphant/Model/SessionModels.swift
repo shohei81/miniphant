@@ -56,21 +56,3 @@ enum Screen: Hashable {
     case pane(SessionRef)
     case bot(BotRef)
 }
-
-extension HubError {
-    /// The text to show; every case carries one.
-    var message: String {
-        switch self {
-        case .Unreachable(let message), .Untrusted(let message), .Rejected(let message),
-            .Closed(let message), .Protocol(let message), .InvalidLink(let message),
-            .Refused(let message):
-            message
-        }
-    }
-}
-
-extension Error {
-    var userMessage: String {
-        (self as? HubError)?.message ?? localizedDescription
-    }
-}

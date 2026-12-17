@@ -1,4 +1,5 @@
 import Foundation
+import HubSession
 
 /// Runs a program to its end and hands back what it wrote: `launchctl`, the
 /// hub the app carries, the user's shell.

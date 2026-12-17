@@ -1,4 +1,5 @@
 import AppKit
+import HubSession
 import SessionRules
 import SwiftUI
 
@@ -75,11 +76,11 @@ struct NewSessionView: View {
         }
     }
 
-    private var machine: MachineConnection? {
+    private var machine: HubSession? {
         model.machinesForNewSession.first { $0.id == machineID }
     }
 
-    private func place(of machine: MachineConnection) -> String {
+    private func place(of machine: HubSession) -> String {
         guard !folder.isEmpty else { return "\(machine.name) · Choose a folder" }
         let path = machine.isLocal ? (folder as NSString).abbreviatingWithTildeInPath : folder
         return "\(machine.name) · \(path)"
@@ -131,7 +132,7 @@ struct NewSessionView: View {
         focusRequests += 1
     }
 
-    private func choose(on machine: MachineConnection) {
+    private func choose(on machine: HubSession) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true

@@ -1,3 +1,4 @@
+import HubSession
 import MphantFFI
 import SwiftUI
 
@@ -5,7 +6,7 @@ import SwiftUI
 /// message, and the two-row composer with its permission switch.
 struct BotScreen: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     let bot: Bot
     @ViewState private var draft = ""
     @ViewState private var failure: String?

@@ -1,3 +1,4 @@
+import HubSession
 import MphantFFI
 import SessionRules
 import SwiftUI
@@ -6,7 +7,7 @@ import SwiftUI
 /// changed there, under one row of tabs.
 struct SidePaneView<Terminal: View>: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     let session: Session
     let ref: SessionRef
     @ViewBuilder let terminal: Terminal
@@ -77,7 +78,7 @@ private struct Hairline: View {
 /// The session's working folder as a list, the path as a breadcrumb above
 /// it; a file opens in place in a monospace preview.
 private struct FilesView: View {
-    let machine: MachineConnection
+    let machine: HubSession
     let session: Session
     /// The folders opened, from the working folder down.
     @ViewState private var trail: [String] = []
@@ -256,7 +257,7 @@ private struct FileRow: View {
 /// one of the turns the hub saw, the total counts, then each file's
 /// unified diff under a header that folds it.
 private struct DiffView: View {
-    let machine: MachineConnection
+    let machine: HubSession
     let session: String
     /// The turn shown; none for the working tree against `HEAD`.
     @ViewState private var turn: UInt32?

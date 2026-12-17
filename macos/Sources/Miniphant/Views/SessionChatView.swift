@@ -1,3 +1,4 @@
+import HubSession
 import MphantFFI
 import SwiftUI
 
@@ -8,7 +9,7 @@ import SwiftUI
 /// answer it.
 struct SessionChatView: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     let session: Session
 
     @ViewState private var draft = ""
@@ -181,7 +182,7 @@ struct SessionChatView: View {
 /// waits, and the keys that answer.
 private struct BlockedStepCard: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     let session: Session
     /// The step that has not finished; a question asked in the terminal
     /// itself may have none.

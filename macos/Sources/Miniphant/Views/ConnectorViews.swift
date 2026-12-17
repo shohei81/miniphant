@@ -1,4 +1,5 @@
 import AppKit
+import HubSession
 import MphantFFI
 import SwiftUI
 
@@ -37,7 +38,7 @@ struct ConnectorRef: Identifiable, Hashable {
 /// The connectors of a machine's hub, opened from a bot's page: every bot
 /// on the machine may reach services with them.
 struct ConnectorsSheet: View {
-    let machine: MachineConnection
+    let machine: HubSession
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -54,7 +55,7 @@ struct ConnectorsSheet: View {
 /// The catalogue of one machine's hub: what is added and how it stands,
 /// then what can be added. Each opens its own sheet to set it up.
 private struct ConnectorsForm: View {
-    let machine: MachineConnection
+    let machine: HubSession
 
     @ViewState private var open: ConnectorRef?
     @ViewState private var adding: String?
@@ -163,7 +164,7 @@ private struct ConnectorsForm: View {
 /// it in the browser, checks it, and removes it. The same sheet serves a
 /// machine's connectors, a new bot's first run and the bot page.
 struct ConnectorSheet: View {
-    let machine: MachineConnection
+    let machine: HubSession
     let name: String
 
     @Environment(\.dismiss) private var dismiss
@@ -486,7 +487,7 @@ struct ConnectorSheet: View {
 /// connector not added on the machine offers `add` instead of a switch,
 /// where it is given.
 struct BotConnectorsGroup: View {
-    let machine: MachineConnection
+    let machine: HubSession
     /// The connectors allowed by name; `nil` for every one.
     @Binding var allowed: [String]?
     var editable = true

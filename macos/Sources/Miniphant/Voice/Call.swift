@@ -1,4 +1,5 @@
 import Foundation
+import HubSession
 import MphantFFI
 import Observation
 
@@ -21,7 +22,7 @@ final class Call {
         case connecting, listening, speaking, working, muted, ended
     }
 
-    let machine: MachineConnection
+    let machine: HubSession
     let ref: BotRef
     private(set) var phase = Phase.connecting
     /// While true the microphone's sound is not sent.
@@ -43,7 +44,7 @@ final class Call {
     /// True once the call is over on this side, whatever is still under way.
     @ObservationIgnored private var closed = false
 
-    init(machine: MachineConnection, ref: BotRef) {
+    init(machine: HubSession, ref: BotRef) {
         self.machine = machine
         self.ref = ref
     }

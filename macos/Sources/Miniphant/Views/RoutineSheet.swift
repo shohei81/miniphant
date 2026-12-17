@@ -1,4 +1,5 @@
 import AppKit
+import HubSession
 import MphantFFI
 import SwiftUI
 
@@ -66,7 +67,7 @@ struct RoutinesSheet: View {
         return parts.joined(separator: " · ") + "\n" + routine.what
     }
 
-    private func remove(_ routine: Routine, on machine: MachineConnection) {
+    private func remove(_ routine: Routine, on machine: HubSession) {
         removing = routine.name
         Task {
             do {
@@ -83,7 +84,7 @@ struct RoutinesSheet: View {
 /// Adds a routine to a bot, or changes or removes one: what to do, and
 /// either a time of day with optional weekdays or an interval.
 struct RoutineSheet: View {
-    let machine: MachineConnection
+    let machine: HubSession
     let bot: Bot
     /// The routine being changed; `nil` for a new one.
     var editing: Routine?

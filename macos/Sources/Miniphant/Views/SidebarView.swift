@@ -1,3 +1,4 @@
+import HubSession
 import MphantFFI
 import SwiftUI
 import UsageRules
@@ -223,7 +224,7 @@ struct SidebarView: View {
     }
 
     /// Waiting for the user says more than working, and a row has one mark.
-    private func mark(of bot: Bot, on machine: MachineConnection) -> Mark {
+    private func mark(of bot: Bot, on machine: HubSession) -> Mark {
         if machine.approvals.contains(where: { $0.bot == bot.name }) { return .attention }
         return bot.busy ? .working : .none
     }
@@ -265,7 +266,7 @@ struct SidebarView: View {
     /// The machine's name above its rows, only when there is more than one
     /// machine to tell apart.
     @ViewBuilder
-    private func header(_ machine: MachineConnection) -> some View {
+    private func header(_ machine: HubSession) -> some View {
         if model.machines.count > 1 {
             SectionHeader(
                 title: machine.state == .connected ? machine.name : "\(machine.name) · offline"
@@ -328,7 +329,7 @@ struct SidebarView: View {
     }
 }
 
-extension MachineConnection {
+extension HubSession {
     /// Where the machine's hub is and, if it cannot be reached, why.
     var connectionDetail: String {
         let address = address ?? "No pairing link"
@@ -343,7 +344,7 @@ extension MachineConnection {
 /// on it, cannot be used; nothing when it can.
 private struct MachineNotice: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     /// herdr only matters to sessions.
     let forSessions: Bool
 

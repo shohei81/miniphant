@@ -1,3 +1,4 @@
+import HubSession
 import NotificationRules
 import SwiftUI
 import UIKit
@@ -218,7 +219,7 @@ private struct ThemeTile: View {
 /// removing it.
 private struct MachineSettings: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     @Environment(\.dismiss) private var dismiss
     @ViewState private var name = ""
     @ViewState private var relay = ""

@@ -5,34 +5,36 @@ import Observation
 /// hub's history with live messages applied on top, in `seq` order.
 @MainActor
 @Observable
-final class ChatLog {
-    private(set) var messages: [ChatMessage] = []
+public final class ChatLog {
+    public private(set) var messages: [ChatMessage] = []
     /// False until a history arrived, so an empty chat is not shown too early.
-    private(set) var loaded = false
+    public private(set) var loaded = false
     /// Why the last history request failed, in the hub's words.
-    private(set) var failure: String?
+    public private(set) var failure: String?
     /// True once the chat was opened: its history is fetched again on every
     /// reconnect.
-    @ObservationIgnored var followed = false
+    @ObservationIgnored public var followed = false
     /// Live messages that arrived while a history request was under way.
     @ObservationIgnored private var arrivedWhileLoading: [ChatMessage]?
     /// Problems whose fix was applied on this device since they were shown:
     /// the key was stored, or the bot got another engine. Trying again can
     /// work now, whatever the hub said when it wrote them.
-    private(set) var fixed: Set<UInt64> = []
+    public private(set) var fixed: Set<UInt64> = []
+
+    public init() {}
 
     /// The newest thing the bot itself said, or why it could not answer.
-    var lastReply: ChatMessage? {
+    public var lastReply: ChatMessage? {
         messages.last { $0.role == .bot || $0.role == .problem }
     }
 
     /// A live message: new, or replacing the one with the same `seq`.
-    func apply(_ message: ChatMessage) {
+    public func apply(_ message: ChatMessage) {
         arrivedWhileLoading?.append(message)
         put(message)
     }
 
-    func clear() {
+    public func clear() {
         messages = []
         fixed = []
         if arrivedWhileLoading != nil { arrivedWhileLoading = [] }
@@ -40,12 +42,12 @@ final class ChatLog {
 
     /// A key was stored under `secret`: what failed for want of it can be
     /// tried again.
-    func keyStored(_ secret: String) {
+    public func keyStored(_ secret: String) {
         markFixed { $0.fix == .addKey && $0.secret == secret }
     }
 
     /// The bot was given another engine or model.
-    func engineChanged() {
+    public func engineChanged() {
         markFixed { $0.fix == .changeEngine }
     }
 
@@ -54,11 +56,11 @@ final class ChatLog {
         if !fixed.isSuperset(of: seqs) { fixed.formUnion(seqs) }
     }
 
-    func beginLoading() {
+    public func beginLoading() {
         arrivedWhileLoading = []
     }
 
-    func finishLoading(_ history: [ChatMessage]) {
+    public func finishLoading(_ history: [ChatMessage]) {
         messages = history
         // A live message may be older than the history that crossed it on
         // the way; it must not take back text the history already has.
@@ -75,7 +77,7 @@ final class ChatLog {
         failure = nil
     }
 
-    func failLoading(_ reason: String) {
+    public func failLoading(_ reason: String) {
         arrivedWhileLoading = nil
         failure = reason
     }

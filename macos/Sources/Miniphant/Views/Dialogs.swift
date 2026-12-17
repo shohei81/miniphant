@@ -1,10 +1,11 @@
+import HubSession
 import MphantFFI
 import SwiftUI
 
 /// Gives a machine a name of the user's own.
 struct RenameSheet: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
 
     @Environment(\.dismiss) private var dismiss
     @ViewState private var name = ""
@@ -43,7 +44,7 @@ struct RenameSheet: View {
 /// while this Mac could not hear it.
 struct RelaySheet: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
 
     @Environment(\.dismiss) private var dismiss
     @ViewState private var host = ""
@@ -91,7 +92,7 @@ struct RelaySheet: View {
 /// whether that reached the paired hub, by which route and with what
 /// access, or what to check.
 struct CheckSheet: View {
-    let machine: MachineConnection
+    let machine: HubSession
 
     @Environment(\.dismiss) private var dismiss
     @ViewState private var round = 0

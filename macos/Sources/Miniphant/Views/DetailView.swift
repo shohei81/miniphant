@@ -1,3 +1,4 @@
+import HubSession
 import LayoutRules
 import MphantFFI
 import SessionRules
@@ -112,7 +113,7 @@ extension PaneHeader where Trailing == EmptyView {
 /// anything else, and a device paired read-only, gets the hub's view of it.
 struct SessionContentView: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     let session: Session
     @Environment(\.pane) private var pane
 
@@ -223,7 +224,7 @@ private struct PaneGrip: View {
 
 /// Shown while a machine's hub has not been reached yet.
 struct ConnectingView: View {
-    let machine: MachineConnection
+    let machine: HubSession
 
     var body: some View {
         VStack(spacing: Space.x8) {
@@ -242,7 +243,7 @@ struct ConnectingView: View {
 /// Why a machine's hub connection ended for good, and what to do about it.
 struct StoppedMachineView: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     @Environment(\.theme) private var theme
 
     var body: some View {

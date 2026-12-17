@@ -1,3 +1,4 @@
+import HubSession
 import MphantFFI
 import SwiftUI
 import UIKit
@@ -9,7 +10,7 @@ import UIKit
 struct PairingView: View {
     let model: AppModel
     /// The machine to give a new link, e.g. after a revoke.
-    let replaces: MachineConnection?
+    let replaces: HubSession?
     @Environment(\.dismiss) private var dismiss
     @ViewState private var candidate: Candidate?
     @ViewState private var scanning = false
@@ -163,7 +164,7 @@ private struct ScanStep: View {
 private struct ConfirmStep: View {
     let model: AppModel
     let candidate: PairingView.Candidate
-    let replaces: MachineConnection?
+    let replaces: HubSession?
     let done: () -> Void
     @ViewState private var name = ""
     @ViewState private var failure: String?

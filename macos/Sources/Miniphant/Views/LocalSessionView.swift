@@ -1,3 +1,4 @@
+import HubSession
 import MphantFFI
 import SwiftUI
 
@@ -6,7 +7,7 @@ import SwiftUI
 /// only ends the attach client; the agent keeps running in herdr.
 struct LocalSessionView: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     let session: Session
     @ViewState private var attachment = Attachment()
 
@@ -52,7 +53,7 @@ struct LocalSessionView: View {
     /// first, this sends the message after.
     private struct UnsentDock: View {
         let model: AppModel
-        let machine: MachineConnection
+        let machine: HubSession
         let ref: SessionRef
         let agent: String
         let held: AppModel.UnsentMessage

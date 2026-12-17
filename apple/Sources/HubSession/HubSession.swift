@@ -3,11 +3,13 @@ import Foundation
 import MphantFFI
 import Observation
 
-/// One paired machine: its hub connection and what the hub reports.
+/// One paired machine: its hub connection and what the hub reports, as the
+/// macOS and iOS apps both keep it. What differs between them is the
+/// `HubSessionDelegate` each passes in.
 @MainActor
 @Observable
-final class MachineConnection: Identifiable {
-    enum State: Equatable {
+public final class HubSession: Identifiable {
+    public enum State: Equatable {
         case connecting
         case connected
         /// The connection failed and the client core is retrying.
@@ -20,68 +22,68 @@ final class MachineConnection: Identifiable {
         case linkMissing
     }
 
-    let id: UUID
+    public nonisolated let id: UUID
     /// The name the user gave this machine; the hub's own name otherwise.
-    var customName: String?
+    public var customName: String?
     /// Set for the machine the app paired by itself with the hub on this
-    /// Mac, whatever address that hub listens on.
-    var onThisMac = false
-    private(set) var state: State
-    private(set) var address: String?
+    /// device (the Mac's own hub), whatever address that hub listens on.
+    public var onThisDevice = false
+    public private(set) var state: State
+    public private(set) var address: String?
     /// The relay the user chose for this machine, used over the hub's.
-    private(set) var relay: String?
+    public private(set) var relay: String?
     /// The relay the machine's link names, which its hub keeps current.
-    private(set) var hubRelay: String?
-    private(set) var hubName: String?
+    public private(set) var hubRelay: String?
+    public private(set) var hubName: String?
     /// The protocol version the hub announced; 0 until it did.
-    private(set) var hubProtocol: UInt32 = 0
+    public private(set) var hubProtocol: UInt32 = 0
     /// False while the hub cannot reach herdr on its machine.
-    private(set) var herdrOnline = true
+    public private(set) var herdrOnline = true
     /// Whether this device may send prompts and keys and manage bots.
-    private(set) var control = true
+    public private(set) var control = true
     /// The herdr socket the hub follows, a path on the hub's machine.
-    private(set) var herdrSocket = ""
-    private(set) var sessions: [Session] = []
-    private(set) var bots: [Bot] = []
+    public private(set) var herdrSocket = ""
+    public private(set) var sessions: [Session] = []
+    public private(set) var bots: [Bot] = []
     /// What waits for the user's decision on this machine.
-    private(set) var approvals: [Approval] = []
+    public private(set) var approvals: [Approval] = []
     /// The hub's connectors, from `loadConnectors()`.
-    private(set) var connectors: [Connector]?
+    public private(set) var connectors: [Connector]?
     /// The roles a new bot can start from, from `loadRoles()`.
-    private(set) var roles: [BotRole]?
+    public private(set) var roles: [BotRole]?
     /// The bot's browser this connection shows; one at a time.
-    private(set) var shownBrowser: BotBrowser?
+    public private(set) var shownBrowser: BotBrowser?
     /// How much of each engine's usage windows is used on the machine,
     /// from `refreshUsage()`; empty from hubs that cannot say.
-    private(set) var usage: [EngineUsage] = []
+    public private(set) var usage: [EngineUsage] = []
 
     /// Runs after every hub event.
-    @ObservationIgnored var onChange: (() -> Void)?
+    @ObservationIgnored public var onChange: (() -> Void)?
     /// Runs with the sessions of every hub update while the hub can see
     /// herdr; while it cannot, it reports none, which says nothing.
-    @ObservationIgnored var onSessions: (([Session]) -> Void)?
+    @ObservationIgnored public var onSessions: (([Session]) -> Void)?
     /// Runs when what the hub reported is gone: the connection was replaced
     /// or ended for good.
-    @ObservationIgnored var onReset: (() -> Void)?
-    @ObservationIgnored var onNotice: ((Notice) -> Void)?
+    @ObservationIgnored public var onReset: (() -> Void)?
+    @ObservationIgnored public var onNotice: ((Notice) -> Void)?
     /// Runs when the list of approvals changes, with the new list.
-    @ObservationIgnored var onApprovals: (([Approval]) -> Void)?
+    @ObservationIgnored public var onApprovals: (([Approval]) -> Void)?
     /// Runs when a bot, by name, finished answering the message `seq`.
-    @ObservationIgnored var onAnswered: ((String, UInt64) -> Void)?
+    @ObservationIgnored public var onAnswered: ((String, UInt64) -> Void)?
     /// Runs when a bot's conversation started over.
-    @ObservationIgnored var onChatCleared: ((String) -> Void)?
+    @ObservationIgnored public var onChatCleared: ((String) -> Void)?
     /// Runs when the hub ended the voice call, with its reason if it gave one.
-    @ObservationIgnored var onCallEnded: ((String?) -> Void)?
+    @ObservationIgnored public var onCallEnded: ((String?) -> Void)?
     /// Runs when a bot's conversation was seen, on any device, down to a
     /// message.
-    @ObservationIgnored var onChatSeen: ((String, UInt64) -> Void)?
+    @ObservationIgnored public var onChatSeen: ((String, UInt64) -> Void)?
     /// Runs when notices, by id, were seen on any device.
-    @ObservationIgnored var onNoticesSeen: (([UInt64]) -> Void)?
+    @ObservationIgnored public var onNoticesSeen: (([UInt64]) -> Void)?
     /// How far each bot's conversation was last said to be seen from here.
     @ObservationIgnored private var seenSaid: [String: UInt64] = [:]
     /// Where the bot's voice goes for the length of a call. The hub delivers
     /// it on a thread of its own, which is why it is not kept on the main actor.
-    @ObservationIgnored private let callAudio = Guarded<CallAudio?>(nil)
+    @ObservationIgnored private let callAudio = Guarded<(any CallSound)?>(nil)
     /// Conversations by bot name, kept from the first message or first look.
     @ObservationIgnored private var chats: [String: ChatLog] = [:]
     /// Conversations of the sessions a view follows, by session id.
@@ -92,12 +94,17 @@ final class MachineConnection: Identifiable {
     @ObservationIgnored private var link: String?
     /// Identifies the current hub so late events of a replaced one are dropped.
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private let delegate: any HubSessionDelegate
 
     /// `link` is `nil` when the keychain no longer holds one for this machine.
-    init(id: UUID, customName: String?, link: String?, relay: String? = nil) {
+    public init(
+        id: UUID, customName: String?, link: String?, relay: String? = nil,
+        delegate: any HubSessionDelegate
+    ) {
         self.id = id
         self.customName = customName
         self.relay = relay
+        self.delegate = delegate
         state = .linkMissing
         if let link {
             // A stored link that no longer parses is as good as none.
@@ -105,19 +112,19 @@ final class MachineConnection: Identifiable {
         }
     }
 
-    var name: String {
+    public var name: String {
         customName ?? hubName ?? address ?? "Machine"
     }
 
-    /// True when the hub runs on this Mac, so its sessions can be attached to
-    /// directly through the local herdr.
-    var isLocal: Bool {
-        onThisMac || (address.map(HubAddress.isLoopback) ?? false)
+    /// True when the hub runs on this device, so its sessions can be attached
+    /// to directly through the local herdr.
+    public var isLocal: Bool {
+        onThisDevice || (address.map(HubAddress.isLoopback) ?? false)
     }
 
     /// True in the states that end the connection for good: nothing more
     /// arrives until the machine is paired again.
-    var isStopped: Bool {
+    public var isStopped: Bool {
         switch state {
         case .rejected, .untrusted, .linkMissing: true
         case .connecting, .connected, .retrying: false
@@ -125,20 +132,20 @@ final class MachineConnection: Identifiable {
     }
 
     /// Voice settings live on the hub and need control access to change.
-    var canChangeVoice: Bool {
+    public var canChangeVoice: Bool {
         state == .connected && control
     }
 
-    func session(id: String) -> Session? {
+    public func session(id: String) -> Session? {
         sessions.first { $0.id == id }
     }
 
-    func bot(named name: String) -> Bot? {
+    public func bot(named name: String) -> Bot? {
         bots.first { $0.name == name }
     }
 
     /// The bot's conversation as far as this device has seen it.
-    func chat(for bot: String) -> ChatLog {
+    public func chat(for bot: String) -> ChatLog {
         if let chat = chats[bot] { return chat }
         let chat = ChatLog()
         chats[bot] = chat
@@ -147,7 +154,7 @@ final class MachineConnection: Identifiable {
 
     /// Fetches the end of a bot's conversation, now and after every
     /// reconnect from here on; live messages are applied on top.
-    func loadHistory(for bot: String) async {
+    public func loadHistory(for bot: String) async {
         let chat = chat(for: bot)
         chat.followed = true
         guard state == .connected, let hub else { return }
@@ -161,7 +168,7 @@ final class MachineConnection: Identifiable {
 
     /// The conversation of a session this device follows; empty until
     /// `follow(session:)` has loaded it.
-    func sessionChat(for session: String) -> ChatLog {
+    public func sessionChat(for session: String) -> ChatLog {
         if let chat = sessionChats[session] { return chat }
         let chat = ChatLog()
         sessionChats[session] = chat
@@ -170,7 +177,7 @@ final class MachineConnection: Identifiable {
 
     /// Has the hub send a session's conversation, now and after every
     /// reconnect until `leave(session:)`: the end of it, then each change.
-    func follow(session: String) async {
+    public func follow(session: String) async {
         let chat = sessionChat(for: session)
         chat.followed = true
         guard state == .connected, let hub else { return }
@@ -199,14 +206,14 @@ final class MachineConnection: Identifiable {
 
     /// Stops following a session's conversation and forgets it: the hub
     /// numbers its messages anew each time it is followed.
-    func leave(session: String) {
+    public func leave(session: String) {
         guard sessionChats.removeValue(forKey: session) != nil, state == .connected, let hub
         else { return }
         Task { try? await hub.leaveSession(session: session) }
     }
 
     /// Replaces the hub connection with one for `link`.
-    func connect(link: String) throws {
+    public func connect(link: String) throws {
         let address = try pairingLinkAddress(link: link)
         generation += 1
         let generation = generation
@@ -237,21 +244,21 @@ final class MachineConnection: Identifiable {
     }
 
     /// Drops the connection; the client core stops when its hub is released.
-    func disconnect() {
+    public func disconnect() {
         generation += 1
         hub = nil
     }
 
     /// Retries a failed connection now instead of after the backoff.
-    func reconnect() {
+    public func reconnect() {
         hub?.reconnect()
     }
 
     /// Connects once more, apart from the live connection, from whatever
-    /// network this Mac is on now: the route and access it got, or what to
-    /// check. A success also retries the live connection at once.
-    func check() async throws -> ConnectionCheck {
-        guard let link else { throw HubError.Closed(message: "this machine has no pairing link") }
+    /// network this device is on now: the route and access it got, or what
+    /// to check. A success also retries the live connection at once.
+    public func check() async throws -> ConnectionCheck {
+        guard let link else { throw HubError.Closed(message: delegate.noLink) }
         let check = try await checkConnection(link: link, relay: relay)
         if case .reached = check { hub?.reconnect() }
         return check
@@ -259,12 +266,12 @@ final class MachineConnection: Identifiable {
 
     /// Reaches the machine through the relay `host` instead of the one its
     /// hub names, or through that one again when `host` is `nil` or empty.
-    func setRelay(_ host: String?) throws {
+    public func setRelay(_ host: String?) throws {
         let typed = host?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var chosen: String?
         if !typed.isEmpty {
             guard let clean = relayHost(text: typed) else {
-                throw LocalHub.Problem(message: "“\(typed)” is not a relay host.")
+                throw HubError.InvalidLink(message: "“\(typed)” is not a relay host.")
             }
             chosen = clean
         }
@@ -274,54 +281,54 @@ final class MachineConnection: Identifiable {
 
     // MARK: - Commands
 
-    func prompt(_ text: String, session: String) async throws {
+    public func prompt(_ text: String, session: String) async throws {
         try await liveHub().prompt(session: session, text: text)
     }
 
-    func press(_ keys: [String], session: String) async throws {
+    public func press(_ keys: [String], session: String) async throws {
         try await liveHub().keys(session: session, keys: keys)
     }
 
-    func read(session: String, lines: UInt32) async throws -> String {
+    public func read(session: String, lines: UInt32) async throws -> String {
         try await liveHub().read(session: session, lines: lines)
     }
 
     /// Whether the hub shows a session's files and changes (protocol 14).
-    var showsFiles: Bool { hubProtocol >= 14 }
+    public var showsFiles: Bool { hubProtocol >= 14 }
 
     /// One folder of the session's working folder, `path` relative to it.
-    func folder(_ path: String, session: String) async throws -> Folder {
+    public func folder(_ path: String, session: String) async throws -> Folder {
         try await liveHub().files(session: session, path: path)
     }
 
-    func file(_ path: String, session: String) async throws -> FileText {
+    public func file(_ path: String, session: String) async throws -> FileText {
         try await liveHub().readFile(session: session, path: path)
     }
 
     /// What changed in the session's folder: its working tree, or a turn.
-    func changes(session: String, turn: UInt32?) async throws -> Changes {
+    public func changes(session: String, turn: UInt32?) async throws -> Changes {
         try await liveHub().diff(session: session, turn: turn)
     }
 
-    func engines() async throws -> [EngineChoice] {
+    public func engines() async throws -> [EngineChoice] {
         try await liveHub().engines()
     }
 
     /// Asks the hub again how much of each engine's usage windows is used.
     /// Keeps what it said last when it cannot answer now.
-    func refreshUsage() async {
+    public func refreshUsage() async {
         guard state == .connected, let hub else { return }
         if let usage = try? await hub.usage() { self.usage = usage }
     }
 
     /// Stores a secret in the hub's vault. Problems that asked for a key
     /// under that name can be tried again from now on.
-    func setSecret(_ secret: String, named name: String) async throws {
+    public func setSecret(_ secret: String, named name: String) async throws {
         try await liveHub().setSecret(name: name, secret: secret)
         chats.values.forEach { $0.keyStored(name) }
     }
 
-    func createBot(
+    public func createBot(
         name: String, title: String, engine: String, model: String?, cwd: String?,
         instructions: String
     ) async throws {
@@ -330,7 +337,7 @@ final class MachineConnection: Identifiable {
             instructions: instructions)
     }
 
-    func editBot(
+    public func editBot(
         _ name: String, title: String, engine: String, model: String?, cwd: String?,
         instructions: String
     ) async throws {
@@ -343,72 +350,72 @@ final class MachineConnection: Identifiable {
         }
     }
 
-    func instructions(of bot: String) async throws -> String {
+    public func instructions(of bot: String) async throws -> String {
         try await liveHub().instructions(bot: bot)
     }
 
     /// Opens a session in herdr in `folder`, running `harness` or, without
     /// one, a plain shell, sends `text` to it first, and returns it with
     /// why `text` was not sent when it was not.
-    func openSession(in folder: String, harness: String?, text: String?) async throws
+    public func openSession(in folder: String, harness: String?, text: String?) async throws
         -> OpenedSession
     {
         try await liveHub().openSession(cwd: folder, harness: harness, text: text)
     }
 
     /// What a blocked session asks now, read from its terminal.
-    func question(session: String) async throws -> Question? {
+    public func question(session: String) async throws -> Question? {
         try await liveHub().question(session: session)
     }
 
     /// Presses `keys` if the session still asks the question `seen`.
-    func answer(session: String, seen: String, keys: [String]) async throws -> Answered {
+    public func answer(session: String, seen: String, keys: [String]) async throws -> Answered {
         try await liveHub().answer(session: session, seen: seen, keys: keys)
     }
 
     /// Opens a shell in a new herdr pane beside the session's, in its folder.
-    func openPane(beside session: String) async throws {
+    public func openPane(beside session: String) async throws {
         try await liveHub().openPane(session: session)
     }
 
-    func removeBot(_ name: String) async throws {
+    public func removeBot(_ name: String) async throws {
         try await liveHub().removeBot(bot: name)
     }
 
-    func say(_ text: String, to bot: String) async throws {
+    public func say(_ text: String, to bot: String) async throws {
         try await liveHub().say(bot: bot, text: text)
     }
 
-    func stop(_ bot: String) async throws {
+    public func stop(_ bot: String) async throws {
         try await liveHub().stop(bot: bot)
     }
 
     /// Puts the bot's harness in one of its permission modes from its next
     /// turn on.
-    func setMode(_ mode: String, of bot: String) async throws {
+    public func setMode(_ mode: String, of bot: String) async throws {
         try await liveHub().setBotMode(bot: bot, mode: mode)
     }
 
     /// Has the bot answer again the message that ended in the problem
     /// message `problem`, without the user typing it again.
-    func retry(_ problem: UInt64, bot: String) async throws {
+    public func retry(_ problem: UInt64, bot: String) async throws {
         _ = try await liveHub().retry(bot: bot, problem: problem)
     }
 
     /// The error behind a problem message as the hub kept it, with keys and
     /// tokens removed.
-    func problemDetail(_ problem: UInt64, bot: String) async throws -> String {
+    public func problemDetail(_ problem: UInt64, bot: String) async throws -> String {
         try await liveHub().problemDetail(bot: bot, problem: problem)
     }
 
-    func newChat(with bot: String) async throws {
+    public func newChat(with bot: String) async throws {
         try await liveHub().newChat(bot: bot)
     }
 
     /// Says the bot's conversation is seen here down to `seq`: on screen at
     /// its end, with the app in front. Every device then withdraws what it
     /// notified about it. An older hub refuses; that changes nothing.
-    func seen(_ bot: String, upTo seq: UInt64) {
+    public func seen(_ bot: String, upTo seq: UInt64) {
         guard state == .connected, let hub, seenSaid[bot].map({ seq > $0 }) ?? true else { return }
         seenSaid[bot] = seq
         Task { try? await hub.seen(bot: bot, seq: seq) }
@@ -416,28 +423,30 @@ final class MachineConnection: Identifiable {
 
     /// Says a notice was seen here: its notification was opened, or shown
     /// while the app was in front. A hub too old to say gives notices id 0.
-    func seenNotice(_ id: UInt64) {
+    public func seenNotice(_ id: UInt64) {
         guard id != 0, state == .connected, let hub else { return }
         Task { try? await hub.seenNotice(notice: id) }
     }
 
-    func decide(_ approval: UInt64, allow: Bool) async throws {
+    public func decide(_ approval: UInt64, allow: Bool) async throws {
         try await liveHub().decide(approval: approval, allow: allow)
     }
 
     /// The speech-to-speech model the hub uses for calls, if one is chosen.
-    func voice() async throws -> VoiceSettings? {
+    public func voice() async throws -> VoiceSettings? {
         try await liveHub().voice()
     }
 
-    func setVoice(_ voice: VoiceSettings?) async throws {
+    public func setVoice(_ voice: VoiceSettings?) async throws {
         try await liveHub().setVoice(voice: voice)
     }
 
     /// Has the hub place a voice call with a bot. The bot's voice goes to
     /// `audio` from now on; what is returned takes the microphone's sound,
     /// on any thread.
-    func startCall(with bot: String, audio: CallAudio) async throws -> @Sendable (Data) -> Void {
+    public func startCall(with bot: String, audio: any CallSound) async throws
+        -> @Sendable (Data) -> Void
+    {
         let hub = try liveHub()
         callAudio.withLock { $0 = audio }
         do {
@@ -449,44 +458,44 @@ final class MachineConnection: Identifiable {
         return { hub.sendCallAudio(audio: $0) }
     }
 
-    func endCall() async throws {
+    public func endCall() async throws {
         try await liveHub().endCall()
     }
 
-    func releaseCallAudio() {
+    public func releaseCallAudio() {
         callAudio.withLock { $0 = nil }
     }
 
-    func setRoutine(_ routine: Routine, bot: String) async throws {
+    public func setRoutine(_ routine: Routine, bot: String) async throws {
         try await liveHub().setRoutine(bot: bot, routine: routine)
     }
 
-    func removeRoutine(_ name: String, bot: String) async throws {
+    public func removeRoutine(_ name: String, bot: String) async throws {
         try await liveHub().removeRoutine(bot: bot, routine: name)
     }
 
     /// What the bot remembers, its `MEMORY.md`. A read-only device may read it.
-    func memory(of bot: String) async throws -> String {
+    public func memory(of bot: String) async throws -> String {
         try await liveHub().memory(bot: bot)
     }
 
-    func setMemory(_ text: String, of bot: String) async throws {
+    public func setMemory(_ text: String, of bot: String) async throws {
         try await liveHub().setMemory(bot: bot, text: text)
     }
 
     /// What every bot on this machine is told about the user, its `USER.md`.
-    func userNotes() async throws -> String {
+    public func userNotes() async throws -> String {
         try await liveHub().userNotes()
     }
 
-    func setUserNotes(_ text: String) async throws {
+    public func setUserNotes(_ text: String) async throws {
         try await liveHub().setUserNotes(text: text)
     }
 
     /// Has the hub pack the bot into a zip archive written to `file`.
     /// `progress` hears bytes done and the total, on the main actor. A
     /// read-only device may export.
-    func export(
+    public func export(
         _ bot: String, to file: URL,
         progress: @escaping @MainActor @Sendable (UInt64, UInt64) -> Void
     ) async throws -> UInt64 {
@@ -495,7 +504,7 @@ final class MachineConnection: Identifiable {
     }
 
     /// Sends the archive at `file` to the hub to make a bot from it.
-    func importBot(
+    public func importBot(
         from file: URL, name: String?, replace: Bool, trust: Bool,
         progress: @escaping @MainActor @Sendable (UInt64, UInt64) -> Void
     ) async throws -> ImportOutcome {
@@ -508,19 +517,19 @@ final class MachineConnection: Identifiable {
 
     /// Fetches the roles once per connection; they change only with the
     /// hub's files. Read-only devices may read them.
-    func loadRoles() async throws {
+    public func loadRoles() async throws {
         guard roles == nil else { return }
         roles = try await liveHub().roles()
     }
 
-    func role(named name: String) -> BotRole? {
+    public func role(named name: String) -> BotRole? {
         roles?.first { $0.name == name }
     }
 
     /// Makes a bot from a role and has it do its first thing. The hub
     /// chooses its engine unless `engine` is given, and names it after the
     /// role when `name` is `nil`.
-    func createBot(
+    public func createBot(
         fromRole role: String, name: String?, title: String, about: String?,
         routines: [String]?, engine: String?, model: String?
     ) async throws -> CreatedBot {
@@ -534,27 +543,27 @@ final class MachineConnection: Identifiable {
     /// The hub's catalogue as last fetched with `loadConnectors()`, which
     /// every change made from here fetches again; `nil` until then.
     /// Read-only devices may read it.
-    func loadConnectors() async throws {
+    public func loadConnectors() async throws {
         let list = try await liveHub().connectors()
         if connectors != list { connectors = list }
     }
 
-    func connector(named name: String) -> Connector? {
+    public func connector(named name: String) -> Connector? {
         connectors?.first { $0.name == name }
     }
 
-    func addConnector(_ name: String) async throws {
+    public func addConnector(_ name: String) async throws {
         try await changeConnectors { try await $0.addConnector(connector: name) }
     }
 
     /// Stops a connector; with `forget` its keys and sign-in leave the vault.
-    func removeConnector(_ name: String, forget: Bool) async throws {
+    public func removeConnector(_ name: String, forget: Bool) async throws {
         try await changeConnectors { try await $0.removeConnector(connector: name, forget: forget) }
     }
 
     /// Stores one of the connector's secrets in the hub's vault; it cannot
     /// be read back.
-    func setConnectorSecret(_ secret: String, key: String, of name: String) async throws {
+    public func setConnectorSecret(_ secret: String, key: String, of name: String) async throws {
         try await changeConnectors {
             try await $0.setConnectorSecret(connector: name, key: key, secret: secret)
         }
@@ -562,29 +571,29 @@ final class MachineConnection: Identifiable {
 
     /// Starts a sign-in in a browser: where to send the browser, and how it
     /// comes back.
-    func signIn(_ name: String) async throws -> SignIn {
+    public func signIn(_ name: String) async throws -> SignIn {
         try await liveHub().signIn(connector: name)
     }
 
     /// Hands the hub the address the browser ended on, from a browser that
     /// is not on the hub's machine.
-    func finishSignIn(_ name: String, redirect: String) async throws {
+    public func finishSignIn(_ name: String, redirect: String) async throws {
         try await liveHub().finishSignIn(connector: name, redirect: redirect)
     }
 
     /// Waits as long as the user takes for the sign-in under way to end.
-    func awaitSignIn(_ name: String) async throws {
+    public func awaitSignIn(_ name: String) async throws {
         try await changeConnectors { try await $0.awaitSignIn(connector: name) }
     }
 
     /// Starts the connector and asks it for its tools. The first time may
     /// take minutes; the error is a sentence to show.
-    func checkConnector(_ name: String) async throws {
+    public func checkConnector(_ name: String) async throws {
         try await changeConnectors { try await $0.checkConnector(connector: name) }
     }
 
     /// The connectors a bot may use; `nil` for every one, now and later.
-    func setBotConnectors(_ names: [String]?, of bot: String) async throws {
+    public func setBotConnectors(_ names: [String]?, of bot: String) async throws {
         try await liveHub().setBotConnectors(bot: bot, connectors: names)
     }
 
@@ -602,9 +611,7 @@ final class MachineConnection: Identifiable {
     }
 
     private func liveHub() throws -> Hub {
-        guard let hub else {
-            throw HubError.Rejected(message: "This device is not paired with the machine.")
-        }
+        guard let hub else { throw HubError.Rejected(message: delegate.notPaired) }
         return hub
     }
 
@@ -650,7 +657,7 @@ final class MachineConnection: Identifiable {
             onNoticesSeen?(ids)
         case .relayChanged(let link):
             // Kept in place of the old link, so the next start goes there.
-            try? PairingStore.save(link, for: id)
+            delegate.keep(link, for: id)
             self.link = link
             hubRelay = try? pairingLinkRelay(link: link)
         }
@@ -702,10 +709,10 @@ final class MachineConnection: Identifiable {
 
 // MARK: - The bot's browser
 
-extension MachineConnection {
+extension HubSession {
     /// The bot's browser as this connection shows it, made on first use. A
     /// connection shows one browser at a time: another bot's is left.
-    func browser(for bot: String) -> BotBrowser {
+    public func browser(for bot: String) -> BotBrowser {
         if let browser = shownBrowser, browser.bot == bot { return browser }
         if let other = shownBrowser { leave(other) }
         let browser = BotBrowser(bot: bot)
@@ -720,7 +727,7 @@ extension MachineConnection {
     /// Has the hub send the browser's pictures, one after each is drawn,
     /// until `leave(_:)`, until it closes or the connection is lost. Call
     /// again once connected while the bot's browser is open.
-    func watch(_ browser: BotBrowser) async {
+    public func watch(_ browser: BotBrowser) async {
         guard shownBrowser === browser else { return }
         guard state == .connected, bot(named: browser.bot)?.browser == true, let hub else {
             browser.notOpen()
@@ -753,7 +760,7 @@ extension MachineConnection {
 
     /// Stops showing the browser here, handing it back first if the user
     /// has it: nobody could use it from here once it is not shown.
-    func leave(_ browser: BotBrowser) {
+    public func leave(_ browser: BotBrowser) {
         guard shownBrowser === browser else { return }
         shownBrowser = nil
         let held = browser.held
@@ -768,13 +775,13 @@ extension MachineConnection {
 
     /// Gives the browser to the user, opening it if it is closed; the bot's
     /// browser calls wait until it is handed back.
-    func takeOver(_ browser: BotBrowser) async throws {
+    public func takeOver(_ browser: BotBrowser) async throws {
         try await liveHub().takeOver(bot: browser.bot)
         browser.failure = nil
         browser.held = true
     }
 
-    func handBack(_ browser: BotBrowser) async throws {
+    public func handBack(_ browser: BotBrowser) async throws {
         try await liveHub().handBack(bot: browser.bot)
         browser.held = false
         browser.composing = ""
@@ -782,7 +789,7 @@ extension MachineConnection {
 
     /// Closes the bot's browser and deletes its profile: the sites it was
     /// signed in to forget it.
-    func forgetBrowser(of bot: String) async throws {
+    public func forgetBrowser(of bot: String) async throws {
         try await liveHub().forgetBrowser(bot: bot)
     }
 
@@ -810,10 +817,13 @@ private final class HubEvents: HubObserver {
         case relayChanged(String)
     }
 
-    private let callAudio: Guarded<CallAudio?>
+    private let callAudio: Guarded<(any CallSound)?>
     private let deliver: @MainActor @Sendable (Event) -> Void
 
-    init(callAudio: Guarded<CallAudio?>, deliver: @escaping @MainActor @Sendable (Event) -> Void) {
+    init(
+        callAudio: Guarded<(any CallSound)?>,
+        deliver: @escaping @MainActor @Sendable (Event) -> Void
+    ) {
         self.callAudio = callAudio
         self.deliver = deliver
     }

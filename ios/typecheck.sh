@@ -52,12 +52,13 @@ module MphantFFI "$out/bindgen/mphant_ffi.swift"
 for rules in NotificationRules SessionRules LayoutRules ConnectionRules; do
     module "$rules" "$repo"/apple/Sources/"$rules"/*.swift
 done
+# The hub connection shared with the Mac, over these bindings, as project.yml
+# builds it.
+module HubSession "$repo"/apple/Sources/HubSession/*.swift
 
-# The app, as a module its tests import. ChatLog.swift is the Mac's own file,
-# which project.yml shares the same way.
+# The app, as a module its tests import.
 module Miniphant -enable-testing \
-    $(find "$here/Miniphant" -name '*.swift' | sort) \
-    "$repo/macos/Sources/Miniphant/Model/ChatLog.swift"
+    $(find "$here/Miniphant" -name '*.swift' | sort)
 # Swift Testing comes with the Command Line Tools, Catalyst interface and
 # macro plugin included.
 tools=$(xcode-select -p)

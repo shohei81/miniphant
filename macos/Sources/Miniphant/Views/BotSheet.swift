@@ -1,3 +1,4 @@
+import HubSession
 import MphantFFI
 import SwiftUI
 
@@ -170,7 +171,7 @@ struct BotSheet: View {
         }
     }
 
-    private var machine: MachineConnection? {
+    private var machine: HubSession? {
         switch request {
         case .create, .named: model.machinesForNewBot.first { $0.id == machineID }
         case .edit(let ref): model.machine(id: ref.machine)

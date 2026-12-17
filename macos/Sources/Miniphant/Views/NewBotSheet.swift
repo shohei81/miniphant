@@ -1,3 +1,4 @@
+import HubSession
 import ImportRules
 import MphantFFI
 import SwiftUI
@@ -7,7 +8,7 @@ import SwiftUI
 /// roles come next, in `NewBotSheet`, as optional starting points.
 struct RolePickerView: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
 
     @ViewState private var title = ""
     @ViewState private var like = ""
@@ -166,7 +167,7 @@ struct NewBotSheet: View {
 
     // MARK: Steps
 
-    private func frame(_ machine: MachineConnection) -> some View {
+    private func frame(_ machine: HubSession) -> some View {
         SheetFrame(title: title, message: message(machine), width: Size.wideSheet) {
             switch step {
             case .name: nameStep(machine)
@@ -190,7 +191,7 @@ struct NewBotSheet: View {
     }
 
     @ViewBuilder
-    private func nameStep(_ machine: MachineConnection) -> some View {
+    private func nameStep(_ machine: HubSession) -> some View {
         if model.machinesForNewBot.count > 1 {
             Field(label: "On") {
                 Select(
@@ -205,7 +206,7 @@ struct NewBotSheet: View {
     }
 
     @ViewBuilder
-    private func rolesStep(_ machine: MachineConnection) -> some View {
+    private func rolesStep(_ machine: HubSession) -> some View {
         if let roles = machine.roles {
             RoleRows(roles: roles, blank: true) { name in
                 switch name {
@@ -224,7 +225,7 @@ struct NewBotSheet: View {
     }
 
     @ViewBuilder
-    private func connectStep(_ machine: MachineConnection) -> some View {
+    private func connectStep(_ machine: HubSession) -> some View {
         if let role {
             SettingsGroup {
                 ForEach(role.connectors, id: \.self) { name in
@@ -277,7 +278,7 @@ struct NewBotSheet: View {
     }
 
     @ViewBuilder
-    private func enginesStep(_ machine: MachineConnection) -> some View {
+    private func enginesStep(_ machine: HubSession) -> some View {
         VStack(spacing: Space.x2) {
             ForEach(engines ?? [], id: \.name) { choice in
                 Row(
@@ -313,7 +314,7 @@ struct NewBotSheet: View {
     }
 
     @ViewBuilder
-    private func actions(_ machine: MachineConnection) -> some View {
+    private func actions(_ machine: HubSession) -> some View {
         switch step {
         case .name:
             Button("Cancel") { dismiss() }
@@ -361,7 +362,7 @@ struct NewBotSheet: View {
 
     // MARK: State
 
-    private var machine: MachineConnection? {
+    private var machine: HubSession? {
         model.machinesForNewBot.first { $0.id == machineID }
     }
 
@@ -380,7 +381,7 @@ struct NewBotSheet: View {
         }
     }
 
-    private func message(_ machine: MachineConnection) -> String? {
+    private func message(_ machine: HubSession) -> String? {
         switch step {
         case .name, .blank, .made: nil
         case .roles:
@@ -396,7 +397,7 @@ struct NewBotSheet: View {
         botTitle.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func nameProblem(on machine: MachineConnection) -> String? {
+    private func nameProblem(on machine: HubSession) -> String? {
         botNameProblem(botTitle, taken: Set(machine.bots.map(\.name)))
     }
 
@@ -409,7 +410,7 @@ struct NewBotSheet: View {
         choice.provider || choice.ready
     }
 
-    private func need(of choice: EngineChoice, on machine: MachineConnection) -> String {
+    private func need(of choice: EngineChoice, on machine: HubSession) -> String {
         if choice.ready { return choice.provider ? "Needs a model" : "Ready" }
         return choice.provider ? "Needs an API key" : "Install it on “\(machine.name)”"
     }
@@ -424,7 +425,7 @@ struct NewBotSheet: View {
     /// Whether the hub has something to answer for a new bot by itself:
     /// what its bots already have, or a harness that asks before it acts.
     /// While the hub has not said, it is left to the hub.
-    private func engineReady(on machine: MachineConnection) -> Bool {
+    private func engineReady(on machine: HubSession) -> Bool {
         guard let engines else { return true }
         if engines.contains(where: { $0.ready && !$0.provider && $0.capabilities.asksBeforeActing })
         {
@@ -466,7 +467,7 @@ struct NewBotSheet: View {
     }
 
     /// Adds it and opens its sheet for the keys or the sign-in it needs.
-    private func add(_ connector: Connector, on machine: MachineConnection) {
+    private func add(_ connector: Connector, on machine: HubSession) {
         Task {
             do {
                 if connector.state == .notAdded {
@@ -484,7 +485,7 @@ struct NewBotSheet: View {
 
     /// Has the hub make the bot and do its first thing; its chat opens on
     /// it. Without anything to answer, the engines are offered.
-    private func start(on machine: MachineConnection) {
+    private func start(on machine: HubSession) {
         guard let role else { return }
         busy = true
         let words = about.trimmingCharacters(in: .whitespacesAndNewlines)

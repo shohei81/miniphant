@@ -1,4 +1,5 @@
 import AppKit
+import HubSession
 import MphantFFI
 import SwiftUI
 
@@ -9,7 +10,7 @@ import SwiftUI
 /// itself for whoever wants it. A hub that only sends words gets no buttons.
 struct ProblemLine: View {
     let model: AppModel
-    let machine: MachineConnection
+    let machine: HubSession
     let bot: Bot
     let message: ChatMessage
     /// Runs when the bot was asked again; its answer comes at the end.

@@ -14,7 +14,7 @@ let package = Package(
         .executableTarget(
             name: "Miniphant",
             dependencies: [
-                "MphantFFI", "GhosttyKit", "DeviceRules",
+                "MphantFFI", "GhosttyKit", "DeviceRules", "HubSession",
                 .product(name: "NotificationRules", package: "apple"),
                 .product(name: "ImportRules", package: "apple"),
                 .product(name: "CodeRules", package: "apple"),
@@ -38,6 +38,15 @@ let package = Package(
                 .linkedLibrary("c++"),
             ]
         ),
+        // The hub connection shared with the iOS app. Its sources are in
+        // ../apple/Sources/HubSession (linked here, as a package cannot reach
+        // outside its folder); each app builds it against its own bindings.
+        .target(
+            name: "HubSession",
+            dependencies: [
+                "MphantFFI", .product(name: "ConnectionRules", package: "apple"),
+            ],
+            path: "Sources/HubSession"),
         // The devices paired with the hub on this Mac, as `mphd devices`
         // lists them, so `swift test` can check reading that list. The rules
         // shared with the iOS app are in ../apple.
