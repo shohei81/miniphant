@@ -62,5 +62,7 @@ mod relay_mcp;
 mod remote;
 #[path = "hub/sessions.rs"]
 mod sessions;
+#[path = "hub/standin.rs"]
+mod standin;
 #[path = "hub/voice.rs"]
 mod voice;

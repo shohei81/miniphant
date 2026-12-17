@@ -4,7 +4,8 @@
 # from the tab in front only, a frame of 640 x 360 for
 # a page of 1280 x 720 when the screencast starts and two more on each click,
 # refuses to start a screencast already going, as Chromium does,
-# answers a screenshot with an 800 x 450 JPEG (an error once a file
+# answers a screenshot with an 800 x 450 JPEG, the one in `picture.jpg`
+# beside it if there is one (an error once a file
 # `no-screenshots` is beside it, nothing at all once `hung-screenshots` is,
 # and one over 96 KiB unless the quality is 40 or less once
 # `big-screenshots` is), puts "Request a quote" at 40,200 (160 x 32)
@@ -20,6 +21,8 @@ def jpeg(width, height):
                   0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xFF, 0xD9])
 JPEG = jpeg(640, 360)
 PICTURE = jpeg(800, 450)
+if os.path.exists(os.path.join(here, "picture.jpg")):
+    PICTURE = open(os.path.join(here, "picture.jpg"), "rb").read()
 # The same picture with a comment that makes it too big for an approval.
 BIG = PICTURE[:2] + b"\xFF\xFE\xFF\xFF" + bytes(65533) + b"\xFF\xFE\xFF\xFF" + bytes(65533) + PICTURE[2:]
 FACTS = {

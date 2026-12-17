@@ -37,7 +37,7 @@ const FAKE_PLAYWRIGHT: &str = include_str!("../fixtures/browser/playwright.py");
 
 /// Puts the scripted browser and server in `home` and adds the connector,
 /// as the bot `shop` may use it.
-fn install(home: &Path, with_chrome: bool) {
+pub(super) fn install(home: &Path, with_chrome: bool) {
     if with_chrome {
         let chrome = home.join("fake-chrome");
         std::fs::write(&chrome, FAKE_CHROME).unwrap();
