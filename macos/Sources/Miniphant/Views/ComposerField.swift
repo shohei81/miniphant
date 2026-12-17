@@ -1,10 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// The composer: one pill field with a round button inside at the right.
-/// The button sends what is typed; with nothing typed it stops the turn
-/// that is running, in the same place and at the same size.
-struct Composer: View {
+/// The composer: one raised card of two rows. The field is on top; under
+/// it the control row: `+` and `leading` (a permission switch) at the left,
+/// `trailing` (model and effort) at the right, then the round button,
+/// which sends what is typed or, with nothing typed, stops the turn that is
+/// running, in the same place and at the same size.
+struct Composer<Leading: View, Trailing: View>: View {
     @Binding var text: String
     let placeholder: String
     let isEnabled: Bool
@@ -12,41 +14,163 @@ struct Composer: View {
     var canStop = false
     /// Bumped to give the field the keyboard.
     let focusRequests: Int
+    /// What `+` offers: commands, a call. No `+` when empty.
+    var more: [MenuEntry] = []
     let onSend: () -> Void
     var onStop: () -> Void = {}
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
     @Environment(\.theme) private var theme
 
     var body: some View {
         ComposerShell {
-            ComposerField(
-                text: $text, isEnabled: isEnabled, focusRequests: focusRequests,
-                onSend: onSend, onCancel: onStop
-            )
-            .overlay(alignment: .leading) {
-                if text.isEmpty {
-                    Text(placeholder)
-                        .font(TextStyle.chat.font())
-                        .foregroundStyle(theme.tertiary)
-                        .lineLimit(1)
-                        .frame(height: Size.send)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+            VStack(spacing: 0) {
+                ComposerField(
+                    text: $text, isEnabled: isEnabled, focusRequests: focusRequests,
+                    onSend: onSend, onCancel: onStop
+                )
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text(placeholder)
+                            .font(TextStyle.chat.font())
+                            .foregroundStyle(theme.tertiary)
+                            .lineLimit(1)
+                            .frame(height: ComposerField.lineHeight)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                 }
-            }
-            SendButton(role: role) {
-                if role == .stop {
-                    onStop()
-                } else {
-                    onSend()
+                .padding(.horizontal, Space.x18)
+                .padding(.top, Space.x14)
+                .padding(.bottom, Space.x6)
+                HStack(spacing: Space.x4) {
+                    if !more.isEmpty {
+                        ComposerMore(entries: more)
+                    }
+                    leading
+                    Spacer(minLength: 0)
+                    trailing
+                    SendButton(role: role) {
+                        if role == .stop {
+                            onStop()
+                        } else {
+                            onSend()
+                        }
+                    }
+                    .disabled(!isEnabled)
+                    .padding(.leading, Space.x4)
                 }
+                .padding(.horizontal, Space.x8)
+                .padding(.bottom, Space.x8)
             }
-            .disabled(!isEnabled)
         }
     }
 
     private var role: SendButton.Role {
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .send }
         return canStop ? .stop : .idle
+    }
+}
+
+extension Composer where Leading == EmptyView {
+    init(
+        text: Binding<String>, placeholder: String, isEnabled: Bool, canStop: Bool = false,
+        focusRequests: Int, more: [MenuEntry] = [], onSend: @escaping () -> Void,
+        onStop: @escaping () -> Void = {}, @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.init(
+            text: text, placeholder: placeholder, isEnabled: isEnabled, canStop: canStop,
+            focusRequests: focusRequests, more: more, onSend: onSend, onStop: onStop,
+            leading: { EmptyView() }, trailing: trailing)
+    }
+}
+
+extension Composer where Leading == EmptyView, Trailing == EmptyView {
+    init(
+        text: Binding<String>, placeholder: String, isEnabled: Bool, canStop: Bool = false,
+        focusRequests: Int, more: [MenuEntry] = [], onSend: @escaping () -> Void,
+        onStop: @escaping () -> Void = {}
+    ) {
+        self.init(
+            text: text, placeholder: placeholder, isEnabled: isEnabled, canStop: canStop,
+            focusRequests: focusRequests, more: more, onSend: onSend, onStop: onStop,
+            leading: { EmptyView() }, trailing: { EmptyView() })
+    }
+}
+
+/// The composer's `+`: a 32 square control that opens a menu.
+private struct ComposerMore: View {
+    let entries: [MenuEntry]
+    @ViewState private var anchor = MenuAnchor()
+
+    var body: some View {
+        Button { anchor.show(entries) } label: {
+            Image(systemName: "plus")
+                .font(.system(size: Size.icon, weight: .medium))
+                .frame(width: Size.send)
+        }
+        .buttonStyle(ComposerControlStyle())
+        .help("More")
+        .accessibilityLabel("More")
+        .background(MenuAnchorView(anchor: anchor))
+    }
+}
+
+/// A control of the composer's lower row that opens a menu: its text in
+/// secondary with a `⌄`, a fill on hover.
+struct ComposerMenu: View {
+    let title: String
+    /// Says what the menu chooses, to VoiceOver and as its tooltip.
+    let label: String
+    let entries: () -> [MenuEntry]
+    @ViewState private var anchor = MenuAnchor()
+
+    var body: some View {
+        Button { anchor.show(entries()) } label: {
+            HStack(spacing: Space.x4) {
+                Text(title)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: Space.x10, weight: .semibold))
+            }
+            .padding(.horizontal, Space.x10)
+        }
+        .buttonStyle(ComposerControlStyle())
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityValue(title)
+        .background(MenuAnchorView(anchor: anchor))
+    }
+}
+
+/// 32 tall, radius 12, secondary; a fill when hovered or pressed.
+struct ComposerControlStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Face(configuration: configuration)
+    }
+
+    private struct Face: View {
+        let configuration: Configuration
+        @Environment(\.theme) private var theme
+        @Environment(\.isEnabled) private var isEnabled
+        @ViewState private var hovered = false
+
+        var body: some View {
+            configuration.label
+                .font(TextStyle.body.font())
+                .foregroundStyle(isEnabled && hovered ? theme.ink : theme.secondary)
+                .lineLimit(1)
+                .frame(height: Size.send)
+                .background(background, in: RoundedRectangle(cornerRadius: Radius.control))
+                .contentShape(RoundedRectangle(cornerRadius: Radius.control))
+                .opacity(isEnabled ? 1 : Strength.dimmed)
+                .onHover { hovered = $0 }
+        }
+
+        private var background: Color {
+            guard isEnabled else { return .clear }
+            if configuration.isPressed { return theme.fillPressed }
+            return hovered ? theme.fill : .clear
+        }
     }
 }
 
@@ -64,10 +188,18 @@ struct ComposerField: NSViewRepresentable {
     @Environment(\.theme) private var theme
 
     private static let font = NSFont.systemFont(ofSize: TextStyle.chat.size)
-    private static let lineHeight = NSLayoutManager().defaultLineHeight(for: font)
-    /// One line of text is as tall as the round button beside it.
-    private static let inset = NSSize(width: 0, height: (Size.send - lineHeight) / 2)
-    private static let maxLines = 6.0
+    /// 14 / 24 text.
+    static let lineHeight: CGFloat = 24
+    private static let inset = NSSize.zero
+    private static let maxLines = 10.0
+    private static let paragraph: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = lineHeight
+        style.maximumLineHeight = lineHeight
+        return style
+    }()
+    /// Centres the text in its 24-point line.
+    private static let baseline = (lineHeight - NSLayoutManager().defaultLineHeight(for: font)) / 2
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -81,6 +213,10 @@ struct ComposerField: NSViewRepresentable {
         textView.allowsUndo = true
         textView.drawsBackground = false
         textView.textContainerInset = Self.inset
+        textView.defaultParagraphStyle = Self.paragraph
+        textView.typingAttributes = [
+            .font: Self.font, .paragraphStyle: Self.paragraph, .baselineOffset: Self.baseline,
+        ]
         textView.textContainer?.lineFragmentPadding = 0
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
@@ -105,7 +241,12 @@ struct ComposerField: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? NSTextView else { return }
-        if textView.string != text { textView.string = text }
+        if textView.string != text {
+            textView.string = text
+            textView.textStorage?.setAttributes(
+                textView.typingAttributes,
+                range: NSRange(location: 0, length: textView.textStorage?.length ?? 0))
+        }
         textView.isEditable = isEnabled
         textView.isSelectable = isEnabled
         let ink = NSColor(theme.ink)

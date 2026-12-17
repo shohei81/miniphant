@@ -55,9 +55,11 @@ struct SessionChatView: View {
                 placeholder: machine.control
                     ? "Message \(session.agent)" : "This device is paired read-only",
                 isEnabled: machine.control, canStop: session.state == .working,
-                focusRequests: composerFocusRequests, onSend: send, onStop: stop)
-            if machine.control {
-                turnControls
+                focusRequests: composerFocusRequests, more: more, onSend: send, onStop: stop
+            ) {
+                if machine.control {
+                    turnControls
+                }
             }
             if let actionError {
                 ErrorLine(message: actionError)
@@ -66,13 +68,25 @@ struct SessionChatView: View {
         .dock()
     }
 
+    /// What `+` offers in a session: its harness's own commands, typed.
+    private var more: [MenuEntry] {
+        guard machine.control else { return [] }
+        return [
+            .item("Command") {
+                if draft.isEmpty { draft = "/" }
+                composerFocusRequests += 1
+            }
+        ]
+    }
+
     /// The model and effort of the next turn, where the harness takes them
     /// as slash commands; what can only change in a new session is said in
-    /// the model's menu.
+    /// the model's menu. No permission switch: a harness in a terminal
+    /// changes its mode only in ways the app cannot aim (docs/engines.md).
     private var turnControls: some View {
         let choices = turnChoices(harness: session.agent)
-        return HStack(spacing: Space.x8) {
-            TextMenu(title: chosenModel ?? "Model", label: "Model of the next turn") {
+        return HStack(spacing: Space.x4) {
+            ComposerMenu(title: chosenModel ?? "Model", label: "Model of the next turn") {
                 var entries: [MenuEntry] = choices.models.map { choice in
                     .item(choice.label, on: chosenModel == choice.label) {
                         set(modelCommand(harness: session.agent, model: choice.value)) {
@@ -93,7 +107,7 @@ struct SessionChatView: View {
                 return entries
             }
             if !choices.efforts.isEmpty {
-                TextMenu(title: chosenEffort ?? "Effort", label: "Effort of the next turn") {
+                ComposerMenu(title: chosenEffort ?? "Effort", label: "Effort of the next turn") {
                     choices.efforts.map { choice in
                         .item(choice.label, on: chosenEffort == choice.label) {
                             set(effortCommand(harness: session.agent, effort: choice.value)) {

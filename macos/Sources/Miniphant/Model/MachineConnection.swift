@@ -336,6 +336,12 @@ final class MachineConnection: Identifiable {
         try await liveHub().stop(bot: bot)
     }
 
+    /// Puts the bot's harness in one of its permission modes from its next
+    /// turn on.
+    func setMode(_ mode: String, of bot: String) async throws {
+        try await liveHub().setBotMode(bot: bot, mode: mode)
+    }
+
     /// Has the bot answer again the message that ended in the problem
     /// message `problem`, without the user typing it again.
     func retry(_ problem: UInt64, bot: String) async throws {

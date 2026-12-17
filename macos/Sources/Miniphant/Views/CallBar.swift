@@ -41,6 +41,9 @@ struct CallBar: View {
                     .help("End the call")
             }
             .frame(height: Size.send)
+            .padding(.leading, Space.x16)
+            .padding(.trailing, Space.x6)
+            .padding(.vertical, Space.x6)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Call with \(title)")

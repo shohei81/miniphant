@@ -79,7 +79,41 @@ struct BotChatView: View {
             placeholder: machine.control
                 ? "Message \(bot.title)" : "This device is paired read-only",
             isEnabled: machine.control, canStop: bot.busy,
-            focusRequests: model.promptFocusRequests, onSend: send, onStop: stop)
+            focusRequests: model.promptFocusRequests, more: more, onSend: send, onStop: stop
+        ) {
+            if machine.control, bot.modes.count > 1 {
+                permissionSwitch
+            }
+        } trailing: {
+            EmptyView()
+        }
+    }
+
+    /// What `+` offers in a bot's chat: a call.
+    private var more: [MenuEntry] {
+        guard machine.control, machine.state == .connected else { return [] }
+        return [.item("Call \(bot.title)") { model.startCall(ref) }]
+    }
+
+    /// The harness's modes in which it still asks before it acts; the hub
+    /// offers no others.
+    private var permissionSwitch: some View {
+        let current = bot.modes.first { $0.id == bot.mode } ?? bot.modes[0]
+        return ComposerMenu(title: current.name, label: "Permission mode") {
+            [.header("Modes in which \(bot.title) asks before acting")]
+                + bot.modes.map { mode in
+                    .item(mode.name, on: mode.id == current.id) {
+                        Task {
+                            do {
+                                try await machine.setMode(mode.id, of: bot.name)
+                                sendError = nil
+                            } catch {
+                                sendError = error.userMessage
+                            }
+                        }
+                    }
+                }
+        }
     }
 
     /// The hub takes a message even while the bot is busy and queues it.
@@ -146,6 +180,8 @@ struct Conversation<Trailer: View>: View {
     /// The height of the conversation, to tell its growing from scrolling.
     @ViewState private var extent: CGFloat = 0
     @ViewState private var search = ChatSearch()
+    /// The folded steps opened, by their first step.
+    @ViewState private var opened: Set<UInt64> = []
     @Environment(\.pane) private var pane
 
     var body: some View {
@@ -244,10 +280,12 @@ struct Conversation<Trailer: View>: View {
                 }
                 .onChange(of: search.scrollRequests) {
                     guard let match = search.current(in: chat.messages),
-                        let entry = Entry.grouping(chat.messages).first(where: {
+                        let entry = Entry.grouping(chat.messages, running: busy).first(where: {
                             $0.contains(match.seq)
                         })
                     else { return }
+                    // A match among folded steps opens them.
+                    if case .folded = entry { opened.insert(entry.id) }
                     // Whoever searches is looking elsewhere than at the end.
                     atBottom = false
                     // The list only builds the rows near what is in view:
@@ -269,9 +307,12 @@ struct Conversation<Trailer: View>: View {
                 ErrorLine(message: failure, style: .chat)
             }
             LazyVStack(alignment: .leading, spacing: Space.x14) {
-                ForEach(Entry.grouping(chat.messages.filter { $0.seq != shownBelow })) { entry in
+                ForEach(
+                    Entry.grouping(chat.messages.filter { $0.seq != shownBelow }, running: busy)
+                ) { entry in
                     EntryView(
-                        model: model, machine: machine, bot: bot, entry: entry, marks: marks
+                        model: model, machine: machine, bot: bot, entry: entry, marks: marks,
+                        opened: $opened
                     ) {
                         // The answer comes at the end of the conversation.
                         atBottom = true
@@ -314,38 +355,48 @@ struct Conversation<Trailer: View>: View {
     }
 }
 
-/// One thing in the column: a message, or the steps a bot took in a row,
-/// which sit together as one block. A line Miniphant wrote itself, saying
-/// that another engine answers from here on, is not one of the bot's steps.
+/// One thing in the column: a message, the steps of a turn that runs one
+/// per line, or the steps of a turn that is over folded into one line
+/// (`chatBlocks`, the rule every app shows a conversation by). A line
+/// Miniphant wrote itself, saying that another engine answers from here on,
+/// is not one of the bot's steps.
 private enum Entry: Identifiable {
     case message(ChatMessage)
     case steps([ChatMessage])
+    case folded([ChatMessage], summary: String, failed: Bool)
 
     var id: UInt64 {
         switch self {
         case .message(let message): message.seq
-        case .steps(let steps): steps[0].seq
+        case .steps(let steps), .folded(let steps, _, _): steps[0].seq
         }
     }
 
     func contains(_ seq: UInt64) -> Bool {
         switch self {
         case .message(let message): message.seq == seq
-        case .steps(let steps): steps.contains { $0.seq == seq }
+        case .steps(let steps), .folded(let steps, _, _): steps.contains { $0.seq == seq }
         }
     }
 
-    static func grouping(_ messages: [ChatMessage]) -> [Entry] {
-        var entries: [Entry] = []
-        for message in messages {
-            let step = message.role == .action && !message.engineChanged
-            if step, case .steps(let steps) = entries.last {
-                entries[entries.count - 1] = .steps(steps + [message])
-            } else {
-                entries.append(step ? .steps([message]) : .message(message))
+    /// `running`: the conversation's last turn still runs.
+    static func grouping(_ messages: [ChatMessage], running: Bool) -> [Entry] {
+        let lines = messages.map { message in
+            MphantFFI.StepLine(
+                said: message.role == .user || message.role == .routine,
+                step: message.role == .action && !message.engineChanged,
+                done: message.done, failed: message.failed, at: message.at)
+        }
+        return chatBlocks(lines: lines, running: running).map { block in
+            switch block {
+            case .message(let index):
+                .message(messages[Int(index)])
+            case .steps(let start, let end):
+                .steps(Array(messages[Int(start)..<Int(end)]))
+            case .folded(let start, let end, let failed, let summary):
+                .folded(Array(messages[Int(start)..<Int(end)]), summary: summary, failed: failed)
             }
         }
-        return entries
     }
 }
 
@@ -454,6 +505,8 @@ private struct EntryView: View {
     let entry: Entry
     /// What a search of the conversation marks; `nil` while there is none.
     let marks: ChatMarks?
+    /// The folded steps opened, by their first step.
+    @Binding var opened: Set<UInt64>
     /// Runs when the bot was asked to answer a failed message again.
     let onRetry: () -> Void
     @Environment(\.theme) private var theme
@@ -461,18 +514,43 @@ private struct EntryView: View {
     var body: some View {
         switch entry {
         case .steps(let steps):
+            stepLines(steps)
+        case .folded(let steps, let summary, let failed):
+            let open = opened.contains(entry.id)
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(steps, id: \.seq) { step in
-                    StepLine(message: step)
-                        .help(time(of: step))
-                        .environment(\.searchMarks, marks?.marks(for: step))
-                        .id(MessagePart(seq: step.seq, part: 0))
+                FoldLine(summary: summary, failed: failed, open: open) {
+                    if open { opened.remove(entry.id) } else { opened.insert(entry.id) }
+                }
+                if open {
+                    stepLines(steps)
+                        .padding(.top, Space.x4)
                 }
             }
+            .padding(.bottom, Space.x6)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(theme.line).frame(height: Size.line)
+            }
         case .message(let message):
-            content(message)
-                .help(time(of: message))
-                .environment(\.searchMarks, marks?.marks(for: message))
+            if message.role == .bot, message.done, !message.text.isEmpty {
+                Reply(message: message) { content(message) }
+                    .help(time(of: message))
+                    .environment(\.searchMarks, marks?.marks(for: message))
+            } else {
+                content(message)
+                    .help(time(of: message))
+                    .environment(\.searchMarks, marks?.marks(for: message))
+            }
+        }
+    }
+
+    private func stepLines(_ steps: [ChatMessage]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(steps, id: \.seq) { step in
+                StepLine(message: step)
+                    .help(time(of: step))
+                    .environment(\.searchMarks, marks?.marks(for: step))
+                    .id(MessagePart(seq: step.seq, part: 0))
+            }
         }
     }
 
@@ -525,6 +603,56 @@ private struct EntryView: View {
     private func time(of message: ChatMessage) -> String {
         Date(timeIntervalSince1970: TimeInterval(message.at))
             .formatted(date: .abbreviated, time: .shortened)
+    }
+}
+
+/// The steps of a finished turn as one line, `Worked · N steps · T ›`,
+/// that opens to them in place, its `›` turned to `⌄`.
+private struct FoldLine: View {
+    let summary: String
+    let failed: Bool
+    let open: Bool
+    let toggle: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: Space.x4) {
+                Text(summary)
+                Image(systemName: open ? "chevron.down" : "chevron.right")
+                    .font(.system(size: Space.x10, weight: .semibold))
+            }
+            .text(.step)
+            .foregroundStyle(failed ? theme.danger : theme.secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(summary)
+        .accessibilityValue(open ? "open" : "folded")
+        .accessibilityHint(open ? "Folds the steps" : "Shows the steps")
+    }
+}
+
+/// A finished reply, with one Copy button under it, drawn only while the
+/// pointer is over the reply or the button has the keyboard. It copies the
+/// reply as Markdown.
+private struct Reply<Content: View>: View {
+    let message: ChatMessage
+    @ViewBuilder let content: Content
+    @ViewState private var hovered = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.x4) {
+            content
+            IconButton(symbol: "doc.on.doc", label: "Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(message.text, forType: .string)
+            }
+            .focused($focused)
+            .opacity(hovered || focused ? 1 : 0)
+        }
+        .onHover { hovered = $0 }
     }
 }
 

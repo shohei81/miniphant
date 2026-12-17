@@ -172,6 +172,7 @@ enum Space {
     static let x12: CGFloat = 12
     static let x14: CGFloat = 14
     static let x16: CGFloat = 16
+    static let x18: CGFloat = 18
     static let x20: CGFloat = 20
     static let x24: CGFloat = 24
     static let x48: CGFloat = 48

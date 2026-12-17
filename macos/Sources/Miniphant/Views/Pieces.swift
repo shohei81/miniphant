@@ -464,24 +464,6 @@ struct IconMenu: View {
     }
 }
 
-/// A plain button, its text in secondary, that opens a menu under itself.
-struct TextMenu: View {
-    let title: String
-    /// Says what the menu chooses, to VoiceOver and as its tooltip.
-    let label: String
-    let entries: () -> [MenuEntry]
-    @ViewState private var anchor = MenuAnchor()
-
-    var body: some View {
-        Button(title) { anchor.show(entries()) }
-            .buttonStyle(PillButtonStyle(kind: .plain))
-            .help(label)
-            .accessibilityLabel(label)
-            .accessibilityValue(title)
-            .background(MenuAnchorView(anchor: anchor))
-    }
-}
-
 private struct IconButtonStyle: ButtonStyle {
     let on: Bool
 
@@ -720,23 +702,30 @@ struct Well: View {
 
 // MARK: - Composer
 
-/// The pill at the bottom of a conversation. The message field sits in it,
-/// and a call's bar has the same shape and height.
+/// The card at the bottom of a conversation: raised, radius 28, with the
+/// lift shadow, whose 0.5 point ring is its only outline. The composer's
+/// two rows sit in it, and a call's bar in their place.
 struct ComposerShell<Content: View>: View {
     @ViewBuilder let content: Content
     @Environment(\.theme) private var theme
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.sheet)
-        HStack(alignment: .bottom, spacing: Space.x8) {
-            content
-        }
-        .padding(.leading, Space.x16)
-        .padding(.trailing, Space.x6)
-        .padding(.vertical, Space.x6)
-        .frame(minHeight: Size.composer)
-        .overlay(shape.strokeBorder(theme.line, lineWidth: Size.line))
-        .contentShape(shape)
+        content
+            .frame(minHeight: Size.composer)
+            .background(theme.raised, in: shape)
+            .overlay(
+                shape.strokeBorder(
+                    theme.isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.10),
+                    lineWidth: 0.5)
+            )
+            // The lift: in light two soft shadows, in dark one deeper one.
+            .shadow(
+                color: .black.opacity(theme.isDark ? 0.30 : 0.03),
+                radius: theme.isDark ? 12 : 3, y: theme.isDark ? 8 : 2
+            )
+            .shadow(color: .black.opacity(theme.isDark ? 0 : 0.03), radius: 14, y: 10)
+            .contentShape(shape)
     }
 }
 
