@@ -1810,9 +1810,12 @@ pub enum ServerMessage {
         session: String,
         message: ChatMessage,
     },
-    /// The followed session went on in another conversation, e.g. the user
-    /// started a new one in the terminal: forget its messages; the new
-    /// conversation's follow.
+    /// Forget the followed session's messages. Sent when the user started a
+    /// new conversation in the terminal, rewound the conversation (Codex
+    /// goes on in a new rollout file), or its transcript was replaced.
+    /// The messages still in the conversation then arrive again as
+    /// [`ServerMessage::SessionChat`] with the `seq` they had, followed by
+    /// new ones.
     SessionCleared {
         session: String,
     },
