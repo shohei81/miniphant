@@ -324,6 +324,9 @@ pub(crate) enum Event {
     /// The harness went back to before the earliest of the messages these
     /// keys made: that one and every later one are gone.
     Rewind { keys: Vec<String> },
+    /// The conversation starts over: every message is gone, including
+    /// those whose keys were already forgotten.
+    Clear,
 }
 
 fn put(key: String, at: i64, role: Role, text: String) -> Event {
@@ -694,21 +697,27 @@ impl Tree {
             cleared = kept + new.len() - newest;
         }
         // The same `/clear`: only what changed after where the paths part
-        // is taken out and said again. Another: all of it.
-        let start = if cleared == was { from } else { self.first };
-        let gone: Vec<String> = self
-            .path
-            .range(start.max(was) - self.first..)
-            .filter_map(|id| self.nodes.get(id))
-            .flat_map(|node| &node.made)
-            .filter_map(|event| match event {
-                Event::Put { key, .. } => Some(key.clone()),
-                _ => None,
-            })
-            .collect();
-        if !gone.is_empty() {
-            events.push(Event::Rewind { keys: gone });
-        }
+        // is taken out and said again. Another: all of it, also what the
+        // tree no longer knows.
+        let start = if cleared == was {
+            let gone: Vec<String> = self
+                .path
+                .range(from.max(was) - self.first..)
+                .filter_map(|id| self.nodes.get(id))
+                .flat_map(|node| &node.made)
+                .filter_map(|event| match event {
+                    Event::Put { key, .. } => Some(key.clone()),
+                    _ => None,
+                })
+                .collect();
+            if !gone.is_empty() {
+                events.push(Event::Rewind { keys: gone });
+            }
+            from
+        } else {
+            events.push(Event::Clear);
+            self.first
+        };
         let old: Vec<String> = self.path.drain(from - self.first..).collect();
         for id in &old {
             self.places.remove(id);
@@ -1609,6 +1618,14 @@ impl Transcript {
                 message.done = true;
                 message.failed = failed;
                 Some(Change::Message(message.clone()))
+            }
+            Event::Clear => {
+                if self.messages.is_empty() {
+                    return None;
+                }
+                self.messages.clear();
+                self.seqs.clear();
+                Some(Change::Removed)
             }
             Event::Rewind { keys } => {
                 let from = keys
@@ -2512,6 +2529,34 @@ mod tests {
             line(Role::Bot, "four."),
         ]);
         assert_eq!(read("c000000c"), after);
+    }
+
+    #[test]
+    fn an_omp_clear_takes_out_messages_whose_entries_were_forgotten() {
+        // A message the tree no longer knows (its entry forgotten, or read
+        // before), then a `/clear` after an entry that said nothing.
+        let mut transcript = Transcript::default();
+        transcript.apply(put("old".into(), 0, Role::User, "long ago".into()));
+        let mut reader = Reader::new(Format::Omp);
+        let mut events = Vec::new();
+        let text = omp_until("omp-clear.jsonl", "c0000009");
+        let says = |line: &str| line.contains(r#""type":"message""#) || line.contains("compaction");
+        for line in text.lines().filter(|line| {
+            !says(line)
+                || line.contains(r#""id":"c0000008""#)
+                || line.contains(r#""id":"c0000009""#)
+        }) {
+            reader.parse(line.as_bytes(), &mut events);
+        }
+        let mut changes = Changes::default();
+        for event in events {
+            changes.apply(&mut transcript, event);
+        }
+        assert_eq!(changes.read(), Read::Replaced);
+        assert_eq!(
+            shown(&transcript.last(KEPT)),
+            [line(Role::User, "say three"), line(Role::Bot, "three.")]
+        );
     }
 
     #[test]
