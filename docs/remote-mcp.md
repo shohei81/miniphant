@@ -91,10 +91,15 @@ on your devices as it always does.
    rest itself (OAuth through the relay, below).
 
 `mphd relay mcp status` shows whether it is on, the URL, and whether the
-relay carries MCP for the hub, then every client: its name, its bot, and
-whether it holds a token or signs in with OAuth (for OAuth, how many live
-grants it has and whether it has a secret). No token, secret or digest is
-shown. `--json` gives the same as JSON. `mphd doctor` also warns when it is on but
+relay carries MCP for the hub, then every client under a header that
+counts them and the refused ones (`Clients (…): 3, 1 refused`): its name,
+its bot, whether it holds a token or signs in with OAuth (for OAuth, how
+many live grants it has and whether it has a secret), and `ok` or
+`refused (<why>)` as `mphd mcp token list` marks it (below). For each
+refused client, standard error gives the hub's reason and the commands
+that make it again. No token, secret or digest is shown. `--json` gives
+the same as JSON: `refused` is the count, and each client has `state` and,
+when refused, `reason` and `hint`. `mphd doctor` also warns when it is on but
 useless (the relay carries no MCP, or no client exists) and about clients
 whose bot is gone.
 
@@ -110,7 +115,11 @@ not to the bot's name. Removing a bot revokes every client of it, token
 and OAuth, with all their grants; so does importing a bot in its place. A
 bot deleted by hand and made again under the same name is another bot too:
 the old clients' tokens, access and refresh tokens alike, are refused, and
-the hub's log says so. A token made by Miniphant 0.1.3 or earlier is kept
+the hub's log says so, with the exact commands that make that client again
+for the bot there now: `mphd mcp <kind> revoke <client>`, then `mphd mcp
+<kind> new <client> --bot <bot> --tools <tools>`, for OAuth with its
+`--redirect` URIs and `--secret`, each word quoted for the shell where it
+needs to be. A token made by Miniphant 0.1.3 or earlier is kept
 only while its bot's directory is older than the token; where the file
 system does not record when a directory was made, it is refused. Make such
 a client again: `mphd mcp token revoke <client>`, then `mphd mcp token new
@@ -606,8 +615,9 @@ Built:
   hub's approval timeout.
 - Logs on the hub's standard error: a refused request (no token, or one
   never issued or revoked), each call with client and tool name, a call
-  refused for being off the list, a client that went away. Never a token,
-  never arguments or results.
+  refused for being off the list, a client that went away, a client
+  refused because its bot is gone or another, with the revoke and `new`
+  commands that make it again. Never a token, never arguments or results.
 
 - Through the relay: `mphd relay mcp off` for every client at once; on the
   relay, requests per minute per token, requests at once per hub, body

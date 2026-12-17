@@ -629,9 +629,13 @@ mphd mcp oauth revoke chatgpt             # ends its grants too
 mphd relay mcp status --json              # on or off, the URL, and every client
 ```
 
-`mphd relay mcp status` lists every client with its bot and whether it
-holds a token or signs in with OAuth; `--json` prints the same as one JSON
-object. No token, secret or digest is shown.
+`mphd relay mcp status` lists every client with its bot, whether it holds
+a token or signs in with OAuth, and whether the hub refuses it (`ok` or
+`refused (<why>)`, as below), under a header counting the clients and the
+refused ones; standard error gives each refused client's reason and fix.
+`--json` prints the same as one JSON object, with `refused` the count and
+each client's `state`, `reason` and `hint`. No token, secret or digest is
+shown.
 
 A client is bound to the bot it was made for, not to its name. `mph bot
 remove`, or importing a bot in its place, revokes every token and OAuth
@@ -639,7 +643,9 @@ client of that bot with their grants; a bot deleted by hand and made again
 under the same name refuses the old clients' tokens. A token from
 Miniphant 0.1.3 or earlier is kept only while its bot's directory is older
 than the token, and refused where the file system cannot say; make it
-again with `mphd mcp token revoke` and `mphd mcp token new`. See
+again with `mphd mcp token revoke` and `mphd mcp token new`. The hub's log
+says so on each refused request, with the exact two commands for that
+client: its tools, and for OAuth its redirect URIs and `--secret`. See
 [docs/remote-mcp.md](docs/remote-mcp.md).
 
 `mphd mcp token list` and `mphd mcp oauth list` mark each client by the

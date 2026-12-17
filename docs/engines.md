@@ -81,7 +81,13 @@ Everything becomes `ChatMessage`s through `chat::Reply`:
   (`handover.rs`); a turn that then ends as `cancelled` or with that
   step failed is the user's decision, not a problem;
 - an error → one `Problem` message with a `ProblemKind`, classified in
-  `problem.rs`, with the raw error kept in `problems.jsonl`.
+  `problem.rs`, with the raw error kept in `problems.jsonl`;
+- a harness that exits, errs or does not answer `initialize` in time →
+  the same, with the last 6 non-empty lines of what it printed to its
+  error output (from the last 4 KiB) quoted in the error, which `mph bot
+  details` shows. Those words mark the kind (sign-in for "not logged in",
+  "api key" and the like; network for "connection", "timed out") unless
+  the agent's own reply already did, as ACP's `auth_required` does.
 
 ## What the hub guarantees
 

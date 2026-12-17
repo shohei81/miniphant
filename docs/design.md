@@ -382,6 +382,21 @@ whose notices carry `id` 0. In the FFI: `Hub.seen(bot, seq)`,
 `Hub.seen_notice(notice)`, `Notice.id`, and `HubObserver.chat_seen` and
 `HubObserver.notices_seen`, which every app implements.
 
+**Lists before answers.** When a command changes the bot list or the
+approvals (`Command::Decide` empties one), the device that sent it hears
+the new `ServerMessage::Bots` or `ServerMessage::Approvals` before the
+command's answer, so the list that follows an answer already holds the
+change; the hub sends a list first whenever it changed since that
+connection last heard it. Older hubs may send it after the answer.
+
+**Which notice is mine.** `Command::Notify` shows the notice on every
+device, the sender included, and its `ServerMessage::Done` carries
+`notice`, the id of the notice it showed, so a device tells its own from
+another device's with the same words. The field is optional: older hubs
+leave it out and older clients ignore it. In the FFI `Hub.notify` returns
+that id, none from an older hub; `mph notify --json` prints the notice with
+it.
+
 **Keep-alive.** `mphant_client::Client` pings the hub after 20 s without a
 word from it, and counts the connection as lost when 10 s more pass without
 an answer (`KeepAlive`): the observer hears `Retrying` with "the hub
