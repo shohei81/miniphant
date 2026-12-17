@@ -1,3 +1,4 @@
+import LayoutRules
 import MphantFFI
 import SwiftUI
 
@@ -145,10 +146,40 @@ extension View {
     /// Sets what sits under a conversation, the composer and its lines, in
     /// the conversation's column.
     func dock() -> some View {
-        frame(maxWidth: Size.column)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, Space.x24)
+        readingColumn(extra: Size.composerOverhang)
             .padding(.bottom, Size.dockInset)
+    }
+
+    /// Centres the view in the reading column, whose width follows the
+    /// space it is offered (`Layout.column`), plus `extra`.
+    func readingColumn(extra: CGFloat = 0) -> some View {
+        modifier(ReadingColumn(extra: extra))
+    }
+}
+
+private struct ReadingColumnKey: EnvironmentKey {
+    static let defaultValue = CGFloat(Layout.columnMin)
+}
+
+extension EnvironmentValues {
+    /// How wide the reading column around a view is.
+    var readingColumn: CGFloat {
+        get { self[ReadingColumnKey.self] }
+        set { self[ReadingColumnKey.self] = newValue }
+    }
+}
+
+private struct ReadingColumn: ViewModifier {
+    let extra: CGFloat
+    @ViewState private var centre: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: CGFloat(Layout.column(centre: Double(centre))) + extra)
+            .environment(\.readingColumn, CGFloat(Layout.column(centre: Double(centre))))
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, max(Space.x24 - extra / 2, 0))
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { centre = $0 }
     }
 }
 
@@ -332,9 +363,7 @@ struct Conversation<Trailer: View>: View {
                 Spinner()
             }
         }
-        .frame(maxWidth: Size.column)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, Space.x24)
+        .readingColumn()
         .padding(.bottom, Space.x14)
     }
 
@@ -503,6 +532,7 @@ private struct EntryView: View {
     /// `nil` in a session's conversation.
     let bot: Bot?
     let entry: Entry
+    @Environment(\.readingColumn) private var column
     /// What a search of the conversation marks; `nil` while there is none.
     let marks: ChatMarks?
     /// The folded steps opened, by their first step.
@@ -597,7 +627,7 @@ private struct EntryView: View {
             .padding(.horizontal, Space.x14)
             .padding(.vertical, Space.x8)
             .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.card))
-            .frame(maxWidth: Size.column * Size.bubbleShare, alignment: .trailing)
+            .frame(maxWidth: column * Size.bubbleShare, alignment: .trailing)
             .frame(maxWidth: .infinity, alignment: .trailing)
     }
 

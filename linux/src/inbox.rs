@@ -42,13 +42,8 @@ impl InboxPage {
         let root = widgets::vbox(0);
         root.append(&widgets::pane_header("Inbox", "", &[]));
         let column = widgets::vbox(12);
-        column.set_margin_start(24);
-        column.set_margin_end(24);
         column.set_margin_bottom(14);
-        let clamp = adw::Clamp::new();
-        clamp.set_maximum_size(728);
-        clamp.set_tightening_threshold(728);
-        clamp.set_child(Some(&column));
+        let clamp = widgets::reading_clamp(&column, 0);
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroller.set_vexpand(true);

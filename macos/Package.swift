@@ -14,7 +14,7 @@ let package = Package(
             dependencies: [
                 "MphantFFI", "GhosttyKit", "NotificationRules", "ImportRules", "DeviceRules",
                 "CodeRules",
-                "SessionRules", "UsageRules",
+                "SessionRules", "UsageRules", "LayoutRules",
             ],
             path: "Sources/Miniphant",
             linkerSettings: [
@@ -63,6 +63,12 @@ let package = Package(
             path: "Tests/SessionRulesTests"),
         // What is left of each engine's usage windows, in words, so `swift
         // test` can check them.
+        // The widths of the window's regions and a row's age, so `swift test`
+        // can check them without the window.
+        .target(name: "LayoutRules", path: "Sources/LayoutRules"),
+        .testTarget(
+            name: "LayoutRulesTests", dependencies: ["LayoutRules"],
+            path: "Tests/LayoutRulesTests"),
         .target(name: "UsageRules", path: "Sources/UsageRules"),
         .testTarget(
             name: "UsageRulesTests", dependencies: ["UsageRules"],

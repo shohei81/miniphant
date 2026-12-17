@@ -32,6 +32,38 @@ pub fn hbox(spacing: i32) -> gtk::Box {
     gtk::Box::new(gtk::Orientation::Horizontal, spacing)
 }
 
+/// The reading column in a centre `centre` wide: 64 % of it between 680
+/// and 880, never wider than the centre minus 48 (docs/visual-design.md).
+pub fn column_width(centre: i32) -> i32 {
+    let share = (f64::from(centre) * 0.64).round() as i32;
+    share.clamp(680, 880).min(centre - 48).max(0)
+}
+
+/// Centres `child` in the reading column, `extra` wider (the composer's
+/// overhang). The column follows the width the clamp is given.
+pub fn reading_clamp(child: &impl IsA<gtk::Widget>, extra: i32) -> adw::Clamp {
+    let margin = (24 - extra / 2).max(0);
+    child.set_margin_start(margin);
+    child.set_margin_end(margin);
+    let clamp = adw::Clamp::new();
+    clamp.set_child(Some(child));
+    let fit = |clamp: &adw::Clamp| {
+        let size = column_width(clamp.width()) + extra + 2 * margin;
+        if clamp.maximum_size() != size {
+            clamp.set_maximum_size(size);
+            clamp.set_tightening_threshold(size);
+        }
+    };
+    fit(&clamp);
+    // GTK does not announce a new width; look once a frame, which costs a
+    // comparison while nothing changes.
+    clamp.add_tick_callback(move |clamp, _| {
+        fit(clamp);
+        glib::ControlFlow::Continue
+    });
+    clamp
+}
+
 pub fn vbox(spacing: i32) -> gtk::Box {
     gtk::Box::new(gtk::Orientation::Vertical, spacing)
 }
@@ -912,6 +944,15 @@ pub fn find_all(haystack: &str, needle: &str) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn column_follows_the_centre_between_its_bounds() {
+        assert_eq!(column_width(900), 680);
+        assert_eq!(column_width(1200), 768);
+        assert_eq!(column_width(2000), 880);
+        assert_eq!(column_width(600), 552);
+        assert_eq!(column_width(20), 0);
+    }
 
     #[test]
     fn search_ignores_case() {

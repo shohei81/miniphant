@@ -196,8 +196,7 @@ struct BrowserView: View {
                         offersBrowser: false)
                 }
             }
-            .frame(maxWidth: Size.column)
-            .frame(maxWidth: .infinity)
+            .readingColumn()
         }
     }
 

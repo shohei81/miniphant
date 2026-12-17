@@ -484,13 +484,8 @@ impl Remote {
         controls.append(&composer.root);
         controls.append(&keys);
         controls.append(&failure);
-        controls.set_margin_start(24);
-        controls.set_margin_end(24);
         controls.set_margin_bottom(18);
-        let clamp = adw::Clamp::new();
-        clamp.set_maximum_size(728);
-        clamp.set_tightening_threshold(728);
-        clamp.set_child(Some(&controls));
+        let clamp = widgets::reading_clamp(&controls, 32);
         root.append(&clamp);
 
         let page = Rc::new_cyclic(|weak: &std::rc::Weak<Remote>| {

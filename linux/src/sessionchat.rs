@@ -107,16 +107,11 @@ impl SessionChat {
         question.set_visible(false);
 
         let column = widgets::vbox(14);
-        column.set_margin_start(24);
-        column.set_margin_end(24);
         column.set_margin_bottom(14);
         column.append(&failure);
         column.append(&entries);
         column.append(&busy);
-        let clamp = adw::Clamp::new();
-        clamp.set_maximum_size(728);
-        clamp.set_tightening_threshold(728);
-        clamp.set_child(Some(&column));
+        let clamp = widgets::reading_clamp(&column, 0);
         // A short conversation sits at the bottom, by the composer.
         clamp.set_valign(gtk::Align::End);
         let scroller = gtk::ScrolledWindow::new();
@@ -147,13 +142,8 @@ impl SessionChat {
         dock.append(&question);
         dock.append(&composer.root);
         dock.append(&send_error);
-        dock.set_margin_start(24);
-        dock.set_margin_end(24);
         dock.set_margin_bottom(18);
-        let dock_clamp = adw::Clamp::new();
-        dock_clamp.set_maximum_size(728);
-        dock_clamp.set_tightening_threshold(728);
-        dock_clamp.set_child(Some(&dock));
+        let dock_clamp = widgets::reading_clamp(&dock, 32);
         root.append(&dock_clamp);
 
         let page = Rc::new_cyclic(|weak: &Weak<SessionChat>| {

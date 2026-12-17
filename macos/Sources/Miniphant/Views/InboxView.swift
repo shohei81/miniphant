@@ -30,9 +30,7 @@ struct InboxView: View {
                                     .id(InboxItem.session(entry.ref))
                             }
                         }
-                        .frame(maxWidth: Size.column)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, Space.x24)
+                        .readingColumn()
                         .padding(.bottom, Space.x14)
                         .overlayScrollers()
                     }

@@ -217,8 +217,8 @@ enum Size {
     static let sidebar: CGFloat = 260
     /// Above and below the two lines of a row, as the mockups have it.
     static let rowInset: CGFloat = 7
-    /// The conversation, and the inbox's cards.
-    static let column: CGFloat = 680
+    /// How much wider than the reading column the composer is.
+    static let composerOverhang: CGFloat = 32
     static let settingsList: CGFloat = 200
     static let settingsColumn: CGFloat = 720
     static let settingsRow: CGFloat = 52
