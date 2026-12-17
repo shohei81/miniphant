@@ -12,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -19,16 +20,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import dev.miniphant.app.BotKey
 import dev.miniphant.app.Days
+import dev.miniphant.app.Flipped
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
+import dev.miniphant.app.SkillSwitches
 import dev.miniphant.app.daysOf
-import dev.miniphant.app.everySkill
 import dev.miniphant.app.inWeekOrder
-import dev.miniphant.app.skillsAfter
 import java.time.DayOfWeek
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import uniffi.mphant_ffi.Bot
 import uniffi.mphant_ffi.Connector
 import uniffi.mphant_ffi.ConnectorState
@@ -367,8 +370,9 @@ private fun EngineChoiceSelect(
 
 /**
  * The skills the bot may follow: one switch for every skill on the machine,
- * now and later; turned off, a switch for each one there is. A read-only
- * phone sees what is chosen without switches.
+ * now and later; turned off, a switch for each one there is. A switch moves
+ * when flipped and goes back if the hub refuses. A read-only phone sees what
+ * is chosen without switches.
  */
 @Composable
 private fun MayFollow(hubs: HubRepository, machine: MachineState, bot: Bot, commands: Commands) {
@@ -379,7 +383,25 @@ private fun MayFollow(hubs: HubRepository, machine: MachineState, bot: Bot, comm
     LaunchedEffect(connected) {
         if (connected) commands.ask { hubs.skills(machine.id) }?.let { all = it }
     }
-    fun choose(names: List<String>?) = commands.send { hubs.setBotSkills(key, names) }
+    var switches by remember(key) { mutableStateOf(SkillSwitches()) }
+    // What the hub's list of bots says now, for flips answered later.
+    val hub by rememberUpdatedState(bot.skills)
+    LaunchedEffect(bot.skills) { switches = switches.heard() }
+    // Flips reach the hub in the order they were made, so the last one decides.
+    val order = remember(key) { Mutex() }
+    fun choose(flipped: Flipped) {
+        switches = flipped.switches
+        val flip = flipped.flip ?: return
+        commands.send {
+            try {
+                order.withLock { hubs.setBotSkills(key, flip.skills) }
+            } catch (refusal: HubException) {
+                switches = switches.refused(flip.number, hub)
+                throw refusal
+            }
+            switches = switches.answered(hub)
+        }
+    }
 
     SettingsGroup(stringResource(R.string.bot_skills)) {
         val skills = all
@@ -392,12 +414,14 @@ private fun MayFollow(hubs: HubRepository, machine: MachineState, bot: Bot, comm
             return@SettingsGroup
         }
         val names = skills.map { it.name }
-        val chosen = bot.skills
+        val chosen = switches.shown(bot.skills)
         row {
             SettingsRow(
                 stringResource(R.string.bot_skills_every),
                 if (able) {
-                    Modifier.toggleable(chosen == null, role = Role.Switch, onValueChange = { choose(everySkill(it, names)) })
+                    Modifier.toggleable(chosen == null, role = Role.Switch, onValueChange = {
+                        choose(switches.every(it, hub, names))
+                    })
                 } else {
                     Modifier
                 },
@@ -414,7 +438,7 @@ private fun MayFollow(hubs: HubRepository, machine: MachineState, bot: Bot, comm
                     skill.name,
                     if (able) {
                         Modifier.toggleable(on, role = Role.Switch, onValueChange = {
-                            choose(skillsAfter(chosen, names, skill.name, it))
+                            choose(switches.skill(skill.name, it, hub, names))
                         })
                     } else {
                         Modifier
