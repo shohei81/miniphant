@@ -21,7 +21,7 @@ const USAGE: &str = "usage: mphd [command]
   relay off                                     stop using the relay
   relay status                                  show the relay and whether the hub is registered
   relay id                                      print this hub's id, for a relay's HUBS list
-  relay mcp on|off|status                       serve MCP for remote agents through your own relay
+  relay mcp on|off|status [--json]              serve MCP for remote agents through your own relay
   vault set <name>                              store a secret for apps (read from stdin)
   vault remove <name>                           delete a secret
   vault list                                    list secret names
@@ -86,29 +86,88 @@ fn relay_status(home: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-fn relay_mcp_status(home: &std::path::Path) -> Result<()> {
-    let Some(host) = relay::configured(home)? else {
-        println!("Remote MCP through a relay: off; the hub uses no relay.");
-        return Ok(());
-    };
-    let url = mphant_protocol::relay::mcp_url(&host, &hex::encode(&mphantd::fingerprint(home)?));
+fn relay_mcp_status(home: &std::path::Path, json: bool) -> Result<()> {
+    let host = relay::configured(home)?;
     let on = relay::mcp_on(home)?;
-    println!(
-        "Remote MCP through {host}: {}",
-        if on { "on" } else { "off" }
-    );
-    println!("Endpoint: {url}");
-    match relay::state(home) {
-        Some(state) if state.host == host && state.registered && state.mcp => {
-            println!("The relay says it is yours and carries MCP for this hub.");
-        }
-        Some(state) if state.host == host && state.registered => println!(
-            "The relay does not say it is yours (SELF_DEPLOYED), or is too old: it carries no MCP."
-        ),
-        _ => println!("The hub is not registered at the relay now."),
+    let endpoint = match &host {
+        Some(host) => Some(mphant_protocol::relay::mcp_url(
+            host,
+            &hex::encode(&mphantd::fingerprint(home)?),
+        )),
+        None => None,
+    };
+    let carried = match (&host, relay::state(home)) {
+        (Some(host), Some(state)) if &state.host == host && state.registered => Some(state.mcp),
+        _ => None,
+    };
+    // Who may call: never a token, secret or digest, only that one exists.
+    let mut clients: Vec<serde_json::Value> = mcp::list(home)?
+        .into_iter()
+        .map(|c| serde_json::json!({"name": c.name, "bot": c.bot, "kind": "token", "tools": c.tools}))
+        .collect();
+    for (c, grants) in mcp::oauth_clients(home)? {
+        clients.push(serde_json::json!({
+            "name": c.name,
+            "bot": c.bot,
+            "kind": "oauth",
+            "tools": c.tools,
+            "grants": grants,
+            "secret": c.secret_sha256.is_some(),
+        }));
     }
-    let clients = mcp::list(home)?.len();
-    println!("Clients with a token: {clients} (`mphd mcp token list`)");
+    if json {
+        let status = serde_json::json!({
+            "relay": host,
+            "on": on && host.is_some(),
+            "endpoint": endpoint,
+            "registered": carried.is_some(),
+            "carried": carried == Some(true),
+            "clients": clients,
+        });
+        println!("{}", serde_json::to_string_pretty(&status)?);
+        return Ok(());
+    }
+    match (&host, &endpoint) {
+        (Some(host), Some(url)) => {
+            println!(
+                "Remote MCP through {host}: {}",
+                if on { "on" } else { "off" }
+            );
+            println!("Endpoint: {url}");
+            match carried {
+                Some(true) => println!("The relay says it is yours and carries MCP for this hub."),
+                Some(false) => println!(
+                    "The relay does not say it is yours (SELF_DEPLOYED), or is too old: it carries no MCP."
+                ),
+                None => println!("The hub is not registered at the relay now."),
+            }
+        }
+        _ => println!("Remote MCP through a relay: off; the hub uses no relay."),
+    }
+    if clients.is_empty() {
+        println!("Clients: none (`mphd mcp token new`, `mphd mcp oauth new`)");
+        return Ok(());
+    }
+    println!("Clients (`mphd mcp token list`, `mphd mcp oauth list`):");
+    for c in &clients {
+        let detail = match c["kind"].as_str() {
+            Some("oauth") => format!(
+                "oauth\t{} grants\t{}",
+                c["grants"],
+                if c["secret"] == true {
+                    "secret"
+                } else {
+                    "public"
+                }
+            ),
+            _ => "token".to_owned(),
+        };
+        println!(
+            "  {}\t{}\t{detail}",
+            c["name"].as_str().unwrap_or_default(),
+            c["bot"].as_str().unwrap_or_default()
+        );
+    }
     Ok(())
 }
 
@@ -210,7 +269,8 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         ["relay", "status"] => return relay_status(&home),
-        ["relay", "mcp"] | ["relay", "mcp", "status"] => return relay_mcp_status(&home),
+        ["relay", "mcp"] | ["relay", "mcp", "status"] => return relay_mcp_status(&home, false),
+        ["relay", "mcp", "status", "--json"] => return relay_mcp_status(&home, true),
         ["relay", "mcp", "on"] => {
             relay::set_mcp(&home, true)?;
             let host = relay::configured(&home)?.unwrap_or_default();

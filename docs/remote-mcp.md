@@ -91,7 +91,10 @@ on your devices as it always does.
    rest itself (OAuth through the relay, below).
 
 `mphd relay mcp status` shows whether it is on, the URL, and whether the
-relay carries MCP for the hub. `mphd doctor` also warns when it is on but
+relay carries MCP for the hub, then every client: its name, its bot, and
+whether it holds a token or signs in with OAuth (for OAuth, how many live
+grants it has and whether it has a secret). No token, secret or digest is
+shown. `--json` gives the same as JSON. `mphd doctor` also warns when it is on but
 useless (the relay carries no MCP, or no client exists) and about clients
 whose bot is gone.
 

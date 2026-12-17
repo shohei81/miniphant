@@ -127,3 +127,77 @@ fn devices_lists_every_paired_device_under_the_name_it_was_given_last() {
         "pixel\tcontrol\tnever\ntablet\tread-only\tnever\n"
     );
 }
+
+#[test]
+fn relay_mcp_status_lists_token_and_oauth_clients_without_credentials() {
+    let home = Home::new("mcpstatus");
+    std::fs::create_dir_all(home.mphant().join("bots/ops")).unwrap();
+    std::fs::write(
+        home.mphant().join("bots/ops/bot.toml"),
+        "engine = \"opencode\"\n",
+    )
+    .unwrap();
+    let ok = |args: &[&str]| {
+        let output = home.run(args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let token = ok(&[
+        "mcp", "token", "new", "ci", "--bot", "ops", "--tools", "remember",
+    ]);
+    let token = token.trim();
+    let oauth = |name: &str, secret: bool| {
+        let mut args = vec![
+            "mcp", "oauth", "new", name, "--bot", "ops", "--tools", "remember",
+        ];
+        args.extend(["--redirect", "https://agent.example/cb"]);
+        if secret {
+            args.push("--secret");
+        }
+        ok(&args)
+    };
+    let public = oauth("claude", false);
+    let confidential = oauth("server", true);
+
+    let human = ok(&["relay", "mcp", "status"]);
+    assert!(human.contains("the hub uses no relay"), "{human}");
+    for line in [
+        "ci\tops\ttoken",
+        "claude\tops\toauth\t0 grants\tpublic",
+        "server\tops\toauth\t0 grants\tsecret",
+    ] {
+        assert!(human.contains(line), "{line}: {human}");
+    }
+    let json = ok(&["relay", "mcp", "status", "--json"]);
+    let status: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(status["on"], false);
+    let kinds: Vec<(&str, &str)> = status["clients"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["name"].as_str().unwrap(), c["kind"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [("ci", "token"), ("claude", "oauth"), ("server", "oauth")]
+    );
+    assert_eq!(status["clients"][2]["secret"], true);
+    // No credential, nor its digest, is ever shown.
+    let stored = std::fs::read_to_string(home.mphant().join("mcp-clients.json")).unwrap();
+    let digest = serde_json::from_str::<serde_json::Value>(&stored).unwrap()[0]["token_sha256"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut secrets = vec![token.to_owned(), digest];
+    secrets.extend(
+        public
+            .split_whitespace()
+            .chain(confidential.split_whitespace())
+            .map(str::to_owned),
+    );
+    for out in [&human, &json] {
+        for secret in secrets.iter().filter(|s| s.len() >= 16) {
+            assert!(!out.contains(secret.as_str()), "{secret} leaked: {out}");
+        }
+    }
+}
