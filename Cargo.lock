@@ -1144,8 +1144,10 @@ dependencies = [
 name = "mphant-ffi"
 version = "0.1.3"
 dependencies = [
+ "base64",
  "mphant-client",
  "mphant-protocol",
+ "serde_json",
  "tokio",
  "uniffi",
 ]

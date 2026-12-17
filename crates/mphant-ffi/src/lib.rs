@@ -80,6 +80,9 @@ pub struct Bot {
     /// The connectors and apps the bot may use, by name; every one the hub
     /// has, now and later, when absent.
     pub connectors: Option<Vec<String>>,
+    /// The skills the bot may use, by [`SkillInfo::name`]; every one the
+    /// hub has, now and later, when absent (always so before protocol 16).
+    pub skills: Option<Vec<String>>,
     /// The `BotRole::name` the bot was made from; absent for a bot made
     /// otherwise.
     pub role: Option<String>,
@@ -96,6 +99,52 @@ pub struct Bot {
     /// When it last did something, in seconds since the Unix epoch; absent
     /// from hubs that do not say.
     pub active_at: Option<u64>,
+}
+
+impl From<mphant_protocol::Bot> for Bot {
+    fn from(b: mphant_protocol::Bot) -> Self {
+        Self {
+            name: b.name,
+            title: b.title,
+            engine: b.engine,
+            model: b.model,
+            cwd: b.cwd,
+            busy: b.busy,
+            connectors: b.connectors,
+            skills: b.skills,
+            role: b.role,
+            browser: b.browser,
+            routines: b.routines.into_iter().map(Routine::from).collect(),
+            modes: b
+                .modes
+                .into_iter()
+                .map(|m| BotMode {
+                    id: m.id,
+                    name: m.name,
+                })
+                .collect(),
+            mode: b.mode,
+            active_at: b.active_at,
+        }
+    }
+}
+
+/// A skill on the hub: a named procedure its bots may follow.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SkillInfo {
+    /// Names it in [`Bot::skills`] and [`Hub::set_bot_skills`].
+    pub name: String,
+    /// When it applies, as a bot is told it.
+    pub description: String,
+}
+
+impl From<mphant_protocol::SkillInfo> for SkillInfo {
+    fn from(s: mphant_protocol::SkillInfo) -> Self {
+        Self {
+            name: s.name,
+            description: s.description,
+        }
+    }
 }
 
 /// A permission mode of a bot's harness.
@@ -383,6 +432,60 @@ pub struct Approval {
     /// When it last did something, in seconds since the Unix epoch; absent
     /// from hubs that do not say.
     pub active_at: Option<u64>,
+    /// What it would act on, with that already marked in it, e.g. the bot's
+    /// browser page; absent when the hub shows nothing or sent a picture
+    /// that could not be read.
+    pub picture: Option<ApprovalPicture>,
+}
+
+impl From<mphant_protocol::Approval> for Approval {
+    fn from(a: mphant_protocol::Approval) -> Self {
+        Self {
+            id: a.id,
+            bot: a.bot,
+            title: a.title,
+            detail: a.detail,
+            destination: a.destination,
+            active_at: a.active_at,
+            picture: a.picture.and_then(ApprovalPicture::decode),
+        }
+    }
+}
+
+/// A picture on an [`Approval`].
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ApprovalPicture {
+    /// The JPEG itself.
+    pub jpeg: Vec<u8>,
+    /// Its size in pixels.
+    pub width: u32,
+    pub height: u32,
+}
+
+impl ApprovalPicture {
+    /// The picture as sent, or `None` when its JPEG is not base64 or empty.
+    fn decode(picture: mphant_protocol::ApprovalPicture) -> Option<Self> {
+        use base64::Engine as _;
+        let jpeg = base64::engine::general_purpose::STANDARD
+            .decode(picture.jpeg)
+            .ok()
+            .filter(|jpeg| !jpeg.is_empty())?;
+        Some(Self {
+            jpeg,
+            width: picture.width,
+            height: picture.height,
+        })
+    }
+}
+
+impl fmt::Debug for ApprovalPicture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ApprovalPicture")
+            .field("jpeg", &format_args!("<{} bytes>", self.jpeg.len()))
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .finish()
+    }
 }
 
 /// A session [`Hub::open_session`] opened.
@@ -932,48 +1035,13 @@ impl Observer for Bridge {
     }
 
     fn bots_changed(&self, bots: Vec<mphant_protocol::Bot>) {
-        self.observer.bots_changed(
-            bots.into_iter()
-                .map(|b| Bot {
-                    name: b.name,
-                    title: b.title,
-                    engine: b.engine,
-                    model: b.model,
-                    cwd: b.cwd,
-                    busy: b.busy,
-                    connectors: b.connectors,
-                    role: b.role,
-                    browser: b.browser,
-                    routines: b.routines.into_iter().map(Routine::from).collect(),
-                    modes: b
-                        .modes
-                        .into_iter()
-                        .map(|m| BotMode {
-                            id: m.id,
-                            name: m.name,
-                        })
-                        .collect(),
-                    mode: b.mode,
-                    active_at: b.active_at,
-                })
-                .collect(),
-        );
+        self.observer
+            .bots_changed(bots.into_iter().map(Bot::from).collect());
     }
 
     fn approvals_changed(&self, approvals: Vec<mphant_protocol::Approval>) {
-        self.observer.approvals_changed(
-            approvals
-                .into_iter()
-                .map(|a| Approval {
-                    id: a.id,
-                    bot: a.bot,
-                    title: a.title,
-                    detail: a.detail,
-                    destination: a.destination,
-                    active_at: a.active_at,
-                })
-                .collect(),
-        );
+        self.observer
+            .approvals_changed(approvals.into_iter().map(Approval::from).collect());
     }
 
     fn notice(&self, notice: mphant_client::Notice) {
@@ -1909,6 +1977,29 @@ impl Hub {
         Ok(())
     }
 
+    /// The skills on the hub, by name. Read-only devices may ask. Needs a
+    /// hub of protocol 16.
+    pub async fn skills(&self) -> Result<Vec<SkillInfo>, HubError> {
+        match self.client.call(Command::Skills).await? {
+            ServerMessage::Skills { skills, .. } => {
+                Ok(skills.into_iter().map(Into::into).collect())
+            }
+            other => Err(refused(other)),
+        }
+    }
+
+    /// Chooses the skills a bot may use, by name; `None` for every one the
+    /// hub has, now and later, and an empty list for none. Needs a hub of
+    /// protocol 16.
+    pub async fn set_bot_skills(
+        &self,
+        bot: String,
+        skills: Option<Vec<String>>,
+    ) -> Result<(), HubError> {
+        self.call(Command::SetBotSkills { bot, skills }).await?;
+        Ok(())
+    }
+
     /// The roles a new bot can start from, in the hub's order. Read-only
     /// devices may ask. Needs a hub of protocol 5.
     pub async fn roles(&self) -> Result<Vec<BotRole>, HubError> {
@@ -2303,5 +2394,80 @@ impl From<TransferError> for ArchiveError {
             }
             TransferError::File(message) => Self::File { message },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn approval(picture: Option<serde_json::Value>) -> mphant_protocol::Approval {
+        let mut json = serde_json::json!({
+            "id": 4, "bot": "shop", "title": "browser: Submit", "detail": "d",
+        });
+        if let Some(picture) = picture {
+            json["picture"] = picture;
+        }
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn approval_pictures_arrive_as_jpeg_bytes() {
+        let approval = Approval::from(approval(Some(
+            serde_json::json!({"jpeg": "/9j/2Q==", "width": 800, "height": 450}),
+        )));
+        assert_eq!(
+            approval.picture,
+            Some(ApprovalPicture {
+                jpeg: vec![0xff, 0xd8, 0xff, 0xd9],
+                width: 800,
+                height: 450,
+            })
+        );
+        assert_eq!(approval.title, "browser: Submit");
+    }
+
+    #[test]
+    fn unreadable_approval_pictures_are_left_out() {
+        assert_eq!(Approval::from(approval(None)).picture, None);
+        for jpeg in ["not base64!", "/9j_2Q", ""] {
+            let approval = Approval::from(approval(Some(
+                serde_json::json!({"jpeg": jpeg, "width": 1, "height": 1}),
+            )));
+            assert_eq!(approval.picture, None, "{jpeg:?}");
+            assert_eq!(approval.id, 4);
+        }
+    }
+
+    #[test]
+    fn bots_keep_their_skills_and_old_hubs_mean_all() {
+        let bot = |skills: &str| -> Bot {
+            serde_json::from_str::<mphant_protocol::Bot>(&format!(
+                r#"{{"name":"pal","title":"Pal","engine":"opencode","model":null,"cwd":null,"busy":false,"routines":[]{skills}}}"#
+            ))
+            .unwrap()
+            .into()
+        };
+        assert_eq!(bot("").skills, None);
+        assert_eq!(bot(r#","skills":[]"#).skills, Some(vec![]));
+        assert_eq!(
+            bot(r#","skills":["inbox"]"#).skills,
+            Some(vec!["inbox".to_owned()])
+        );
+    }
+
+    #[test]
+    fn skills_keep_their_descriptions() {
+        let skill = SkillInfo::from(mphant_protocol::SkillInfo {
+            name: "inbox".into(),
+            description: "Triage the inbox.".into(),
+        });
+        assert_eq!(
+            skill,
+            SkillInfo {
+                name: "inbox".into(),
+                description: "Triage the inbox.".into(),
+            }
+        );
     }
 }
