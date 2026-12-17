@@ -35,6 +35,9 @@ private sealed interface Screen {
 
     data class Session(val key: SessionKey) : Screen
 
+    /** A session's terminal, files and changes. */
+    data class Pane(val key: SessionKey) : Screen
+
     data class Bot(val key: BotKey) : Screen
 
     /** The voice call with a bot; it lies over the bot's chat. */
@@ -90,6 +93,7 @@ private sealed interface Screen {
             is BotPage -> "bot-page|${bot.machineId}|${bot.name}"
             is Browser -> "${if (takeOver) "browser-take" else "browser"}|${bot.machineId}|${bot.name}"
             is Session -> "session|${key.machineId}|${key.sessionId}"
+            is Pane -> "pane|${key.machineId}|${key.sessionId}"
         }
 
     companion object {
@@ -112,6 +116,7 @@ private sealed interface Screen {
                 "bot-page" -> BotPage(BotKey(parts[1], parts[2]))
                 "browser" -> Browser(BotKey(parts[1], parts[2]), takeOver = false)
                 "browser-take" -> Browser(BotKey(parts[1], parts[2]), takeOver = true)
+                "pane" -> Pane(SessionKey(parts[1], parts[2]))
                 else -> Session(SessionKey(parts[1], parts[2]))
             }
         }
@@ -228,11 +233,18 @@ fun App(
 
             is Screen.Session -> SessionScreen(
                 hubs = hubs,
-                appearance = appearance,
                 machine = machines.find { it.id == screen.key.machineId },
                 key = screen.key,
                 onBack = ::back,
                 onNewSession = { backStack += Screen.NewSession(it) },
+                onPane = { backStack += Screen.Pane(screen.key) },
+            )
+
+            is Screen.Pane -> PaneScreen(
+                hubs = hubs,
+                machine = machines.find { it.id == screen.key.machineId },
+                key = screen.key,
+                onBack = ::back,
             )
 
             is Screen.Bot -> BotScreen(

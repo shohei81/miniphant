@@ -16,6 +16,9 @@ import kotlinx.coroutines.sync.withLock
 import uniffi.mphant_ffi.Approval
 import uniffi.mphant_ffi.ArchiveException
 import uniffi.mphant_ffi.Bot
+import uniffi.mphant_ffi.Changes
+import uniffi.mphant_ffi.FileText
+import uniffi.mphant_ffi.Folder
 import uniffi.mphant_ffi.BrowserInput
 import uniffi.mphant_ffi.BrowserListener
 import uniffi.mphant_ffi.BotRole
@@ -50,6 +53,9 @@ data class BotKey(val machineId: String, val name: String)
 data class ApprovalKey(val machineId: String, val id: ULong)
 
 /** A paired machine as the UI sees it. Deliberately without the pairing link. */
+/** The first protocol whose hubs show a session's files and changes. */
+private const val FILES_SINCE = 14u
+
 data class MachineState(
     val id: String,
     val address: String,
@@ -77,6 +83,9 @@ data class MachineState(
 
     /** The hub said this phone may watch and read but not type or manage bots. */
     val readOnly: Boolean get() = snapshot?.control == false
+
+    /** The hub shows a session's files and changes (protocol 14). */
+    val showsFiles: Boolean get() = (snapshot?.protocol ?: 0u) >= FILES_SINCE
 
     /** Prompts, keys and bot management can be sent right now. */
     val controllable: Boolean get() = status is Status.Connected && snapshot?.control == true
@@ -289,6 +298,21 @@ class HubRepository(
     @Throws(HubException::class)
     suspend fun keys(session: SessionKey, keys: List<String>) =
         hub(session.machineId).keys(session.sessionId, keys)
+
+    /** One folder of [session]'s working folder, [path] relative to it; refused by hubs before protocol 14. */
+    @Throws(HubException::class)
+    suspend fun folder(session: SessionKey, path: String): Folder =
+        hub(session.machineId).files(session.sessionId, path)
+
+    /** A file of [session]'s working folder, [path] relative to it. */
+    @Throws(HubException::class)
+    suspend fun file(session: SessionKey, path: String): FileText =
+        hub(session.machineId).readFile(session.sessionId, path)
+
+    /** What changed in [session]'s folder: its working tree against HEAD, or during [turn]. */
+    @Throws(HubException::class)
+    suspend fun changes(session: SessionKey, turn: UInt?): Changes =
+        hub(session.machineId).diff(session.sessionId, turn)
 
     /** Opens a shell in a new herdr pane beside [session]'s, in its folder, on its machine. */
     @Throws(HubException::class)

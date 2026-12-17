@@ -53,6 +53,25 @@
     <string name="steps_open">Show the steps</string>
     <string name="keys">Keys</string>
     <string name="open_herdr_pane">Open a new herdr pane</string>
+    <string name="show_pane">Terminal, files and changes</string>
+    <string name="pane_files">Files</string>
+    <string name="pane_diff">Diff</string>
+    <string name="files_need_update">Update Miniphant on this machine to see its files here</string>
+    <string name="reading_folder">Reading the folder</string>
+    <string name="reading_file">Reading the file</string>
+    <string name="reading_changes">Reading the changes</string>
+    <string name="folder_empty">This folder is empty</string>
+    <string name="more_files">More files than can be listed here</string>
+    <string name="file_too_large">This file is too large to show here (%1$s)</string>
+    <string name="file_not_text">This file is not text</string>
+    <string name="working_tree">Working tree</string>
+    <string name="working_tree_files">Working tree · %1$s</string>
+    <string name="turn_files">Turn %1$d · %2$s</string>
+    <string name="turn_working">Turn %1$d · working</string>
+    <string name="no_changes">No changes</string>
+    <string name="turn_no_changes">This turn changed nothing</string>
+    <string name="binary_file">A binary file</string>
+    <string name="diff_too_large">Too many changes to show here</string>
     <string name="turn_model">Model</string>
     <string name="turn_effort">Effort</string>
     <string name="turn_model_in_terminal">%1$s picks its model in its terminal</string>
@@ -83,7 +102,6 @@
     <string name="theme">Theme</string>
     <string name="usage_limits">Usage limits</string>
     <string name="usage_limits_hint">How much of Claude’s and Codex’s usage windows is left, on the Sessions tab</string>
-    <string name="open_sessions_in">Open sessions in</string>
     <string name="theme_system">Follow system</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
@@ -147,7 +165,6 @@
     <string name="bot_instructions">Instructions</string>
     <string name="bot_instructions_hint">The bot\'s role, read at every start.</string>
     <string name="create">Create</string>
-    <string name="bot_chat">Chat</string>
     <string name="chat_empty">Nothing said yet. %1$s keeps this conversation on the machine.</string>
     <string name="chat_hint">Message %1$s</string>
     <string name="stop">Stop</string>
@@ -264,6 +281,10 @@
     <string name="search_next">Next match</string>
     <string name="search_none">No matches</string>
     <string name="search_count">%1$d of %2$d</string>
+    <plurals name="file_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
     <plurals name="search_lines">
         <item quantity="one">Search the last %1$d line</item>
         <item quantity="other">Search the last %1$d lines</item>

@@ -42,13 +42,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.roundToInt
-import dev.miniphant.app.Appearance
 import dev.miniphant.app.CHAT_LIMIT
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
 import dev.miniphant.app.SessionKey
-import dev.miniphant.app.SessionView
 import dev.miniphant.app.SessionStatus
 import dev.miniphant.app.describeStatus
 import dev.miniphant.app.kind
@@ -102,11 +100,11 @@ private val keys = listOf(
 @Composable
 fun SessionScreen(
     hubs: HubRepository,
-    appearance: Appearance,
     machine: MachineState?,
     key: SessionKey,
     onBack: () -> Unit,
     onNewSession: (machineId: String) -> Unit,
+    onPane: () -> Unit,
 ) {
     if (machine == null) {
         // The machine was removed, e.g. before a notification about it was tapped.
@@ -122,13 +120,9 @@ fun SessionScreen(
     var menuOpen by remember { mutableStateOf(false) }
     val search = rememberSearch()
     BackHandler(enabled = search.open, onBack = search::close)
-    // What the settings say sessions open in; the other view stays one tap away.
-    var chosen by rememberSaveable { mutableStateOf<SessionView?>(null) }
-    val opening by appearance.sessionView.collectAsStateWithLifecycle()
+    // The conversation when the hub reads it; the terminal is on the pane screen beside the files.
     val chat = known?.chat == true
-    val view = SessionView.shown(chosen, opening, chat)
     val loaded = hubs.sessionChats.collectAsStateWithLifecycle().value[key].orEmpty().size
-    // One draft for both views, so switching between them keeps what was typed.
     var prompt by rememberSaveable(key) { mutableStateOf("") }
 
     Page(
@@ -138,7 +132,7 @@ fun SessionScreen(
                     SearchBar(
                         search,
                         when {
-                            view == SessionView.Terminal -> {
+                            !chat -> {
                                 val lines = SCREEN_LINES.toInt()
                                 pluralStringResource(R.plurals.search_lines, lines, lines)
                             }
@@ -186,18 +180,7 @@ fun SessionScreen(
                             }
                         }
                     }
-                }
-                if (chat) {
-                    Tabs(
-                        SessionView.entries,
-                        selected = view,
-                        onSelect = {
-                            chosen = it
-                            // What is searched is what is shown; a search in the other one is over.
-                            search.close()
-                        },
-                        Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x8),
-                    ) { stringResource(it.label) }
+                    IconAction(R.drawable.ic_pane, stringResource(R.string.show_pane), onClick = onPane)
                 }
             }
         },
@@ -206,11 +189,12 @@ fun SessionScreen(
         keyboard = true,
     ) { padding ->
         val modifier = Modifier.fillMaxSize().padding(padding)
-        when (view) {
-            SessionView.Chat -> SessionChatPane(
+        if (chat) {
+            SessionChatPane(
                 hubs, machine, key, commands, search, prompt, { prompt = it }, { onNewSession(machine.id) }, modifier,
             )
-            SessionView.Terminal -> SessionPane(hubs, machine, key, commands, search, prompt, { prompt = it }, modifier)
+        } else {
+            SessionPane(hubs, machine, key, commands, search, prompt, { prompt = it }, modifier)
         }
     }
 }
@@ -456,7 +440,7 @@ private fun RowScope.TurnControls(
  * agent waits, the keys that answer it.
  */
 @Composable
-private fun SessionPane(
+internal fun SessionPane(
     hubs: HubRepository,
     machine: MachineState,
     key: SessionKey,
