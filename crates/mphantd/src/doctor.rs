@@ -7,9 +7,14 @@
 //! A harness needs its program on `PATH`. A model provider or remote agent
 //! needs its key in the hub's vault, under the engine's name; whether one is
 //! stored is told from the vault's list of names, so no secret is read.
+//!
+//! Two things a harness may run without and still be warned about: Grok
+//! Build without herdr's hook, which tells herdr the session in a pane, and
+//! a hub service — the launch agent or systemd user unit the hub was
+//! installed as — whose PATH lacks a harness this shell finds.
 
 use std::collections::BTreeSet;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -34,6 +39,18 @@ const NO_VERSION: &[&str] = &["grok", "hermes"];
 
 /// The most of a `--version` answer read.
 const VERSION_BYTES: u64 = 4096;
+
+/// The script `herdr integration install grok` writes in Grok's `hooks`
+/// directory, beside the `herdr.json` that registers it.
+const GROK_HOOK: &str = "herdr-agent-state.sh";
+
+/// The launch agent `packaging/install.sh` writes.
+const SCRIPT_LABEL: &str = "dev.miniphant.hub";
+/// The launch agent the Mac app writes: in `LaunchAgents` when the hub
+/// starts at login, in the app's support directory when it does not.
+const APP_LABEL: &str = "dev.miniphant.app.hub";
+/// The systemd user unit `packaging/install.sh` writes.
+const UNIT: &str = "mphd.service";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -74,12 +91,82 @@ struct Check {
     problem: Option<String>,
     /// One line on how to fix it.
     hint: Option<String>,
+    /// What may go wrong even though the engine could answer.
+    warnings: Vec<Warning>,
+}
+
+#[derive(Debug, Serialize)]
+struct Warning {
+    problem: String,
+    /// One line on how to fix it.
+    hint: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Manager {
+    Launchd,
+    Systemd,
+}
+
+impl Manager {
+    /// The PATH a hub gets when its service sets none.
+    fn default_path(self) -> &'static str {
+        match self {
+            Manager::Launchd => "/usr/bin:/bin:/usr/sbin:/sbin",
+            // The user manager's own, unless something imported another.
+            Manager::Systemd => "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        }
+    }
+
+    fn noun(self) -> &'static str {
+        match self {
+            Manager::Launchd => "launch agent",
+            Manager::Systemd => "systemd user unit",
+        }
+    }
+}
+
+/// A hub service installed on this machine, read from its file.
+#[derive(Debug, Serialize)]
+struct Service {
+    manager: Manager,
+    /// The launch agent's label or the unit's name.
+    name: &'static str,
+    file: PathBuf,
+    /// The PATH it sets for the hub; none means the manager's default.
+    path: Option<String>,
+    /// Why its PATH could not be read; then no harness is compared with it.
+    problem: Option<String>,
+    /// The file that set `path`: a drop-in may override the unit.
+    #[serde(skip)]
+    path_from: PathBuf,
+}
+
+impl Service {
+    /// How to put `dir` on the PATH the hub runs with.
+    fn fix(&self, dir: &Path) -> String {
+        let dir = dir.display();
+        let file = self.path_from.display();
+        match (self.manager, self.name) {
+            (Manager::Launchd, APP_LABEL) => format!(
+                "put {dir} on PATH in your login shell's profile, then quit and reopen Miniphant and stop and start its hub: the app writes the agent's PATH from your login shell's"
+            ),
+            (Manager::Launchd, label) => format!(
+                "add {dir} to PATH in the EnvironmentVariables of {file}, then: launchctl bootout gui/$(id -u)/{label}; launchctl bootstrap gui/$(id -u) {file}"
+            ),
+            (Manager::Systemd, unit) => format!(
+                "add {dir} to PATH in an Environment= line under [Service] in {file}, then: systemctl --user daemon-reload && systemctl --user restart {unit}"
+            ),
+        }
+    }
 }
 
 #[derive(Serialize)]
 struct Report {
     home: PathBuf,
     engines: Vec<Check>,
+    services: Vec<Service>,
 }
 
 /// What the checks look at, so the tests can bring their own.
@@ -92,6 +179,17 @@ struct Machine {
     /// their names: nothing reads their values beyond whether they are empty.
     env: BTreeSet<String>,
     version_timeout: Duration,
+    /// Grok Build's config directory, where herdr installs its hook.
+    grok: Option<PathBuf>,
+    /// The hub services installed, whose PATH is compared with `path`.
+    services: Vec<Service>,
+}
+
+/// An environment variable that is set to something.
+fn var(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
 }
 
 /// The hub's home as `store::default_home` finds it, without creating it.
@@ -127,15 +225,28 @@ pub async fn run(args: &[&str]) -> Result<()> {
         .flat_map(env_names)
         .filter(|var| std::env::var_os(var).is_some_and(|v| !v.is_empty()))
         .collect();
+    let user_home = var("HOME");
+    // Where herdr looks for it, in its order.
+    let grok = var("GROK_CONFIG_DIR")
+        .or_else(|| var("GROK_HOME"))
+        .or_else(|| user_home.as_ref().map(|h| h.join(".grok")));
+    let services = match &user_home {
+        Some(user_home) => services(user_home, var("XDG_CONFIG_HOME").as_deref()),
+        None => Vec::new(),
+    };
     let machine = Machine {
         path: std::env::var_os("PATH"),
         keys,
         env,
         version_timeout: VERSION_TIMEOUT,
+        grok,
+        services,
     };
+    let engines = check(&machine).await;
     let report = Report {
         home,
-        engines: check(&machine).await,
+        engines,
+        services: machine.services,
     };
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -159,12 +270,24 @@ async fn check(machine: &Machine) -> Vec<Check> {
             key: None,
             problem: None,
             hint: None,
+            warnings: Vec::new(),
         };
         match find(machine.path.as_deref(), program) {
             Found::Runnable(path) => {
                 if !NO_VERSION.contains(&harness.name) {
                     check.version = version(&path, machine.version_timeout).await;
                 }
+                if harness.name == "grok"
+                    && let Some(problem) = machine.grok.as_deref().and_then(grok_hook_problem)
+                {
+                    check.warnings.push(Warning {
+                        problem,
+                        hint: "herdr integration install grok".to_owned(),
+                    });
+                }
+                check
+                    .warnings
+                    .extend(service_warnings(&machine.services, program, &path));
                 check.ok = true;
                 check.path = Some(path);
             }
@@ -221,9 +344,334 @@ async fn check(machine: &Machine) -> Vec<Check> {
             key: Some(key),
             problem,
             hint,
+            warnings: Vec::new(),
         }
     }));
     checks
+}
+
+/// What keeps herdr's Grok hook from running, looked at as
+/// `herdr integration status` does: its script in `<grok>/hooks`, and
+/// `hooks/herdr.json` naming it for the start of a session.
+fn grok_hook_problem(grok: &Path) -> Option<String> {
+    let hooks = grok.join("hooks");
+    let script = hooks.join(GROK_HOOK);
+    if !script.is_file() {
+        return Some(format!(
+            "herdr's Grok hook is not installed (no `{}`), so herdr cannot tell the Grok session in a pane",
+            script.display()
+        ));
+    }
+    let config = hooks.join("herdr.json");
+    let registered = std::fs::read(&config)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|config| {
+            config["hooks"]["SessionStart"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|entry| entry["hooks"].as_array().into_iter().flatten())
+                .filter_map(|hook| hook["command"].as_str())
+                .any(|command| command.contains(GROK_HOOK))
+        });
+    (!registered).then(|| {
+        format!(
+            "herdr's Grok hook is not registered in `{}`, so herdr cannot tell the Grok session in a pane",
+            config.display()
+        )
+    })
+}
+
+/// A warning for each readable service that would not find `program`,
+/// which this shell finds at `found`.
+fn service_warnings(services: &[Service], program: &str, found: &Path) -> Vec<Warning> {
+    let dir = found.parent().unwrap_or(found);
+    services
+        .iter()
+        .filter(|service| service.problem.is_none())
+        .filter_map(|service| {
+            let path = service
+                .path
+                .as_deref()
+                .unwrap_or(service.manager.default_path());
+            if matches!(find(Some(OsStr::new(path)), program), Found::Runnable(_)) {
+                return None;
+            }
+            let what = service.manager.noun();
+            let file = service.file.display();
+            let problem = match &service.path {
+                Some(_) => format!(
+                    "`{program}` is on this shell's PATH but not on the PATH of the hub's {what} `{file}`"
+                ),
+                None => format!(
+                    "the hub's {what} `{file}` sets no PATH, so the hub runs with {path}, which lacks `{program}`"
+                ),
+            };
+            Some(Warning {
+                problem,
+                hint: service.fix(dir),
+            })
+        })
+        .collect()
+}
+
+/// The hub services installed for the user whose home is `home`: the
+/// launch agents of `install.sh` and of the Mac app, and the systemd user
+/// unit of `install.sh`. Only read.
+fn services(home: &Path, xdg_config_home: Option<&Path>) -> Vec<Service> {
+    let agents = home.join("Library/LaunchAgents");
+    let launchd = [
+        (SCRIPT_LABEL, agents.join(format!("{SCRIPT_LABEL}.plist"))),
+        (APP_LABEL, agents.join(format!("{APP_LABEL}.plist"))),
+        (
+            APP_LABEL,
+            home.join("Library/Application Support/dev.miniphant.app")
+                .join(format!("{APP_LABEL}.plist")),
+        ),
+    ];
+    let mut found = Vec::new();
+    for (label, file) in launchd {
+        let (path, problem) = match std::fs::read(&file) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => (None, Some(format!("cannot read it: {error}"))),
+            Ok(bytes) => match launchd_path(&bytes) {
+                Ok(path) => (path, None),
+                Err(problem) => (None, Some(format!("cannot read its PATH: {problem}"))),
+            },
+        };
+        found.push(Service {
+            manager: Manager::Launchd,
+            name: label,
+            path_from: file.clone(),
+            file,
+            path,
+            problem,
+        });
+    }
+    let units = xdg_config_home
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| home.join(".config"))
+        .join("systemd/user");
+    let file = units.join(UNIT);
+    match std::fs::read_to_string(&file) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => found.push(Service {
+            manager: Manager::Systemd,
+            name: UNIT,
+            path_from: file.clone(),
+            file,
+            path: None,
+            problem: Some(format!("cannot read it: {error}")),
+        }),
+        Ok(text) => {
+            let mut path = None;
+            let mut path_from = file.clone();
+            systemd_path(&text, home, &mut path);
+            // Drop-ins, as `systemctl --user edit` writes them, override
+            // the unit in the order of their names.
+            let mut drop_ins: Vec<PathBuf> = std::fs::read_dir(units.join(format!("{UNIT}.d")))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "conf"))
+                .collect();
+            drop_ins.sort();
+            for drop_in in drop_ins {
+                if let Ok(text) = std::fs::read_to_string(&drop_in)
+                    && systemd_path(&text, home, &mut path)
+                {
+                    path_from = drop_in;
+                }
+            }
+            found.push(Service {
+                manager: Manager::Systemd,
+                name: UNIT,
+                file,
+                path,
+                problem: None,
+                path_from,
+            });
+        }
+    }
+    found
+}
+
+/// The PATH in the `EnvironmentVariables` of an XML property list, as
+/// `install.sh` and the Mac app write it.
+fn launchd_path(bytes: &[u8]) -> Result<Option<String>, String> {
+    if bytes.starts_with(b"bplist") {
+        return Err("it is a binary property list; `plutil -p` shows it".to_owned());
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "it is not UTF-8 text".to_owned())?;
+    let after = |within: &str, key: &str| -> Option<usize> {
+        let tag = format!("<key>{key}</key>");
+        within.find(&tag).map(|at| at + tag.len())
+    };
+    let Some(at) = after(text, "EnvironmentVariables") else {
+        return Ok(None);
+    };
+    let rest = text[at..].trim_start();
+    if rest.starts_with("<dict/>") {
+        return Ok(None);
+    }
+    let body = rest
+        .strip_prefix("<dict>")
+        .and_then(|body| body.split_once("</dict>"))
+        .ok_or_else(|| "its EnvironmentVariables is not a dictionary".to_owned())?
+        .0;
+    let Some(at) = after(body, "PATH") else {
+        return Ok(None);
+    };
+    let value = body[at..].trim_start();
+    if value.starts_with("<string/>") {
+        return Ok(Some(String::new()));
+    }
+    let value = value
+        .strip_prefix("<string>")
+        .and_then(|value| value.split_once("</string>"))
+        .ok_or_else(|| "its PATH is not a string".to_owned())?
+        .0;
+    Ok(Some(unescape_xml(value)))
+}
+
+fn unescape_xml(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let Some(end) = rest.find(';') else { break };
+        let entity = &rest[1..end];
+        let ch = match entity {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => entity
+                .strip_prefix("#x")
+                .map(|hex| u32::from_str_radix(hex, 16))
+                .or_else(|| entity.strip_prefix('#').map(str::parse))
+                .and_then(Result::ok)
+                .and_then(char::from_u32),
+        };
+        match ch {
+            Some(ch) => {
+                out.push(ch);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Applies the `Environment=` lines of the `[Service]` section of a unit
+/// or drop-in to `path`, as systemd would; whether any of them touched it.
+fn systemd_path(text: &str, home: &Path, path: &mut Option<String>) -> bool {
+    let mut touched = false;
+    let mut service = false;
+    let mut line = String::new();
+    for raw in text.lines() {
+        let part = raw.trim();
+        if line.is_empty() && (part.starts_with('#') || part.starts_with(';')) {
+            continue;
+        }
+        if let Some(part) = part.strip_suffix('\\') {
+            line.push_str(part);
+            line.push(' ');
+            continue;
+        }
+        line.push_str(part);
+        let whole = std::mem::take(&mut line);
+        if whole.starts_with('[') {
+            service = whole == "[Service]";
+            continue;
+        }
+        let Some((key, value)) = whole.split_once('=') else {
+            continue;
+        };
+        if !service || key.trim() != "Environment" {
+            continue;
+        }
+        let value = value.trim();
+        if value.is_empty() {
+            // An empty assignment drops everything set before.
+            touched |= path.take().is_some();
+            continue;
+        }
+        for word in systemd_words(&systemd_specifiers(value, home)) {
+            if let Some(value) = word.strip_prefix("PATH=") {
+                *path = Some(value.to_owned());
+                touched = true;
+            }
+        }
+    }
+    touched
+}
+
+/// `%h` and `%%` expanded; the other specifiers have no business in a PATH.
+fn systemd_specifiers(value: &str, home: &Path) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '%' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('%') => out.push('%'),
+            Some('h') => out.push_str(&home.to_string_lossy()),
+            Some(other) => {
+                out.push('%');
+                out.push(other);
+            }
+            None => out.push('%'),
+        }
+    }
+    out
+}
+
+/// The words of an `Environment=` value: split at blanks, quotes removed.
+fn systemd_words(value: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut started = false;
+    let mut quote = None;
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        match (ch, quote) {
+            ('\\', _) => {
+                word.extend(chars.next());
+                started = true;
+            }
+            (c, Some(q)) if c == q => quote = None,
+            ('"' | '\'', None) => {
+                quote = Some(ch);
+                started = true;
+            }
+            (c, None) if c.is_whitespace() => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            (c, _) => {
+                word.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        words.push(word);
+    }
+    words
 }
 
 /// The environment variables people usually keep the key of the engine
@@ -338,7 +786,11 @@ fn text(report: &Report) -> String {
     ] {
         let _ = write!(out, "\n{heading}\n");
         for check in report.engines.iter().filter(|c| c.kind == kind) {
-            let state = if check.ok { "ok" } else { "missing" };
+            let state = match (check.ok, check.warnings.is_empty()) {
+                (false, _) => "missing",
+                (true, true) => "ok",
+                (true, false) => "warn",
+            };
             let detail = match (&check.problem, &check.path, check.key) {
                 (Some(problem), _, _) => problem.clone(),
                 (None, Some(path), _) => match &check.version {
@@ -356,11 +808,37 @@ fn text(report: &Report) -> String {
             if let Some(hint) = &check.hint {
                 let _ = writeln!(out, "  {:<8} fix: {hint}", "");
             }
+            for warning in &check.warnings {
+                let _ = writeln!(out, "  {:<8} warning: {}", "", warning.problem);
+                let _ = writeln!(out, "  {:<8} fix: {}", "", warning.hint);
+            }
         }
     }
-    out.push_str(
-        "\nPATH is this command's: a hub started by the Mac app or a service may run with another.\n",
-    );
+    if report.services.is_empty() {
+        out.push_str(
+            "\nPATH is this command's; found no hub service to compare it with: a hub started another way may run with another.\n",
+        );
+        return out;
+    }
+    out.push_str("\nHub services: the PATH they start the hub with, compared above\n");
+    for service in &report.services {
+        let manager = match service.manager {
+            Manager::Launchd => "launchd",
+            Manager::Systemd => "systemd",
+        };
+        let _ = writeln!(
+            out,
+            "  {manager:<8} {:<22} {}",
+            service.name,
+            service.file.display()
+        );
+        let detail = match (&service.problem, &service.path) {
+            (Some(problem), _) => problem.clone(),
+            (None, Some(path)) => format!("PATH {path}"),
+            (None, None) => format!("sets no PATH: runs with {}", service.manager.default_path()),
+        };
+        let _ = writeln!(out, "  {:<8} {detail}", "");
+    }
     out
 }
 
@@ -387,7 +865,252 @@ mod tests {
             keys: keys.iter().map(|k| (*k).to_owned()).collect(),
             env: env.iter().map(|k| (*k).to_owned()).collect(),
             version_timeout: Duration::from_millis(500),
+            grok: None,
+            services: Vec::new(),
         }
+    }
+
+    fn write(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// What `herdr integration install grok` (herdr 0.9.5) writes in the
+    /// directory `grok`.
+    fn install_grok_hook(grok: &Path) {
+        let script = grok.join("hooks").join(GROK_HOOK);
+        write(
+            &script,
+            "#!/bin/sh\n# installed by herdr\n# HERDR_INTEGRATION_ID=grok\n",
+        );
+        let config = serde_json::json!({"hooks": {"SessionStart": [{"hooks": [{
+            "command": format!("sh '{}' session", script.display()),
+            "timeout": 10,
+            "type": "command",
+        }]}]}});
+        write(&grok.join("hooks/herdr.json"), &config.to_string());
+    }
+
+    /// A launch agent as `install.sh` writes it, with `path` for its PATH.
+    fn agent(label: &str, path: Option<&str>) -> String {
+        let path = path
+            .map(|p| format!("\t\t<key>PATH</key>\n\t\t<string>{p}</string>\n"))
+            .unwrap_or_default();
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>Label</key>\n\t<string>{label}</string>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>HOME</key>\n\t\t<string>/home/ann</string>\n{path}\t\t<key>MPHANT_LISTEN</key>\n\t\t<string>127.0.0.1:7777</string>\n\t</dict>\n\t<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>\n</dict>\n</plist>\n"
+        )
+    }
+
+    #[tokio::test]
+    async fn grok_on_path_without_herdrs_hook_is_warned_about() {
+        let bin = temp("grok-bin");
+        let grok = temp("grok-dir");
+        script(&bin, "grok", "exit 1", 0o755);
+        let mut machine = machine(&[&bin], &[], &[]);
+        machine.grok = Some(grok.clone());
+
+        let checks = check(&machine).await;
+        let grok_check = get(&checks, "grok");
+        assert!(grok_check.ok);
+        assert_eq!(grok_check.warnings.len(), 1);
+        assert!(
+            grok_check.warnings[0].problem.contains("not installed"),
+            "{:?}",
+            grok_check.warnings
+        );
+        assert_eq!(
+            grok_check.warnings[0].hint,
+            "herdr integration install grok"
+        );
+        let text = text(&Report {
+            home: grok.clone(),
+            engines: checks,
+            services: Vec::new(),
+        });
+        assert!(text.contains("  warn     grok "), "{text}");
+        assert!(
+            text.contains("fix: herdr integration install grok"),
+            "{text}"
+        );
+
+        // The script without its registration is what herdr calls in need
+        // of repair: still not running.
+        write(&grok.join("hooks").join(GROK_HOOK), "#!/bin/sh\n");
+        write(&grok.join("hooks/herdr.json"), "{}");
+        let checks = check(&machine).await;
+        let warnings = &get(&checks, "grok").warnings;
+        assert!(
+            warnings[0].problem.contains("not registered"),
+            "{warnings:?}"
+        );
+
+        install_grok_hook(&grok);
+        assert!(get(&check(&machine).await, "grok").warnings.is_empty());
+
+        // Without Grok on PATH there is no hook to want.
+        std::fs::remove_dir_all(grok.join("hooks")).unwrap();
+        machine.path = Some(OsString::new());
+        let checks = check(&machine).await;
+        let grok_check = get(&checks, "grok");
+        assert!(!grok_check.ok && grok_check.warnings.is_empty());
+        std::fs::remove_dir_all(bin).unwrap();
+        std::fs::remove_dir_all(grok).unwrap();
+    }
+
+    #[test]
+    fn hub_services_are_read_from_their_files() {
+        let home = temp("services-home");
+        let xdg = temp("services-xdg");
+        assert!(services(&home, None).is_empty());
+
+        write(
+            &home.join("Library/LaunchAgents/dev.miniphant.hub.plist"),
+            &agent(SCRIPT_LABEL, Some("/opt/a&amp;b:/usr/bin")),
+        );
+        write(
+            &home.join("Library/Application Support/dev.miniphant.app/dev.miniphant.app.hub.plist"),
+            &agent(APP_LABEL, None),
+        );
+        // In the home's .config, which XDG_CONFIG_HOME moves elsewhere.
+        write(
+            &home.join(".config/systemd/user/mphd.service"),
+            "[Service]\nEnvironment=\"PATH=/ignored\"\n",
+        );
+        let units = xdg.join("systemd/user");
+        write(
+            &units.join("mphd.service"),
+            "[Unit]\nEnvironment=PATH=/not-a-service-line\n\n[Service]\nExecStart=/bin/mphd\n# Environment=PATH=/commented\nEnvironment=MPHANT_VAULT=file \\\n  \"PATH=%h/.local/bin:/with space:100%%\"\n",
+        );
+
+        let found = services(&home, Some(&xdg));
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert_eq!(found[0].manager, Manager::Launchd);
+        assert_eq!(found[0].name, SCRIPT_LABEL);
+        assert_eq!(found[0].path.as_deref(), Some("/opt/a&b:/usr/bin"));
+        assert_eq!(found[1].name, APP_LABEL);
+        assert_eq!(found[1].path, None);
+        assert!(found[1].problem.is_none());
+        assert_eq!(found[2].manager, Manager::Systemd);
+        assert_eq!(found[2].file, units.join("mphd.service"));
+        assert_eq!(
+            found[2].path.as_deref(),
+            Some(format!("{}/.local/bin:/with space:100%", home.display()).as_str())
+        );
+
+        // A drop-in overrides the unit, and fixing it means editing it.
+        let drop_in = units.join("mphd.service.d/override.conf");
+        write(&drop_in, "[Service]\nEnvironment=PATH=/from/drop-in\n");
+        let found = services(&home, Some(&xdg));
+        assert_eq!(found[2].path.as_deref(), Some("/from/drop-in"));
+        assert!(
+            found[2]
+                .fix(Path::new("/x"))
+                .contains(&drop_in.display().to_string())
+        );
+        // An empty assignment drops it again.
+        write(&drop_in, "[Service]\nEnvironment=\n");
+        assert_eq!(services(&home, Some(&xdg))[2].path, None);
+
+        // A binary property list is not compared, but said so.
+        write(
+            &home.join("Library/LaunchAgents/dev.miniphant.hub.plist"),
+            "bplist00\u{1}",
+        );
+        let found = services(&home, Some(&xdg));
+        assert!(found[0].problem.as_deref().unwrap().contains("binary"));
+        std::fs::remove_dir_all(home).unwrap();
+        std::fs::remove_dir_all(xdg).unwrap();
+    }
+
+    #[tokio::test]
+    async fn harnesses_missing_from_a_service_path_are_warned_about() {
+        let shell = temp("service-shell");
+        let service_bin = temp("service-bin");
+        let home = temp("service-home");
+        script(&shell, "omp", "echo 1", 0o755);
+        script(&shell, "kimi", "echo 1", 0o755);
+        script(&service_bin, "kimi", "echo 1", 0o755);
+        let plist = home.join("Library/LaunchAgents/dev.miniphant.hub.plist");
+        write(
+            &plist,
+            &agent(SCRIPT_LABEL, Some(&service_bin.display().to_string())),
+        );
+        write(
+            &home.join("Library/LaunchAgents/dev.miniphant.app.hub.plist"),
+            &agent(APP_LABEL, None),
+        );
+        let unit = home.join(".config/systemd/user/mphd.service");
+        write(&unit, "[Service]\nExecStart=/bin/mphd\n");
+        let mut machine = machine(&[&shell], &[], &[]);
+        machine.services = services(&home, None);
+        assert_eq!(machine.services.len(), 3);
+
+        let checks = check(&machine).await;
+        // On the service's PATH too: nothing to say about the agent.
+        let kimi = get(&checks, "kimi");
+        assert!(kimi.ok);
+        assert_eq!(kimi.warnings.len(), 2, "{:?}", kimi.warnings);
+        assert!(
+            kimi.warnings
+                .iter()
+                .all(|w| w.problem.contains("sets no PATH"))
+        );
+
+        let omp = get(&checks, "omp");
+        assert!(omp.ok);
+        let [script_agent, app_agent, unit_warning] = &omp.warnings[..] else {
+            panic!("{:?}", omp.warnings);
+        };
+        assert_eq!(
+            script_agent.problem,
+            format!(
+                "`omp` is on this shell's PATH but not on the PATH of the hub's launch agent `{}`",
+                plist.display()
+            )
+        );
+        assert!(script_agent.hint.starts_with(&format!(
+            "add {} to PATH in the EnvironmentVariables of {}",
+            shell.display(),
+            plist.display()
+        )));
+        assert!(
+            script_agent
+                .hint
+                .contains("launchctl bootout gui/$(id -u)/dev.miniphant.hub")
+        );
+        assert!(app_agent.problem.contains("/usr/bin:/bin:/usr/sbin:/sbin"));
+        assert!(app_agent.hint.contains("reopen Miniphant"));
+        assert!(unit_warning.problem.contains("systemd user unit"));
+        assert!(
+            unit_warning.hint.ends_with(
+                "systemctl --user daemon-reload && systemctl --user restart mphd.service"
+            )
+        );
+
+        let report = Report {
+            home: home.clone(),
+            engines: checks,
+            services: machine.services,
+        };
+        let value: serde_json::Value = serde_json::to_value(&report).unwrap();
+        assert_eq!(value["services"][0]["manager"], "launchd");
+        assert_eq!(value["services"][0]["name"], SCRIPT_LABEL);
+        assert_eq!(value["services"][1]["path"], serde_json::Value::Null);
+        assert_eq!(value["services"][2]["manager"], "systemd");
+        let text = text(&report);
+        assert!(text.contains("Hub services"), "{text}");
+        assert!(text.contains("sets no PATH: runs with /usr/bin:/bin:/usr/sbin:/sbin"));
+        for dir in [shell, service_bin, home] {
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn systemd_words_unquote_like_systemd() {
+        assert_eq!(
+            systemd_words(r#"A=1 "PATH=/a b" 'C=x"y' D=e\ f"#),
+            ["A=1", "PATH=/a b", "C=x\"y", "D=e f"]
+        );
     }
 
     fn get<'a>(checks: &'a [Check], name: &str) -> &'a Check {
@@ -527,6 +1250,7 @@ mod tests {
         let report = Report {
             home: dir.clone(),
             engines: check(&machine).await,
+            services: Vec::new(),
         };
         let json = serde_json::to_string(&report).unwrap();
         let text = text(&report);
