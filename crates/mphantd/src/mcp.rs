@@ -283,7 +283,7 @@ pub fn forget_bot(home: &Path, bot: &str) -> Result<()> {
 
 /// Whether the bot a client of `kind` (`token` or `oauth`) was made for is
 /// still the bot of its name. When not, the hub's log says why, and how the
-/// owner makes the client again for the bot there now.
+/// owner makes the client again for the bot there now (`check`).
 pub(crate) fn bound(
     home: &Path,
     kind: &str,
@@ -292,17 +292,64 @@ pub(crate) fn bound(
     incarnation: Option<&str>,
     created: u64,
 ) -> bool {
+    check(home, kind, name, bot, incarnation, created)
+        .map_err(|line| eprintln!("{line}"))
+        .is_ok()
+}
+
+/// The hub's log line refusing the client named `name`, or `Ok` when its
+/// bot is still its own.
+pub(crate) fn check(
+    home: &Path,
+    kind: &str,
+    name: &str,
+    bot: &str,
+    incarnation: Option<&str>,
+    created: u64,
+) -> Result<(), String> {
     match refusal(home, kind, name, bot, incarnation, created) {
-        Some(why) => {
-            eprintln!("mphd: {why}");
-            false
-        }
-        None => true,
+        Some(why) => Err(format!("mphd: {why}")),
+        None => Ok(()),
+    }
+}
+
+/// Why a client is refused, and the commands that make it again for the
+/// bot there now: the hub's log and doctor say it in these same words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Refusal {
+    pub name: String,
+    pub bot: String,
+    /// Why, as `bots::bound` says.
+    pub reason: String,
+    pub revoke: String,
+    pub remake: String,
+}
+
+impl Refusal {
+    /// How the owner lets it in again, to follow "to ".
+    pub(crate) fn fix(&self) -> String {
+        format!(
+            "let it use the bot `{}` there now, make it again: `{}`, then `{}`",
+            self.bot, self.revoke, self.remake
+        )
+    }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "MCP client `{}` refused: {}. To {}",
+            self.name,
+            self.reason,
+            self.fix()
+        )
     }
 }
 
 /// Why the client named `name` is refused, with the commands that make it
 /// again for the bot there now, or `None` when its bot is still its own.
+/// Only on refusal is its registry read again, for what to make again.
 pub(crate) fn refusal(
     home: &Path,
     kind: &str,
@@ -310,9 +357,8 @@ pub(crate) fn refusal(
     bot: &str,
     incarnation: Option<&str>,
     created: u64,
-) -> Option<String> {
-    let e = bots::bound(home, bot, incarnation, created).err()?;
-    // Only on refusal is the registry read again, for what to make again.
+) -> Option<Refusal> {
+    let reason = format!("{:#}", bots::bound(home, bot, incarnation, created).err()?);
     let (tools, redirects, secret) = if kind == "oauth" {
         oauth_server::load(home)
             .ok()
@@ -325,12 +371,26 @@ pub(crate) fn refusal(
             .map(|c| (c.tools, Vec::new(), false))
     }
     .unwrap_or_default();
-    Some(format!(
-        "MCP client `{name}` refused: {e:#}. To let it use the bot `{bot}` there now, \
-         make it again: `{}`, then `{}`",
-        revoke_command(kind, name),
-        new_command(kind, name, bot, &tools, &redirects, secret)
-    ))
+    Some(refused(kind, name, bot, reason, &tools, &redirects, secret))
+}
+
+/// The refusal of a client whose registration is at hand, for `reason`.
+pub(crate) fn refused(
+    kind: &str,
+    name: &str,
+    bot: &str,
+    reason: String,
+    tools: &[String],
+    redirects: &[String],
+    secret: bool,
+) -> Refusal {
+    Refusal {
+        name: name.to_owned(),
+        bot: bot.to_owned(),
+        reason,
+        revoke: revoke_command(kind, name),
+        remake: new_command(kind, name, bot, tools, redirects, secret),
+    }
 }
 
 /// The command that revokes the client of `kind` named `name`.
@@ -1218,11 +1278,11 @@ mod tests {
              --tools remember,share --redirect https://vendor.example/cb`";
         let incarnation = bots::incarnation(&home.0, "pal").unwrap();
         let refused = |kind: &str, name: &str, incarnation: Option<&str>, created: u64| {
-            refusal(&home.0, kind, name, "pal", incarnation, created)
+            check(&home.0, kind, name, "pal", incarnation, created).err()
         };
         let expect = |name: &str, why: &str, hint: &str| {
             Some(format!(
-                "MCP client `{name}` refused: {why}. To let it use the bot `pal` there now, \
+                "mphd: MCP client `{name}` refused: {why}. To let it use the bot `pal` there now, \
                  make it again: {hint}"
             ))
         };

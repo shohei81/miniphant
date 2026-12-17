@@ -200,9 +200,10 @@ struct McpClient {
     /// Why the hub refuses it, as the hub's log says (`bots::bound`): its
     /// bot is gone or another bot of that name; none while it is accepted.
     refused: Option<String>,
-    /// The command that makes it again, as it is, for the bot there now.
+    /// The refusal in the hub's words, with the commands that make it
+    /// again for the bot there now.
     #[serde(skip)]
-    remake: String,
+    refusal: Option<mcp::Refusal>,
 }
 
 impl McpClient {
@@ -220,16 +221,25 @@ impl McpClient {
         redirects: &[String],
         secret: bool,
     ) -> Self {
-        let refused = bots::bound(home, &bot, incarnation, created)
+        let refusal = bots::bound(home, &bot, incarnation, created)
             .err()
-            .map(|e| format!("{e:#}"));
-        let remake = mcp::new_command(kind, &name, &bot, tools, redirects, secret);
+            .map(|e| {
+                mcp::refused(
+                    kind,
+                    &name,
+                    &bot,
+                    format!("{e:#}"),
+                    tools,
+                    redirects,
+                    secret,
+                )
+            });
         Self {
+            refused: refusal.as_ref().map(|r| r.reason.clone()),
             name,
             bot,
             kind,
-            refused,
-            remake,
+            refusal,
         }
     }
 }
@@ -549,10 +559,9 @@ fn remote(home: &Path) -> Remote {
         );
     }
     for client in &clients {
-        let Some(reason) = &client.refused else {
+        let Some(refusal) = &client.refusal else {
             continue;
         };
-        let revoke = mcp::revoke_command(client.kind, &client.name);
         let exists = bots::dir(home, &client.bot).is_ok_and(|dir| dir.join("bot.toml").is_file());
         if !exists {
             warn(
@@ -560,7 +569,7 @@ fn remote(home: &Path) -> Remote {
                     "the MCP client `{}` is for the bot `{}`, which no longer exists: the hub refuses its calls, and a bot made again under that name will refuse it too",
                     client.name, client.bot
                 ),
-                revoke,
+                refusal.revoke.clone(),
             );
             continue;
         }
@@ -570,13 +579,10 @@ fn remote(home: &Path) -> Remote {
         };
         warn(
             format!(
-                "the hub refuses the MCP client `{}` ({}): {reason}",
-                client.name, client.kind
+                "the hub refuses the MCP client `{}` ({}): {}",
+                client.name, client.kind, refusal.reason
             ),
-            format!(
-                "to let it use the bot `{}` there now, make it again: `{revoke}`, then `{}`, and give the agent {anew}",
-                client.bot, client.remake
-            ),
+            format!("to {}, and give the agent {anew}", refusal.fix()),
         );
     }
     Remote {
@@ -1823,12 +1829,10 @@ mod tests {
             refused.warnings[0].problem,
             format!("the hub refuses the MCP client `old` (token): {reason}")
         );
-        assert!(
-            refused.warnings[0].hint.contains(
-                "`mphd mcp token revoke old`, then `mphd mcp token new old --bot pal --tools remember`"
-            ),
-            "{}",
-            refused.warnings[0].hint
+        assert_eq!(
+            refused.warnings[0].hint,
+            "to let it use the bot `pal` there now, make it again: `mphd mcp token revoke old`, \
+             then `mphd mcp token new old --bot pal --tools remember`, and give the agent its new token"
         );
         assert_eq!(
             refused.warnings[1].problem,
@@ -1879,7 +1883,8 @@ mod tests {
             incarnation.as_deref(),
             created,
         )
-        .unwrap();
+        .unwrap()
+        .to_string();
         line.split_once("make it again: ").unwrap().1.to_owned()
     }
 
@@ -1915,7 +1920,9 @@ mod tests {
                     warning.hint
                 );
             }
-            assert_eq!(client.remake, remake);
+            let refusal = client.refusal.as_ref().unwrap();
+            assert_eq!(refusal.revoke, revoke);
+            assert_eq!(refusal.remake, remake);
         }
     }
 
