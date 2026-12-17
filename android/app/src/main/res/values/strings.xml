@@ -459,6 +459,11 @@
     <string name="bot_touch_everything">Everything connected on this machine</string>
     <string name="bot_touch_others">Others</string>
     <string name="bot_touch_none">Nothing is connected on %1$s yet.</string>
+    <string name="bot_skills">Skills it may follow</string>
+    <string name="bot_skills_every">Every skill on this machine</string>
+    <string name="bot_skills_every_second">Also what is added later</string>
+    <string name="bot_skills_none">%1$s has no skills yet.</string>
+    <string name="approval_picture">What it would act on</string>
     <string name="bot_more">More</string>
     <string name="bot_answered_by">Answered by</string>
     <string name="bot_working_folder">Working folder</string>

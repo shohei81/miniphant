@@ -281,6 +281,9 @@ object Sizes {
     /** How tall the exact input in a card may get before it scrolls. */
     val wellMax = 160.dp
 
+    /** How tall what an approval would act on may be shown. */
+    val pictureMax = 240.dp
+
     /** How wide a dialog may get. */
     val sheet = 360.dp
     val quoteBar = 2.dp

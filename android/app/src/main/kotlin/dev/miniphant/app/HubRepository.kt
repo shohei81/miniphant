@@ -39,6 +39,7 @@ import uniffi.mphant_ffi.Question
 import uniffi.mphant_ffi.Routine
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.SessionChatListener
+import uniffi.mphant_ffi.SkillInfo
 import uniffi.mphant_ffi.SignIn
 import uniffi.mphant_ffi.Status
 import uniffi.mphant_ffi.TransferObserver
@@ -58,6 +59,9 @@ data class ApprovalKey(val machineId: String, val id: ULong)
 /** A paired machine as the UI sees it. Deliberately without the pairing link. */
 /** The first protocol whose hubs show a session's files and changes. */
 private const val FILES_SINCE = 14u
+
+/** The first protocol whose hubs let a bot's skills be chosen. */
+private const val SKILLS_SINCE = 16u
 
 data class MachineState(
     val id: String,
@@ -89,6 +93,9 @@ data class MachineState(
 
     /** The hub shows a session's files and changes (protocol 14). */
     val showsFiles: Boolean get() = (snapshot?.protocol ?: 0u) >= FILES_SINCE
+
+    /** The hub lets each bot's skills be chosen (protocol 16). */
+    val choosesSkills: Boolean get() = (snapshot?.protocol ?: 0u) >= SKILLS_SINCE
 
     /** Prompts, keys and bot management can be sent right now. */
     val controllable: Boolean get() = status is Status.Connected && snapshot?.control == true
@@ -452,6 +459,14 @@ class HubRepository(
     @Throws(HubException::class)
     suspend fun setBotConnectors(bot: BotKey, connectors: List<String>?) =
         hub(bot.machineId).setBotConnectors(bot.name, connectors)
+
+    /** The skills on the machine; refused by hubs before protocol 16. */
+    @Throws(HubException::class)
+    suspend fun skills(machineId: String): List<SkillInfo> = hub(machineId).skills()
+
+    /** Chooses the skills [bot] may follow; null for every one, now and later. */
+    @Throws(HubException::class)
+    suspend fun setBotSkills(bot: BotKey, skills: List<String>?) = hub(bot.machineId).setBotSkills(bot.name, skills)
 
     /** What [bot] remembers, its `MEMORY.md`. */
     @Throws(HubException::class)

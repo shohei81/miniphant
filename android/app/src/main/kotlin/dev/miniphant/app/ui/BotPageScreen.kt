@@ -23,7 +23,9 @@ import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
 import dev.miniphant.app.daysOf
+import dev.miniphant.app.everySkill
 import dev.miniphant.app.inWeekOrder
+import dev.miniphant.app.skillsAfter
 import java.time.DayOfWeek
 import java.time.format.TextStyle
 import java.util.Locale
@@ -33,6 +35,7 @@ import uniffi.mphant_ffi.ConnectorState
 import uniffi.mphant_ffi.EngineChoice
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.Routine
+import uniffi.mphant_ffi.SkillInfo
 import uniffi.mphant_ffi.Status
 
 /** When a routine runs, as people say it: "Weekdays at 08:00", "Every 30m". */
@@ -162,6 +165,7 @@ fun BotPageScreen(
                 }
             }
             connectors?.let { list -> MayTouch(hubs, machine, bot, list, commands, askAgain, onConnector) }
+            if (machine.choosesSkills) MayFollow(hubs, machine, bot, commands)
             // Every bot on the machine shares its connectors; what is added
             // or removed there shows above on the way back.
             SettingsGroup(null) {
@@ -356,6 +360,68 @@ private fun EngineChoiceSelect(
                         else -> stringResource(R.string.engine_not_installed, machine.name)
                     },
                 )
+            }
+        }
+    }
+}
+
+/**
+ * The skills the bot may follow: one switch for every skill on the machine,
+ * now and later; turned off, a switch for each one there is. A read-only
+ * phone sees what is chosen without switches.
+ */
+@Composable
+private fun MayFollow(hubs: HubRepository, machine: MachineState, bot: Bot, commands: Commands) {
+    val key = BotKey(machine.id, bot.name)
+    val able = machine.controllable
+    val connected = machine.status is Status.Connected
+    var all by remember { mutableStateOf<List<SkillInfo>?>(null) }
+    LaunchedEffect(connected) {
+        if (connected) commands.ask { hubs.skills(machine.id) }?.let { all = it }
+    }
+    fun choose(names: List<String>?) = commands.send { hubs.setBotSkills(key, names) }
+
+    SettingsGroup(stringResource(R.string.bot_skills)) {
+        val skills = all
+        if (skills == null) {
+            row { Loading(stringResource(R.string.notes_loading)) }
+            return@SettingsGroup
+        }
+        if (skills.isEmpty()) {
+            row { SettingsRow(stringResource(R.string.bot_skills_none, machine.name)) }
+            return@SettingsGroup
+        }
+        val names = skills.map { it.name }
+        val chosen = bot.skills
+        row {
+            SettingsRow(
+                stringResource(R.string.bot_skills_every),
+                if (able) {
+                    Modifier.toggleable(chosen == null, role = Role.Switch, onValueChange = { choose(everySkill(it, names)) })
+                } else {
+                    Modifier
+                },
+                second = stringResource(R.string.bot_skills_every_second),
+            ) { if (able) Toggle(chosen == null) }
+        }
+        if (chosen == null) return@SettingsGroup
+        for (skill in skills) {
+            val on = skill.name in chosen
+            // Without switches, only what it may follow is listed.
+            if (!able && !on) continue
+            row {
+                SettingsRow(
+                    skill.name,
+                    if (able) {
+                        Modifier.toggleable(on, role = Role.Switch, onValueChange = {
+                            choose(skillsAfter(chosen, names, skill.name, it))
+                        })
+                    } else {
+                        Modifier
+                    },
+                    second = skill.description,
+                    secondLines = 2,
+                ) { if (able) Toggle(on) }
             }
         }
     }

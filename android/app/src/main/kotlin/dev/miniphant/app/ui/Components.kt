@@ -21,6 +21,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -87,6 +88,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -120,9 +124,13 @@ import dev.miniphant.app.R
 import dev.miniphant.app.age
 import dev.miniphant.app.describeStatus
 import dev.miniphant.app.offline
+import dev.miniphant.app.looksLikeJpeg
+import dev.miniphant.app.pictureSampleSize
+import android.graphics.BitmapFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import uniffi.mphant_ffi.Approval
+import uniffi.mphant_ffi.ApprovalPicture
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.Status
 
@@ -1299,6 +1307,7 @@ fun ApprovalCard(
             },
             onOpen,
         )
+        approval.picture?.let { ApprovalPictureView(it) }
         if (browser != null) {
             BrowserAskParts(browser)
             if (onBrowser != null && bot?.browser == true) {
@@ -1329,6 +1338,38 @@ fun ApprovalCard(
             }
         }
     }
+}
+
+/** The longest side a decoded approval picture keeps, in pixels. */
+private const val PICTURE_MAX_PX = 1600
+
+/** [picture]'s JPEG as a bitmap, smaller when large; null when it is not one that decodes. */
+private fun decodePicture(picture: ApprovalPicture): ImageBitmap? {
+    val jpeg = picture.jpeg
+    if (!looksLikeJpeg(jpeg)) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+    val sample = pictureSampleSize(bounds.outWidth, bounds.outHeight, PICTURE_MAX_PX)
+    if (sample == 0) return null
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, options)?.asImageBitmap()
+}
+
+/** What an approval would act on, as the hub pictured it; nothing when it does not decode. */
+@Composable
+private fun ApprovalPictureView(picture: ApprovalPicture) {
+    val bitmap = remember(picture) { decodePicture(picture) } ?: return
+    val label = stringResource(R.string.approval_picture)
+    Image(
+        bitmap,
+        contentDescription = label,
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = Theme.size.pictureMax)
+            .clip(RoundedCornerShape(Theme.radius.control)),
+        alignment = Alignment.CenterStart,
+        contentScale = ContentScale.Fit,
+    )
 }
 
 /** The page, the element and the form's values of something a bot asks to do in its browser. */
