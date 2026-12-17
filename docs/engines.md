@@ -197,6 +197,31 @@ What asking does not cover:
 - Gemini CLI, Hermes and Kimi Code are not made to ask (not checked);
   their `asks_before_acting` is false.
 
+### The permission switch (#81)
+
+The composer of a bot's chat shows a permission switch only for a harness
+that has two or more modes in which it still asks (`Bot::modes`,
+`Command::SetBotMode`, protocol 13). Switching to any other mode would undo
+the asking above, so those are not offered:
+
+| Harness | Offered | Left out |
+| --- | --- | --- |
+| Claude Code | Default, Plan | Accept edits and Bypass permissions change files unasked |
+| Codex | nothing: it asks only in Read only | Auto lets its own reviewer approve; Full access asks nothing |
+| OpenCode, omp | nothing: their rules and flag make them ask, not a mode | |
+| others, provider bots | nothing | |
+
+The choice is kept in the bot's `mode` file and set with
+`session/set_mode` before the bot's next turn. When the harness moves to
+another asking mode itself (Claude Code leaving Plan once the user approved
+its plan), the switch follows it; when it moves to one that does not ask,
+the hub puts it back in the first.
+
+In a session's chat (a harness in a herdr terminal) there is no switch:
+Claude Code changes its mode only by Shift+Tab cycling, whose order depends
+on the user's settings, and Codex's `/permissions` opens a picker that takes
+no name, like `/model` (see `docs/session-view.md`).
+
 ## Tools over MCP
 
 A harness bot gets the tools a provider bot gets (`remember`, `notify`,

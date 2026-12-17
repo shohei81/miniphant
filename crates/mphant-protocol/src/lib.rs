@@ -38,7 +38,9 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// - 11: how much of each engine's usage windows is used
 ///   ([`Command::Usage`]).
 /// - 12: opening a shell beside a session in herdr ([`Command::OpenPane`]).
-pub const PROTOCOL_VERSION: u32 = OPEN_PANE_SINCE;
+/// - 13: switching a bot's permission mode ([`Bot::modes`],
+///   [`Command::SetBotMode`]).
+pub const PROTOCOL_VERSION: u32 = BOT_MODE_SINCE;
 
 /// The version that brought [`Command::Roles`] and
 /// [`Command::CreateBotFromRole`].
@@ -61,6 +63,9 @@ const USAGE_SINCE: u32 = 11;
 
 /// The version that brought [`Command::OpenPane`].
 const OPEN_PANE_SINCE: u32 = 12;
+
+/// The version that brought [`Command::SetBotMode`].
+const BOT_MODE_SINCE: u32 = 13;
 
 /// Named in [`ServerMessage::Welcome`] by hubs that can be reached through
 /// a relay (`mphd relay`).
@@ -501,6 +506,24 @@ pub struct Bot {
     /// ([`Command::WatchBrowser`]). Absent from hubs before protocol 9.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub browser: bool,
+    /// The permission modes the bot can be switched among
+    /// ([`Command::SetBotMode`]): only modes in which its harness still
+    /// asks before it acts, and only when there are two or more. Absent
+    /// from hubs before protocol 13.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<BotMode>,
+    /// The [`BotMode::id`] it is in; set when `modes` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+}
+
+/// A permission mode of a bot's harness, in the harness's own words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotMode {
+    /// The harness's ACP session mode, e.g. `plan`.
+    pub id: String,
+    /// What the harness calls it, e.g. `Plan`.
+    pub name: String,
 }
 
 /// One picture of a bot's browser, sent as [`ServerMessage::BrowserFrame`]
@@ -1396,6 +1419,12 @@ pub enum Command {
     ForgetBrowser {
         bot: String,
     },
+    /// Puts the bot's harness in one of its [`Bot::modes`] from its next
+    /// turn on.
+    SetBotMode {
+        bot: String,
+        mode: String,
+    },
 }
 
 impl Command {
@@ -1438,6 +1467,7 @@ impl Command {
             Self::NewSession { .. } => NEW_SESSION_SINCE,
             Self::Usage => USAGE_SINCE,
             Self::OpenPane { .. } => OPEN_PANE_SINCE,
+            Self::SetBotMode { .. } => BOT_MODE_SINCE,
             _ => 0,
         }
     }

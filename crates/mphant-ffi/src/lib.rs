@@ -6,7 +6,9 @@
 
 mod turn;
 
-pub use turn::{TurnChoices, effort_command, model_command, turn_choices};
+pub use turn::{
+    ChatBlock, StepLine, TurnChoices, chat_blocks, effort_command, model_command, turn_choices,
+};
 
 use std::collections::HashMap;
 use std::fmt;
@@ -75,6 +77,22 @@ pub struct Bot {
     /// Whether the bot's browser is open: offer to watch it
     /// ([`Hub::watch_browser`]).
     pub browser: bool,
+    /// The permission modes the composer's switch offers
+    /// ([`Hub::set_bot_mode`]): each one in which the harness still asks
+    /// before it acts, and only when there are two or more. Empty for
+    /// every other engine: no switch.
+    pub modes: Vec<BotMode>,
+    /// The [`BotMode::id`] the bot is in; set when `modes` is.
+    pub mode: Option<String>,
+}
+
+/// A permission mode of a bot's harness.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BotMode {
+    /// The harness's own id, e.g. `plan`.
+    pub id: String,
+    /// What the harness calls it, e.g. `Plan`.
+    pub name: String,
 }
 
 /// One picture of a bot's browser, delivered to a [`BrowserListener`].
@@ -832,6 +850,15 @@ impl Observer for Bridge {
                     role: b.role,
                     browser: b.browser,
                     routines: b.routines.into_iter().map(Routine::from).collect(),
+                    modes: b
+                        .modes
+                        .into_iter()
+                        .map(|m| BotMode {
+                            id: m.id,
+                            name: m.name,
+                        })
+                        .collect(),
+                    mode: b.mode,
                 })
                 .collect(),
         );
@@ -1685,6 +1712,13 @@ impl Hub {
     /// signed in to forget it.
     pub async fn forget_browser(&self, bot: String) -> Result<(), HubError> {
         self.call(Command::ForgetBrowser { bot }).await?;
+        Ok(())
+    }
+
+    /// Puts the bot's harness in one of its [`Bot::modes`] from its next
+    /// turn on.
+    pub async fn set_bot_mode(&self, bot: String, mode: String) -> Result<(), HubError> {
+        self.call(Command::SetBotMode { bot, mode }).await?;
         Ok(())
     }
 

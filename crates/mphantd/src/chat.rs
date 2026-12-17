@@ -124,6 +124,8 @@ pub(crate) enum Running {
         session: String,
         /// The session has not been told who the bot is yet.
         fresh: bool,
+        /// The asking mode the session was last put in or reported.
+        mode: Option<String>,
     },
     Provider {
         made_for: Engine,
@@ -1057,17 +1059,31 @@ impl Hub {
                         agent: Box::new(started.0),
                         session: started.1,
                         fresh: started.2,
+                        mode: bot.mode().map(str::to_owned),
                     });
                 }
                 let Some(Running::Harness {
                     agent,
                     session,
                     fresh,
+                    mode,
                     ..
                 }) = running
                 else {
                     unreachable!("the harness was just started");
                 };
+                // The user may have switched modes since the last turn.
+                if let Some(chosen) = bot.mode()
+                    && mode.as_deref() != Some(chosen)
+                {
+                    agent.set_mode(session, chosen).await.with_context(|| {
+                        format!(
+                            "{} would not switch to its mode `{chosen}`",
+                            bots::spoken(&bot.engine_name)
+                        )
+                    })?;
+                    *mode = Some(chosen.to_owned());
+                }
                 let mut prompt = Vec::new();
                 let text = told(*fresh)?;
                 if *fresh {
@@ -1077,7 +1093,7 @@ impl Hub {
                     *fresh = false;
                 }
                 prompt.push(json!({"type": "text", "text": text}));
-                self.prompt_harness(bot, agent, session, prompt, stopped, reply)
+                self.prompt_harness(bot, agent, session, mode, prompt, stopped, reply)
                     .await
             }
             Engine::Provider { .. } => {
@@ -1164,7 +1180,7 @@ impl Hub {
         // left in another mode, and a harness may start in its own. A new
         // session that will not is not kept, so the next one is told who
         // the bot is.
-        if let Some(mode) = asking.and_then(|asking| asking.modes.first()) {
+        if let Some(mode) = asking.and(bot.mode()) {
             agent.set_mode(&session, mode).await.with_context(|| {
                 format!(
                     "{} would not switch to its mode `{mode}`, in which it asks before acting",
@@ -1178,11 +1194,13 @@ impl Hub {
 
     /// Gives the harness one prompt and relays what it does until the turn
     /// ends.
+    #[allow(clippy::too_many_arguments)]
     async fn prompt_harness(
         self: &Arc<Self>,
         bot: &Definition,
         agent: &mut acp::Agent,
         session: &str,
+        mode: &mut Option<String>,
         prompt: Vec<Value>,
         mut stopped: Pin<&mut Notified<'_>>,
         reply: &mut Reply<'_>,
@@ -1202,13 +1220,7 @@ impl Hub {
         let mut inputs: HashMap<String, Value> = HashMap::new();
         // The modes in which the harness asks before acting, and the request
         // that puts it back in one after it left them.
-        let modes = match &bot.engine {
-            Engine::Harness {
-                asking: Some(asking),
-                ..
-            } => asking.modes.as_slice(),
-            _ => &[],
-        };
+        let modes = bot.asking_modes();
         let mut restoring: Option<u64> = None;
         loop {
             let incoming = tokio::select! {
@@ -1230,11 +1242,23 @@ impl Hub {
             if let Incoming::Update(update) = &incoming
                 && let Some(now) = acp::mode_of(update)
                 && !modes.is_empty()
-                && !modes.iter().any(|mode| mode == now)
-                && restoring.is_none()
+                && mode.as_deref() != Some(now)
             {
-                let back = json!({"sessionId": session, "modeId": modes[0]});
-                restoring = Some(agent.send("session/set_mode", back).await?);
+                // Another mode that asks, e.g. Claude Code leaving plan
+                // when the user approved its plan, is what the user's
+                // switch shows from now on. Any other is left for the first.
+                let kept = match modes.iter().any(|asking| asking == now) {
+                    true => now.to_owned(),
+                    false => modes[0].clone(),
+                };
+                if kept != now && restoring.is_none() {
+                    let back = json!({"sessionId": session, "modeId": kept});
+                    restoring = Some(agent.send("session/set_mode", back).await?);
+                }
+                if mode.as_deref() != Some(kept.as_str()) {
+                    bot.set_mode(&kept)?;
+                    *mode = Some(kept);
+                }
             }
             match incoming {
                 // A harness that will not go back is shut down with what it

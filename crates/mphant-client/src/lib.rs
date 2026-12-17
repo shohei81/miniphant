@@ -4,7 +4,9 @@
 mod client;
 pub mod pipe;
 pub mod relay;
+pub mod steps;
 mod transfer;
+pub mod turn;
 
 pub use client::{Client, KeepAlive, Machine, Notice, Observer, Status};
 pub use transfer::{ImportChoices, Imported, TransferError, Transport, export_bot, import_bot};

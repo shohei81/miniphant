@@ -423,17 +423,22 @@ impl Hub {
             let busy = self.busy.lock().expect("busy lock");
             defined
                 .iter()
-                .map(|bot| Bot {
-                    name: bot.name.clone(),
-                    title: bot.title.clone(),
-                    engine: bot.engine_name.clone(),
-                    model: bot.model.clone(),
-                    cwd: bot.cwd.as_ref().map(|p| p.display().to_string()),
-                    busy: busy.contains(&bot.name),
-                    routines: bot.routines.clone(),
-                    connectors: bot.connectors.clone(),
-                    role: bot.role.clone(),
-                    browser: self.browsers.open(&bot.name),
+                .map(|bot| {
+                    let modes = bot.modes();
+                    Bot {
+                        name: bot.name.clone(),
+                        title: bot.title.clone(),
+                        engine: bot.engine_name.clone(),
+                        model: bot.model.clone(),
+                        cwd: bot.cwd.as_ref().map(|p| p.display().to_string()),
+                        busy: busy.contains(&bot.name),
+                        routines: bot.routines.clone(),
+                        connectors: bot.connectors.clone(),
+                        role: bot.role.clone(),
+                        browser: self.browsers.open(&bot.name),
+                        mode: bot.mode().filter(|_| !modes.is_empty()).map(str::to_owned),
+                        modes,
+                    }
                 })
                 .collect()
         };
@@ -1607,6 +1612,11 @@ impl Hub {
                 no_bot(device, "forget a browser")?;
                 bots::load(home, &bot)?;
                 self.forget_browser(&bot).await?;
+            }
+            Command::SetBotMode { bot, mode } => {
+                no_bot(device, "switch a bot's permission mode")?;
+                bots::load(home, &bot)?.set_mode(&mode)?;
+                self.publish_bots();
             }
             Command::ExportBot { .. }
             | Command::Pull { .. }

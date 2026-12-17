@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use mphant_protocol::{Capabilities, EngineChoice, EngineKind, MAX_NOTES_BYTES, Routine};
+use mphant_protocol::{BotMode, Capabilities, EngineChoice, EngineKind, MAX_NOTES_BYTES, Routine};
 
 use crate::problem::Subject;
 use crate::vault::Vault;
@@ -265,6 +265,18 @@ const PROVIDERS: &[Provider] = &[
     },
 ];
 
+/// What a harness calls its ACP session mode `id`, as its own mode picker
+/// shows it.
+fn mode_name(id: &str) -> String {
+    match id {
+        "default" => "Default",
+        "plan" => "Plan",
+        "read-only" => "Read only",
+        other => other,
+    }
+    .to_owned()
+}
+
 /// The engine `name` as people call it, e.g. `DeepSeek` for `deepseek`. An
 /// engine not known by name is called what the user called it.
 pub fn spoken(name: &str) -> &str {
@@ -504,6 +516,64 @@ impl Definition {
 
     fn session_path(&self) -> PathBuf {
         self.dir.join("session")
+    }
+
+    fn mode_path(&self) -> PathBuf {
+        self.dir.join("mode")
+    }
+
+    /// The modes in which the bot's harness asks before acting.
+    pub fn asking_modes(&self) -> &[String] {
+        match &self.engine {
+            Engine::Harness {
+                asking: Some(asking),
+                ..
+            } => &asking.modes,
+            _ => &[],
+        }
+    }
+
+    /// The modes the user can switch the bot among: its asking modes, when
+    /// there is more than one. Codex asks only in `read-only`, so it has
+    /// none; Claude Code's `acceptEdits` and `bypassPermissions` would
+    /// change files unasked, so it has `default` and `plan`.
+    pub fn modes(&self) -> Vec<BotMode> {
+        let modes = self.asking_modes();
+        if modes.len() < 2 {
+            return Vec::new();
+        }
+        modes
+            .iter()
+            .map(|id| BotMode {
+                id: id.clone(),
+                name: mode_name(id),
+            })
+            .collect()
+    }
+
+    /// The asking mode the bot's harness is put in: the one last chosen
+    /// with [`Self::set_mode`] or taken by the harness itself, or the
+    /// first. `None` when no mode makes it ask.
+    pub fn mode(&self) -> Option<&str> {
+        let modes = self.asking_modes();
+        let chosen = fs::read_to_string(self.mode_path()).ok();
+        let chosen = chosen.as_deref().map(str::trim);
+        modes
+            .iter()
+            .find(|mode| Some(mode.as_str()) == chosen)
+            .or(modes.first())
+            .map(String::as_str)
+    }
+
+    /// Chooses the asking mode the harness is put in from its next turn on.
+    pub fn set_mode(&self, mode: &str) -> Result<()> {
+        if !self.asking_modes().iter().any(|asking| asking == mode) {
+            bail!(
+                "{} does not ask before acting in the mode `{mode}`",
+                spoken(&self.engine_name)
+            );
+        }
+        store::write_private(&self.mode_path(), mode.as_bytes())
     }
 
     /// The engine's id of the bot's conversation, if it has one.
@@ -1339,6 +1409,43 @@ mod tests {
                 .capabilities()
                 .asks_before_acting
         );
+    }
+
+    #[test]
+    fn only_modes_that_still_ask_can_be_chosen() {
+        let dir = std::env::temp_dir().join(format!("mphant-mode-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let bot = |name: &str| Definition {
+            name: "b".into(),
+            dir: dir.clone(),
+            title: "B".into(),
+            engine_name: name.into(),
+            model: None,
+            engine: engine(&manifest(name, None)).unwrap(),
+            cwd: None,
+            routines: Vec::new(),
+            connectors: None,
+            role: None,
+        };
+        let claude = bot("claude");
+        let names: Vec<_> = claude.modes().into_iter().map(|m| m.name).collect();
+        assert_eq!(names, ["Default", "Plan"]);
+        assert_eq!(claude.mode(), Some("default"));
+        claude.set_mode("plan").unwrap();
+        assert_eq!(claude.mode(), Some("plan"));
+        assert!(claude.set_mode("acceptEdits").is_err());
+        assert!(claude.set_mode("bypassPermissions").is_err());
+        assert_eq!(claude.mode(), Some("plan"));
+
+        // Codex asks only in read-only: nothing to switch among, and the
+        // plan chosen for another engine is not its mode.
+        let codex = bot("codex");
+        assert!(codex.modes().is_empty());
+        assert_eq!(codex.mode(), Some("read-only"));
+        assert!(codex.set_mode("auto").is_err());
+        assert!(bot("gemini").modes().is_empty());
+        assert!(bot("opencode").modes().is_empty());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
