@@ -84,13 +84,19 @@ Everything becomes `ChatMessage`s through `chat::Reply`:
   `problem.rs`, with the raw error kept in `problems.jsonl`;
 - a harness that exits, errs or does not answer `initialize` in time, or
   then times out resuming or loading its session, or fails or times out
-  on `session/new` (a resume it refuses is only logged, and a new session
-  opened instead) → the same, with the last 6 non-empty lines of what it
+  on `session/new` → the same, with the last 6 non-empty lines of what it
   printed to its error output (from the last 4 KiB), keys and tokens
   removed, quoted in the error, which `mph bot details` and the apps'
   Details show. Those words mark the kind (sign-in for "not logged in",
   "api key" and the like; network for "connection", "timed out") unless
-  the agent's own reply already did, as ACP's `auth_required` does.
+  the agent's own reply already did, as ACP's `auth_required` does;
+- a harness that refuses to resume or load the saved session: when the
+  error's kind is sign-in, a missing or refused key, quota, rate limit,
+  network or unavailable, a new session would fail the same way, so none
+  is opened: the turn ends in that problem and the saved session is kept,
+  to be continued once that is put right (`acp.rs`
+  `beyond_the_session`). Any other refusal is only logged, and a new
+  session is opened instead.
 
 ## What the hub guarantees
 
@@ -99,8 +105,10 @@ Everything becomes `ChatMessage`s through `chat::Reply`:
   (`impl Drop for Reply`), and a provider's context as it was before.
 - Bounds: a provider turn ends after `MAX_STEPS` (24) tool rounds or
   `SILENCE` (180 s) without output; at most `MAX_PARALLEL_CALLS` (32) tool
-  calls per round; a harness must start within 180 s and open a session
-  within 60 s.
+  calls per round; a harness must start (answer `initialize`) within
+  180 s and open a session (new, resumed or loaded, and set its mode)
+  within 60 s. Those are the defaults of `acp::Timeouts`, which
+  `Agent::start_within` takes for other limits (the tests use short ones).
 - The conversation (`chat.jsonl`) belongs to the hub, not the engine;
   changing engine or model keeps it (`engine.json` notices the change and
   the next engine is handed the transcript).

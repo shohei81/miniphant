@@ -102,7 +102,9 @@ the same as JSON: `refused` is the count, and each client has `state` and,
 when refused, `reason` and `hint`. `mphd doctor` also warns when it is on but
 useless (the relay carries no MCP, or no client exists), about clients
 whose bot is gone (fix: the revoke command), and about every other client
-the hub refuses, with the very revoke and `new` commands of the hub's log.
+the hub refuses, in the words of the hub's log (`mcp::Refusal`, which both
+use): its reason, then "to let it use the bot `<bot>` there now, make it
+again: `<revoke>`, then `<new>`".
 
 **Turning it off and revoking.** `mphd relay mcp off` turns the relay path
 off for every client within a second or two; the relay then answers `403`.

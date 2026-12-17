@@ -105,8 +105,11 @@ required", the provider's HTTP status and error body (402 and 429 are told
 apart by the provider's error code, since some use 429 for an empty account),
 a broken or silent connection, the finish or stop reason, a stop request.
 The error itself goes to `problems.jsonl`, with keys and tokens removed, and
-is read with `Command::ProblemDetail`. `Command::Retry` gives the engine the
-failed turn's input again; the record keeps that input, so a routine or a
+is read with `Command::ProblemDetail`. A long error keeps its last 4,000
+characters, where errors say why, after a leading `[…earlier detail cut]`;
+keys are removed before the cut, so none survives as a fragment.
+`Command::Retry` gives the engine the failed turn's input again; the record
+keeps that input, so a routine or a
 task handed over from a call is retried as it was given. Voice calls report
 through the same message, without a retry.
 
@@ -393,10 +396,11 @@ connection last heard it. Older hubs may send it after the answer.
 device, the sender included, and its `ServerMessage::Done` carries
 `notice`, the id of the notice it showed, so a device tells its own from
 another device's with the same words. The field is optional: older hubs
-leave it out and older clients ignore it. In the FFI `Hub.notify` returns
-that id, none from an older hub, as `mphant_client::Client::notify` does
-(the Linux app sends no notices); `mph notify --json` prints the notice
-with it.
+leave it out and older clients ignore it. In the FFI `Hub.notify` goes
+through `mphant_client::Client::notify` and returns that id, none from an
+older hub; a refusal is `HubError::Refused`, and any other answer a
+`Protocol` error (the Linux app sends no notices); `mph notify --json`
+prints the notice with it.
 
 **Keep-alive.** `mphant_client::Client` pings the hub after 20 s without a
 word from it, and counts the connection as lost when 10 s more pass without

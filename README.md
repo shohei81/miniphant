@@ -989,8 +989,10 @@ Early. Nobody uses it day to day yet.
 scripted model provider. The stand-ins (harnesses, providers, MCP apps,
 Chromium, vendors' services) are Rust, built into the test binaries
 (`crates/mphantd/tests/fakes`), so the tests need no Python; a test fails
-if a fixture or test names it. Only `scripts/connectors-drift.sh`, which
-the `mph` connectors test runs, still needs `python3`.
+if a fixture or test names it. `scripts/connectors-drift.sh`, which the
+`mph` connectors test runs, is `sh` and `awk`, and that test fails if a
+script it runs names another interpreter: nothing in `just check` needs
+`python3`.
 `just check` runs what a change must pass: `cargo fmt --check`, clippy with
 warnings denied, and the tests. `just fmt` formats. Neither covers the apps.
 
