@@ -1,8 +1,12 @@
 name: CI
 
+# Pushes to main run the Linux jobs only; the macOS jobs run on pull requests
+# and when started by hand. `just check` is the gate before every push.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,17 +17,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  rust:
-    name: cargo test and clippy (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        # macOS is where Miniphant is developed; Linux is where a hub on a
-        # server runs, and is checked here first.
-        os: [macos-15, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
+  # Linux is where a hub on a server runs, and is checked on every push.
+  rust-linux:
+    name: cargo test and clippy (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: extractions/setup-just@v2
+      - run: cargo fmt --all --check
+      - run: cd linux && cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: just scripts-test
+
+  # macOS is where Miniphant is developed.
+  rust-macos:
+    name: cargo test and clippy (macos-15)
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
     # macOS runners can take a while to start; the time waiting counts.
-    timeout-minutes: ${{ startsWith(matrix.os, 'macos') && 30 || 20 }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -35,6 +53,7 @@ jobs:
 
   apple:
     name: swift test (apple package)
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -57,4 +76,4 @@ jobs:
           cache: npm
           cache-dependency-path: relay/package-lock.json
       - run: npm ci
-      - run: npx vitest run
+      - run: npm test
