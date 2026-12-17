@@ -332,8 +332,10 @@ impl Refusal {
     pub(crate) fn fix(&self) -> String {
         if self.gone {
             return format!(
-                "make the bot `{}` again, then make the client again: `{}`, then `{}`",
-                self.bot, self.revoke, self.remake
+                "remove it if the bot `{bot}` is not coming back: `{revoke}`; or, to bring the bot back, make the bot `{bot}` again, then make the client again: `{revoke}`, then `{remake}`",
+                bot = self.bot,
+                revoke = self.revoke,
+                remake = self.remake
             );
         }
         format!(
@@ -1300,8 +1302,10 @@ mod tests {
             ))
         };
         let expect_gone = |name: &str, why: &str, hint: &str| {
+            let revoke = hint.split(", then ").next().unwrap();
             Some(format!(
-                "mphd: MCP client `{name}` refused: {why}. To make the bot `pal` again, \
+                "mphd: MCP client `{name}` refused: {why}. To remove it if the bot `pal` is not \
+                 coming back: {revoke}; or, to bring the bot back, make the bot `pal` again, \
                  then make the client again: {hint}"
             ))
         };
@@ -1374,5 +1378,26 @@ mod tests {
         for host in ["evil.example:4748", "127.0.0.1.evil.example", "[::2]:1", ""] {
             assert!(!loopback(host), "{host}");
         }
+    }
+
+    #[test]
+    fn fix_says_both_ways_for_a_deleted_bot() {
+        let mut refusal = Refusal {
+            name: "grok".into(),
+            bot: "pal".into(),
+            reason: "its bot `pal` no longer exists".into(),
+            revoke: revoke_command("token", "grok"),
+            remake: "mphd mcp token new grok --bot pal --tools remember".into(),
+            gone: true,
+        };
+        assert_eq!(
+            refusal.to_string(),
+            "MCP client `grok` refused: its bot `pal` no longer exists. To remove it if the bot `pal` is not coming back: `mphd mcp token revoke grok`; or, to bring the bot back, make the bot `pal` again, then make the client again: `mphd mcp token revoke grok`, then `mphd mcp token new grok --bot pal --tools remember`"
+        );
+        refusal.gone = false;
+        assert_eq!(
+            refusal.fix(),
+            "let it use the bot `pal` there now, make it again: `mphd mcp token revoke grok`, then `mphd mcp token new grok --bot pal --tools remember`"
+        );
     }
 }

@@ -1638,7 +1638,7 @@ mod tests {
         );
         assert_eq!(
             report.warnings[0].hint,
-            "to make the bot `gone` again, then make the client again: `mphd mcp oauth revoke chatgpt`, then `mphd mcp oauth new chatgpt --bot gone --tools remember --redirect https://chatgpt.com/callback`, and give the agent its new client id"
+            "to remove it if the bot `gone` is not coming back: `mphd mcp oauth revoke chatgpt`; or, to bring the bot back, make the bot `gone` again, then make the client again: `mphd mcp oauth revoke chatgpt`, then `mphd mcp oauth new chatgpt --bot gone --tools remember --redirect https://chatgpt.com/callback`, and give the agent its new client id"
         );
         let mut out = String::new();
         remote_text(&mut out, &report);
@@ -1978,7 +1978,17 @@ mod tests {
 
         // Deleted.
         std::fs::remove_dir_all(home.join("bots/pal")).unwrap();
-        fixes_match_the_hub(&home, &remote(&home));
+        let deleted = remote(&home);
+        fixes_match_the_hub(&home, &deleted);
+        let grok = deleted
+            .warnings
+            .iter()
+            .find(|w| w.problem.contains("`grok`"))
+            .unwrap();
+        assert_eq!(
+            grok.hint,
+            "to remove it if the bot `pal` is not coming back: `mphd mcp token revoke grok`; or, to bring the bot back, make the bot `pal` again, then make the client again: `mphd mcp token revoke grok`, then `mphd mcp token new grok --bot pal --tools remember,share`, and give the agent its new token"
+        );
 
         // Legacy: no incarnation, made before the bot there now.
         write(&home.join("bots/pal/bot.toml"), "");
