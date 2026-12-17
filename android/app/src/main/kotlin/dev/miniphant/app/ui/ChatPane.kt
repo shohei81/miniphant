@@ -373,7 +373,7 @@ private fun Said(text: String, label: String?, modifier: Modifier = Modifier, hi
             Modifier
                 .fillMaxWidth(Theme.BUBBLE_SHARE)
                 .wrapContentWidth(Alignment.End)
-                .clip(RoundedCornerShape(Theme.radius.bubble))
+                .clip(RoundedCornerShape(Theme.radius.card))
                 .background(Theme.colors.fill)
                 .padding(horizontal = Theme.space.x14, vertical = Theme.space.x8),
         ) {

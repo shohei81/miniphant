@@ -21,10 +21,12 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.miniphant.app.ThemeChoice
@@ -38,6 +40,8 @@ import dev.miniphant.app.ThemeChoice
 @Immutable
 class Palette(
     val background: Color,
+    /** The composer and sheets. */
+    val raised: Color,
     val ink: Color,
     secondary: Float,
     tertiary: Float,
@@ -46,6 +50,11 @@ class Palette(
     line: Float,
     val attention: Color,
     val danger: Color,
+    /** Inside the diff view only: the text and line fill of an added line, then of a removed one. */
+    val diffAdded: Color,
+    val diffAddedLine: Color,
+    val diffRemoved: Color,
+    val diffRemovedLine: Color,
 ) {
     /** Second lines, labels, tool steps, unselected tabs. */
     val secondary = ink.copy(alpha = secondary)
@@ -62,6 +71,9 @@ class Palette(
     /** Outlines of cards and fields, dividers. */
     val line = ink.copy(alpha = line)
 
+    /** The sidebar's surface: the ink at 2.5 % over the background. */
+    val sidebar = ink.copy(alpha = 0.025f).compositeOver(background)
+
     /** The label on [danger], and the knob of a switch that is off. */
     val onDanger = White
 }
@@ -70,6 +82,7 @@ private val White = Color(0xFFFFFFFF)
 
 private val LightPalette = Palette(
     background = White,
+    raised = White,
     ink = Color(0xFF0D0D0D),
     secondary = 0.56f,
     tertiary = 0.36f,
@@ -78,10 +91,15 @@ private val LightPalette = Palette(
     line = 0.10f,
     attention = Color(0xFFFF9500),
     danger = Color(0xFFFF3B30),
+    diffAdded = Color(0xFF1A7F37),
+    diffAddedLine = Color(0xFFE6F4E7),
+    diffRemoved = Color(0xFFCF222E),
+    diffRemovedLine = Color(0xFFFCE6E2),
 )
 
 private val DarkPalette = Palette(
-    background = Color(0xFF000000),
+    background = Color(0xFF151517),
+    raised = Color(0xFF222224),
     ink = Color(0xFFF5F5F5),
     secondary = 0.60f,
     tertiary = 0.40f,
@@ -90,6 +108,10 @@ private val DarkPalette = Palette(
     line = 0.15f,
     attention = Color(0xFFFF9F0A),
     danger = Color(0xFFFF453A),
+    diffAdded = Color(0xFF3FB950),
+    diffAddedLine = Color(0xFF1F3124),
+    diffRemoved = Color(0xFFF85149),
+    diffRemovedLine = Color(0xFF3C1F1B),
 )
 
 /**
@@ -122,7 +144,7 @@ class Type {
     val strong = body.copy(fontWeight = FontWeight.SemiBold)
 
     /** The second line of a row, tool steps, tabs, hints. */
-    val second = text(14.0, 20.0, FontWeight.Normal)
+    val second = text(14.0, 21.0, FontWeight.Normal)
 
     /** Section headers, the label above a field, the line under a card's title. */
     val label = text(13.0, 19.0, FontWeight.Normal)
@@ -134,8 +156,8 @@ class Type {
     val barTitle = text(17.0, 22.0, FontWeight.SemiBold)
     val barSecond = text(13.0, 17.0, FontWeight.Normal)
 
-    val button = text(15.0, 20.0, FontWeight.Medium)
-    val buttonSmall = text(14.0, 20.0, FontWeight.Medium)
+    val button = text(14.0, 21.0, FontWeight.Medium)
+    val buttonSmall = button
 
     /** Under a destination in the bottom bar. */
     val destination = text(11.5, 14.0, FontWeight.Normal)
@@ -147,7 +169,7 @@ class Type {
     val code = text(12.5, 20.0, family = FontFamily.Monospace)
 
     /** What a session's terminal shows. */
-    val terminal = text(12.0, 19.0, family = FontFamily.Monospace)
+    val terminal = text(12.0, 20.0, family = FontFamily.Monospace)
 
     /** Who a call is with. */
     val callName = text(28.0, 36.0, FontWeight.SemiBold)
@@ -176,24 +198,39 @@ object Spaces {
     val x48 = 48.dp
 }
 
+/** One scale, chosen by the height of the thing. The send button is round; nothing else is a pill. */
 object Radii {
-    val select = 8.dp
-    val well = 10.dp
-    val field = 12.dp
-    val group = 14.dp
-    val card = 16.dp
-    val bubble = 20.dp
-    val composer = 25.dp
+    /** Under 20 tall: inline code, key caps. */
+    val small = 4.dp
 
-    /** Buttons, tabs and the composer: as round as their height allows. */
-    const val PILL = 50
+    /** 20–31 tall. */
+    val tab = 8.dp
+
+    /** 32–48 tall: buttons, tabs, icon buttons, selects, fields, rows, wells. */
+    val control = 12.dp
+
+    /** Grouped content: theme tiles. */
+    val tile = 16.dp
+
+    /** Cards, settings groups, the user's message. */
+    val card = 20.dp
+    val composer = 24.dp
+
+    /** Sheets and dialogs. */
+    val sheet = 28.dp
+
+    /** Switches and progress tracks: as round as their height allows. */
+    const val ROUND = 50
 }
 
 object Sizes {
     val none = 0.dp
 
-    /** Outlines and dividers. */
-    val line = 1.dp
+    /** Outlines and dividers: a hairline, the thinnest pixel. */
+    val line = Dp.Hairline
+
+    /** The outline of a card that must hold up next to a fill. */
+    val cardLine = 1.dp
 
     val row = 68.dp
     val topBar = 56.dp
@@ -202,9 +239,9 @@ object Sizes {
     val icon = 22.dp
     val destinationIcon = 23.dp
     val smallIcon = 16.dp
-    val button = 46.dp
+    val button = 44.dp
     val buttonSmall = 36.dp
-    val tab = 32.dp
+    val tab = 36.dp
     val field = 48.dp
     val select = 36.dp
     val settingsRow = 52.dp
@@ -292,11 +329,11 @@ fun MiniphantTheme(dark: Boolean, content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = palette.scheme(dark),
         shapes = Shapes(
-            extraSmall = RoundedCornerShape(Radii.select),
-            small = RoundedCornerShape(Radii.well),
-            medium = RoundedCornerShape(Radii.field),
+            extraSmall = RoundedCornerShape(Radii.tab),
+            small = RoundedCornerShape(Radii.control),
+            medium = RoundedCornerShape(Radii.control),
             large = RoundedCornerShape(Radii.card),
-            extraLarge = RoundedCornerShape(Radii.bubble),
+            extraLarge = RoundedCornerShape(Radii.sheet),
         ),
         typography = Typography(
             displayLarge = type.callName,

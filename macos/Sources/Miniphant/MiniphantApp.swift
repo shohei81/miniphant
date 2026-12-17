@@ -236,6 +236,7 @@ private struct Shell: View {
             if !model.sidebarHidden {
                 SidebarView(model: model)
                     .frame(width: Size.sidebar)
+                    .background(theme.sidebar)
                 Line(vertical: true)
                     .ignoresSafeArea()
             }

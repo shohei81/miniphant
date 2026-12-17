@@ -365,7 +365,7 @@ impl Terminal {
     fn follow_theme(&self) {
         let dark = adw::StyleManager::default().is_dark();
         let (fg, bg) = if dark {
-            ("#f5f5f5", "#000000")
+            ("#f5f5f5", "#151517")
         } else {
             ("#0d0d0d", "#ffffff")
         };
@@ -744,7 +744,7 @@ impl Remote {
 fn paint_matches(buffer: &gtk::TextBuffer) {
     let dark = adw::StyleManager::default().is_dark();
     let (ink, paper, fill) = if dark {
-        ("#f5f5f5", "#000000", "#3a3a3a")
+        ("#f5f5f5", "#151517", "#373739")
     } else {
         ("#0d0d0d", "#ffffff", "#e8e8e8")
     };

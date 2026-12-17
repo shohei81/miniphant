@@ -517,7 +517,7 @@ private struct EntryView: View {
             .textSelection(.enabled)
             .padding(.horizontal, Space.x14)
             .padding(.vertical, Space.x8)
-            .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.bubble))
+            .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.card))
             .frame(maxWidth: Size.column * Size.bubbleShare, alignment: .trailing)
             .frame(maxWidth: .infinity, alignment: .trailing)
     }

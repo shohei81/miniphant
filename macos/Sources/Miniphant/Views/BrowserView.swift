@@ -159,8 +159,8 @@ struct BrowserView: View {
                         .text(.body)
                         .padding(.horizontal, Space.x12)
                         .padding(.vertical, Space.x6)
-                        .background(theme.background, in: Capsule())
-                        .overlay(Capsule().strokeBorder(theme.line, lineWidth: Size.line))
+                        .background(theme.background, in: RoundedRectangle(cornerRadius: Radius.control))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(theme.line, lineWidth: Size.line))
                         .padding(Space.x12)
                 }
             }
@@ -317,7 +317,7 @@ final class BrowserScreenView: NSView, @preconcurrency NSTextInputClient {
     override func draw(_ dirtyRect: NSRect) {
         guard let shown, let context = NSGraphicsContext.current?.cgContext else { return }
         let rect = fitted
-        let outline = NSBezierPath(roundedRect: rect, xRadius: Radius.row, yRadius: Radius.row)
+        let outline = NSBezierPath(roundedRect: rect, xRadius: Radius.control, yRadius: Radius.control)
         NSGraphicsContext.saveGraphicsState()
         outline.addClip()
         // Flipped back, as Core Graphics draws images bottom up.
@@ -329,7 +329,7 @@ final class BrowserScreenView: NSView, @preconcurrency NSTextInputClient {
         line.setStroke()
         let border = NSBezierPath(
             roundedRect: rect.insetBy(dx: Size.line / 2, dy: Size.line / 2),
-            xRadius: Radius.row, yRadius: Radius.row)
+            xRadius: Radius.control, yRadius: Radius.control)
         border.lineWidth = Size.line
         border.stroke()
         // The picture is on screen: the next may come.
@@ -656,7 +656,7 @@ struct BrowserAskView: View {
                 .padding(.horizontal, Space.x12)
                 .padding(.vertical, Space.x10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.row))
+                .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.control))
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("What the form holds")
             }

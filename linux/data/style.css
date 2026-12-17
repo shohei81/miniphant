@@ -15,6 +15,15 @@
   --attention: #ff9500;
   --danger: #ff3b30;
   --on-danger: #ffffff;
+  /* The ink at 2.5 % over the background. */
+  --sidebar: #f9f9f9;
+  /* The composer and sheets. */
+  --raised: #ffffff;
+  /* Inside the diff view only. */
+  --diff-added: #1a7f37;
+  --diff-added-line: rgb(230 244 231);
+  --diff-removed: #cf222e;
+  --diff-removed-line: rgb(252 230 226);
 
   /* libadwaita draws with these; they are the two inks here too. */
   --accent-color: var(--ink);
@@ -36,34 +45,42 @@
   --headerbar-fg-color: var(--ink);
   --headerbar-border-color: var(--line);
   --headerbar-backdrop-color: var(--bg);
-  --sidebar-bg-color: var(--bg);
+  --sidebar-bg-color: var(--sidebar);
   --sidebar-fg-color: var(--ink);
-  --sidebar-backdrop-color: var(--bg);
+  --sidebar-backdrop-color: var(--sidebar);
   --sidebar-border-color: var(--line);
   --card-bg-color: var(--bg);
   --card-fg-color: var(--ink);
-  --dialog-bg-color: var(--bg);
+  --dialog-bg-color: var(--raised);
   --dialog-fg-color: var(--ink);
   --popover-bg-color: var(--bg);
   --popover-fg-color: var(--ink);
   --border-color: var(--line);
 }
 
-window.background,
+/* Radius by height: 4 under 20, 8 for 20-31, 12 for 32-44, 16 tiles,
+   20 cards and groups, 28 composer and sheets; only the send button is
+   round. Lines are hairlines: the thinnest pixel GTK draws. */
+
+window.background {
+  background-color: var(--bg);
+  color: var(--ink);
+}
+
 dialog-host>dialog,
 popover>contents {
-  background-color: var(--bg);
+  background-color: var(--raised);
   color: var(--ink);
 }
 
 popover>contents {
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
 }
 
 popover modelbutton {
-  border-radius: 6px;
+  border-radius: 8px;
   min-height: 28px;
   font-size: 13px;
 }
@@ -86,6 +103,7 @@ label selection {
 /* The regions of the window. */
 
 .sidebar {
+  background-color: var(--sidebar);
   border-right: 1px solid var(--line);
 }
 
@@ -106,7 +124,7 @@ label selection {
 /* The text levels. Hierarchy comes from weight and colour, not size. */
 
 .name {
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .detail {
@@ -147,7 +165,7 @@ label selection {
 }
 
 .title {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 600;
 }
 
@@ -175,7 +193,7 @@ terminal-text {
 
 button.row {
   background: none;
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 7px 10px;
   min-height: 0;
   box-shadow: none;
@@ -205,11 +223,11 @@ button.row:active {
   padding: 6px 10px 4px 10px;
 }
 
-/* Tabs: text, the selected one on a fill pill. */
+/* Tabs: text, the selected one on a fill. */
 
 button.tab {
   background: none;
-  border-radius: 14px;
+  border-radius: 8px;
   min-height: 28px;
   padding: 0 12px;
   font-size: 13px;
@@ -250,13 +268,13 @@ spinner {
   min-height: 13px;
 }
 
-/* Buttons: pills. One primary per view. */
+/* Buttons: rounded rectangles. One primary per view. */
 
 button.pill {
   background: var(--fill);
   color: var(--ink);
-  border-radius: 999px;
-  min-height: 30px;
+  border-radius: 12px;
+  min-height: 32px;
   padding: 0 16px;
   font-size: 13px;
   font-weight: 500;
@@ -303,10 +321,10 @@ button.pill:disabled {
 
 button.icon {
   background: none;
-  min-width: 30px;
-  min-height: 30px;
+  min-width: 28px;
+  min-height: 28px;
   padding: 0;
-  border-radius: 15px;
+  border-radius: 8px;
   color: var(--secondary);
   box-shadow: none;
 }
@@ -345,7 +363,7 @@ button.send:disabled {
 
 .card {
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 20px;
   padding: 16px 18px;
   background: var(--bg);
   box-shadow: none;
@@ -363,20 +381,20 @@ button.send:disabled {
 
 .well {
   background: var(--fill);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 12px 14px;
   line-height: 1.35;
 }
 
 .bubble {
   background: var(--fill);
-  border-radius: 18px;
+  border-radius: 20px;
   padding: 8px 14px;
 }
 
 .code {
   background: var(--fill);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 10px 14px;
 }
 
@@ -396,7 +414,7 @@ button.send:disabled {
 
 .browser .stage {
   background: var(--fill);
-  border-radius: 10px;
+  border-radius: 12px;
 }
 
 .browser .stage picture:focus-visible {
@@ -410,11 +428,12 @@ paned.browser-split>separator {
   box-shadow: none;
 }
 
-/* The composer and a call's bar: one pill at the bottom. */
+/* The composer and a call's bar: one raised card at the bottom. */
 
 .composer {
   border: 1px solid var(--line);
-  border-radius: 22px;
+  border-radius: 28px;
+  background: var(--raised);
   padding: 6px 6px 6px 16px;
   min-height: 32px;
 }
@@ -439,7 +458,7 @@ paned.browser-split>separator {
 
 .group {
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 20px;
 }
 
 .group>.settings-row:not(:first-child) {
@@ -469,13 +488,13 @@ button.choice:active {
 }
 
 .group>button.choice:first-child {
-  border-top-left-radius: 13px;
-  border-top-right-radius: 13px;
+  border-top-left-radius: 19px;
+  border-top-right-radius: 19px;
 }
 
 .group>button.choice:last-child {
-  border-bottom-left-radius: 13px;
-  border-bottom-right-radius: 13px;
+  border-bottom-left-radius: 19px;
+  border-bottom-right-radius: 19px;
 }
 
 /* Fields: a hairline box, the prompt in tertiary. */
@@ -486,8 +505,8 @@ spinbutton,
 .field {
   background: none;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  min-height: 30px;
+  border-radius: 12px;
+  min-height: 32px;
   box-shadow: none;
   color: var(--ink);
   font-size: 13px;
@@ -538,12 +557,12 @@ switch slider {
   border: none;
 }
 
-/* A search of a pane: a pill over its top right corner. */
+/* A search of a pane: a box over its top right corner. */
 
 .search {
-  background: var(--bg);
+  background: var(--raised);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: 12px;
   padding: 2px 4px 2px 12px;
   box-shadow: 0 2px 10px rgb(0 0 0 / 0.08);
 }
@@ -561,7 +580,7 @@ switch slider {
 }
 
 .sheet-title {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
 }
 

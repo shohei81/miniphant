@@ -181,7 +181,7 @@ private fun Scan(onFound: (Candidate) -> Unit, modifier: Modifier = Modifier) {
             Modifier.fillMaxSize(),
         )
         // On the background rather than on the picture, so that it reads whatever the camera sees.
-        val shape = RoundedCornerShape(Theme.radius.field)
+        val shape = RoundedCornerShape(Theme.radius.control)
         Text(
             stringResource(if (foreign) R.string.scan_not_pairing_code else R.string.scan_hint),
             Modifier

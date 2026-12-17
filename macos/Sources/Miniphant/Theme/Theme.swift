@@ -7,8 +7,12 @@ import SwiftUI
 /// is defined anywhere else in the app.
 struct Theme: Equatable, Sendable {
     let isDark: Bool
-    /// Every surface: window, sidebar, sheets, bars.
+    /// Window, panes, bars.
     let background: Color
+    /// The sidebar's surface: the ink at 2.5 % over the background.
+    let sidebar: Color
+    /// The composer and sheets.
+    let raised: Color
     /// Text, icons, the primary button, a switch that is on.
     let ink: Color
     /// Second lines, labels, tool steps, unselected tabs.
@@ -29,23 +33,35 @@ struct Theme: Equatable, Sendable {
     let onDanger: Color
     /// The knob of a switch that is off.
     let knob: Color
+    /// Inside the diff view only: the text and line fill of an added line.
+    let diffAdded: Color
+    let diffAddedLine: Color
+    /// Inside the diff view only: the text and line fill of a removed line.
+    let diffRemoved: Color
+    let diffRemovedLine: Color
 
     static let light = Theme(
-        isDark: false, background: rgb(0xFFFFFF), ink: 0x0D0D0D, secondary: 0.56, tertiary: 0.36,
-        fill: 0.05, fillPressed: 0.09, line: 0.10, attention: rgb(0xFF9500), danger: rgb(0xFF3B30))
+        isDark: false, background: 0xFFFFFF, raised: 0xFFFFFF, ink: 0x0D0D0D, secondary: 0.56,
+        tertiary: 0.36, fill: 0.05, fillPressed: 0.09, line: 0.10, attention: rgb(0xFF9500),
+        danger: rgb(0xFF3B30), diff: (0x1A7F37, 0xE6F4E7, 0xCF222E, 0xFCE6E2))
 
     static let dark = Theme(
-        isDark: true, background: rgb(0x000000), ink: 0xF5F5F5, secondary: 0.60, tertiary: 0.40,
-        fill: 0.09, fillPressed: 0.15, line: 0.15, attention: rgb(0xFF9F0A), danger: rgb(0xFF453A))
+        isDark: true, background: 0x151517, raised: 0x222224, ink: 0xF5F5F5, secondary: 0.60,
+        tertiary: 0.40, fill: 0.09, fillPressed: 0.15, line: 0.15, attention: rgb(0xFF9F0A),
+        danger: rgb(0xFF453A), diff: (0x3FB950, 0x1F3124, 0xF85149, 0x3C1F1B))
 
-    /// Everything but the background and the two signals is `ink` at an opacity.
+    /// Everything but the surfaces, the signals and the diff colours is `ink`
+    /// at an opacity.
     private init(
-        isDark: Bool, background: Color, ink: UInt32, secondary: Double, tertiary: Double,
-        fill: Double, fillPressed: Double, line: Double, attention: Color, danger: Color
+        isDark: Bool, background: UInt32, raised: UInt32, ink inkHex: UInt32, secondary: Double,
+        tertiary: Double, fill: Double, fillPressed: Double, line: Double, attention: Color,
+        danger: Color, diff: (added: UInt32, addedLine: UInt32, removed: UInt32, removedLine: UInt32)
     ) {
-        let ink = Self.rgb(ink)
+        let ink = Self.rgb(inkHex)
         self.isDark = isDark
-        self.background = background
+        self.background = Self.rgb(background)
+        sidebar = Self.rgb(Self.mix(inkHex, over: background, 0.025))
+        self.raised = Self.rgb(raised)
         self.ink = ink
         self.secondary = ink.opacity(secondary)
         self.tertiary = ink.opacity(tertiary)
@@ -56,6 +72,18 @@ struct Theme: Equatable, Sendable {
         self.danger = danger
         onDanger = Self.rgb(0xFFFFFF)
         knob = Self.rgb(0xFFFFFF)
+        diffAdded = Self.rgb(diff.added)
+        diffAddedLine = Self.rgb(diff.addedLine)
+        diffRemoved = Self.rgb(diff.removed)
+        diffRemovedLine = Self.rgb(diff.removedLine)
+    }
+
+    /// `top` at `opacity` over `bottom`, as one opaque colour.
+    private static func mix(_ top: UInt32, over bottom: UInt32, _ opacity: Double) -> UInt32 {
+        [16, 8, 0].reduce(0) { result, shift in
+            let a = Double((top >> shift) & 0xff), b = Double((bottom >> shift) & 0xff)
+            return result | UInt32((a * opacity + b * (1 - opacity)).rounded()) << shift
+        }
     }
 
     private static func rgb(_ hex: UInt32) -> Color {
@@ -152,20 +180,29 @@ enum Strength {
     static let pressed: Double = 0.8
 }
 
+/// One scale, chosen by the height of the thing. The send button is round;
+/// nothing else is a pill.
 enum Radius {
-    /// Fields and selects.
-    static let field: CGFloat = 8
-    /// Rows and wells.
-    static let row: CGFloat = 10
-    /// Cards and settings groups.
-    static let card: CGFloat = 14
-    /// Your message.
-    static let bubble: CGFloat = 18
+    /// Under 20 tall: inline code, key caps.
+    static let small: CGFloat = 4
+    /// 20–31 tall: tabs, icon buttons.
+    static let tab: CGFloat = 8
+    /// 32–44 tall: buttons, selects, fields, rows, wells, composer controls.
+    static let control: CGFloat = 12
+    /// Grouped content: theme tiles.
+    static let tile: CGFloat = 16
+    /// Cards, settings groups, your message.
+    static let card: CGFloat = 20
+    /// The composer and sheets.
+    static let sheet: CGFloat = 28
 }
 
 /// The fixed sizes of the pieces and the regions of the window.
 enum Size {
-    static let line: CGFloat = 1
+    /// A hairline: one device pixel.
+    @MainActor static var line: CGFloat { 1 / (NSScreen.main?.backingScaleFactor ?? 2) }
+    /// The outline of a card that must hold up next to a fill.
+    static let cardLine: CGFloat = 1
     /// How wide the line between two panes is to grab.
     static let dividerGrip: CGFloat = 8
     /// The strip at the top of the sidebar and of a pane, below the
@@ -250,22 +287,18 @@ enum TextStyle {
     var size: CGFloat {
         switch self {
         case .body, .step: 13
-        case .name: 13.5
         case .detail, .label, .cardDetail, .mono: 12
-        case .chat, .header: 14
-        case .title: 20
+        case .name, .chat, .header: 14
+        case .title: 18
         }
     }
 
     var lineHeight: CGFloat {
         switch self {
-        case .body, .name, .header, .label: 18
-        case .detail: 16
-        case .cardDetail: 17
-        case .chat: 22
-        case .step: 20
-        case .title: 26
-        case .mono: 19
+        case .body, .step, .header, .mono: 20
+        case .detail, .label, .cardDetail: 16
+        case .name, .chat: 22
+        case .title: 24
         }
     }
 

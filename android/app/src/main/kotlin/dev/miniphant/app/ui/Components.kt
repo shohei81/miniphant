@@ -90,6 +90,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.node.Ref
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -169,7 +170,8 @@ fun rememberCommands(): Commands {
     return remember(scope) { Commands(scope) }
 }
 
-private val Pill = RoundedCornerShape(Theme.radius.PILL)
+private val Control = RoundedCornerShape(Theme.radius.control)
+private val Round = RoundedCornerShape(Theme.radius.ROUND)
 
 // ---------------------------------------------------------------- screens
 
@@ -268,7 +270,7 @@ private fun Bar(startPadding: Dp, actions: @Composable RowScope.() -> Unit, cont
 @Composable
 private fun Refusals(commands: Commands) {
     SnackbarHost(commands.refusals) { refusal ->
-        val shape = RoundedCornerShape(Theme.radius.field)
+        val shape = RoundedCornerShape(Theme.radius.control)
         Text(
             refusal.visuals.message,
             Modifier
@@ -353,7 +355,7 @@ fun Spinner(modifier: Modifier = Modifier) {
 /** How much of something long is done, as a share of a track. */
 @Composable
 fun ProgressBar(fraction: Float, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(Theme.radius.PILL)
+    val shape = RoundedCornerShape(Theme.radius.ROUND)
     Box(modifier.fillMaxWidth().height(Theme.size.progress).clip(shape).background(Theme.colors.fillPressed)) {
         Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().clip(shape).background(Theme.colors.ink))
     }
@@ -544,7 +546,7 @@ fun EmptyState(text: String, modifier: Modifier = Modifier, action: (@Composable
 
 @Composable
 fun Line(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(Theme.size.line).background(Theme.colors.line))
+    Box(modifier.fillMaxWidth().height(with(LocalDensity.current) { 1.toDp() }).background(Theme.colors.line))
 }
 
 // ---------------------------------------------------------------- controls
@@ -589,7 +591,7 @@ fun PillButton(
         modifier
             .alpha(if (enabled) 1f else Theme.DIMMED)
             .height(if (small) Theme.size.buttonSmall else Theme.size.button)
-            .clip(Pill)
+            .clip(Control)
             .background(container)
             .clickable(
                 interactionSource = null,
@@ -634,7 +636,7 @@ fun IconAction(
     Box(
         modifier
             .size(Theme.size.iconButton)
-            .clip(CircleShape)
+            .clip(Control)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -660,7 +662,7 @@ fun Chip(
     Box(
         modifier
             .height(Theme.size.tab)
-            .clip(Pill)
+            .clip(Control)
             .background(if (selected) Theme.colors.fill else Color.Transparent)
             .selectable(selected, enabled = enabled, role = role, onClick = onClick)
             .padding(horizontal = Theme.space.x14),
@@ -697,7 +699,7 @@ fun Toggle(checked: Boolean, modifier: Modifier = Modifier) {
     Box(
         modifier
             .size(Theme.size.switchWidth, Theme.size.switchHeight)
-            .clip(Pill)
+            .clip(Round)
             .background(if (checked) Theme.colors.ink else Theme.colors.fillPressed)
             .padding(Theme.space.x2),
         contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
@@ -724,7 +726,7 @@ fun Menu(
         expanded = expanded,
         onDismissRequest = onDismiss,
         modifier = modifier,
-        shape = RoundedCornerShape(Theme.radius.field),
+        shape = RoundedCornerShape(Theme.radius.control),
         containerColor = Theme.colors.background,
         tonalElevation = Theme.size.none,
         shadowElevation = Theme.size.menuShadow,
@@ -776,7 +778,7 @@ fun Select(
     enabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(if (wide) Theme.radius.field else Theme.radius.select)
+    val shape = RoundedCornerShape(if (wide) Theme.radius.control else Theme.radius.control)
     Box(modifier.alpha(if (enabled) 1f else Theme.DIMMED)) {
         Row(
             Modifier
@@ -864,7 +866,7 @@ fun Labelled(
 
 @Composable
 private fun FieldBox(content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(Theme.radius.field)
+    val shape = RoundedCornerShape(Theme.radius.control)
     Box(
         Modifier
             .fillMaxWidth()
@@ -1056,7 +1058,7 @@ fun Composer(
 fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(Theme.radius.card)
     Column(
-        modifier.fillMaxWidth().border(Theme.size.line, Theme.colors.line, shape).padding(Theme.space.x16),
+        modifier.fillMaxWidth().border(Theme.size.cardLine, Theme.colors.line, shape).padding(Theme.space.x16),
         verticalArrangement = Arrangement.spacedBy(Theme.space.x14),
         content = content,
     )
@@ -1068,7 +1070,7 @@ fun CardHeader(title: String, second: String, onOpen: (() -> Unit)? = null) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(Theme.radius.select))
+            .clip(RoundedCornerShape(Theme.radius.control))
             .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier),
     ) {
         Text(title, style = Theme.type.strong)
@@ -1094,7 +1096,7 @@ fun Well(
         modifier
             .fillMaxWidth()
             .heightIn(max = maxHeight)
-            .clip(RoundedCornerShape(Theme.radius.well))
+            .clip(RoundedCornerShape(Theme.radius.control))
             .background(Theme.colors.fill),
     ) {
         val body = @Composable {
@@ -1205,7 +1207,7 @@ class SettingsRows {
 /** Settings that belong together: a label where they need one, and one outline around rows split by lines. */
 @Composable
 fun SettingsGroup(label: String?, modifier: Modifier = Modifier, rows: SettingsRows.() -> Unit) {
-    val shape = RoundedCornerShape(Theme.radius.group)
+    val shape = RoundedCornerShape(Theme.radius.card)
     Column(modifier) {
         if (label != null) {
             Text(
@@ -1278,7 +1280,7 @@ fun Sheet(
     content: (@Composable () -> Unit)? = null,
 ) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = !flush)) {
-        val shape = RoundedCornerShape(Theme.radius.card)
+        val shape = RoundedCornerShape(Theme.radius.sheet)
         val sides = Modifier.padding(horizontal = Theme.space.x20)
         Column(
             Modifier
@@ -1469,7 +1471,7 @@ fun SearchBar(search: Search, placeholder: String) {
             Modifier
                 .weight(1f)
                 .heightIn(min = Theme.size.searchField)
-                .border(Theme.size.line, colors.line, Pill)
+                .border(Theme.size.line, colors.line, Control)
                 .padding(horizontal = Theme.space.x14),
             horizontalArrangement = Arrangement.spacedBy(Theme.space.x8),
             verticalAlignment = Alignment.CenterVertically,

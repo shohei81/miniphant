@@ -217,7 +217,7 @@ fun BrowserScreen(
                     sides
                         .fillMaxWidth()
                         .aspectRatio(EMPTY_PAGE)
-                        .border(Theme.size.line, Theme.colors.line, RoundedCornerShape(Theme.radius.well)),
+                        .border(Theme.size.line, Theme.colors.line, RoundedCornerShape(Theme.radius.control)),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (connected && (open || held || busy)) {
@@ -287,8 +287,8 @@ private fun PagePicture(
         modifier
             .fillMaxWidth()
             .aspectRatio(if (width > 0 && height > 0) width.toFloat() / height else EMPTY_PAGE)
-            .clip(RoundedCornerShape(Theme.radius.well))
-            .border(Theme.size.line, Theme.colors.line, RoundedCornerShape(Theme.radius.well))
+            .clip(RoundedCornerShape(Theme.radius.control))
+            .border(Theme.size.line, Theme.colors.line, RoundedCornerShape(Theme.radius.control))
             .onSizeChanged { size = it }
             .then(
                 if (!held) {

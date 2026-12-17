@@ -224,7 +224,7 @@ private struct RowStyle: ButtonStyle {
         @Environment(\.theme) private var theme
 
         var body: some View {
-            let shape = RoundedRectangle(cornerRadius: Radius.row)
+            let shape = RoundedRectangle(cornerRadius: Radius.control)
             configuration.label
                 .padding(.horizontal, Space.x10)
                 .padding(.vertical, inset)
@@ -343,9 +343,9 @@ private struct TabStyle: ButtonStyle {
                 .frame(height: Size.tab)
                 .background(
                     configuration.isPressed ? theme.fillPressed : selected ? theme.fill : .clear,
-                    in: Capsule()
+                    in: RoundedRectangle(cornerRadius: Radius.tab)
                 )
-                .contentShape(Capsule())
+                .contentShape(RoundedRectangle(cornerRadius: Radius.tab))
         }
     }
 }
@@ -387,8 +387,8 @@ struct PillButtonStyle: ButtonStyle {
                 .lineLimit(1)
                 .padding(.horizontal, padding)
                 .frame(height: height)
-                .background(background, in: Capsule())
-                .contentShape(Capsule())
+                .background(background, in: RoundedRectangle(cornerRadius: Radius.control))
+                .contentShape(RoundedRectangle(cornerRadius: Radius.control))
                 .opacity(isEnabled ? 1 : Strength.dimmed)
                 .onHover { hovered = $0 }
         }
@@ -664,7 +664,7 @@ struct Card<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(
             RoundedRectangle(cornerRadius: Radius.card).strokeBorder(
-                theme.line, lineWidth: Size.line)
+                theme.line, lineWidth: Size.cardLine)
         )
     }
 }
@@ -714,7 +714,7 @@ struct Well: View {
         }
         .frame(maxHeight: maxLines.map { CGFloat($0) * TextStyle.mono.lineHeight + Space.x20 })
         .fixedSize(horizontal: false, vertical: true)
-        .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.row))
+        .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.control))
     }
 }
 
@@ -727,7 +727,7 @@ struct ComposerShell<Content: View>: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Size.composer / 2)
+        let shape = RoundedRectangle(cornerRadius: Radius.sheet)
         HStack(alignment: .bottom, spacing: Space.x8) {
             content
         }
@@ -885,7 +885,7 @@ struct Select<Value: Hashable>: View {
     @ViewState private var anchor = MenuAnchor()
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.field)
+        let shape = RoundedRectangle(cornerRadius: Radius.control)
         Button {
             anchor.show(entries, overChosen: true)
         } label: {
@@ -941,7 +941,7 @@ private struct FieldBox: ViewModifier {
             .padding(.horizontal, Space.x10)
             .frame(minHeight: minHeight)
             .overlay(
-                RoundedRectangle(cornerRadius: Radius.field)
+                RoundedRectangle(cornerRadius: Radius.control)
                     .strokeBorder(theme.line, lineWidth: Size.line)
             )
             .opacity(isEnabled ? 1 : Strength.dimmed)
@@ -1303,8 +1303,8 @@ struct SearchField: View {
         .padding(.leading, Space.x14)
         .padding(.trailing, Space.x2)
         .padding(.vertical, Space.x2)
-        .background(theme.background, in: Capsule())
-        .overlay(Capsule().strokeBorder(theme.line, lineWidth: Size.line))
+        .background(theme.background, in: RoundedRectangle(cornerRadius: Radius.control))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(theme.line, lineWidth: Size.line))
         .onAppear { focused = true }
         .onChange(of: focusRequests) { focused = true }
         .accessibilityElement(children: .contain)

@@ -1,7 +1,7 @@
 /* White on black. libadwaita loads this over style.css while dark. */
 
 :root {
-  --bg: #000000;
+  --bg: #151517;
   --ink: #f5f5f5;
   --secondary: rgb(245 245 245 / 0.60);
   --tertiary: rgb(245 245 245 / 0.40);
@@ -11,4 +11,10 @@
   --attention: #ff9f0a;
   --danger: #ff453a;
   --on-danger: #ffffff;
+  --sidebar: #1b1b1d;
+  --raised: #222224;
+  --diff-added: #3fb950;
+  --diff-added-line: rgb(31 49 36);
+  --diff-removed: #f85149;
+  --diff-removed-line: rgb(60 31 27);
 }
