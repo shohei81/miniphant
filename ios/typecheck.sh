@@ -49,7 +49,7 @@ module() {
 }
 
 module MphantFFI "$out/bindgen/mphant_ffi.swift"
-for rules in NotificationRules SessionRules LayoutRules ConnectionRules; do
+for rules in NotificationRules SessionRules LayoutRules ConnectionRules BotRules; do
     module "$rules" "$repo"/apple/Sources/"$rules"/*.swift
 done
 # The hub connection shared with the Mac, over these bindings, as project.yml

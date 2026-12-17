@@ -11,6 +11,7 @@ struct BotScreen: View {
     @ViewState private var draft = ""
     @ViewState private var failure: String?
     @ViewState private var confirmsNewChat = false
+    @ViewState private var showsSkills = false
 
     private var ref: BotRef { BotRef(machine: machine.id, bot: bot.name) }
 
@@ -58,11 +59,17 @@ struct BotScreen: View {
                 Menu {
                     Button("New chat") { confirmsNewChat = true }
                         .disabled(!machine.control)
+                    if machine.choosesSkills {
+                        Button("Skills") { showsSkills = true }
+                    }
                 } label: {
                     Image(systemName: "ellipsis")
                 }
                 .accessibilityLabel("More")
             }
+        }
+        .sheet(isPresented: $showsSkills) {
+            SkillsScreen(machine: machine, botName: bot.name)
         }
         .confirmationDialog(
             "Start a new chat with \(bot.title)?", isPresented: $confirmsNewChat,

@@ -1,3 +1,4 @@
+import BotRules
 import HubSession
 import MphantFFI
 import SwiftUI
@@ -13,6 +14,7 @@ struct ApprovalCard: View {
     var body: some View {
         Card {
             CardTitle(title: approval.title, detail: asking)
+            if let picture = approval.picture { ApprovalPictureView(picture: picture) }
             if !approval.detail.isEmpty { Well(text: approval.detail) }
             if machine.control {
                 HStack(spacing: Space.x8) {
@@ -44,6 +46,32 @@ struct ApprovalCard: View {
                 failure = error.userMessage
             }
             busy = false
+        }
+    }
+}
+
+/// What an approval would act on, with that marked in it; nothing when the
+/// JPEG cannot be read.
+struct ApprovalPictureView: View {
+    let picture: ApprovalPicture
+
+    var body: some View {
+        if let image = approvalImage(jpeg: picture.jpeg) {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .aspectRatio(
+                    CGSize(width: max(image.width, 1), height: max(image.height, 1)),
+                    contentMode: .fit
+                )
+                .frame(maxHeight: 360)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.control))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Radius.control)
+                        .stroke(Theme.line, lineWidth: Size.hairline)
+                )
+                .frame(maxWidth: .infinity)
+                .accessibilityElement()
+                .accessibilityLabel("Picture of what it would act on, marked")
         }
     }
 }

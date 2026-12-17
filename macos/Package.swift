@@ -22,6 +22,7 @@ let package = Package(
                 .product(name: "UsageRules", package: "apple"),
                 .product(name: "LayoutRules", package: "apple"),
                 .product(name: "ConnectionRules", package: "apple"),
+                .product(name: "BotRules", package: "apple"),
             ],
             path: "Sources/Miniphant",
             linkerSettings: [

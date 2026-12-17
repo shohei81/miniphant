@@ -75,6 +75,8 @@ targets:
         product: LayoutRules
       - package: MiniphantShared
         product: ConnectionRules
+      - package: MiniphantShared
+        product: BotRules
     info:
       path: Miniphant/Info.plist
       properties:

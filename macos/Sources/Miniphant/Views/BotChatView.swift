@@ -1,3 +1,4 @@
+import BotRules
 import HubSession
 import LayoutRules
 import MphantFFI
@@ -744,6 +745,9 @@ struct ApprovalCard: View {
         let ask = BrowserAsk(pending.approval)
         Card {
             CardTitle(title: ask?.action ?? pending.approval.title, detail: asking(ask))
+            if let picture = pending.approval.picture {
+                ApprovalPictureView(picture: picture)
+            }
             if let ask {
                 BrowserAskView(ask: ask)
             } else if !pending.approval.detail.isEmpty {
@@ -793,6 +797,33 @@ struct ApprovalCard: View {
         guard ask == nil else { return "\(asker) asks before it does this in its browser" }
         let destination = pending.approval.destination.map { " · \($0)" } ?? ""
         return "\(asker) asks before it does this\(destination)"
+    }
+}
+
+/// What an approval would act on, with that marked in it, at most as tall
+/// as a well; nothing when the JPEG cannot be read.
+struct ApprovalPictureView: View {
+    let picture: ApprovalPicture
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        if let image = approvalImage(jpeg: picture.jpeg) {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .aspectRatio(
+                    CGSize(width: max(image.width, 1), height: max(image.height, 1)),
+                    contentMode: .fit
+                )
+                .frame(maxHeight: 320)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.control))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Radius.control)
+                        .stroke(theme.line, lineWidth: Size.line)
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement()
+                .accessibilityLabel("Picture of what it would act on, marked")
+        }
     }
 }
 

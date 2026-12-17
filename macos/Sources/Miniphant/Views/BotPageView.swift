@@ -33,6 +33,9 @@ struct BotPageView: View {
                 knows
                 byItself
                 touches
+                if machine.choosesSkills {
+                    skillsSection
+                }
                 if usesBrowser {
                     browserSection
                 }
@@ -159,6 +162,25 @@ struct BotPageView: View {
                     Button("Open") { connectors = true }
                         .buttonStyle(.pill(height: Size.smallButton))
                         .accessibilityLabel("Open the connectors on “\(machine.name)”")
+                }
+            }
+        }
+    }
+
+    private var skillsSection: some View {
+        SettingsSection(label: "Skills it may follow", grouped: false) {
+            if machine.skills != nil {
+                BotSkillsGroup(
+                    machine: machine,
+                    allowed: Binding(
+                        get: { bot.skills },
+                        set: { allowed in
+                            change { try await machine.setBotSkills(allowed, of: bot.name) }
+                        }),
+                    editable: canChange)
+            } else {
+                SettingsGroup {
+                    SettingsRow(label: "Asking “\(machine.name)”") { Spinner() }
                 }
             }
         }
@@ -336,6 +358,13 @@ struct BotPageView: View {
             try await machine.loadConnectors()
         } catch {
             failure = error.userMessage
+        }
+        if machine.choosesSkills {
+            do {
+                try await machine.loadSkills()
+            } catch {
+                failure = error.userMessage
+            }
         }
     }
 
