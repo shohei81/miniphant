@@ -155,6 +155,10 @@ pub(crate) struct Page {
     pub elements: Vec<(String, Element)>,
     /// The element that has the keyboard focus, by ref.
     pub active: Option<String>,
+    /// Where the snapshot put elements (`--snapshot-boxes`), by ref: x, y,
+    /// width and height in CSS pixels of the viewport. Absent for elements
+    /// it gave none.
+    pub boxes: Vec<(String, [f64; 4])>,
 }
 
 impl Page {
@@ -163,6 +167,14 @@ impl Page {
             .iter()
             .find(|(r, _)| r == reference)
             .map(|(_, e)| e)
+    }
+
+    /// Where the snapshot put an element, when it said.
+    pub(crate) fn bounds(&self, reference: &str) -> Option<[f64; 4]> {
+        self.boxes
+            .iter()
+            .find(|(r, _)| r == reference)
+            .map(|(_, b)| *b)
     }
 
     /// Whether the page asks for a card or a bank account: it has a field
@@ -196,6 +208,7 @@ impl Page {
                         self.title.clear();
                         self.elements.clear();
                         self.active = None;
+                        self.boxes.clear();
                     }
                 } else if let Some(title) = line.strip_prefix("- Page Title: ") {
                     self.title = title.trim().to_owned();
@@ -229,6 +242,7 @@ impl Page {
     fn read_snapshot(&mut self, yaml: &str) {
         self.elements.clear();
         self.active = None;
+        self.boxes.clear();
         for line in yaml.lines() {
             let Some(item) = line.trim_start().strip_prefix("- ") else {
                 continue;
@@ -261,17 +275,23 @@ impl Page {
             }
             let mut reference = None;
             let mut active = false;
+            let mut bounds = None;
             for attribute in rest.split('[').skip(1) {
                 let attribute = attribute.split(']').next().unwrap_or_default();
                 if let Some(r) = attribute.strip_prefix("ref=") {
                     reference = Some(r.to_owned());
                 } else if attribute == "active" {
                     active = true;
+                } else if let Some(b) = attribute.strip_prefix("box=") {
+                    bounds = read_box(b);
                 }
             }
             if let Some(reference) = reference {
                 if active {
                     self.active = Some(reference.clone());
+                }
+                if let Some(bounds) = bounds {
+                    self.boxes.push((reference.clone(), bounds));
                 }
                 let element = Element {
                     role: role.to_owned(),
@@ -281,6 +301,18 @@ impl Page {
             }
         }
     }
+}
+
+/// A snapshot's `x,y,width,height`; anything else is no box.
+fn read_box(text: &str) -> Option<[f64; 4]> {
+    let mut numbers = text.split(',').map(|n| n.trim().parse::<f64>().ok());
+    let bounds = [
+        numbers.next()??,
+        numbers.next()??,
+        numbers.next()??,
+        numbers.next()??,
+    ];
+    (numbers.next().is_none() && bounds.iter().all(|n| n.is_finite())).then_some(bounds)
 }
 
 /// What the page says about an element, asked by the hub in a world of its
@@ -746,6 +778,18 @@ mod tests {
         assert!(!secret_field("Name"));
         assert!(payment_host("checkout.stripe.com") && payment_host("www.paypal.com"));
         assert!(!payment_host("notstripe.com") && !payment_host("shop.example"));
+    }
+
+    #[test]
+    fn a_snapshot_says_where_elements_are_when_it_has_boxes() {
+        let page = page();
+        assert_eq!(page.bounds("e9"), Some([50.0, 132.0, 153.0, 21.0]));
+        assert_eq!(page.bounds("e1"), Some([8.0, 21.0, 1264.0, 152.0]));
+        assert_eq!(page.bounds("e13"), None);
+        for broken in ["1,2,3", "1,2,3,4,5", "a,2,3,4", ""] {
+            assert_eq!(read_box(broken), None, "{broken}");
+        }
+        assert_eq!(read_box("1.5, 2,3,4"), Some([1.5, 2.0, 3.0, 4.0]));
     }
 
     #[test]

@@ -57,10 +57,10 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use mphant_protocol::{
-    Approval, Bot, BotRole, BrowserFrame, ChatMessage, Command, Connector, DiffTurn, EngineChoice,
-    EngineUsage, FEATURE_RELAY, FileBody, FileDiff, FileEntry, MAX_ARCHIVE_BYTES,
-    MAX_MESSAGE_BYTES, PROTOCOL_VERSION, PairingCode, PairingLink, Question, Refusal, Request,
-    Role, ServerMessage, Session, SkillInfo, VoiceSettings,
+    Approval, ApprovalPicture, Bot, BotRole, BrowserFrame, ChatMessage, Command, Connector,
+    DiffTurn, EngineChoice, EngineUsage, FEATURE_RELAY, FileBody, FileDiff, FileEntry,
+    MAX_ARCHIVE_BYTES, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, PairingCode, PairingLink, Question,
+    Refusal, Request, Role, ServerMessage, Session, SkillInfo, VoiceSettings,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -122,6 +122,10 @@ const CALL_BACKLOG: usize = 64;
 pub(crate) const APPROVAL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Characters of a request's detail shown to the user.
 const MAX_APPROVAL_DETAIL: usize = 2000;
+/// Base64 characters of pictures in one list of requests: the oldest
+/// requests keep theirs, the rest go without, so the list always fits in
+/// a message.
+const MAX_APPROVAL_PICTURES: usize = MAX_MESSAGE_BYTES / 2;
 /// How often a followed session's transcript is read.
 const SESSION_POLL: Duration = Duration::from_millis(300);
 /// Sessions one connection may follow at once.
@@ -915,12 +919,22 @@ impl Hub {
     }
 
     fn publish_approvals(&self) {
+        let mut room = MAX_APPROVAL_PICTURES;
         let approvals = self
             .waiting
             .lock()
             .expect("approvals lock")
             .values()
-            .map(|w| w.approval.clone())
+            .map(|w| {
+                let mut approval = w.approval.clone();
+                if let Some(picture) = &approval.picture {
+                    match room.checked_sub(picture.jpeg.len()) {
+                        Some(left) => room = left,
+                        None => approval.picture = None,
+                    }
+                }
+                approval
+            })
             .collect();
         let json = serde_json::to_string(&ServerMessage::Approvals { approvals })
             .expect("approvals serialize");
@@ -1060,8 +1074,21 @@ impl Hub {
         self: &Arc<Self>,
         bot: Option<&str>,
         title: String,
+        detail: String,
+        destination: Option<String>,
+    ) -> Verdict {
+        self.ask_with_picture(bot, title, detail, destination, None)
+            .await
+    }
+
+    /// [`Hub::ask`] with a picture of what would be acted on.
+    async fn ask_with_picture(
+        self: &Arc<Self>,
+        bot: Option<&str>,
+        title: String,
         mut detail: String,
         destination: Option<String>,
+        picture: Option<ApprovalPicture>,
     ) -> Verdict {
         let id = self.next_approval.fetch_add(1, Ordering::Relaxed);
         if let Some((cut, _)) = detail.char_indices().nth(MAX_APPROVAL_DETAIL) {
@@ -1080,6 +1107,7 @@ impl Hub {
             detail,
             destination,
             active_at: Some(unix_now()),
+            picture,
         };
         self.waiting
             .lock()

@@ -12,7 +12,7 @@ TOOLS = [{"name": n, "description": n, "inputSchema": {"type": "object"},
           "annotations": {"destructiveHint": True}} for n in names]
 SHOP = ("- heading \"Little Shop\" [level=1] [ref=e2]\n- link \"Blue teapot\" [ref=e3]\n"
         "- textbox \"Name\" [ref=e4]\n- textbox \"Reference\" [ref=e5]\n"
-        "- button \"Request a quote\" [ref=e6]\n- button \"Pay now\" [ref=e7]\n")
+        "- button \"Request a quote\" [ref=e6] [box=40,200,160,32]\n- button \"Pay now\" [ref=e7]\n")
 AFTER = "- heading \"Thanks\" [ref=e10]\n- button \"Delete account\" [ref=e11]\n"
 for line in sys.stdin:
     message = json.loads(line)

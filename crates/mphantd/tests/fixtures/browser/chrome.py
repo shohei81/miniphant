@@ -4,13 +4,20 @@
 # from the tab in front only, a frame of 640 x 360 for
 # a page of 1280 x 720 when the screencast starts and two more on each click,
 # refuses to start a screencast already going, as Chromium does,
+# answers a screenshot with an 800 x 450 JPEG (an error once a file
+# `no-screenshots` is beside it), puts "Request a quote" at 40,200 (160 x 32)
+# of a 1280 x 720 viewport,
 # and writes every command it gets to chrome.log beside itself.
 import base64, json, os, sys
 here = os.path.dirname(os.path.abspath(sys.argv[0]))
 log = open(os.path.join(here, "chrome.log"), "a")
 log.write(json.dumps({"argv": sys.argv[1:]}) + "\n"); log.flush()
 r = os.fdopen(3, "rb", buffering=0); w = os.fdopen(4, "wb", buffering=0)
-JPEG = bytes([0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x01, 0x68, 0x02, 0x80, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xFF, 0xD9])
+def jpeg(width, height):
+    return bytes([0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, height >> 8, height & 0xFF, width >> 8, width & 0xFF,
+                  0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xFF, 0xD9])
+JPEG = jpeg(640, 360)
+PICTURE = jpeg(800, 450)
 FACTS = {
     "Reference": {"tag": "input", "type": "text", "autocomplete": "cc-csc"},
     "Request a quote": {"tag": "button", "type": "submit", "submits": True, "form": True, "method": "post",
@@ -21,6 +28,7 @@ frames = 0
 casting = set()
 front = "TAB"
 TABS = {"T1": ("TAB", "https://shop.example/"), "T2": ("TAB2", "https://shop.example/sent")}
+URLS = {s: u for s, u in TABS.values()}
 def send(m):
     w.write(json.dumps(m).encode() + b"\0")
 def frame(session):
@@ -53,7 +61,7 @@ while True:
         elif method == "Target.attachToTarget":
             result = {"sessionId": TABS[params["targetId"]][0]}
         elif method == "Page.getFrameTree":
-            result = {"frameTree": {"frame": {"id": "T1", "url": "https://shop.example/"}}}
+            result = {"frameTree": {"frame": {"id": "T1", "url": URLS.get(m.get("sessionId"), "https://shop.example/")}}}
         elif method == "Page.createIsolatedWorld":
             result = {"executionContextId": 7}
         elif method == "DOM.getDocument":
@@ -66,7 +74,15 @@ while True:
             result = {"object": {"objectId": "obj:" + last}}
         elif method == "Runtime.callFunctionOn":
             result = {"result": {"type": "object", "value": FACTS.get(params["objectId"][4:], {})}}
+        elif method == "DOM.getBoxModel":
+            result = {"model": {"border": [40, 200, 200, 200, 200, 232, 40, 232]}}
+        elif method == "Page.getLayoutMetrics":
+            result = {"cssVisualViewport": {"pageX": 0, "pageY": 0, "clientWidth": 1280, "clientHeight": 720}}
+        elif method == "Page.captureScreenshot":
+            result = {"data": base64.b64encode(PICTURE).decode()}
         reply = {"id": m["id"], "result": result}
+        if method == "Page.captureScreenshot" and os.path.exists(os.path.join(here, "no-screenshots")):
+            reply = {"id": m["id"], "error": {"code": -32000, "message": "Unable to capture screenshot"}}
         if method == "Page.startScreencast":
             if m.get("sessionId") in casting:
                 reply = {"id": m["id"], "error": {"code": -32000, "message": "Screencast is already active"}}

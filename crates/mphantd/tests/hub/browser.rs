@@ -249,6 +249,46 @@ async fn a_bots_browser_is_judged_by_the_element_acted_on() {
         assert!(approval.detail.contains(shown), "{}", approval.detail);
     }
     assert!(!calls(&home.0).contains("e6"));
+    // With a picture of the page, the button marked in it before it was
+    // taken and unmarked after, at most 800 pixels across.
+    let picture = approval.picture.clone().expect("a picture of the page");
+    use base64::Engine as _;
+    let jpeg = base64::engine::general_purpose::STANDARD
+        .decode(&picture.jpeg)
+        .unwrap();
+    assert!(jpeg.starts_with(&[0xFF, 0xD8]));
+    assert!(jpeg.len() <= mphant_protocol::MAX_APPROVAL_PICTURE_BYTES);
+    assert_eq!((picture.width, picture.height), (800, 450));
+    let log = chrome_log(&home.0);
+    let mark = log
+        .find("Overlay.highlightRect")
+        .expect("the element marked");
+    let shot = log.find("Page.captureScreenshot").expect("a screenshot");
+    let unmark = log
+        .find("Overlay.hideHighlight")
+        .expect("the mark taken off");
+    assert!(mark < shot && shot < unmark, "{log}");
+    let marked: Value = log
+        .lines()
+        .find(|l| l.contains("Overlay.highlightRect"))
+        .map(|l| serde_json::from_str(l).unwrap())
+        .unwrap();
+    assert_eq!(
+        [
+            &marked["params"]["x"],
+            &marked["params"]["y"],
+            &marked["params"]["width"],
+            &marked["params"]["height"]
+        ],
+        [&json!(36), &json!(196), &json!(168), &json!(40)]
+    );
+    let shot: Value = log
+        .lines()
+        .find(|l| l.contains("Page.captureScreenshot"))
+        .map(|l| serde_json::from_str(l).unwrap())
+        .unwrap();
+    assert_eq!(shot["params"]["format"], "jpeg");
+    assert_eq!(shot["params"]["clip"]["scale"], json!(0.625));
     let allow = Command::Decide {
         approval: approval.id,
         allow: true,
@@ -261,7 +301,9 @@ async fn a_bots_browser_is_judged_by_the_element_acted_on() {
     assert!(matches!(answer.unwrap(), ServerMessage::Text { .. }));
     assert!(calls(&home.0).contains("\"target\": \"e6\""));
 
-    // The page it led to came as a file; its elements are judged too.
+    // The page it led to came as a file; its elements are judged too. A
+    // picture that cannot be taken leaves the approval without one.
+    std::fs::write(home.0.join("no-screenshots"), "").unwrap();
     let deleting = tokio::spawn(async move {
         bot.call(browser_call(
             "browser_click",
@@ -273,6 +315,13 @@ async fn a_bots_browser_is_judged_by_the_element_acted_on() {
     assert_eq!(
         approval.title,
         "browser: Click \"Delete account\" on shop.example"
+    );
+    assert_eq!(approval.picture, None);
+    assert_eq!(
+        chrome_log(&home.0)
+            .matches("Page.captureScreenshot")
+            .count(),
+        2
     );
     let deny = Command::Decide {
         approval: approval.id,

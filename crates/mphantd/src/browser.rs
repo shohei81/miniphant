@@ -1,7 +1,8 @@
 //! A browser of each bot's own (docs/computer-use.md, milestone 1). The
 //! connector `browser` is Playwright MCP, started per bot and pointed at a
 //! Chromium the hub starts on the bot's profile in `<home>/browsers/<bot>/`.
-//! Every call passes [`crate::screen`]'s rules first. Devices watch the
+//! Every call passes [`crate::screen`]'s rules first; one that waits for
+//! the user shows them the page with the element marked. Devices watch the
 //! browser and take it over through the hub's own connection to it.
 
 use std::collections::HashMap;
@@ -13,7 +14,10 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use mphant_protocol::{BrowserInput, MAX_MESSAGE_BYTES, PointerAction, PointerButton};
+use mphant_protocol::{
+    ApprovalPicture, BrowserInput, MAX_APPROVAL_PICTURE_BYTES, MAX_MESSAGE_BYTES, PointerAction,
+    PointerButton,
+};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -22,7 +26,7 @@ use tokio::time::{Instant, sleep, timeout};
 use crate::apps::{self, App, Fault, Outcome, Rule, Server};
 use crate::cdp::{Chrome, Endpoint};
 use crate::devices::Device;
-use crate::screen::{self, Facts, Judgement, Page, Plan, Target};
+use crate::screen::{self, Act, Facts, Judgement, Page, Plan, Target};
 use crate::{APPROVAL_TIMEOUT, Denied, Hub, Verdict};
 
 /// The connector that is a bot's browser.
@@ -40,6 +44,15 @@ const FRAME_WIDTH: u32 = 1280;
 const FACTS_TIMEOUT: Duration = Duration::from_secs(5);
 /// Elements of the same role and name looked at for one action.
 const MAX_MATCHES: usize = 5;
+/// The widest picture on an approval.
+const PICTURE_WIDTH: f64 = 800.0;
+/// How an approval's picture is taken, until one fits in
+/// [`MAX_APPROVAL_PICTURE_BYTES`]: a share of [`PICTURE_WIDTH`] and a JPEG
+/// quality.
+const PICTURE_TRIES: [(f64, u32); 3] = [(1.0, 70), (1.0, 45), (0.6, 40)];
+/// How far the mark on an approval's picture reaches around the element,
+/// in CSS pixels.
+const MARK_MARGIN: f64 = 4.0;
 
 /// What a device watching a bot's browser sees.
 #[derive(Clone)]
@@ -506,15 +519,14 @@ fn frame_urls(tree: &Value) -> Vec<String> {
     urls
 }
 
-/// The elements of the tab with that role and accessible name, as objects
-/// of the hub's world.
-async fn by_role_and_name(
+/// The elements of the tab with that role and accessible name, by their
+/// backend node ids, at most [`MAX_MATCHES`].
+async fn nodes_by_role_and_name(
     chrome: &Chrome,
     tab: &str,
-    context: &Value,
     role: &str,
     name: &str,
-) -> Result<Vec<String>> {
+) -> Result<Vec<u64>> {
     let document = chrome
         .send(Some(tab), "DOM.getDocument", json!({ "depth": 0 }))
         .await?;
@@ -525,16 +537,26 @@ async fn by_role_and_name(
             json!({ "backendNodeId": document["root"]["backendNodeId"], "accessibleName": name, "role": role }),
         )
         .await?;
-    let mut objects = Vec::new();
-    for node in found["nodes"]
+    Ok(found["nodes"]
         .as_array()
         .into_iter()
         .flatten()
+        .filter_map(|node| node["backendDOMNodeId"].as_u64())
         .take(MAX_MATCHES)
-    {
-        let Some(backend) = node["backendDOMNodeId"].as_u64() else {
-            continue;
-        };
+        .collect())
+}
+
+/// The elements of the tab with that role and accessible name, as objects
+/// of the hub's world.
+async fn by_role_and_name(
+    chrome: &Chrome,
+    tab: &str,
+    context: &Value,
+    role: &str,
+    name: &str,
+) -> Result<Vec<String>> {
+    let mut objects = Vec::new();
+    for backend in nodes_by_role_and_name(chrome, tab, role, name).await? {
         let resolved = chrome
             .send(
                 Some(tab),
@@ -547,6 +569,270 @@ async fn by_role_and_name(
         }
     }
     Ok(objects)
+}
+
+/// A rectangle of the viewport in CSS pixels: x, y, width, height.
+type Rect = [f64; 4];
+
+/// The part of the page a tab shows, in CSS pixels of the page.
+struct Viewport {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl Viewport {
+    fn shows(&self, rect: &Rect) -> bool {
+        rect[0] < self.width
+            && rect[1] < self.height
+            && rect[0] + rect[2] > 0.0
+            && rect[1] + rect[3] > 0.0
+    }
+}
+
+async fn viewport(chrome: &Chrome, tab: &str) -> Result<Viewport> {
+    let metrics = chrome
+        .send(Some(tab), "Page.getLayoutMetrics", json!({}))
+        .await?;
+    let view = &metrics["cssVisualViewport"];
+    let size = |key: &str| view[key].as_f64().filter(|n| *n >= 1.0);
+    Ok(Viewport {
+        x: view["pageX"].as_f64().unwrap_or_default(),
+        y: view["pageY"].as_f64().unwrap_or_default(),
+        width: size("clientWidth").context("the page has no viewport")?,
+        height: size("clientHeight").context("the page has no viewport")?,
+    })
+}
+
+/// Where an element is in the viewport: its border box.
+async fn node_rect(chrome: &Chrome, tab: &str, node: u64) -> Option<Rect> {
+    let model = chrome
+        .send(
+            Some(tab),
+            "DOM.getBoxModel",
+            json!({ "backendNodeId": node }),
+        )
+        .await
+        .ok()?;
+    let quad: Vec<f64> = model["model"]["border"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_f64)
+        .collect();
+    if quad.len() != 8 {
+        return None;
+    }
+    let span = |from: usize| {
+        quad.iter()
+            .skip(from)
+            .step_by(2)
+            .fold((f64::MAX, f64::MIN), |(low, high), &n| {
+                (low.min(n), high.max(n))
+            })
+    };
+    let ((left, right), (top, bottom)) = (span(0), span(1));
+    (right > left && bottom > top).then_some([left, top, right - left, bottom - top])
+}
+
+/// The element an approval is about: that of the last click or Enter, the
+/// act that sends, else of the last act.
+fn deciding(plan: &Plan) -> Option<&Target> {
+    let Plan::Acts(acts) = plan else {
+        return None;
+    };
+    acts.iter()
+        .rev()
+        .find(|(_, act)| matches!(act, Act::Click | Act::Enter))
+        .or(acts.last())
+        .map(|(target, _)| target)
+}
+
+/// The element that has the keyboard focus, by its backend node id, asked
+/// in a world of the hub's own.
+async fn focused_node(chrome: &Chrome, tab: &str, frame: &Value) -> Result<Option<u64>> {
+    let world = chrome
+        .send(
+            Some(tab),
+            "Page.createIsolatedWorld",
+            json!({ "frameId": frame, "worldName": "miniphant" }),
+        )
+        .await?;
+    let focused = chrome
+        .send(
+            Some(tab),
+            "Runtime.evaluate",
+            json!({ "expression": "document.activeElement", "contextId": world["executionContextId"] }),
+        )
+        .await?;
+    let Some(object) = focused["result"]["objectId"].as_str() else {
+        return Ok(None);
+    };
+    let node = chrome
+        .send(Some(tab), "DOM.describeNode", json!({ "objectId": object }))
+        .await?;
+    Ok(node["node"]["backendNodeId"].as_u64())
+}
+
+/// The element to mark on an approval's picture and where it is. Of
+/// several with the same role and name, the one nearest where the snapshot
+/// put the element, else the first in view.
+async fn mark_target(
+    chrome: &Chrome,
+    tab: &str,
+    page: &Page,
+    plan: &Plan,
+    frame: &Value,
+    view: &Viewport,
+) -> Result<Option<(u64, Rect)>> {
+    let (nodes, hint) = match deciding(plan) {
+        None => return Ok(None),
+        Some(Target::Ref(r)) => match page.element(r) {
+            Some(element) if !element.name.is_empty() => (
+                nodes_by_role_and_name(chrome, tab, &element.role, &element.name).await?,
+                page.bounds(r),
+            ),
+            _ => return Ok(None),
+        },
+        Some(Target::Focused) => (
+            focused_node(chrome, tab, frame)
+                .await?
+                .into_iter()
+                .collect(),
+            page.active.as_deref().and_then(|r| page.bounds(r)),
+        ),
+    };
+    let mut placed = Vec::new();
+    for node in nodes {
+        if let Some(rect) = node_rect(chrome, tab, node).await {
+            placed.push((node, rect));
+        }
+    }
+    let off = |rect: &Rect, hint: &Rect| -> f64 {
+        rect.iter().zip(hint).map(|(a, b)| (a - b).abs()).sum()
+    };
+    let chosen = match hint {
+        Some(hint) => placed
+            .iter()
+            .min_by(|a, b| off(&a.1, &hint).total_cmp(&off(&b.1, &hint))),
+        None => placed
+            .iter()
+            .find(|(_, rect)| view.shows(rect))
+            .or(placed.first()),
+    };
+    Ok(chosen.copied())
+}
+
+/// The tab's viewport as a JPEG of at most [`PICTURE_WIDTH`] pixels across
+/// and [`MAX_APPROVAL_PICTURE_BYTES`]; none when it never gets that small.
+async fn capture(chrome: &Chrome, tab: &str, view: &Viewport) -> Result<Option<ApprovalPicture>> {
+    for (share, quality) in PICTURE_TRIES {
+        let scale = (PICTURE_WIDTH / view.width).min(1.0) * share;
+        let clip = json!({ "x": view.x, "y": view.y, "width": view.width, "height": view.height, "scale": scale });
+        let shot = chrome
+            .send(
+                Some(tab),
+                "Page.captureScreenshot",
+                json!({ "format": "jpeg", "quality": quality, "clip": clip }),
+            )
+            .await?;
+        let data = shot["data"]
+            .as_str()
+            .context("the browser gave no picture")?;
+        let jpeg = STANDARD.decode(data)?;
+        if jpeg.len() > MAX_APPROVAL_PICTURE_BYTES {
+            continue;
+        }
+        let (width, height) = jpeg_size(&jpeg).context("the browser's picture is no JPEG")?;
+        return Ok(Some(ApprovalPicture {
+            jpeg: data.to_owned(),
+            width,
+            height,
+        }));
+    }
+    Ok(None)
+}
+
+/// A picture of the page a call that waits for the user would act on,
+/// with its element marked. None when the tab no longer shows the page
+/// judged, when a frame of it comes from a site that takes payments, or
+/// when it cannot be taken: the approval goes without.
+async fn picture(
+    slot: &Slot,
+    chrome: &Chrome,
+    page: &Page,
+    plan: &Plan,
+) -> Option<ApprovalPicture> {
+    // The tab the mark is on, to take it off whatever happens.
+    let mut marked = None;
+    let taken = timeout(FACTS_TIMEOUT, async {
+        let target = current_tab(slot, chrome, &page.url).await?;
+        let tab = session(slot, chrome, &target).await?;
+        let frames = chrome
+            .send(Some(&tab), "Page.getFrameTree", json!({}))
+            .await?;
+        let tree = &frames["frameTree"];
+        let urls = frame_urls(tree);
+        if urls[0] != page.url
+            || urls
+                .iter()
+                .any(|url| screen::host(url).is_some_and(screen::payment_host))
+        {
+            return Ok(None);
+        }
+        let mut view = viewport(chrome, &tab).await?;
+        let found = mark_target(chrome, &tab, page, plan, &tree["frame"]["id"], &view).await?;
+        if let Some((node, mut rect)) = found {
+            if !view.shows(&rect) {
+                chrome
+                    .send(
+                        Some(&tab),
+                        "DOM.scrollIntoViewIfNeeded",
+                        json!({ "backendNodeId": node }),
+                    )
+                    .await?;
+                view = viewport(chrome, &tab).await?;
+                rect = node_rect(chrome, &tab, node).await.unwrap_or(rect);
+            }
+            chrome.send(Some(&tab), "DOM.enable", json!({})).await?;
+            chrome.send(Some(&tab), "Overlay.enable", json!({})).await?;
+            marked = Some(tab.clone());
+            let red = |a: f64| json!({ "r": 255, "g": 59, "b": 48, "a": a });
+            chrome
+                .send(
+                    Some(&tab),
+                    "Overlay.highlightRect",
+                    json!({
+                        "x": (rect[0] - MARK_MARGIN).round() as i64,
+                        "y": (rect[1] - MARK_MARGIN).round() as i64,
+                        "width": (rect[2] + 2.0 * MARK_MARGIN).round() as i64,
+                        "height": (rect[3] + 2.0 * MARK_MARGIN).round() as i64,
+                        "color": red(0.25),
+                        "outlineColor": red(1.0),
+                    }),
+                )
+                .await?;
+        }
+        capture(chrome, &tab, &view).await
+    })
+    .await;
+    if let Some(tab) = marked {
+        let _ = chrome
+            .send(Some(&tab), "Overlay.hideHighlight", json!({}))
+            .await;
+        let _ = chrome.send(Some(&tab), "Overlay.disable", json!({})).await;
+    }
+    match taken {
+        Ok(Ok(picture)) => picture,
+        Ok(Err(e)) => {
+            eprintln!(
+                "mphd: cannot take a picture of the page of `{}`: {e:#}",
+                slot.bot
+            );
+            None
+        }
+        Err(_) => None,
+    }
 }
 
 /// Sends the tab's frames to whoever watches, until stopped.
@@ -852,7 +1138,7 @@ impl Hub {
         if rule == Rule::Refuse {
             bail!("`{tool}` is never done for a bot; ask the user to do it themselves");
         }
-        let (judgement, url) = {
+        let (judgement, url, picture) = {
             let mut run = slot.run.lock().await;
             let plan = screen::plan(tool, arguments).map_err(anyhow::Error::msg)?;
             let server = self.browser_run(&slot, app, &mut run).await?;
@@ -869,7 +1155,14 @@ impl Hub {
                 },
                 judgement => judgement,
             };
-            (judgement, page.url)
+            // A page that takes payments is never shown.
+            let picture = match judgement {
+                Judgement::Ask { .. } if !payment && !page.asks_for_card() => {
+                    picture(&slot, &chrome, &page, &plan).await
+                }
+                _ => None,
+            };
+            (judgement, page.url, picture)
         };
         match judgement {
             Judgement::Allow => {}
@@ -877,7 +1170,13 @@ impl Hub {
             // The browser is not held while the user thinks.
             Judgement::Ask { title, detail } => {
                 match self
-                    .ask(Some(bot), format!("{NAME}: {title}"), detail, Some(url))
+                    .ask_with_picture(
+                        Some(bot),
+                        format!("{NAME}: {title}"),
+                        detail,
+                        Some(url),
+                        picture,
+                    )
                     .await
                 {
                     Verdict::Allowed => {}

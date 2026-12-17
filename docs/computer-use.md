@@ -336,8 +336,32 @@ Where the build differs from the plan above, or settles what it left open.
   instructions state the rules.
 - **Approvals.** Title `browser: Submit "Request a quote" on <host>`; the
   detail has the page's address, the element and the form's fields
-  (password and card fields as `•••`). No picture yet: that comes with the
-  apps' approval card.
+  (password and card fields as `•••`).
+- **Approval pictures.** A browser approval also carries
+  `Approval::picture` (`ApprovalPicture { jpeg, width, height }`, the JPEG
+  in base64): the bot's tab as it is when the hub asks, with the element
+  the action decides on marked by a red box. That element is the one of the
+  last click or Enter (what sends), else of the last act; the hub finds it
+  by role and name (`Accessibility.queryAXTree`), and of several alike
+  takes the one nearest the box the snapshot gave its ref, else the first
+  in view, scrolling it into view if none is. The mark is drawn by the
+  browser's own overlay (`Overlay.highlightRect`, 4 px around the
+  element's border box), which the page's scripts can neither see nor
+  change, and taken off right after `Page.captureScreenshot`. The picture
+  is the viewport only, at most 800 px wide, JPEG at quality 70, then 45,
+  then smaller at 40, and at most 96 KiB (`MAX_APPROVAL_PICTURE_BYTES`);
+  one that does not fit is left out. A list of approvals carries at most
+  512 KiB of pictures: the oldest keep theirs, newer ones go without until
+  some are answered. An action with no element (uploading, accepting a
+  dialog) shows the page unmarked.
+- **Never pictured.** A page whose host or any frame's host is a payment
+  site, or whose snapshot has a card or bank field (such a page is not
+  acted on anyway, so it never asks); a tab that no longer shows the page
+  the bot was judged on; and anything when the picture fails or takes over
+  5 seconds. The approval then goes out without a picture, with the same
+  title and detail. Pictures are not stored: they live only as long as the
+  approval waits. The field is optional both ways, so older devices ignore
+  it and older hubs send none; it needs no new protocol version.
 - **Endpoint.** One client at a time; a new one replaces the old, whose
   sessions are detached. A client only sees and uses its own sessions; the
   hub's session is refused to it.
@@ -357,7 +381,9 @@ Where the build differs from the plan above, or settles what it left open.
   KEY`, `scroll X Y DY` and `open URL` lines and hands back at the end of
   its input; `--forget` deletes the profile.
 - **Tests.** `cargo test -p mphantd --test hub browser::` runs the rules,
-  the endpoint, watching and taking over against a scripted Playwright MCP
+  the approval picture (marked before the screenshot and unmarked after,
+  scaled to 800 px, left out when the screenshot fails), the endpoint,
+  watching and taking over against a scripted Playwright MCP
   and a scripted Chromium (`crates/mphantd/tests/fixtures/browser/`), and
   the scripted task: a text-only scripted model behind chat completions
   reads the page, types a name and clicks "Request a quote", which waits
@@ -383,8 +409,9 @@ Where the build differs from the plan above, or settles what it left open.
   to `BrowserFrame::width`/`height`), with an address field for
   `Navigate`; Hand back calls `hand_back`. Show the chat line "You took
   over the browser."
-- Show browser approvals like other approvals; the page picture with the
-  element marked needs the hub to send one, not built yet.
+- Show browser approvals like other approvals, with `Approval::picture`
+  when there is one (the mark is already drawn in it); not exposed by the
+  FFI yet.
 - Offer "Forget this browser" (`forget_browser`) in a bot's settings, and
   "Sign in to a site for this bot" as a take-over started by the user.
 - Check the hub's protocol (9) before offering any of it; older hubs refuse
