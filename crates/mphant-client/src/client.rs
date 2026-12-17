@@ -245,6 +245,25 @@ impl Client {
             .map_err(|_| lost())?;
         answer.await.map_err(|_| lost())?
     }
+
+    /// Shows a notice on every device connected to the hub, this one
+    /// included, which hears it through [`Observer::notice`]. Answers with
+    /// the notice's [`Notice::id`], which tells it from another device's
+    /// notice with the same words; none from a hub too old to name it. The
+    /// outer error is the connection's, the inner one the hub's refusal in
+    /// its words.
+    pub async fn notify(&self, title: String, body: String) -> Result<Result<Option<u64>, String>> {
+        notice_shown(self.call(Command::Notify { title, body }).await?)
+    }
+}
+
+/// The notice a [`Command::Notify`] showed, from the hub's answer to it.
+fn notice_shown(answer: ServerMessage) -> Result<Result<Option<u64>, String>> {
+    match answer {
+        ServerMessage::Done { notice, .. } => Ok(Ok(notice)),
+        ServerMessage::Failed { message, .. } => Ok(Err(message)),
+        other => Err(Error::Protocol(format!("a notice answered with {other:?}"))),
+    }
 }
 
 impl Client {
@@ -658,4 +677,28 @@ async fn pump(
         observer.browser_closed(bot);
     }
     Ended::Lost(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notify_answers_with_the_notice_it_showed() {
+        let done = |notice| ServerMessage::Done { id: 3, notice };
+        assert_eq!(notice_shown(done(Some(17))).unwrap(), Ok(Some(17)));
+        // An older hub does not name it.
+        assert_eq!(notice_shown(done(None)).unwrap(), Ok(None));
+        let refusal = ServerMessage::Failed {
+            id: 3,
+            message: "no".into(),
+            refusal: None,
+        };
+        assert_eq!(notice_shown(refusal).unwrap(), Err("no".to_owned()));
+        let other = ServerMessage::Text {
+            id: 3,
+            text: "x".into(),
+        };
+        assert!(matches!(notice_shown(other), Err(Error::Protocol(_))));
+    }
 }
