@@ -287,10 +287,11 @@ clients that may call a bot's tools, each with its kind (`token` or
 - **Remote MCP on, but useless:** the relay did not say when the hub
   registered that it is one you deployed yourself, so it carries no MCP; or
   no client has a token or an OAuth registration.
-- **A client whose bot is gone.** Removing a bot leaves its clients; their
-  calls fail, and a bot made again under that name would be open to them.
-  The fix is `mphd mcp token revoke <client>` or `mphd mcp oauth revoke
-  <client>`.
+- **A client whose bot is gone.** `mph bot remove` revokes a bot's clients,
+  so this is a bot whose directory was deleted by hand. Their calls fail,
+  and a bot made again under that name refuses their tokens, since a client
+  is bound to the bot it was made for, not its name. The fix is `mphd mcp
+  token revoke <client>` or `mphd mcp oauth revoke <client>`.
 - **A file that cannot be read:** `relay.toml`, `mcp-clients.json` or
   `mcp-oauth.json`.
 

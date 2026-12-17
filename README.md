@@ -624,7 +624,26 @@ issued for, so one from a sign-in on loopback is refused through the relay.
 mphd mcp oauth new chatgpt --bot pal --tools remember --redirect https://example.com/callback
 mphd mcp oauth list                       # clients and how many grants each holds
 mphd mcp oauth revoke chatgpt             # ends its grants too
+mphd relay mcp status --json              # on or off, the URL, and every client
 ```
+
+`mphd relay mcp status` lists every client with its bot and whether it
+holds a token or signs in with OAuth; `--json` prints the same as one JSON
+object. No token, secret or digest is shown.
+
+A client is bound to the bot it was made for, not to its name. `mph bot
+remove`, or importing a bot in its place, revokes every token and OAuth
+client of that bot with their grants; a bot deleted by hand and made again
+under the same name refuses the old clients' tokens. A token from
+Miniphant 0.1.3 or earlier is kept only while its bot's directory is older
+than the token, and refused where the file system cannot say; make it
+again with `mphd mcp token revoke` and `mphd mcp token new`. See
+[docs/remote-mcp.md](docs/remote-mcp.md).
+
+<!-- Stale clients in `mphd mcp token list` / `mphd mcp oauth list`: today
+both list every client as stored, including one whose bot is gone;
+`mphd doctor` is what warns about those. Document the marking here when it
+lands. -->
 
 `~/.mphant/connectors.toml`, in the shape of the built-in
 [catalogue](crates/mphantd/connectors.toml), adds connectors or replaces

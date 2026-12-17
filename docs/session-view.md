@@ -382,8 +382,14 @@ asked for, stopping when none does.
   `activeLeafId` names (`null`: no leaf; unknown: the last entry without
   one). Going on from an entry off that path (`/tree`) is a branch switch,
   as above. An entry whose parent was not read follows the leaf; a repeated
-  id is skipped. Read from omp's published format and synthetic fixtures;
-  a branch switch was not recorded live.
+  id is skipped. A `compaction` entry shows as a finished `compact` step
+  and a `branch_summary` (the summary `/tree` writes of the branch left) as
+  a `branch summary` step, in place of the summary text. A `/clear`
+  (`reset_boundary`) ends the conversation before it on its branch:
+  `SessionCleared`, then what follows it, even messages whose entries the
+  hub no longer holds. Back on a branch without that `/clear`, what came
+  before it is the conversation again. Read from omp's published format and
+  synthetic fixtures; a branch switch was not recorded live.
 
 ## Milestones
 
