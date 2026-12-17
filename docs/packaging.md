@@ -245,10 +245,19 @@ notification went through the portal, and Allow on it sent the mail. A
 call played and recorded through PulseAudio (null sinks), with Speaking,
 Muted and End. With a hub and herdr on the same machine, **Use the hub on
 this computer** paired through the host's `mphd`, and a local session's
-terminal attached through `flatpak-spawn --host`. On x86_64 the bundle
-has not been built: the Mac's Docker emulates x86_64, which builds VTE
-very slowly and cannot run `rustc`; the release workflow builds it on an
-x86_64 runner.
+terminal attached through `flatpak-spawn --host`. The release workflow
+builds the x86_64 bundle on an x86_64 runner; on an arm64 machine
+`packaging/linux/flatpak-x86_64.sh` builds it (see below).
+
+The x86_64 bundle, built that way, was tried in an x86_64 Debian 13
+container on the Mac's Docker, that is under emulation
+(`packaging/linux/test/flatpak-x86_64.sh`): it installed with `flatpak
+install --user --bundle`, and the app opened its window (No machines yet,
+Add machine) in the session of `linux/test/session.sh`. The emulator
+cannot create namespaces and flatpak's seccomp filter only allows x86_64
+system calls, so that container sandboxes the app with the arm64 `bwrap`,
+without the filter. Pairing, calls and terminals have not been tried in
+it, nor the bundle on an x86_64 computer.
 
 ## The Android app
 
@@ -303,8 +312,29 @@ cargo zigbuild --release --locked -p mphantd -p mphant --target aarch64-unknown-
 The arm64 Flatpak is built in a Docker container from
 `linux/test/Dockerfile`, privileged so that `flatpak-builder` can sandbox
 its builds, with the commands under [The Linux app](#the-linux-app). The
-Mac's Docker cannot build the x86_64 one in reasonable time, so 0.1.0
-has none.
+Mac's Docker emulates x86_64 with an emulator that cannot run `rustc`, so
+0.1.0 has no x86_64 one. `packaging/linux/flatpak-x86_64.sh` builds it
+in the same kind of container, leaving
+`linux/target/Miniphant-<version>-linux-x86_64.flatpak`
+(`MPH_VERSION=v1.2.3` sets the version):
+
+1. VTE: `flatpak-builder --arch=x86_64` with the x86_64 GNOME SDK's own
+   compiler, under emulation. About 7 minutes the first time, then from
+   `flatpak-builder`'s cache in `linux/target/flatpak-x86_64/state`.
+2. The app: `cargo build --target x86_64-unknown-linux-gnu`, natively,
+   linked by `x86_64-linux-gnu-gcc` against the x86_64 SDK (bind-mounted
+   as a sysroot's `/usr`) and that VTE (its `/app`).
+3. The bundle: `flatpak-builder --arch=x86_64` with the manifest's
+   `miniphant` module replaced by one that installs the binary from 2
+   (the only emulated commands are `install`), then `flatpak
+   build-bundle --arch=x86_64`.
+
+The x86_64 runtimes stay in the Docker volume `miniphant-flatpak-x86_64`
+and the crates in `miniphant-cargo`; with them and VTE cached a build takes
+about 3 minutes.
+`packaging/linux/test/flatpak-x86_64.sh <bundle>` tries the result as
+described under [The Linux app](#the-linux-app) and leaves
+`linux/target/flatpak-x86_64/screenshot.png`.
 
 Each archive is a directory `miniphant-hub-<version>-<os>-<arch>` holding
 `mphd`, `mph`, `LICENSE` and `README.md`. Pack it with

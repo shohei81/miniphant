@@ -137,4 +137,5 @@ a change of engine and a scripted voice model. Tried that way:
 - the Flatpak (see `docs/packaging.md`).
 
 Not done yet: a call with a real microphone and a real voice model, and
-the Flatpak on x86_64.
+the x86_64 Flatpak on an x86_64 computer (it has only run under
+emulation, see `docs/packaging.md`).

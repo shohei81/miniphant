@@ -104,7 +104,8 @@ What it cannot do, it says:
 - Without `flatpak` it skips the app; install flatpak
   (`sudo apt install flatpak`, `sudo dnf install flatpak`) and run it again.
 - The releases have a Flatpak for arm64 only so far. On x86_64 build it from
-  source ([packaging.md](packaging.md#the-linux-app)).
+  source ([packaging.md](packaging.md#the-linux-app)), or on an arm64 machine
+  with Docker with `packaging/linux/flatpak-x86_64.sh`.
 - Without a systemd user session (a container, some WSL setups) run it with
   `--no-service` and start `mphd` yourself.
 
