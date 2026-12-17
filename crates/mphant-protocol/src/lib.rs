@@ -953,7 +953,7 @@ pub enum ProblemKind {
     RateLimited,
     /// The engine could not be reached, or the connection broke.
     Network,
-    /// The provider failed or is overloaded on its side.
+    /// The harness or its provider is not responding, failed, or is overloaded.
     Unavailable,
     /// The provider does not know the model the bot is set to use.
     UnknownModel,
