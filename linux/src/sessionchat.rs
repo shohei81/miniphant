@@ -14,7 +14,7 @@ use mphant_client::turn;
 use mphant_protocol::{ChatMessage, Command, ServerMessage};
 
 use crate::app::App;
-use crate::chat::{self, Entry};
+use crate::conversation::{self, Entry};
 use crate::model::SessionRef;
 use crate::session::KEYS;
 use crate::widgets::{self, Pill, SearchField};
@@ -388,7 +388,7 @@ impl SessionChat {
             .button
             .set_visible(control && !efforts.is_empty());
         let chosen = self.chosen.borrow().clone();
-        let drawn = chat::hash(&(control, harness, &chosen));
+        let drawn = conversation::hash(&(control, harness, &chosen));
         if !control || self.turn_drawn.replace(drawn) == drawn {
             return;
         }
@@ -531,11 +531,11 @@ impl SessionChat {
 
     /// `working`: the session's turn still runs.
     fn draw_entries(&self, messages: &[ChatMessage], working: bool) {
-        let entries = chat::grouping(messages, working);
+        let entries = conversation::grouping(messages, working);
         let mut drawn = self.drawn.borrow_mut();
         let mut changed = false;
         for (index, entry) in entries.iter().enumerate() {
-            let signature = chat::hash(&(
+            let signature = conversation::hash(&(
                 entry
                     .messages()
                     .iter()
@@ -549,8 +549,8 @@ impl SessionChat {
             {
                 continue;
             }
-            let (widget, labels) = chat::draw_plain(entry);
-            widget.set_tooltip_text(Some(&chat::time_of(&entry.messages()[0])));
+            let (widget, labels) = conversation::draw_plain(entry);
+            widget.set_tooltip_text(Some(&conversation::time_of(&entry.messages()[0])));
             let fresh = Drawn {
                 first: entry.first(),
                 signature,
@@ -635,7 +635,7 @@ impl SessionChat {
         let at = self.search.borrow().at.min(total.saturating_sub(1));
         let current = (total > 0).then(|| total - 1 - at);
         self.search_field.show_count(total, current.map(|_| at));
-        chat::paint(&found, current);
+        conversation::paint(&found, current);
         if scroll && let Some(index) = current {
             let label = found[index].0.clone();
             let scroller = self.scroller.clone();

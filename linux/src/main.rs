@@ -3,12 +3,14 @@
 
 mod actions;
 mod app;
+mod approval;
 mod assistant;
 mod audio;
 mod browser;
 mod call;
 mod chat;
 mod connectors;
+mod conversation;
 mod host;
 mod hub;
 mod inbox;

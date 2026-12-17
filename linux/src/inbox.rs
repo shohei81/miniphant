@@ -197,8 +197,14 @@ impl InboxPage {
             let mut cards = self.cards.borrow_mut();
             cards.clear();
             for (index, (machine, approval)) in approvals.iter().enumerate() {
-                let card =
-                    crate::chat::approval_card(app, &state, machine, approval, index == 0, true);
+                let card = crate::approval::approval_card(
+                    app,
+                    &state,
+                    machine,
+                    approval,
+                    index == 0,
+                    true,
+                );
                 self.column.append(&card);
                 cards.insert(
                     InboxItem::Approval(machine.id.clone(), approval.id),
