@@ -1,6 +1,9 @@
 //! `mph status`: a real hub, the real `mph`, and a request that waits for
 //! the user.
 
+#[path = "../../mphantd/tests/fakes/mod.rs"]
+mod fakes;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Output};
 use std::time::Duration;
@@ -14,28 +17,6 @@ use tokio::net::TcpListener;
 use tokio::time::timeout;
 
 const WAIT: Duration = Duration::from_secs(10);
-
-/// An app whose one tool sends, so calling it waits for the user.
-const FAKE_APP: &str = r#"
-import json, sys
-for line in sys.stdin:
-    message = json.loads(line)
-    if "id" not in message:
-        continue
-    method = message.get("method")
-    if method == "initialize":
-        result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "fake", "version": "1"}}
-    elif method == "tools/list":
-        result = {"tools": [{"name": "send_mail", "description": "Send a mail",
-                             "inputSchema": {"type": "object"}}]}
-    elif method == "tools/call":
-        result = {"content": [{"type": "text", "text": "sent"}]}
-    else:
-        result = {}
-    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}) + "\n")
-    sys.stdout.flush()
-"#;
 
 /// A private directory removed when the test ends.
 struct Home(PathBuf);
@@ -79,10 +60,10 @@ async fn status_shows_the_hub_and_what_waits_with_the_commands_that_answer() {
     let client = home.0.join("client");
     std::fs::create_dir_all(&hub_home).unwrap();
     std::fs::create_dir_all(&client).unwrap();
-    std::fs::write(hub_home.join("fake_app.py"), FAKE_APP).unwrap();
+    // An app whose one tool sends, so calling it waits for the user.
     let apps = format!(
-        "[[app]]\nname = \"mail\"\ncommand = [\"python3\", {:?}]\n",
-        hub_home.join("fake_app.py"),
+        "[[app]]\nname = \"mail\"\ncommand = {}\n",
+        fakes::toml_command::<&str>("app-sender", &[]),
     );
     std::fs::write(hub_home.join("apps.toml"), apps).unwrap();
 

@@ -26,6 +26,7 @@ use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::timeout;
 
+mod fakes;
 #[path = "common/hub.rs"]
 mod support;
 use support::*;

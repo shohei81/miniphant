@@ -1,12 +1,9 @@
 //! A remote agent (#72): OpenAI's Agents API, with a scripted server
-//! (`fixtures/agents.py`) in its place. The conformance suite runs it
+//! (the stand-in `agents` of `fakes`) in its place. The conformance suite runs it
 //! through the cases every engine goes through; these are what only a
 //! remote agent does.
 
 use super::*;
-
-/// The scripted Agents API; see the file.
-const FAKE_AGENTS: &str = include_str!("../fixtures/agents.py");
 
 /// Starts the scripted Agents API, which logs what it receives to
 /// `agents.log`, and creates the bot `pal` on it with `settings` (its
@@ -17,28 +14,14 @@ pub(super) async fn create_agents_bot(
     home: &Path,
     settings: &str,
 ) -> tokio::process::Child {
-    std::fs::write(home.join("fake_agents.py"), FAKE_AGENTS).unwrap();
-    let mut server = tokio::process::Command::new("python3")
-        .arg(home.join("fake_agents.py"))
-        .arg(home.join("agents.log"))
-        .stdout(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let mut port = String::new();
-    let mut stdout = BufReader::new(server.stdout.take().unwrap());
-    timeout(WAIT, stdout.read_line(&mut port))
-        .await
-        .unwrap()
-        .unwrap();
+    let (server, port) = serve_fake("agents", &[&home.join("agents.log")]).await;
     let created = client
         .call(create_bot("pal", "opencode", None))
         .await
         .unwrap();
     assert!(matches!(created, ServerMessage::Done { .. }), "{created:?}");
     let manifest = format!(
-        "title = \"Pal\"\nengine = \"openai-agents\"\n{settings}\nbase_url = \"http://127.0.0.1:{}/v1\"\n",
-        port.trim()
+        "title = \"Pal\"\nengine = \"openai-agents\"\n{settings}\nbase_url = \"http://127.0.0.1:{port}/v1\"\n",
     );
     std::fs::write(home.join("bots/pal/bot.toml"), manifest).unwrap();
     let vault = Vault {

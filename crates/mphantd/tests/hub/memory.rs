@@ -133,8 +133,9 @@ async fn memory_is_read_and_replaced_from_a_device() {
     );
 }
 
-/// Unpacks an archive with Python's zip reader, a program that is not the
-/// hub's own, and returns every file's path and content, by path.
+/// Unpacks an archive with a zip reader of the test's own, not the hub's,
+/// checking every entry's sum and size, and returns every file's path and
+/// content, by path.
 fn unzip(archive: &Path, into: &Path) -> Vec<(String, Vec<u8>)> {
     fn walk(root: &Path, dir: &Path, files: &mut Vec<(String, Vec<u8>)>) {
         for entry in std::fs::read_dir(dir).unwrap() {
@@ -152,20 +153,57 @@ fn unzip(archive: &Path, into: &Path) -> Vec<(String, Vec<u8>)> {
             }
         }
     }
-    let script = "import sys, zipfile\n\
-                  z = zipfile.ZipFile(sys.argv[1])\n\
-                  assert z.testzip() is None\n\
-                  z.extractall(sys.argv[2])\n";
-    let unpacked = std::process::Command::new("python3")
-        .args(["-c", script])
-        .args([archive, into])
-        .status()
-        .unwrap();
-    assert!(
-        unpacked.success(),
-        "Python cannot read {}",
-        archive.display()
-    );
+    std::fs::create_dir_all(into).unwrap();
+    let bytes = std::fs::read(archive).unwrap();
+    let cannot = || format!("cannot read {}", archive.display());
+    let u16_at = |at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize;
+    let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let end = (0..=bytes.len() - 22)
+        .rev()
+        .find(|&at| u32_at(at) == 0x0605_4b50)
+        .unwrap_or_else(|| panic!("{}", cannot()));
+    let mut at = u32_at(end + 16) as usize;
+    for _ in 0..u16_at(end + 10) {
+        assert_eq!(u32_at(at), 0x0201_4b50, "{}", cannot());
+        let method = u16_at(at + 10);
+        let sum = u32_at(at + 16);
+        let packed = u32_at(at + 20) as usize;
+        let size = u32_at(at + 24) as usize;
+        let name_len = u16_at(at + 28);
+        let name = std::str::from_utf8(&bytes[at + 46..at + 46 + name_len]).unwrap();
+        let local = u32_at(at + 42) as usize;
+        at += 46 + name_len + u16_at(at + 30) + u16_at(at + 32);
+        assert_eq!(u32_at(local), 0x0403_4b50, "{}", cannot());
+        let start = local + 30 + u16_at(local + 26) + u16_at(local + 28);
+        let stored = &bytes[start..start + packed];
+        let data = match method {
+            0 => stored.to_vec(),
+            8 => {
+                let mut data = Vec::new();
+                std::io::Read::read_to_end(
+                    &mut flate2::read::DeflateDecoder::new(stored),
+                    &mut data,
+                )
+                .unwrap_or_else(|e| panic!("{}: {e}", cannot()));
+                data
+            }
+            other => panic!("{}: method {other}", cannot()),
+        };
+        let mut crc = flate2::Crc::new();
+        crc.update(&data);
+        assert!(
+            data.len() == size && crc.sum() == sum,
+            "{}: {name}",
+            cannot()
+        );
+        let path = into.join(name);
+        if name.ends_with('/') {
+            std::fs::create_dir_all(&path).unwrap();
+        } else {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, data).unwrap();
+        }
+    }
     let mut files = Vec::new();
     walk(into, into, &mut files);
     files.sort();
@@ -355,7 +393,10 @@ async fn bot_moves_to_another_hub_with_what_it_keeps() {
     };
     assert_eq!(reasons.len(), 2, "{reasons:?}");
     assert!(
-        reasons[0].contains(r#"its engine is the command ["python3", "#),
+        reasons[0].contains(&format!(
+            "its engine is the command [{:?}, ",
+            fakes::exe().display().to_string()
+        )),
         "{reasons:?}"
     );
     assert!(
@@ -491,14 +532,71 @@ async fn bot_moves_to_another_hub_with_what_it_keeps() {
     );
 }
 
-fn craft(file: &Path, entries: &str) {
-    let script = format!("{ZIP_MAKER}{entries}\nz.close()\n");
-    let made = std::process::Command::new("python3")
-        .args(["-c", &script])
-        .arg(file)
-        .status()
-        .unwrap();
-    assert!(made.success(), "Python cannot write {entries}");
+/// An entry of a crafted archive: its name, its content and, for an entry
+/// that claims to be something else than a file, its Unix mode.
+type Entry = (String, Vec<u8>, Option<u32>);
+
+fn add(name: &str, data: impl Into<Vec<u8>>) -> Entry {
+    (name.into(), data.into(), None)
+}
+
+const BOT: &str = "title = \"Mail bot\"\nengine = \"openai\"\nmodel = \"gpt-5\"\n";
+
+/// Writes a zip archive at `file` the way no honest exporter would, with a
+/// writer of the test's own: `miniphant.toml`, then `entries`, deflated.
+fn craft(file: &Path, entries: &[Entry]) {
+    use std::io::Write;
+    let label = add("miniphant.toml", "format = 1\nname = \"mail\"\n");
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    let mut count: u16 = 0;
+    for (name, data, mode) in std::iter::once(&label).chain(entries) {
+        let mut deflate =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        deflate.write_all(data).unwrap();
+        let packed = deflate.finish().unwrap();
+        let mut crc = flate2::Crc::new();
+        crc.update(data);
+        let offset = out.len() as u32;
+        // Shared by the local and central headers: version needed, flags,
+        // deflated, 1980-01-01 00:00, then the sums and sizes.
+        let mut common = Vec::new();
+        common.extend(20u16.to_le_bytes());
+        common.extend(0u16.to_le_bytes());
+        common.extend(8u16.to_le_bytes());
+        common.extend(0u16.to_le_bytes());
+        common.extend(0x21u16.to_le_bytes());
+        common.extend(crc.sum().to_le_bytes());
+        common.extend((packed.len() as u32).to_le_bytes());
+        common.extend((data.len() as u32).to_le_bytes());
+        common.extend((name.len() as u16).to_le_bytes());
+        common.extend(0u16.to_le_bytes());
+        out.extend(0x0403_4b50u32.to_le_bytes());
+        out.extend(&common);
+        out.extend(name.as_bytes());
+        out.extend(&packed);
+        central.extend(0x0201_4b50u32.to_le_bytes());
+        // Made on Unix.
+        central.extend(((3u16 << 8) | 20).to_le_bytes());
+        central.extend(&common);
+        central.extend(0u16.to_le_bytes());
+        central.extend(0u16.to_le_bytes());
+        central.extend(0u16.to_le_bytes());
+        central.extend((mode.unwrap_or(0) << 16).to_le_bytes());
+        central.extend(offset.to_le_bytes());
+        central.extend(name.as_bytes());
+        count += 1;
+    }
+    let start = out.len() as u32;
+    out.extend(&central);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    out.extend([0; 4]);
+    out.extend(count.to_le_bytes());
+    out.extend(count.to_le_bytes());
+    out.extend((central.len() as u32).to_le_bytes());
+    out.extend(start.to_le_bytes());
+    out.extend(0u16.to_le_bytes());
+    std::fs::write(file, out).unwrap();
 }
 
 #[tokio::test]
@@ -512,50 +610,54 @@ async fn hostile_archives_are_refused() {
     };
 
     // Refused whoever vouches: these are not what an archive looks like.
-    let cases = [
+    let bot = || add("bot.toml", BOT);
+    let link = (
+        "files/passwd".to_owned(),
+        b"/etc/passwd".to_vec(),
+        Some(0o120777),
+    );
+    let many = std::iter::once(bot())
+        .chain((0..10000).map(|n| add(&format!("files/{n}"), "")))
+        .collect();
+    let cases: [(Vec<Entry>, &str); 9] = [
         (
-            "add('bot.toml', BOT)\nadd('../evil.txt', 'x')",
+            vec![bot(), add("../evil.txt", "x")],
             "`../evil.txt`, which is not a path inside a bot",
         ),
         (
-            "add('bot.toml', BOT)\nadd('files/../../../evil.txt', 'x')",
+            vec![bot(), add("files/../../../evil.txt", "x")],
             "which is not a path inside a bot",
         ),
         (
-            "add('bot.toml', BOT)\nadd('/evil.txt', 'x')",
+            vec![bot(), add("/evil.txt", "x")],
             "`/evil.txt`, which is not a path inside a bot",
         ),
+        (vec![bot(), link], "holds a link, `files/passwd`"),
         (
-            "add('bot.toml', BOT)\nadd('files/passwd', '/etc/passwd', 0o120777)",
-            "holds a link, `files/passwd`",
-        ),
-        (
-            "add('bot.toml', BOT)\nadd('files/.mphant/login', 'x')",
+            vec![bot(), add("files/.mphant/login", "x")],
             "which is not a file a bot gathers",
         ),
         (
-            "add('bot.toml', BOT)\nadd('MEMORY.md', 'a' * 300000)",
+            vec![bot(), add("MEMORY.md", "a".repeat(300000))],
             "`MEMORY.md` in the archive has more than 256 KiB",
         ),
+        (many, "holds more than 10000 entries"),
         (
-            "add('bot.toml', BOT)\nfor n in range(10000): add('files/%d' % n, '')",
-            "holds more than 10000 entries",
-        ),
-        (
-            "add('bot.toml', 'title = \"T\"\\nengine = \"emacs\"\\n')",
+            vec![add("bot.toml", "title = \"T\"\nengine = \"emacs\"\n")],
             "unknown engine `emacs`",
         ),
         (
-            "add('BOT.md', 'no definition')",
+            vec![add("BOT.md", "no definition")],
             "the archive has no bot.toml",
         ),
     ];
     for (entries, said) in cases {
-        craft(&file, entries);
+        craft(&file, &entries);
         let refused = import(&client, &file, trusting.clone()).await;
+        let names: Vec<&str> = entries.iter().take(3).map(|e| e.0.as_str()).collect();
         assert!(
             matches!(&refused, Err(TransferError::Refused(why)) if why.contains(said)),
-            "{entries}: {refused:?}"
+            "{names:?}: {refused:?}"
         );
     }
 
@@ -564,10 +666,13 @@ async fn hostile_archives_are_refused() {
     let ran = home.0.join("ran");
     craft(
         &file,
-        &format!(
-            "add('bot.toml', 'title = \"T\"\\nengine = \"mine\"\\ncommand = [\"touch\", \"{}\"]\\n')",
-            ran.display()
-        ),
+        &[add(
+            "bot.toml",
+            format!(
+                "title = \"T\"\nengine = \"mine\"\ncommand = [\"touch\", \"{}\"]\n",
+                ran.display()
+            ),
+        )],
     );
     let Imported::Untrusted { reasons } = import(&client, &file, ImportChoices::default())
         .await

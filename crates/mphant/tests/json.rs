@@ -2,6 +2,9 @@
 //! `mph notify`, `mph notices` and `mph approvals`: a real hub, a scripted
 //! herdr, the real `mph`, and the same shapes `mph status --json` prints.
 
+#[path = "../../mphantd/tests/fakes/mod.rs"]
+mod fakes;
+
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Output, Stdio};
@@ -18,28 +21,6 @@ use tokio::net::{TcpListener, UnixListener};
 use tokio::time::timeout;
 
 const WAIT: Duration = Duration::from_secs(10);
-
-/// An app whose one tool sends, so calling it waits for the user.
-const FAKE_APP: &str = r#"
-import json, sys
-for line in sys.stdin:
-    message = json.loads(line)
-    if "id" not in message:
-        continue
-    method = message.get("method")
-    if method == "initialize":
-        result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "fake", "version": "1"}}
-    elif method == "tools/list":
-        result = {"tools": [{"name": "send_mail", "description": "Send a mail",
-                             "inputSchema": {"type": "object"}}]}
-    elif method == "tools/call":
-        result = {"content": [{"type": "text", "text": "sent"}]}
-    else:
-        result = {}
-    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}) + "\n")
-    sys.stdout.flush()
-"#;
 
 /// A private directory removed when the test ends, with a hub's home and a
 /// device's.
@@ -404,10 +385,10 @@ async fn notify_prints_its_own_notice_among_others_with_the_same_words() {
 async fn sessions_bots_and_approvals_print_the_shapes_status_does() {
     let home = Home::new("full");
     let hub = home.hub();
-    std::fs::write(hub.join("fake_app.py"), FAKE_APP).unwrap();
+    // An app whose one tool sends, so calling it waits for the user.
     let apps = format!(
-        "[[app]]\nname = \"mail\"\ncommand = [\"python3\", {:?}]\n",
-        hub.join("fake_app.py"),
+        "[[app]]\nname = \"mail\"\ncommand = {}\n",
+        fakes::toml_command::<&str>("app-sender", &[]),
     );
     std::fs::write(hub.join("apps.toml"), apps).unwrap();
     start_herdr(&hub.join("herdr.sock"));

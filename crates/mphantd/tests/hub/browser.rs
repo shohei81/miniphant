@@ -29,25 +29,15 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::*;
 
-/// A scripted Chromium; see the file.
-const FAKE_CHROME: &str = include_str!("../fixtures/browser/chrome.py");
-
-/// A scripted Playwright MCP; see the file.
-const FAKE_PLAYWRIGHT: &str = include_str!("../fixtures/browser/playwright.py");
-
-/// Puts the scripted browser and server in `home` and adds the connector,
-/// as the bot `shop` may use it.
+/// Puts the scripted browser and server of `fakes` in `home` and adds the
+/// connector, as the bot `shop` may use it.
 pub(super) fn install(home: &Path, with_chrome: bool) {
     if with_chrome {
-        let chrome = home.join("fake-chrome");
-        std::fs::write(&chrome, FAKE_CHROME).unwrap();
-        std::fs::set_permissions(&chrome, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fakes::install_chrome(home);
     }
-    std::fs::write(home.join("fake_playwright.py"), FAKE_PLAYWRIGHT).unwrap();
     let catalogue = format!(
-        "[[connector]]\nname = \"browser\"\ntitle = \"Browser\"\ndescription = \"A browser\"\nkind = \"browser\"\ncommand = [\"python3\", {:?}, {:?}]\nask = [\"browser_file_upload\"]\nallow = [\"browser_*\"]\n",
-        home.join("fake_playwright.py"),
-        home,
+        "[[connector]]\nname = \"browser\"\ntitle = \"Browser\"\ndescription = \"A browser\"\nkind = \"browser\"\ncommand = {}\nask = [\"browser_file_upload\"]\nallow = [\"browser_*\"]\n",
+        fakes::toml_command("playwright", &[home.display().to_string()]),
     );
     std::fs::write(home.join("connectors.toml"), catalogue).unwrap();
 }
@@ -453,29 +443,13 @@ async fn an_approvals_picture_shrinks_to_fit_and_is_left_out_when_it_never_comes
     assert!(!calls(&home.0).contains("e6"));
 }
 
-/// A scripted text-only model; see the file.
-const SHOPPER: &str = include_str!("../fixtures/browser/shopper.py");
-
 #[tokio::test]
 async fn a_text_only_model_fills_in_a_form_and_waits_at_the_submit() {
     let (home, user, mut seen, _, _) = shop("browser-model").await;
-    std::fs::write(home.0.join("shopper.py"), SHOPPER).unwrap();
-    let mut model = tokio::process::Command::new("python3")
-        .arg(home.0.join("shopper.py"))
-        .arg(home.0.join("model.log"))
-        .stdout(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let mut port = String::new();
-    let mut stdout = BufReader::new(model.stdout.take().unwrap());
-    timeout(WAIT, stdout.read_line(&mut port))
-        .await
-        .unwrap()
-        .unwrap();
+    // A scripted text-only model; see `fakes`.
+    let (_model, port) = serve_fake("shopper", &[&home.0.join("model.log")]).await;
     let manifest = format!(
-        "title = \"Shop\"\nengine = \"mine\"\nmodel = \"text-only\"\nkey = \"llm\"\nbase_url = \"http://127.0.0.1:{}/v1\"\n",
-        port.trim()
+        "title = \"Shop\"\nengine = \"mine\"\nmodel = \"text-only\"\nkey = \"llm\"\nbase_url = \"http://127.0.0.1:{port}/v1\"\n",
     );
     std::fs::write(home.0.join("bots/shop/bot.toml"), manifest).unwrap();
     let vault = Vault {

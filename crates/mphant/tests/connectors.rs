@@ -4,7 +4,9 @@
 //! each entry's own tool names (see `crates/mphantd/tests/hub/connectors.rs`
 //! for the sign-ins and calls).
 
-use std::os::unix::fs::PermissionsExt;
+#[path = "../../mphantd/tests/fakes/mod.rs"]
+mod fakes;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Output};
 use std::time::Duration;
@@ -17,8 +19,6 @@ use mphantd::{Config, devices};
 use tokio::net::TcpListener;
 
 const CATALOGUE: &str = include_str!("../../mphantd/connectors.toml");
-const SERVICE: &str = include_str!("../../mphantd/tests/fixtures/connectors/service.py");
-const FAKE_CHROME: &str = include_str!("../../mphantd/tests/fixtures/browser/chrome.py");
 const DRIFT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../scripts/connectors-drift.sh"
@@ -86,11 +86,7 @@ async fn every_catalogue_entry_is_added_checked_and_compared_through_mph() {
     let client = home.0.join("client");
     std::fs::create_dir_all(&hub_home).unwrap();
     std::fs::create_dir_all(&client).unwrap();
-    let script = hub_home.join("fake_service.py");
-    std::fs::write(&script, SERVICE).unwrap();
-    let chrome = hub_home.join("fake-chrome");
-    std::fs::write(&chrome, FAKE_CHROME).unwrap();
-    std::fs::set_permissions(&chrome, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fakes::install_chrome(&hub_home);
 
     // Every entry the hub does not serve itself is served by the scripted
     // server, which lists its tools; one of them has drifted: a read is
@@ -151,13 +147,8 @@ async fn every_catalogue_entry_is_added_checked_and_compared_through_mph() {
         for key in ["url", "headers", "env", "oauth", "secret", "requires"] {
             table.remove(key);
         }
-        let command = [
-            "python3".to_owned(),
-            script.display().to_string(),
-            config.display().to_string(),
-            "stdio".to_owned(),
-        ];
-        table.insert("command".into(), command.to_vec().into());
+        let command = fakes::command("service", &[config.display().to_string().as_str(), "stdio"]);
+        table.insert("command".into(), command.into());
         over.push(toml::Value::Table(table));
     }
     let mut file = toml::Table::new();

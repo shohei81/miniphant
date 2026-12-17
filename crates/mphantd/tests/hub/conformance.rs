@@ -513,7 +513,7 @@ conformance! {
     real: Real;
 }
 
-/// The scripted ACP harness, `FAKE_AGENT`.
+/// The scripted ACP harness, the stand-in `agent` of `fakes`.
 struct Harness;
 
 impl Script for Harness {
@@ -606,7 +606,8 @@ impl Script for Harness {
     }
 }
 
-/// The scripted provider, `FAKE_PROVIDER`, with the app `mail` for tools.
+/// The scripted provider, the stand-in `provider` of `fakes`, with the app
+/// `mail` for tools.
 struct Provider {
     _server: tokio::process::Child,
 }
@@ -697,7 +698,7 @@ impl Script for Provider {
     }
 }
 
-/// The scripted Agents API, `fixtures/agents.py`, with the app `mail` for
+/// The scripted Agents API, the stand-in `agents` of `fakes`, with the app `mail` for
 /// tools: a remote agent made from a model.
 struct Remote {
     _server: tokio::process::Child,
@@ -890,7 +891,6 @@ impl Script for Real {
 
     fn change_engine(&self, home: &Path) {
         // To the scripted harness, which logs what it is handed.
-        std::fs::write(home.join("fake_agent.py"), FAKE_AGENT).unwrap();
         point_at_fake_agent(home, "");
     }
 

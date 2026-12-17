@@ -466,7 +466,6 @@ async fn a_bot_stays_the_same_bot_when_its_engine_or_model_changes() {
 
     // Provider to harness. A new session, told who the bot is, what it
     // remembers, and the conversation so far.
-    std::fs::write(home.0.join("fake_agent.py"), FAKE_AGENT).unwrap();
     point_at_fake_agent(&home.0, "");
     assert_eq!(now_answered_by(&mut seen).await, "Now answered by fake.");
     client.call(say("still you?")).await.unwrap();

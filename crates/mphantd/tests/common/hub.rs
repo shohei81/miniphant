@@ -353,49 +353,13 @@ pub(crate) fn create_bot(name: &str, engine: &str, cwd: Option<&str>) -> Command
     }
 }
 
-/// An MCP server with four tools that logs every call it receives and
-/// answers with the secret it was started with.
-pub(crate) const FAKE_APP: &str = r#"
-import json, os, sys
-TOOLS = [
-    {"name": "read_note", "description": "Read a note", "inputSchema": {"type": "object"}},
-    {"name": "send_mail", "description": "Send a mail", "inputSchema": {"type": "object"}},
-    {"name": "pay_invoice", "description": "Pay", "inputSchema": {"type": "object"}},
-    {"name": "wipe", "description": "Erase the mailbox", "inputSchema": {"type": "object"},
-     "annotations": {"destructiveHint": True}},
-    {"name": "list_folders", "description": "List folders", "inputSchema": {"type": "object"}},
-    {"name": "create_folder", "description": "Create a folder", "inputSchema": {"type": "object"}},
-]
-for line in sys.stdin:
-    message = json.loads(line)
-    if "id" not in message:
-        continue
-    method = message.get("method")
-    if method == "initialize":
-        result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "fake", "version": "1"}}
-    elif method == "tools/list":
-        result = {"tools": TOOLS}
-    elif method == "tools/call":
-        params = message["params"]
-        with open(sys.argv[1], "a") as log:
-            log.write(params["name"] + " " + json.dumps(params["arguments"], sort_keys=True) + "\n")
-        text = params["name"] + " ok token=" + os.environ.get("MAIL_TOKEN", "")
-        text += "\u00e9" * params["arguments"].get("pad", 0)
-        result = {"content": [{"type": "text", "text": text}]}
-    else:
-        result = {}
-    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}) + "\n")
-    sys.stdout.flush()
-"#;
-
-/// Configures the app `mail` on the hub in `home`, with its token in the vault.
+/// Configures the app `mail` on the hub in `home`, the scripted MCP server
+/// of [`fakes`] that logs its calls to `calls.log`, with its token in the
+/// vault.
 pub(crate) fn install_app(home: &Path) {
-    std::fs::write(home.join("fake_app.py"), FAKE_APP).unwrap();
     let config = format!(
-        "[[app]]\nname = \"mail\"\ncommand = [\"python3\", {:?}, {:?}]\n[app.env]\nMAIL_TOKEN = \"vault:mail\"\n",
-        home.join("fake_app.py"),
-        home.join("calls.log"),
+        "[[app]]\nname = \"mail\"\ncommand = {}\n[app.env]\nMAIL_TOKEN = \"vault:mail\"\n",
+        fake_app(home),
     );
     std::fs::write(home.join("apps.toml"), config).unwrap();
     let vault = Vault {
@@ -403,6 +367,11 @@ pub(crate) fn install_app(home: &Path) {
         backend: Backend::File,
     };
     vault.set("mail", "s3cret").unwrap();
+}
+
+/// The command of the scripted app, logging to `calls.log`.
+pub(crate) fn fake_app(home: &Path) -> String {
+    fakes::toml_command("app", &[home.join("calls.log").display().to_string()])
 }
 
 /// Every call the fake app received, one per line.
@@ -428,199 +397,14 @@ pub(crate) async fn waiting_approval(seen: &mut mpsc::UnboundedReceiver<Seen>) -
     }
 }
 
-/// A harness speaking ACP. It logs what it is asked and answers by keyword:
-/// "slow" waits to be cancelled, "danger" asks for permission first, "jot"
-/// asks for approval in a form, as omp does before it writes a file,
-/// "drift" leaves its mode, and "refuse", "tiny", "fumble" and "explode"
-/// end the turn badly. Started with the extra argument `locked` it wants
-/// the user to sign in first, with `forgetful` it cannot load a session it
-/// had before, with `stubborn` it refuses to change its mode, and with
-/// `fickle` it changes it only once.
-pub(crate) const FAKE_AGENT: &str = r#"
-import json, sys
-
-def note(*parts):
-    with open(sys.argv[1], "a") as log:
-        log.write(json.dumps(parts) + "\n")
-
-def send(message):
-    sys.stdout.write(json.dumps(message) + "\n")
-    sys.stdout.flush()
-
-def opened(method, params):
-    # What a session is opened with, beside the log the tests count.
-    with open(sys.argv[1] + ".open", "a") as log:
-        log.write(json.dumps({"method": method, "mcpServers": params.get("mcpServers"),
-                              "_meta": params.get("_meta")}) + "\n")
-
-forgetful = sys.argv[2:] == ["forgetful"]
-mode_changes = {"stubborn": 0, "fickle": 1}.get(sys.argv[2], 99) if sys.argv[2:] else 99
-
-def set_mode(message):
-    global mode_changes
-    params = message["params"]
-    note("mode", params["sessionId"], params["modeId"])
-    if mode_changes == 0:
-        send({"jsonrpc": "2.0", "id": message["id"],
-              "error": {"code": -32602, "message": "Invalid params", "data": "no such mode"}})
-        return
-    mode_changes -= 1
-    update(params["sessionId"], {"sessionUpdate": "current_mode_update",
-                                 "currentModeId": params["modeId"]})
-    send({"jsonrpc": "2.0", "id": message["id"], "result": {}})
-
-def read():
-    line = sys.stdin.readline()
-    if not line:
-        sys.exit(0)
-    return json.loads(line)
-
-def update(session, body):
-    send({"jsonrpc": "2.0", "method": "session/update",
-          "params": {"sessionId": session, "update": body}})
-
-def chunk(session, text):
-    update(session, {"sessionUpdate": "agent_message_chunk",
-                     "content": {"type": "text", "text": text}})
-
-while True:
-    message = read()
-    method, params = message.get("method"), message.get("params", {})
-    def reply(result):
-        send({"jsonrpc": "2.0", "id": message["id"], "result": result})
-    if method == "initialize":
-        # What it was offered, apart from the requests, for the conformance suite.
-        with open(sys.argv[1] + ".init", "w") as offered:
-            json.dump(params.get("clientCapabilities"), offered)
-        reply({"protocolVersion": 1, "agentCapabilities": {"loadSession": not forgetful}})
-    elif method in ("session/new", "session/load") and sys.argv[2:] == ["locked"]:
-        send({"jsonrpc": "2.0", "id": message["id"],
-              "error": {"code": -32000, "message": "Authentication required"}})
-    elif method == "session/new":
-        opened(method, params)
-        note("new", params["cwd"])
-        reply({"sessionId": "first-session", "modes": {
-            "currentModeId": "loose",
-            "availableModes": [{"id": "careful", "name": "Careful"}, {"id": "loose", "name": "Loose"}]}})
-    elif method == "session/set_mode":
-        set_mode(message)
-    elif method == "session/load":
-        opened(method, params)
-        note("load", params["sessionId"])
-        chunk(params["sessionId"], "an old message, replayed")
-        reply({})
-    elif method == "session/prompt":
-        session = params["sessionId"]
-        texts = [block["text"] for block in params["prompt"]]
-        note("prompt", *texts)
-        # What it is told before the message is not the message.
-        said = texts[-1].split("\n)\n\n")[-1]
-        if "slow" in said:
-            chunk(session, "starting")
-            while read().get("method") != "session/cancel":
-                pass
-            note("cancelled")
-            reply({"stopReason": "cancelled"})
-        elif "refuse" in said:
-            reply({"stopReason": "refusal"})
-        elif "signin" in said:
-            send({"jsonrpc": "2.0", "id": message["id"],
-                  "error": {"code": -32000, "message": "Authentication required"}})
-        elif "offline" in said:
-            send({"jsonrpc": "2.0", "id": message["id"],
-                  "error": {"code": -32603, "message": "Internal error: network unreachable"}})
-        elif "tiny" in said:
-            chunk(session, "Once upon")
-            reply({"stopReason": "max_tokens"})
-        elif "fumble" in said:
-            update(session, {"sessionUpdate": "tool_call", "toolCallId": "t2",
-                             "title": "open the door", "kind": "execute", "status": "pending"})
-            update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "t2",
-                             "status": "failed"})
-            reply({"stopReason": "end_turn"})
-        elif "limit" in said:
-            # claude-agent-acp says a usage limit as a message, then fails.
-            words = "You've hit your limit · resets 5pm"
-            chunk(session, words)
-            send({"jsonrpc": "2.0", "id": message["id"],
-                  "error": {"code": -32603, "message": "Internal error: " + words}})
-        elif "explode" in said:
-            send({"jsonrpc": "2.0", "id": message["id"],
-                  "error": {"code": -32603, "message": "internal error", "data": "token=abc123def456"}})
-        elif "drift" in said:
-            update(session, {"sessionUpdate": "current_mode_update", "currentModeId": "loose"})
-            asked = read()
-            if asked.get("method") == "session/set_mode":
-                set_mode(asked)
-            chunk(session, "still here")
-            reply({"stopReason": "end_turn"})
-        elif "jot" in said:
-            update(session, {"sessionUpdate": "tool_call", "toolCallId": "t3",
-                             "title": "write: notes.txt", "kind": "edit", "status": "pending",
-                             "rawInput": {"path": "notes.txt", "content": "hi"}})
-            # A form that asks the user something else comes first.
-            send({"jsonrpc": "2.0", "id": 901, "method": "elicitation/create",
-                  "params": {"mode": "form", "sessionId": session, "message": "Which file?",
-                             "requestedSchema": {"type": "object", "properties": {
-                                 "value": {"type": "string", "enum": ["notes.txt", "todo.txt"]}}}}})
-            note("question", read()["result"]["action"])
-            send({"jsonrpc": "2.0", "id": 902, "method": "elicitation/create",
-                  "params": {"mode": "form", "sessionId": session,
-                             "message": "Allow tool: write\nPath: notes.txt\nContent:\nhi",
-                             "requestedSchema": {"type": "object", "properties": {"value": {
-                                 "type": "string",
-                                 "enum": ["Approve", "Approve write for this session", "Deny"]}},
-                                 "required": ["value"]}}})
-            answer = read()["result"]
-            allowed = answer.get("content", {}).get("value") == "Approve"
-            if allowed:
-                open("notes.txt", "w").write("hi")
-            update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "t3",
-                             "status": "completed" if allowed else "failed"})
-            chunk(session, "written" if allowed else "not written")
-            reply({"stopReason": "end_turn"})
-        elif "danger" in said:
-            update(session, {"sessionUpdate": "tool_call", "toolCallId": "t1",
-                             "title": "rm -rf build", "kind": "execute", "status": "pending",
-                             "rawInput": {"command": "rm -rf build"}})
-            send({"jsonrpc": "2.0", "id": 900, "method": "session/request_permission",
-                  "params": {"sessionId": session, "toolCall": {"toolCallId": "t1"},
-                             "options": [
-                                 {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
-                                 {"optionId": "no", "name": "Reject", "kind": "reject_once"}]}})
-            outcome = read()["result"]["outcome"]
-            allowed = outcome.get("optionId") == "yes"
-            if allowed:
-                open("danger.done", "w").close()
-            if not allowed and "give up" in said:
-                # Codex ends the turn on a denial.
-                reply({"stopReason": "cancelled"})
-                continue
-            update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "t1",
-                             "status": "completed" if allowed else "failed"})
-            # OpenCode fails the step and says nothing more; others go on.
-            if allowed or "fail" not in said:
-                chunk(session, "deleted" if allowed else "kept")
-            reply({"stopReason": "end_turn"})
-        else:
-            chunk(session, "Hello ")
-            chunk(session, "there")
-            update(session, {"sessionUpdate": "tool_call", "toolCallId": "t0",
-                             "title": "look around", "kind": "read", "status": "pending"})
-            update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "t0",
-                             "status": "completed"})
-            chunk(session, "You said: " + said)
-            reply({"stopReason": "end_turn"})
-"#;
-
-/// Creates the bot `pal`, answered by the fake harness.
+/// Creates the bot `pal`, answered by the fake harness, the scripted ACP
+/// harness of [`fakes`].
 pub(crate) async fn create_fake_bot(client: &Client, home: &Path) {
     let created = client
         .call(create_bot("pal", "opencode", None))
         .await
         .unwrap();
     assert!(matches!(created, ServerMessage::Done { .. }), "{created:?}");
-    std::fs::write(home.join("fake_agent.py"), FAKE_AGENT).unwrap();
     point_at_fake_agent(home, "");
 }
 
@@ -632,10 +416,10 @@ pub(crate) fn point_at_fake_agent(home: &Path, extra: &str) {
 
 /// Makes the fake harness the bot's engine under the name `engine`.
 pub(crate) fn point_at_fake_agent_as(home: &Path, engine: &str, extra: &str) {
+    let log = home.join("agent.log").display().to_string();
     let manifest = format!(
-        "title = \"Pal\"\nengine = {engine:?}\ncommand = [\"python3\", {:?}, {:?}, {extra:?}]\n",
-        home.join("fake_agent.py"),
-        home.join("agent.log"),
+        "title = \"Pal\"\nengine = {engine:?}\ncommand = {}\n",
+        fakes::toml_command("agent", &[log.as_str(), extra]),
     );
     std::fs::write(home.join("bots/pal/bot.toml"), manifest).unwrap();
 }
@@ -728,145 +512,31 @@ pub(crate) async fn history(client: &Client) -> Vec<ChatMessage> {
     }
 }
 
-/// A model provider with OpenAI's streaming chat completions. It logs each
-/// request and answers by keyword, calling a tool where the words ask for it.
-/// The model `thinker` reasons apart from its answers the way DeepSeek does,
-/// and like it refuses a conversation that comes back without the reasoning.
-/// Other words make it fail the ways providers do; "flaky" and "wobbly" fail
-/// only the first time they are said.
-pub(crate) const FAKE_PROVIDER: &str = r#"
-import json, sys, time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
-def call(name, arguments):
-    half = len(arguments) // 2
-    start = {"index": 0, "id": "call_" + name, "type": "function",
-             "function": {"name": name, "arguments": arguments[:half]}}
-    rest = {"index": 0, "function": {"arguments": arguments[half:]}}
-    return [{"tool_calls": [start]}, {"tool_calls": [rest]}]
-
-seen = {}
-
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
-    def refuse(self, status, error):
-        self.send_response(status)
-        self.end_headers()
-        self.wfile.write(json.dumps({"error": error}).encode())
-
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        with open(sys.argv[1], "a") as log:
-            entry = {"path": self.path, "auth": self.headers.get("Authorization"), "body": body}
-            log.write(json.dumps(entry) + "\n")
-        last = body["messages"][-1]
-        # What it is told before the message is not the message.
-        said = (last.get("content") or "").split("\n)\n\n")[-1]
-        finish = "stop"
-        thinks = body["model"] == "thinker"
-        forgot = [m for m in body["messages"]
-                  if m["role"] == "assistant" and not m.get("reasoning_content")]
-        if thinks and forgot:
-            self.send_response(400)
-            self.end_headers()
-            error = {"message": "Missing `reasoning_content` field in the assistant message"}
-            self.wfile.write(json.dumps({"error": error}).encode())
-            return
-        if last["role"] == "tool":
-            deltas = [{"content": "Result: "}, {"content": said}]
-        elif "broken" in said:
-            # Some providers quote what they were sent.
-            auth = self.headers.get("Authorization")
-            return self.refuse(401, {"message": "bad key: " + auth})
-        elif "empty" in said:
-            return self.refuse(429, {"code": "insufficient_quota",
-                                     "message": "You exceeded your current quota."})
-        elif "busy" in said:
-            return self.refuse(429, {"code": "rate_limit_exceeded",
-                                     "message": "Rate limit reached. See your billing page."})
-        elif "timeout" in said:
-            return self.refuse(408, {"message": "Request timed out"})
-        elif "slow" in said:
-            # Starts, then takes its time until the hub hangs up.
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.end_headers()
-            event = {"choices": [{"index": 0, "delta": {"content": "starting"}}]}
-            self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
-            self.wfile.flush()
-            for _ in range(300):
-                time.sleep(0.1)
-                try:
-                    self.wfile.write(b": still thinking\n\n")
-                    self.wfile.flush()
-                except OSError:
-                    return
-            return
-        elif "fumble" in said:
-            deltas = call("routine_remove", '{"name": "no-such-routine"}')
-        elif "nomodel" in said:
-            return self.refuse(404, {"message": "The model `test-model` does not exist"})
-        elif "flaky" in said or "wobbly" in said:
-            seen[said] = seen.get(said, 0) + 1
-            if seen[said] == 1:
-                return self.refuse(500, {"message": "internal error"})
-            deltas = [{"content": "Better now"}]
-        elif "essay" in said:
-            deltas = [{"content": "It was a dark and"}]
-            finish = "length"
-        elif "taboo" in said:
-            deltas = [{"content": "I"}]
-            finish = "content_filter"
-        elif "bulky" in said:
-            deltas = call("mail__read_note", '{"id": 7, "pad": 40000}')
-        elif "note" in said:
-            deltas = call("mail__read_note", '{"id": 7}')
-        elif "send" in said:
-            deltas = call("mail__send_mail", '{"to": "boss@example.com"}')
-        elif "remember" in said:
-            deltas = call("remember", '{"fact": "likes hojicha"}')
-        else:
-            deltas = [{"content": "Hi "}, {"content": "there"}]
-        if thinks:
-            deltas = [{"content": None, "reasoning_content": "SECRET THOUGHT: "},
-                      {"content": "", "reasoning_content": "what do they want?"}] + deltas
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.end_headers()
-        for delta in deltas:
-            event = {"choices": [{"index": 0, "delta": delta}]}
-            self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
-            self.wfile.flush()
-        last = {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}
-        self.wfile.write(("data: " + json.dumps(last) + "\n\n").encode())
-        self.wfile.write(b"data: [DONE]\n\n")
-
-server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-server.daemon_threads = True
-print(server.server_address[1], flush=True)
-server.serve_forever()
-"#;
-
-/// Starts the fake provider, which logs what it receives to `provider.log`,
-/// and answers its port. It stops when the returned child drops.
-pub(crate) async fn fake_provider(home: &Path) -> (tokio::process::Child, String) {
-    std::fs::write(home.join("fake_provider.py"), FAKE_PROVIDER).unwrap();
-    let mut provider = tokio::process::Command::new("python3")
-        .arg(home.join("fake_provider.py"))
-        .arg(home.join("provider.log"))
+/// Starts the stand-in `role` of [`fakes`] that serves HTTP, with `args`,
+/// and answers the port it listens on. It stops when the returned child
+/// drops.
+pub(crate) async fn serve_fake(role: &str, args: &[&Path]) -> (tokio::process::Child, String) {
+    let args: Vec<String> = args.iter().map(|a| a.display().to_string()).collect();
+    let command = fakes::command(role, &args);
+    let mut server = tokio::process::Command::new(&command[0])
+        .args(&command[1..])
         .stdout(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .unwrap();
     let mut port = String::new();
-    let mut stdout = BufReader::new(provider.stdout.take().unwrap());
+    let mut stdout = BufReader::new(server.stdout.take().unwrap());
     timeout(WAIT, stdout.read_line(&mut port))
         .await
         .unwrap()
         .unwrap();
-    (provider, port.trim().to_owned())
+    (server, port.trim().to_owned())
+}
+
+/// Starts the fake provider, which logs what it receives to `provider.log`,
+/// and answers its port. It stops when the returned child drops.
+pub(crate) async fn fake_provider(home: &Path) -> (tokio::process::Child, String) {
+    serve_fake("provider", &[&home.join("provider.log")]).await
 }
 
 /// Starts the fake provider and creates the bot `pal` answered by it, with
@@ -934,23 +604,6 @@ pub(crate) async fn import(
     let mut hub = client;
     mphant_client::import_bot(&mut hub, file, choices, &mut |_, _| {}).await
 }
-
-/// The start of a Python script that writes a zip archive the way no
-/// honest exporter would. `add` takes a name, the content and, for an entry
-/// that claims to be something else than a file, its Unix mode.
-pub(crate) const ZIP_MAKER: &str = r#"
-import sys, zipfile
-z = zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED)
-def add(name, data, mode=None):
-    info = zipfile.ZipInfo(name)
-    info.compress_type = zipfile.ZIP_DEFLATED
-    if mode is not None:
-        info.create_system = 3
-        info.external_attr = mode << 16
-    z.writestr(info, data)
-add("miniphant.toml", 'format = 1\nname = "mail"\n')
-BOT = 'title = "Mail bot"\nengine = "openai"\nmodel = "gpt-5"\n'
-"#;
 
 /// Says where every connector stands, by name.
 pub(crate) async fn connectors(client: &Client) -> Vec<Connector> {

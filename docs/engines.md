@@ -433,8 +433,8 @@ approval rules hand the call back: its `asks_before_acting` is false, and
 creating or editing it says so (`bots::unasked`).
 
 Conformance: `conformance::remote` runs all eight cases against a scripted
-Agents API (`tests/fixtures/agents.py`), a bot made from a model with the
-app `mail`; all pass. The step and the failing step are function calls,
+Agents API (the stand-in `agents` in `tests/fakes`), a bot made from a
+model with the app `mail`; all pass. The step and the failing step are function calls,
 the risky step is the app's `send_mail`, which the hub asks before; case 5
 covers a refused key, a stream cut short, an exhausted quota and a rate
 limit; case 6 restarts the hub and checks that the same session got only
@@ -542,11 +542,12 @@ case runs as a test of its own per script, e.g.
 | 7 | `another_engine_is_handed_the_conversation` | after a change of engine (harness to harness, model to model) the next engine is told what was said and answered, in front of the message |
 | 8 | `capabilities_hold` | what `Engines` declares holds: a harness is offered no client file system or terminal; a provider, no shell, files or tools beyond the hub's and the apps' |
 
-The scripts are `Harness` (`FAKE_AGENT`, an ACP harness in Python),
-`Provider` (`FAKE_PROVIDER`, OpenAI's streaming chat completions in
-Python, with the app `mail` for tools), `Remote` (`fixtures/agents.py`,
-OpenAI's Agents API in Python, with the app `mail`; see
-[Remote agents](#remote-agents)) and `Real`. A new kind of engine
+The scripts are `Harness` (the stand-in `agent`, an ACP harness),
+`Provider` (the stand-in `provider`, OpenAI's streaming chat completions,
+with the app `mail` for tools), `Remote` (the stand-in `agents`, OpenAI's
+Agents API, with the app `mail`; see [Remote agents](#remote-agents)) and
+`Real`. The stand-ins are built into the test binary
+(`crates/mphantd/tests/fakes`). A new kind of engine
 adds one script and one line to the `conformance!` table.
 
 The suite found one gap, now fixed: a provider's words were shown only when

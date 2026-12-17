@@ -1,6 +1,6 @@
 //! The connector catalogue against stand-ins for its services (#18). For
 //! every entry of `connectors.toml`, a scripted MCP server
-//! (`fixtures/connectors/service.py`) serves that entry's own tool names and
+//! (the stand-in `service` of `fakes`) serves that entry's own tool names and
 //! takes the sign-in the entry declares, and the hub goes through what the
 //! live check did by hand for GitHub: signing in, `mph connector check`,
 //! reads that run at once, outward tools that wait for the user and send
@@ -11,15 +11,11 @@
 //! `scripts/connectors-drift.sh` compares their live tools with the
 //! catalogue.
 
-use std::os::unix::fs::PermissionsExt;
-
 use mphantd::apps::Rule;
 
 use super::*;
 
 const CATALOGUE: &str = include_str!("../../connectors.toml");
-const SERVICE: &str = include_str!("../fixtures/connectors/service.py");
-const FAKE_CHROME: &str = include_str!("../fixtures/browser/chrome.py");
 
 /// How an entry says it is signed in to.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -143,12 +139,8 @@ async fn exercise(raw: toml::Table) {
     };
 
     // The stand-in, told what the user types in and signs in with.
-    let script = dir.join("fake_service.py");
     let config = dir.join("fake_service.json");
-    std::fs::write(&script, SERVICE).unwrap();
-    let chrome = dir.join("fake-chrome");
-    std::fs::write(&chrome, FAKE_CHROME).unwrap();
-    std::fs::set_permissions(&chrome, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fakes::install_chrome(dir);
     let tools: Vec<Value> = reads
         .iter()
         .map(|t| json!({"name": t, "read": true}))
@@ -179,20 +171,8 @@ async fn exercise(raw: toml::Table) {
     let mut service = None;
     let mut port = None;
     if url.is_some() || hub_served {
-        let mut child = tokio::process::Command::new("python3")
-            .arg(&script)
-            .arg(&config)
-            .stdout(std::process::Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let mut line = String::new();
-        let mut stdout = BufReader::new(child.stdout.take().unwrap());
-        timeout(WAIT, stdout.read_line(&mut line))
-            .await
-            .unwrap()
-            .unwrap();
-        port = Some(line.trim().to_owned());
+        let (child, line) = serve_fake("service", &[&config]).await;
+        port = Some(line);
         service = Some(child);
     }
     let port = port.as_deref();
@@ -205,13 +185,8 @@ async fn exercise(raw: toml::Table) {
         );
     }
     if over.contains_key("command") {
-        let command = [
-            "python3",
-            &script.display().to_string(),
-            &config.display().to_string(),
-            "stdio",
-        ];
-        over.insert("command".into(), command.map(String::from).to_vec().into());
+        let command = fakes::command("service", &[config.display().to_string().as_str(), "stdio"]);
+        over.insert("command".into(), command.into());
     }
     let mut file = toml::Table::new();
     file.insert("connector".into(), vec![toml::Value::Table(over)].into());

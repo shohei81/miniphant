@@ -5,13 +5,11 @@ use super::*;
 /// A connector the hub's own catalogue file adds: the fake app, started
 /// with the key the user types in.
 fn catalogue_fake_app(home: &Path) {
-    std::fs::write(home.join("fake_app.py"), FAKE_APP).unwrap();
     let catalogue = format!(
         "[[connector]]\nname = \"notes\"\ntitle = \"Notes\"\ndescription = \"Notes and mail.\"\nkind = \"notes\"\n\
-         command = [\"python3\", {:?}, {:?}]\nenv = {{ MAIL_TOKEN = \"secret:token\" }}\nask = [\"read_*\"]\n\
+         command = {}\nenv = {{ MAIL_TOKEN = \"secret:token\" }}\nask = [\"read_*\"]\n\
          [[connector.secret]]\nkey = \"token\"\nlabel = \"Token\"\nhelp = \"Any.\"\n",
-        home.join("fake_app.py"),
-        home.join("calls.log"),
+        fake_app(home),
     );
     std::fs::write(home.join("connectors.toml"), catalogue).unwrap();
 }
@@ -226,130 +224,13 @@ async fn connector_is_added_given_its_key_used_and_removed() {
     assert_eq!(files_holding(&home.0, PLANTED), Vec::<PathBuf>::new());
 }
 
-/// Stands in for a service with its own MCP server and sign-in: OAuth
-/// metadata as MCP finds it, registration, authorization with PKCE, tokens
-/// that run out at once and are renewed, and an MCP server over HTTP that
-/// takes only a valid token. Every token request and MCP call is logged.
-const FAKE_SERVICE: &str = r#"
-import base64, hashlib, json, sys, urllib.parse
-from http.server import BaseHTTPRequestHandler, HTTPServer
-
-LOG = sys.argv[1]
-codes, issued = {}, {"n": 0}
-valid = set()
-
-def log(entry):
-    with open(LOG, "a") as f:
-        f.write(json.dumps(entry) + "\n")
-
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
-    def base(self):
-        return "http://127.0.0.1:%d" % self.server.server_address[1]
-
-    def answer(self, status, body, headers=()):
-        data = json.dumps(body).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        for k, v in headers:
-            self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(data)
-
-    def do_GET(self):
-        url = urllib.parse.urlparse(self.path)
-        base = self.base()
-        if url.path == "/.well-known/oauth-protected-resource/mcp":
-            return self.answer(200, {"resource": base + "/mcp", "authorization_servers": [base],
-                                     "scopes_supported": ["tasks"]})
-        if url.path == "/.well-known/oauth-authorization-server":
-            return self.answer(200, {
-                "issuer": base, "authorization_endpoint": base + "/authorize",
-                "token_endpoint": base + "/token", "registration_endpoint": base + "/register",
-                "code_challenge_methods_supported": ["S256"],
-                "authorization_response_iss_parameter_supported": True})
-        if url.path == "/authorize":
-            q = dict(urllib.parse.parse_qsl(url.query))
-            assert q["code_challenge_method"] == "S256" and q["client_id"] == "dyn-client"
-            code = "code-%d" % (len(codes) + 1)
-            codes[code] = (q["code_challenge"], q["redirect_uri"])
-            target = q["redirect_uri"] + "?" + urllib.parse.urlencode(
-                {"code": code, "state": q["state"], "iss": base})
-            self.send_response(302)
-            self.send_header("Location", target)
-            self.end_headers()
-            return
-        self.answer(404, {})
-
-    def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
-        url = urllib.parse.urlparse(self.path)
-        if url.path == "/register":
-            return self.answer(201, {"client_id": "dyn-client"})
-        if url.path == "/token":
-            form = dict(urllib.parse.parse_qsl(body))
-            log({"token": form["grant_type"]})
-            if form["grant_type"] == "authorization_code":
-                challenge, redirect = codes.pop(form["code"], (None, None))
-                digest = base64.urlsafe_b64encode(
-                    hashlib.sha256(form["code_verifier"].encode()).digest()).rstrip(b"=").decode()
-                if challenge != digest or redirect != form["redirect_uri"]:
-                    return self.answer(400, {"error": "invalid_grant"})
-            elif form["grant_type"] == "refresh_token":
-                if form["refresh_token"] != "planted-refresh":
-                    return self.answer(400, {"error": "invalid_grant"})
-            issued["n"] += 1
-            token = "planted-access-%d" % issued["n"]
-            valid.add(token)
-            # It runs out so soon that each use renews it.
-            return self.answer(200, {"access_token": token, "refresh_token": "planted-refresh",
-                                     "expires_in": 30, "token_type": "Bearer"})
-        if url.path == "/mcp":
-            auth = self.headers.get("Authorization", "")
-            if auth[len("Bearer "):] not in valid:
-                meta = self.base() + "/.well-known/oauth-protected-resource/mcp"
-                return self.answer(401, {}, [("WWW-Authenticate",
-                                              'Bearer resource_metadata="%s"' % meta)])
-            message = json.loads(body)
-            method = message["method"]
-            log({"mcp": method, "auth": auth})
-            if method == "tools/list":
-                result = {"tools": [{"name": "list_tasks", "inputSchema": {"type": "object"}}]}
-            elif method == "tools/call":
-                result = {"content": [{"type": "text", "text": "3 tasks; you sent " + auth}]}
-            else:
-                result = {}
-            return self.answer(200, {"jsonrpc": "2.0", "id": message["id"], "result": result})
-        self.answer(404, {})
-
-server = HTTPServer(("127.0.0.1", 0), Handler)
-print(server.server_address[1], flush=True)
-server.serve_forever()
-"#;
-
 #[tokio::test]
 async fn connector_is_signed_in_to_in_a_browser_and_kept_signed_in() {
     let home = Home::new("oauth");
-    std::fs::write(home.0.join("fake_service.py"), FAKE_SERVICE).unwrap();
-    let mut service = tokio::process::Command::new("python3")
-        .arg(home.0.join("fake_service.py"))
-        .arg(home.0.join("service.log"))
-        .stdout(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let mut port = String::new();
-    let mut stdout = BufReader::new(service.stdout.take().unwrap());
-    timeout(WAIT, stdout.read_line(&mut port))
-        .await
-        .unwrap()
-        .unwrap();
+    // A service with its own MCP server and sign-in; see `fakes`.
+    let (_service, port) = serve_fake("tasks", &[&home.0.join("service.log")]).await;
     let catalogue = format!(
-        "[[connector]]\nname = \"tasks\"\ntitle = \"Tasks\"\nkind = \"tasks\"\nurl = \"http://127.0.0.1:{}/mcp\"\n[connector.oauth]\n",
-        port.trim()
+        "[[connector]]\nname = \"tasks\"\ntitle = \"Tasks\"\nkind = \"tasks\"\nurl = \"http://127.0.0.1:{port}/mcp\"\n[connector.oauth]\n",
     );
     std::fs::write(home.0.join("connectors.toml"), catalogue).unwrap();
     let (user, mut seen) = observed(&home.0, "laptop", true).await;
