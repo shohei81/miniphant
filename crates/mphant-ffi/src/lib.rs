@@ -845,12 +845,11 @@ fn refused(answer: ServerMessage) -> HubError {
     }
 }
 
-/// The notice a [`Command::Notify`] showed, from its answer.
-fn notice_shown(answer: ServerMessage) -> Result<Option<u64>, HubError> {
-    match answer {
-        ServerMessage::Done { notice, .. } => Ok(notice),
-        other => Err(refused(other)),
-    }
+/// The notice a [`Command::Notify`] showed, from the client's reading of it.
+fn notice_shown(
+    answer: mphant_client::Result<Result<Option<u64>, String>>,
+) -> Result<Option<u64>, HubError> {
+    answer?.map_err(|message| HubError::Refused { message })
 }
 
 impl fmt::Display for HubError {
@@ -2177,7 +2176,7 @@ impl Hub {
     /// another device's notice with the same words; none from a hub too
     /// old to name it.
     pub async fn notify(&self, title: String, body: String) -> Result<Option<u64>, HubError> {
-        notice_shown(self.client.call(Command::Notify { title, body }).await?)
+        notice_shown(self.client.notify(title, body).await)
     }
 
     /// Says the conversation with `bot` is seen on this device down to its
@@ -2468,24 +2467,17 @@ mod tests {
 
     #[test]
     fn notify_answers_with_the_notice_it_showed() {
-        let done = |notice| ServerMessage::Done { id: 3, notice };
-        assert_eq!(notice_shown(done(Some(17))).unwrap(), Some(17));
+        assert_eq!(notice_shown(Ok(Ok(Some(17)))).unwrap(), Some(17));
         // An older hub does not name it.
-        assert_eq!(notice_shown(done(None)).unwrap(), None);
-        let refusal = ServerMessage::Failed {
-            id: 3,
-            message: "no".into(),
-            refusal: None,
-        };
+        assert_eq!(notice_shown(Ok(Ok(None))).unwrap(), None);
         assert!(matches!(
-            notice_shown(refusal),
+            notice_shown(Ok(Err("no".into()))),
             Err(HubError::Refused { message }) if message == "no"
         ));
-        let other = ServerMessage::Text {
-            id: 3,
-            text: "x".into(),
-        };
-        assert!(matches!(notice_shown(other), Err(HubError::Refused { .. })));
+        assert!(matches!(
+            notice_shown(Err(mphant_client::Error::Protocol("x".into()))),
+            Err(HubError::Protocol { message }) if message == "x"
+        ));
     }
 
     #[test]
