@@ -912,15 +912,4 @@ impl Script for Real {
 
 /// What a real harness cannot go through, and why: its own limits, also
 /// recorded in `docs/engines.md`.
-const LIMITS: &[(&str, Check, &str)] = &[
-    (
-        "opencode",
-        Check::FailingStep,
-        "OpenCode reports a command that exits non-zero as `completed`, not `failed`",
-    ),
-    (
-        "grok",
-        Check::FailingStep,
-        "Grok Build reports a command that exits non-zero as `completed`, not `failed`",
-    ),
-];
+const LIMITS: &[(&str, Check, &str)] = &[];

@@ -308,6 +308,27 @@ pub fn mode_of(update: &Value) -> Option<&str> {
     }
 }
 
+/// The status of the step a `tool_call` or `tool_call_update` reports.
+/// OpenCode 1.19.6 and Grok Build 2.0.21 report a command that exits
+/// non-zero as `completed`, with the exit code only in `rawOutput`: such a
+/// step is `failed`. A missing, null, zero or non-numeric code changes
+/// nothing.
+pub fn step_status(update: &Value) -> Option<&str> {
+    let status = update["status"].as_str()?;
+    let output = &update["rawOutput"];
+    // Grok Build's `{"type": "Bash", "exit_code": 1, …}` (its other tools'
+    // results may carry an `exit_code` of their own, such as a search that
+    // found nothing); OpenCode's `{"output": …, "metadata": {"exit": 1, …}}`.
+    let code = match output["type"].as_str() {
+        Some("Bash") => output["exit_code"].as_i64(),
+        _ => output["metadata"]["exit"].as_i64(),
+    };
+    match code {
+        Some(code) if status == "completed" && code != 0 => Some("failed"),
+        _ => Some(status),
+    }
+}
+
 /// An error the agent answered a request with, marked with its kind where
 /// the agent's code or words give one.
 fn reported(error: &Value) -> anyhow::Error {
@@ -457,5 +478,47 @@ mod tests {
         assert_eq!(mode_of(&options), Some("agent"));
         let text = json!({"sessionUpdate": "agent_message_chunk", "currentModeId": "x"});
         assert_eq!(mode_of(&text), None);
+    }
+
+    #[test]
+    fn a_completed_step_that_exited_non_zero_failed() {
+        // As Grok Build 2.0.21 reports `ls no-such-file`.
+        let grok = |code: Value| {
+            json!({"sessionUpdate": "tool_call", "toolCallId": "c", "kind": "execute",
+                "status": "completed", "rawOutput": {"type": "Bash", "output": [108, 115],
+                "output_for_prompt": "ls: no-such-file: No such file or directory\n",
+                "exit_code": code, "command": "ls no-such-file"}})
+        };
+        // As OpenCode 1.19.6 does.
+        let opencode = |code: Value| {
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "completed",
+                "rawOutput": {"output": "ls: no-such-file\n",
+                "metadata": {"output": "ls: no-such-file\n", "exit": code, "truncated": false}}})
+        };
+        for update in [grok(json!(1)), opencode(json!(1)), opencode(json!(-1))] {
+            assert_eq!(step_status(&update), Some("failed"), "{update}");
+        }
+        for code in [json!(0), json!(null), json!("1"), json!(true)] {
+            assert_eq!(step_status(&grok(code.clone())), Some("completed"));
+            assert_eq!(step_status(&opencode(code)), Some("completed"));
+        }
+        let mut grep = grok(json!(1));
+        grep["rawOutput"]["type"] = json!("Grep");
+        assert_eq!(step_status(&grep), Some("completed"));
+        let mut missing = opencode(json!(1));
+        missing["rawOutput"] = json!({"output": "fine"});
+        assert_eq!(step_status(&missing), Some("completed"));
+        missing.as_object_mut().unwrap().remove("rawOutput");
+        assert_eq!(step_status(&missing), Some("completed"));
+
+        // A step still running, or one already failed, is left as it is.
+        let mut running = grok(json!(1));
+        running["status"] = json!("in_progress");
+        assert_eq!(step_status(&running), Some("in_progress"));
+        let mut failed = opencode(json!(0));
+        failed["status"] = json!("failed");
+        assert_eq!(step_status(&failed), Some("failed"));
+        running.as_object_mut().unwrap().remove("status");
+        assert_eq!(step_status(&running), None);
     }
 }

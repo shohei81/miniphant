@@ -65,7 +65,9 @@ Everything becomes `ChatMessage`s through `chat::Reply`:
 - text → one `Bot` message, streamed (`Reply::text`), closed by
   `close_text`;
 - a tool call / ACP `tool_call` + `tool_call_update` → one `Action`
-  message, `done` on `completed`, `failed` on `failed`
+  message, `done` on `completed`, `failed` on `failed` or on a
+  `completed` whose `rawOutput` carries a non-zero exit code (OpenCode's
+  `metadata.exit`, Grok Build's `Bash` `exit_code`)
   (`Reply::action`);
 - an ACP `session/request_permission` (`chat.rs` ~line 1180) or a provider
   tool that needs approval → an `Approval` the user decides; the answer
@@ -582,8 +584,19 @@ prints when it leaves that part out:
 
 | Harness | Left out | Why | Instead |
 | --- | --- | --- | --- |
-| OpenCode | case 2, the failing step | a command that exits non-zero is reported `completed`, not `failed` | — |
-| Grok Build | case 2, the failing step | the same: `ls no-such-file` is `completed`, its exit code only in `rawOutput` | — |
+| — | — | — | — |
+
+None is listed now. OpenCode and Grok Build report a command that exits
+non-zero as `completed`, its exit code only in `rawOutput`: OpenCode
+1.19.6 in `metadata.exit`, Grok Build 2.0.21 in `exit_code` of its `Bash`
+result. Both used to leave out case 2's failing step for it; the hub now
+marks a completed step with a non-zero exit code there `failed`
+(`acp::step_status`), and a missing, null, zero or non-numeric code
+changes nothing. OpenCode's shape is from a fresh run, and its case 2
+passed with the mapping on 2026-12-18. Grok Build's is from the `Bash`
+result schema in its binary and from a session of the hub's earlier Grok
+Build conformance run; its case 2 has not been rerun, since the account
+was over its usage limit.
 
 Run on 2026-12-11 (OpenCode 1.19.6, Claude Code through `claude-agent-acp`
 0.117.0 on `sonnet`, Codex through `codex-acp` 2.13.0, omp 19.4.11) and on
@@ -592,7 +605,7 @@ Run on 2026-12-11 (OpenCode 1.19.6, Claude Code through `claude-agent-acp`
 | Case | OpenCode | Claude Code | Codex | omp | Grok Build |
 | --- | --- | --- | --- | --- | --- |
 | 1 `answers_in_words` | pass | pass | pass | pass | pass |
-| 2 `steps_show_as_actions` | pass, failing step left out | pass | pass | pass | pass, failing step left out |
+| 2 `steps_show_as_actions` | pass, the failing step `failed` (rerun on 2026-12-18 once the hub read the exit code) | pass | pass | pass | pass, failing step left out (the hub now reads its exit code; not rerun) |
 | 3 `asks_before_acting` | pass | pass | pass | pass, with its `write` tool asking in a form (rerun after #40) | pass |
 | 4 `stops_cleanly` | pass | pass | pass | pass | pass |
 | 5 `troubles_are_told_by_kind` | left out | left out | left out | left out | left out |

@@ -1341,7 +1341,7 @@ impl Hub {
                             if !update["rawInput"].is_null() {
                                 inputs.insert(id.to_owned(), update["rawInput"].clone());
                             }
-                            reply.action(id, update["title"].as_str(), update["status"].as_str());
+                            reply.action(id, update["title"].as_str(), acp::step_status(&update));
                         }
                     }
                     _ => {}
