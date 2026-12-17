@@ -1,4 +1,5 @@
 import AppKit
+import LayoutRules
 import SessionRules
 import SwiftUI
 
@@ -243,6 +244,13 @@ private struct RootView: View {
 private struct Shell: View {
     let model: AppModel
     @Environment(\.theme) private var theme
+    /// The width the user dragged the sidebar to, kept across launches.
+    @AppStorage("sidebarWidth") private var sidebarWidth = Layout.sidebarDefault
+    /// The sidebar's width when the drag began.
+    @ViewState private var dragStart: Double?
+    @ViewState private var windowWidth: CGFloat = .infinity
+    /// Shown by the user while the window is too narrow for it by default.
+    @ViewState private var openedNarrow = false
 
     var body: some View {
         let covered = model.settings != nil
@@ -250,12 +258,46 @@ private struct Shell: View {
         // clicks for moving the window, and in a window in the background
         // for bringing it forward.
         HStack(spacing: 0) {
-            if !model.sidebarHidden {
+            if model.sidebarHidden || (windowWidth < Size.sidebarFoldWidth && !openedNarrow) {
+                // Folded: a strip that brings the sidebar back.
+                VStack {
+                    IconButton(symbol: "sidebar.left", label: "Show sidebar") {
+                        model.sidebarHidden = false
+                        openedNarrow = windowWidth < Size.sidebarFoldWidth
+                    }
+                    .padding(.top, Size.header)
+                    Spacer()
+                }
+                .frame(width: Size.sidebarStrip)
+                .background(theme.sidebar)
+                Line(vertical: true)
+                    .ignoresSafeArea()
+            } else {
                 SidebarView(model: model)
-                    .frame(width: Size.sidebar)
+                    .frame(width: sidebarWidth)
                     .background(theme.sidebar)
                 Line(vertical: true)
                     .ignoresSafeArea()
+                    .overlay {
+                        // The hairline is grabbed across a few points.
+                        Color.clear
+                            .frame(width: Size.dividerGrip)
+                            .contentShape(Rectangle())
+                            .onHover { inside in
+                                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                            }
+                            .gesture(
+                                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                    .onChanged { drag in
+                                        let start = dragStart ?? sidebarWidth
+                                        dragStart = start
+                                        sidebarWidth = Layout.sidebar(
+                                            start + drag.translation.width)
+                                    }
+                                    .onEnded { _ in dragStart = nil }
+                            )
+                            .accessibilityHidden(true)
+                    }
             }
             ZStack {
                 // What lies under the settings keeps its state, and is out of
@@ -270,6 +312,10 @@ private struct Shell: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(theme.background)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            windowWidth = width
+            if width >= Size.sidebarFoldWidth { openedNarrow = false }
+        }
         .frame(minWidth: Size.minWindow.width, minHeight: Size.minWindow.height)
         .background(WindowLook(background: theme.background))
     }

@@ -133,7 +133,7 @@ pub(crate) enum Running {
     },
 }
 
-fn log_path(dir: &Path) -> PathBuf {
+pub(crate) fn log_path(dir: &Path) -> PathBuf {
     dir.join("chat.jsonl")
 }
 

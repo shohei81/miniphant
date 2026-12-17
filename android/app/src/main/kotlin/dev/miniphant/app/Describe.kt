@@ -26,11 +26,19 @@ val Session.name: String
         ?: cwd?.takeIf { it.isNotEmpty() }?.let { File(it).name.ifEmpty { it } }
         ?: paneId
 
-private val home = Regex("^(/Users|/home)/[^/]+")
+/** How long ago something happened, for a row's trailing slot: `now`, `4m`, `3h`, `2d`, `3w`. */
+fun age(seconds: Long): String {
+    val minutes = seconds.coerceAtLeast(0) / 60
+    return when {
+        minutes < 1 -> "now"
+        minutes < 60 -> "${minutes}m"
+        minutes < 24 * 60 -> "${minutes / 60}h"
+        minutes < 7 * 24 * 60 -> "${minutes / (24 * 60)}d"
+        else -> "${minutes / (7 * 24 * 60)}w"
+    }
+}
 
-/** The harness and where it works, with the home directory written the short way. */
-val Session.place: String
-    get() = listOfNotNull(agent, cwd?.takeIf { it.isNotEmpty() }?.replace(home, "~")).joinToString(" · ")
+
 
 val CallPhase.label: Int
     @StringRes get() = when (this) {

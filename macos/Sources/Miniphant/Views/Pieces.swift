@@ -1,5 +1,6 @@
 import AppKit
 import CodeRules
+import LayoutRules
 import SwiftUI
 
 // The pieces every screen is built from. Each has one implementation here,
@@ -161,32 +162,59 @@ struct LevelBars: View {
 /// height in every state.
 struct Row: View {
     let name: String
-    let detail: String
+    /// A second line, for the choices of a sheet; lists have none.
+    var detail = ""
     var mark = Mark.none
+    /// When it last did something, in seconds since the Unix epoch; the
+    /// trailing slot shows the age when no mark takes it.
+    var activeAt: UInt64?
     var selected = false
     /// At half strength: its machine cannot be reached.
     var dimmed = false
     let action: () -> Void
+    @Environment(\.theme) private var theme
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: Space.x10) {
+            HStack(spacing: Space.x8) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(name)
                         .text(.name)
                         .lineLimit(1)
-                    DetailText(detail.isEmpty ? " " : detail)
-                        .lineLimit(1)
+                    if !detail.isEmpty {
+                        DetailText(detail)
+                            .lineLimit(1)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                MarkView(mark: mark)
+                Group {
+                    if mark != .none {
+                        MarkView(mark: mark)
+                    } else if let activeAt {
+                        TimelineView(.everyMinute) { context in
+                            Text(age(activeAt, now: context.date))
+                                .text(.detail)
+                                .foregroundStyle(theme.tertiary)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                }
+                .frame(width: Size.rowSlot, alignment: .trailing)
             }
+            .frame(minHeight: Size.row)
+            .padding(.vertical, detail.isEmpty ? 0 : Space.x6)
             .opacity(dimmed ? Strength.dimmed : 1)
         }
-        .buttonStyle(RowStyle(selected: selected, inset: Size.rowInset))
+        .buttonStyle(RowStyle(selected: selected, inset: 0))
         .accessibilityLabel(detail.isEmpty ? name : "\(name), \(detail)")
-        .accessibilityValue(mark.label)
+        .accessibilityValue(
+            mark != .none ? mark.label : activeAt.map { age($0, now: Date()) } ?? "")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private func age(_ at: UInt64, now: Date) -> String {
+        Age.text(seconds: now.timeIntervalSince1970 - Double(at))
     }
 }
 
@@ -226,7 +254,7 @@ private struct RowStyle: ButtonStyle {
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: Radius.control)
             configuration.label
-                .padding(.horizontal, Space.x10)
+                .padding(.horizontal, Space.x12)
                 .padding(.vertical, inset)
                 .background(
                     configuration.isPressed ? theme.fillPressed : selected ? theme.fill : .clear,
@@ -284,6 +312,8 @@ struct TabItem<Value: Hashable>: Identifiable {
 struct Tabs<Value: Hashable>: View {
     @Binding var selection: Value
     let items: [TabItem<Value>]
+    /// The tabs share the width equally.
+    var fills = false
 
     var body: some View {
         HStack(spacing: Space.x2) {
@@ -295,6 +325,7 @@ struct Tabs<Value: Hashable>: View {
                         Text(item.title)
                         if item.attention { AttentionDot() }
                     }
+                    .frame(maxWidth: fills ? .infinity : nil)
                 }
                 .buttonStyle(TabStyle(title: item.title, selected: selection == item.value))
                 .accessibilityAddTraits(selection == item.value ? .isSelected : [])
@@ -363,6 +394,8 @@ struct PillButtonStyle: ButtonStyle {
         case danger
         /// Text only, for what leads elsewhere.
         case plain
+        /// The background with a hairline: only the sidebar's New button.
+        case outline
     }
 
     var kind = Kind.normal
@@ -388,6 +421,12 @@ struct PillButtonStyle: ButtonStyle {
                 .padding(.horizontal, padding)
                 .frame(height: height)
                 .background(background, in: RoundedRectangle(cornerRadius: Radius.control))
+                .overlay {
+                    if kind == .outline {
+                        RoundedRectangle(cornerRadius: Radius.control)
+                            .strokeBorder(theme.line, lineWidth: Size.line)
+                    }
+                }
                 .contentShape(RoundedRectangle(cornerRadius: Radius.control))
                 .opacity(isEnabled ? 1 : Strength.dimmed)
                 .onHover { hovered = $0 }
@@ -400,7 +439,7 @@ struct PillButtonStyle: ButtonStyle {
 
         private var foreground: Color {
             switch kind {
-            case .normal: theme.ink
+            case .normal, .outline: theme.ink
             case .primary: theme.background
             case .danger: theme.onDanger
             case .plain: hovered && isEnabled ? theme.ink : theme.secondary
@@ -415,6 +454,8 @@ struct PillButtonStyle: ButtonStyle {
             case .primary: return theme.ink.opacity(pressed ? Strength.pressed : 1)
             case .danger: return theme.danger.opacity(pressed ? Strength.pressed : 1)
             case .plain: return .clear
+            case .outline:
+                return isEnabled && (hovered || pressed) ? theme.fill : theme.background
             }
         }
     }

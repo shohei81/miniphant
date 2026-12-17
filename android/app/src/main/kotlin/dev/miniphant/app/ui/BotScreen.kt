@@ -64,7 +64,11 @@ fun BotScreen(
                             pluralStringResource(R.plurals.search_messages, CHAT_LIMIT, CHAT_LIMIT)
                         },
                     )
-                } else DetailBar(title, onBack, onTitle = stringResource(R.string.bot_page_open) to onPage) {
+                } else DetailBar(
+                    title,
+                    onBack,
+                    second = bot?.let { listOfNotNull(it.engine, it.model, machine.name).joinToString(" · ") },
+                    onTitle = stringResource(R.string.bot_page_open) to onPage) {
                     if (bot?.browser == true) {
                         IconAction(R.drawable.ic_browser, stringResource(R.string.browser_watch), onBrowser)
                     }

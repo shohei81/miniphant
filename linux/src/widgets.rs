@@ -47,7 +47,7 @@ pub fn reading_clamp(child: &impl IsA<gtk::Widget>, extra: i32) -> adw::Clamp {
     child.set_margin_end(margin);
     let clamp = adw::Clamp::new();
     clamp.set_child(Some(child));
-    let fit = |clamp: &adw::Clamp| {
+    let fit = move |clamp: &adw::Clamp| {
         let size = column_width(clamp.width()) + extra + 2 * margin;
         if clamp.maximum_size() != size {
             clamp.set_maximum_size(size);
@@ -135,33 +135,52 @@ pub fn mark(mark: Mark) -> gtk::Box {
 
 /// A row of a list: a name, a second line, and one trailing mark. The same
 /// height in every state.
-pub fn row(name: &str, detail: &str, mark_of: Mark, selected: bool, dimmed: bool) -> gtk::Button {
+pub fn row(
+    name: &str,
+    mark_of: Mark,
+    active_at: Option<u64>,
+    selected: bool,
+    dimmed: bool,
+) -> gtk::Button {
     let button = gtk::Button::new();
     button.add_css_class("row");
     if selected {
         button.add_css_class("selected");
     }
-    let content = hbox(10);
-    let lines = vbox(0);
-    lines.set_hexpand(true);
+    let content = hbox(8);
     let name_label = label(name, &["name"]);
     name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    let detail_label = label(if detail.is_empty() { " " } else { detail }, &["detail"]);
-    detail_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    lines.append(&name_label);
-    lines.append(&detail_label);
-    content.append(&lines);
-    content.append(&mark(mark_of));
+    name_label.set_hexpand(true);
+    content.append(&name_label);
+    // One trailing slot: the mark, or else the age.
+    let age = (mark_of == Mark::None).then_some(active_at).flatten().map(crate::model::age_of);
+    let slot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    slot.add_css_class("slot");
+    slot.set_halign(gtk::Align::End);
+    match &age {
+        Some(age) => {
+            let text = label(age, &["quiet"]);
+            text.set_hexpand(true);
+            text.set_xalign(1.0);
+            slot.append(&text);
+        }
+        None => {
+            let shown = mark(mark_of);
+            shown.set_hexpand(true);
+            shown.set_halign(gtk::Align::End);
+            slot.append(&shown);
+        }
+    }
+    content.append(&slot);
     if dimmed {
         content.add_css_class("dimmed");
     }
     button.set_child(Some(&content));
     self::name(
         &button,
-        &if detail.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{name}, {detail}")
+        &match &age {
+            Some(age) => format!("{name}, {age}"),
+            None => name.to_owned(),
         },
     );
     if selected {
@@ -180,6 +199,8 @@ pub enum Pill {
     Danger,
     /// Text only, for what leads elsewhere.
     Plain,
+    /// The background with a hairline: only the sidebar's New button.
+    Outline,
 }
 
 pub fn pill(text: &str, kind: Pill) -> gtk::Button {
@@ -190,6 +211,7 @@ pub fn pill(text: &str, kind: Pill) -> gtk::Button {
         Pill::Primary => button.add_css_class("primary"),
         Pill::Danger => button.add_css_class("danger"),
         Pill::Plain => button.add_css_class("plain"),
+        Pill::Outline => button.add_css_class("outline"),
     }
     button.set_valign(gtk::Align::Center);
     button

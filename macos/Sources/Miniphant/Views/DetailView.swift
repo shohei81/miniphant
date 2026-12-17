@@ -116,7 +116,7 @@ struct SessionContentView: View {
             let paneID = pane.id ?? model.panes.focused
             let view = model.view(in: paneID, of: session)
             VStack(spacing: 0) {
-                PaneHeader(name: session.name, detail: session.headerDetail) {
+                PaneHeader(name: session.name, detail: session.headerDetail(machine: machine.name)) {
                     Tabs(
                         selection: Binding(
                             get: { view },

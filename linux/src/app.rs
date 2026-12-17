@@ -52,6 +52,12 @@ pub struct State {
     /// The entry of the inbox its list points at.
     pub inbox_focus: Option<InboxItem>,
     pub theme: Theme,
+    /// The width the user dragged the sidebar to, within its bounds.
+    pub sidebar_width: i32,
+    /// Folded by the user.
+    pub sidebar_folded: bool,
+    /// Opened by the user while the window is too narrow for it by default.
+    pub sidebar_opened_narrow: bool,
     /// Approvals whose decision is on its way to the hub.
     pub deciding: HashSet<(MachineId, u64)>,
     /// The voice call under way; there is one microphone, so one call.
@@ -158,6 +164,7 @@ enum Page {
 
 struct Ui {
     stack: gtk::Stack,
+    split: gtk::Paned,
     sidebar: Rc<sidebar::Sidebar>,
     pane: gtk::Box,
     key: Option<PaneKey>,
@@ -216,6 +223,9 @@ impl App {
                 bot: saved.bot.clone(),
                 inbox_focus: None,
                 theme: saved.theme,
+                sidebar_width: sidebar::width(saved.sidebar_width.unwrap_or(sidebar::DEFAULT)),
+                sidebar_folded: false,
+                sidebar_opened_narrow: false,
                 deciding: HashSet::new(),
                 call: None,
                 settings: None,
@@ -230,6 +240,7 @@ impl App {
         });
         this.apply_theme();
         this.build();
+        this.lay_out_sidebar();
         crate::actions::install(&this);
         // Events from every hub, applied in order on the main loop.
         let weak = Rc::downgrade(&this);
@@ -258,15 +269,32 @@ impl App {
         let sidebar = sidebar::Sidebar::new(self);
         let pane = widgets::vbox(0);
         pane.set_hexpand(true);
-        let main = widgets::hbox(0);
-        main.append(&sidebar.root);
-        main.append(&pane);
+        let main = gtk::Paned::new(gtk::Orientation::Horizontal);
+        main.add_css_class("sidebar-split");
+        main.set_start_child(Some(&sidebar.root));
+        main.set_end_child(Some(&pane));
+        main.set_resize_start_child(false);
+        main.set_shrink_start_child(false);
+        main.set_shrink_end_child(false);
+        let weak = Rc::downgrade(self);
+        main.connect_position_notify(move |split| {
+            if let Some(app) = weak.upgrade() {
+                app.sidebar_dragged(split);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.window.connect_default_width_notify(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.lay_out_sidebar();
+            }
+        });
         let stack = gtk::Stack::new();
         stack.set_transition_type(gtk::StackTransitionType::Crossfade);
         stack.add_named(&main, Some("main"));
         self.window.set_content(Some(&stack));
         *self.ui.borrow_mut() = Some(Ui {
             stack,
+            split: main.clone(),
             sidebar,
             pane,
             key: None,
@@ -797,6 +825,57 @@ impl App {
         adw::StyleManager::default().set_color_scheme(scheme);
     }
 
+    /// Whether the sidebar shows folded: folded by the user, or the window
+    /// is narrower than 1024 and the user did not open it there.
+    fn sidebar_folded(&self) -> bool {
+        let state = self.state.borrow();
+        state.sidebar_folded
+            || (self.window.default_width() < sidebar::FOLD_WIDTH && !state.sidebar_opened_narrow)
+    }
+
+    /// Shows the sidebar folded or open at its width.
+    fn lay_out_sidebar(&self) {
+        if self.window.default_width() >= sidebar::FOLD_WIDTH {
+            self.state.borrow_mut().sidebar_opened_narrow = false;
+        }
+        let folded = self.sidebar_folded();
+        let width = self.state.borrow().sidebar_width;
+        let ui = self.ui.borrow();
+        let Some(ui) = ui.as_ref() else { return };
+        ui.sidebar.fold(folded);
+        ui.split
+            .set_position(if folded { sidebar::STRIP } else { width });
+    }
+
+    pub fn toggle_sidebar(&self) {
+        let folded = self.sidebar_folded();
+        {
+            let mut state = self.state.borrow_mut();
+            state.sidebar_folded = !folded;
+            state.sidebar_opened_narrow =
+                folded && self.window.default_width() < sidebar::FOLD_WIDTH;
+        }
+        self.lay_out_sidebar();
+    }
+
+    /// Keeps a dragged sidebar within its bounds and remembers its width.
+    fn sidebar_dragged(&self, split: &gtk::Paned) {
+        let folded = self.sidebar_folded();
+        let wanted = if folded {
+            sidebar::STRIP
+        } else {
+            sidebar::width(split.position())
+        };
+        if split.position() != wanted {
+            split.set_position(wanted);
+            return;
+        }
+        if !folded && self.state.borrow().sidebar_width != wanted {
+            self.state.borrow_mut().sidebar_width = wanted;
+            self.save();
+        }
+    }
+
     pub fn save(&self) {
         let state = self.state.borrow();
         let saved = store::Saved {
@@ -814,6 +893,7 @@ impl App {
                 .collect(),
             session: state.session.clone(),
             bot: state.bot.clone(),
+            sidebar_width: Some(state.sidebar_width),
         };
         if let Err(e) = store::save(&saved) {
             eprintln!("miniphant: cannot save the app's state: {e}");

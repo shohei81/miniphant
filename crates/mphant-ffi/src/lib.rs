@@ -50,6 +50,9 @@ pub struct Session {
     /// as the hub reads them; absent outside a repository.
     pub repo: Option<String>,
     pub branch: Option<String>,
+    /// When it last did something, in seconds since the Unix epoch; absent
+    /// from hubs that do not say.
+    pub active_at: Option<u64>,
 }
 
 /// A named assistant that keeps its instructions, memory and conversation
@@ -84,6 +87,9 @@ pub struct Bot {
     pub modes: Vec<BotMode>,
     /// The [`BotMode::id`] the bot is in; set when `modes` is.
     pub mode: Option<String>,
+    /// When it last did something, in seconds since the Unix epoch; absent
+    /// from hubs that do not say.
+    pub active_at: Option<u64>,
 }
 
 /// A permission mode of a bot's harness.
@@ -365,6 +371,9 @@ pub struct Approval {
     /// The exact arguments or input, shortened if very long; may be empty.
     /// Show it: it is what the user approves.
     pub detail: String,
+    /// When it last did something, in seconds since the Unix epoch; absent
+    /// from hubs that do not say.
+    pub active_at: Option<u64>,
 }
 
 #[derive(uniffi::Enum)]
@@ -831,6 +840,7 @@ impl Observer for Bridge {
                     chat: s.chat,
                     repo: s.repo,
                     branch: s.branch,
+                    active_at: s.active_at,
                 })
                 .collect(),
         });
@@ -859,6 +869,7 @@ impl Observer for Bridge {
                         })
                         .collect(),
                     mode: b.mode,
+                    active_at: b.active_at,
                 })
                 .collect(),
         );
@@ -873,6 +884,7 @@ impl Observer for Bridge {
                     bot: a.bot,
                     title: a.title,
                     detail: a.detail,
+                    active_at: a.active_at,
                 })
                 .collect(),
         );

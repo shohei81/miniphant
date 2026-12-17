@@ -237,6 +237,9 @@ object Sizes {
     val cardLine = 1.dp
 
     val row = 68.dp
+
+    /** A row of a list: one line. */
+    val itemRow = 52.dp
     val topBar = 56.dp
     val bottomBar = 64.dp
     val iconButton = 44.dp

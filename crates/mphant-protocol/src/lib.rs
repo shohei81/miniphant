@@ -475,6 +475,11 @@ pub struct Session {
     /// The branch checked out there; absent on a detached head.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// When it last did something, in seconds since the Unix epoch, for
+    /// the age a list shows. Absent when the hub cannot tell, and from
+    /// hubs that do not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_at: Option<u64>,
 }
 
 /// A named assistant on a machine. A bot keeps its instructions, memory and
@@ -515,6 +520,11 @@ pub struct Bot {
     /// The [`BotMode::id`] it is in; set when `modes` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// When it last did something, in seconds since the Unix epoch, for
+    /// the age a list shows. Absent when the hub cannot tell, and from
+    /// hubs that do not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_at: Option<u64>,
 }
 
 /// A permission mode of a bot's harness, in the harness's own words.
@@ -755,6 +765,11 @@ pub struct Approval {
     pub title: String,
     /// The exact arguments or input, shortened if very long.
     pub detail: String,
+    /// When it was asked, in seconds since the Unix epoch, for
+    /// the age a list shows. Absent when the hub cannot tell, and from
+    /// hubs that do not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_at: Option<u64>,
 }
 
 /// Who a [`ChatMessage`] is from.
@@ -1789,6 +1804,27 @@ mod tests {
 
     const FP: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
     const SECRET: &str = "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100";
+
+    #[test]
+    fn activity_times_are_optional_both_ways() {
+        let old: Approval =
+            serde_json::from_str(r#"{"id":1,"bot":null,"title":"t","detail":"d"}"#).unwrap();
+        assert_eq!(old.active_at, None);
+        let mut new = old.clone();
+        new.active_at = Some(1_700_000_000);
+        let json = serde_json::to_string(&new).unwrap();
+        assert!(json.contains(r#""active_at":1700000000"#));
+        // A client that predates the field reads the new payload, unknown
+        // fields and all.
+        let read: Approval = serde_json::from_str(&json).unwrap();
+        assert_eq!(read.active_at, Some(1_700_000_000));
+        assert!(!serde_json::to_string(&old).unwrap().contains("active_at"));
+        let session: Session = serde_json::from_str(
+            r#"{"id":"t","pane_id":"w1:p1","workspace":"w","agent":"codex","status":"idle","title":null,"cwd":null,"active_at":5}"#,
+        )
+        .unwrap();
+        assert_eq!(session.active_at, Some(5));
+    }
 
     #[test]
     fn engines_from_hubs_before_capabilities_can_do_nothing() {

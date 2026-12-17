@@ -16,7 +16,7 @@ struct BotDetailView: View {
             let onPage = model.botPage == ref
             let onBrowser = model.botBrowser == ref
             VStack(spacing: 0) {
-                PaneHeader(name: bot.title) {
+                PaneHeader(name: bot.title, detail: "\(bot.engineLabel) · \(machine.name)") {
                     IconButton(
                         symbol: "waveform", label: onCall ? "End call" : "Call", on: onCall
                     ) {
@@ -116,30 +116,9 @@ struct BackToChat: View {
 
 extension Bot {
     /// What answers for the bot: the engine, with the model when one is set.
-    /// Shown on the bot's page only.
+    /// Shown on the bot's page and in its header.
     var engineLabel: String {
         model.map { "\(engine) · \($0)" } ?? engine
-    }
-
-    /// A row's second line: what the bot does next by itself, e.g.
-    /// "Morning at 08:00"; empty when nothing.
-    var detail: String {
-        let now = Date()
-        let next = routines.compactMap { routine in
-            routine.nextRun(after: now).map { (date: $0, routine: routine) }
-        }
-        .min { $0.date < $1.date }
-        guard let next else { return "" }
-        let name = next.routine.name.replacing("-", with: " ").capitalizedFirst
-        if next.routine.at == nil {
-            return "\(name) \(next.routine.when.lowercasedFirst)"
-        }
-        let calendar = Calendar.current
-        let time = next.routine.at ?? ""
-        if calendar.isDateInToday(next.date) { return "\(name) at \(time)" }
-        if calendar.isDateInTomorrow(next.date) { return "\(name) tomorrow at \(time)" }
-        let day = next.date.formatted(.dateTime.weekday(.wide))
-        return "\(name) on \(day) at \(time)"
     }
 }
 
@@ -157,31 +136,6 @@ extension Routine {
         }
         if let until { text += " until \(until)" }
         return text
-    }
-
-    /// The next time it runs after `date`, on this Mac's clock; `nil` once
-    /// it has ended.
-    func nextRun(after date: Date) -> Date? {
-        let calendar = Calendar.current
-        if let until, let last = Self.day(until),
-            date > calendar.date(byAdding: .day, value: 1, to: last) ?? last
-        {
-            return nil
-        }
-        if let every {
-            return Self.seconds(every).map { date.addingTimeInterval($0) }
-        }
-        guard let at, let clock = Self.clock(at) else { return nil }
-        for offset in 0...7 {
-            guard let day = calendar.date(byAdding: .day, value: offset, to: date),
-                let run = calendar.date(
-                    bySettingHour: clock.hour, minute: clock.minute, second: 0, of: day),
-                run > date
-            else { continue }
-            let weekday = Self.weekdays[calendar.component(.weekday, from: run) - 1]
-            if days.isEmpty || days.contains(weekday) { return run }
-        }
-        return nil
     }
 
     /// The hub's names for the weekdays, in the order of `Calendar`'s
@@ -217,34 +171,4 @@ extension Routine {
         if word.isEmpty { return "Every \(every)" }
         return number == 1 ? "Every \(word)" : "Every \(number) \(word)s"
     }
-
-    private static func seconds(_ every: String) -> TimeInterval? {
-        guard let number = Double(every.dropLast()), let unit = every.last else { return nil }
-        let scale: Double? =
-            switch unit {
-            case "s": 1
-            case "m": 60
-            case "h": 3600
-            case "d": 86400
-            default: nil
-            }
-        return scale.map { number * $0 }
-    }
-
-    private static func clock(_ at: String) -> (hour: Int, minute: Int)? {
-        let parts = at.split(separator: ":").compactMap { Int($0) }
-        return parts.count == 2 ? (parts[0], parts[1]) : nil
-    }
-
-    private static func day(_ text: String) -> Date? {
-        let parts = text.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return nil }
-        return Calendar.current.date(
-            from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
-    }
-}
-
-extension String {
-    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
-    var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
 }

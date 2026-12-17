@@ -24,6 +24,9 @@ pub struct Saved {
     pub session: Option<SessionRef>,
     #[serde(default)]
     pub bot: Option<BotRef>,
+    /// The width the user dragged the sidebar to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

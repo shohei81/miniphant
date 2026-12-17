@@ -7,7 +7,8 @@
     /// of what it shows, and the app steps once through the Sessions tab's
     /// first session, the Bots tab's first bot, the inbox and the settings.
     /// `MPHANT_SNAPSHOT_APPEARANCE=light|dark` forces the appearance, and
-    /// `MPHANT_SNAPSHOT_LINK` pairs a machine when there is none.
+    /// `MPHANT_SNAPSHOT_LINK` pairs a machine when there is none, and
+    /// `MPHANT_SNAPSHOT_SIZE=<width>x<height>` sizes the window.
     @MainActor
     enum Snapshot {
         private static let environment = ProcessInfo.processInfo.environment
@@ -57,6 +58,12 @@
                 }
             }
             Task {
+                if let size = environment["MPHANT_SNAPSHOT_SIZE"]?.split(separator: "x")
+                    .compactMap({ Double($0) }), size.count == 2
+                {
+                    try? await Task.sleep(for: .seconds(1))
+                    MiniphantApp.window?.setContentSize(NSSize(width: size[0], height: size[1]))
+                }
                 try? await Task.sleep(for: .seconds(6))
                 model.selectSession(offset: 1)
                 try? await Task.sleep(for: .seconds(3))

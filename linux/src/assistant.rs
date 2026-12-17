@@ -55,59 +55,6 @@ fn capitalized(word: &str) -> String {
         .unwrap_or_default()
 }
 
-/// A bot row's second line: what it does next by itself ("Brief at
-/// 08:00", "Bills on Mon at 08:00"), or nothing. Never what answers.
-pub fn next_by_itself(bot: &Bot) -> String {
-    let now = glib::DateTime::now_local().ok();
-    let minutes_now = now
-        .as_ref()
-        .map_or(0, |n| n.hour() as i64 * 60 + n.minute() as i64);
-    // Monday 0.
-    let today = now.as_ref().map_or(0, |n| n.day_of_week() as i64 - 1);
-    let mut soonest: Option<(i64, String)> = None;
-    for routine in &bot.routines {
-        let name = capitalized(&routine.name.replace('-', " "));
-        let Some(at) = &routine.at else { continue };
-        let Some((h, m)) = at
-            .split_once(':')
-            .and_then(|(h, m)| Some((h.parse::<i64>().ok()?, m.parse::<i64>().ok()?)))
-        else {
-            continue;
-        };
-        let minute = h * 60 + m;
-        // The first day from today, counting today only if it is still to come.
-        let wait = (0..8).find(|ahead| {
-            let day = WEEK[((today + ahead) % 7) as usize];
-            let runs = routine.days.is_empty() || routine.days.iter().any(|d| d == day);
-            runs && (*ahead > 0 || minute > minutes_now)
-        });
-        let Some(ahead) = wait else { continue };
-        let line = match ahead {
-            0 => format!("{name} at {at}"),
-            1 => format!("{name} tomorrow at {at}"),
-            _ => format!(
-                "{name} on {} at {at}",
-                capitalized(WEEK[((today + ahead) % 7) as usize])
-            ),
-        };
-        let key = ahead * 24 * 60 + minute;
-        if soonest.as_ref().is_none_or(|(k, _)| key < *k) {
-            soonest = Some((key, line));
-        }
-    }
-    if let Some((_, line)) = soonest {
-        return line;
-    }
-    bot.routines
-        .iter()
-        .find_map(|r| {
-            r.every
-                .as_ref()
-                .map(|every| format!("{} every {every}", capitalized(&r.name.replace('-', " "))))
-        })
-        .unwrap_or_default()
-}
-
 // MARK: - The first run
 
 /// What the first run has gathered so far.

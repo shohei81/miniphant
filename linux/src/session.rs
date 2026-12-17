@@ -174,7 +174,7 @@ impl SessionPage {
             return;
         };
         self.name.set_text(&model::session_name(session));
-        self.detail.set_text(&model::session_detail(session));
+        self.detail.set_text(&model::session_detail(session, &machine.name()));
         self.tabs.set_visible(session.chat);
         let lost_chat = !session.chat && self.showing_chat();
         if let View::Remote(remote) = &self.view {

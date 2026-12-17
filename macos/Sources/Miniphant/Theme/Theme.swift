@@ -214,9 +214,15 @@ enum Size {
     /// The strip at the top of the sidebar and of a pane, below the
     /// window's title bar.
     static let header: CGFloat = 44
-    static let sidebar: CGFloat = 260
-    /// Above and below the two lines of a row, as the mockups have it.
-    static let rowInset: CGFloat = 7
+    /// A row of the sidebar's lists, and the trailing slot of its mark or age.
+    static let row: CGFloat = 32
+    static let rowSlot: CGFloat = 28
+    /// The sidebar's New button.
+    static let newButton: CGFloat = 36
+    /// The sidebar folded away: the strip that brings it back.
+    static let sidebarStrip: CGFloat = 52
+    /// Below this window width the sidebar folds away by itself.
+    static let sidebarFoldWidth: CGFloat = 1024
     /// How much wider than the reading column the composer is.
     static let composerOverhang: CGFloat = 32
     static let settingsList: CGFloat = 200

@@ -411,7 +411,7 @@ impl ChatPage {
             return;
         };
         self.name.set_text(&bot.title);
-        self.detail.set_text(&crate::assistant::next_by_itself(bot));
+        self.detail.set_text(&crate::model::bot_detail(bot, &machine.name()));
         let call = state.call.as_ref().filter(|c| c.bot == self.bot);
         let on_call = call.is_some_and(|c| c.is_up());
         self.call_button

@@ -27,7 +27,6 @@ import dev.miniphant.app.SessionStatus
 import dev.miniphant.app.kind
 import dev.miniphant.app.name
 import dev.miniphant.app.offline
-import dev.miniphant.app.place
 import dev.miniphant.app.usageEngineName
 import dev.miniphant.app.usageLine
 import java.text.DateFormat
@@ -57,9 +56,9 @@ fun SessionsTab(
             // While the machine cannot be asked the rows show what was last known.
             val stale = machine.status !is Status.Connected || machine.offline
             items(machine.sessions, key = { "${machine.id}/${it.id}" }) { session ->
-                ListRow(
+                ItemRow(
                     title = session.name,
-                    second = session.place,
+                    activeAt = session.activeAt,
                     onClick = { onOpen(SessionKey(machine.id, session.id)) },
                     modifier = Modifier.alpha(if (stale) Theme.DIMMED else 1f),
                     mark = session.mark,

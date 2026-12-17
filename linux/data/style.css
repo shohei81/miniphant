@@ -104,11 +104,22 @@ label selection {
 
 .sidebar {
   background-color: var(--sidebar);
-  border-right: 1px solid var(--line);
+}
+
+/* The sidebar's hairline, which is also where it is dragged wider. */
+paned.sidebar-split>separator {
+  min-width: 1px;
+  background: var(--line);
+  background-image: none;
+  box-shadow: none;
 }
 
 .strip {
   min-height: 52px;
+}
+
+.row .slot {
+  min-width: 28px;
 }
 
 .pane-name {
@@ -189,13 +200,13 @@ terminal-text {
   opacity: 0.5;
 }
 
-/* Rows: a name, a second line, one mark. */
+/* Rows: one line, a name and one trailing slot. */
 
 button.row {
   background: none;
   border-radius: 12px;
-  padding: 7px 10px;
-  min-height: 0;
+  padding: 0 12px;
+  min-height: 32px;
   box-shadow: none;
   font-weight: normal;
 }
@@ -313,6 +324,17 @@ button.pill.plain {
 
 button.pill.plain:hover {
   color: var(--ink);
+}
+
+button.pill.outline {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--line);
+  min-height: 36px;
+}
+
+button.pill.outline:hover,
+button.pill.outline:active {
+  background: var(--fill);
 }
 
 button.pill:disabled {

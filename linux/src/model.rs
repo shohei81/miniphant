@@ -131,13 +131,52 @@ pub fn session_name(session: &Session) -> String {
     }
 }
 
-/// A row's second line: the agent and where it works, the home directory
-/// shortened as a shell would.
-pub fn session_detail(session: &Session) -> String {
-    match session.cwd.as_deref().filter(|c| !c.is_empty()) {
-        Some(cwd) => format!("{} · {}", session.agent, shorten_home(cwd)),
-        None => session.agent.clone(),
+/// A session header's details: the agent, where it works (the repository
+/// and branch as the hub reads them, else the folder with the home
+/// directory shortened as a shell would) and the machine.
+pub fn session_detail(session: &Session, machine: &str) -> String {
+    let place = match (&session.repo, session.cwd.as_deref().filter(|c| !c.is_empty())) {
+        (Some(repo), _) => Some(match &session.branch {
+            Some(branch) => format!("{repo} on {branch}"),
+            None => repo.clone(),
+        }),
+        (None, Some(cwd)) => Some(shorten_home(cwd)),
+        (None, None) => None,
+    };
+    let mut parts = vec![session.agent.clone()];
+    parts.extend(place);
+    parts.push(machine.to_owned());
+    parts.join(" · ")
+}
+
+/// A bot header's details: the engine, the model when one is set, and the
+/// machine.
+pub fn bot_detail(bot: &Bot, machine: &str) -> String {
+    let mut parts = vec![bot.engine.clone()];
+    parts.extend(bot.model.clone());
+    parts.push(machine.to_owned());
+    parts.join(" · ")
+}
+
+/// How long ago something happened, for a row's trailing slot: `now`,
+/// `4m`, `3h`, `2d`, `3w`.
+pub fn age(seconds: i64) -> String {
+    let minutes = seconds.max(0) / 60;
+    match minutes {
+        0 => "now".to_owned(),
+        1..60 => format!("{minutes}m"),
+        _ if minutes < 24 * 60 => format!("{}h", minutes / 60),
+        _ if minutes < 7 * 24 * 60 => format!("{}d", minutes / (24 * 60)),
+        _ => format!("{}w", minutes / (7 * 24 * 60)),
     }
+}
+
+/// The age of a Unix time, now.
+pub fn age_of(at: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    age(now as i64 - at as i64)
 }
 
 fn shorten_home(path: &str) -> String {
@@ -608,6 +647,16 @@ pub enum NameProblem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ages_count_in_the_largest_whole_unit() {
+        assert_eq!(age(30), "now");
+        assert_eq!(age(4 * 60 + 59), "4m");
+        assert_eq!(age(3 * 3600), "3h");
+        assert_eq!(age(2 * 86400 + 10), "2d");
+        assert_eq!(age(22 * 86400), "3w");
+        assert_eq!(age(-5), "now");
+    }
 
     #[test]
     fn a_bot_is_named_from_its_title_as_the_hub_allows() {

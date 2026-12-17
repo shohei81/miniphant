@@ -125,7 +125,6 @@
     <string name="new_session_shell">Shell</string>
     <string name="new_session_in">In %1$s</string>
     <string name="new_session_opening">Opening…</string>
-    <string name="bot_on_call">On a call</string>
     <string name="edit">Edit</string>
     <string name="edit_bot">Edit %1$s</string>
     <string name="remove_bot_body">Its instructions, its memory and its conversation are deleted from the machine.</string>

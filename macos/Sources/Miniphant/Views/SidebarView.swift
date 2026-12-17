@@ -14,36 +14,29 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Level with the pane's header, below the window's title bar.
-            HStack(spacing: Space.x8) {
-                Tabs(
-                    // A tab chosen while the settings are open leaves them.
-                    selection: Binding(get: { model.tab }, set: { model.show($0) }),
-                    items: SidebarTab.allCases.map { tab in
-                        TabItem(
-                            value: tab, title: tab.title,
-                            attention: tab == .inbox && model.inboxCount > 0)
-                    }
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-                IconMenu(symbol: "plus", label: "New") {
-                    // Only a machine that lets this Mac act opens sessions.
-                    (model.machines.contains(where: \.control)
-                        ? [
-                            .item("New session…", enabled: !model.machinesForNewSession.isEmpty) {
-                                model.newSession = true
-                            }
-                        ] : [])
-                        + [
-                            .item("New bot…", enabled: !model.machinesForNewBot.isEmpty) {
-                                model.botSheet = .create
-                            },
-                            .item("Add machine…") { model.pairing = .add },
-                        ]
+            // The title bar's row, with the traffic lights at its left.
+            HStack {
+                Spacer()
+                IconButton(symbol: "sidebar.left", label: "Hide sidebar") {
+                    model.sidebarHidden = true
                 }
             }
-            .padding(.trailing, Space.x2)
             .frame(height: Size.header)
+
+            newButton
+                .padding(.bottom, Space.x10)
+
+            Tabs(
+                // A tab chosen while the settings are open leaves them.
+                selection: Binding(get: { model.tab }, set: { model.show($0) }),
+                items: SidebarTab.allCases.map { tab in
+                    TabItem(
+                        value: tab, title: tab.title,
+                        attention: tab == .inbox && model.inboxCount > 0)
+                },
+                fills: true
+            )
+            .padding(.bottom, Space.x10)
 
             if model.tab == .sessions, model.searching {
                 searchField
@@ -72,12 +65,13 @@ struct SidebarView: View {
                 UsageFooter(model: model)
             }
 
-            IconButton(symbol: "slider.horizontal.3", label: "Settings", on: model.settings != nil)
-            {
+            Button("Settings") {
                 model.settings = model.settings == nil ? .general : nil
             }
+            .buttonStyle(.pill(.plain))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Space.x2)
+            .padding(.horizontal, Space.x8)
+            .padding(.top, Space.x6)
         }
         .padding(.horizontal, Space.x10)
         .padding(.bottom, Space.x10)
@@ -102,6 +96,30 @@ struct SidebarView: View {
                 try? await Task.sleep(for: .seconds(60))
             }
         }
+    }
+
+    /// New session on the Sessions tab, New bot on the Bots tab; the inbox
+    /// keeps the place empty so the tabs stay where they are.
+    @ViewBuilder
+    private var newButton: some View {
+        switch model.tab {
+        case .sessions:
+            Button { model.newSession = true } label: { wide("New session") }
+                .buttonStyle(.pill(.outline, height: Size.newButton))
+                .disabled(
+                    !model.machines.contains(where: \.control)
+                        || model.machinesForNewSession.isEmpty)
+        case .bots:
+            Button { model.botSheet = .create } label: { wide("New bot") }
+                .buttonStyle(.pill(.outline, height: Size.newButton))
+                .disabled(model.machinesForNewBot.isEmpty)
+        case .inbox:
+            Color.clear.frame(height: Size.newButton)
+        }
+    }
+
+    private func wide(_ title: String) -> some View {
+        Text(title).frame(maxWidth: .infinity)
     }
 
     private var connectedMachines: [UUID] {
@@ -132,8 +150,8 @@ struct SidebarView: View {
                     let ref = item.ref
                     let session = item.session
                     Row(
-                        name: session.name, detail: session.detail, mark: session.state.mark,
-                        selected: model.session == ref, dimmed: machine.state != .connected
+                        name: session.name, mark: session.state.mark,
+                        activeAt: session.activeAt, selected: model.session == ref, dimmed: machine.state != .connected
                     ) {
                         model.settings = nil
                         model.session = ref
@@ -171,10 +189,7 @@ struct SidebarView: View {
                 let ref = item.ref
                 let bot = item.bot
                 Row(
-                    name: bot.title,
-                    detail: model.call.map { $0.ref == ref && $0.isUp } == true
-                        ? "On a call" : bot.detail,
-                    mark: mark(of: bot, on: machine),
+                    name: bot.title, mark: mark(of: bot, on: machine), activeAt: bot.activeAt,
                     selected: model.bot == ref, dimmed: machine.state != .connected
                 ) {
                     model.settings = nil
@@ -213,8 +228,8 @@ struct SidebarView: View {
             let item = row.item
             let pending = row.pending
             Row(
-                name: pending.asker, detail: pending.approval.title,
-                selected: model.inboxFocus == item
+                name: "\(pending.asker): \(pending.approval.title)",
+                activeAt: pending.approval.activeAt, selected: model.inboxFocus == item
             ) {
                 model.settings = nil
                 model.inboxFocus = item
@@ -225,8 +240,7 @@ struct SidebarView: View {
             let item = row.item
             let entry = row.entry
             Row(
-                name: entry.session.name,
-                detail: "\(entry.session.agent) · \(entry.machine.name)",
+                name: entry.session.name, activeAt: entry.session.activeAt,
                 selected: model.inboxFocus == item
             ) {
                 model.settings = nil

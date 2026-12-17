@@ -117,6 +117,7 @@ import dev.miniphant.app.browserAsk
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
+import dev.miniphant.app.age
 import dev.miniphant.app.describeStatus
 import dev.miniphant.app.offline
 import kotlinx.coroutines.CoroutineScope
@@ -397,6 +398,41 @@ fun ListRow(
             )
         }
         MarkSlot(mark)
+    }
+}
+
+/**
+ * A row of a list: the name on one line and one trailing slot, holding the
+ * mark or, when there is none, the age of the last activity.
+ */
+@Composable
+fun ItemRow(
+    title: String,
+    activeAt: ULong?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    mark: Mark = Mark.None,
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(Theme.size.itemRow)
+            .clickable(onClick = onClick)
+            .padding(horizontal = Theme.space.x20),
+        horizontalArrangement = Arrangement.spacedBy(Theme.space.x14),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, Modifier.weight(1f), style = Theme.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (mark == Mark.None && activeAt != null) {
+            Text(
+                age(System.currentTimeMillis() / 1000 - activeAt.toLong()),
+                style = Theme.type.second,
+                color = Theme.colors.tertiary,
+                maxLines = 1,
+            )
+        } else {
+            MarkSlot(mark)
+        }
     }
 }
 

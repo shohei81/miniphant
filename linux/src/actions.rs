@@ -65,6 +65,7 @@ pub fn install(app: &Rc<App>) {
         app.open_settings(SettingsPage::General)
     });
     action(app, window, "close-settings", |app| app.close_settings());
+    action(app, window, "toggle-sidebar", |app| app.toggle_sidebar());
     action(app, window, "find", |app| app.find(0));
     action(app, window, "find-next", |app| app.find(1));
     action(app, window, "find-previous", |app| app.find(-1));
@@ -147,6 +148,7 @@ pub fn install(app: &Rc<App>) {
         ("win.find-previous", &["<Control><Shift>g"]),
         ("win.new-bot", &["<Control>n"]),
         ("win.settings", &["<Control>comma"]),
+        ("win.toggle-sidebar", &["<Control><Shift>s"]),
     ] {
         application.set_accels_for_action(name, keys);
     }

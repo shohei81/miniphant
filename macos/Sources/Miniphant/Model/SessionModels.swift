@@ -34,18 +34,17 @@ extension Session {
         workspace.isEmpty ? displayTitle : workspace
     }
 
-    /// A row's second line: the agent and where it works, the home
-    /// directory shortened as a shell would.
-    var detail: String {
-        guard let cwd, !cwd.isEmpty else { return agent }
-        return "\(agent) · \(cwd.replacing(/^\/(Users|home)\/[^\/]+/, with: "~"))"
-    }
-
-    /// A header's second line: the agent and the repository and branch it
-    /// works on, as the hub reads them; outside a repository, the row's.
-    var headerDetail: String {
-        guard let repo else { return detail }
-        return "\(agent) · \(repo)" + (branch.map { " on \($0)" } ?? "")
+    /// A header's details: the agent, where it works (the repository and
+    /// branch as the hub reads them, else the folder with the home directory
+    /// shortened as a shell would) and the machine.
+    func headerDetail(machine: String) -> String {
+        let place: String? =
+            if let repo { repo + (branch.map { " on \($0)" } ?? "") } else {
+                cwd.flatMap {
+                    $0.isEmpty ? nil : $0.replacing(/^\/(Users|home)\/[^\/]+/, with: "~")
+                }
+            }
+        return ([agent] + (place.map { [$0] } ?? []) + [machine]).joined(separator: " · ")
     }
 }
 

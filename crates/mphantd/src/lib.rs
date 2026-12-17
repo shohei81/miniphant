@@ -192,6 +192,30 @@ struct Hub {
     notices: Mutex<seen::Notices>,
     /// Each bot's browser.
     browsers: browser::Browsers,
+    /// When each session last did something, by session id.
+    activity: Mutex<HashMap<String, Activity>>,
+}
+
+/// What tells when a session last did something: its transcript's last
+/// write, which outlasts the hub, or else the last change of status the
+/// hub saw.
+#[derive(Default)]
+struct Activity {
+    transcript: Option<PathBuf>,
+    status: String,
+    changed: u64,
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// When `path` was last written, in seconds since the Unix epoch.
+fn modified(path: &Path) -> Option<u64> {
+    let at = fs::metadata(path).ok()?.modified().ok()?;
+    Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
 }
 
 struct Running {
@@ -438,6 +462,7 @@ impl Hub {
                         browser: self.browsers.open(&bot.name),
                         mode: bot.mode().filter(|_| !modes.is_empty()).map(str::to_owned),
                         modes,
+                        active_at: modified(&chat::log_path(&bot.dir)),
                     }
                 })
                 .collect()
@@ -496,6 +521,9 @@ impl Hub {
         let mut sessions = Vec::with_capacity(snapshot.agents.len());
         let mut panes = HashMap::with_capacity(snapshot.agents.len());
         let mut chats = HashMap::new();
+        let now = unix_now();
+        let mut activity = self.activity.lock().expect("activity lock");
+        activity.retain(|id, _| snapshot.agents.iter().any(|a| &a.terminal_id == id));
         for ws in &snapshot.workspaces {
             for a in snapshot
                 .agents
@@ -512,6 +540,25 @@ impl Hub {
                     chats.insert(a.terminal_id.clone(), reference);
                 }
                 let place = a.cwd.as_deref().and_then(|cwd| places.get(cwd));
+                let seen = activity.entry(a.terminal_id.clone()).or_default();
+                if seen.status != a.agent_status {
+                    seen.status.clone_from(&a.agent_status);
+                    seen.changed = now;
+                }
+                if seen.transcript.is_none() {
+                    // Found once: a harness's transcript stays where it is.
+                    seen.transcript = chat.and_then(|session| {
+                        match transcript::locate(&self.config.transcripts, session, a.cwd.as_deref())? {
+                            transcript::Source::File(_, path) => Some(path),
+                            _ => None,
+                        }
+                    });
+                }
+                let active_at = seen
+                    .transcript
+                    .as_deref()
+                    .and_then(modified)
+                    .unwrap_or(seen.changed);
                 sessions.push(Session {
                     id: a.terminal_id.clone(),
                     pane_id: a.pane_id.clone(),
@@ -527,9 +574,11 @@ impl Hub {
                     chat: chat.is_some(),
                     repo: place.map(|p| p.repo.clone()),
                     branch: place.and_then(|p| p.branch.clone()),
+                    active_at: Some(active_at),
                 });
             }
         }
+        drop(activity);
         let agent_panes = panes.values().cloned().collect();
         self.publish(true, sessions, panes, chats);
         Ok(agent_panes)
@@ -879,6 +928,7 @@ impl Hub {
             bot: bot.map(str::to_owned),
             title,
             detail,
+            active_at: Some(unix_now()),
         };
         self.waiting
             .lock()
@@ -2220,6 +2270,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         next_transfer: AtomicU64::new(1),
         notices: Mutex::new(seen::Notices::new()),
         browsers: browser::Browsers::default(),
+        activity: Mutex::default(),
     });
     hub.reload_bots()?;
     hub.publish_approvals();
