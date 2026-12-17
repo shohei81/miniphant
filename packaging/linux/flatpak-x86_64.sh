@@ -22,6 +22,10 @@ set -eu
 if [ "${1:-}" != --inside ]; then
     root=$(cd "$(dirname "$0")/../.." && pwd)
     docker build -q -t miniphant-linux-test "$root/linux/test" >/dev/null
+    # The host's CARGO_TARGET_DIR is not forwarded. The build below sets an
+    # absolute target directory on the container's own filesystem: rustc
+    # maps its files, which fails with SIGBUS on a directory Docker Desktop
+    # shares from the Mac.
     exec docker run --rm --privileged --name miniphant-flatpak-x86_64 \
         -v "$root:/src" -v miniphant-flatpak-x86_64:/root/.local/share/flatpak \
         -v miniphant-cargo:/usr/local/cargo/registry -w /src \
@@ -83,8 +87,8 @@ export PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_SYSROOT_DIR="$sysroot" \
     PKG_CONFIG_LIBDIR="$lib/pkgconfig:$sysroot/usr/share/pkgconfig:$sysroot/app/lib/pkgconfig" \
     CFLAGS_x86_64_unknown_linux_gnu="--sysroot=$sysroot" \
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=--sysroot=$sysroot -C link-arg=-Wl,-rpath-link,$lib:$sysroot/app/lib"
-# Not in the repository: rustc maps its files, which fails with SIGBUS on a
-# directory Docker Desktop shares from the Mac.
+# Absolute, and not the host's CARGO_TARGET_DIR: rustc maps its files, which
+# fails with SIGBUS on a directory Docker Desktop shares from the Mac.
 export CARGO_TARGET_DIR=/root/target
 cargo build --release --locked --manifest-path linux/Cargo.toml --target "$target"
 cp "$CARGO_TARGET_DIR/$target/release/miniphant" linux/data/dev.miniphant.Miniphant.desktop \

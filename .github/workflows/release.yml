@@ -89,11 +89,17 @@ jobs:
       # Against glibc 2.28, so the programs run on older distributions too.
       - name: Build and pack the hub
         run: |
+          repo=$PWD
+          # $cargo_target follows CARGO_TARGET_DIR, or this checkout's target/.
+          # shellcheck disable=SC1091
+          . scripts/cargo-target.sh
           for arch in x86_64 arm64; do
             triple=$arch-unknown-linux-gnu
             [ "$arch" = arm64 ] && triple=aarch64-unknown-linux-gnu
             cargo zigbuild --release --locked -p mphantd -p mphant --target "$triple.2.28"
-            packaging/pack-hub.sh "$VERSION" "linux-$arch" "target/$triple/release" out
+            # cargo_target is set by scripts/cargo-target.sh.
+            # shellcheck disable=SC2154
+            packaging/pack-hub.sh "$VERSION" "linux-$arch" "$cargo_target/$triple/release" out
           done
       - name: Check the files
         run: packaging/verify-release.sh --partial "$VERSION" out

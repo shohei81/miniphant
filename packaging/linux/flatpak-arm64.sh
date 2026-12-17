@@ -19,6 +19,9 @@ set -eu
 if [ "${1:-}" != --inside ]; then
     root=$(cd "$(dirname "$0")/../.." && pwd)
     docker build -q -t miniphant-linux-test "$root/linux/test" >/dev/null
+    # The host's CARGO_TARGET_DIR is not forwarded. flatpak-builder compiles
+    # in this container, with its build directory on the flatpak-arm64 volume
+    # rather than a directory Docker Desktop shares from the Mac.
     exec docker run --rm --privileged --platform linux/arm64 --name miniphant-flatpak-arm64 \
         -v "$root:/src" -v miniphant-flatpak-arm64:/root/.local/share/flatpak \
         -v miniphant-flatpak-arm64-state:/root/flatpak-arm64 -w /src \
