@@ -292,15 +292,87 @@ pub(crate) fn bound(
     incarnation: Option<&str>,
     created: u64,
 ) -> bool {
-    let Err(e) = bots::bound(home, bot, incarnation, created) else {
-        return true;
-    };
-    eprintln!(
-        "mphd: MCP client `{name}` refused: {e:#}. To let it use the bot `{bot}` there now, \
-         make it again: `mphd mcp {kind} revoke {name}`, then `mphd mcp {kind} new {name} \
-         --bot {bot} …`"
+    match refusal(home, kind, name, bot, incarnation, created) {
+        Some(why) => {
+            eprintln!("mphd: {why}");
+            false
+        }
+        None => true,
+    }
+}
+
+/// Why the client named `name` is refused, with the commands that make it
+/// again for the bot there now, or `None` when its bot is still its own.
+fn refusal(
+    home: &Path,
+    kind: &str,
+    name: &str,
+    bot: &str,
+    incarnation: Option<&str>,
+    created: u64,
+) -> Option<String> {
+    let e = bots::bound(home, bot, incarnation, created).err()?;
+    // Only on refusal is the registry read again, for what to make again.
+    let (tools, redirects, secret) = if kind == "oauth" {
+        oauth_server::load(home)
+            .ok()
+            .and_then(|kept| kept.clients.into_iter().find(|c| c.name == name))
+            .map(|c| (c.tools, c.redirect_uris, c.secret_sha256.is_some()))
+    } else {
+        list(home)
+            .ok()
+            .and_then(|clients| clients.into_iter().find(|c| c.name == name))
+            .map(|c| (c.tools, Vec::new(), false))
+    }
+    .unwrap_or_default();
+    Some(format!(
+        "MCP client `{name}` refused: {e:#}. To let it use the bot `{bot}` there now, \
+         make it again: `{}`, then `{}`",
+        revoke_command(kind, name),
+        new_command(kind, name, bot, &tools, &redirects, secret)
+    ))
+}
+
+/// The command that revokes the client of `kind` named `name`.
+pub(crate) fn revoke_command(kind: &str, name: &str) -> String {
+    format!("mphd mcp {kind} revoke {}", shell_word(name))
+}
+
+/// The command that makes the client of `kind` named `name` again, as it
+/// was, for `bot`.
+pub(crate) fn new_command(
+    kind: &str,
+    name: &str,
+    bot: &str,
+    tools: &[String],
+    redirects: &[String],
+    secret: bool,
+) -> String {
+    let mut command = format!(
+        "mphd mcp {kind} new {} --bot {} --tools {}",
+        shell_word(name),
+        shell_word(bot),
+        shell_word(&tools.join(","))
     );
-    false
+    for uri in redirects {
+        command.push_str(" --redirect ");
+        command.push_str(&shell_word(uri));
+    }
+    if secret {
+        command.push_str(" --secret");
+    }
+    command
+}
+
+/// `word` as one word to a POSIX shell: as it is when nothing in it is
+/// special, else single-quoted.
+pub(crate) fn shell_word(word: &str) -> String {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"_-.,/:@%+=".contains(&b);
+    if !word.is_empty() && word.bytes().all(plain) {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
 }
 
 /// The client whose token `authorization` carries: a phase 1 token, or,
@@ -1124,6 +1196,91 @@ mod tests {
         // Made after the bot: the bot it was made for, where the file
         // system says when that was, and refused where it does not.
         assert_eq!(legacy(unix_now() + 60), made.is_some());
+    }
+
+    #[test]
+    fn a_refused_client_is_told_the_commands_that_make_it_again() {
+        let home = Home::new("hints");
+        let remember = tools(&["remember", "share"]);
+        let redirects = [
+            "https://vendor.example/cb".to_owned(),
+            "https://x.example/cb?a=1&b=it's".to_owned(),
+        ];
+        new_token(&home.0, "grok", "pal", &remember).unwrap();
+        new_oauth_client(&home.0, "gpt", "pal", &remember, &redirects, true).unwrap();
+        new_oauth_client(&home.0, "web", "pal", &remember, &redirects[..1], false).unwrap();
+        let token_hint = "`mphd mcp token revoke grok`, then \
+             `mphd mcp token new grok --bot pal --tools remember,share`";
+        let gpt_hint = "`mphd mcp oauth revoke gpt`, then `mphd mcp oauth new gpt --bot pal \
+             --tools remember,share --redirect https://vendor.example/cb \
+             --redirect 'https://x.example/cb?a=1&b=it'\\''s' --secret`";
+        let web_hint = "`mphd mcp oauth revoke web`, then `mphd mcp oauth new web --bot pal \
+             --tools remember,share --redirect https://vendor.example/cb`";
+        let incarnation = bots::incarnation(&home.0, "pal").unwrap();
+        let refused = |kind: &str, name: &str, incarnation: Option<&str>, created: u64| {
+            refusal(&home.0, kind, name, "pal", incarnation, created)
+        };
+        let expect = |name: &str, why: &str, hint: &str| {
+            Some(format!(
+                "MCP client `{name}` refused: {why}. To let it use the bot `pal` there now, \
+                 make it again: {hint}"
+            ))
+        };
+        let now = unix_now();
+        assert_eq!(refused("token", "grok", Some(&incarnation), now), None);
+
+        // Replaced: the bot of the name is another.
+        let replaced =
+            "its bot `pal` was removed or replaced since, and the bot of that name now is another";
+        assert_eq!(
+            refused("token", "grok", Some("other"), now),
+            expect("grok", replaced, token_hint)
+        );
+        assert_eq!(
+            refused("oauth", "gpt", Some("other"), now),
+            expect("gpt", replaced, gpt_hint)
+        );
+        assert_eq!(
+            refused("oauth", "web", Some("other"), now),
+            expect("web", replaced, web_hint)
+        );
+
+        // Legacy: made before incarnations, and before the bot there now.
+        let legacy = format!("{:#}", bots::bound(&home.0, "pal", None, 0).unwrap_err());
+        assert_eq!(
+            refused("token", "grok", None, 0),
+            expect("grok", &legacy, token_hint)
+        );
+        assert_eq!(
+            refused("oauth", "gpt", None, 0),
+            expect("gpt", &legacy, gpt_hint)
+        );
+
+        // Deleted: the bot is gone.
+        fs::remove_dir_all(home.0.join("bots/pal")).unwrap();
+        let deleted = "its bot `pal` no longer exists";
+        assert_eq!(
+            refused("token", "grok", Some(&incarnation), now),
+            expect("grok", deleted, token_hint)
+        );
+        assert_eq!(
+            refused("oauth", "gpt", Some(&incarnation), now),
+            expect("gpt", deleted, gpt_hint)
+        );
+        assert_eq!(
+            refused("oauth", "web", None, 0),
+            expect("web", deleted, web_hint)
+        );
+    }
+
+    #[test]
+    fn shell_words_are_quoted_only_when_they_must_be() {
+        assert_eq!(shell_word("remember,share"), "remember,share");
+        assert_eq!(shell_word("https://x.example/cb"), "https://x.example/cb");
+        assert_eq!(shell_word(""), "''");
+        assert_eq!(shell_word("a b"), "'a b'");
+        assert_eq!(shell_word("it's"), r"'it'\''s'");
+        assert_eq!(shell_word("$(x)"), "'$(x)'");
     }
 
     fn client_of(home: &Path, token: &str) -> bool {
