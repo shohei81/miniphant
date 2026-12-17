@@ -80,6 +80,14 @@ the user's hooks (a trusted folder, or `GROK_FOLDER_TRUST=0`).
   `permission-mode`, `session-owner` (account ids), `file-history-*`,
   `ai-title`, `last-prompt`, `system` (`turn_duration`,
   `stop_hook_summary`). A few small prompts made a 400 KB file.
+- **Compaction** (`/compact`, or automatic when the context fills): a
+  `system` entry with `subtype` `compact_boundary` and
+  `compactMetadata.trigger` (`manual` or `auto`), then the summary as a
+  `user` entry marked `isCompactSummary`. The hub shows the boundary as a
+  finished step, `compact: manual` or `compact: auto`, and leaves the
+  summary out: the user did not write it. Not observed live; tested on
+  hand-written lines (`transcript.rs`
+  `a_compaction_shows_as_a_step_not_as_the_users_words`).
 - **Timing**: the user's entry is written when the prompt is submitted; an
   assistant block when it is complete — a 60-line answer appeared at once,
   together with `idle`. No token streaming.
@@ -113,6 +121,9 @@ the user's hooks (a trusted folder, or `GROK_FOLDER_TRUST=0`).
   when herdr reported `blocked`; the output and `CommandExecution` item came
   after `y`. The prompt itself is not in the rollout.
 - **Interruption**: esc wrote `turn_aborted`.
+- **Compaction**: an `item_completed` `ContextCompaction` item, shown as a
+  finished `compact` step; the `compacted` line with the summary the model
+  goes on from is not part of the chat. Not observed live.
 
 ### opencode
 

@@ -256,6 +256,24 @@ fn stopped(key: String, at: i64) -> Event {
     trouble(key, at, ProblemKind::Stopped, "Stopped.".to_owned())
 }
 
+/// The harness compacted its context: a finished step, `compact` or
+/// `compact: auto` with what started it, in place of the summary it wrote.
+fn compacted(key: String, at: i64, trigger: Option<&str>) -> Event {
+    let text = match trigger {
+        Some(trigger) if !trigger.is_empty() => format!("compact: {}", shorten(trigger, MAX_TITLE)),
+        _ => "compact".to_owned(),
+    };
+    Event::Put {
+        key,
+        at,
+        role: Role::Action,
+        text,
+        done: true,
+        failed: false,
+        problem: None,
+    }
+}
+
 /// An error a harness wrote into its transcript, in its own words.
 fn failure(key: String, at: i64, said: &str) -> Event {
     let kind = problem::of_agent(None, said).unwrap_or(ProblemKind::Unknown);
@@ -459,6 +477,11 @@ struct ClaudeEntry {
     #[serde(default)]
     is_api_error_message: bool,
     #[serde(default)]
+    is_compact_summary: bool,
+    subtype: Option<String>,
+    #[serde(default)]
+    compact_metadata: Value,
+    #[serde(default)]
     message: Value,
 }
 
@@ -490,15 +513,24 @@ fn slash_command(text: &str) -> Option<String> {
 
 /// Claude Code: `{"type":"user"|"assistant","uuid":…,"message":{…}}`, one
 /// entry per content block. Subagents' entries (`isSidechain`) and Claude
-/// Code's own notes (`isMeta`) are left out.
+/// Code's own notes (`isMeta`) are left out. A compaction writes a `system`
+/// `compact_boundary` entry, shown as a step, and then the summary as the
+/// user's turn (`isCompactSummary`), which the user did not write.
 fn claude(line: &[u8], events: &mut Vec<Event>) {
     let Ok(entry) = serde_json::from_slice::<ClaudeEntry>(line) else {
         return;
     };
-    if entry.is_sidechain || entry.is_meta || !matches!(entry.kind.as_str(), "user" | "assistant") {
+    if entry.is_sidechain || entry.is_meta || entry.is_compact_summary {
         return;
     }
     let at = time(entry.timestamp.as_deref());
+    if entry.kind == "system" {
+        if entry.subtype.as_deref() == Some("compact_boundary") {
+            let trigger = entry.compact_metadata["trigger"].as_str();
+            events.push(compacted(entry.uuid, at, trigger));
+        }
+        return;
+    }
     let id = entry.uuid;
     let content = &entry.message["content"];
     let user_text = |key: String, text: &str, events: &mut Vec<Event>| {
@@ -590,7 +622,9 @@ fn exited_badly(output: &Value) -> bool {
 /// Codex rollouts: `{"type":…,"payload":{…}}`. Messages come from the
 /// `item_completed` events, which hold what the user typed and what the
 /// agent said and nothing Codex adds itself; tool steps from the model's
-/// calls and their outputs, so a call that waits for approval shows.
+/// calls and their outputs, so a call that waits for approval shows. A
+/// `ContextCompaction` item shows as a step; the `compacted` line with the
+/// summary is the model's, not the chat's.
 fn codex(line: &[u8], events: &mut Vec<Event>) {
     let Ok(entry) = serde_json::from_slice::<CodexLine>(line) else {
         return;
@@ -608,6 +642,7 @@ fn codex(line: &[u8], events: &mut Vec<Event>) {
             let role = match item["type"].as_str() {
                 Some("UserMessage") => Role::User,
                 Some("AgentMessage") => Role::Bot,
+                Some("ContextCompaction") => return events.push(compacted(key, at, None)),
                 _ => return,
             };
             let text = text_of(&item["content"], &["text", "Text"]);
@@ -1556,6 +1591,51 @@ mod tests {
         assert_eq!(messages.len(), 12);
         assert!(messages.iter().all(|m| !m.text.contains("(thinking)")));
         assert!(messages.windows(2).all(|w| w[0].seq < w[1].seq));
+    }
+
+    #[test]
+    fn a_compaction_shows_as_a_step_not_as_the_users_words() {
+        // Claude Code: `/compact`, its boundary, the summary it puts into
+        // the user's turn, Claude Code's note, then the conversation goes on.
+        let claude_lines = [
+            r#"{"type":"user","uuid":"u1","timestamp":"2026-12-18T10:00:00Z","message":{"role":"user","content":"Fix the parser"}}"#,
+            r#"{"type":"assistant","uuid":"a1","timestamp":"2026-12-18T10:00:05Z","message":{"role":"assistant","content":[{"type":"text","text":"Fixed."}]}}"#,
+            r#"{"type":"user","uuid":"u2","timestamp":"2026-12-18T10:01:00Z","message":{"role":"user","content":"<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>"}}"#,
+            r#"{"type":"system","subtype":"compact_boundary","uuid":"b1","timestamp":"2026-12-18T10:01:30Z","content":"Conversation compacted","level":"info","isMeta":false,"compactMetadata":{"trigger":"manual","preTokens":152000}}"#,
+            r#"{"type":"user","uuid":"s1","timestamp":"2026-12-18T10:01:30Z","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context. The conversation is summarized below: the user asked to fix the parser."}}"#,
+            r#"{"type":"user","uuid":"u3","timestamp":"2026-12-18T10:01:31Z","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"}}"#,
+            r#"{"type":"system","subtype":"compact_boundary","uuid":"b2","timestamp":"2026-12-18T11:00:00Z","compactMetadata":{"trigger":"auto"}}"#,
+            r#"{"type":"system","subtype":"turn_duration","uuid":"t1","timestamp":"2026-12-18T11:00:00Z"}"#,
+            r#"{"type":"user","uuid":"u4","timestamp":"2026-12-18T11:00:10Z","message":{"role":"user","content":"Now add a test"}}"#,
+        ];
+        assert_eq!(
+            shown(&read_all(claude, &claude_lines.join("\n"))),
+            [
+                line(Role::User, "Fix the parser"),
+                line(Role::Bot, "Fixed."),
+                line(Role::User, "/compact"),
+                line(Role::Action, "compact: manual"),
+                line(Role::Action, "compact: auto"),
+                line(Role::User, "Now add a test"),
+            ]
+        );
+
+        // Codex: the compaction item, and the `compacted` line with the
+        // summary the model goes on from.
+        let codex_lines = [
+            r#"{"timestamp":"2026-12-18T10:00:00Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"i1","content":[{"type":"text","text":"Fix the parser"}]}}}"#,
+            r#"{"timestamp":"2026-12-18T10:01:00Z","type":"compacted","payload":{"message":"Summary: the user asked to fix the parser.","replacement_history":[]}}"#,
+            r#"{"timestamp":"2026-12-18T10:01:00Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"ContextCompaction","id":"i2"}}}"#,
+            r#"{"timestamp":"2026-12-18T10:01:05Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"i3","content":[{"type":"Text","text":"Done."}]}}}"#,
+        ];
+        assert_eq!(
+            shown(&read_all(codex, &codex_lines.join("\n"))),
+            [
+                line(Role::User, "Fix the parser"),
+                line(Role::Action, "compact"),
+                line(Role::Bot, "Done."),
+            ]
+        );
     }
 
     #[test]
