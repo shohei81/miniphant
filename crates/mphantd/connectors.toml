@@ -10,8 +10,10 @@
 #   reads, outward             tools the vendor documents that only read, and
 #                              that send, post, create, change or delete;
 #                              the catalogue's test holds `ask`, `allow` and
-#                              `refuse` to them. `read_only` says the server
-#                              has nothing outward.
+#                              `refuse` to them, and tests/hub/connectors.rs
+#                              serves them from a stand-in for the service.
+#                              `read_only` says the server has nothing
+#                              outward.
 # `secret:<key>` in `env`, `headers`, `oauth.client_id` and
 # `oauth.client_secret` stands for what the user typed for that key, kept in
 # the vault as `<connector>.<key>`.

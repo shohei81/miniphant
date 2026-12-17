@@ -30,6 +30,8 @@ use tokio::time::timeout;
 mod browser;
 #[path = "hub/conformance.rs"]
 mod conformance;
+#[path = "hub/connectors.rs"]
+mod connectors;
 #[path = "hub/grok_bot.rs"]
 mod grok_bot;
 #[path = "hub/mcp_http.rs"]
