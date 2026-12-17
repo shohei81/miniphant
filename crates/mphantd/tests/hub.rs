@@ -65,6 +65,8 @@ mod relay_oauth;
 mod remote;
 #[path = "hub/sessions.rs"]
 mod sessions;
+#[path = "hub/stand_ins.rs"]
+mod stand_ins;
 #[path = "hub/standin.rs"]
 mod standin;
 #[path = "hub/voice.rs"]
