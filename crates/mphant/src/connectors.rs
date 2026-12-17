@@ -1,6 +1,6 @@
 //! `mph connectors`, `mph connector …` and `mph bot connectors …`.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use mphant_client::Connection;
 use mphant_protocol::{Command, Connector, ConnectorState, ServerMessage};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -8,14 +8,16 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
 use crate::usage::misuse;
-use crate::{bots, call, connect};
+use crate::{bots, call, connect, reply};
 
 async fn list(hub: &mut Connection) -> Result<Vec<Connector>> {
-    match hub.call(Command::Connectors).await? {
-        ServerMessage::Connectors { connectors, .. } => Ok(connectors),
-        ServerMessage::Failed { message, .. } => bail!(message),
-        _ => bail!("the hub answered with something else"),
-    }
+    reply(
+        hub.call(Command::Connectors).await?,
+        |answer| match answer {
+            ServerMessage::Connectors { connectors, .. } => Ok(connectors),
+            other => Err(other),
+        },
+    )
 }
 
 fn state(connector: &Connector) -> &'static str {
@@ -191,16 +193,15 @@ pub async fn sign_in(name: &str) -> Result<()> {
             connector: name.to_owned(),
         })
         .await?;
-    let (url, code, redirect) = match started {
+    let (url, code, redirect) = reply(started, |answer| match answer {
         ServerMessage::SignIn {
             url,
             code,
             redirect,
             ..
-        } => (url, code, redirect),
-        ServerMessage::Failed { message, .. } => bail!(message),
-        _ => bail!("the hub answered with something else"),
-    };
+        } => Ok((url, code, redirect)),
+        other => Err(other),
+    })?;
     println!("Open this page to sign in:\n\n  {url}\n");
     if let Some(code) = &code {
         println!("and type the code {code}.");
@@ -240,14 +241,12 @@ pub async fn sign_in(name: &str) -> Result<()> {
     loop {
         tokio::select! {
             ended = &mut wait => {
-                match ended? {
-                    ServerMessage::Done { .. } => {
-                        println!("Signed in.");
-                        return Ok(());
-                    }
-                    ServerMessage::Failed { message, .. } => bail!(message),
-                    _ => bail!("the hub answered with something else"),
-                }
+                reply(ended?, |answer| match answer {
+                    ServerMessage::Done { .. } => Ok(()),
+                    other => Err(other),
+                })?;
+                println!("Signed in.");
+                return Ok(());
             }
             Some(address) = redirected.recv() => {
                 let finish = Command::FinishSignIn { connector: name.to_owned(), redirect: address };

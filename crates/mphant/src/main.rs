@@ -250,6 +250,19 @@ async fn call(hub: &mut Connection, command: Command) -> Result<Option<String>> 
     }
 }
 
+/// What `take` finds in the hub's answer. A refusal becomes an error in the
+/// hub's words, and an answer of another kind an error naming it.
+fn reply<T>(
+    answer: ServerMessage,
+    take: impl FnOnce(ServerMessage) -> std::result::Result<T, ServerMessage>,
+) -> Result<T> {
+    match take(answer) {
+        Ok(found) => Ok(found),
+        Err(ServerMessage::Failed { message, .. }) => bail!(message),
+        Err(other) => bail!("unexpected answer: {other:?}"),
+    }
+}
+
 /// Shows how far a transfer is, on one line, when someone is watching.
 fn progress() -> impl FnMut(u64, u64) + Send {
     let watched = std::io::stderr().is_terminal();
@@ -583,17 +596,18 @@ async fn new_bot_from_role(name: &str, options: &[&str]) -> Result<()> {
         routines,
         start,
     };
-    match connect().await?.call(create).await? {
-        ServerMessage::BotCreated { bot, notes, .. } => {
-            notes.iter().for_each(|note| println!("{note}"));
-            if start {
-                println!("It is on its first task: mph chat {bot}");
-            }
-            Ok(())
-        }
-        ServerMessage::Failed { message, .. } => bail!(message),
-        other => bail!("unexpected answer: {other:?}"),
+    let (bot, notes) = reply(
+        connect().await?.call(create).await?,
+        |answer| match answer {
+            ServerMessage::BotCreated { bot, notes, .. } => Ok((bot, notes)),
+            other => Err(other),
+        },
+    )?;
+    notes.iter().for_each(|note| println!("{note}"));
+    if start {
+        println!("It is on its first task: mph chat {bot}");
     }
+    Ok(())
 }
 
 async fn switch_engine(name: &str, engine: &str, options: &[&str]) -> Result<()> {

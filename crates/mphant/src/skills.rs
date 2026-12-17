@@ -5,7 +5,7 @@ use mphant_client::Connection;
 use mphant_protocol::{Command, ServerMessage, SkillInfo};
 
 use crate::usage::misuse;
-use crate::{bots, call, connect};
+use crate::{bots, call, connect, reply};
 
 /// Names that are one plain path component, as the hub takes them: 1 to 64
 /// of a-z, 0-9, `-` and `_`, starting with a letter or digit.
@@ -27,11 +27,10 @@ async fn open(bot: &str) -> Result<(Connection, Option<Vec<String>>, Vec<SkillIn
     let chosen = found
         .with_context(|| format!("no bot named `{bot}`"))?
         .skills;
-    let skills = match hub.call(Command::Skills).await? {
-        ServerMessage::Skills { skills, .. } => skills,
-        ServerMessage::Failed { message, .. } => bail!(message),
-        other => bail!("the hub answered {other:?} when asked for skills"),
-    };
+    let skills = reply(hub.call(Command::Skills).await?, |answer| match answer {
+        ServerMessage::Skills { skills, .. } => Ok(skills),
+        other => Err(other),
+    })?;
     Ok((hub, chosen, skills))
 }
 
