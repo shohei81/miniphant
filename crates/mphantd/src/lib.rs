@@ -5,6 +5,7 @@ pub mod apps;
 pub mod bots;
 pub mod connectors;
 pub mod devices;
+pub mod doctor;
 pub mod herdr;
 pub mod identity;
 pub mod mcp;

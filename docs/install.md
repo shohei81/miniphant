@@ -236,6 +236,23 @@ To serve another hub later, run `./deploy.sh` again with every id.
 `mphd relay off` takes a hub off the relay. [relay/README.md](../relay/README.md)
 says more, including how to try the relay on your own machine first.
 
+## Checking the engines
+
+`mphd doctor` tells which engines could answer on this machine and how to
+fix the others: for each harness whether its program is on `PATH` (with its
+version, except for Grok Build and Hermes, whose `--version` may do more
+than print it), and for each model provider and remote agent whether its
+key is in the hub's vault, stored with `mphd vault set <engine>`. It says
+only present or absent, never any part of a key, and notes a key found in
+the environment, such as `OPENAI_API_KEY`, which the hub does not read.
+`mphd doctor --json` gives the same as JSON. It writes nothing itself, not
+even `~/.mphant`; a harness asked for its version may set up its own cache
+directories, as OpenCode does.
+
+It checks the `PATH` of the terminal you run it in. A hub started by the
+Mac app or as a service may run with another, so a program found here may
+still be missing for the hub.
+
 ## Updating and removing
 
 Run the installer again, or `brew upgrade`, to update. The Mac app also

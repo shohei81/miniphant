@@ -16,6 +16,7 @@ const USAGE: &str = "usage: mphd [command]
   revoke <device>                               unpair a device
   rename <device> <new-name>                    give a paired device another name
   devices                                       list paired devices, their access and when each was last connected
+  doctor [--json]                               tell which engines could answer here, and how to fix the others
   relay <host>                                  also be reachable through the relay at host
   relay off                                     stop using the relay
   relay status                                  show the relay and whether the hub is registered
@@ -115,6 +116,10 @@ async fn main() -> Result<()> {
     if args.first() == Some(&"help") || args.iter().any(|a| matches!(*a, "--help" | "-h")) {
         println!("{USAGE}");
         return Ok(());
+    }
+    // Before the home is found, which creates it: the doctor only looks.
+    if args.first() == Some(&"doctor") {
+        return mphantd::doctor::run(&args[1..]).await;
     }
     let home = store::default_home()?;
     let listen = std::env::var("MPHANT_LISTEN").unwrap_or_else(|_| DEFAULT_ADDR.to_owned());
