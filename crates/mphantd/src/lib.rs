@@ -548,7 +548,11 @@ impl Hub {
                 if seen.transcript.is_none() {
                     // Found once: a harness's transcript stays where it is.
                     seen.transcript = chat.and_then(|session| {
-                        match transcript::locate(&self.config.transcripts, session, a.cwd.as_deref())? {
+                        match transcript::locate(
+                            &self.config.transcripts,
+                            session,
+                            a.cwd.as_deref(),
+                        )? {
                             transcript::Source::File(_, path) => Some(path),
                             _ => None,
                         }

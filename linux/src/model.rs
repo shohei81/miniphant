@@ -135,7 +135,10 @@ pub fn session_name(session: &Session) -> String {
 /// and branch as the hub reads them, else the folder with the home
 /// directory shortened as a shell would) and the machine.
 pub fn session_detail(session: &Session, machine: &str) -> String {
-    let place = match (&session.repo, session.cwd.as_deref().filter(|c| !c.is_empty())) {
+    let place = match (
+        &session.repo,
+        session.cwd.as_deref().filter(|c| !c.is_empty()),
+    ) {
         (Some(repo), _) => Some(match &session.branch {
             Some(branch) => format!("{repo} on {branch}"),
             None => repo.clone(),

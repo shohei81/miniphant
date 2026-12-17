@@ -153,7 +153,10 @@ pub fn row(
     name_label.set_hexpand(true);
     content.append(&name_label);
     // One trailing slot: the mark, or else the age.
-    let age = (mark_of == Mark::None).then_some(active_at).flatten().map(crate::model::age_of);
+    let age = (mark_of == Mark::None)
+        .then_some(active_at)
+        .flatten()
+        .map(crate::model::age_of);
     let slot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     slot.add_css_class("slot");
     slot.set_halign(gtk::Align::End);
