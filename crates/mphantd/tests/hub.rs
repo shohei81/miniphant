@@ -36,6 +36,8 @@ mod connectors;
 mod grok_bot;
 #[path = "hub/mcp_http.rs"]
 mod mcp_http;
+#[path = "hub/relay_mcp.rs"]
+mod relay_mcp;
 #[path = "hub/remote.rs"]
 mod remote;
 

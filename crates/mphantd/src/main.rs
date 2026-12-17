@@ -20,6 +20,7 @@ const USAGE: &str = "usage: mphd [command]
   relay off                                     stop using the relay
   relay status                                  show the relay and whether the hub is registered
   relay id                                      print this hub's id, for a relay's HUBS list
+  relay mcp on|off|status                       serve MCP for remote agents through your own relay
   vault set <name>                              store a secret for apps (read from stdin)
   vault remove <name>                           delete a secret
   vault list                                    list secret names
@@ -28,8 +29,15 @@ const USAGE: &str = "usage: mphd [command]
   mcp token list                                list the clients that have a token
   mcp token revoke <client>                     take a client's token away
 
-MCP for remote agents is off unless MPHANT_MCP_LISTEN names a loopback
-address, e.g. 127.0.0.1:4748; see docs/remote-mcp.md.";
+MCP for remote agents is off by default. MPHANT_MCP_LISTEN=127.0.0.1:4748
+serves it on that loopback address. `mphd relay mcp on` serves it at
+https://<relay>/mcp/<hub id> through a relay you deployed yourself, and is
+refused for any other relay. That relay terminates TLS for MCP: it sees MCP
+requests and answers, tokens included, though never device traffic, which
+stays pinned TLS end to end. Only the tools a client's token names can be
+called, and sending, sharing, posting or deleting still waits for your
+approval on your devices. Revoke a client with `mphd mcp token revoke`; see
+docs/remote-mcp.md.";
 
 async fn machine_name() -> Result<String> {
     let output = tokio::process::Command::new("hostname")
@@ -58,6 +66,9 @@ fn relay_status(home: &std::path::Path) -> Result<()> {
                 "Registered since {}, as the hub last reported.",
                 since(state.since)
             );
+            if relay::mcp_on(home)? {
+                println!("Remote MCP: on (`mphd relay mcp status`)");
+            }
         }
         Some(state) if state.host == host => println!(
             "Not registered at {}: {}",
@@ -66,6 +77,32 @@ fn relay_status(home: &std::path::Path) -> Result<()> {
         ),
         _ => println!("The hub has not reported on this relay yet; is it running?"),
     }
+    Ok(())
+}
+
+fn relay_mcp_status(home: &std::path::Path) -> Result<()> {
+    let Some(host) = relay::configured(home)? else {
+        println!("Remote MCP through a relay: off; the hub uses no relay.");
+        return Ok(());
+    };
+    let url = mphant_protocol::relay::mcp_url(&host, &hex::encode(&mphantd::fingerprint(home)?));
+    let on = relay::mcp_on(home)?;
+    println!(
+        "Remote MCP through {host}: {}",
+        if on { "on" } else { "off" }
+    );
+    println!("Endpoint: {url}");
+    match relay::state(home) {
+        Some(state) if state.host == host && state.registered && state.mcp => {
+            println!("The relay says it is yours and carries MCP for this hub.");
+        }
+        Some(state) if state.host == host && state.registered => println!(
+            "The relay does not say it is yours (SELF_DEPLOYED), or is too old: it carries no MCP."
+        ),
+        _ => println!("The hub is not registered at the relay now."),
+    }
+    let clients = mcp::list(home)?.len();
+    println!("Clients with a token: {clients} (`mphd mcp token list`)");
     Ok(())
 }
 
@@ -163,6 +200,34 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         ["relay", "status"] => return relay_status(&home),
+        ["relay", "mcp"] | ["relay", "mcp", "status"] => return relay_mcp_status(&home),
+        ["relay", "mcp", "on"] => {
+            relay::set_mcp(&home, true)?;
+            let host = relay::configured(&home)?.unwrap_or_default();
+            let id = hex::encode(&mphantd::fingerprint(&home)?);
+            println!("{}", mphant_protocol::relay::mcp_url(&host, &id));
+            eprintln!(
+                "Remote MCP is on through {host}, at the address above, within a few seconds.\n\
+                 The relay terminates TLS for MCP: it sees MCP requests and answers, tokens\n\
+                 included. It never sees device traffic, which stays pinned TLS end to end.\n\
+                 Clients need a token: `mphd mcp token new <client> --bot <bot> --tools <tool,…>`;\n\
+                 they get only those tools, and sending, sharing, posting or deleting still waits\n\
+                 for your approval. `mphd mcp token revoke <client>` takes one away,\n\
+                 `mphd relay mcp off` turns it all off."
+            );
+            return Ok(());
+        }
+        ["relay", "mcp", "off"] => {
+            relay::set_mcp(&home, false)?;
+            eprintln!(
+                "Remote MCP through the relay is off; the relay refuses MCP requests within a few seconds."
+            );
+            return Ok(());
+        }
+        ["relay", "mcp", ..] => {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        }
         ["relay", "off"] => {
             relay::configure(&home, None)?;
             eprintln!("The hub no longer uses a relay; devices reach it at its address only.");

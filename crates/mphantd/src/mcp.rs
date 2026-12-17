@@ -1,7 +1,9 @@
 //! One bot's tools for remote agents, over MCP Streamable HTTP
-//! (`docs/remote-mcp.md`). Off unless the hub is given an address
-//! (`MPHANT_MCP_LISTEN`), and then on loopback only: what reaches it from
-//! elsewhere will come through the relay.
+//! (`docs/remote-mcp.md`). Served two ways, both off by default: on a
+//! loopback address given with `MPHANT_MCP_LISTEN`, and through the hub's
+//! own relay once the owner turns it on there (`mphd relay mcp on`, see
+//! `relay.rs`), which terminates TLS and passes each request on over the
+//! hub's link. Both end in [`exchange`].
 //!
 //! Each client holds a bearer token of its own, made with
 //! `mphd mcp token new`; the hub keeps only its SHA-256, with the one bot
@@ -31,19 +33,21 @@ use mphant_protocol::mcp::{
     INSTRUCTIONS, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR, SERVER_NAME,
     SERVER_TITLE, VERSIONS, WAITING, version,
 };
+use mphant_protocol::relay::{Control, MCP_CHUNK};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, mpsc};
 use tokio::time::{interval_at, timeout};
 
 use crate::bots::{self, Definition};
 use crate::{Hub, store, unix_now};
 
-/// Connections served at once; more are turned away with 503.
-const MAX_CONNECTIONS: usize = 16;
+/// Connections served at once; more are turned away with 503. As many
+/// requests again may come through the relay.
+pub(crate) const MAX_CONNECTIONS: usize = 16;
 
 /// The request line and headers.
 const MAX_HEAD_BYTES: usize = 16 << 10;
@@ -240,7 +244,8 @@ pub(crate) async fn serve(hub: Arc<Hub>, listener: TcpListener) {
     }
 }
 
-struct Request {
+/// One request to the endpoint, however it came.
+pub(crate) struct Request {
     method: String,
     path: String,
     /// Names in lower case.
@@ -249,12 +254,109 @@ struct Request {
 }
 
 impl Request {
+    /// A request the relay passed on from `/mcp/<hub id>`.
+    pub(crate) fn relayed(
+        method: String,
+        headers: impl IntoIterator<Item = (String, String)>,
+        body: String,
+    ) -> Self {
+        Self {
+            method,
+            path: ENDPOINT.to_owned(),
+            headers: headers
+                .into_iter()
+                .map(|(name, value)| (name.to_ascii_lowercase(), value))
+                .collect(),
+            body: body.into_bytes(),
+        }
+    }
+
     fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, v)| v.as_str())
     }
+}
+
+/// How a request reached the endpoint.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Via {
+    /// The loopback listener (`MPHANT_MCP_LISTEN`).
+    Loopback,
+    /// The hub's own relay, which terminated the client's TLS.
+    Relay,
+}
+
+/// What the endpoint answers, in order.
+pub(crate) enum Reply {
+    /// A complete answer: its status line such as `200 OK`, headers of its
+    /// own, and a JSON body if it has one.
+    Whole {
+        status: &'static str,
+        headers: Vec<(&'static str, String)>,
+        body: Option<Value>,
+    },
+    /// The head of a `text/event-stream` answer; its events follow.
+    Stream,
+    /// One event of the stream, as written on the wire.
+    Event(String),
+}
+
+const STREAM_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                           Cache-Control: no-store\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n";
+
+/// The messages that carry `reply`, the answer to request `r`, back to the
+/// relay: a head, then the body in pieces of at most [`MCP_CHUNK`] bytes.
+/// The answer's end is [`Control::McpEnd`], sent by whoever ran it.
+pub(crate) fn relayed(r: u32, reply: Reply) -> Vec<Control> {
+    let mut messages = Vec::new();
+    let mut head = |status: &str, content: Option<&str>, extra: Vec<(&str, String)>| {
+        let mut headers = std::collections::BTreeMap::new();
+        headers.insert("cache-control".to_owned(), "no-store".to_owned());
+        if let Some(content) = content {
+            headers.insert("content-type".to_owned(), content.to_owned());
+        }
+        for (name, value) in extra {
+            headers.insert(name.to_ascii_lowercase(), value);
+        }
+        let status = status
+            .split(' ')
+            .next()
+            .and_then(|code| code.parse().ok())
+            .unwrap_or(500);
+        messages.push(Control::McpHead { r, status, headers });
+    };
+    let text = match reply {
+        Reply::Whole {
+            status,
+            headers,
+            body,
+        } => {
+            let content = body.as_ref().map(|_| "application/json");
+            head(status, content, headers);
+            body.map(|body| body.to_string()).unwrap_or_default()
+        }
+        Reply::Stream => {
+            head("200", Some("text/event-stream"), Vec::new());
+            String::new()
+        }
+        Reply::Event(event) => event,
+    };
+    let mut rest = text.as_str();
+    while !rest.is_empty() {
+        let mut cut = rest.len().min(MCP_CHUNK);
+        while !rest.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let (piece, after) = rest.split_at(cut);
+        messages.push(Control::McpData {
+            r,
+            data: piece.to_owned(),
+        });
+        rest = after;
+    }
+    messages
 }
 
 /// Reads one HTTP/1.1 request, or says with which status it is refused.
@@ -319,9 +421,9 @@ async fn read_request(stream: &mut TcpStream) -> Result<Request, &'static str> {
 }
 
 async fn respond(
-    stream: &mut TcpStream,
+    stream: &mut (impl AsyncWrite + Unpin),
     status: &str,
-    headers: &[(&str, &str)],
+    headers: &[(&str, String)],
     body: Option<&Value>,
 ) -> std::io::Result<()> {
     let body = body.map(Value::to_string).unwrap_or_default();
@@ -358,17 +460,74 @@ async fn handle(hub: &Arc<Hub>, stream: &mut TcpStream) -> Result<()> {
         Ok(Err(status)) => return Ok(respond(stream, status, &[], None).await?),
         Err(_) => return Ok(respond(stream, "408 Request Timeout", &[], None).await?),
     };
-    let origin = request.header("origin").map(|origin| {
-        origin
-            .strip_prefix("http://")
-            .or_else(|| origin.strip_prefix("https://"))
-            .is_some_and(loopback)
-    });
-    if !request.header("host").is_some_and(loopback) || origin == Some(false) {
-        return Ok(respond(stream, "403 Forbidden", &[], None).await?);
+    let (mut reader, mut writer) = stream.split();
+    let (out, mut replies) = mpsc::unbounded_channel();
+    // Nothing more is to come from the client: its end closing is its
+    // going away.
+    let gone = async move {
+        let mut byte = [0u8; 1];
+        while matches!(reader.read(&mut byte).await, Ok(n) if n > 0) {}
+    };
+    let write = async {
+        while let Some(reply) = replies.recv().await {
+            match reply {
+                Reply::Whole {
+                    status,
+                    headers,
+                    body,
+                } => respond(&mut writer, status, &headers, body.as_ref()).await?,
+                Reply::Stream => writer.write_all(STREAM_HEAD.as_bytes()).await?,
+                Reply::Event(event) => writer.write_all(event.as_bytes()).await?,
+            }
+        }
+        std::io::Result::Ok(())
+    };
+    let ((), written) = tokio::join!(exchange(hub, request, Via::Loopback, out, gone), write);
+    Ok(written?)
+}
+
+/// Answers one request to the endpoint, through `out`, however it came:
+/// the same checks of the token and the client's tools, the same calls,
+/// the same approvals. `gone` resolves when the client went away, which
+/// drops a call still running.
+pub(crate) async fn exchange(
+    hub: &Arc<Hub>,
+    request: Request,
+    via: Via,
+    out: mpsc::UnboundedSender<Reply>,
+    gone: impl Future<Output = ()>,
+) {
+    let whole =
+        |status: &'static str, headers: Vec<(&'static str, String)>, body: Option<Value>| {
+            let _ = out.send(Reply::Whole {
+                status,
+                headers,
+                body,
+            });
+        };
+    let trusted = match via {
+        Via::Loopback => {
+            let origin = request.header("origin").map(|origin| {
+                origin
+                    .strip_prefix("http://")
+                    .or_else(|| origin.strip_prefix("https://"))
+                    .is_some_and(loopback)
+            });
+            request.header("host").is_some_and(loopback) && origin != Some(false)
+        }
+        // A remote agent's servers send no `Origin`; one that does is a web
+        // page, which has no business here. The relay names itself in
+        // `Host`, and only the hub's own relay passes requests on.
+        Via::Relay => request.header("origin").is_none(),
+    };
+    if !trusted {
+        return whole("403 Forbidden", Vec::new(), None);
     }
     if request.path != ENDPOINT {
-        return Ok(respond(stream, "404 Not Found", &[], None).await?);
+        return whole("404 Not Found", Vec::new(), None);
+    }
+    if request.body.len() > MAX_BODY_BYTES {
+        return whole("413 Content Too Large", Vec::new(), None);
     }
     let home = &hub.config.home;
     let authorization = request.header("authorization");
@@ -378,13 +537,14 @@ async fn handle(hub: &Arc<Hub>, stream: &mut TcpStream) -> Result<()> {
             None => r#"Bearer realm="miniphant""#,
             Some(_) => r#"Bearer realm="miniphant", error="invalid_token""#,
         };
-        let headers = [("WWW-Authenticate", challenge)];
-        return Ok(respond(stream, "401 Unauthorized", &headers, None).await?);
+        let headers = vec![("WWW-Authenticate", challenge.to_owned())];
+        return whole("401 Unauthorized", headers, None);
     };
     // No stream of its own for the server to talk on, and no session to
     // end: every exchange is one POST.
     if request.method != "POST" {
-        return Ok(respond(stream, "405 Method Not Allowed", &[("Allow", "POST")], None).await?);
+        let headers = vec![("Allow", "POST".to_owned())];
+        return whole("405 Method Not Allowed", headers, None);
     }
     if let Some(wanted) = request.header("mcp-protocol-version")
         && !VERSIONS.contains(&wanted)
@@ -397,18 +557,18 @@ async fn handle(hub: &Arc<Hub>, stream: &mut TcpStream) -> Result<()> {
                 "data": { "supported": VERSIONS },
             },
         });
-        return Ok(respond(stream, "400 Bad Request", &[], Some(&refusal)).await?);
+        return whole("400 Bad Request", Vec::new(), Some(refusal));
     }
     let Ok(Value::Object(mut message)) = serde_json::from_slice::<Value>(&request.body) else {
         let refusal = error(Value::Null, PARSE_ERROR, "not one JSON-RPC message");
-        return Ok(respond(stream, "400 Bad Request", &[], Some(&refusal)).await?);
+        return whole("400 Bad Request", Vec::new(), Some(refusal));
     };
     let id = message.remove("id").unwrap_or_default();
     let mut params = message.remove("params").unwrap_or_default();
     // Notifications, and answers to requests this server never makes.
     let method = match message.get("method").and_then(Value::as_str) {
         Some(method) if !id.is_null() => method,
-        _ => return Ok(respond(stream, "202 Accepted", &[], None).await?),
+        _ => return whole("202 Accepted", Vec::new(), None),
     };
     let ok = |result: Value| json!({ "jsonrpc": "2.0", "id": id, "result": result });
     let answer = match method {
@@ -441,13 +601,13 @@ async fn handle(hub: &Arc<Hub>, stream: &mut TcpStream) -> Result<()> {
             if !allowed(&client, &name) {
                 eprintln!("mphd: MCP client `{}` refused {name:?}", client.name);
                 let refusal = error(id, INVALID_PARAMS, &format!("Unknown tool: {name}"));
-                return Ok(respond(stream, "200 OK", &[], Some(&refusal)).await?);
+                return whole("200 OK", Vec::new(), Some(refusal));
             }
             let bot = match bot(hub, &client) {
                 Ok(bot) => bot,
                 Err(e) => {
                     let refusal = error(id, INVALID_REQUEST, &format!("{e:#}"));
-                    return Ok(respond(stream, "200 OK", &[], Some(&refusal)).await?);
+                    return whole("200 OK", Vec::new(), Some(refusal));
                 }
             };
             let arguments = match params.get_mut("arguments").map(Value::take) {
@@ -462,15 +622,19 @@ async fn handle(hub: &Arc<Hub>, stream: &mut TcpStream) -> Result<()> {
             let streams = request
                 .header("accept")
                 .is_some_and(|accept| accept.contains("text/event-stream"));
-            eprintln!("mphd: MCP client `{}` calls {name}", client.name);
+            let through = match via {
+                Via::Loopback => "",
+                Via::Relay => " through the relay",
+            };
+            eprintln!("mphd: MCP client `{}` calls {name}{through}", client.name);
             let call = CLIENT.scope(client.name.clone(), async {
                 hub.bot_tool(&bot, &name, &arguments.to_string()).await
             });
-            return call_tool(stream, id, call, streams.then_some(token)).await;
+            return call_tool(&out, id, call, streams.then_some(token), gone).await;
         }
         _ => error(id, METHOD_NOT_FOUND, "not supported"),
     };
-    Ok(respond(stream, "200 OK", &[], Some(&answer)).await?)
+    whole("200 OK", Vec::new(), Some(answer));
 }
 
 fn allowed(client: &Client, tool: &str) -> bool {
@@ -487,31 +651,27 @@ fn bot(hub: &Hub, client: &Client) -> Result<Definition> {
 /// answer is a stream that says every [`KEEP_ALIVE`] that the call still
 /// waits. A client that goes away drops the call.
 async fn call_tool(
-    stream: &mut TcpStream,
+    out: &mpsc::UnboundedSender<Reply>,
     id: Value,
     call: impl Future<Output = Result<String>>,
     events: Option<Option<Value>>,
-) -> Result<()> {
+    gone: impl Future<Output = ()>,
+) {
     if events.is_some() {
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\
-                    X-Accel-Buffering: no\r\nConnection: close\r\n\r\n";
-        stream.write_all(head.as_bytes()).await?;
+        let _ = out.send(Reply::Stream);
     }
     let answer = {
-        let (mut reader, mut writer) = stream.split();
         let mut ticks = interval_at(tokio::time::Instant::now() + KEEP_ALIVE, KEEP_ALIVE);
         let mut told = 0u64;
-        let mut gone = [0u8; 1];
         tokio::pin!(call);
+        tokio::pin!(gone);
         loop {
             tokio::select! {
                 answer = &mut call => break answer,
-                // Nothing more is to come from the client: its end closing
-                // is its going away.
-                read = reader.read(&mut gone) => if !matches!(read, Ok(n) if n > 0) {
+                () = &mut gone => {
                     eprintln!("mphd: MCP client went away; its call is dropped");
-                    return Ok(());
-                },
+                    return;
+                }
                 _ = ticks.tick(), if events.is_some() => {
                     let event = match &events {
                         Some(Some(token)) => {
@@ -525,7 +685,7 @@ async fn call_tool(
                         }
                         _ => ": waiting\n\n".to_owned(),
                     };
-                    writer.write_all(event.as_bytes()).await?;
+                    let _ = out.send(Reply::Event(event));
                 }
             }
         }
@@ -538,14 +698,14 @@ async fn call_tool(
     };
     let result = json!({ "content": [{ "type": "text", "text": text }], "isError": failed });
     let answer = json!({ "jsonrpc": "2.0", "id": id, "result": result });
-    match events {
-        Some(_) => {
-            let event = format!("event: message\ndata: {answer}\n\n");
-            stream.write_all(event.as_bytes()).await?;
-        }
-        None => respond(stream, "200 OK", &[], Some(&answer)).await?,
-    }
-    Ok(())
+    let _ = out.send(match events {
+        Some(_) => Reply::Event(format!("event: message\ndata: {answer}\n\n")),
+        None => Reply::Whole {
+            status: "200 OK",
+            headers: Vec::new(),
+            body: Some(answer),
+        },
+    });
 }
 
 #[cfg(test)]

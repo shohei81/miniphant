@@ -407,6 +407,11 @@ pub mod relay {
         Registered {
             #[serde(default)]
             limits: Limits,
+            /// Whether the relay carries remote MCP for this hub: it is
+            /// marked as deployed by the hub's owner (`SELF_DEPLOYED`) and
+            /// lists the hub in `HUBS`. False from relays older than MCP.
+            #[serde(default)]
+            mcp: bool,
         },
         /// hub → relay: the devices that may connect now; replaces the
         /// list.
@@ -415,8 +420,53 @@ pub mod relay {
         Open { c: u32 },
         /// either way: connection `c` is over.
         Close { c: u32 },
+        /// hub → relay, only to a relay that said `mcp` when registered:
+        /// whether the relay may pass MCP requests for this hub on. Off
+        /// until the hub says on, at every registration.
+        Mcp { on: bool },
+        /// relay → hub: one HTTP request to `/mcp/<hub id>`, as request
+        /// `r` (a random u32, unique among those not yet ended). Header
+        /// names in lower case; only those MCP needs are passed on.
+        McpRequest {
+            r: u32,
+            method: String,
+            #[serde(default)]
+            headers: std::collections::BTreeMap<String, String>,
+            #[serde(default)]
+            body: String,
+        },
+        /// relay → hub: the client of request `r` went away.
+        McpCancel { r: u32 },
+        /// hub → relay: the status and headers of the answer to `r`.
+        McpHead {
+            r: u32,
+            status: u16,
+            #[serde(default)]
+            headers: std::collections::BTreeMap<String, String>,
+        },
+        /// hub → relay: the next part of the answer's body, at most
+        /// [`MCP_CHUNK`] bytes of text.
+        McpData { r: u32, data: String },
+        /// hub → relay: the answer to `r` is complete.
+        McpEnd { r: u32 },
         #[serde(other)]
         Unknown,
+    }
+
+    /// The most bytes of body in one [`Control::McpData`], so that the
+    /// message stays under the relay's frame limit even with every byte
+    /// escaped.
+    pub const MCP_CHUNK: usize = 8 * 1024;
+
+    /// Where the relay `host` serves remote MCP for the hub `hub` (its id
+    /// in hex): plain HTTP for a relay on this machine, HTTPS otherwise.
+    pub fn mcp_url(host: &str, hub: &str) -> String {
+        let scheme = if loopback(split(host).0) {
+            "http"
+        } else {
+            "https"
+        };
+        format!("{scheme}://{host}/mcp/{hub}")
     }
 
     /// What the relay enforces, as it says at registration.
@@ -2313,8 +2363,32 @@ mod tests {
         assert_eq!(
             registered,
             relay::Control::Registered {
-                limits: relay::Limits::default()
+                limits: relay::Limits::default(),
+                mcp: false,
             }
+        );
+        let request: relay::Control =
+            serde_json::from_str(r#"{"t":"mcp_request","r":3,"method":"POST"}"#).unwrap();
+        assert_eq!(
+            request,
+            relay::Control::McpRequest {
+                r: 3,
+                method: "POST".into(),
+                headers: Default::default(),
+                body: String::new(),
+            }
+        );
+        assert_eq!(
+            serde_json::to_string(&relay::Control::Mcp { on: true }).unwrap(),
+            r#"{"t":"mcp","on":true}"#
+        );
+        assert_eq!(
+            relay::mcp_url("127.0.0.1:8787", "ab"),
+            "http://127.0.0.1:8787/mcp/ab"
+        );
+        assert_eq!(
+            relay::mcp_url("relay.example", "ab"),
+            "https://relay.example/mcp/ab"
         );
         assert_eq!(
             serde_json::to_string(&relay::Control::Admit {

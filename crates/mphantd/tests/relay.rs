@@ -379,7 +379,7 @@ impl Relay {
         } else {
             wire::Limits::default()
         };
-        let registered = Control::Registered { limits };
+        let registered = Control::Registered { limits, mcp: false };
         sink.send(Message::text(serde_json::to_string(&registered).unwrap()))
             .await
             .unwrap();
