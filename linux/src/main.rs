@@ -21,6 +21,7 @@ mod sessionchat;
 mod settings;
 mod sheets;
 mod sidebar;
+mod sidepane;
 mod store;
 mod transfer;
 mod widgets;

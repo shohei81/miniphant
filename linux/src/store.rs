@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{BotRef, SessionRef, Tab, Theme};
+use crate::sidepane::SidePane;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Saved {
@@ -27,6 +28,9 @@ pub struct Saved {
     /// The width the user dragged the sidebar to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<i32>,
+    /// Each session's right pane.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub side_panes: Vec<(SessionRef, SidePane)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

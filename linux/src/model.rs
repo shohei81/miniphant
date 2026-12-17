@@ -321,6 +321,8 @@ pub struct Machine {
     /// The relay the machine's link names, which its hub keeps current.
     pub hub_relay: Option<String>,
     pub hub_name: Option<String>,
+    /// The protocol version the hub announced; 0 until it did.
+    pub protocol: u32,
     pub herdr_online: bool,
     pub control: bool,
     pub herdr_socket: String,
@@ -353,6 +355,7 @@ impl Machine {
             relay: None,
             hub_relay: None,
             hub_name: None,
+            protocol: 0,
             herdr_online: true,
             control: true,
             herdr_socket: String::new(),
@@ -463,6 +466,7 @@ impl Machine {
 
     pub fn apply_machine(&mut self, machine: mphant_client::Machine) -> BlockedChange {
         self.hub_name = Some(machine.name);
+        self.protocol = machine.protocol;
         self.herdr_online = machine.online;
         self.control = machine.control;
         self.herdr_socket = machine.herdr_socket;

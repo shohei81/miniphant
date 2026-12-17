@@ -3,7 +3,7 @@
 //! state they show changes.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -16,6 +16,7 @@ use crate::call::Call;
 use crate::hub::{self, Envelope, Event, Forward};
 use crate::model::{BotRef, ConnState, InboxItem, Machine, MachineId, SessionRef, Tab, Theme};
 use crate::notify::{self, Target};
+use crate::sidepane::SidePane;
 use crate::{browser, chat, inbox, localhub, session, settings, sheets, sidebar, store, widgets};
 
 /// The pages of the settings.
@@ -54,6 +55,10 @@ pub struct State {
     pub theme: Theme,
     /// The width the user dragged the sidebar to, within its bounds.
     pub sidebar_width: i32,
+    /// Each session's right pane, as the user left it.
+    pub side_panes: HashMap<SessionRef, SidePane>,
+    /// The session whose right pane fills the window, hiding the centre.
+    pub filled_pane: Option<SessionRef>,
     /// Folded by the user.
     pub sidebar_folded: bool,
     /// Opened by the user while the window is too narrow for it by default.
@@ -224,6 +229,8 @@ impl App {
                 inbox_focus: None,
                 theme: saved.theme,
                 sidebar_width: sidebar::width(saved.sidebar_width.unwrap_or(sidebar::DEFAULT)),
+                side_panes: saved.side_panes.iter().cloned().collect(),
+                filled_pane: None,
                 sidebar_folded: false,
                 sidebar_opened_narrow: false,
                 deciding: HashSet::new(),
@@ -894,6 +901,11 @@ impl App {
             session: state.session.clone(),
             bot: state.bot.clone(),
             sidebar_width: Some(state.sidebar_width),
+            side_panes: state
+                .side_panes
+                .iter()
+                .map(|(session, pane)| (session.clone(), pane.clone()))
+                .collect(),
         };
         if let Err(e) = store::save(&saved) {
             eprintln!("miniphant: cannot save the app's state: {e}");
@@ -1146,6 +1158,48 @@ impl App {
                 client.reconnect();
             }
         }
+    }
+
+    /// A session's right pane as the user left it.
+    pub fn side_pane(&self, session: &SessionRef) -> SidePane {
+        self.state
+            .borrow()
+            .side_panes
+            .get(session)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Changes a session's right pane, keeps it, and shows it.
+    pub fn update_side_pane(
+        self: &Rc<Self>,
+        session: &SessionRef,
+        change: impl FnOnce(&mut SidePane),
+    ) {
+        {
+            let mut state = self.state.borrow_mut();
+            let pane = state.side_panes.entry(session.clone()).or_default();
+            change(pane);
+            if !pane.open && state.filled_pane.as_ref() == Some(session) {
+                state.filled_pane = None;
+            }
+        }
+        self.save();
+        self.pane_changed();
+    }
+
+    /// Fills the window with a session's right pane, or gives the centre
+    /// back.
+    pub fn fill_side_pane(self: &Rc<Self>, session: &SessionRef) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.filled_pane = if state.filled_pane.as_ref() == Some(session) {
+                None
+            } else {
+                Some(session.clone())
+            };
+        }
+        self.pane_changed();
     }
 
     // MARK: - Hub commands

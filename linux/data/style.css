@@ -723,3 +723,111 @@ progressbar progress {
   border-radius: 2px;
   min-height: 4px;
 }
+
+/* A session's right pane: Terminal, Files and Diff, a hairline on its
+   left edge that is also where it is dragged. */
+
+paned.pane-split>separator {
+  min-width: 1px;
+  background: var(--line);
+  background-image: none;
+  box-shadow: none;
+}
+
+.side-pane {
+  background-color: var(--bg);
+}
+
+.tertiary {
+  color: var(--tertiary);
+}
+
+button.crumb {
+  background: none;
+  box-shadow: none;
+  min-height: 24px;
+  padding: 0 2px;
+  font-weight: normal;
+  color: var(--secondary);
+}
+
+button.crumb.current,
+button.crumb.current:disabled {
+  color: var(--ink);
+}
+
+button.file-row {
+  background: none;
+  box-shadow: none;
+  border-radius: 12px;
+  min-height: 32px;
+  padding: 0 12px;
+  font-weight: normal;
+}
+
+button.file-row:hover {
+  background: var(--fill);
+}
+
+.preview {
+  background: none;
+}
+
+/* Inside the diff view only: the green and red of added and removed
+   lines. */
+
+.diff-bar {
+  min-height: 52px;
+}
+
+.diff-added {
+  color: var(--diff-added);
+  font-size: 12px;
+}
+
+.diff-removed {
+  color: var(--diff-removed);
+  font-size: 12px;
+}
+
+button.file-header {
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+  min-height: 40px;
+  padding: 0 16px;
+}
+
+.file-path {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.diff-line {
+  min-height: 20px;
+}
+
+.diff-line .diff-num {
+  color: var(--tertiary);
+}
+
+.diff-line.hunk {
+  background: var(--fill);
+  color: var(--tertiary);
+}
+
+.diff-line.add {
+  background: var(--diff-added-line);
+}
+
+.diff-line.add .diff-mark {
+  color: var(--diff-added);
+}
+
+.diff-line.del {
+  background: var(--diff-removed-line);
+}
+
+.diff-line.del .diff-mark {
+  color: var(--diff-removed);
+}

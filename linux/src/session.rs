@@ -16,6 +16,7 @@ use crate::app::App;
 use crate::host;
 use crate::model::{self, SessionRef};
 use crate::sessionchat::SessionChat;
+use crate::sidepane::{self, SidePaneView};
 use crate::widgets::{self, Pill, SearchField};
 
 /// The keys the hub can press in a session, as its protocol names them.
@@ -33,16 +34,26 @@ pub const KEYS: [(&str, &str); 10] = [
 ];
 
 pub struct SessionPage {
-    pub root: gtk::Box,
+    /// The centre and, beside it, the session's right pane.
+    pub root: gtk::Paned,
     session: SessionRef,
     name: gtk::Label,
     detail: gtk::Label,
+    pane_button: gtk::Button,
+    /// The window's own buttons in the centre's header; the pane's header
+    /// has them while the pane is open.
+    window_controls: gtk::Widget,
+    centre: gtk::Box,
+    /// Holds the conversation, or the terminal without one.
+    content: gtk::Box,
+    pane: Rc<SidePaneView>,
     view: View,
-    /// Chat and Terminal, for a session whose conversation the hub reads.
-    tabs: gtk::Box,
-    stack: gtk::Stack,
-    /// Made when Chat is first chosen; following the conversation ends with it.
+    /// Made when the conversation is first shown; following it ends with it.
     chat: RefCell<Option<Rc<SessionChat>>>,
+    /// Whether the terminal sits in the pane, beside the conversation.
+    terminal_in_pane: Cell<Option<bool>>,
+    /// Set while the divider is moved from here, not by the user.
+    placing: Cell<bool>,
 }
 
 enum View {
@@ -50,10 +61,21 @@ enum View {
     Remote(Rc<Remote>),
 }
 
+impl View {
+    fn root(&self) -> &gtk::Box {
+        match self {
+            View::Terminal(terminal) => &terminal.root,
+            View::Remote(remote) => &remote.root,
+        }
+    }
+}
+
 impl SessionPage {
     pub fn new(app: &Rc<App>, session: &SessionRef, local: bool) -> Rc<Self> {
-        let root = widgets::vbox(0);
-        let header = widgets::pane_header("", "", &[]);
+        let centre = widgets::vbox(0);
+        let pane_button = widgets::icon_button("sidebar-show-right-symbolic", "Show pane");
+        pane_button.add_css_class("toggle");
+        let header = widgets::pane_header("", "", &[pane_button.clone().upcast()]);
         let strip = header.child().and_downcast::<gtk::Box>().expect("a strip");
         let name = strip
             .first_child()
@@ -63,16 +85,12 @@ impl SessionPage {
             .next_sibling()
             .and_downcast::<gtk::Label>()
             .expect("a detail");
-        root.append(&header);
-        let tabs = widgets::hbox(2);
-        tabs.set_margin_start(20);
-        tabs.set_margin_bottom(6);
-        tabs.set_visible(false);
-        root.append(&tabs);
-        let stack = gtk::Stack::new();
-        stack.set_vexpand(true);
-        root.append(&stack);
-        let (pane, socket) = {
+        let window_controls = strip.last_child().expect("the window's buttons");
+        centre.append(&header);
+        let content = widgets::vbox(0);
+        content.set_vexpand(true);
+        centre.append(&content);
+        let (pane_id, socket) = {
             let state = app.state.borrow();
             let machine = state
                 .machine(&session.machine)
@@ -84,117 +102,188 @@ impl SessionPage {
         };
         let view = match (local, host::find("herdr")) {
             (true, Some(herdr)) => {
-                let terminal = Terminal::new(app, session, herdr, pane, socket);
-                stack.add_named(&terminal.root, Some("terminal"));
-                View::Terminal(terminal)
+                View::Terminal(Terminal::new(app, session, herdr, pane_id, socket))
             }
-            (true, None) => {
-                let remote = Remote::new(
-                    app,
-                    session,
-                    Some(
-                        "herdr was not found on this computer, so this shows the hub's view of the terminal.",
-                    ),
-                );
-                stack.add_named(&remote.root, Some("terminal"));
-                View::Remote(remote)
-            }
-            (false, _) => {
-                let remote = Remote::new(app, session, None);
-                stack.add_named(&remote.root, Some("terminal"));
-                View::Remote(remote)
-            }
+            (true, None) => View::Remote(Remote::new(
+                app,
+                session,
+                Some(
+                    "herdr was not found on this computer, so this shows the hub's view of the terminal.",
+                ),
+            )),
+            (false, _) => View::Remote(Remote::new(app, session, None)),
         };
+        let pane = SidePaneView::new(app, session);
+        let root = gtk::Paned::new(gtk::Orientation::Horizontal);
+        root.add_css_class("pane-split");
+        root.set_start_child(Some(&centre));
+        root.set_end_child(Some(&pane.root));
+        root.set_resize_start_child(true);
+        root.set_resize_end_child(false);
+        root.set_shrink_start_child(false);
+        root.set_shrink_end_child(false);
+        root.set_vexpand(true);
         let page = Rc::new(Self {
             root,
             session: session.clone(),
             name,
             detail,
+            pane_button,
+            window_controls,
+            centre,
+            content,
+            pane,
             view,
-            tabs,
-            stack,
             chat: RefCell::new(None),
+            terminal_in_pane: Cell::new(None),
+            placing: Cell::new(false),
         });
-        for (title, chat) in [("Chat", true), ("Terminal", false)] {
-            let button = gtk::Button::with_label(title);
-            button.add_css_class("tab");
-            let (weak, back) = (Rc::downgrade(app), Rc::downgrade(&page));
-            button.connect_clicked(move |_| {
+        let (weak, back) = (Rc::downgrade(app), Rc::downgrade(&page));
+        page.pane_button.connect_clicked(move |_| {
+            if let (Some(app), Some(page)) = (weak.upgrade(), back.upgrade()) {
+                app.update_side_pane(&page.session, |pane| pane.open = !pane.open);
+            }
+        });
+        let (weak, back) = (Rc::downgrade(app), Rc::downgrade(&page));
+        page.pane.close.connect_clicked(move |_| {
+            if let (Some(app), Some(page)) = (weak.upgrade(), back.upgrade()) {
+                app.update_side_pane(&page.session, |pane| pane.open = false);
+            }
+        });
+        let (weak, back) = (Rc::downgrade(app), Rc::downgrade(&page));
+        page.pane.fill.connect_clicked(move |_| {
+            if let (Some(app), Some(page)) = (weak.upgrade(), back.upgrade()) {
+                app.fill_side_pane(&page.session);
+            }
+        });
+        // The divider follows the pane's share as the window resizes, and
+        // a drag sets the share.
+        let (weak, back) = (Rc::downgrade(app), Rc::downgrade(&page));
+        page.root
+            .connect_notify_local(Some("max-position"), move |_, _| {
                 if let (Some(app), Some(page)) = (weak.upgrade(), back.upgrade()) {
-                    page.show_chat(&app, chat);
+                    page.place(&app);
                 }
             });
-            page.tabs.append(&button);
-        }
-        // The terminal first, as on the Mac: on a desktop it is the real one.
-        page.show_chat(app, false);
+        let (weak, back) = (Rc::downgrade(app), Rc::downgrade(&page));
+        page.root.connect_position_notify(move |split| {
+            let (Some(app), Some(page)) = (weak.upgrade(), back.upgrade()) else {
+                return;
+            };
+            let total = split.width();
+            if page.placing.get() || total <= 0 || !page.pane.root.is_visible() {
+                return;
+            }
+            let wanted = sidepane::width(
+                f64::from(total - split.position()) / f64::from(total),
+                total,
+            );
+            let share = f64::from(wanted) / f64::from(total);
+            let mut state = app.state.borrow_mut();
+            let pane = state.side_panes.entry(page.session.clone()).or_default();
+            if (pane.share - share).abs() > 0.001 {
+                pane.share = share;
+                drop(state);
+                app.save();
+            }
+        });
         page.update(app);
         page
     }
 
-    fn showing_chat(&self) -> bool {
-        self.stack.visible_child_name().as_deref() == Some("chat")
+    /// Moves the divider to where the pane's share puts it.
+    fn place(&self, app: &Rc<App>) {
+        let total = self.root.width();
+        if total <= 0 || !self.pane.root.is_visible() || !self.centre.is_visible() {
+            return;
+        }
+        let share = app.side_pane(&self.session).share;
+        let position = total - sidepane::width(share, total);
+        if self.root.position() != position {
+            self.placing.set(true);
+            self.root.set_position(position);
+            self.placing.set(false);
+        }
     }
 
-    fn show_chat(self: &Rc<Self>, app: &Rc<App>, chat: bool) {
-        if chat && self.chat.borrow().is_none() {
-            let view = SessionChat::new(app, &self.session);
-            self.stack.add_named(&view.root, Some("chat"));
-            *self.chat.borrow_mut() = Some(view);
+    /// Puts the terminal beside the conversation in the pane, or in the
+    /// centre when there is no conversation to show.
+    fn arrange(self: &Rc<Self>, app: &Rc<App>, chat: bool) {
+        if self.terminal_in_pane.get() == Some(chat) {
+            return;
         }
-        self.stack
-            .set_visible_child_name(if chat { "chat" } else { "terminal" });
-        let mut child = self.tabs.first_child();
-        let mut is_chat = true;
-        while let Some(button) = child {
-            let selected = is_chat == chat;
-            if selected {
-                button.add_css_class("selected");
-            } else {
-                button.remove_css_class("selected");
-            }
-            button.update_state(&[gtk::accessible::State::Selected(Some(selected))]);
-            is_chat = false;
-            child = button.next_sibling();
+        self.terminal_in_pane.set(Some(chat));
+        let terminal = self.view.root();
+        if terminal.parent().is_some() {
+            terminal.unparent();
         }
-        if let Some(view) = self.chat.borrow().as_ref().filter(|_| chat) {
+        widgets::clear(&self.content);
+        if chat {
+            let view = self
+                .chat
+                .borrow_mut()
+                .get_or_insert_with(|| SessionChat::new(app, &self.session))
+                .clone();
+            self.content.append(&view.root);
+            self.pane.terminal.append(terminal);
             view.update(app);
             view.focus();
-        } else if let View::Terminal(terminal) = &self.view {
-            terminal.vte.grab_focus();
+        } else {
+            self.content.append(terminal);
+            if let View::Terminal(terminal) = &self.view {
+                terminal.vte.grab_focus();
+            }
         }
     }
 
     pub fn update(self: &Rc<Self>, app: &Rc<App>) {
-        let state = app.state.borrow();
-        let Some(machine) = state.machine(&self.session.machine) else {
-            return;
+        let (chat, protocol) = {
+            let state = app.state.borrow();
+            let Some(machine) = state.machine(&self.session.machine) else {
+                return;
+            };
+            let Some(session) = machine.session(&self.session.session) else {
+                return;
+            };
+            self.name.set_text(&model::session_name(session));
+            self.detail
+                .set_text(&model::session_detail(session, &machine.name()));
+            if let View::Remote(remote) = &self.view {
+                remote.update(machine, session);
+            }
+            (session.chat, machine.protocol)
         };
-        let Some(session) = machine.session(&self.session.session) else {
-            return;
-        };
-        self.name.set_text(&model::session_name(session));
-        self.detail
-            .set_text(&model::session_detail(session, &machine.name()));
-        self.tabs.set_visible(session.chat);
-        let lost_chat = !session.chat && self.showing_chat();
-        if let View::Remote(remote) = &self.view {
-            remote.update(machine, session);
+        self.arrange(app, chat);
+        let pane = app.side_pane(&self.session);
+        let filled = pane.open && app.state.borrow().filled_pane.as_ref() == Some(&self.session);
+        self.pane.root.set_visible(pane.open);
+        self.centre.set_visible(!filled);
+        self.window_controls.set_visible(!pane.open);
+        if pane.open {
+            self.pane_button.add_css_class("on");
+        } else {
+            self.pane_button.remove_css_class("on");
         }
-        drop(state);
-        if lost_chat {
-            self.show_chat(app, false);
+        let label = if pane.open { "Hide pane" } else { "Show pane" };
+        self.pane_button.set_tooltip_text(Some(label));
+        widgets::name(&self.pane_button, label);
+        self.pane.fill.set_tooltip_text(Some(if filled {
+            "Show the conversation"
+        } else {
+            "Fill the window"
+        }));
+        if pane.open {
+            self.pane.show(app, &pane, chat, protocol);
+            self.place(app);
         }
-        if let Some(chat) = self.chat.borrow().as_ref()
-            && self.showing_chat()
-        {
-            chat.update(app);
+        if let Some(view) = self.chat.borrow().as_ref().filter(|_| chat) {
+            view.update(app);
         }
     }
 
     pub fn find(&self, step: i32) {
         if let Some(chat) = self.chat.borrow().as_ref()
-            && self.showing_chat()
+            && self.terminal_in_pane.get() == Some(true)
         {
             return chat.find(step);
         }
