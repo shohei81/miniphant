@@ -460,6 +460,7 @@ fun MachineHeader(
     named: Boolean,
     herdr: Boolean = false,
     onPairAgain: (() -> Unit)? = null,
+    onLocalNetworkSettings: (() -> Unit)? = null,
 ) {
     val resources = LocalResources.current
     val down = machine.status !is Status.Connected || (herdr && machine.offline)
@@ -470,7 +471,19 @@ fun MachineHeader(
         when (machine.status) {
             Status.Connecting -> Loading(machine.describeStatus(resources))
             Status.Connected -> if (herdr && machine.offline) Problem(machine.describeStatus(resources))
-            is Status.Retrying, is Status.Untrusted -> Problem(machine.describeStatus(resources))
+            // Android refused the local network: the cure is in the app's settings.
+            is Status.Retrying -> if (onLocalNetworkSettings != null) {
+                Problem(stringResource(R.string.local_network_refused))
+                PillButton(
+                    stringResource(R.string.open_settings),
+                    onLocalNetworkSettings,
+                    Modifier.padding(horizontal = Theme.space.x20, vertical = Theme.space.x4),
+                    small = true,
+                )
+            } else {
+                Problem(machine.describeStatus(resources))
+            }
+            is Status.Untrusted -> Problem(machine.describeStatus(resources))
             // Only where pairing again is the cure. A certificate that
             // changed needs a look at the machine first.
             Status.Rejected -> {

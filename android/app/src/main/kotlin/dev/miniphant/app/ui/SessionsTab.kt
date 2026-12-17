@@ -1,18 +1,25 @@
 package dev.miniphant.app.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -20,11 +27,14 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
 import dev.miniphant.app.SessionKey
 import dev.miniphant.app.SessionStatus
+import dev.miniphant.app.hasLocalNetworkAccess
 import dev.miniphant.app.kind
+import dev.miniphant.app.localNetworkRefused
 import dev.miniphant.app.name
 import dev.miniphant.app.offline
 import dev.miniphant.app.usageEngineName
@@ -45,10 +55,30 @@ fun SessionsTab(
     onPair: (replaces: String?) -> Unit,
     padding: PaddingValues,
 ) {
+    val context = LocalContext.current
+    // The permission is switched in the system settings: read again on every return.
+    var localNetwork by remember { mutableStateOf(true) }
+    LifecycleResumeEffect(Unit) {
+        localNetwork = context.hasLocalNetworkAccess()
+        onPauseOrDispose {}
+    }
+    val openSettings = {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+        )
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
         for (machine in machines) {
             item(key = machine.id) {
-                MachineHeader(machine, named, herdr = true, onPairAgain = { onPair(machine.id) })
+                MachineHeader(
+                    machine,
+                    named,
+                    herdr = true,
+                    onPairAgain = { onPair(machine.id) },
+                    onLocalNetworkSettings = openSettings.takeIf {
+                        localNetworkRefused(machine.status is Status.Retrying, localNetwork, machine.address)
+                    },
+                )
             }
             usage[machine.id]?.let { engines ->
                 if (engines.isNotEmpty()) item(key = "${machine.id}/usage") { UsageLines(engines) }
