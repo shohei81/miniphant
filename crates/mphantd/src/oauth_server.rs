@@ -34,7 +34,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 
-use crate::mcp::{ENDPOINT, Reply, Request};
+use crate::mcp::{self, ENDPOINT, Reply, Request};
 use crate::{Hub, Verdict, store, unix_now};
 
 /// How long an access token is good for.
@@ -422,6 +422,10 @@ pub struct OAuthClient {
     pub name: String,
     pub client_id: String,
     pub bot: String,
+    /// The incarnation of the bot it was registered for, as a token
+    /// client's (`mcp::Client`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_incarnation: Option<String>,
     pub tools: Vec<String>,
     /// Matched exactly, as the vendor's settings show them.
     pub redirect_uris: Vec<String>,
@@ -436,6 +440,7 @@ impl OAuthClient {
     pub(crate) fn register(
         name: &str,
         bot: &str,
+        bot_incarnation: &str,
         tools: &[String],
         redirect_uris: &[String],
         with_secret: bool,
@@ -454,12 +459,28 @@ impl OAuthClient {
             name: name.to_owned(),
             client_id: format!("{CLIENT_ID_PREFIX}{}", random_hex(16)?),
             bot: bot.to_owned(),
+            bot_incarnation: Some(bot_incarnation.to_owned()),
             tools: tools.to_vec(),
             redirect_uris: redirect_uris.to_vec(),
             secret_sha256: secret.as_deref().map(digest),
             created: now,
         };
         Ok((client, secret))
+    }
+
+    /// Whether its bot is still the one it was registered for; the hub's
+    /// log says when not. A client whose bot was replaced can neither sign
+    /// in, nor redeem or refresh, nor call with a token it holds.
+    pub(crate) fn bound(&self, home: &Path) -> bool {
+        let incarnation = self.bot_incarnation.as_deref();
+        mcp::bound(
+            home,
+            "oauth",
+            &self.name,
+            &self.bot,
+            incarnation,
+            self.created,
+        )
     }
 
     /// Checks the secret a client presented, if it was given one; a public
@@ -1299,7 +1320,13 @@ impl Site {
             Route::ServerMetadata => {
                 document(json!(AuthorizationServerMetadata::for_hub(&self.endpoints)))
             }
-            Route::Authorize => self.authorize(hub, &kept.clients, &request.query),
+            Route::Authorize => {
+                // A client whose bot was replaced is no longer registered
+                // for any bot.
+                let clients: Vec<OAuthClient> =
+                    kept.clients.into_iter().filter(|c| c.bound(home)).collect();
+                self.authorize(hub, &clients, &request.query)
+            }
             Route::Wait => self.wait(&request.query).await,
             Route::Token => self.token(home, request).unwrap_or_else(refused),
             Route::Revoke => self.revoke(home, request).unwrap_or_else(refused),
@@ -1415,7 +1442,7 @@ impl Site {
         let get = |key: &str| form.get(key).map(String::as_str);
         let _held = lock(home).map_err(|_| unavailable())?;
         let mut kept = load(home).map_err(|_| unavailable())?;
-        let name = known_client(&kept, &client_id, secret.as_deref())?;
+        let name = known_client(home, &kept, &client_id, secret.as_deref())?;
         let now = unix_now();
         expire(&mut kept.grants, now);
         let tokens = match get("grant_type") {
@@ -1493,7 +1520,7 @@ impl Site {
         };
         let _held = lock(home).map_err(|_| unavailable())?;
         let mut kept = load(home).map_err(|_| unavailable())?;
-        let name = known_client(&kept, &client_id, secret.as_deref())?;
+        let name = known_client(home, &kept, &client_id, secret.as_deref())?;
         if revoke(&mut kept.grants, token, &client_id) {
             save(home, &kept).map_err(|_| unavailable())?;
             eprintln!("mphd: MCP OAuth: `{name}` revoked its grant");
@@ -1502,12 +1529,21 @@ impl Site {
     }
 }
 
-/// The name of the client `client_id`, once it authenticated.
-fn known_client(kept: &Kept, client_id: &str, secret: Option<&str>) -> Result<String, OAuthError> {
+/// The name of the client `client_id`, once it authenticated, while its
+/// bot is the one it was registered for.
+fn known_client(
+    home: &Path,
+    kept: &Kept,
+    client_id: &str,
+    secret: Option<&str>,
+) -> Result<String, OAuthError> {
     let Some(client) = kept.clients.iter().find(|c| c.client_id == client_id) else {
         return refuse(ErrorCode::InvalidClient, "unknown client");
     };
     client.authenticate(secret)?;
+    if !client.bound(home) {
+        return refuse(ErrorCode::InvalidClient, "unknown client");
+    }
     Ok(client.name.clone())
 }
 
@@ -1642,6 +1678,7 @@ mod tests {
         OAuthClient::register(
             "vendor",
             "pal",
+            "0123",
             &["remember".to_owned()],
             &[REDIRECT.to_owned()],
             false,
@@ -1861,7 +1898,7 @@ mod tests {
         ] {
             assert!(check_redirect_uri(bad).is_err(), "{bad}");
         }
-        assert!(OAuthClient::register("a", "pal", &[], &[], false, NOW).is_err());
+        assert!(OAuthClient::register("a", "pal", "0123", &[], &[], false, NOW).is_err());
     }
 
     #[test]
@@ -1872,7 +1909,8 @@ mod tests {
         assert!(public.authenticate(Some("anything")).is_err());
 
         let (confidential, secret) =
-            OAuthClient::register("b", "pal", &[], &[REDIRECT.to_owned()], true, NOW).unwrap();
+            OAuthClient::register("b", "pal", "0123", &[], &[REDIRECT.to_owned()], true, NOW)
+                .unwrap();
         let secret = secret.unwrap();
         assert!(
             !serde_json::to_string(&confidential)

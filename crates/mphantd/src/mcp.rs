@@ -87,6 +87,11 @@ tokio::task_local! {
 pub struct Client {
     pub name: String,
     pub bot: String,
+    /// The incarnation of the bot it was made for (`bots::incarnation`):
+    /// a bot made again under the name is another, and refuses it. Absent
+    /// for a client made before clients were bound to one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_incarnation: Option<String>,
     /// The tools it may list and call, by the names `mph mcp` gives them.
     pub tools: Vec<String>,
     pub token_sha256: String,
@@ -158,6 +163,7 @@ fn check_client(home: &Path, name: &str, bot: &str, tools: &[String]) -> Result<
 /// which cannot be shown again.
 pub fn new_token(home: &Path, name: &str, bot: &str, tools: &[String]) -> Result<String> {
     let allowed = check_client(home, name, bot, tools)?;
+    let incarnation = bots::incarnation(home, bot)?;
     let _held = lock(home)?;
     let _oauth = oauth_server::lock(home)?;
     let mut clients = list(home)?;
@@ -170,6 +176,7 @@ pub fn new_token(home: &Path, name: &str, bot: &str, tools: &[String]) -> Result
     clients.push(Client {
         name: name.to_owned(),
         bot: bot.to_owned(),
+        bot_incarnation: Some(incarnation),
         tools: allowed,
         token_sha256: digest(&token),
         created: unix_now(),
@@ -190,8 +197,16 @@ pub fn new_oauth_client(
     with_secret: bool,
 ) -> Result<(String, Option<String>)> {
     let allowed = check_client(home, name, bot, tools)?;
-    let (client, secret) =
-        OAuthClient::register(name, bot, &allowed, redirect_uris, with_secret, unix_now())?;
+    let incarnation = bots::incarnation(home, bot)?;
+    let (client, secret) = OAuthClient::register(
+        name,
+        bot,
+        &incarnation,
+        &allowed,
+        redirect_uris,
+        with_secret,
+        unix_now(),
+    )?;
     let _held = lock(home)?;
     let _oauth = oauth_server::lock(home)?;
     if list(home)?.iter().any(|c| c.name == name) || oauth_server::named(home, name)? {
@@ -239,6 +254,55 @@ pub fn revoke(home: &Path, name: &str) -> Result<()> {
     oauth_server::save(home, &kept)
 }
 
+/// Takes away every client of the bot `bot`, of either kind and whichever
+/// incarnation it was bound to, with every OAuth grant: for a bot that is
+/// removed or replaced.
+pub fn forget_bot(home: &Path, bot: &str) -> Result<()> {
+    let _held = lock(home)?;
+    let _oauth = oauth_server::lock(home)?;
+    let mut clients = list(home)?;
+    let before = clients.len();
+    clients.retain(|c| c.bot != bot);
+    if clients.len() != before {
+        save(home, &clients)?;
+    }
+    let mut kept = oauth_server::load(home)?;
+    let gone: Vec<String> = kept
+        .clients
+        .iter()
+        .filter(|c| c.bot == bot)
+        .map(|c| c.client_id.clone())
+        .collect();
+    if !gone.is_empty() {
+        kept.clients.retain(|c| c.bot != bot);
+        kept.grants.retain(|g| !gone.contains(&g.client_id));
+        oauth_server::save(home, &kept)?;
+    }
+    Ok(())
+}
+
+/// Whether the bot a client of `kind` (`token` or `oauth`) was made for is
+/// still the bot of its name. When not, the hub's log says why, and how the
+/// owner makes the client again for the bot there now.
+pub(crate) fn bound(
+    home: &Path,
+    kind: &str,
+    name: &str,
+    bot: &str,
+    incarnation: Option<&str>,
+    created: u64,
+) -> bool {
+    let Err(e) = bots::bound(home, bot, incarnation, created) else {
+        return true;
+    };
+    eprintln!(
+        "mphd: MCP client `{name}` refused: {e:#}. To let it use the bot `{bot}` there now, \
+         make it again: `mphd mcp {kind} revoke {name}`, then `mphd mcp {kind} new {name} \
+         --bot {bot} …`"
+    );
+    false
+}
+
 /// The client whose token `authorization` carries: a phase 1 token, or,
 /// where OAuth is served (`site`), an access token issued for its resource.
 /// The registries are read on every request, so a revoked token stops
@@ -247,7 +311,15 @@ fn client(home: &Path, authorization: Option<&str>, site: Option<&Site>) -> Opti
     let token = authorization?.strip_prefix("Bearer ")?.trim();
     let found = if token.starts_with(TOKEN_PREFIX) {
         let digest = digest(token);
-        list(home).map(|clients| clients.into_iter().find(|c| c.token_sha256 == digest))
+        list(home).map(|clients| {
+            clients
+                .into_iter()
+                .find(|c| c.token_sha256 == digest)
+                .filter(|c| {
+                    let incarnation = c.bot_incarnation.as_deref();
+                    bound(home, "token", &c.name, &c.bot, incarnation, c.created)
+                })
+        })
     } else {
         let site = site?;
         oauth_server::load(home).map(|kept| {
@@ -256,10 +328,12 @@ fn client(home: &Path, authorization: Option<&str>, site: Option<&Site>) -> Opti
             let client = kept
                 .clients
                 .into_iter()
-                .find(|c| c.client_id == grant.client_id)?;
+                .find(|c| c.client_id == grant.client_id)
+                .filter(|c| c.bound(home))?;
             Some(Client {
                 name: client.name,
                 bot: client.bot,
+                bot_incarnation: client.bot_incarnation,
                 tools: client.tools,
                 token_sha256: String::new(),
                 created: client.created,
@@ -960,6 +1034,100 @@ mod tests {
         assert!(revoke(&home.0, "gpt").is_err());
         // The token client is untouched.
         assert_eq!(list(&home.0).unwrap().len(), 1);
+    }
+
+    fn grant(client_id: &str) -> oauth_server::Grant {
+        oauth_server::Grant {
+            id: format!("grant-of-{client_id}"),
+            client: String::new(),
+            client_id: client_id.to_owned(),
+            resource: "http://127.0.0.1:4748/mcp".to_owned(),
+            scope: "mcp".to_owned(),
+            created: 0,
+            expires: u64::MAX,
+            access_sha256: String::new(),
+            access_expires: u64::MAX,
+            refresh_sha256: String::new(),
+            refresh_expires: u64::MAX,
+            previous_refresh_sha256: None,
+            refreshed: 0,
+        }
+    }
+
+    #[test]
+    fn removing_a_bot_takes_every_client_of_it_and_no_other() {
+        let home = Home::new("forget");
+        fs::create_dir_all(home.0.join("bots/mate")).unwrap();
+        fs::write(home.0.join("bots/mate/bot.toml"), "engine = \"opencode\"\n").unwrap();
+        let remember = tools(&["remember"]);
+        let redirect = ["https://vendor.example/cb".to_owned()];
+        let token = new_token(&home.0, "grok", "pal", &remember).unwrap();
+        new_token(&home.0, "kept", "mate", &remember).unwrap();
+        let (pals, _) =
+            new_oauth_client(&home.0, "gpt", "pal", &remember, &redirect, false).unwrap();
+        let (mates, _) =
+            new_oauth_client(&home.0, "other", "mate", &remember, &redirect, false).unwrap();
+        let mut kept = oauth_server::load(&home.0).unwrap();
+        kept.grants = vec![grant(&pals), grant(&mates)];
+        oauth_server::save(&home.0, &kept).unwrap();
+
+        bots::remove(&home.0, "pal").unwrap();
+        let names: Vec<String> = list(&home.0).unwrap().into_iter().map(|c| c.name).collect();
+        assert_eq!(names, ["kept"]);
+        let kept = oauth_server::load(&home.0).unwrap();
+        let names: Vec<&str> = kept.clients.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["other"]);
+        let grants: Vec<&str> = kept.grants.iter().map(|g| g.client_id.as_str()).collect();
+        assert_eq!(grants, [mates.as_str()]);
+
+        // A bot made again under the name is not open to the old token.
+        fs::create_dir_all(home.0.join("bots/pal")).unwrap();
+        fs::write(home.0.join("bots/pal/bot.toml"), "engine = \"opencode\"\n").unwrap();
+        assert!(client(&home.0, Some(&format!("Bearer {token}")), None).is_none());
+    }
+
+    #[test]
+    fn a_token_is_refused_once_its_bot_is_replaced_behind_the_hubs_back() {
+        let home = Home::new("replaced");
+        let token = new_token(&home.0, "grok", "pal", &tools(&["remember"])).unwrap();
+        let bearer = format!("Bearer {token}");
+        assert!(client(&home.0, Some(&bearer), None).is_some());
+        // Deleted by hand, or put aside by an import, and made again: the
+        // client is still listed, but its bot is gone.
+        fs::remove_dir_all(home.0.join("bots/pal")).unwrap();
+        assert!(client(&home.0, Some(&bearer), None).is_none());
+        fs::create_dir_all(home.0.join("bots/pal")).unwrap();
+        fs::write(home.0.join("bots/pal/bot.toml"), "engine = \"opencode\"\n").unwrap();
+        assert!(client(&home.0, Some(&bearer), None).is_none());
+        assert_eq!(list(&home.0).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_token_from_before_incarnations_keeps_only_a_bot_that_was_there_for_it() {
+        let home = Home::new("legacy");
+        let token = format!("{TOKEN_PREFIX}{}", "ab".repeat(32));
+        let made = fs::metadata(home.0.join("bots/pal"))
+            .and_then(|m| m.created())
+            .ok()
+            .and_then(|made| made.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|made| made.as_secs());
+        let legacy = |created: u64| {
+            let client = json!([{
+                "name": "grok", "bot": "pal", "tools": ["remember"],
+                "token_sha256": digest(&token), "created": created,
+            }]);
+            fs::write(path(&home.0), client.to_string()).unwrap();
+            client_of(&home.0, &token)
+        };
+        // Made before the bot: a bot of that name it was not made for.
+        assert!(!legacy(0));
+        // Made after the bot: the bot it was made for, where the file
+        // system says when that was, and refused where it does not.
+        assert_eq!(legacy(unix_now() + 60), made.is_some());
+    }
+
+    fn client_of(home: &Path, token: &str) -> bool {
+        client(home, Some(&format!("Bearer {token}")), None).is_some()
     }
 
     #[test]

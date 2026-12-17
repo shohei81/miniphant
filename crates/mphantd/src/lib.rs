@@ -1363,6 +1363,7 @@ impl Hub {
         let replaced = replace && fs::symlink_metadata(&dir).is_ok();
         if replaced {
             self.drop_chat(&name);
+            mcp::forget_bot(home, &name)?;
         }
         // Rereading the bots waits until the new one is in its place, so the
         // bot is never found missing in between.

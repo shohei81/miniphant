@@ -9,22 +9,27 @@
 //! problems.jsonl  why turns failed, for the details behind a problem
 //! session         the engine's own id for the conversation, if it keeps one
 //! engine.json     what answered last, to notice when the engine was changed
-//! .mphant/        the bot's own pairing link, so a harness can call `mph`
+//! .mphant/        the bot's own pairing link, so a harness can call `mph`,
+//!                 and its incarnation, to which remote clients are bound
 //! ```
 
 use std::fs;
 use std::io::{ErrorKind, Read};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
-use mphant_protocol::{BotMode, Capabilities, EngineChoice, EngineKind, MAX_NOTES_BYTES, Routine};
+use mphant_protocol::{
+    BotMode, Capabilities, EngineChoice, EngineKind, MAX_NOTES_BYTES, Routine, hex,
+};
 
 use crate::engines::{HARNESSES, PROVIDERS, REMOTES};
 use crate::problem::Subject;
 use crate::vault::Vault;
-use crate::{apps, routines, skills, store};
+use crate::{apps, mcp, routines, skills, store};
 
 /// What a harness calls its ACP session mode `id`, as its own mode picker
 /// shows it.
@@ -659,6 +664,14 @@ fn make(home: &Path, name: &str, manifest: &Manifest, instructions: &str) -> Res
     if !store::create_private(&dir.join("bot.toml"), toml::to_string(manifest)?.as_bytes())? {
         bail!("a bot named `{name}` already exists");
     }
+    // Whatever a bot of this name left behind, its incarnation is not this
+    // one's.
+    match fs::remove_file(incarnation_path(&dir)) {
+        Err(e) if e.kind() != ErrorKind::NotFound => {
+            return Err(e).context("cannot clear what an earlier bot of that name left");
+        }
+        _ => {}
+    }
     write_instructions(&dir, &manifest.title, instructions)?;
     store::write_private(&dir.join("MEMORY.md"), b"")?;
     store::create_private(&home.join("USER.md"), b"")?;
@@ -1042,13 +1055,106 @@ pub fn engines(vault: &Vault) -> Vec<EngineChoice> {
     harnesses.chain(providers).chain(remotes).collect()
 }
 
+/// Removes the bot with every remote client bound to it, so that nothing
+/// it was given passes to a bot made later under its name.
 pub fn remove(home: &Path, name: &str) -> Result<()> {
     let dir = dir(home, name)?;
+    // The clients go first: a registry that cannot be changed now leaves
+    // the bot in place rather than its clients without one.
+    mcp::forget_bot(home, name)?;
     match fs::remove_dir_all(&dir) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == ErrorKind::NotFound => bail!("no bot named `{name}`"),
         Err(e) => Err(e).with_context(|| format!("cannot remove {}", dir.display())),
     }
+}
+
+/// Where the bot's incarnation is kept, beside its login: never packed into
+/// an archive or taken from one, and gone with the bot's directory.
+fn incarnation_path(dir: &Path) -> PathBuf {
+    dir.join(".mphant/incarnation")
+}
+
+fn read_incarnation(dir: &Path) -> Option<String> {
+    let id = fs::read_to_string(incarnation_path(dir)).ok()?;
+    Some(id.trim().to_owned()).filter(|id| !id.is_empty())
+}
+
+/// The bot's incarnation: a random id that tells it apart from every other
+/// bot that had or will have its name. It is made the first time a remote
+/// client is bound to the bot, and lives in the bot's directory, so a bot
+/// that is removed, replaced by an import, or deleted by hand and made
+/// again never has the incarnation its predecessor's clients were bound to.
+pub fn incarnation(home: &Path, name: &str) -> Result<String> {
+    let dir = dir(home, name)?;
+    if !dir.join("bot.toml").is_file() {
+        bail!("no bot named `{name}`");
+    }
+    if let Some(id) = read_incarnation(&dir) {
+        return Ok(id);
+    }
+    // Not made with its parents: a bot removed meanwhile stays removed.
+    let kept = dir.join(".mphant");
+    match fs::DirBuilder::new().mode(0o700).create(&kept) {
+        Ok(()) => {}
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+        Err(e) if e.kind() == ErrorKind::NotFound => bail!("no bot named `{name}`"),
+        Err(e) => return Err(e).with_context(|| format!("cannot create {}", kept.display())),
+    }
+    let mut id = [0u8; 16];
+    getrandom::fill(&mut id).context("no system randomness")?;
+    // Two processes binding a client at once agree on whichever came first.
+    store::create_private(&incarnation_path(&dir), hex::encode(&id).as_bytes())?;
+    read_incarnation(&dir).with_context(|| format!("cannot read the incarnation of `{name}`"))
+}
+
+/// Says why the bot `name` is not the one a remote client was bound to, if
+/// it is not: the bot of `incarnation`, or, for a client bound before bots
+/// had incarnations (`None`), a bot already there when the client was made
+/// at `since`, in seconds since the Unix epoch. Read on every request, so a
+/// bot that is replaced turns its clients away at once.
+pub fn bound(home: &Path, name: &str, incarnation: Option<&str>, since: u64) -> Result<()> {
+    let dir = dir(home, name)?;
+    ensure!(
+        dir.join("bot.toml").is_file(),
+        "its bot `{name}` no longer exists"
+    );
+    match incarnation {
+        Some(id) => ensure!(
+            read_incarnation(&dir).as_deref() == Some(id),
+            "its bot `{name}` was removed or replaced since, and the bot of that name now is another"
+        ),
+        None => {
+            let made = fs::metadata(&dir)
+                .and_then(|m| m.created())
+                .ok()
+                .and_then(|made| made.duration_since(UNIX_EPOCH).ok())
+                .map(|made| made.as_secs());
+            predates(name, made, since)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether a bot whose directory was made at `made` (seconds since the Unix
+/// epoch) was there for a client made at `since`, before clients were bound
+/// to incarnations. The bot then is the one the client was made for: names
+/// are unique, and a bot made later is another. A file system that does not
+/// say when a directory was made (`None`) shows nothing, and the client is
+/// refused rather than handed to whichever bot has the name now.
+fn predates(name: &str, made: Option<u64>, since: u64) -> Result<()> {
+    let Some(made) = made else {
+        bail!(
+            "it was made before Miniphant told bots of one name apart, and this file system does \
+             not record when the bot `{name}` was made, so it may be a later bot than the client's"
+        );
+    };
+    ensure!(
+        made <= since,
+        "it was made before Miniphant told bots of one name apart, and the bot `{name}` was made \
+         after it, so it is not the client's"
+    );
+    Ok(())
 }
 
 pub fn memory_path(bot: &Definition) -> PathBuf {
@@ -1550,5 +1656,53 @@ mod tests {
              \x20   mcp__miniphant_ping: allow\n\
              \x20   mcp__miniphant_tool: allow\n",
         );
+    }
+
+    #[test]
+    fn a_bot_made_again_under_a_name_is_another_incarnation() {
+        let home = std::env::temp_dir().join(format!("mphantd-incarnation-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let make = || create(&home, "pal", "Pal", "opencode", None, None, "").unwrap();
+        make();
+        let first = incarnation(&home, "pal").unwrap();
+        assert_eq!(incarnation(&home, "pal").unwrap(), first);
+        bound(&home, "pal", Some(&first), 0).unwrap();
+        assert!(bound(&home, "pal", Some("another"), u64::MAX).is_err());
+
+        // Removed and made again, or deleted by hand and made again: the
+        // bot of that name now is not the one bound to.
+        remove(&home, "pal").unwrap();
+        let gone = format!("{:#}", bound(&home, "pal", Some(&first), 0).unwrap_err());
+        assert_eq!(gone, "its bot `pal` no longer exists");
+        assert!(incarnation(&home, "pal").is_err());
+        assert!(!dir(&home, "pal").unwrap().exists());
+        make();
+        let replaced = format!("{:#}", bound(&home, "pal", Some(&first), 0).unwrap_err());
+        assert!(replaced.contains("removed or replaced"), "{replaced}");
+        let second = incarnation(&home, "pal").unwrap();
+        assert_ne!(second, first);
+        fs::remove_dir_all(dir(&home, "pal").unwrap()).unwrap();
+        make();
+        assert!(bound(&home, "pal", Some(&second), 0).is_err());
+
+        // What a bot left behind in its directory is not taken over.
+        let third = incarnation(&home, "pal").unwrap();
+        fs::remove_file(dir(&home, "pal").unwrap().join("bot.toml")).unwrap();
+        make();
+        assert!(bound(&home, "pal", Some(&third), 0).is_err());
+        assert_ne!(incarnation(&home, "pal").unwrap(), third);
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_client_from_before_incarnations_keeps_only_a_bot_that_was_there_for_it() {
+        predates("pal", Some(100), 100).unwrap();
+        predates("pal", Some(99), 100).unwrap();
+        let later = format!("{:#}", predates("pal", Some(101), 100).unwrap_err());
+        assert!(later.contains("made after it"), "{later}");
+        // Where the file system does not say when the bot was made, the
+        // client is refused rather than guessed about.
+        let unknown = format!("{:#}", predates("pal", None, u64::MAX).unwrap_err());
+        assert!(unknown.contains("does not record"), "{unknown}");
     }
 }

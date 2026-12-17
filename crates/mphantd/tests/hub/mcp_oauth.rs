@@ -490,3 +490,145 @@ async fn sign_ins_of_unknown_clients_or_denied_by_the_user_give_nothing() {
     let stored: Value = serde_json::from_str(&stored).unwrap();
     assert_eq!(stored["grants"], json!([]));
 }
+
+/// A token client `grok` of `pal`, and a grant to `chatgpt`: the tokens
+/// each holds, all working now.
+async fn every_kind_of_token(
+    home: &Home,
+    base: &str,
+    client_id: &str,
+    user: &Client,
+    seen: &mut mpsc::UnboundedReceiver<Seen>,
+) -> (String, String, String) {
+    let tools = ["mail__read_note"].map(str::to_owned);
+    let token = mphantd::mcp::new_token(&home.0, "grok", "pal", &tools).unwrap();
+    let back = sign_in(base, client_id, user, seen, true).await;
+    let (status, issued) = redeem(base, client_id, &back["code"], VERIFIER).await;
+    assert_eq!(status, 200, "{issued}");
+    let access = issued["access_token"].as_str().unwrap().to_owned();
+    let refresh_token = issued["refresh_token"].as_str().unwrap().to_owned();
+    assert!(token.starts_with("mphmcp_") && access.starts_with("mphat_"));
+    assert!(refresh_token.starts_with("mphrt_"));
+    for held in [&token, &access] {
+        assert_eq!(mcp(base, held, tools_list()).await.0, 200);
+    }
+    (token, access, refresh_token)
+}
+
+/// Says that none of a bot's old tokens is taken by the bot of its name now.
+async fn refused(
+    base: &str,
+    client_id: &str,
+    (token, access, refresh_token): &(String, String, String),
+) {
+    for held in [token, access] {
+        assert_eq!(mcp(base, held, tools_list()).await.0, 401, "{held}");
+    }
+    let (status, answer) = refresh(base, client_id, refresh_token).await;
+    assert_eq!(
+        (status, answer["error"].as_str()),
+        (401, Some("invalid_client"))
+    );
+    let (status, page) = authorize(base, client_id, &[]).await;
+    assert_eq!(status, 400);
+    assert!(page.contains("not registered"), "{page}");
+}
+
+/// A client of another bot keeps OAuth served, so that what is refused is
+/// refused for being the old bot's, not for OAuth being off.
+fn client_of_another_bot(home: &Home) {
+    std::fs::create_dir_all(home.0.join("bots/mate")).unwrap();
+    std::fs::copy(
+        home.0.join("bots/pal/bot.toml"),
+        home.0.join("bots/mate/bot.toml"),
+    )
+    .unwrap();
+    let tools = ["mail__read_note"].map(str::to_owned);
+    mphantd::mcp::new_oauth_client(
+        &home.0,
+        "other",
+        "mate",
+        &tools,
+        &[REDIRECT.to_owned()],
+        false,
+    )
+    .unwrap();
+}
+
+fn client_names(home: &Path) -> Vec<String> {
+    let tokens = mphantd::mcp::list(home)
+        .unwrap()
+        .into_iter()
+        .map(|c| c.name);
+    let oauth = mphantd::mcp::oauth_clients(home).unwrap().into_iter();
+    tokens.chain(oauth.map(|(c, _)| c.name)).collect()
+}
+
+#[tokio::test]
+async fn a_removed_bot_takes_its_clients_along_and_a_new_bot_of_its_name_inherits_none() {
+    let home = Home::new("oauthbotgone");
+    let (base, user, mut seen, client_id) = ready(&home).await;
+    client_of_another_bot(&home);
+    let old = every_kind_of_token(&home, &base, &client_id, &user, &mut seen).await;
+
+    let remove = Command::RemoveBot { bot: "pal".into() };
+    assert!(matches!(
+        user.call(remove).await.unwrap(),
+        ServerMessage::Done { .. }
+    ));
+    assert_eq!(client_names(&home.0), ["other"]);
+    let stored = std::fs::read_to_string(home.0.join("mcp-oauth.json")).unwrap();
+    let stored: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(stored["grants"], json!([]));
+
+    create_fake_bot(&user, &home.0).await;
+    refused(&base, &client_id, &old).await;
+}
+
+#[tokio::test]
+async fn a_bot_replaced_by_hand_or_by_an_import_refuses_the_clients_of_the_one_before() {
+    let home = Home::new("oauthbotswap");
+    let (base, user, mut seen, client_id) = ready(&home).await;
+    client_of_another_bot(&home);
+    let old = every_kind_of_token(&home, &base, &client_id, &user, &mut seen).await;
+
+    // Deleted by hand and made again: its clients are still listed, and
+    // refused.
+    std::fs::remove_dir_all(home.0.join("bots/pal")).unwrap();
+    create_fake_bot(&user, &home.0).await;
+    refused(&base, &client_id, &old).await;
+    assert_eq!(client_names(&home.0), ["grok", "chatgpt", "other"]);
+
+    // Made again for the bot there now, they work until an import replaces
+    // it, which takes them away.
+    mphantd::mcp::revoke(&home.0, "grok").unwrap();
+    mphantd::mcp::revoke(&home.0, "chatgpt").unwrap();
+    let tools = ["mail__read_note", "mail__send_mail"].map(str::to_owned);
+    let (client_id, _) = mphantd::mcp::new_oauth_client(
+        &home.0,
+        "chatgpt",
+        "pal",
+        &tools,
+        &[REDIRECT.to_owned()],
+        false,
+    )
+    .unwrap();
+    let new = every_kind_of_token(&home, &base, &client_id, &user, &mut seen).await;
+    let archive = home.0.join("pal.zip");
+    let mut hub = &user;
+    mphant_client::export_bot(&mut hub, "pal", &archive, &mut |_, _| {})
+        .await
+        .unwrap();
+    let replacing = ImportChoices {
+        replace: true,
+        trust: true,
+        ..ImportChoices::default()
+    };
+    let imported = import(&user, &archive, replacing).await.unwrap();
+    assert!(
+        matches!(&imported, Imported::Bot { name, .. } if name == "pal"),
+        "{imported:?}"
+    );
+    assert_eq!(client_names(&home.0), ["other"]);
+    refused(&base, &client_id, &new).await;
+}
