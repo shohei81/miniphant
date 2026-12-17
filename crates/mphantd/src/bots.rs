@@ -24,7 +24,7 @@ use mphant_protocol::{BotMode, Capabilities, EngineChoice, EngineKind, MAX_NOTES
 use crate::engines::{HARNESSES, PROVIDERS, REMOTES};
 use crate::problem::Subject;
 use crate::vault::Vault;
-use crate::{apps, routines, store};
+use crate::{apps, routines, skills, store};
 
 /// What a harness calls its ACP session mode `id`, as its own mode picker
 /// shows it.
@@ -104,6 +104,9 @@ struct Manifest {
     /// The connectors and apps the bot may use; all when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     connectors: Option<Vec<String>>,
+    /// The skills the bot may use; all when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skills: Option<Vec<String>>,
 }
 
 /// What makes a harness ask the user, through the hub, before it runs a
@@ -274,6 +277,8 @@ pub struct Definition {
     pub routines: Vec<Routine>,
     /// The connectors and apps the bot may use; every one when `None`.
     pub connectors: Option<Vec<String>>,
+    /// The skills it may use; every one when `None`.
+    pub skills: Option<Vec<String>>,
     /// The role it was made from, if it was.
     pub role: Option<String>,
 }
@@ -560,6 +565,7 @@ pub fn load(home: &Path, name: &str) -> Result<Definition> {
         model: manifest.model,
         cwd: manifest.cwd,
         connectors: manifest.connectors,
+        skills: manifest.skills,
         role: manifest.role,
     })
 }
@@ -724,6 +730,7 @@ fn default_engine(home: &Path, vault: &Vault) -> Result<Option<Manifest>> {
             key,
             agent_id,
             connectors: None,
+            skills: None,
         }));
     }
     HARNESSES
@@ -744,9 +751,10 @@ fn manifest(
 ) -> Result<Manifest> {
     let title = titled(title)?;
     let engine_name = engine_name.trim();
-    // Which connectors it may use, and the role it was made from, do not
-    // depend on the engine.
+    // Which connectors and skills it may use, and the role it was made
+    // from, do not depend on the engine.
     let connectors = old.as_ref().and_then(|old| old.connectors.clone());
+    let skills = old.as_ref().and_then(|old| old.skills.clone());
     let role = old.as_ref().and_then(|old| old.role.clone());
     let old = old.filter(|old| old.engine == engine_name);
     let (command, asking_mode, base_url, key, agent_id) = match old {
@@ -771,6 +779,7 @@ fn manifest(
         key,
         agent_id,
         connectors,
+        skills,
     };
     engine(&manifest)?;
     Ok(manifest)
@@ -1156,6 +1165,7 @@ pub fn instructions(home: &Path, bot: &Definition, cli: Option<&Path>) -> Result
              the user to look in Grok Bot for the result.\n",
         );
     }
+    text.push_str(&skills::told(home, bot.skills.as_deref(), cli.is_some()));
     Ok(text)
 }
 
@@ -1196,6 +1206,7 @@ mod tests {
             key: None,
             agent_id: None,
             connectors: None,
+            skills: None,
         }
     }
 
@@ -1322,6 +1333,7 @@ mod tests {
             cwd: None,
             routines: Vec::new(),
             connectors: None,
+            skills: None,
             role: None,
         };
         let claude = bot("claude");
@@ -1417,7 +1429,13 @@ mod tests {
         fs::create_dir_all(&home).unwrap();
         let apps = "[[app]]\nname = \"mail\"\ncommand = [\"true\"]\n";
         fs::write(home.join("apps.toml"), apps).unwrap();
-        let told = |manifest: Manifest| {
+        for name in ["report", "secret"] {
+            let skill = skills::dir(&home).join(name);
+            fs::create_dir_all(&skill).unwrap();
+            let text = format!("---\nname: {name}\ndescription: How to {name}.\n---\nSteps.\n");
+            fs::write(skill.join("SKILL.md"), text).unwrap();
+        }
+        let told_with = |manifest: Manifest, skills: Option<Vec<String>>| {
             let bot = Definition {
                 name: "pal".into(),
                 dir: home.join("bots/pal"),
@@ -1428,10 +1446,17 @@ mod tests {
                 cwd: None,
                 routines: Vec::new(),
                 connectors: None,
+                skills,
                 role: None,
             };
             instructions(&home, &bot, Some(Path::new("/opt/mph"))).unwrap()
         };
+        let told = |manifest: Manifest| told_with(manifest, None);
+        let allowed = told_with(manifest("openai", Some("gpt")), Some(vec!["report".into()]));
+        assert!(allowed.contains("`report`: How to report."), "{allowed}");
+        assert!(!allowed.contains("`secret`"), "{allowed}");
+        let none = told_with(manifest("openai", Some("gpt")), Some(Vec::new()));
+        assert!(!none.contains("## Skills"), "{none}");
         let mut custom = manifest("mine", None);
         custom.command = Some(vec!["mine-acp".into()]);
         let kinds = [
@@ -1462,6 +1487,18 @@ mod tests {
                 _ => assert!(!mcp && !cli, "{kind}: {text}"),
             }
             assert!(text.contains("`remember`") == !cli, "{kind}: {text}");
+            // Skills by name and description, read by tool or, without the
+            // hub's tools, as files.
+            assert!(
+                text.contains("`report`: How to report.") && text.contains("`secret`"),
+                "{kind}: {text}"
+            );
+            assert!(!text.contains("Steps."), "{kind}: {text}");
+            assert!(text.contains("`skill_read`") == !cli, "{kind}: {text}");
+            assert!(
+                text.contains("/skills/<name>/SKILL.md") == cli,
+                "{kind}: {text}"
+            );
             assert!(
                 text.contains("mail") && text.contains("Calls that send"),
                 "{kind}"

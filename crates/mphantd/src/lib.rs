@@ -33,6 +33,7 @@ mod remote;
 mod screen;
 mod seen;
 mod serve;
+mod skills;
 mod transfer;
 mod usage;
 mod voice;

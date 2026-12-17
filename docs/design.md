@@ -222,6 +222,11 @@ sessions, and manage its own routines. A provider bot gets the same as tools.
   looks up the tool, applies the approval rule, and makes the call.
   Going through the bot's own login keeps this the same for every harness
   and lets the hub name the bot that asked.
+- **Skills**: named procedures in `SKILL.md` format under
+  `<home>/skills/<name>/`, shared across bots. A bot is told each skill's
+  name and description and reads one with the hub tool `skill_read` (a
+  harness without the hub's MCP server reads the file); `skills = [...]` in
+  `bot.toml` limits a bot to some. See [skills.md](skills.md).
 - **Per-bot connectors**: `connectors = [...]` in `bot.toml`, absent meaning
   all (so existing bots are unchanged). The hub enforces it at the one place
   every app call passes, for `mph` run as the bot and for the tools a
@@ -263,7 +268,6 @@ sessions, and manage its own routines. A provider bot gets the same as tools.
   reach a hub without a reachable address is built and self-deployable
   (`relay/`, `mphd relay`); the hosted service, its push gateway and the
   apps' display of the route are not. See [relay.md](relay.md).
-- **Skills**: named procedures in `SKILL.md` format, shared across bots.
 - **Computer use, beyond the bot's browser**: the hub, `mph` and the Mac,
   Linux and Android apps have a browser of the bot's own through Playwright
   MCP, approvals by element, watching and taking over; driving desktop
@@ -449,5 +453,5 @@ open and passes nothing.
 2. Hub API and client core. Done.
 3. Android client: sessions, inbox, approvals, chat.
 4. macOS client with embedded terminal.
-5. Bots, routines, memory, apps, vault, approvals. Done. Skills: open.
+5. Bots, routines, memory, apps, vault, approvals, skills. Done.
 6. Voice calls.

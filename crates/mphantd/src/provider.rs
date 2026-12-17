@@ -22,7 +22,7 @@ use crate::apps::Rule;
 use crate::bots::{self, Definition, Engine};
 use crate::chat::{FLUSH, Reply};
 use crate::problem::{self, Kind, Trouble, failure};
-use crate::{Denied, Hub, MAX_READ_LINES, Verdict, apps, herdr, routines, store};
+use crate::{Denied, Hub, MAX_READ_LINES, Verdict, apps, herdr, routines, skills, store};
 
 /// Model calls in one turn before the hub gives up on it.
 const MAX_STEPS: usize = 24;
@@ -263,6 +263,15 @@ fn own_tools() -> Vec<Spec> {
     ]
 }
 
+/// The tool a bot reads its skills with, offered when it has any.
+fn skill_tool() -> Spec {
+    spec(
+        "skill_read",
+        "Read one of your skills, a procedure the user keeps, by its name.",
+        object(json!({"name": {"type": "string"}}), &["name"]),
+    )
+}
+
 /// Names a model may call: OpenAI's rule for function names.
 fn callable(name: &str) -> bool {
     (1..=64).contains(&name.len())
@@ -282,6 +291,7 @@ pub(crate) fn title(tool: &str) -> String {
         "session_list" => "Look at the coding agents".to_owned(),
         "session_read" => "Read a coding agent's terminal".to_owned(),
         "session_prompt" => "Instruct a coding agent".to_owned(),
+        "skill_read" => "Read a skill".to_owned(),
         other => match other.split_once("__") {
             Some((app, tool)) => format!("{app}: {tool}"),
             None => other.to_owned(),
@@ -555,6 +565,9 @@ impl Hub {
     /// An app that does not start is left out and reported in the log.
     async fn bot_tools(&self, bot: &Definition) -> Vec<Spec> {
         let mut tools = own_tools();
+        if !skills::list(&self.config.home, bot.skills.as_deref()).is_empty() {
+            tools.push(skill_tool());
+        }
         let apps = match apps::load(&self.config.home) {
             Ok(apps) => apps,
             Err(e) => {
@@ -684,6 +697,7 @@ impl Hub {
                     false => lines.join("\n"),
                 })
             }
+            "skill_read" => skills::read(&self.config.home, text("name")?, bot.skills.as_deref()),
             "session_read" => {
                 let lines = args["lines"]
                     .as_u64()
@@ -748,7 +762,7 @@ mod tests {
 
     #[test]
     fn every_own_tool_has_a_callable_name_and_a_title() {
-        for tool in own_tools() {
+        for tool in own_tools().into_iter().chain([skill_tool()]) {
             let name = tool.name.as_str();
             assert!(callable(name), "{name}");
             assert_ne!(title(name), name, "{name} has no title");
