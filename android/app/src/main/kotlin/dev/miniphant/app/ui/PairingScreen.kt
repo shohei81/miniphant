@@ -211,6 +211,7 @@ private fun Confirm(
             Well(address)
         }
         FormText(stringResource(R.string.pairing_confirm))
+        FormText(stringResource(R.string.pairing_device))
         if (replaces != null) {
             FormText(stringResource(R.string.pairing_replaces, replaces.name))
         } else {

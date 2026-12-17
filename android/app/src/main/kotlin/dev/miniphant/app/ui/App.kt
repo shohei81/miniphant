@@ -361,6 +361,7 @@ fun App(
                 onRename = hubs::rename,
                 onRemove = hubs::remove,
                 onRelay = hubs::setRelay,
+                onCheck = hubs::checkConnection,
                 onPair = { replaces -> backStack += Screen.Pairing(replaces) },
                 onVoice = { backStack += Screen.Voice(it) },
                 onBack = ::leave,

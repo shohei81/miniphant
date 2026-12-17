@@ -25,6 +25,7 @@ import uniffi.mphant_ffi.BrowserListener
 import uniffi.mphant_ffi.BotRole
 import uniffi.mphant_ffi.ChatMessage
 import uniffi.mphant_ffi.CreatedBot
+import uniffi.mphant_ffi.ConnectionCheck
 import uniffi.mphant_ffi.Connector
 import uniffi.mphant_ffi.EngineChoice
 import uniffi.mphant_ffi.EngineUsage
@@ -259,6 +260,21 @@ class HubRepository(
             update(id) { it.copy(relay = host) }
             persist()
         }
+    }
+
+    /**
+     * Connects to the machine once more, apart from its live connection, from
+     * whatever network the phone is on now: the route and access it got, or
+     * what to check. A success also retries the live connection at once.
+     */
+    suspend fun checkConnection(id: String): ConnectionCheck {
+        val (connection, link, relay) = synchronized(lock) {
+            val connection = connections[id] ?: throw HubException.Closed("this machine is no longer paired")
+            Triple(connection, connection.link, state.value.find { it.id == id }?.relay)
+        }
+        val check = uniffi.mphant_ffi.checkConnection(link, relay)
+        if (check is ConnectionCheck.Reached) connection.hub.reconnect()
+        return check
     }
 
     fun remove(id: String) {

@@ -32,13 +32,14 @@ import dev.miniphant.app.ThemeChoice
 import dev.miniphant.app.describeStatus
 import dev.miniphant.app.hasLocalNetworkAccess
 import dev.miniphant.app.troubled
+import uniffi.mphant_ffi.ConnectionCheck
 import uniffi.mphant_ffi.Status
 import uniffi.mphant_ffi.relayHost
 
 /**
- * How the app looks, the machines it is paired with (add one, rename one on
- * this phone, choose its relay, pair it again, remove it), and the voice
- * each machine's bots are called with.
+ * How the app looks, the machines it is paired with (add one, check how it
+ * is reached, rename one on this phone, choose its relay, pair it again,
+ * remove it), and the voice each machine's bots are called with.
  */
 @Composable
 fun SettingsScreen(
@@ -48,6 +49,7 @@ fun SettingsScreen(
     onRename: (id: String, localName: String?) -> Unit,
     onRemove: (id: String) -> Unit,
     onRelay: (id: String, host: String?) -> Unit,
+    onCheck: suspend (id: String) -> ConnectionCheck,
     onPair: (replaces: String?) -> Unit,
     onVoice: (id: String) -> Unit,
     onBack: () -> Unit,
@@ -57,6 +59,7 @@ fun SettingsScreen(
     var renaming by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     var relaying by rememberSaveable { mutableStateOf<String?>(null) }
+    var checking by rememberSaveable { mutableStateOf<String?>(null) }
     val declined = declinedPermissions(asked = machines.isNotEmpty())
 
     Page(top = { DetailBar(stringResource(R.string.settings), onBack) }) { padding ->
@@ -70,6 +73,7 @@ fun SettingsScreen(
                     row {
                         MachineRow(
                             machine,
+                            onCheck = { checking = machine.id },
                             onRename = { renaming = machine.id },
                             onRelay = { relaying = machine.id },
                             onPairAgain = { onPair(machine.id) },
@@ -128,6 +132,9 @@ fun SettingsScreen(
             },
             onDismiss = { renaming = null },
         )
+    }
+    machines.find { it.id == checking }?.let { machine ->
+        CheckSheet(machine, check = { onCheck(machine.id) }, onDismiss = { checking = null })
     }
     machines.find { it.id == relaying }?.let { machine ->
         RelayDialog(
@@ -263,6 +270,7 @@ private fun declinedPermissions(asked: Boolean): List<Declined> {
 @Composable
 private fun MachineRow(
     machine: MachineState,
+    onCheck: () -> Unit,
     onRename: () -> Unit,
     onRelay: () -> Unit,
     onPairAgain: () -> Unit,
@@ -287,6 +295,13 @@ private fun MachineRow(
                 onClick = { menuOpen = true },
             )
             Menu(menuOpen, onDismiss = { menuOpen = false }) {
+                MenuItem(
+                    stringResource(R.string.check_connection),
+                    onClick = {
+                        menuOpen = false
+                        onCheck()
+                    },
+                )
                 MenuItem(
                     stringResource(R.string.rename),
                     onClick = {
