@@ -16,7 +16,18 @@ fmt:
 
 # Test the Swift rules the macOS and iOS apps share; Command Line Tools suffice.
 apple-test:
-    cd apple && swift test
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd apple
+    # With the Command Line Tools alone, swift test does not always find the
+    # Swift Testing macros; name their folder then. Xcode finds them itself.
+    flags=()
+    swift_bin="$(dirname "$(xcrun --find swift)")"
+    plugins="$swift_bin/../lib/swift/host/plugins/testing"
+    if [[ "$swift_bin" == /Library/Developer/CommandLineTools/* && -d "$plugins" ]]; then
+        flags=(-Xswiftc -plugin-path -Xswiftc "$plugins")
+    fi
+    swift test ${flags[@]+"${flags[@]}"}
 
 # Type-check the iOS app against Mac Catalyst, without Xcode (see ios/typecheck.sh).
 ios-typecheck:
