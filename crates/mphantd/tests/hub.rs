@@ -48,6 +48,8 @@ mod grok_bot;
 mod harness;
 #[path = "hub/mcp_http.rs"]
 mod mcp_http;
+#[path = "hub/mcp_oauth.rs"]
+mod mcp_oauth;
 #[path = "hub/memory.rs"]
 mod memory;
 #[path = "hub/models.rs"]

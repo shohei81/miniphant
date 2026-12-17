@@ -6,7 +6,9 @@
 //! hub's link. Both end in [`exchange`].
 //!
 //! Each client holds a bearer token of its own, made with
-//! `mphd mcp token new`; the hub keeps only its SHA-256, with the one bot
+//! `mphd mcp token new`, or signs in with OAuth as a client registered with
+//! `mphd mcp oauth new` (`oauth_server.rs`, on the loopback listener only
+//! for now); the hub keeps only digests, with the one bot
 //! the client acts as and the tools it may call. A call is carried out as
 //! the bot's own (`Hub::bot_tool`, as `mph mcp` has it done): reading runs
 //! at once, sending, sharing, posting and deleting wait for the user on
@@ -43,7 +45,10 @@ use tokio::sync::{Semaphore, mpsc};
 use tokio::time::{interval_at, timeout};
 
 use crate::bots::{self, Definition};
+use crate::oauth_server::{self, ErrorCode, Site};
 use crate::{Hub, store, unix_now};
+
+pub use crate::oauth_server::OAuthClient;
 
 /// Connections served at once; more are turned away with 503. As many
 /// requests again may come through the relay.
@@ -61,8 +66,8 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often a call that waits, for the user mostly, says it still does.
 const KEEP_ALIVE: Duration = Duration::from_secs(10);
 
-/// The one path the server answers on.
-const ENDPOINT: &str = "/mcp";
+/// The path MCP is answered on; OAuth's are beside and under it.
+pub(crate) const ENDPOINT: &str = "/mcp";
 
 /// Where the address the server listens on is written, for the owner and
 /// for tests that bind port 0.
@@ -123,9 +128,9 @@ fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Registers `name` as a client of `bot`'s `tools` and returns its token,
-/// which cannot be shown again.
-pub fn new_token(home: &Path, name: &str, bot: &str, tools: &[String]) -> Result<String> {
+/// Checks a new client of either kind: its name, its bot, and its tools,
+/// returned without repeats.
+fn check_client(home: &Path, name: &str, bot: &str, tools: &[String]) -> Result<Vec<String>> {
     check_name(name)?;
     if !bots::dir(home, bot)?.join("bot.toml").is_file() {
         bail!("no bot named `{bot}`");
@@ -145,10 +150,18 @@ pub fn new_token(home: &Path, name: &str, bot: &str, tools: &[String]) -> Result
             "name the tools the client may call with --tools, e.g. --tools remember,mail__read_note"
         );
     }
+    Ok(allowed)
+}
+
+/// Registers `name` as a client of `bot`'s `tools` and returns its token,
+/// which cannot be shown again.
+pub fn new_token(home: &Path, name: &str, bot: &str, tools: &[String]) -> Result<String> {
+    let allowed = check_client(home, name, bot, tools)?;
     let _held = lock(home)?;
+    let _oauth = oauth_server::lock(home)?;
     let mut clients = list(home)?;
-    if clients.iter().any(|c| c.name == name) {
-        bail!("a client named `{name}` already has a token; revoke it first");
+    if clients.iter().any(|c| c.name == name) || oauth_server::named(home, name)? {
+        bail!("a client named `{name}` already exists; revoke it first");
     }
     let mut secret = [0u8; 32];
     getrandom::fill(&mut secret).context("no system randomness")?;
@@ -164,33 +177,98 @@ pub fn new_token(home: &Path, name: &str, bot: &str, tools: &[String]) -> Result
     Ok(token)
 }
 
-/// Takes a client's token away. Its calls already running finish; the next
-/// request is refused.
-pub fn revoke(home: &Path, name: &str) -> Result<()> {
+/// Registers `name` as an OAuth client of `bot`'s `tools`, sent back to
+/// `redirect_uris` only. Returns its client id and, given `with_secret`, its
+/// secret, which cannot be shown again.
+pub fn new_oauth_client(
+    home: &Path,
+    name: &str,
+    bot: &str,
+    tools: &[String],
+    redirect_uris: &[String],
+    with_secret: bool,
+) -> Result<(String, Option<String>)> {
+    let allowed = check_client(home, name, bot, tools)?;
+    let (client, secret) =
+        OAuthClient::register(name, bot, &allowed, redirect_uris, with_secret, unix_now())?;
     let _held = lock(home)?;
-    let mut clients = list(home)?;
-    let Some(index) = clients.iter().position(|c| c.name == name) else {
-        bail!("no client named `{name}`");
-    };
-    clients.remove(index);
-    save(home, &clients)
+    let _oauth = oauth_server::lock(home)?;
+    if list(home)?.iter().any(|c| c.name == name) || oauth_server::named(home, name)? {
+        bail!("a client named `{name}` already exists; revoke it first");
+    }
+    let mut kept = oauth_server::load(home)?;
+    let id = client.client_id.clone();
+    kept.clients.push(client);
+    oauth_server::save(home, &kept)?;
+    Ok((id, secret))
 }
 
-/// The client whose token `authorization` carries. The registry is read on
-/// every request, so a revoked token stops working at once.
-fn client(home: &Path, authorization: Option<&str>) -> Option<Client> {
+/// The OAuth clients, each with how many grants it holds now.
+pub fn oauth_clients(home: &Path) -> Result<Vec<(OAuthClient, usize)>> {
+    let mut kept = oauth_server::load(home)?;
+    oauth_server::expire(&mut kept.grants, unix_now());
+    Ok(kept
+        .clients
+        .into_iter()
+        .map(|c| {
+            let grants = kept.grants.iter().filter(|g| g.client_id == c.client_id);
+            let count = grants.count();
+            (c, count)
+        })
+        .collect())
+}
+
+/// Takes a client away, whichever kind: its token, or its OAuth
+/// registration with every grant. Its calls already running finish; the
+/// next request is refused.
+pub fn revoke(home: &Path, name: &str) -> Result<()> {
+    let _held = lock(home)?;
+    let _oauth = oauth_server::lock(home)?;
+    let mut clients = list(home)?;
+    if let Some(index) = clients.iter().position(|c| c.name == name) {
+        clients.remove(index);
+        return save(home, &clients);
+    }
+    let mut kept = oauth_server::load(home)?;
+    let Some(index) = kept.clients.iter().position(|c| c.name == name) else {
+        bail!("no client named `{name}`");
+    };
+    let gone = kept.clients.remove(index);
+    kept.grants.retain(|g| g.client_id != gone.client_id);
+    oauth_server::save(home, &kept)
+}
+
+/// The client whose token `authorization` carries: a phase 1 token, or,
+/// where OAuth is served (`site`), an access token issued for its resource.
+/// The registries are read on every request, so a revoked token stops
+/// working at once.
+fn client(home: &Path, authorization: Option<&str>, site: Option<&Site>) -> Option<Client> {
     let token = authorization?.strip_prefix("Bearer ")?.trim();
-    if !token.starts_with(TOKEN_PREFIX) {
-        return None;
-    }
-    let digest = digest(token);
-    match list(home) {
-        Ok(clients) => clients.into_iter().find(|c| c.token_sha256 == digest),
-        Err(e) => {
-            eprintln!("mphd: {e:#}");
-            None
-        }
-    }
+    let found = if token.starts_with(TOKEN_PREFIX) {
+        let digest = digest(token);
+        list(home).map(|clients| clients.into_iter().find(|c| c.token_sha256 == digest))
+    } else {
+        let site = site?;
+        oauth_server::load(home).map(|kept| {
+            let grant =
+                oauth_server::authenticate(&kept.grants, token, site.resource(), unix_now())?;
+            let client = kept
+                .clients
+                .into_iter()
+                .find(|c| c.client_id == grant.client_id)?;
+            Some(Client {
+                name: client.name,
+                bot: client.bot,
+                tools: client.tools,
+                token_sha256: String::new(),
+                created: client.created,
+            })
+        })
+    };
+    found.unwrap_or_else(|e| {
+        eprintln!("mphd: {e:#}");
+        None
+    })
 }
 
 /// Binds the server's address, which must be loopback, and notes it.
@@ -217,6 +295,17 @@ pub(crate) fn unbound(home: &Path) {
 
 pub(crate) async fn serve(hub: Arc<Hub>, listener: TcpListener) {
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    // The resource OAuth tokens on this listener are bound to.
+    let site = match listener.local_addr() {
+        Ok(addr) => match Site::new(&format!("http://{addr}{ENDPOINT}")) {
+            Ok(site) => Some(Arc::new(site)),
+            Err(e) => {
+                eprintln!("mphd: MCP OAuth: {e:#}");
+                None
+            }
+        },
+        Err(_) => None,
+    };
     loop {
         let (mut stream, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -228,6 +317,7 @@ pub(crate) async fn serve(hub: Arc<Hub>, listener: TcpListener) {
             }
         };
         let hub = hub.clone();
+        let site = site.clone();
         let Ok(permit) = connections.clone().try_acquire_owned() else {
             tokio::spawn(async move {
                 let _ = respond(&mut stream, "503 Service Unavailable", &[], None).await;
@@ -236,7 +326,7 @@ pub(crate) async fn serve(hub: Arc<Hub>, listener: TcpListener) {
         };
         tokio::spawn(async move {
             let _permit = permit;
-            if let Err(e) = handle(&hub, &mut stream).await {
+            if let Err(e) = handle(&hub, site.as_ref(), &mut stream).await {
                 eprintln!("mphd: MCP {peer}: {e:#}");
             }
             let _ = stream.shutdown().await;
@@ -246,11 +336,13 @@ pub(crate) async fn serve(hub: Arc<Hub>, listener: TcpListener) {
 
 /// One request to the endpoint, however it came.
 pub(crate) struct Request {
-    method: String,
-    path: String,
+    pub(crate) method: String,
+    pub(crate) path: String,
+    /// What follows `?`, still encoded.
+    pub(crate) query: String,
     /// Names in lower case.
     headers: Vec<(String, String)>,
-    body: Vec<u8>,
+    pub(crate) body: Vec<u8>,
 }
 
 impl Request {
@@ -263,6 +355,7 @@ impl Request {
         Self {
             method,
             path: ENDPOINT.to_owned(),
+            query: String::new(),
             headers: headers
                 .into_iter()
                 .map(|(name, value)| (name.to_ascii_lowercase(), value))
@@ -271,7 +364,7 @@ impl Request {
         }
     }
 
-    fn header(&self, name: &str) -> Option<&str> {
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
             .find(|(n, _)| n == name)
@@ -296,6 +389,13 @@ pub(crate) enum Reply {
         status: &'static str,
         headers: Vec<(&'static str, String)>,
         body: Option<Value>,
+    },
+    /// A complete answer whose body is not JSON: an OAuth sign-in page.
+    Page {
+        status: &'static str,
+        headers: Vec<(&'static str, String)>,
+        content_type: &'static str,
+        body: String,
     },
     /// The head of a `text/event-stream` answer; its events follow.
     Stream,
@@ -336,6 +436,15 @@ pub(crate) fn relayed(r: u32, reply: Reply) -> Vec<Control> {
             let content = body.as_ref().map(|_| "application/json");
             head(status, content, headers);
             body.map(|body| body.to_string()).unwrap_or_default()
+        }
+        Reply::Page {
+            status,
+            headers,
+            content_type,
+            body,
+        } => {
+            head(status, Some(content_type), headers);
+            body
         }
         Reply::Stream => {
             head("200", Some("text/event-stream"), Vec::new());
@@ -387,9 +496,11 @@ async fn read_request(stream: &mut TcpStream) -> Result<Request, &'static str> {
         let (name, value) = line.split_once(':').ok_or("400 Bad Request")?;
         headers.push((name.trim().to_ascii_lowercase(), value.trim().to_owned()));
     }
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let mut request = Request {
         method: method.to_owned(),
-        path: target.split('?').next().unwrap_or_default().to_owned(),
+        path: path.to_owned(),
+        query: query.to_owned(),
         headers,
         body: buffer[end + 4..].to_vec(),
     };
@@ -420,20 +531,21 @@ async fn read_request(stream: &mut TcpStream) -> Result<Request, &'static str> {
     Ok(request)
 }
 
+/// Writes a whole answer; `body` is its content type and text.
 async fn respond(
     stream: &mut (impl AsyncWrite + Unpin),
     status: &str,
     headers: &[(&str, String)],
-    body: Option<&Value>,
+    body: Option<(&str, &str)>,
 ) -> std::io::Result<()> {
-    let body = body.map(Value::to_string).unwrap_or_default();
+    let (content, body) = body.unwrap_or_default();
     let mut response =
         format!("HTTP/1.1 {status}\r\nCache-Control: no-store\r\nConnection: close\r\n");
     for (name, value) in headers {
         response.push_str(&format!("{name}: {value}\r\n"));
     }
     if !body.is_empty() {
-        response.push_str("Content-Type: application/json\r\n");
+        response.push_str(&format!("Content-Type: {content}\r\n"));
     }
     response.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
     stream.write_all(response.as_bytes()).await
@@ -454,7 +566,7 @@ fn loopback(host: &str) -> bool {
     matches!(name, "127.0.0.1" | "localhost" | "::1")
 }
 
-async fn handle(hub: &Arc<Hub>, stream: &mut TcpStream) -> Result<()> {
+async fn handle(hub: &Arc<Hub>, site: Option<&Arc<Site>>, stream: &mut TcpStream) -> Result<()> {
     let request = match timeout(READ_TIMEOUT, read_request(stream)).await {
         Ok(Ok(request)) => request,
         Ok(Err(status)) => return Ok(respond(stream, status, &[], None).await?),
@@ -475,25 +587,49 @@ async fn handle(hub: &Arc<Hub>, stream: &mut TcpStream) -> Result<()> {
                     status,
                     headers,
                     body,
-                } => respond(&mut writer, status, &headers, body.as_ref()).await?,
+                } => {
+                    let body = body.map(|body| body.to_string());
+                    let body = body.as_deref().map(|b| ("application/json", b));
+                    respond(&mut writer, status, &headers, body).await?
+                }
+                Reply::Page {
+                    status,
+                    headers,
+                    content_type,
+                    body,
+                } => respond(&mut writer, status, &headers, Some((content_type, &body))).await?,
                 Reply::Stream => writer.write_all(STREAM_HEAD.as_bytes()).await?,
                 Reply::Event(event) => writer.write_all(event.as_bytes()).await?,
             }
         }
         std::io::Result::Ok(())
     };
-    let ((), written) = tokio::join!(exchange(hub, request, Via::Loopback, out, gone), write);
+    let answered = answer(hub, request, Via::Loopback, site, out, gone);
+    let ((), written) = tokio::join!(answered, write);
     Ok(written?)
 }
 
 /// Answers one request to the endpoint, through `out`, however it came:
 /// the same checks of the token and the client's tools, the same calls,
 /// the same approvals. `gone` resolves when the client went away, which
-/// drops a call still running.
+/// drops a call still running. The relay does not carry OAuth yet
+/// (docs/remote-mcp.md), so only phase 1 tokens are taken here.
 pub(crate) async fn exchange(
     hub: &Arc<Hub>,
     request: Request,
     via: Via,
+    out: mpsc::UnboundedSender<Reply>,
+    gone: impl Future<Output = ()>,
+) {
+    answer(hub, request, via, None, out, gone).await;
+}
+
+/// [`exchange`], with OAuth served for `site` when it is given.
+async fn answer(
+    hub: &Arc<Hub>,
+    request: Request,
+    via: Via,
+    site: Option<&Arc<Site>>,
     out: mpsc::UnboundedSender<Reply>,
     gone: impl Future<Output = ()>,
 ) {
@@ -523,21 +659,31 @@ pub(crate) async fn exchange(
     if !trusted {
         return whole("403 Forbidden", Vec::new(), None);
     }
-    if request.path != ENDPOINT {
-        return whole("404 Not Found", Vec::new(), None);
-    }
     if request.body.len() > MAX_BODY_BYTES {
         return whole("413 Content Too Large", Vec::new(), None);
     }
+    if let Some(site) = site
+        && let Some(reply) = site.route(hub, &request).await
+    {
+        let _ = out.send(reply);
+        return;
+    }
+    if request.path != ENDPOINT {
+        return whole("404 Not Found", Vec::new(), None);
+    }
     let home = &hub.config.home;
     let authorization = request.header("authorization");
-    let Some(client) = client(home, authorization) else {
-        eprintln!("mphd: MCP request refused: no token, or one not issued or revoked");
-        let challenge = match authorization {
-            None => r#"Bearer realm="miniphant""#,
-            Some(_) => r#"Bearer realm="miniphant", error="invalid_token""#,
+    let Some(client) = client(home, authorization, site.map(|s| &**s)) else {
+        eprintln!("mphd: MCP request refused: no token, or one not issued, expired or revoked");
+        // Where OAuth is served, the client is told where to sign in.
+        let oauth = site.filter(|_| oauth_server::active(home));
+        let error = authorization.map(|_| ErrorCode::InvalidToken);
+        let challenge = match (oauth, error) {
+            (Some(site), error) => site.endpoints.challenge(error),
+            (None, None) => r#"Bearer realm="miniphant""#.to_owned(),
+            (None, Some(_)) => r#"Bearer realm="miniphant", error="invalid_token""#.to_owned(),
         };
-        let headers = vec![("WWW-Authenticate", challenge.to_owned())];
+        let headers = vec![("WWW-Authenticate", challenge)];
         return whole("401 Unauthorized", headers, None);
     };
     // No stream of its own for the server to talk on, and no session to
@@ -743,14 +889,14 @@ mod tests {
         assert!(!stored.contains(&token[TOKEN_PREFIX.len()..]), "{stored}");
 
         let bearer = format!("Bearer {token}");
-        let found = client(&home.0, Some(&bearer)).unwrap();
+        let found = client(&home.0, Some(&bearer), None).unwrap();
         assert_eq!((found.name.as_str(), found.bot.as_str()), ("grok", "pal"));
         assert_eq!(found.tools, ["remember"]);
-        assert!(client(&home.0, Some(&token)).is_none());
-        assert!(client(&home.0, None).is_none());
+        assert!(client(&home.0, Some(&token), None).is_none());
+        assert!(client(&home.0, None, None).is_none());
 
         revoke(&home.0, "grok").unwrap();
-        assert!(client(&home.0, Some(&bearer)).is_none());
+        assert!(client(&home.0, Some(&bearer), None).is_none());
         assert!(revoke(&home.0, "grok").is_err());
     }
 
@@ -771,7 +917,39 @@ mod tests {
         assert!(refused("grok", "pal", &["a b"]).contains("not a tool name"));
         assert!(refused("--help", "pal", &["remember"]).contains("client name"));
         new_token(&home.0, "grok", "pal", &tools(&["remember"])).unwrap();
-        assert!(refused("grok", "pal", &["remember"]).contains("already has a token"));
+        assert!(refused("grok", "pal", &["remember"]).contains("already exists"));
+    }
+
+    #[test]
+    fn oauth_clients_share_names_with_tokens_and_leave_with_their_grants() {
+        let home = Home::new("oauthclients");
+        let redirect = ["https://vendor.example/cb".to_owned()];
+        let remember = tools(&["remember"]);
+        new_token(&home.0, "grok", "pal", &remember).unwrap();
+        let taken = new_oauth_client(&home.0, "grok", "pal", &remember, &redirect, false);
+        assert!(format!("{:#}", taken.unwrap_err()).contains("already exists"));
+        let bad = ["http://vendor.example/cb".to_owned()];
+        assert!(new_oauth_client(&home.0, "gpt", "pal", &remember, &bad, false).is_err());
+        assert!(new_oauth_client(&home.0, "gpt", "pal", &remember, &[], false).is_err());
+
+        let (id, secret) =
+            new_oauth_client(&home.0, "gpt", "pal", &remember, &redirect, true).unwrap();
+        assert!(id.starts_with("mphc_"), "{id}");
+        let secret = secret.unwrap();
+        assert!(secret.starts_with("mphcs_"), "{secret}");
+        let stored = fs::read_to_string(home.0.join("mcp-oauth.json")).unwrap();
+        assert!(!stored.contains(&secret["mphcs_".len()..]), "{stored}");
+        assert!(new_token(&home.0, "gpt", "pal", &remember).is_err());
+        let listed = oauth_clients(&home.0).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!((listed[0].0.name.as_str(), listed[0].1), ("gpt", 0));
+
+        revoke(&home.0, "gpt").unwrap();
+        assert!(oauth_clients(&home.0).unwrap().is_empty());
+        assert!(!oauth_server::active(&home.0));
+        assert!(revoke(&home.0, "gpt").is_err());
+        // The token client is untouched.
+        assert_eq!(list(&home.0).unwrap().len(), 1);
     }
 
     #[test]

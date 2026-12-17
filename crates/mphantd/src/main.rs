@@ -29,6 +29,10 @@ const USAGE: &str = "usage: mphd [command]
                                                 let a remote agent call these tools of a bot over MCP
   mcp token list                                list the clients that have a token
   mcp token revoke <client>                     take a client's token away
+  mcp oauth new <client> --bot <bot> --tools <tool,…> --redirect <uri> [--secret]
+                                                let a remote agent sign in with OAuth for these tools
+  mcp oauth list                                list OAuth clients and how many grants each holds
+  mcp oauth revoke <client>                     remove an OAuth client and end its grants
 
 MCP for remote agents is off by default. MPHANT_MCP_LISTEN=127.0.0.1:4748
 serves it on that loopback address. `mphd relay mcp on` serves it at
@@ -38,7 +42,8 @@ requests and answers, tokens included, though never device traffic, which
 stays pinned TLS end to end. Only the tools a client's token names can be
 called, and sending, sharing, posting or deleting still waits for your
 approval on your devices. Revoke a client with `mphd mcp token revoke`; see
-docs/remote-mcp.md.";
+docs/remote-mcp.md. OAuth (`mphd mcp oauth new`) is served on the loopback
+address only, once a client is registered; signing in asks on your devices.";
 
 async fn machine_name() -> Result<String> {
     let output = tokio::process::Command::new("hostname")
@@ -293,6 +298,68 @@ async fn main() -> Result<()> {
             return vault.set(name, secret.trim_end_matches(['\r', '\n']));
         }
         ["vault", "remove", name] => return vault.remove(name),
+        ["mcp", "oauth", "new", client, ref options @ ..] => {
+            let (mut bot, mut tools, mut redirects, mut secret) =
+                (None, Vec::new(), Vec::new(), false);
+            let mut options = options.iter();
+            while let Some(option) = options.next() {
+                match *option {
+                    "--bot" => bot = Some(*options.next().context("--bot needs a bot's name")?),
+                    "--tools" => {
+                        let names = options.next().context("--tools needs tool names")?;
+                        tools.extend(names.split(',').map(|t| t.trim().to_owned()));
+                    }
+                    "--redirect" => redirects
+                        .push((*options.next().context("--redirect needs a URI")?).to_owned()),
+                    "--secret" => secret = true,
+                    other => bail!("unknown option `{other}`\n{USAGE}"),
+                }
+            }
+            let bot = bot.context("say which bot's tools with --bot <bot>")?;
+            let (id, secret) =
+                mcp::new_oauth_client(&home, client, bot, &tools, &redirects, secret)?;
+            println!("client_id: {id}");
+            if let Some(secret) = &secret {
+                println!("client_secret: {secret}");
+            }
+            eprintln!(
+                "Registered `{client}` for OAuth, acting as the bot `{bot}`. Type the client id{}\n\
+                 into the agent's settings; {}. Signing in shows a code\n\
+                 and asks on your devices: approve only if the codes match. Calls that send,\n\
+                 share, post or delete still wait for your approval.",
+                if secret.is_some() { " and secret" } else { "" },
+                if secret.is_some() {
+                    "the secret cannot be shown again"
+                } else {
+                    "it is a public client, held to PKCE"
+                },
+            );
+            return Ok(());
+        }
+        ["mcp", "oauth", "list"] => {
+            for (client, grants) in mcp::oauth_clients(&home)? {
+                let made = chrono::DateTime::from_timestamp(i64::try_from(client.created)?, 0)
+                    .map(|at| {
+                        at.with_timezone(&chrono::Local)
+                            .format("%Y-%m-%dT%H:%M:%S%:z")
+                            .to_string()
+                    })
+                    .unwrap_or_default();
+                let tools = client.tools.join(",");
+                let redirects = client.redirect_uris.join(",");
+                let kind = if client.secret_sha256.is_some() {
+                    "secret"
+                } else {
+                    "public"
+                };
+                println!(
+                    "{}\t{}\t{tools}\t{}\t{kind}\t{redirects}\t{grants} grants\t{made}",
+                    client.name, client.bot, client.client_id
+                );
+            }
+            return Ok(());
+        }
+        ["mcp", "oauth", "revoke", client] => return mcp::revoke(&home, client),
         ["mcp", "token", "new", client, ref options @ ..] => {
             let (mut bot, mut tools) = (None, Vec::new());
             let mut options = options.iter();

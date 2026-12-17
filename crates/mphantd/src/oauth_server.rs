@@ -10,13 +10,18 @@
 //! Access tokens live an hour, refresh tokens rotate on every use, and the
 //! hub keeps only their SHA-256.
 //!
-//! This is inert groundwork: documents, request checks, PKCE, the
-//! authorization code lifecycle and the token rules, as pure functions over
-//! `now` (seconds since the Unix epoch). Nothing here listens, is served or
-//! is stored yet.
-#![allow(dead_code)] // Phase 3 groundwork, not wired into serving yet.
+//! The documents, request checks, PKCE, the authorization code lifecycle
+//! and the token rules are pure functions over `now` (seconds since the
+//! Unix epoch). [`Site`] serves them on the loopback MCP listener, with
+//! the clients and grants kept in `mcp-oauth.json`; through the relay they
+//! are not carried yet (docs/remote-mcp.md has the contract).
 
 use std::collections::HashMap;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
@@ -26,6 +31,11 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::sync::Notify;
+use tokio::task::AbortHandle;
+
+use crate::mcp::{Reply, Request};
+use crate::{Hub, Verdict, store, unix_now};
 
 /// How long an access token is good for.
 pub(crate) const ACCESS_TOKEN_TTL: u64 = 60 * 60;
@@ -158,7 +168,6 @@ pub(crate) enum ErrorCode {
     InvalidRequest,
     InvalidClient,
     InvalidGrant,
-    UnauthorizedClient,
     UnsupportedGrantType,
     UnsupportedResponseType,
     InvalidScope,
@@ -174,7 +183,6 @@ impl ErrorCode {
             Self::InvalidRequest => "invalid_request",
             Self::InvalidClient => "invalid_client",
             Self::InvalidGrant => "invalid_grant",
-            Self::UnauthorizedClient => "unauthorized_client",
             Self::UnsupportedGrantType => "unsupported_grant_type",
             Self::UnsupportedResponseType => "unsupported_response_type",
             Self::InvalidScope => "invalid_scope",
@@ -233,8 +241,16 @@ pub(crate) struct Endpoints {
 impl Endpoints {
     pub(crate) fn new(public: &str) -> Result<Self> {
         let url = Url::parse(public).with_context(|| format!("{public} is not a URL"))?;
-        if url.scheme() != "https" || url.host_str().is_none() {
-            bail!("{public} is not an https URL");
+        // Plain HTTP only where it never leaves the machine: the loopback
+        // listener.
+        let loopback = matches!(url.host_str(), Some("127.0.0.1" | "[::1]"));
+        let fine = match url.scheme() {
+            "https" => url.host_str().is_some(),
+            "http" => loopback,
+            _ => false,
+        };
+        if !fine {
+            bail!("{public} is neither https nor http to a loopback address");
         }
         if url.query().is_some() || url.fragment().is_some() || !url.username().is_empty() {
             bail!("{public} has a query, fragment or user");
@@ -301,6 +317,7 @@ impl ProtectedResourceMetadata {
 
     /// Reads a document, refusing one for another resource than the one
     /// it was fetched for (RFC 9728 §3.3).
+    #[cfg(test)]
     pub(crate) fn parse(bytes: &[u8], resource: &str) -> Result<Self> {
         let metadata: Self =
             serde_json::from_slice(bytes).context("not protected resource metadata")?;
@@ -367,6 +384,7 @@ impl AuthorizationServerMetadata {
     /// Reads a document, refusing one whose issuer is not `issuer`
     /// (RFC 8414 §3.3) or that lacks the code flow with S256, without
     /// which the MCP authorization spec has clients refuse to proceed.
+    #[cfg(test)]
     pub(crate) fn parse(bytes: &[u8], issuer: &str) -> Result<Self> {
         let metadata: Self =
             serde_json::from_slice(bytes).context("not authorization server metadata")?;
@@ -400,7 +418,7 @@ impl AuthorizationServerMetadata {
 /// agent acting as one bot with an allow-list of tools, as a phase 1 client
 /// is, reached by OAuth instead of a fixed token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct OAuthClient {
+pub struct OAuthClient {
     pub name: String,
     pub client_id: String,
     pub bot: String,
@@ -797,6 +815,7 @@ impl Authorizations {
     }
 
     /// The request the user is asked about, while they can still answer.
+    #[cfg(test)]
     pub(crate) fn request(&self, id: &str, now: u64) -> Option<&AuthorizationRequest> {
         self.pending
             .get(id)
@@ -1128,6 +1147,476 @@ pub(crate) fn expire(grants: &mut Vec<Grant>, now: u64) {
     grants.retain(|g| g.expires > now && g.refresh_expires > now);
 }
 
+// ------------------------------------------------------------------- store
+
+/// What the hub keeps of OAuth: the clients the owner registered and the
+/// grants the user gave, digests only, in `mcp-oauth.json` (owner-only,
+/// locked for each change).
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(crate) struct Kept {
+    #[serde(default)]
+    pub clients: Vec<OAuthClient>,
+    #[serde(default)]
+    pub grants: Vec<Grant>,
+}
+
+fn store_path(home: &Path) -> PathBuf {
+    home.join("mcp-oauth.json")
+}
+
+pub(crate) fn load(home: &Path) -> Result<Kept> {
+    let path = store_path(home);
+    match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .with_context(|| format!("{} is not valid", path.display())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Kept::default()),
+        Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
+
+pub(crate) fn save(home: &Path, kept: &Kept) -> Result<()> {
+    store::write_private(&store_path(home), &serde_json::to_vec_pretty(kept)?)
+}
+
+pub(crate) fn lock(home: &Path) -> Result<fs::File> {
+    store::lock(&home.join("mcp-oauth.lock"))
+}
+
+/// Whether an OAuth client is registered under `name`.
+pub(crate) fn named(home: &Path, name: &str) -> Result<bool> {
+    Ok(load(home)?.clients.iter().any(|c| c.name == name))
+}
+
+/// Whether OAuth is offered at all: only once the owner registered a
+/// client. Until then its paths do not exist.
+pub(crate) fn active(home: &Path) -> bool {
+    load(home).is_ok_and(|kept| !kept.clients.is_empty())
+}
+
+// ------------------------------------------------------------------ serving
+
+/// How long the waiting page holds one request for the user's answer.
+const WAIT_HOLD: Duration = Duration::from_secs(20);
+
+/// What sign-in pages may do: nothing but show themselves.
+const PAGE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
+
+#[derive(Clone, Copy)]
+enum Route {
+    ResourceMetadata,
+    ServerMetadata,
+    Authorize,
+    Wait,
+    Token,
+    Revoke,
+}
+
+/// OAuth as served for one resource: the endpoints' paths, the sign-ins
+/// under way and the approval requests asking the user about them.
+pub(crate) struct Site {
+    pub endpoints: Endpoints,
+    routes: Vec<(String, Route)>,
+    authorizations: Mutex<Authorizations>,
+    /// Asking the user, by authorization; aborting one withdraws its
+    /// approval request.
+    asking: Mutex<HashMap<String, AbortHandle>>,
+    /// Told whenever an authorization was answered or ran out.
+    changed: Notify,
+}
+
+impl Site {
+    pub(crate) fn new(resource: &str) -> Result<Self> {
+        let endpoints = Endpoints::new(resource)?;
+        let path = |url: &str| Url::parse(url).map(|u| u.path().to_owned());
+        let routes = vec![
+            (path(&endpoints.resource_metadata)?, Route::ResourceMetadata),
+            (
+                path(&endpoints.authorization_server_metadata)?,
+                Route::ServerMetadata,
+            ),
+            (path(&endpoints.authorize)?, Route::Authorize),
+            (path(&endpoints.authorize_wait)?, Route::Wait),
+            (path(&endpoints.token)?, Route::Token),
+            (path(&endpoints.revoke)?, Route::Revoke),
+        ];
+        Ok(Self {
+            endpoints,
+            routes,
+            authorizations: Mutex::default(),
+            asking: Mutex::default(),
+            changed: Notify::new(),
+        })
+    }
+
+    pub(crate) fn resource(&self) -> &str {
+        &self.endpoints.resource
+    }
+
+    /// Answers a request to one of OAuth's paths; `None` for any other
+    /// path, or while no client is registered.
+    pub(crate) async fn route(
+        self: &Arc<Self>,
+        hub: &Arc<Hub>,
+        request: &Request,
+    ) -> Option<Reply> {
+        let route = self
+            .routes
+            .iter()
+            .find(|(path, _)| *path == request.path)
+            .map(|(_, route)| *route)?;
+        let home = &hub.config.home;
+        let kept = match load(home) {
+            Ok(kept) => kept,
+            Err(e) => {
+                eprintln!("mphd: MCP OAuth: {e:#}");
+                return Some(plain("500 Internal Server Error"));
+            }
+        };
+        if kept.clients.is_empty() {
+            return None;
+        }
+        let wanted = match route {
+            Route::Token | Route::Revoke => "POST",
+            _ => "GET",
+        };
+        if request.method != wanted {
+            return Some(Reply::Whole {
+                status: "405 Method Not Allowed",
+                headers: vec![("Allow", wanted.to_owned())],
+                body: None,
+            });
+        }
+        Some(match route {
+            Route::ResourceMetadata => {
+                document(json!(ProtectedResourceMetadata::for_hub(&self.endpoints)))
+            }
+            Route::ServerMetadata => {
+                document(json!(AuthorizationServerMetadata::for_hub(&self.endpoints)))
+            }
+            Route::Authorize => self.authorize(hub, &kept.clients, &request.query),
+            Route::Wait => self.wait(&request.query).await,
+            Route::Token => self.token(home, request).unwrap_or_else(refused),
+            Route::Revoke => self.revoke(home, request).unwrap_or_else(refused),
+        })
+    }
+
+    /// `/authorize`: checks the request, shows the code, and asks the user
+    /// on their devices.
+    fn authorize(self: &Arc<Self>, hub: &Arc<Hub>, clients: &[OAuthClient], query: &str) -> Reply {
+        let Ok(params) = form(query) else {
+            return page("400 Bad Request", "This sign-in request is malformed.");
+        };
+        let request = match AuthorizationRequest::parse(&params, clients, &self.endpoints) {
+            Ok(request) => request,
+            Err(Refusal::Page(why)) => return page("400 Bad Request", why),
+            Err(Refusal::Redirect(to)) => return see_other(to),
+        };
+        let Some(client) = clients
+            .iter()
+            .find(|c| c.client_id == request.client_id)
+            .cloned()
+        else {
+            return page(
+                "400 Bad Request",
+                "This client is not registered with the hub.",
+            );
+        };
+        let redirect_uri = request.redirect_uri.clone();
+        let begun = self
+            .authorizations
+            .lock()
+            .expect("authorizations lock")
+            .begin(request, unix_now());
+        let begun = match begun {
+            Ok(begun) => begun,
+            Err(e) => return page("503 Service Unavailable", e.description),
+        };
+        let (title, detail, destination) = client.consent(&begun.user_code, &redirect_uri);
+        eprintln!(
+            "mphd: MCP OAuth: `{}` asks to sign in; asking on your devices",
+            client.name
+        );
+        let mut asking = self.asking.lock().expect("asking lock");
+        if let Some(older) = begun.replaced.as_ref().and_then(|id| asking.remove(id)) {
+            older.abort();
+        }
+        let site = Arc::downgrade(self);
+        let id = begun.id.clone();
+        let hub = hub.clone();
+        let task = tokio::spawn(async move {
+            let asked = hub.ask(Some(&client.bot), title, detail, Some(destination));
+            let verdict = tokio::time::timeout(Duration::from_secs(PENDING_TTL), asked).await;
+            let Some(site) = site.upgrade() else { return };
+            if let Ok(verdict) = verdict {
+                let approved = matches!(verdict, Verdict::Allowed);
+                let issuer = site.endpoints.issuer().to_owned();
+                site.authorizations
+                    .lock()
+                    .expect("authorizations lock")
+                    .decide(&id, approved, &issuer, unix_now());
+            }
+            site.asking.lock().expect("asking lock").remove(&id);
+            site.changed.notify_waiters();
+        });
+        // Held while the task is spawned, so it cannot remove itself first.
+        asking.insert(begun.id.clone(), task.abort_handle());
+        drop(asking);
+        waiting_page(&self.endpoints, &begun.id, &begun.user_code)
+    }
+
+    /// `/authorize/wait`: holds the page up to [`WAIT_HOLD`] for the
+    /// user's answer, then sends the browser on or shows the code again.
+    async fn wait(&self, query: &str) -> Reply {
+        let id = form(query)
+            .ok()
+            .and_then(|mut params| params.remove("id"))
+            .unwrap_or_default();
+        let deadline = tokio::time::Instant::now() + WAIT_HOLD;
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            let poll = self
+                .authorizations
+                .lock()
+                .expect("authorizations lock")
+                .poll(&id, self.endpoints.issuer(), unix_now());
+            let user_code = match poll {
+                Poll::Redirect(to) => return see_other(to),
+                Poll::Unknown => {
+                    return page(
+                        "400 Bad Request",
+                        "This sign-in is over. Start again from the app that sent you here.",
+                    );
+                }
+                Poll::Waiting { user_code } => user_code,
+            };
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                return waiting_page(&self.endpoints, &id, &user_code);
+            }
+            // Woken by an answer; a sign-in may also run out unseen, so
+            // look again every few seconds.
+            let next = deadline.min(now + Duration::from_secs(5));
+            let _ = tokio::time::timeout_at(next, changed).await;
+        }
+    }
+
+    /// `/token`: the authorization code and refresh token grants.
+    fn token(&self, home: &Path, request: &Request) -> Result<Reply, OAuthError> {
+        let form = posted(request)?;
+        let (client_id, secret) = client_credentials(request.header("authorization"), &form)?;
+        let get = |key: &str| form.get(key).map(String::as_str);
+        let _held = lock(home).map_err(|_| unavailable())?;
+        let mut kept = load(home).map_err(|_| unavailable())?;
+        let name = known_client(&kept, &client_id, secret.as_deref())?;
+        let now = unix_now();
+        expire(&mut kept.grants, now);
+        let tokens = match get("grant_type") {
+            Some("authorization_code") => {
+                let Some(code) = get("code") else {
+                    return refuse(ErrorCode::InvalidRequest, "no code");
+                };
+                let redeemed = self
+                    .authorizations
+                    .lock()
+                    .expect("authorizations lock")
+                    .redeem(
+                        code,
+                        &client_id,
+                        get("redirect_uri"),
+                        get("code_verifier").unwrap_or_default(),
+                        get("resource"),
+                        now,
+                    );
+                match redeemed {
+                    Ok(redeemed) => {
+                        let (grant, tokens) =
+                            Grant::new(&redeemed, now).map_err(|_| unavailable())?;
+                        kept.grants.push(grant);
+                        eprintln!("mphd: MCP OAuth: `{name}` signed in");
+                        Ok(tokens)
+                    }
+                    Err(RedeemError::Reused { grant }) => {
+                        eprintln!(
+                            "mphd: MCP OAuth: a code of `{name}` was used twice; its grant is revoked"
+                        );
+                        kept.grants.retain(|g| g.id != grant);
+                        refuse(
+                            ErrorCode::InvalidGrant,
+                            "code used before; its grant is revoked",
+                        )
+                    }
+                    Err(RedeemError::Refused(e)) => Err(e),
+                }
+            }
+            Some("refresh_token") => {
+                let Some(token) = get("refresh_token") else {
+                    return refuse(ErrorCode::InvalidRequest, "no refresh_token");
+                };
+                refresh(
+                    &mut kept.grants,
+                    token,
+                    &client_id,
+                    get("resource"),
+                    get("scope"),
+                    now,
+                )
+            }
+            Some(_) => refuse(
+                ErrorCode::UnsupportedGrantType,
+                "only authorization_code and refresh_token",
+            ),
+            None => refuse(ErrorCode::InvalidRequest, "no grant_type"),
+        };
+        // A refusal may have revoked a grant, which is kept too.
+        save(home, &kept).map_err(|_| unavailable())?;
+        Ok(Reply::Whole {
+            status: "200 OK",
+            headers: vec![("Pragma", "no-cache".to_owned())],
+            body: Some(tokens?.response()),
+        })
+    }
+
+    /// `/revoke` (RFC 7009): ends the grant of the token, if the client's.
+    fn revoke(&self, home: &Path, request: &Request) -> Result<Reply, OAuthError> {
+        let form = posted(request)?;
+        let (client_id, secret) = client_credentials(request.header("authorization"), &form)?;
+        let Some(token) = form.get("token") else {
+            return refuse(ErrorCode::InvalidRequest, "no token");
+        };
+        let _held = lock(home).map_err(|_| unavailable())?;
+        let mut kept = load(home).map_err(|_| unavailable())?;
+        let name = known_client(&kept, &client_id, secret.as_deref())?;
+        if revoke(&mut kept.grants, token, &client_id) {
+            save(home, &kept).map_err(|_| unavailable())?;
+            eprintln!("mphd: MCP OAuth: `{name}` revoked its grant");
+        }
+        Ok(plain("200 OK"))
+    }
+}
+
+/// The name of the client `client_id`, once it authenticated.
+fn known_client(kept: &Kept, client_id: &str, secret: Option<&str>) -> Result<String, OAuthError> {
+    let Some(client) = kept.clients.iter().find(|c| c.client_id == client_id) else {
+        return refuse(ErrorCode::InvalidClient, "unknown client");
+    };
+    client.authenticate(secret)?;
+    Ok(client.name.clone())
+}
+
+/// A token or revocation request's form.
+fn posted(request: &Request) -> Result<HashMap<String, String>, OAuthError> {
+    let form_type = request
+        .header("content-type")
+        .is_some_and(|t| t.starts_with("application/x-www-form-urlencoded"));
+    let Ok(body) = std::str::from_utf8(&request.body) else {
+        return refuse(ErrorCode::InvalidRequest, "the body is not text");
+    };
+    if !form_type {
+        return refuse(ErrorCode::InvalidRequest, "the body is not a form");
+    }
+    form(body)
+}
+
+fn plain(status: &'static str) -> Reply {
+    Reply::Whole {
+        status,
+        headers: Vec::new(),
+        body: None,
+    }
+}
+
+fn document(body: Value) -> Reply {
+    Reply::Whole {
+        status: "200 OK",
+        headers: Vec::new(),
+        body: Some(body),
+    }
+}
+
+fn refused(e: OAuthError) -> Reply {
+    let status = match e.status() {
+        401 => "401 Unauthorized",
+        _ => "400 Bad Request",
+    };
+    Reply::Whole {
+        status,
+        headers: vec![("Pragma", "no-cache".to_owned())],
+        body: Some(e.body()),
+    }
+}
+
+fn page_headers() -> Vec<(&'static str, String)> {
+    vec![
+        ("Content-Security-Policy", PAGE_POLICY.to_owned()),
+        ("X-Frame-Options", "DENY".to_owned()),
+        ("Referrer-Policy", "no-referrer".to_owned()),
+    ]
+}
+
+fn see_other(to: String) -> Reply {
+    let mut headers = page_headers();
+    headers.push(("Location", to));
+    Reply::Whole {
+        status: "303 See Other",
+        headers,
+        body: None,
+    }
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn html(status: &'static str, body: &str, refresh: Option<&str>) -> Reply {
+    let refresh = refresh
+        .map(|to| {
+            format!(
+                "<meta http-equiv=\"refresh\" content=\"1;url={}\">",
+                escape(to)
+            )
+        })
+        .unwrap_or_default();
+    Reply::Page {
+        status,
+        headers: page_headers(),
+        content_type: "text/html; charset=utf-8",
+        body: format!(
+            "<!doctype html><html><head><meta charset=\"utf-8\">\
+             <meta name=\"viewport\" content=\"width=device-width\">{refresh}\
+             <title>Miniphant sign-in</title>\
+             <style>body{{font:16px system-ui;max-width:32em;margin:3em auto;padding:0 1em}}\
+             .code{{font:600 2em ui-monospace,monospace;letter-spacing:.1em}}</style>\
+             </head><body>{body}</body></html>"
+        ),
+    }
+}
+
+fn page(status: &'static str, message: &str) -> Reply {
+    html(
+        status,
+        &format!("<h1>Miniphant</h1><p>{}</p>", escape(message)),
+        None,
+    )
+}
+
+/// Shows the code to match on a device, and comes back to wait.
+fn waiting_page(endpoints: &Endpoints, id: &str, user_code: &str) -> Reply {
+    let wait = format!("{}?id={id}", endpoints.authorize_wait);
+    let body = format!(
+        "<h1>Miniphant</h1><p>Look at one of your devices: approve the request there only if \
+         it shows this code.</p><p class=\"code\">{}</p>\
+         <p>This page goes on by itself once you answered. <a href=\"{}\">Check now</a></p>",
+        escape(user_code),
+        escape(&wait),
+    );
+    html("200 OK", &body, Some(&wait))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1259,12 +1748,22 @@ mod tests {
         );
         for bad in [
             "http://relay.example/mcp/x",
+            "http://localhost:4748/mcp",
             "https://relay.example/mcp?x=1",
             "https://u@relay.example/mcp",
             "mcp",
         ] {
             assert!(Endpoints::new(bad).is_err(), "{bad}");
         }
+        let local = Endpoints::new("http://127.0.0.1:4748/mcp").unwrap();
+        assert_eq!(
+            local.resource_metadata,
+            "http://127.0.0.1:4748/.well-known/oauth-protected-resource/mcp"
+        );
+        assert_eq!(
+            local.authorize_wait,
+            "http://127.0.0.1:4748/mcp/authorize/wait"
+        );
     }
 
     #[test]
