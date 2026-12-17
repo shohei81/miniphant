@@ -19,6 +19,12 @@ export default defineConfig({
 						FRAME: "70000",
 						RATE: "100000",
 						CONNECTS: "20",
+						// Tests of a relay not marked so call the Worker with
+						// another env.
+						SELF_DEPLOYED: "true",
+						MCP_RATE: "5",
+						MCP_OPEN: "2",
+						MCP_BODY: "1000",
 					},
 				},
 			};

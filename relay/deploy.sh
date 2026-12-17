@@ -10,6 +10,10 @@
 # commas or spaces; without either, the ids of the last deploy are used,
 # kept in .hubs, or else this machine's hub. To add a hub later, run it
 # again with every id.
+#
+# A relay deployed with this script is yours, so it is marked
+# SELF_DEPLOYED: a hub it lists may then turn on remote MCP through it
+# (`mphd relay mcp on`), which is off until a hub does.
 set -eu
 
 cd "$(dirname "$0")"
@@ -64,7 +68,7 @@ fi
 # account, and writes where it deployed to a file of its own.
 output=$(mktemp)
 trap 'rm -f "$output"' EXIT
-WRANGLER_OUTPUT_FILE_PATH=$output npx wrangler deploy $dry --var "HUBS:$hubs"
+WRANGLER_OUTPUT_FILE_PATH=$output npx wrangler deploy $dry --var "HUBS:$hubs" --var SELF_DEPLOYED:true
 [ -z "$dry" ] || exit 0
 printf '%s\n' "$hubs" | tr ',' '\n' >"$list"
 

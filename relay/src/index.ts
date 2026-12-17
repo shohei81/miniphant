@@ -13,6 +13,14 @@
 // The object keeps no storage. Everything it needs lives in the attachments
 // of its WebSockets, which survive hibernation, so it can leave memory while
 // sockets stay connected.
+//
+// One exception to "ciphertext only", off unless both sides opt in: a relay
+// deployed by its hubs' owner (SELF_DEPLOYED) may serve a hub's remote MCP
+// endpoint at /mcp/<hub id>, once that hub has said it wants it (`mphd relay
+// mcp on`). The relay then terminates the MCP client's TLS and passes each
+// request to the hub as a control message on the hub's socket, so it sees
+// MCP requests and answers. Device pipes are untouched by this. See
+// docs/remote-mcp.md.
 
 import { DurableObject } from "cloudflare:workers";
 
@@ -32,6 +40,15 @@ export interface Env {
 	ADMITTED?: string;
 	/** WebSocket upgrades a minute per IP address and hub. */
 	CONNECTS?: string;
+	/** "true" when the relay is deployed by the owner of the hubs it lists
+	 * (deploy.sh sets it). Only such a relay carries remote MCP. */
+	SELF_DEPLOYED?: string;
+	/** MCP requests a minute per client token. */
+	MCP_RATE?: string;
+	/** MCP requests answered at once per hub. */
+	MCP_OPEN?: string;
+	/** Largest MCP request body in bytes. */
+	MCP_BODY?: string;
 }
 
 /** Where the Worker passes on what the object needs to know. */
@@ -51,10 +68,17 @@ const DATA_LIMIT = 64 * 1024;
 const RATE_PERIOD_MS = 10_000;
 /** Unregistered hub sockets kept at once; older ones are closed. */
 const MAX_PENDING_HUBS = 4;
+/** Client tokens counted at once per hub. A personal hub has a few
+ * clients; a flood of made-up tokens is refused past this. */
+const MAX_MCP_TOKENS = 64;
+/** The request headers MCP needs, passed on to the hub; no others are. */
+const MCP_REQUEST_HEADERS = ["authorization", "accept", "content-type", "mcp-protocol-version", "origin"];
+/** The response headers the hub may set. */
+const MCP_RESPONSE_HEADERS = ["content-type", "cache-control", "www-authenticate", "allow", "retry-after"];
 
 type HubAttachment =
 	| { role: "hub"; hub: string; host: string; nonce: string; registered: false }
-	| { role: "hub"; hub: string; registered: true; admit: string[]; generation: string };
+	| { role: "hub"; hub: string; registered: true; admit: string[]; generation: string; mcp?: boolean };
 /** `generation` names the registration the pipe was opened under. */
 type DeviceAttachment = { role: "device"; c: number; v: string; generation: string };
 type RegisteredHub = Extract<HubAttachment, { registered: true }>;
@@ -66,6 +90,17 @@ interface Limits {
 	rate: number;
 	admitted: number;
 	connects: number;
+	mcpRate: number;
+	mcpOpen: number;
+	mcpBody: number;
+}
+
+/** An MCP request passed on to the hub, until the hub ends its answer. */
+interface McpRequest {
+	head: PromiseWithResolvers<{ status: number; headers: Headers }>;
+	started: boolean;
+	writer: WritableStreamDefaultWriter<Uint8Array>;
+	readable: ReadableStream<Uint8Array>;
 }
 
 function limits(env: Env): Limits {
@@ -79,11 +114,19 @@ function limits(env: Env): Limits {
 		rate: number(env.RATE, 256_000),
 		admitted: number(env.ADMITTED, 32),
 		connects: number(env.CONNECTS, 30),
+		mcpRate: number(env.MCP_RATE, 60),
+		mcpOpen: number(env.MCP_OPEN, 16),
+		mcpBody: number(env.MCP_BODY, 1 << 20),
 	};
 }
 
 function served(env: Env): Set<string> {
 	return new Set((env.HUBS ?? "").split(/[\s,]+/).filter((id) => /^[0-9a-f]{64}$/.test(id)));
+}
+
+/** Whether the relay may carry remote MCP: deployed by its hubs' owner. */
+function selfDeployed(env: Env): boolean {
+	return env.SELF_DEPLOYED === "true";
 }
 
 function refuse(status: number, reason: string): Response {
@@ -99,6 +142,17 @@ export function relayHost(url: URL, env: Pick<Env, "RELAY_HOST">): string {
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const url = new URL(request.url);
+		const mcp = url.pathname.match(/^\/mcp\/([0-9a-f]{64})$/);
+		if (mcp) {
+			const hub = mcp[1];
+			if (!selfDeployed(env) || !served(env).has(hub)) {
+				return refuse(404, "this relay carries no MCP for that hub");
+			}
+			const headers = new Headers(request.headers);
+			headers.set(HUB_HEADER, hub);
+			const object = env.HUB.get(env.HUB.idFromName(hub));
+			return object.fetch(new Request(request, { headers }));
+		}
 		const route = url.pathname.match(/^\/v1\/hub\/([0-9a-f]{64})(\/connect)?$/);
 		if (!route) {
 			return refuse(404, "not a Miniphant relay endpoint");
@@ -124,9 +178,17 @@ export class HubRelay extends DurableObject<Env> {
 	private rates = new Map<string, { start: number; bytes: number }>();
 	/** Upgrades per IP address in the current minute. */
 	private connects = new Map<string, { start: number; count: number }>();
+	/** MCP requests per client token (its SHA-256) in the current minute.
+	 * In memory only, like `rates`. */
+	private mcpRates = new Map<string, { start: number; count: number }>();
+	/** MCP requests passed on to the hub and not yet answered in full. */
+	private mcpRequests = new Map<number, McpRequest>();
 
 	async fetch(request: Request): Promise<Response> {
 		const hub = request.headers.get(HUB_HEADER) ?? "";
+		if (new URL(request.url).pathname.startsWith("/mcp/")) {
+			return this.mcp(request);
+		}
 		const ip = request.headers.get("CF-Connecting-IP") ?? "local";
 		if (!this.connectAllowed(ip)) {
 			return refuse(429, "too many connection attempts");
@@ -150,6 +212,149 @@ export class HubRelay extends DurableObject<Env> {
 		}
 		seen.count += 1;
 		return seen.count <= this.limits.connects;
+	}
+
+	/** A request to the hub's MCP endpoint: passed on to the hub over its
+	 * socket, if the hub turned MCP on, within the client's limits. */
+	private async mcp(request: Request): Promise<Response> {
+		if (!this.mcpHub()) {
+			return this.registeredHub() ? refuse(403, "MCP is off for this hub") : refuse(503, "the hub is not connected");
+		}
+		// The token is the hub's to judge; one that cannot be a token is
+		// not worth passing on.
+		const token = request.headers.get("Authorization")?.match(/^Bearer (mphmcp_[0-9a-f]{64})$/)?.[1];
+		if (!token) {
+			return new Response("a client token is needed\n", {
+				status: 401,
+				headers: { "WWW-Authenticate": 'Bearer realm="miniphant"' },
+			});
+		}
+		if (!this.mcpAllowed(hex(await sha256(new TextEncoder().encode(token))))) {
+			return new Response("too many requests with this token\n", { status: 429, headers: { "Retry-After": "60" } });
+		}
+		if (this.mcpRequests.size >= this.limits.mcpOpen) {
+			return new Response("too many MCP requests at once\n", { status: 429, headers: { "Retry-After": "5" } });
+		}
+		const { mcpBody } = this.limits;
+		if (Number(request.headers.get("Content-Length") ?? 0) > mcpBody) {
+			return refuse(413, "the request is too large");
+		}
+		const bytes = await request.arrayBuffer();
+		if (bytes.byteLength > mcpBody) {
+			return refuse(413, "the request is too large");
+		}
+		let body: string;
+		try {
+			body = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+		} catch {
+			return refuse(400, "the request is not UTF-8");
+		}
+		const headers: Record<string, string> = {};
+		for (const name of MCP_REQUEST_HEADERS) {
+			const value = request.headers.get(name);
+			if (value !== null) {
+				headers[name] = value;
+			}
+		}
+		// Looked up again: the hub may have gone, or turned MCP off, while
+		// the body came in.
+		const hub = this.mcpHub();
+		if (!hub) {
+			return refuse(503, "the hub is not connected, or turned MCP off");
+		}
+		let r = 0;
+		while (r === 0 || this.mcpRequests.has(r)) {
+			r = new DataView(crypto.getRandomValues(new Uint8Array(4)).buffer).getUint32(0);
+		}
+		const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+		const pending: McpRequest = {
+			head: Promise.withResolvers(),
+			started: false,
+			writer: writable.getWriter(),
+			readable,
+		};
+		// The client went away: the hub drops the call.
+		pending.writer.closed.catch(() => this.cancelMcp(r));
+		this.mcpRequests.set(r, pending);
+		hub.send(JSON.stringify({ t: "mcp_request", r, method: request.method, headers, body }));
+		const head = await pending.head.promise;
+		return new Response(pending.readable, head);
+	}
+
+	/** The registered hub, if it turned MCP on. */
+	private mcpHub(): WebSocket | undefined {
+		const hub = this.registeredHub();
+		return hub && (attachment(hub) as RegisteredHub).mcp ? hub : undefined;
+	}
+
+	/** Counts a request with the token whose digest is `key`. */
+	private mcpAllowed(key: string): boolean {
+		const now = Date.now();
+		const seen = this.mcpRates.get(key);
+		if (seen && now - seen.start < 60_000) {
+			seen.count += 1;
+			return seen.count <= this.limits.mcpRate;
+		}
+		if (!seen && this.mcpRates.size >= MAX_MCP_TOKENS) {
+			for (const [other, counted] of this.mcpRates) {
+				if (now - counted.start >= 60_000) {
+					this.mcpRates.delete(other);
+				}
+			}
+			if (this.mcpRates.size >= MAX_MCP_TOKENS) {
+				return false;
+			}
+		}
+		this.mcpRates.set(key, { start: now, count: 1 });
+		return true;
+	}
+
+	/** The client of request `r` went away; the hub hears of it. */
+	private cancelMcp(r: number): void {
+		if (this.mcpRequests.delete(r)) {
+			this.registeredHub()?.send(JSON.stringify({ t: "mcp_cancel", r }));
+		}
+	}
+
+	/** The hub's answer to an MCP request, a part at a time. */
+	private fromHubMcp(control: { t?: unknown; r?: unknown; status?: unknown; headers?: unknown; data?: unknown }): void {
+		const pending = typeof control.r === "number" ? this.mcpRequests.get(control.r) : undefined;
+		if (!pending) {
+			return;
+		}
+		if (control.t === "mcp_head" && !pending.started && typeof control.status === "number") {
+			const status = control.status >= 200 && control.status <= 599 ? control.status : 502;
+			const headers = new Headers();
+			const given = (control.headers ?? {}) as Record<string, unknown>;
+			for (const name of MCP_RESPONSE_HEADERS) {
+				if (typeof given[name] === "string") {
+					headers.set(name, given[name]);
+				}
+			}
+			pending.started = true;
+			pending.head.resolve({ status, headers });
+		} else if (control.t === "mcp_data" && pending.started && typeof control.data === "string") {
+			pending.writer.write(new TextEncoder().encode(control.data)).catch(() => { });
+		} else if (control.t === "mcp_end") {
+			this.mcpRequests.delete(control.r as number);
+			if (!pending.started) {
+				pending.head.resolve({ status: 502, headers: new Headers() });
+			}
+			pending.writer.close().catch(() => { });
+		}
+	}
+
+	/** Ends every MCP request still waiting on a hub that went away. */
+	private endMcp(): void {
+		for (const pending of this.mcpRequests.values()) {
+			if (pending.started) {
+				pending.writer.abort("the hub went away").catch(() => { });
+			} else {
+				pending.head.resolve({ status: 502, headers: new Headers() });
+				pending.writer.close().catch(() => { });
+			}
+		}
+		this.mcpRequests.clear();
 	}
 
 	/** A hub wants to register: challenge it. */
@@ -252,13 +457,17 @@ export class HubRelay extends DurableObject<Env> {
 	/** Control from the hub, or a frame for one of its devices. */
 	private fromHub(socket: WebSocket, message: string | ArrayBuffer): void {
 		if (typeof message === "string") {
-			let control: { t?: unknown; set?: unknown; c?: unknown };
+			let control: { t?: unknown; set?: unknown; c?: unknown; on?: unknown; r?: unknown };
 			try {
 				control = JSON.parse(message);
 			} catch {
 				return;
 			}
-			if (control.t === "admit" && Array.isArray(control.set)) {
+			if (control.t === "mcp" && typeof control.on === "boolean" && selfDeployed(this.env)) {
+				socket.serializeAttachment({ ...(attachment(socket) as RegisteredHub), mcp: control.on } satisfies HubAttachment);
+			} else if (control.t === "mcp_head" || control.t === "mcp_data" || control.t === "mcp_end") {
+				this.fromHubMcp(control);
+			} else if (control.t === "admit" && Array.isArray(control.set)) {
 				const admit = admissionList(control.set, this.limits.admitted);
 				socket.serializeAttachment({ ...(attachment(socket) as RegisteredHub), admit } satisfies HubAttachment);
 				for (const device of this.ctx.getWebSockets("device")) {
@@ -319,18 +528,22 @@ export class HubRelay extends DurableObject<Env> {
 				for (const device of this.ctx.getWebSockets("device")) {
 					this.endPipe(device, CLOSE.goingAway, "the hub reconnected", false);
 				}
+				this.endMcp();
 			}
 		}
 		const admit = admissionList(Array.isArray(register.admit) ? register.admit : [], this.limits.admitted);
 		const generation = base64(crypto.getRandomValues(new Uint8Array(12)));
-		socket.serializeAttachment({ role: "hub", hub: seen.hub, registered: true, admit, generation } satisfies HubAttachment);
+		// MCP stays off until the hub says on, at every registration.
+		socket.serializeAttachment({ role: "hub", hub: seen.hub, registered: true, admit, generation, mcp: false } satisfies HubAttachment);
 		const { pipes, frame, rate } = this.limits;
 		// With the period the rate is averaged over, so the hub can pace
-		// what it sends and grants to stay under it.
+		// what it sends and grants to stay under it. `mcp`: this relay may
+		// carry the hub's MCP, being its owner's (and listing it in HUBS).
 		socket.send(
 			JSON.stringify({
 				t: "registered",
 				limits: { pipes, frame: Math.min(frame, DATA_LIMIT), rate, period_ms: RATE_PERIOD_MS },
+				mcp: selfDeployed(this.env),
 			}),
 		);
 	}
@@ -369,6 +582,7 @@ export class HubRelay extends DurableObject<Env> {
 			for (const device of this.ctx.getWebSockets("device")) {
 				this.endPipe(device, CLOSE.goingAway, "the hub went away", false);
 			}
+			this.endMcp();
 		}
 	}
 

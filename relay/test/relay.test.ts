@@ -334,3 +334,158 @@ describe("limits", () => {
 		expect(statuses[20]).toBe(429);
 	});
 });
+
+describe("remote MCP", () => {
+	const token = (n: number) => `mphmcp_${n.toString(16).padStart(64, "0")}`;
+
+	/** A POST to the hub's MCP endpoint, as a remote agent sends it. */
+	function post(hub: TestHub, bearer: string | undefined, body = '{"jsonrpc":"2.0","id":1,"method":"ping"}', extra: Record<string, string> = {}) {
+		const headers: Record<string, string> = { "Content-Type": "application/json", Cookie: "c=1", ...extra };
+		if (bearer) {
+			headers.Authorization = `Bearer ${bearer}`;
+		}
+		return relay.fetch(`https://${HOST}/mcp/${hub.id}`, { method: "POST", headers, body });
+	}
+
+	/** The status of an answer, read to its end as a client reads it. */
+	async function read(answer: Promise<Response>): Promise<number> {
+		const response = await answer;
+		await response.text();
+		return response.status;
+	}
+
+	/** Answers the next request the hub hears with `status` and `body`. */
+	async function answer(hubPeer: Peer, status = 200, body = '{"jsonrpc":"2.0","id":1,"result":{}}') {
+		const request = await hubPeer.json();
+		expect(request.t).toBe("mcp_request");
+		hubPeer.socket.send(JSON.stringify({ t: "mcp_head", r: request.r, status, headers: { "content-type": "application/json", "set-cookie": "x" } }));
+		hubPeer.socket.send(JSON.stringify({ t: "mcp_data", r: request.r, data: body.slice(0, 5) }));
+		hubPeer.socket.send(JSON.stringify({ t: "mcp_data", r: request.r, data: body.slice(5) }));
+		hubPeer.socket.send(JSON.stringify({ t: "mcp_end", r: request.r }));
+		return request;
+	}
+
+	it("passes requests on only once the hub turned MCP on, and only from a relay marked as its owner's", async () => {
+		// Not connected, then connected with MCP off, as every hub starts.
+		expect((await post(hubA, token(1))).status).toBe(503);
+		const { status, peer } = await upgrade(`/v1/hub/${hubA.id}`);
+		expect(status).toBe(101);
+		const nonce = base64Bytes((await peer!.json()).nonce as string);
+		peer!.socket.send(JSON.stringify({ t: "register", v: 1, cert: hubA.cert, sig: await sign(hubA, HOST, nonce), admit: [] }));
+		expect(await peer!.json()).toMatchObject({ t: "registered", mcp: true });
+		const off = await post(hubA, token(1));
+		expect(off.status).toBe(403);
+		expect(await off.text()).toBe("MCP is off for this hub\n");
+
+		peer!.socket.send(JSON.stringify({ t: "mcp", on: true }));
+		const asked = post(hubA, token(1), '{"jsonrpc":"2.0","id":1,"method":"ping"}', { Origin: "https://evil.example" });
+		const request = await answer(peer!);
+		// Only what MCP needs reaches the hub, Origin included for the hub
+		// to refuse; cookies and the like do not.
+		expect(request).toMatchObject({
+			method: "POST",
+			body: '{"jsonrpc":"2.0","id":1,"method":"ping"}',
+			headers: { authorization: `Bearer ${token(1)}`, "content-type": "application/json", origin: "https://evil.example" },
+		});
+		expect(Object.keys(request.headers as object).sort()).toEqual(["authorization", "content-type", "origin"]);
+		const answered = await asked;
+		expect(answered.status).toBe(200);
+		expect(answered.headers.get("content-type")).toBe("application/json");
+		expect(answered.headers.get("set-cookie")).toBeNull();
+		expect(await answered.text()).toBe('{"jsonrpc":"2.0","id":1,"result":{}}');
+
+		// A client that goes away mid-stream: the hub hears of it, to drop
+		// the call.
+		const leaving = post(hubA, token(1));
+		const waiting = await peer!.json();
+		peer!.socket.send(JSON.stringify({ t: "mcp_head", r: waiting.r, status: 200, headers: { "content-type": "text/event-stream" } }));
+		peer!.socket.send(JSON.stringify({ t: "mcp_data", r: waiting.r, data: ": waiting\n\n" }));
+		const stream = await leaving;
+		expect(stream.headers.get("content-type")).toBe("text/event-stream");
+		const reader = stream.body!.getReader();
+		expect(new TextDecoder().decode((await reader.read()).value)).toBe(": waiting\n\n");
+		await reader.cancel();
+		expect(await peer!.json()).toEqual({ t: "mcp_cancel", r: waiting.r });
+
+		// What cannot be a token, or a body over the limit, never reaches the hub.
+		expect((await post(hubA, undefined)).status).toBe(401);
+		expect((await post(hubA, "mphmcp_short")).status).toBe(401);
+		expect((await post(hubA, token(1), "x".repeat(1001))).status).toBe(413);
+
+		// Off again.
+		peer!.socket.send(JSON.stringify({ t: "mcp", on: false }));
+		expect((await post(hubA, token(1))).status).toBe(403);
+
+		// Not for hubs it does not list, nor from a relay not marked as its
+		// owner's, whatever the hub says.
+		const unlisted = await makeHub("P-256");
+		expect((await post(unlisted, token(1))).status).toBe(404);
+		peer!.socket.send(JSON.stringify({ t: "mcp", on: true }));
+		const worker = (await import("../src/index")).default;
+		const shared = { ...env, SELF_DEPLOYED: "" } as unknown as Parameters<typeof worker.fetch>[1];
+		const refused = await worker.fetch(
+			new Request(`https://${HOST}/mcp/${hubA.id}`, { method: "POST", headers: { Authorization: `Bearer ${token(1)}` } }),
+			shared,
+		);
+		expect(refused.status).toBe(404);
+		peer!.socket.close(1000);
+	});
+
+	it("limits requests per token and at once, and ends what the hub leaves unanswered", async () => {
+		const hub = await register(hubB);
+		hub.peer.socket.send(JSON.stringify({ t: "mcp", on: true }));
+		for (let i = 0; i < 5; i++) {
+			const asked = post(hubB, token(2));
+			await answer(hub.peer);
+			expect(await read(asked)).toBe(200);
+		}
+		const over = await post(hubB, token(2));
+		expect(over.status).toBe(429);
+		expect(over.headers.get("retry-after")).toBe("60");
+		// Another client is not held back by the first.
+		const other = post(hubB, token(3));
+		await answer(hub.peer);
+		expect(await read(other)).toBe(200);
+
+		// Two at once; a third waits for neither.
+		const first = post(hubB, token(4));
+		const second = post(hubB, token(5));
+		const one = await hub.peer.json();
+		await hub.peer.json();
+		expect((await post(hubB, token(6))).status).toBe(429);
+		// The hub ends one without a head: the client hears it failed.
+		hub.peer.socket.send(JSON.stringify({ t: "mcp_end", r: one.r }));
+		const [ended] = await Promise.all([first]);
+		expect(ended.status).toBe(502);
+		// The hub goes away: what still waits on it fails too.
+		hub.peer.socket.close(1000);
+		expect((await second).status).toBe(502);
+	});
+
+	it("leaves device pipes as they are", async () => {
+		const phone = await device();
+		const hub = await register(hub384, [phone.verifier]);
+		hub.peer.socket.send(JSON.stringify({ t: "mcp", on: true }));
+		const { peer, c } = await pipe(hub384, hub.peer, phone.bearer);
+
+		// An MCP exchange in between reaches the hub as text and the device
+		// not at all; the pipe carries its frames as before.
+		const asked = post(hub384, token(7));
+		await answer(hub.peer);
+		expect(await read(asked)).toBe(200);
+		peer.socket.send(new Uint8Array([0, 1, 2]));
+		expect(await hub.peer.binary()).toEqual(tagged(c, 0, 1, 2));
+		hub.peer.socket.send(tagged(c, 0, 9));
+		expect(await peer.binary()).toEqual(new Uint8Array([0, 9]));
+
+		// The MCP path opens no pipe, and a device secret is no MCP token.
+		expect((await post(hub384, phone.bearer.slice(7))).status).toBe(401);
+		const upgraded = await relay.fetch(`https://${HOST}/mcp/${hub384.id}`, {
+			headers: { Upgrade: "websocket", Authorization: phone.bearer },
+		});
+		expect(upgraded.webSocket).toBeNull();
+		expect(upgraded.status).toBe(401);
+		hub.peer.socket.close(1000);
+		expect((await peer.closed).code).toBe(1001);
+	});
+});

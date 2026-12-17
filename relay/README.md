@@ -18,6 +18,10 @@ are in [docs/relay.md](../docs/relay.md).
 The relay keeps no storage and writes no logs. Everything it holds lives in
 memory tied to the hub's open WebSocket.
 
+A relay you deployed yourself can also serve a hub's MCP endpoint to remote
+agents, off by default (Remote MCP, below). That traffic is the exception:
+the relay terminates its TLS and can read it.
+
 ## Try it on this machine
 
 Nothing here needs a Cloudflare account. Wrangler runs the relay in
@@ -112,6 +116,38 @@ Durable Objects that are busy keep their code for up to an hour after a
 deploy (`code_update_strategy`), so deploying does not cut a call shorter
 than that.
 
+## Remote MCP
+
+A remote agent (Grok Bot, for one) can call some of a bot's tools through
+your relay, at `https://<relay>/mcp/<hub id>`
+([docs/remote-mcp.md](../docs/remote-mcp.md#through-your-relay)). It is off
+until you turn it on, and only for a relay you deployed yourself.
+
+**The relay sees MCP in the clear.** It terminates TLS for `/mcp`: every
+request and answer, the client's token, the tools called, their arguments
+and results pass through it readable, and it could replay a request until
+the token is revoked. It still never sees your devices' traffic, which
+stays TLS pinned to the hub end to end, and MCP opens no way to device
+commands or approvals: a client gets only the tools its token names, and
+calls that send, share, post or delete still wait for your approval on
+your devices.
+
+- **On:** deploy with `./deploy.sh`, which marks the relay as yours
+  (`SELF_DEPLOYED=true`) with your hub in `HUBS`; point the hub at it; then
+  `mphd relay mcp on`, which prints the URL. It is refused for a relay that
+  did not say, when the hub registered, that it is self-deployed (someone
+  else's, or one of yours deployed before this). Make a token per client
+  with `mphd mcp token new <client> --bot <bot> --tools <tool,…>`.
+- **Off:** `mphd relay mcp off`; the relay answers `403` within a second or
+  two. Pointing the hub at another relay turns it off too.
+- **Revoke one client:** `mphd mcp token revoke <client>`; its next request
+  is refused.
+- **Check:** `mphd relay mcp status`.
+
+To try it on this machine, start the relay with `--var SELF_DEPLOYED:true`
+added to the `wrangler dev` line above; the endpoint is then
+`http://127.0.0.1:8787/mcp/<hub id>`.
+
 ## Limits
 
 Set in `wrangler.jsonc` under `vars`, per hub:
@@ -123,6 +159,13 @@ Set in `wrangler.jsonc` under `vars`, per hub:
 | `RATE` | 256000 | Bytes a second per device and direction, averaged over 10 s; more closes the device with 4429. A call needs about 100,000. |
 | `ADMITTED` | 32 | Devices a hub may admit. |
 | `CONNECTS` | 30 | Connection attempts a minute from one IP address. |
+| `SELF_DEPLOYED` | empty | `true`: deployed by the owner of the hubs it lists, which lets a hub turn remote MCP on. `deploy.sh` sets it; leave it empty on a relay you run for others. |
+| `MCP_RATE` | 60 | MCP requests a minute per client token; more get 429. |
+| `MCP_OPEN` | 16 | MCP requests answered at once per hub; more get 429. |
+| `MCP_BODY` | 1048576 | Largest MCP request body in bytes; larger ones get 413. |
+
+The MCP counts are kept in memory: a relay idle long enough to leave memory
+starts counting afresh.
 
 Monthly volume and busy-hour limits belong to the hosted service and are not
 enforced here.

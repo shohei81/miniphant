@@ -42,7 +42,18 @@
 		"FRAME": "1048576",
 		"RATE": "256000",
 		"ADMITTED": "32",
-		"CONNECTS": "30"
+		"CONNECTS": "30",
+		// "true": the relay is deployed by the owner of the hubs it lists,
+		// and may then carry their remote MCP once a hub turns it on
+		// (`mphd relay mcp on`). The relay terminates TLS for MCP and so
+		// reads it; a relay run for other people must leave this empty.
+		// deploy.sh, which deploys your own, sets it with every deploy.
+		"SELF_DEPLOYED": "",
+		// MCP requests a minute per client token, requests answered at once
+		// per hub, and the largest request body in bytes.
+		"MCP_RATE": "60",
+		"MCP_OPEN": "16",
+		"MCP_BODY": "1048576"
 	},
 	// No request logs: the relay keeps no record of who connected when.
 	"observability": {
