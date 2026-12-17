@@ -9,6 +9,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,7 +25,8 @@ import dev.miniphant.app.Flipped
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
-import dev.miniphant.app.SkillSwitches
+import dev.miniphant.app.Switches
+import dev.miniphant.app.choiceRows
 import dev.miniphant.app.daysOf
 import dev.miniphant.app.inWeekOrder
 import java.time.DayOfWeek
@@ -369,10 +371,83 @@ private fun EngineChoiceSelect(
 }
 
 /**
+ * The switches of one choice on a bot's page, its skills or its connectors,
+ * while the hub's list of bots says [hub]. Each flip is sent with [set] in
+ * the order made, so the last one decides; a refusal is shown and puts the
+ * switches back.
+ */
+private class PageSwitches(
+    private val commands: Commands,
+    private val hub: State<List<String>?>,
+    private val set: State<suspend (List<String>?) -> Unit>,
+) {
+    private var switches by mutableStateOf(Switches())
+    private val order = Mutex()
+
+    /** What the switches show: null for every one. */
+    val shown: List<String>? get() = switches.shown(hub.value)
+
+    fun heard() {
+        switches = switches.heard()
+    }
+
+    /** The switch for every one set to [on], with [all] the machine has. */
+    fun every(on: Boolean, all: List<String>) = choose(switches.every(on, hub.value, all))
+
+    /** The switch of [name] set to [on]. */
+    fun one(name: String, on: Boolean, all: List<String>) = choose(switches.one(name, on, hub.value, all))
+
+    private fun choose(flipped: Flipped) {
+        switches = flipped.switches
+        val flip = flipped.flip ?: return
+        commands.send {
+            try {
+                order.withLock { set.value(flip.names) }
+            } catch (refusal: HubException) {
+                switches = switches.refused(flip.number, hub.value)
+                throw refusal
+            }
+            switches = switches.answered(hub.value)
+        }
+    }
+}
+
+@Composable
+private fun rememberPageSwitches(
+    key: BotKey,
+    hub: List<String>?,
+    commands: Commands,
+    set: suspend (List<String>?) -> Unit,
+): PageSwitches {
+    // What the hub's list of bots says now, for flips answered later.
+    val heard = rememberUpdatedState(hub)
+    val sending = rememberUpdatedState(set)
+    val switches = remember(key) { PageSwitches(commands, heard, sending) }
+    LaunchedEffect(switches, hub) { switches.heard() }
+    return switches
+}
+
+/** A row's switch, or nothing to touch on a read-only phone. */
+private fun Modifier.switchable(able: Boolean, on: Boolean, flip: (Boolean) -> Unit): Modifier =
+    if (able) toggleable(on, role = Role.Switch, onValueChange = flip) else this
+
+/** The label above what the bot may not use. */
+@Composable
+private fun OthersLabel() {
+    Text(
+        stringResource(R.string.bot_others),
+        Modifier.padding(horizontal = Theme.space.x14, vertical = Theme.space.x8),
+        style = Theme.type.label,
+        color = Theme.colors.secondary,
+    )
+}
+
+/**
  * The skills the bot may follow: one switch for every skill on the machine,
- * now and later; turned off, a switch for each one there is. A switch moves
- * when flipped and goes back if the hub refuses. A read-only phone sees what
- * is chosen without switches.
+ * now and later; turned off, a switch for each one there is, those chosen
+ * first, then any chosen that the machine no longer has, then the rest. A
+ * switch moves when flipped and goes back if the hub refuses. A read-only
+ * phone sees what is chosen without switches.
  */
 @Composable
 private fun MayFollow(hubs: HubRepository, machine: MachineState, bot: Bot, commands: Commands) {
@@ -383,25 +458,7 @@ private fun MayFollow(hubs: HubRepository, machine: MachineState, bot: Bot, comm
     LaunchedEffect(connected) {
         if (connected) commands.ask { hubs.skills(machine.id) }?.let { all = it }
     }
-    var switches by remember(key) { mutableStateOf(SkillSwitches()) }
-    // What the hub's list of bots says now, for flips answered later.
-    val hub by rememberUpdatedState(bot.skills)
-    LaunchedEffect(bot.skills) { switches = switches.heard() }
-    // Flips reach the hub in the order they were made, so the last one decides.
-    val order = remember(key) { Mutex() }
-    fun choose(flipped: Flipped) {
-        switches = flipped.switches
-        val flip = flipped.flip ?: return
-        commands.send {
-            try {
-                order.withLock { hubs.setBotSkills(key, flip.skills) }
-            } catch (refusal: HubException) {
-                switches = switches.refused(flip.number, hub)
-                throw refusal
-            }
-            switches = switches.answered(hub)
-        }
-    }
+    val switches = rememberPageSwitches(key, bot.skills, commands) { hubs.setBotSkills(key, it) }
 
     SettingsGroup(stringResource(R.string.bot_skills)) {
         val skills = all
@@ -409,53 +466,46 @@ private fun MayFollow(hubs: HubRepository, machine: MachineState, bot: Bot, comm
             row { Loading(stringResource(R.string.notes_loading)) }
             return@SettingsGroup
         }
-        if (skills.isEmpty()) {
+        val chosen = switches.shown
+        if (skills.isEmpty() && chosen.isNullOrEmpty()) {
             row { SettingsRow(stringResource(R.string.bot_skills_none, machine.name)) }
             return@SettingsGroup
         }
         val names = skills.map { it.name }
-        val chosen = switches.shown(bot.skills)
         row {
             SettingsRow(
                 stringResource(R.string.bot_skills_every),
-                if (able) {
-                    Modifier.toggleable(chosen == null, role = Role.Switch, onValueChange = {
-                        choose(switches.every(it, hub, names))
-                    })
-                } else {
-                    Modifier
-                },
+                Modifier.switchable(able, chosen == null) { switches.every(it, names) },
                 second = stringResource(R.string.bot_skills_every_second),
             ) { if (able) Toggle(chosen == null) }
         }
         if (chosen == null) return@SettingsGroup
-        for (skill in skills) {
-            val on = skill.name in chosen
-            // Without switches, only what it may follow is listed.
-            if (!able && !on) continue
-            row {
-                SettingsRow(
-                    skill.name,
-                    if (able) {
-                        Modifier.toggleable(on, role = Role.Switch, onValueChange = {
-                            choose(switches.skill(skill.name, it, hub, names))
-                        })
-                    } else {
-                        Modifier
-                    },
-                    second = skill.description,
-                    secondLines = 2,
-                ) { if (able) Toggle(on) }
-            }
+        val rows = choiceRows(chosen, names)
+        val described = skills.associate { it.name to it.description }
+        fun skillRow(name: String, on: Boolean, second: String?) = row {
+            SettingsRow(
+                name,
+                Modifier.switchable(able, on) { switches.one(name, it, names) },
+                second = second ?: stringResource(R.string.bot_not_on, machine.name),
+                secondLines = 2,
+            ) { if (able) Toggle(on) }
         }
+        for (name in rows.chosen) skillRow(name, on = true, described[name])
+        for (name in rows.missing) skillRow(name, on = true, null)
+        // Without switches, only what it may follow is listed.
+        if (!able || rows.others.isEmpty()) return@SettingsGroup
+        row { OthersLabel() }
+        for (name in rows.others) skillRow(name, on = false, described[name])
     }
 }
 
 /**
- * The connectors the bot may use, each with a switch, and the rest of the
- * catalogue under Others. One not added on the machine offers Add, which
- * also lets the bot use it. With every connector allowed there is one
- * switch; turned off, the bot keeps those the machine has now, listed.
+ * The connectors the bot may use, each with a switch, then any chosen that
+ * the machine no longer has, and the rest of the catalogue under Others.
+ * One not added on the machine offers Add, which also lets the bot use it.
+ * With every connector allowed there is one switch; turned off, the bot
+ * keeps those the machine has now, listed. A switch moves when flipped and
+ * goes back if the hub refuses.
  */
 @Composable
 private fun MayTouch(
@@ -470,18 +520,19 @@ private fun MayTouch(
     val key = BotKey(machine.id, bot.name)
     val able = machine.controllable
     val present = list.filter { it.custom || it.state != ConnectorState.NOT_ADDED }
-    fun allow(names: List<String>?) = commands.send {
-        hubs.setBotConnectors(key, names)
+    val names = present.map { it.name }
+    val switches = rememberPageSwitches(key, bot.connectors, commands) {
+        hubs.setBotConnectors(key, it)
         askAgain()
     }
 
     SettingsGroup(stringResource(R.string.bot_may_touch)) {
-        val allowed = bot.connectors
+        val allowed = switches.shown
         if (allowed == null) {
             row {
                 SettingsRow(
                     stringResource(R.string.bot_touch_everything),
-                    if (able) Modifier.toggleable(true, role = Role.Switch, onValueChange = { allow(present.map { it.name }) }) else Modifier,
+                    Modifier.switchable(able, true) { switches.every(it, names) },
                     second = present.joinToString(", ") { it.title }.ifEmpty { stringResource(R.string.bot_touch_none, machine.name) },
                 ) { if (able) Toggle(true) }
             }
@@ -492,13 +543,7 @@ private fun MayTouch(
             val added = connector.custom || connector.state != ConnectorState.NOT_ADDED
             SettingsRow(
                 connector.title,
-                when {
-                    !able -> Modifier
-                    added -> Modifier.toggleable(on, role = Role.Switch, onValueChange = {
-                        allow(if (it) allowed + connector.name else allowed - connector.name)
-                    })
-                    else -> Modifier
-                },
+                if (added) Modifier.switchable(able, on) { switches.one(connector.name, it, names) } else Modifier,
                 second = if (added) connector.standing(machine.name) else connector.description,
                 secondLines = 1,
             ) {
@@ -508,7 +553,7 @@ private fun MayTouch(
                     else -> PillButton(
                         stringResource(R.string.connector_add),
                         onClick = {
-                            if (connector.name !in allowed) allow(allowed + connector.name)
+                            switches.one(connector.name, true, names)
                             onConnector(connector.name)
                         },
                         small = true,
@@ -516,24 +561,28 @@ private fun MayTouch(
                 }
             }
         }
-        val (mine, others) = list.partition { it.name in allowed }
-        for (connector in mine) row { ConnectorRow(connector, on = true) }
+        val catalogue = list.associateBy { it.name }
+        val rows = choiceRows(allowed, list.map { it.name })
+        for (name in rows.chosen) row { ConnectorRow(catalogue.getValue(name), on = true) }
+        for (name in rows.missing) {
+            row {
+                SettingsRow(
+                    name,
+                    Modifier.switchable(able, true) { switches.one(name, it, names) },
+                    second = stringResource(R.string.bot_not_on, machine.name),
+                    secondLines = 1,
+                ) { if (able) Toggle(true) }
+            }
+        }
         row {
             SettingsRow(
                 stringResource(R.string.bot_touch_everything),
-                if (able) Modifier.toggleable(false, role = Role.Switch, onValueChange = { allow(null) }) else Modifier,
+                Modifier.switchable(able, false) { switches.every(it, names) },
             ) { if (able) Toggle(false) }
         }
-        if (others.isNotEmpty()) {
-            row {
-                Text(
-                    stringResource(R.string.bot_touch_others),
-                    Modifier.padding(horizontal = Theme.space.x14, vertical = Theme.space.x8),
-                    style = Theme.type.label,
-                    color = Theme.colors.secondary,
-                )
-            }
-            for (connector in others) row { ConnectorRow(connector, on = false) }
+        if (rows.others.isNotEmpty()) {
+            row { OthersLabel() }
+            for (name in rows.others) row { ConnectorRow(catalogue.getValue(name), on = false) }
         }
     }
 }

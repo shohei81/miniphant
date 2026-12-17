@@ -457,7 +457,8 @@
     <string name="add">Add</string>
     <string name="bot_may_touch">What it may touch</string>
     <string name="bot_touch_everything">Everything connected on this machine</string>
-    <string name="bot_touch_others">Others</string>
+    <string name="bot_others">Others</string>
+    <string name="bot_not_on">Not on %1$s</string>
     <string name="bot_touch_none">Nothing is connected on %1$s yet.</string>
     <string name="bot_skills">Skills it may follow</string>
     <string name="bot_skills_every">Every skill on this machine</string>
