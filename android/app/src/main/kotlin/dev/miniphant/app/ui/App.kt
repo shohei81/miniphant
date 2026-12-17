@@ -126,7 +126,7 @@ private sealed interface Screen {
 
 private val backStackSaver = listSaver<SnapshotStateList<Screen>, String>(
     save = { stack -> stack.map(Screen::encode) },
-    restore = { saved -> saved.map(Screen::decode).toMutableStateList() },
+    restore = { saved -> rooted(saved.map(Screen::decode), Screen.Home).toMutableStateList() },
 )
 
 /** The whole UI: a back stack of screens over the home destinations. */
@@ -141,7 +141,7 @@ fun App(
     requested: Destination?,
     onRequestShown: () -> Unit,
 ) {
-    val backStack = rememberSaveable(saver = backStackSaver) { mutableStateListOf(Screen.Home) }
+    val backStack = rememberSaveable(saver = backStackSaver) { mutableStateListOf<Screen>(Screen.Home) }
     var tab by rememberSaveable { mutableStateOf(HomeTab.Sessions) }
     val savedStates = rememberSaveableStateHolder()
     val machines by hubs.machines.collectAsStateWithLifecycle()
@@ -158,10 +158,18 @@ fun App(
         left.clear()
     }
 
-    fun back(to: Int = backStack.lastIndex) {
-        while (backStack.size > to) left += backStack.removeAt(backStack.lastIndex).encode()
+    fun back(to: Int) {
+        while (backStack.size > maxOf(to, 1)) left += backStack.removeAt(backStack.lastIndex).encode()
     }
-    BackHandler(enabled = backStack.size > 1) { back() }
+
+    /** The screen shown leaves, with any above it; false if it already had. */
+    fun leave(): Boolean {
+        val kept = keptWhenLeaving(backStack, screen)
+        if (kept == backStack.size) return false
+        back(to = kept)
+        return true
+    }
+    BackHandler(enabled = backStack.size > 1) { leave() }
 
     LaunchedEffect(requested) {
         if (requested != null) {
@@ -237,7 +245,7 @@ fun App(
                 hubs = hubs,
                 machine = machines.find { it.id == screen.key.machineId },
                 key = screen.key,
-                onBack = ::back,
+                onBack = ::leave,
                 onNewSession = { backStack += Screen.NewSession(it) },
                 onPane = { backStack += Screen.Pane(screen.key) },
             )
@@ -247,7 +255,7 @@ fun App(
                 machine = machines.find { it.id == screen.key.machineId },
                 key = screen.key,
                 startsOnDiff = screen.diff,
-                onBack = ::back,
+                onBack = ::leave,
             )
 
             is Screen.Bot -> BotScreen(
@@ -259,7 +267,7 @@ fun App(
                 onBrowser = { backStack += Screen.Browser(screen.key, takeOver = false) },
                 onCall = { backStack += Screen.Call(screen.key) },
                 onVoice = { backStack += Screen.Voice(screen.key.machineId) },
-                onBack = ::back,
+                onBack = ::leave,
             )
 
             is Screen.BotPage -> BotPageScreen(
@@ -274,17 +282,16 @@ fun App(
                 onEdit = { backStack += Screen.BotForm(screen.bot.machineId, screen.bot.name) },
                 onExport = { title -> archives.export(screen.bot, title) },
                 onBrowser = { takeOver -> backStack += Screen.Browser(screen.bot, takeOver) },
-                onBack = ::back,
+                onBack = ::leave,
             )
 
             is Screen.NewSession -> NewSessionScreen(
                 hubs = hubs,
                 machine = machines.find { it.id == screen.machineId },
                 onOpened = { session ->
-                    back()
-                    if (session != null) backStack += Screen.Session(session)
+                    if (leave() && session != null) backStack += Screen.Session(session)
                 },
-                onBack = ::back,
+                onBack = ::leave,
             )
 
             is Screen.NewBot -> NewBotScreen(
@@ -292,14 +299,12 @@ fun App(
                 machine = machines.find { it.id == screen.machineId },
                 onConnector = { backStack += Screen.Connector(screen.machineId, it) },
                 onBlank = {
-                    back()
-                    backStack += Screen.BotForm(screen.machineId, bot = null)
+                    if (leave()) backStack += Screen.BotForm(screen.machineId, bot = null)
                 },
                 onCreated = { bot ->
-                    back()
-                    backStack += Screen.Bot(bot)
+                    if (leave()) backStack += Screen.Bot(bot)
                 },
-                onBack = ::back,
+                onBack = ::leave,
             )
 
             is Screen.Call -> CallScreen(
@@ -309,23 +314,23 @@ fun App(
                 name = screen.bot.name,
                 onEdit = { backStack += Screen.BotForm(screen.bot.machineId, screen.bot.name) },
                 onVoice = { backStack += Screen.Voice(screen.bot.machineId) },
-                onBack = ::back,
+                onBack = ::leave,
             )
 
             is Screen.BotForm -> BotFormScreen(
                 hubs = hubs,
                 machine = machines.find { it.id == screen.machineId },
                 editing = screen.bot,
-                onDone = ::back,
-                onBack = ::back,
+                onDone = ::leave,
+                onBack = ::leave,
             )
 
             is Screen.NewRoutine -> NewRoutineScreen(
                 hubs = hubs,
                 machine = machines.find { it.id == screen.bot.machineId },
                 bot = screen.bot.name,
-                onDone = ::back,
-                onBack = ::back,
+                onDone = ::leave,
+                onBack = ::leave,
             )
 
             is Screen.Pairing -> PairingScreen(
@@ -346,7 +351,7 @@ fun App(
                         askForPermissions.launch(permissions)
                     }
                 },
-                onBack = ::back,
+                onBack = ::leave,
             )
 
             Screen.Settings -> SettingsScreen(
@@ -358,20 +363,20 @@ fun App(
                 onRelay = hubs::setRelay,
                 onPair = { replaces -> backStack += Screen.Pairing(replaces) },
                 onVoice = { backStack += Screen.Voice(it) },
-                onBack = ::back,
+                onBack = ::leave,
             )
 
             is Screen.Voice -> VoiceScreen(
                 hubs = hubs,
                 machine = machines.find { it.id == screen.machineId },
-                onBack = ::back,
+                onBack = ::leave,
             )
 
             is Screen.Connectors -> ConnectorsScreen(
                 hubs = hubs,
                 machine = machines.find { it.id == screen.machineId },
                 onOpen = { backStack += Screen.Connector(screen.machineId, it) },
-                onBack = ::back,
+                onBack = ::leave,
             )
 
             is Screen.Connector -> ConnectorScreen(
@@ -379,7 +384,7 @@ fun App(
                 signIns = signIns,
                 machine = machines.find { it.id == screen.machineId },
                 name = screen.name,
-                onBack = ::back,
+                onBack = ::leave,
             )
 
             is Screen.Browser -> BrowserScreen(
@@ -387,14 +392,14 @@ fun App(
                 machine = machines.find { it.id == screen.bot.machineId },
                 name = screen.bot.name,
                 takeOver = screen.takeOver,
-                onBack = ::back,
+                onBack = ::leave,
             )
 
             is Screen.Notes -> NotesScreen(
                 hubs = hubs,
                 machine = machines.find { it.id == screen.machineId },
                 bot = screen.bot,
-                onBack = ::back,
+                onBack = ::leave,
             )
         }
     }
