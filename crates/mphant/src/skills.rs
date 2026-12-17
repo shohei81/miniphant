@@ -1,8 +1,8 @@
 //! `mph bot skills`: which of the hub's skills a bot may use.
 
 use anyhow::{Context, Result, bail};
-use mphant_client::Connection;
-use mphant_protocol::{Command, ServerMessage, SkillInfo};
+use mphant_client::{Connection, replies};
+use mphant_protocol::{Command, SkillInfo};
 
 use crate::usage::misuse;
 use crate::{bots, call, connect, reply};
@@ -27,10 +27,7 @@ async fn open(bot: &str) -> Result<(Connection, Option<Vec<String>>, Vec<SkillIn
     let chosen = found
         .with_context(|| format!("no bot named `{bot}`"))?
         .skills;
-    let skills = reply(hub.call(Command::Skills).await?, |answer| match answer {
-        ServerMessage::Skills { skills, .. } => Ok(skills),
-        other => Err(other),
-    })?;
+    let skills = reply(replies::skills(hub.call(Command::Skills).await?))?;
     Ok((hub, chosen, skills))
 }
 

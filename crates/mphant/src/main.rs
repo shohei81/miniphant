@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
+use mphant_client::replies::{self, Reply};
 use mphant_client::{Connection, ImportChoices, Imported, Received};
 use mphant_protocol::{
     Approval, Bot, CALL_SAMPLE_RATE, ChatMessage, Command, EngineKind, Fix, MAX_NOTES_BYTES,
@@ -243,24 +244,39 @@ async fn approvals(hub: &mut Connection) -> Result<Vec<Approval>> {
 /// Sends one command and turns a refusal into an error. Returns the terminal
 /// text, if the command produces any.
 async fn call(hub: &mut Connection, command: Command) -> Result<Option<String>> {
-    match hub.call(command).await? {
-        ServerMessage::Text { text, .. } => Ok(Some(text)),
-        ServerMessage::Failed { message, .. } => bail!(message),
-        _ => Ok(None),
+    Ok(lenient(replies::ran(hub.call(command).await?))?.flatten())
+}
+
+/// What a reading found in the hub's answer. A refusal becomes an error in
+/// the hub's words, and an answer of another kind an error naming it.
+fn reply<T>(reading: Reply<T>) -> Result<T> {
+    match reading? {
+        Ok(found) => Ok(found),
+        Err(refusal) => bail!(refusal),
     }
 }
 
-/// What `take` finds in the hub's answer. A refusal becomes an error in the
-/// hub's words, and an answer of another kind an error naming it.
-fn reply<T>(
-    answer: ServerMessage,
-    take: impl FnOnce(ServerMessage) -> std::result::Result<T, ServerMessage>,
-) -> Result<T> {
-    match take(answer) {
-        Ok(found) => Ok(found),
-        Err(ServerMessage::Failed { message, .. }) => bail!(message),
-        Err(other) => bail!("unexpected answer: {other:?}"),
+/// As [`reply`], but an answer of another kind is `None`: the commands
+/// that read with it have always let one pass, and exit as they did.
+fn lenient<T>(reading: Reply<T>) -> Result<Option<T>> {
+    match reading {
+        Ok(Ok(found)) => Ok(Some(found)),
+        Ok(Err(refusal)) => bail!(refusal),
+        Err(mphant_client::Error::Protocol(_)) => Ok(None),
+        Err(e) => Err(e.into()),
     }
+}
+
+/// What `mph inbox` shows of a session from the answer to reading it: the
+/// end of its terminal, or why it cannot be read. An answer of another
+/// kind has always been a blank screen.
+fn screen(answer: ServerMessage) -> Result<std::result::Result<String, String>> {
+    Ok(match replies::said(answer) {
+        Ok(Ok(text)) => Ok(text.trim_end().to_owned()),
+        Ok(Err(refusal)) => Err(refusal),
+        Err(mphant_client::Error::Protocol(_)) => Ok(String::new()),
+        Err(e) => return Err(e.into()),
+    })
 }
 
 /// Shows how far a transfer is, on one line, when someone is watching.
@@ -596,13 +612,8 @@ async fn new_bot_from_role(name: &str, options: &[&str]) -> Result<()> {
         routines,
         start,
     };
-    let (bot, notes) = reply(
-        connect().await?.call(create).await?,
-        |answer| match answer {
-            ServerMessage::BotCreated { bot, notes, .. } => Ok((bot, notes)),
-            other => Err(other),
-        },
-    )?;
+    let mphant_client::Created { bot, notes } =
+        reply(replies::created(connect().await?.call(create).await?))?;
     notes.iter().for_each(|note| println!("{note}"));
     if start {
         println!("It is on its first task: mph chat {bot}");
@@ -675,15 +686,10 @@ fn advise(bot: &str, message: &ChatMessage) {
 async fn voice(args: &[&str]) -> Result<()> {
     let voice = match *args {
         [] => {
-            match connect().await?.call(Command::Voice).await? {
-                ServerMessage::Voice { voice: Some(v), .. } => {
-                    println!("{}\t{}\t{}", v.engine, v.model, v.voice);
-                }
-                ServerMessage::Voice { voice: None, .. } => {
-                    println!("No voice model is chosen; calls cannot be placed.");
-                }
-                ServerMessage::Failed { message, .. } => bail!(message),
-                _ => {}
+            match lenient(replies::voice(connect().await?.call(Command::Voice).await?))? {
+                Some(Some(v)) => println!("{}\t{}\t{}", v.engine, v.model, v.voice),
+                Some(None) => println!("No voice model is chosen; calls cannot be placed."),
+                None => {}
             }
             return Ok(());
         }
@@ -814,8 +820,9 @@ async fn retry(bot: &str) -> Result<()> {
     let mut answering = None;
     loop {
         match hub.recv().await? {
-            ServerMessage::Failed { id, message, .. } if id == asked => bail!(message),
-            ServerMessage::Retrying { id, seq } if id == asked => answering = Some(seq),
+            answer if answer.reply_id() == Some(asked) => {
+                answering = lenient(replies::retrying(answer))?;
+            }
             ServerMessage::Chat { bot: from, message }
                 if from == bot && message.done && answering.is_some() =>
             {
@@ -892,11 +899,10 @@ async fn notify(title: &str, body: String, as_json: bool) -> Result<()> {
             } if shown == title && said == body => {
                 heard.push((id, status::notice_json(id, bot.as_deref(), &shown, &said)));
             }
-            answer if answer.reply_id() == Some(sent) => match answer {
-                ServerMessage::Failed { message, .. } => bail!(message),
-                ServerMessage::Done { notice, .. } => answered = Some(notice),
-                _ => answered = Some(None),
-            },
+            // An answer of another kind names no notice.
+            answer if answer.reply_id() == Some(sent) => {
+                answered = Some(lenient(replies::notice_shown(answer))?.flatten());
+            }
             _ => {}
         }
     }
@@ -911,12 +917,7 @@ async fn inbox(as_json: bool) -> Result<()> {
             session: s.id.clone(),
             lines: INBOX_LINES,
         };
-        let screen = match hub.call(read).await? {
-            ServerMessage::Text { text, .. } => Ok(text.trim_end().to_owned()),
-            ServerMessage::Failed { message, .. } => Err(message),
-            _ => Ok(String::new()),
-        };
-        screens.push((s, screen));
+        screens.push((s, screen(hub.call(read).await?)?));
     }
     if as_json {
         println!("{}", status::inbox_json(&machine, &screens));
@@ -964,29 +965,26 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         }
         ["voice", ref rest @ ..] => voice(rest).await?,
         ["call", bot] => voice_call(bot).await?,
-        ["engines"] => match connect().await?.call(Command::Engines).await? {
-            ServerMessage::Engines { engines, .. } => {
-                for engine in engines {
-                    let kind = match engine.kind {
-                        EngineKind::Harness => "harness",
-                        EngineKind::Provider => "provider",
-                        EngineKind::Remote => "remote agent",
-                    };
-                    let state = match (engine.ready, engine.kind) {
-                        (true, _) => "ready",
-                        (false, EngineKind::Harness) => "not installed",
-                        (false, EngineKind::Provider | EngineKind::Remote) => "no key in the vault",
-                    };
-                    let asks = match engine.capabilities.asks_before_acting {
-                        true => "asks before acting",
-                        false => "acts without asking",
-                    };
-                    println!("{}\t{kind}\t{state}\t{asks}", engine.name);
-                }
+        ["engines"] => {
+            let answer = connect().await?.call(Command::Engines).await?;
+            for engine in lenient(replies::engines(answer))?.unwrap_or_default() {
+                let kind = match engine.kind {
+                    EngineKind::Harness => "harness",
+                    EngineKind::Provider => "provider",
+                    EngineKind::Remote => "remote agent",
+                };
+                let state = match (engine.ready, engine.kind) {
+                    (true, _) => "ready",
+                    (false, EngineKind::Harness) => "not installed",
+                    (false, EngineKind::Provider | EngineKind::Remote) => "no key in the vault",
+                };
+                let asks = match engine.capabilities.asks_before_acting {
+                    true => "asks before acting",
+                    false => "acts without asking",
+                };
+                println!("{}\t{kind}\t{state}\t{asks}", engine.name);
             }
-            ServerMessage::Failed { message, .. } => bail!(message),
-            _ => {}
-        },
+        }
         ["bots", "--json"] => {
             let bots = bots(&mut connect().await?).await?;
             println!("{}", status::bots_json(&bots));
@@ -1005,15 +1003,12 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
                 println!("{}\t{state}\t{engine}\t{}", bot.name, bot.title);
             }
         }
-        ["roles"] => match connect().await?.call(Command::Roles).await? {
-            ServerMessage::Roles { roles, .. } => {
-                for role in roles {
-                    println!("{}\t{}\t{}", role.name, role.title, role.summary);
-                }
+        ["roles"] => {
+            let answer = connect().await?.call(Command::Roles).await?;
+            for role in lenient(replies::roles(answer))?.unwrap_or_default() {
+                println!("{}\t{}\t{}", role.name, role.title, role.summary);
             }
-            ServerMessage::Failed { message, .. } => bail!(message),
-            _ => {}
-        },
+        }
         ["bot", "new", name, ref options @ ..] if options.contains(&"--role") => {
             new_bot_from_role(name, options).await?;
         }
@@ -1049,17 +1044,12 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
                 bot: (*bot).to_owned(),
                 limit: CHAT_LINES,
             };
-            match connect().await?.call(history).await? {
-                ServerMessage::History { messages, .. } => {
-                    messages.iter().for_each(|m| show(m, true));
-                    // What to do about a problem matters while it is the
-                    // last word.
-                    if let Some(last) = messages.last() {
-                        advise(bot, last);
-                    }
-                }
-                ServerMessage::Failed { message, .. } => bail!(message),
-                _ => {}
+            let answer = connect().await?.call(history).await?;
+            let messages = lenient(replies::history(answer))?.unwrap_or_default();
+            messages.iter().for_each(|m| show(m, true));
+            // What to do about a problem matters while it is the last word.
+            if let Some(last) = messages.last() {
+                advise(bot, last);
             }
         }
         ["chat", bot, ref words @ ..] => chat(bot, &words.join(" ")).await?,
@@ -1196,5 +1186,131 @@ async fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mphant_protocol::{EngineChoice, Role};
+
+    use super::*;
+
+    fn refusal() -> ServerMessage {
+        ServerMessage::Failed {
+            id: 3,
+            message: "no bot named `ghost`".into(),
+            refusal: None,
+        }
+    }
+
+    fn text(text: &str) -> ServerMessage {
+        ServerMessage::Text {
+            id: 3,
+            text: text.into(),
+        }
+    }
+
+    fn done() -> ServerMessage {
+        ServerMessage::Done {
+            id: 3,
+            notice: None,
+        }
+    }
+
+    /// An answer no command has.
+    fn stray() -> ServerMessage {
+        ServerMessage::CallInterrupted
+    }
+
+    #[test]
+    fn reply_gives_the_hubs_words_and_names_an_answer_of_another_kind() {
+        let found = reply(replies::roles(ServerMessage::Roles {
+            id: 3,
+            roles: vec![],
+        }));
+        assert!(found.unwrap().is_empty());
+        let refused = reply(replies::roles(refusal())).unwrap_err();
+        assert_eq!(refused.to_string(), "no bot named `ghost`");
+        let other = reply(replies::roles(done())).unwrap_err().to_string();
+        assert!(other.contains("the roles answered with Done"), "{other}");
+    }
+
+    #[test]
+    fn lenient_lets_an_answer_of_another_kind_pass_and_refusals_fail() {
+        let engines: Vec<EngineChoice> = vec![];
+        let answer = ServerMessage::Engines {
+            id: 3,
+            engines: engines.clone(),
+        };
+        assert_eq!(lenient(replies::engines(answer)).unwrap(), Some(engines));
+        // voice, engines, roles and chat print nothing for it and succeed.
+        assert_eq!(lenient(replies::voice(stray())).unwrap(), None);
+        assert_eq!(lenient(replies::engines(done())).unwrap(), None);
+        assert_eq!(lenient(replies::roles(text("x"))).unwrap(), None);
+        assert_eq!(lenient(replies::history(done())).unwrap(), None);
+        let refused = lenient(replies::history(refusal())).unwrap_err();
+        assert_eq!(refused.to_string(), "no bot named `ghost`");
+    }
+
+    #[test]
+    fn a_command_answers_with_its_text_or_nothing() {
+        let ran = |answer| lenient(replies::ran(answer)).map(Option::flatten);
+        assert_eq!(ran(text("warning")).unwrap(), Some("warning".to_owned()));
+        assert_eq!(ran(done()).unwrap(), None);
+        // As ever, any other answer is no text.
+        assert_eq!(ran(stray()).unwrap(), None);
+        let history = ServerMessage::History {
+            id: 3,
+            messages: vec![ChatMessage {
+                seq: 1,
+                at: 0,
+                role: Role::Bot,
+                text: "hi".into(),
+                done: true,
+                failed: false,
+                problem: None,
+                mark: None,
+            }],
+        };
+        assert_eq!(ran(history).unwrap(), None);
+        assert_eq!(
+            ran(refusal()).unwrap_err().to_string(),
+            "no bot named `ghost`"
+        );
+    }
+
+    #[test]
+    fn an_inbox_screen_is_the_text_why_not_or_blank() {
+        assert_eq!(
+            screen(text("Run it?\n\n")).unwrap(),
+            Ok("Run it?".to_owned())
+        );
+        assert_eq!(
+            screen(refusal()).unwrap(),
+            Err("no bot named `ghost`".to_owned())
+        );
+        // An answer of another kind is a blank screen, not a failure.
+        assert_eq!(screen(done()).unwrap(), Ok(String::new()));
+    }
+
+    #[test]
+    fn notify_takes_an_answer_of_another_kind_for_no_notice() {
+        let shown = |answer| lenient(replies::notice_shown(answer)).map(Option::flatten);
+        let named = ServerMessage::Done {
+            id: 3,
+            notice: Some(17),
+        };
+        assert_eq!(shown(named).unwrap(), Some(17));
+        assert_eq!(shown(done()).unwrap(), None);
+        assert_eq!(shown(text("x")).unwrap(), None);
+        assert!(shown(refusal()).is_err());
+    }
+
+    #[test]
+    fn retry_waits_on_through_an_answer_of_another_kind() {
+        let answer = ServerMessage::Retrying { id: 3, seq: 12 };
+        assert_eq!(lenient(replies::retrying(answer)).unwrap(), Some(12));
+        assert_eq!(lenient(replies::retrying(done())).unwrap(), None);
+        assert!(lenient(replies::retrying(refusal())).is_err());
     }
 }

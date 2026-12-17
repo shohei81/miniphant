@@ -1,8 +1,8 @@
 //! `mph connectors`, `mph connector …` and `mph bot connectors …`.
 
 use anyhow::{Context, Result};
-use mphant_client::Connection;
-use mphant_protocol::{Command, Connector, ConnectorState, ServerMessage};
+use mphant_client::{Connection, SignIn, replies};
+use mphant_protocol::{Command, Connector, ConnectorState};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -11,13 +11,7 @@ use crate::usage::misuse;
 use crate::{bots, call, connect, reply};
 
 async fn list(hub: &mut Connection) -> Result<Vec<Connector>> {
-    reply(
-        hub.call(Command::Connectors).await?,
-        |answer| match answer {
-            ServerMessage::Connectors { connectors, .. } => Ok(connectors),
-            other => Err(other),
-        },
-    )
+    reply(replies::connectors(hub.call(Command::Connectors).await?))
 }
 
 fn state(connector: &Connector) -> &'static str {
@@ -193,15 +187,12 @@ pub async fn sign_in(name: &str) -> Result<()> {
             connector: name.to_owned(),
         })
         .await?;
-    let (url, code, redirect) = reply(started, |answer| match answer {
-        ServerMessage::SignIn {
-            url,
-            code,
-            redirect,
-            ..
-        } => Ok((url, code, redirect)),
-        other => Err(other),
-    })?;
+    let SignIn {
+        url,
+        code,
+        redirect,
+        ..
+    } = reply(replies::sign_in(started))?;
     println!("Open this page to sign in:\n\n  {url}\n");
     if let Some(code) = &code {
         println!("and type the code {code}.");
@@ -241,10 +232,7 @@ pub async fn sign_in(name: &str) -> Result<()> {
     loop {
         tokio::select! {
             ended = &mut wait => {
-                reply(ended?, |answer| match answer {
-                    ServerMessage::Done { .. } => Ok(()),
-                    other => Err(other),
-                })?;
+                reply(replies::done(ended?))?;
                 println!("Signed in.");
                 return Ok(());
             }
