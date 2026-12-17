@@ -5,7 +5,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use mphant_protocol::{DEFAULT_ADDR, PairingCode, PairingLink, hex};
 use mphantd::vault::{Backend, Vault};
-use mphantd::{Config, devices, herdr, mcp, relay, store};
+use mphantd::{Config, bots, devices, herdr, mcp, relay, store};
 use qrcode::QrCode;
 use qrcode::render::unicode::Dense1x2;
 use tokio::net::TcpListener;
@@ -27,11 +27,11 @@ const USAGE: &str = "usage: mphd [command]
   vault list                                    list secret names
   mcp token new <client> --bot <bot> --tools <tool,…>
                                                 let a remote agent call these tools of a bot over MCP
-  mcp token list                                list the clients that have a token
+  mcp token list [--json]                       list the clients that have a token, and which the hub refuses
   mcp token revoke <client>                     take a client's token away
   mcp oauth new <client> --bot <bot> --tools <tool,…> --redirect <uri> [--secret]
                                                 let a remote agent sign in with OAuth for these tools
-  mcp oauth list                                list OAuth clients and how many grants each holds
+  mcp oauth list [--json]                       list OAuth clients, how many grants each holds, and which the hub refuses
   mcp oauth revoke <client>                     remove an OAuth client and end its grants
 
 MCP for remote agents is off by default. MPHANT_MCP_LISTEN=127.0.0.1:4748
@@ -82,6 +82,149 @@ fn relay_status(home: &std::path::Path) -> Result<()> {
             state.reason.as_deref().unwrap_or("no reason given")
         ),
         _ => println!("The hub has not reported on this relay yet; is it running?"),
+    }
+    Ok(())
+}
+
+/// When a client was made, in the local time zone with its offset.
+fn local_time(at: u64) -> Result<String> {
+    Ok(chrono::DateTime::from_timestamp(i64::try_from(at)?, 0)
+        .map(|at| {
+            at.with_timezone(&chrono::Local)
+                .format("%Y-%m-%dT%H:%M:%S%:z")
+                .to_string()
+        })
+        .unwrap_or_default())
+}
+
+/// A word for the shell as it is, or in single quotes.
+fn shell_word(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_.,:/@=+%".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
+/// Whether the hub accepts a client of `kind` (`token` or `oauth`) now, by
+/// its own rule (`bots::bound`, read on every request), as the JSON fields
+/// `state` (`ok`, or why it is refused: `deleted`, its bot is gone;
+/// `replaced`, the bot of that name is another; `legacy`, made before bots
+/// were told apart and not provably for this bot), `reason` and `hint`.
+/// `again` is what follows `--bot <bot>` to make it again.
+fn standing(
+    home: &std::path::Path,
+    kind: &str,
+    name: &str,
+    bot: &str,
+    incarnation: Option<&str>,
+    created: u64,
+    again: &str,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut fields = serde_json::Map::new();
+    let Err(e) = bots::bound(home, bot, incarnation, created) else {
+        fields.insert("state".into(), "ok".into());
+        return fields;
+    };
+    // `bots::bound` refused it; only the label comes from here.
+    let gone = !bots::valid_name(bot) || !home.join("bots").join(bot).join("bot.toml").is_file();
+    let (state, hint) = if gone {
+        (
+            "deleted",
+            format!(
+                "`mphd mcp {kind} revoke {name}`; to keep the client, make the bot `{bot}` \
+                 again, then `mphd mcp {kind} new {name} --bot {bot} {again}`"
+            ),
+        )
+    } else {
+        (
+            if incarnation.is_some() {
+                "replaced"
+            } else {
+                "legacy"
+            },
+            format!(
+                "to let it use the bot `{bot}` there now, `mphd mcp {kind} revoke {name}`, then \
+                 `mphd mcp {kind} new {name} --bot {bot} {again}`"
+            ),
+        )
+    };
+    fields.insert("state".into(), state.into());
+    fields.insert("reason".into(), format!("{e:#}").into());
+    fields.insert("hint".into(), hint.into());
+    fields
+}
+
+/// `mphd mcp token list` and `mphd mcp oauth list`: one line per client,
+/// ending in `ok` or `refused (<state>)`, with why and what to do on
+/// standard error; or all of it as JSON. Never a token, secret or digest.
+fn mcp_list(home: &std::path::Path, kind: &str, json: bool) -> Result<()> {
+    let mut clients = Vec::new();
+    if kind == "token" {
+        for c in mcp::list(home)? {
+            let tools = c.tools.join(",");
+            let again = format!("--tools {}", shell_word(&tools));
+            let incarnation = c.bot_incarnation.as_deref();
+            let mut fields = standing(home, kind, &c.name, &c.bot, incarnation, c.created, &again);
+            let line = format!("{}\t{}\t{tools}\t{}", c.name, c.bot, local_time(c.created)?);
+            fields.insert("name".into(), c.name.into());
+            fields.insert("bot".into(), c.bot.into());
+            fields.insert("tools".into(), c.tools.into());
+            fields.insert("created".into(), c.created.into());
+            clients.push((line, fields));
+        }
+    } else {
+        for (c, grants) in mcp::oauth_clients(home)? {
+            let tools = c.tools.join(",");
+            let secret = c.secret_sha256.is_some();
+            let mut again = format!("--tools {}", shell_word(&tools));
+            for uri in &c.redirect_uris {
+                again.push_str(&format!(" --redirect {}", shell_word(uri)));
+            }
+            if secret {
+                again.push_str(" --secret");
+            }
+            let incarnation = c.bot_incarnation.as_deref();
+            let mut fields = standing(home, kind, &c.name, &c.bot, incarnation, c.created, &again);
+            let line = format!(
+                "{}\t{}\t{tools}\t{}\t{}\t{}\t{grants} grants\t{}",
+                c.name,
+                c.bot,
+                c.client_id,
+                if secret { "secret" } else { "public" },
+                c.redirect_uris.join(","),
+                local_time(c.created)?
+            );
+            fields.insert("name".into(), c.name.into());
+            fields.insert("bot".into(), c.bot.into());
+            fields.insert("tools".into(), c.tools.into());
+            fields.insert("client_id".into(), c.client_id.into());
+            fields.insert("secret".into(), secret.into());
+            fields.insert("redirect_uris".into(), c.redirect_uris.into());
+            fields.insert("grants".into(), grants.into());
+            fields.insert("created".into(), c.created.into());
+            clients.push((line, fields));
+        }
+    }
+    if json {
+        let clients: Vec<_> = clients.into_iter().map(|(_, fields)| fields).collect();
+        println!("{}", serde_json::to_string_pretty(&clients)?);
+        return Ok(());
+    }
+    for (line, fields) in &clients {
+        match fields["state"].as_str() {
+            Some("ok") => println!("{line}\tok"),
+            state => println!("{line}\trefused ({})", state.unwrap_or_default()),
+        }
+    }
+    for (_, fields) in clients.iter().filter(|(_, f)| f["state"] != "ok") {
+        eprintln!(
+            "The hub refuses `{}`: {}. Fix: {}",
+            fields["name"].as_str().unwrap_or_default(),
+            fields["reason"].as_str().unwrap_or_default(),
+            fields["hint"].as_str().unwrap_or_default()
+        );
     }
     Ok(())
 }
@@ -397,29 +540,8 @@ async fn main() -> Result<()> {
             );
             return Ok(());
         }
-        ["mcp", "oauth", "list"] => {
-            for (client, grants) in mcp::oauth_clients(&home)? {
-                let made = chrono::DateTime::from_timestamp(i64::try_from(client.created)?, 0)
-                    .map(|at| {
-                        at.with_timezone(&chrono::Local)
-                            .format("%Y-%m-%dT%H:%M:%S%:z")
-                            .to_string()
-                    })
-                    .unwrap_or_default();
-                let tools = client.tools.join(",");
-                let redirects = client.redirect_uris.join(",");
-                let kind = if client.secret_sha256.is_some() {
-                    "secret"
-                } else {
-                    "public"
-                };
-                println!(
-                    "{}\t{}\t{tools}\t{}\t{kind}\t{redirects}\t{grants} grants\t{made}",
-                    client.name, client.bot, client.client_id
-                );
-            }
-            return Ok(());
-        }
+        ["mcp", "oauth", "list"] => return mcp_list(&home, "oauth", false),
+        ["mcp", "oauth", "list", "--json"] => return mcp_list(&home, "oauth", true),
         ["mcp", "oauth", "revoke", client] => return mcp::revoke(&home, client),
         ["mcp", "token", "new", client, ref options @ ..] => {
             let (mut bot, mut tools) = (None, Vec::new());
@@ -444,20 +566,8 @@ async fn main() -> Result<()> {
             );
             return Ok(());
         }
-        ["mcp", "token", "list"] => {
-            for client in mcp::list(&home)? {
-                let made = chrono::DateTime::from_timestamp(i64::try_from(client.created)?, 0)
-                    .map(|at| {
-                        at.with_timezone(&chrono::Local)
-                            .format("%Y-%m-%dT%H:%M:%S%:z")
-                            .to_string()
-                    })
-                    .unwrap_or_default();
-                let tools = client.tools.join(",");
-                println!("{}\t{}\t{tools}\t{made}", client.name, client.bot);
-            }
-            return Ok(());
-        }
+        ["mcp", "token", "list"] => return mcp_list(&home, "token", false),
+        ["mcp", "token", "list", "--json"] => return mcp_list(&home, "token", true),
         ["mcp", "token", "revoke", client] => return mcp::revoke(&home, client),
         _ => {
             eprintln!("{USAGE}");

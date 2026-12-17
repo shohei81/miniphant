@@ -116,6 +116,24 @@ system does not record when a directory was made, it is refused. Make such
 a client again: `mphd mcp token revoke <client>`, then `mphd mcp token new
 <client> --bot <bot> --tools <tool,…>`.
 
+`mphd mcp token list` and `mphd mcp oauth list` say which clients the hub
+refuses, by the rule the hub applies to every request, so the list and the
+hub agree. Each line ends in `ok` or `refused (<why>)`:
+
+- `deleted`: the client's bot is gone, deleted by hand. Revoke the client;
+  to keep it, make the bot again, then the client.
+- `replaced`: the bot of that name is another than the one the client was
+  made for (deleted by hand and made again).
+- `legacy`: made by Miniphant 0.1.3 or earlier, and its bot is not provably
+  older than it.
+
+For each refused client, standard error repeats the hub's reason and the
+commands that make it again, with its tools, and for OAuth its redirect
+URIs and `--secret`; an OAuth client made again has a new client id to
+type into the agent's settings. `--json` gives an array of clients, each
+with `state` (`ok`, `deleted`, `replaced` or `legacy`) and, when refused,
+`reason` and `hint`. Neither shows a token, secret or digest.
+
 **Limits.** The relay allows 60 requests a minute per token (`MCP_RATE`),
 16 requests at once per hub (`MCP_OPEN`) and 1 MiB per request
 (`MCP_BODY`), and on the OAuth routes, which carry no token to count by,
@@ -264,8 +282,9 @@ digits), shown once. `--redirect` may be given more than once. The owner
 types them into the vendor's settings, and copies the redirect URI from
 the same page. Bot and tools are fixed here, exactly as for a phase 1
 token. `mphd mcp oauth list` shows each client's name, bot, tools, client
-id, whether it has a secret, its redirect URIs, how many grants it holds
-and when it was made.
+id, whether it has a secret, its redirect URIs, how many grants it holds,
+when it was made, and whether the hub refuses it (When a bot goes away);
+`--json` gives the same as JSON.
 
 Why pre-registration, and not Dynamic Client Registration (RFC 7591) or
 Client ID Metadata Documents, though both vendors take those too:
@@ -581,8 +600,8 @@ Built:
   (`mcp-clients.json`, owner-only, locked for each change) is read on every
   request, so the next request is refused. A call already running
   finishes; an outward one is still waiting for the user, who can deny it.
-- `mphd mcp token list` shows client, bot, tools and when the token was
-  made.
+- `mphd mcp token list [--json]` shows client, bot, tools, when the token
+  was made, and whether the hub refuses it, with how to make it again.
 - The connection, header, body and time limits under Transport; the
   hub's approval timeout.
 - Logs on the hub's standard error: a refused request (no token, or one

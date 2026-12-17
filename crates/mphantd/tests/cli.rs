@@ -201,3 +201,155 @@ fn relay_mcp_status_lists_token_and_oauth_clients_without_credentials() {
         }
     }
 }
+
+#[test]
+fn mcp_lists_mark_the_clients_the_hub_refuses_and_how_to_make_them_again() {
+    let home = Home::new("mcpbound");
+    let bot = |name: &str| {
+        let dir = home.mphant().join("bots").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("bot.toml"), "engine = \"opencode\"\n").unwrap();
+    };
+    let ok = |args: &[&str]| {
+        let output = home.run(args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        (
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    for name in ["ops", "gone", "redo"] {
+        bot(name);
+    }
+    let mut secrets = Vec::new();
+    for (client, of) in [
+        ("keep", "ops"),
+        ("old", "ops"),
+        ("dead", "gone"),
+        ("twin", "redo"),
+    ] {
+        let token = ok(&[
+            "mcp", "token", "new", client, "--bot", of, "--tools", "remember",
+        ])
+        .0;
+        secrets.push(token.trim().to_owned());
+        let oauth = ok(&[
+            "mcp",
+            "oauth",
+            "new",
+            &format!("o-{client}"),
+            "--bot",
+            of,
+            "--tools",
+            "remember",
+            "--redirect",
+            "https://agent.example/cb?a=1&b=2",
+            "--secret",
+        ])
+        .0;
+        let secret = oauth
+            .lines()
+            .find_map(|l| l.strip_prefix("client_secret: "));
+        secrets.push(secret.unwrap().to_owned());
+    }
+    // Made before bots were told apart, and before the bot it names.
+    let legacy =
+        |file: &str, entries: &dyn Fn(&mut serde_json::Value) -> &mut serde_json::Value| {
+            let path = home.mphant().join(file);
+            let mut kept: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            for entry in entries(&mut kept).as_array_mut().unwrap() {
+                if matches!(entry["name"].as_str(), Some("old" | "o-old")) {
+                    entry.as_object_mut().unwrap().remove("bot_incarnation");
+                    entry["created"] = 0.into();
+                }
+            }
+            std::fs::write(&path, serde_json::to_vec(&kept).unwrap()).unwrap();
+            kept
+        };
+    let tokens = legacy("mcp-clients.json", &|v| v);
+    let oauth = legacy("mcp-oauth.json", &|v| &mut v["clients"]);
+    for entry in tokens.as_array().unwrap() {
+        secrets.push(entry["token_sha256"].as_str().unwrap().to_owned());
+    }
+    for entry in oauth["clients"].as_array().unwrap() {
+        secrets.push(entry["secret_sha256"].as_str().unwrap().to_owned());
+    }
+    // Deleted by hand; deleted by hand and made again.
+    std::fs::remove_dir_all(home.mphant().join("bots/gone")).unwrap();
+    std::fs::remove_dir_all(home.mphant().join("bots/redo")).unwrap();
+    bot("redo");
+
+    let states = [
+        ("keep", "ok"),
+        ("old", "refused (legacy)"),
+        ("dead", "refused (deleted)"),
+        ("twin", "refused (replaced)"),
+    ];
+    for kind in ["token", "oauth"] {
+        let prefix = if kind == "oauth" { "o-" } else { "" };
+        let (human, said) = ok(&["mcp", kind, "list"]);
+        for (client, state) in states {
+            let line = human
+                .lines()
+                .find(|l| l.starts_with(&format!("{prefix}{client}\t")))
+                .unwrap_or_else(|| panic!("{client}: {human}"));
+            assert!(line.ends_with(&format!("\t{state}")), "{line}");
+        }
+        let redirect = if kind == "oauth" {
+            " --redirect 'https://agent.example/cb?a=1&b=2' --secret"
+        } else {
+            ""
+        };
+        for (client, bot, reason) in [
+            ("twin", "redo", "removed or replaced since"),
+            (
+                "old",
+                "ops",
+                "made before Miniphant told bots of one name apart",
+            ),
+            ("dead", "gone", "no longer exists"),
+        ] {
+            let client = format!("{prefix}{client}");
+            let line = said
+                .lines()
+                .find(|l| l.starts_with(&format!("The hub refuses `{client}`")))
+                .unwrap_or_else(|| panic!("{client}: {said}"));
+            assert!(line.contains(reason), "{line}");
+            assert!(
+                line.contains(&format!(
+                    "`mphd mcp {kind} revoke {client}`, then `mphd mcp {kind} new {client} --bot {bot} --tools remember{redirect}`"
+                )) || line.contains(&format!(
+                    "`mphd mcp {kind} revoke {client}`; to keep the client, make the bot `{bot}` again, then `mphd mcp {kind} new {client} --bot {bot} --tools remember{redirect}`"
+                )),
+                "{line}"
+            );
+        }
+        assert!(!said.contains(&format!("`{prefix}keep`")), "{said}");
+
+        let (json, _) = ok(&["mcp", kind, "list", "--json"]);
+        let listed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let listed: Vec<(&str, &str)> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["name"].as_str().unwrap(), c["state"].as_str().unwrap()))
+            .collect();
+        let expected: Vec<(String, &str)> = states
+            .iter()
+            .map(|(c, s)| {
+                (
+                    format!("{prefix}{c}"),
+                    s.trim_start_matches("refused (").trim_end_matches(')'),
+                )
+            })
+            .collect();
+        let expected: Vec<(&str, &str)> = expected.iter().map(|(c, s)| (c.as_str(), *s)).collect();
+        assert_eq!(listed, expected);
+        for out in [&human, &said, &json] {
+            for secret in &secrets {
+                assert!(!out.contains(secret.as_str()), "{secret} leaked: {out}");
+            }
+        }
+    }
+}
