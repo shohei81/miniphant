@@ -40,10 +40,10 @@ cut() {
     -crop "$crop" +repage -quality 90 "$out/images/$name.webp"
 }
 
-# A Mac window: 1180 × 760 at 4/3, 40 px in, so its hairline runs from 52 to
-# 1628 across and 52 to 1068 down.
-for name in chat-light chat-dark inbox inbox-dark sessions sessions-dark; do
-  cut "$name" 1577x1017+52+52 "52,52 1628,1068 18,18"
+# A Mac window: 1440 × 900 at 1, 40 px in, so its hairline runs from 39 to
+# 1481 across and 39 to 941 down.
+for name in chat-light chat-dark inbox inbox-dark sessions sessions-dark settings settings-dark; do
+  cut "$name" 1442x902+39+39 "39,39 1480,940 13,13"
 done
 
 # Four phones, 412 × 892 at 1, 40 px in and 60 px apart.
