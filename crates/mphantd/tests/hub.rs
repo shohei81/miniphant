@@ -706,15 +706,18 @@ async fn a_new_session_opens_in_herdr_with_its_harness() {
         sent["params"],
         json!({ "name": "helper-2", "kind": "helper", "pane_id": "w2:p1", "args": [] })
     );
-    // And it is in the session list, for the device to select.
-    loop {
-        if let ServerMessage::Sessions { sessions, .. } =
-            timeout(WAIT, hub.recv()).await.unwrap().unwrap()
-            && sessions.iter().any(|s| s.id == session)
-        {
-            break;
-        }
-    }
+    // It is listed by the time it opens, so a first message sent at once
+    // reaches it.
+    let first = Command::Prompt {
+        session: session.clone(),
+        text: "hello".into(),
+    };
+    let ServerMessage::Done { .. } = hub.call(first).await.unwrap() else {
+        panic!("the first message did not reach the new session");
+    };
+    let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
+    assert_eq!(sent["method"], "agent.prompt");
+    assert_eq!(sent["params"]["text"], "hello");
 }
 
 #[tokio::test]

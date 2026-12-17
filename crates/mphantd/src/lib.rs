@@ -84,6 +84,9 @@ use voice::CallOut;
 /// per second); one snapshot per window covers them all.
 const DEBOUNCE: Duration = Duration::from_millis(150);
 const RETRY: Duration = Duration::from_secs(1);
+/// How long a new session's opening waits for its harness to start up, so
+/// that a first message sent right after reaches it.
+const STARTUP_WAIT: Duration = Duration::from_secs(15);
 /// How quickly a revoked device loses its open connections.
 const REVOCATION_POLL: Duration = Duration::from_secs(1);
 /// Time a peer gets to finish TLS and the WebSocket upgrade.
@@ -136,6 +139,9 @@ struct Published {
     chats: HashMap<String, transcript::Reference>,
     /// [`Session::id`] to its working folder, where it says one.
     cwds: HashMap<String, String>,
+    /// Sessions whose harness herdr has made out, or that take prompts: a
+    /// first message can go to them, or they ask something of the user.
+    ready: HashSet<String>,
 }
 
 /// A change in a followed session's conversation, for the connections that
@@ -446,6 +452,7 @@ impl Hub {
         panes: HashMap<String, String>,
         chats: HashMap<String, transcript::Reference>,
         cwds: HashMap<String, String>,
+        ready: HashSet<String>,
     ) {
         let json = serde_json::to_string(&ServerMessage::Sessions {
             machine: self.config.machine.clone(),
@@ -454,7 +461,8 @@ impl Hub {
         })
         .expect("session lists serialize");
         self.state.send_if_modified(|current| {
-            let changed = *current.json != *json || current.chats != chats;
+            let changed =
+                *current.json != *json || current.chats != chats || current.ready != ready;
             if changed {
                 *current = Arc::new(Published {
                     json: json.into(),
@@ -462,6 +470,7 @@ impl Hub {
                     panes,
                     chats,
                     cwds,
+                    ready,
                 });
             }
             changed
@@ -550,6 +559,7 @@ impl Hub {
         let mut panes = HashMap::with_capacity(snapshot.agents.len());
         let mut chats = HashMap::new();
         let mut cwds = HashMap::new();
+        let mut ready = HashSet::new();
         let now = unix_now();
         let mut activity = self.activity.lock().expect("activity lock");
         activity.retain(|id, _| snapshot.agents.iter().any(|a| &a.terminal_id == id));
@@ -564,6 +574,9 @@ impl Hub {
                 .filter(|a| a.workspace_id == ws.workspace_id)
             {
                 panes.insert(a.terminal_id.clone(), a.pane_id.clone());
+                if a.interactive_ready == Some(true) || a.agent_status != "unknown" {
+                    ready.insert(a.terminal_id.clone());
+                }
                 if let Some(cwd) = &a.cwd {
                     cwds.insert(a.terminal_id.clone(), cwd.clone());
                 }
@@ -648,7 +661,7 @@ impl Hub {
             });
         }
         let agent_panes = panes.values().cloned().collect();
-        self.publish(true, sessions, panes, chats, cwds);
+        self.publish(true, sessions, panes, chats, cwds, ready);
         Ok(agent_panes)
     }
 
@@ -753,6 +766,7 @@ impl Hub {
                 HashMap::new(),
                 HashMap::new(),
                 HashMap::new(),
+                HashSet::new(),
             );
             sleep(RETRY).await;
         }
@@ -874,16 +888,27 @@ impl Hub {
             }
         }
         match started {
-            Ok(()) => Ok(pane.terminal_id),
-            // It started and asks something first, such as whether to trust
-            // the folder: the user answers that in the session.
-            Err(e) if refused(&e, "agent_not_ready") => Ok(pane.terminal_id),
+            // It started, or it asks something first, such as whether to
+            // trust the folder: the user answers that in the session.
+            Ok(()) => {}
+            Err(e) if refused(&e, "agent_not_ready") => {}
             Err(e) => {
                 // Not left behind as a stray shell.
                 let _ = herdr::close_workspace(socket, &pane.workspace_id).await;
-                Err(e)
+                return Err(e);
             }
         }
+        // herdr lists the agent with a later snapshot, and takes prompts
+        // once the harness is up. Until then a first message would not reach
+        // it: wait for that, or for it to ask something, as long as a
+        // harness reasonably takes to start.
+        let mut state = self.state.subscribe();
+        let _ = timeout(
+            STARTUP_WAIT,
+            state.wait_for(|s| s.ready.contains(&pane.terminal_id)),
+        )
+        .await;
+        Ok(pane.terminal_id)
     }
 
     fn notify(&self, bot: Option<&str>, title: &str, body: &str) -> Result<()> {
@@ -2421,6 +2446,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
             panes: HashMap::new(),
             chats: HashMap::new(),
             cwds: HashMap::new(),
+            ready: HashSet::new(),
         })),
         paired: watch::Sender::new(Arc::new(paired)),
         bots: Mutex::new(Vec::new()),
