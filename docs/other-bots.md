@@ -320,8 +320,8 @@ Later, and only if wanted:
   token and a tool allow-list per client (`mphd mcp token new`); the same
   server through the owner's own relay (`mphd relay mcp on`); and OAuth 2.1
   with consent on a paired device (`mphd mcp oauth new`), served on
-  loopback only. ChatGPT needs that OAuth through the relay, which is not
-  built yet.
+  loopback and through that relay, which is what ChatGPT needs. Tried with
+  `wrangler dev` and curl as the client, not yet with a real ChatGPT.
 - **Grok Bot's webhook trigger** (built): the connector `grok-bot`, which
   the hub serves itself (`hub = true` in the catalogue), has one tool,
   `start_routine`. It POSTs to the routine's URL with

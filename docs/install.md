@@ -173,7 +173,8 @@ hub.
    It prints the link and its QR code.
 2. On the device: the phone scans the QR code or takes the pasted link
    (Pair a machine); the Mac and Linux apps take it in **Add machine**;
-   another terminal runs `mph login <link>`.
+   another terminal runs `mph login <link>`, then `mph status` to see that
+   it reaches the hub and what waits there.
 
 `mphd devices` lists what is paired and when each device was last
 connected, `mphd rename <name> <new-name>` renames one, and

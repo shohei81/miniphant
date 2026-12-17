@@ -6,8 +6,8 @@ tested in Cloudflare's local runtime. The relay is hosted on `workers.dev`
 for now (`relay/deploy.sh` deploys it in one command) and its host can be
 moved without pairing again (The relay's host, below); nothing is deployed
 yet. Push (section 4) is not built. A self-deployed relay can also serve a
-hub's remote MCP endpoint, off by default (Remote MCP, section 3; issue
-#72). Tracks issue #5; the push part serves issue #2.
+hub's remote MCP endpoint and its OAuth sign-in, off by default (Remote
+MCP, section 3; issue #72). Tracks issue #5; the push part serves issue #2.
 Prices and limits are as published on 2026-12-10 and linked where used.
 
 ## Problem
@@ -75,9 +75,11 @@ its MCP endpoint for remote agents (`mphd relay mcp on`,
 [remote-mcp.md](remote-mcp.md#through-your-relay)). That traffic is not
 pinned: the agent's vendor speaks web TLS to the relay, which terminates it
 and passes the requests to the hub as control messages on the hub's socket.
-The relay reads MCP requests and answers, tokens included. It is off unless
-the relay is marked self-deployed (`SELF_DEPLOYED`) and the hub turned it
-on; device pipes, and the approvals that travel in them, are unchanged.
+The relay reads MCP requests and answers, tokens included, and for an agent
+that signs in with OAuth the sign-in pages and token requests beside them.
+It is off unless the relay is marked self-deployed (`SELF_DEPLOYED`) and
+the hub turned it on; device pipes, and the approvals that travel in them,
+consent to a sign-in included, are unchanged.
 
 ### What the operator sees
 
@@ -103,7 +105,10 @@ device is control or read-only.
 
 With remote MCP on, a self-deployed relay also sees every MCP request and
 answer in the clear: the client's token, tool names, arguments and results.
-Still none of the device traffic above.
+With an OAuth client registered it also sees each sign-in: the client's id
+(and secret, for a confidential one), the code shown on the agent's page,
+authorization codes, and access and refresh tokens. Still none of the
+device traffic above, so not whether or where the user consented.
 
 ### What a hostile relay can and cannot do
 
@@ -263,6 +268,7 @@ Enforced by the relay, per hub. Starting values:
 | Busy pipe time | 300 h a month | the real cost driver, section 2 |
 | Connect attempts | 30 a minute per IP and hub | rate limiting rules apply to the upgrade request ([WebSockets](https://developers.cloudflare.com/network/websockets/)) |
 | MCP requests | 60 a minute per client token, 16 at once per hub, 1 MiB each; 64 tokens counted per hub | remote MCP only; `MCP_RATE`, `MCP_OPEN`, `MCP_BODY` |
+| OAuth requests | 30 a minute and 4 at once per hub, within the 16; 16 KiB per token or revocation form | remote MCP sign-in only, whose routes carry no token to count by; `MCP_OAUTH_RATE` |
 | Push | 1,000 a day per hub, 60 an hour per device | FCM itself allows 240 a minute per device ([quotas](https://firebase.google.com/docs/cloud-messaging/throttling-and-quotas)) |
 
 The relay is not an open proxy: a pipe only ever joins a device to the hub
@@ -498,30 +504,45 @@ hub in `HUBS`; it then says `"mcp": true` in `registered`, and serves:
 
 ```
 client  POST https://<relay>/mcp/<hub id>
-        Authorization: Bearer mphmcp_<64 hex>
+        Authorization: Bearer mphmcp_<64 hex> | Bearer mphat_<64 hex>
 relay   the hub's answer; or 404 not served or not self-deployed,
         403 MCP off for this hub, 503 hub offline,
         401 not a token, 429 over a limit, 413 too large
 ```
 
+Beside it, for a hub that serves OAuth, the relay passes on the two
+metadata documents (`/.well-known/oauth-protected-resource/mcp/<hub id>`
+and `/.well-known/oauth-authorization-server/mcp/<hub id>`), the sign-in
+pages (`/mcp/<hub id>/authorize` and `/authorize/wait`) and the token and
+revocation endpoints (`/mcp/<hub id>/token` and `/revoke`). A request to
+`/mcp/<hub id>` with no `Authorization` at all goes on to such a hub too,
+without its body, so that the hub's `401` can name its metadata. The
+routes, the methods, headers and bodies each takes, and what the relay
+refuses before the hub are in
+[remote-mcp.md](remote-mcp.md#oauth-through-the-relay).
+
 The hub, while `mphd relay mcp on` holds for this relay's host and the
-relay offered, sends `{"t":"mcp","on":true}`, and `{"t":"mcp","on":false}`
-when turned off. Every registration starts off. While on:
+relay offered, sends `{"t":"mcp","on":true,"oauth":true}`, and
+`{"t":"mcp","on":false}` when turned off. `oauth` says the hub tells the
+OAuth routes apart by `path`; the relay passes them on to no other hub
+(`404`), so a hub older than that never answers one as `/mcp`. Every
+registration starts off. While on:
 
 | From | Message | Meaning |
 | --- | --- | --- |
-| relay | `{"t":"mcp_request","r":n,"method":…,"headers":{…},"body":"…"}` | One request, as request `n` (a random non-zero u32). Only `authorization`, `accept`, `content-type`, `mcp-protocol-version` and `origin` are passed on. |
+| relay | `{"t":"mcp_request","r":n,"method":…,"headers":{…},"body":"…"}` | One request, as request `n` (a random non-zero u32). Only `authorization`, `accept`, `content-type`, `mcp-protocol-version` and `origin` are passed on. On an OAuth route it also has `path` (`/authorize`, `/token`, `/.well-known/oauth-protected-resource`, …) and, on the two sign-in pages, `query`, the raw query string. |
 | relay | `{"t":"mcp_cancel","r":n}` | The client went away; the hub drops the call. |
 | hub | `{"t":"mcp_head","r":n,"status":200,"headers":{…}}` | The answer's status and headers. |
 | hub | `{"t":"mcp_data","r":n,"data":"…"}` | The next piece of the body, at most 8 KiB, so the message stays under the frame limit. |
 | hub | `{"t":"mcp_end","r":n}` | The answer is complete; without a head first, the client gets 502. |
 
 The hub answers as its loopback MCP server does (token, allow-list,
-approvals on the user's devices), refuses every `mcp_request` while it has
-not said on, and never offers MCP to a relay that did not say `mcp`, so an
-older relay never sees these messages. Requests travel as text on the hub's
-socket and never touch a device pipe. A hub's socket going away fails the
-requests still waiting with 502.
+approvals on the user's devices, OAuth for the relay's public URL, a
+resource of its own whose tokens are good there only), refuses every
+`mcp_request` while it has not said on, and never offers MCP to a relay
+that did not say `mcp`, so an older relay never sees these messages.
+Requests travel as text on the hub's socket and never touch a device pipe.
+A hub's socket going away fails the requests still waiting with 502.
 
 ### Device connect
 
@@ -681,13 +702,16 @@ As built in milestone 1:
   `relay_host`, `Hub::set_relay` and `HubObserver::relay_changed`, which the
   apps implement. The hub's `relay` is a `watch` that every connection that
   follows it subscribes to.
-- Remote MCP (#72): `Control::Registered` has `mcp`; `Control::Mcp`,
-  `McpRequest`, `McpCancel`, `McpHead`, `McpData`, `McpEnd`, `MCP_CHUNK`
-  and `relay::mcp_url`. No device command changed, so `PROTOCOL_VERSION` is
+- Remote MCP (#72): `Control::Registered` has `mcp`; `Control::Mcp` (with
+  `oauth`), `McpRequest` (with `path` and `query` for OAuth's routes),
+  `McpCancel`, `McpHead`, `McpData`, `McpEnd`, `MCP_CHUNK` and
+  `relay::mcp_url`. No device command changed, so `PROTOCOL_VERSION` is
   unchanged. In `mphantd`, `relay.toml` has `mcp = true` while on,
   `relay-state` notes whether the relay offered it, `mphd relay mcp
   on|off|status`, and `mcp::exchange` answers loopback and relayed requests
-  alike.
+  alike: `mcp::Request::relayed` puts an OAuth route's path where the
+  loopback listener has it, and the relay link keeps an
+  `oauth_server::Site` for the relay's public URL across reconnections.
 
 ## 4. Push notifications
 

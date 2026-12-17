@@ -189,7 +189,14 @@ Start the hub and pair this terminal with it:
 mphd &                    # listens on 127.0.0.1:4747
 mphd pair laptop          # prints a pairing link and its QR code
 mph login <link>
+mph status                # what is on the hub and what waits for you
 ```
+
+`mph status` sums the hub up on one screen: the machine's sessions and
+which wait for an answer, the bots and which are busy, and what waits for
+your approval, each with the command that answers it. `mph status --json`
+gives the same to a script on one line, with `needs_you` true while a
+session or an approval waits.
 
 Make a bot and talk to it. A harness uses its own sign-in; a provider needs a
 key in the vault.
@@ -558,7 +565,11 @@ code on the agent's page and asks on your devices; approve only if the
 codes match. Access tokens last an hour, refresh tokens are rotated on
 every use, and a grant lasts 90 days at most. OAuth is served wherever MCP
 is, on the loopback address and through your own relay after `mphd relay
-mcp on`, and only once a client is registered.
+mcp on`, and only once a client is registered. Through the relay the agent
+is given only `https://<relay>/mcp/<hub id>`: its first request, without a
+token, is answered with where to sign in, and the metadata and sign-in
+pages are served beside that URL. A token is good only at the URL it was
+issued for, so one from a sign-in on loopback is refused through the relay.
 
 ```sh
 mphd mcp oauth new chatgpt --bot pal --tools remember --redirect https://example.com/callback
@@ -815,7 +826,10 @@ protocol.
   It can also be reached through a relay you deployed yourself, only after
   `mphd relay mcp on` (off by default). The relay then sees MCP requests and
   answers, since it terminates TLS for MCP, but never device traffic or
-  approvals, which stay pinned end to end; it rate-limits each token
+  approvals, which stay pinned end to end. With an OAuth client registered
+  it also carries the sign-in pages, codes and tokens, though the consent
+  itself is given on your device. It rate-limits each token, and the
+  sign-in routes, which carry none, per hub
   ([docs/remote-mcp.md](docs/remote-mcp.md#through-your-relay)).
 - **Bots' browsers**: each runs on a profile of its own under the hub's
   directory, never your own browser's, with the system keychain, sync and
@@ -879,8 +893,9 @@ Early. Nobody uses it day to day yet.
 - The iOS app (`ios/`) builds from source with Xcode and is not
   distributed; it has not been built with Xcode or run on a phone yet
   ([ios/README.md](ios/README.md)).
-- Remote MCP through your own relay is built and tested locally with
-  `wrangler dev`, not yet on a deployed relay
+- Remote MCP through your own relay, OAuth sign-in included, is built and
+  tested locally with `wrangler dev`, not yet on a deployed relay or with a
+  real Grok Bot or ChatGPT
   ([docs/remote-mcp.md](docs/remote-mcp.md#phases)).
   The relay has no push notifications yet ([docs/relay.md](docs/relay.md)).
 
