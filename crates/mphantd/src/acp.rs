@@ -166,7 +166,7 @@ impl Agent {
             }
             Err(_) => {
                 let e = anyhow!("`{program}` did not start in time");
-                return Err(explained(e, log_path));
+                return Err(timed_out(e, log_path));
             }
         };
         if reply["protocolVersion"].as_u64() != Some(PROTOCOL_VERSION) {
@@ -321,7 +321,7 @@ impl Agent {
                 }
                 Err(_) => {
                     let e = anyhow!("the agent did not open its session in time");
-                    return Err(explained(e, &self.log));
+                    return Err(timed_out(e, &self.log));
                 }
             }
         }
@@ -339,7 +339,7 @@ impl Agent {
             }
             Err(_) => {
                 let e = anyhow!("the agent did not open a session in time");
-                return Err(explained(e, &self.log));
+                return Err(timed_out(e, &self.log));
             }
         };
         let id = reply["sessionId"]
@@ -409,6 +409,16 @@ fn explained(error: anyhow::Error, log: &Path) -> anyhow::Error {
         Some(kind) => error.context(Cause(kind)),
         None => error,
     }
+}
+
+/// [`explained`] for an agent that did not answer in time: unless what it
+/// printed names a cause, the harness is taken to be unavailable.
+fn timed_out(error: anyhow::Error, log: &Path) -> anyhow::Error {
+    let error = explained(error, log);
+    if error.downcast_ref::<Cause>().is_some() {
+        return error;
+    }
+    error.context(Cause(ProblemKind::Unavailable))
 }
 
 /// The session mode a `session/update` says the agent is in now, from a
@@ -727,6 +737,15 @@ mod tests {
         let text = format!("{error:#}");
         assert!(text.contains("did not start in time"), "{text}");
         assert!(text.contains("downloading"), "{text}");
+        // Words that name no cause: the harness is unavailable.
+        assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::Unavailable);
+
+        // Words that name a cause keep it.
+        let error = start_within(&dir, &format!("echo 'not logged in' >&2; {SILENT}"), SOON)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::SignIn);
 
         // A new session.
         let script = opening(false, &format!("echo 'fetching models' >&2; {SILENT}"));
@@ -734,6 +753,10 @@ mod tests {
         let text = format!("{error:#}");
         assert!(text.contains("did not open a session in time"), "{text}");
         assert!(text.contains("fetching models"), "{text}");
+        assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::Unavailable);
+        let script = opening(false, &format!("echo 'not logged in' >&2; {SILENT}"));
+        let error = open_within(&dir, &script, None, SOON).await.err().unwrap();
+        assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::SignIn);
 
         // Resuming or loading one: the saved session is not started over.
         for able in [r#"{"sessionCapabilities":{"resume":{}}}"#, LOADS] {
@@ -744,6 +767,7 @@ mod tests {
                 .unwrap();
             let text = format!("{error:#}");
             assert!(text.contains("did not open its session in time"), "{text}");
+            assert_eq!(problem::Trouble::of(&error).kind, ProblemKind::Unavailable);
         }
         // Every wait above ended at its timeout, not the agent's silence.
         assert!(
