@@ -49,6 +49,8 @@ public final class HubSession: Identifiable {
     public private(set) var approvals: [Approval] = []
     /// The hub's connectors, from `loadConnectors()`.
     public private(set) var connectors: [Connector]?
+    /// The hub's skills, from `loadSkills()`.
+    public private(set) var skills: [SkillInfo]?
     /// The roles a new bot can start from, from `loadRoles()`.
     public private(set) var roles: [BotRole]?
     /// The bot's browser this connection shows; one at a time.
@@ -231,6 +233,7 @@ public final class HubSession: Identifiable {
         bots = []
         approvals = []
         connectors = nil
+        skills = nil
         roles = nil
         usage = []
         chats = [:]
@@ -595,6 +598,22 @@ public final class HubSession: Identifiable {
     /// The connectors a bot may use; `nil` for every one, now and later.
     public func setBotConnectors(_ names: [String]?, of bot: String) async throws {
         try await liveHub().setBotConnectors(bot: bot, connectors: names)
+    }
+
+    // MARK: - Skills
+
+    /// Whether the hub lists skills and lets a bot's be chosen (protocol 16).
+    public var choosesSkills: Bool { hubProtocol >= 16 }
+
+    /// The hub's skills, by name, kept in `skills`.
+    public func loadSkills() async throws {
+        let list = try await liveHub().skills()
+        if skills != list { skills = list }
+    }
+
+    /// The skills a bot may follow; `nil` for every one, now and later.
+    public func setBotSkills(_ names: [String]?, of bot: String) async throws {
+        try await liveHub().setBotSkills(bot: bot, skills: names)
     }
 
     /// Runs a change, then fetches the catalogue again, whether the change
