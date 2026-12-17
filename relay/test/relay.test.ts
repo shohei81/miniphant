@@ -1,4 +1,4 @@
-import { abortAllDurableObjects, evictDurableObject } from "cloudflare:test";
+import { abortAllDurableObjects, evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -354,6 +354,41 @@ describe("remote MCP", () => {
 		return response.status;
 	}
 
+	/**
+	 * Turns MCP on or off for the hub, as `mphd` does, and waits until the
+	 * relay has taken it. A message on the hub's socket and a request to the
+	 * relay travel apart, so a request sent right after the message may
+	 * reach the relay first; a test that assumed otherwise failed whenever
+	 * the machine was busy (#94). Each look goes through the object's own
+	 * queue, behind whatever reached it before, so no clock is involved.
+	 */
+	async function setMcp(hub: TestHub, hubPeer: Peer, on: boolean) {
+		hubPeer.socket.send(JSON.stringify({ t: "mcp", on }));
+		const object = env.HUB.get(env.HUB.idFromName(hub.id));
+		while (
+			!(await runInDurableObject(object, (_, state) =>
+				state.getWebSockets("hub").some((socket) => {
+					const seen = socket.deserializeAttachment() as { registered: boolean; mcp?: boolean };
+					return seen.registered && seen.mcp === on;
+				}),
+			))
+		) {
+			// Not taken yet: look again.
+		}
+	}
+
+	/** The next `count` requests the hub hears, by the token each carries:
+	 * requests sent at once may reach the hub in any order. */
+	async function requestsByToken(hubPeer: Peer, count: number): Promise<Map<string, Record<string, unknown>>> {
+		const heard = new Map<string, Record<string, unknown>>();
+		for (let i = 0; i < count; i++) {
+			const request = await hubPeer.json();
+			expect(request.t).toBe("mcp_request");
+			heard.set(((request.headers as Record<string, string>).authorization ?? "").replace(/^Bearer /, ""), request);
+		}
+		return heard;
+	}
+
 	/** Answers the next request the hub hears with `status` and `body`. */
 	async function answer(hubPeer: Peer, status = 200, body = '{"jsonrpc":"2.0","id":1,"result":{}}') {
 		const request = await hubPeer.json();
@@ -377,7 +412,7 @@ describe("remote MCP", () => {
 		expect(off.status).toBe(403);
 		expect(await off.text()).toBe("MCP is off for this hub\n");
 
-		peer!.socket.send(JSON.stringify({ t: "mcp", on: true }));
+		await setMcp(hubA, peer!, true);
 		const asked = post(hubA, token(1), '{"jsonrpc":"2.0","id":1,"method":"ping"}', { Origin: "https://evil.example" });
 		const request = await answer(peer!);
 		// Only what MCP needs reaches the hub, Origin included for the hub
@@ -413,14 +448,14 @@ describe("remote MCP", () => {
 		expect((await post(hubA, token(1), "x".repeat(1001))).status).toBe(413);
 
 		// Off again.
-		peer!.socket.send(JSON.stringify({ t: "mcp", on: false }));
+		await setMcp(hubA, peer!, false);
 		expect((await post(hubA, token(1))).status).toBe(403);
 
 		// Not for hubs it does not list, nor from a relay not marked as its
 		// owner's, whatever the hub says.
 		const unlisted = await makeHub("P-256");
 		expect((await post(unlisted, token(1))).status).toBe(404);
-		peer!.socket.send(JSON.stringify({ t: "mcp", on: true }));
+		await setMcp(hubA, peer!, true);
 		const worker = (await import("../src/index")).default;
 		const shared = { ...env, SELF_DEPLOYED: "" } as unknown as Parameters<typeof worker.fetch>[1];
 		const refused = await worker.fetch(
@@ -433,7 +468,7 @@ describe("remote MCP", () => {
 
 	it("limits requests per token and at once, and ends what the hub leaves unanswered", async () => {
 		const hub = await register(hubB);
-		hub.peer.socket.send(JSON.stringify({ t: "mcp", on: true }));
+		await setMcp(hubB, hub.peer, true);
 		for (let i = 0; i < 5; i++) {
 			const asked = post(hubB, token(2));
 			await answer(hub.peer);
@@ -450,13 +485,11 @@ describe("remote MCP", () => {
 		// Two at once; a third waits for neither.
 		const first = post(hubB, token(4));
 		const second = post(hubB, token(5));
-		const one = await hub.peer.json();
-		await hub.peer.json();
+		const heard = await requestsByToken(hub.peer, 2);
 		expect((await post(hubB, token(6))).status).toBe(429);
-		// The hub ends one without a head: the client hears it failed.
-		hub.peer.socket.send(JSON.stringify({ t: "mcp_end", r: one.r }));
-		const [ended] = await Promise.all([first]);
-		expect(ended.status).toBe(502);
+		// The hub ends the first without a head: the client hears it failed.
+		hub.peer.socket.send(JSON.stringify({ t: "mcp_end", r: heard.get(token(4))!.r }));
+		expect((await first).status).toBe(502);
 		// The hub goes away: what still waits on it fails too.
 		hub.peer.socket.close(1000);
 		expect((await second).status).toBe(502);
@@ -465,7 +498,7 @@ describe("remote MCP", () => {
 	it("leaves device pipes as they are", async () => {
 		const phone = await device();
 		const hub = await register(hub384, [phone.verifier]);
-		hub.peer.socket.send(JSON.stringify({ t: "mcp", on: true }));
+		await setMcp(hub384, hub.peer, true);
 		const { peer, c } = await pipe(hub384, hub.peer, phone.bearer);
 
 		// An MCP exchange in between reaches the hub as text and the device
