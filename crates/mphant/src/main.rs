@@ -1,6 +1,7 @@
 mod browser;
 mod connectors;
 mod mcp;
+mod skills;
 
 use std::fs;
 use std::io::{IsTerminal, Write};
@@ -85,6 +86,14 @@ const USAGE: &str = "usage: mph <command>
   bot browser <bot> --forget close the bot's browser and delete its profile
   bot connectors <bot> [<name>... | --all | --none]
                              show or choose the connectors and apps a bot may use
+  bot skills list <bot>      show the skills a bot may use and those on the hub
+  bot skills add <bot> <skill>... [--force]
+                             let it use these too; --force takes a skill the hub
+                             does not have yet
+  bot skills remove <bot> <skill>...
+                             stop it using these; the last one gone leaves none
+  bot skills all <bot> | bot skills none <bot>
+                             let it use every skill, now and later, or none
   apps                       list the apps on the hub: connectors and apps.toml
   app tools <app>            describe an app's tools as JSON
   app call <app> <tool> [json]  call a tool; may wait for approval
@@ -943,6 +952,15 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
             connectors::remove(name, options).await?
         }
         ["bot", "connectors", bot, ref names @ ..] => connectors::for_bot(bot, names).await?,
+        ["bot", "skills", "list", bot] => skills::list(bot).await?,
+        ["bot", "skills", "add", bot, ref names @ ..] if !names.is_empty() => {
+            skills::add(bot, names).await?
+        }
+        ["bot", "skills", "remove", bot, ref names @ ..] if !names.is_empty() => {
+            skills::remove(bot, names).await?
+        }
+        ["bot", "skills", "all", bot] => skills::every(bot, true).await?,
+        ["bot", "skills", "none", bot] => skills::every(bot, false).await?,
         ["bot", "browser", bot, ref options @ ..] => browser::run(bot, options).await?,
         ["apps"] => {
             if let Some(names) = call(&mut connect().await?, Command::Apps).await? {

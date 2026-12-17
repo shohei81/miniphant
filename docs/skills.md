@@ -64,6 +64,41 @@ skills = ["weekly-report", "inbox"]
 `skills = []` gives a bot none. The list is kept when the bot's engine,
 title or model changes.
 
+`mph` chooses them without editing the file, from any paired device that
+may manage bots:
+
+```sh
+mph bot skills list pal                  # what pal may use, and the skills on the hub
+mph bot skills add pal inbox             # let it use inbox too
+mph bot skills add pal later --force     # a skill the hub does not have yet
+mph bot skills remove pal weekly-report  # stop it using weekly-report
+mph bot skills none pal                  # skills = []
+mph bot skills all pal                   # every skill, now and later (the default)
+```
+
+- `add` and `remove` change nothing when there is nothing to change.
+- `add` refuses a name that cannot be a skill's (see [Where they
+  live](#where-they-live)) and, without `--force`, one the hub has no
+  readable skill for. To a bot that may use every skill it changes
+  nothing.
+- `remove` from a bot that may use every skill leaves it the skills the
+  hub has now but those; skills added later are not given to it.
+  Removing the last one leaves `skills = []`, none, not every one; `all`
+  goes back to every one.
+- `list` marks a chosen name the hub has no skill for.
+
+These need a hub of protocol 16 or later; `mph` says when the hub is too
+old.
+
+### What the list does not stop
+
+The list decides which skills a bot is told about and which `skill_read`
+gives it. It is not a sandbox. A harness that runs on the hub's machine
+with its own file tools (the harnesses told to read the files
+themselves, and any other that can read the user's files) can read every
+`<MPHANT_HOME>/skills/<name>/SKILL.md` directly, whatever the list says.
+Keep nothing in a skill that such a bot must not see.
+
 ## Limits
 
 - A `SKILL.md` holds at most 32 KiB.
