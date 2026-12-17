@@ -26,6 +26,7 @@ pub(crate) fn permit(device: &Device, command: &Command) -> Result<()> {
             | Command::UserNotes
             | Command::Connectors
             | Command::Roles
+            | Command::Skills
             | Command::ExportBot { .. }
             | Command::Pull { .. }
             | Command::EndTransfer { .. }
@@ -352,6 +353,31 @@ impl Hub {
                 self.reload_bots()?;
             }
             Command::Roles => return roles::list(home, &self.vault()).map(Outcome::Roles),
+            Command::Skills => {
+                let allowed = match device.name.strip_prefix("bot:") {
+                    Some(bot) => bots::load(home, bot)?.skills,
+                    None => None,
+                };
+                let listed = skills::list(home, allowed.as_deref())
+                    .into_iter()
+                    .map(|s| SkillInfo {
+                        name: s.name,
+                        description: s.description,
+                    })
+                    .collect();
+                return Ok(Outcome::Skills(listed));
+            }
+            Command::SetBotSkills {
+                bot,
+                skills: chosen,
+            } => {
+                no_bot(device, "choose skills")?;
+                if let Some(bad) = chosen.iter().flatten().find(|s| !skills::valid_name(s)) {
+                    bail!("`{bad}` is not a skill's name: 1 to 64 of a-z, 0-9, - and _");
+                }
+                bots::set_skills(home, &bot, chosen)?;
+                self.reload_bots()?;
+            }
             Command::CreateBotFromRole {
                 role,
                 name,
@@ -438,6 +464,7 @@ impl Hub {
             Ok(Outcome::Retrying(seq)) => ServerMessage::Retrying { id, seq },
             Ok(Outcome::Connectors(connectors)) => ServerMessage::Connectors { id, connectors },
             Ok(Outcome::Roles(roles)) => ServerMessage::Roles { id, roles },
+            Ok(Outcome::Skills(skills)) => ServerMessage::Skills { id, skills },
             Ok(Outcome::BotCreated { bot, notes }) => ServerMessage::BotCreated { id, bot, notes },
             Ok(Outcome::SessionOpened { session, unsent }) => ServerMessage::SessionOpened {
                 id,

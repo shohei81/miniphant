@@ -823,6 +823,19 @@ pub fn set_connectors(home: &Path, name: &str, connectors: Option<Vec<String>>) 
     store::write_private(&path, toml::to_string(&manifest)?.as_bytes())
 }
 
+/// Chooses the skills the bot may use; `None` for all, an empty list for
+/// none.
+pub fn set_skills(home: &Path, name: &str, skills: Option<Vec<String>>) -> Result<()> {
+    let path = dir(home, name)?.join("bot.toml");
+    let mut manifest = read_manifest(&path, name)?;
+    manifest.skills = skills.map(|mut chosen| {
+        chosen.sort();
+        chosen.dedup();
+        chosen
+    });
+    store::write_private(&path, toml::to_string(&manifest)?.as_bytes())
+}
+
 pub fn read_instructions(home: &Path, name: &str) -> Result<String> {
     let bot = load(home, name)?;
     Ok(fs::read_to_string(bot.dir.join("BOT.md")).unwrap_or_default())

@@ -60,7 +60,7 @@ use mphant_protocol::{
     Approval, Bot, BotRole, BrowserFrame, ChatMessage, Command, Connector, DiffTurn, EngineChoice,
     EngineUsage, FEATURE_RELAY, FileBody, FileDiff, FileEntry, MAX_ARCHIVE_BYTES,
     MAX_MESSAGE_BYTES, PROTOCOL_VERSION, PairingCode, PairingLink, Question, Refusal, Request,
-    Role, ServerMessage, Session, VoiceSettings,
+    Role, ServerMessage, Session, SkillInfo, VoiceSettings,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -315,6 +315,7 @@ enum Outcome {
     Retrying(u64),
     Connectors(Vec<Connector>),
     Roles(Vec<BotRole>),
+    Skills(Vec<SkillInfo>),
     BotCreated {
         bot: String,
         notes: Vec<String>,
@@ -491,6 +492,7 @@ impl Hub {
                         mode: bot.mode().filter(|_| !modes.is_empty()).map(str::to_owned),
                         modes,
                         active_at: modified(&chat::log_path(&bot.dir)),
+                        skills: bot.skills.clone(),
                     }
                 })
                 .collect()

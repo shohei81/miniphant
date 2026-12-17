@@ -45,7 +45,9 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// - 15: a new session's first message ([`Command::NewSession`] with
 ///   `text`), and what a blocked session asks ([`Command::Question`],
 ///   [`Command::Answer`]).
-pub const PROTOCOL_VERSION: u32 = QUESTION_SINCE;
+/// - 16: skills: listing them ([`Command::Skills`]) and choosing which a
+///   bot may use ([`Bot::skills`], [`Command::SetBotSkills`]).
+pub const PROTOCOL_VERSION: u32 = SKILLS_SINCE;
 
 pub mod mcp;
 pub mod question;
@@ -82,6 +84,10 @@ const FILES_SINCE: u32 = 14;
 /// The version that brought [`Command::Question`], [`Command::Answer`] and
 /// the first message of [`Command::NewSession`].
 const QUESTION_SINCE: u32 = 15;
+
+/// The version that brought [`Command::Skills`] and
+/// [`Command::SetBotSkills`].
+const SKILLS_SINCE: u32 = 16;
 
 /// The most of a file [`Command::ReadFile`] sends; a larger one reads as
 /// [`FileBody::TooLarge`].
@@ -598,6 +604,20 @@ pub struct Bot {
     /// hubs that do not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_at: Option<u64>,
+    /// The skills the bot may use, by [`SkillInfo::name`]. Absent means
+    /// every one the hub has, now and later; that is also what a hub before
+    /// protocol 16 means.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills: Option<Vec<String>>,
+}
+
+/// A skill on the hub: a named procedure, in the `SKILL.md` format, its
+/// bots may follow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillInfo {
+    pub name: String,
+    /// When it applies, as a bot is told it.
+    pub description: String,
 }
 
 /// A permission mode of a bot's harness, in the harness's own words.
@@ -1567,6 +1587,16 @@ pub enum Command {
         bot: String,
         mode: String,
     },
+    /// Lists the skills on the hub, by name; to a bot, those it may use.
+    /// Answered with [`ServerMessage::Skills`]. Read-only devices may ask.
+    Skills,
+    /// Chooses the skills a bot may use, by name; `None` gives it every
+    /// one the hub has, now and later, and an empty list none. Names need
+    /// not be of skills the hub has yet. Bots cannot do this.
+    SetBotSkills {
+        bot: String,
+        skills: Option<Vec<String>>,
+    },
 }
 
 impl Command {
@@ -1614,6 +1644,7 @@ impl Command {
             Self::OpenPane { .. } => OPEN_PANE_SINCE,
             Self::SetBotMode { .. } => BOT_MODE_SINCE,
             Self::Files { .. } | Self::ReadFile { .. } | Self::Diff { .. } => FILES_SINCE,
+            Self::Skills | Self::SetBotSkills { .. } => SKILLS_SINCE,
             _ => 0,
         }
     }
@@ -1889,6 +1920,11 @@ pub enum ServerMessage {
         /// Seconds until the hub gives up on this sign-in.
         expires: u32,
     },
+    /// Answers [`Command::Skills`], by name.
+    Skills {
+        id: u64,
+        skills: Vec<SkillInfo>,
+    },
     Done {
         id: u64,
     },
@@ -2110,6 +2146,7 @@ impl ServerMessage {
             | Self::Untrusted { id, .. }
             | Self::Connectors { id, .. }
             | Self::Roles { id, .. }
+            | Self::Skills { id, .. }
             | Self::BotCreated { id, .. }
             | Self::SessionOpened { id, .. }
             | Self::Question { id, .. }
@@ -2663,7 +2700,7 @@ mod tests {
         assert!(open(None).since() > take.since());
         // A hub that would drop the first message never gets one.
         assert_eq!(open(Some("hi")).since(), QUESTION_SINCE);
-        assert_eq!(QUESTION_SINCE, PROTOCOL_VERSION);
+        assert!(open(Some("hi")).since() <= PROTOCOL_VERSION);
         // A hub before usage would close the connection on it.
         assert!(Command::Usage.since() > NEW_SESSION_SINCE);
         assert!(Command::Usage.since() <= PROTOCOL_VERSION);
@@ -2744,6 +2781,45 @@ mod tests {
                 routines: None,
                 start: false,
             }
+        );
+    }
+
+    #[test]
+    fn skills_are_understood_across_versions() {
+        // A hub before skills lists bots without them: every skill, as
+        // bots always had; and such a bot looks to an older client as
+        // bots always did.
+        let old = r#"{"name":"pal","title":"Pal","engine":"opencode","model":null,"cwd":null,"busy":false,"routines":[]}"#;
+        let bot: Bot = serde_json::from_str(old).unwrap();
+        assert_eq!(bot.skills, None);
+        assert_eq!(serde_json::to_string(&bot).unwrap(), old);
+
+        // An empty list is none, not every one.
+        let none = Command::SetBotSkills {
+            bot: "pal".into(),
+            skills: Some(vec![]),
+        };
+        let json = serde_json::to_string(&none).unwrap();
+        assert_eq!(json, r#"{"type":"set_bot_skills","bot":"pal","skills":[]}"#);
+        assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), none);
+
+        // Neither command goes to a hub that announced less.
+        assert!(Command::Skills.since() > QUESTION_SINCE);
+        assert_eq!(none.since(), Command::Skills.since());
+        assert!(Command::Skills.since() <= PROTOCOL_VERSION);
+
+        let listed = ServerMessage::Skills {
+            id: 3,
+            skills: vec![SkillInfo {
+                name: "inbox".into(),
+                description: "Triage the inbox.".into(),
+            }],
+        };
+        assert_eq!(listed.reply_id(), Some(3));
+        let json = serde_json::to_string(&listed).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ServerMessage>(&json).unwrap(),
+            listed
         );
     }
 }
