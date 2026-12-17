@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use adw::prelude::*;
+use gtk::{gdk, glib};
 
 use crate::app::{self, App};
 use crate::browser;
@@ -46,6 +47,9 @@ pub fn approval_card(
         Some(asked) => card.append(&asked_well(&asked)),
         None if !approval.detail.is_empty() => card.append(&widgets::well(&approval.detail)),
         None => {}
+    }
+    if let Some(picture) = approval.picture.as_ref().and_then(picture) {
+        card.append(&picture);
     }
     let actions = widgets::hbox(8);
     if opens_chat && let Some(bot) = &approval.bot {
@@ -144,4 +148,72 @@ fn asked_well(asked: &browser::Asked) -> gtk::Grid {
         grid.attach(&value, 1, row as i32, 1, 1);
     }
     grid
+}
+
+/// What an approval would act on, as the hub pictured it; `None` when the
+/// JPEG does not decode.
+fn picture(picture: &mphant_protocol::ApprovalPicture) -> Option<gtk::Picture> {
+    let jpeg = decode_base64(&picture.jpeg)?;
+    let texture = gdk::Texture::from_bytes(&glib::Bytes::from_owned(jpeg)).ok()?;
+    let view = gtk::Picture::for_paintable(&texture);
+    view.set_can_shrink(true);
+    view.set_content_fit(gtk::ContentFit::Contain);
+    view.set_halign(gtk::Align::Start);
+    // At most its own size, and never taller than a card should be.
+    let height = picture.height.min(320) as i32;
+    view.set_size_request(-1, height);
+    view.add_css_class("well");
+    widgets::name(&view, "What it would act on");
+    Some(view)
+}
+
+/// Standard, padded base64; `None` on anything else.
+fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let value = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    let last = bytes.len() / 4 - 1;
+    for (index, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+        let pad = chunk.iter().rev().take_while(|&&c| c == b'=').count();
+        if pad > 2 || (pad > 0 && index != last) {
+            return None;
+        }
+        let mut n = 0u32;
+        for &c in &chunk[..4 - pad] {
+            n = n << 6 | value(c)?;
+        }
+        n <<= 6 * pad as u32;
+        let decoded = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+        out.extend_from_slice(&decoded[..3 - pad]);
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_base64;
+
+    #[test]
+    fn decodes_padded_base64_and_refuses_the_rest() {
+        assert_eq!(decode_base64("/9j/4A==").unwrap(), [0xff, 0xd8, 0xff, 0xe0]);
+        assert_eq!(decode_base64("TWFu").unwrap(), b"Man");
+        assert_eq!(decode_base64("TWE=").unwrap(), b"Ma");
+        assert!(decode_base64("TWE").is_none());
+        assert!(decode_base64("TW=u").is_none());
+        assert!(decode_base64("TQ==TWFu").is_none());
+        assert!(decode_base64("T*Fu").is_none());
+        assert!(decode_base64("").is_none());
+    }
 }

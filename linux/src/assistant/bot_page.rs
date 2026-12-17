@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::glib;
-use mphant_protocol::{Bot, Command, Connector, ConnectorState, ServerMessage};
+use mphant_protocol::{Bot, Command, Connector, ConnectorState, ServerMessage, SkillInfo};
 
 use super::{group, schedule};
 use crate::app::App;
@@ -29,7 +29,15 @@ struct BotPage {
     /// bots says the same.
     chosen: RefCell<Option<Option<Vec<String>>>>,
     filling: Cell<bool>,
+    /// The hub's skills; `None` until it answered, or always on a hub
+    /// before protocol 16.
+    skills: RefCell<Option<Result<Vec<SkillInfo>, String>>>,
+    /// The skills it may follow as this page last set them, like `chosen`.
+    chosen_skills: RefCell<Option<Option<Vec<String>>>>,
 }
+
+/// The protocol version that brought skills.
+const SKILLS_SINCE: u32 = 16;
 
 pub fn bot_page(app: &Rc<App>, bot: BotRef) {
     let Some(found) = app
@@ -51,6 +59,8 @@ pub fn bot_page(app: &Rc<App>, bot: BotRef) {
         role_title: RefCell::default(),
         chosen: RefCell::default(),
         filling: Cell::new(false),
+        skills: RefCell::default(),
+        chosen_skills: RefCell::default(),
     });
     let held = RefCell::new(Some(page.clone()));
     page.sheet.dialog.connect_closed(move |_| {
@@ -77,6 +87,18 @@ impl BotPage {
                 page.fill(app);
             },
         );
+        if self.has_skills(app) {
+            let weak = Rc::downgrade(self);
+            app.call(&self.bot.machine, Command::Skills, move |app, answer| {
+                let Some(page) = weak.upgrade() else { return };
+                *page.skills.borrow_mut() = Some(match answer {
+                    Ok(ServerMessage::Skills { skills, .. }) => Ok(skills),
+                    Ok(_) => Err(String::new()),
+                    Err(why) => Err(why),
+                });
+                page.fill(app);
+            });
+        }
         let weak = Rc::downgrade(self);
         let command = Command::Instructions {
             bot: self.bot.bot.clone(),
@@ -266,6 +288,11 @@ impl BotPage {
         // What it may touch.
         content.append(&self.touch_section(app, &bot, control, &machine_name));
 
+        // The skills it may follow, on a hub that has them.
+        if self.has_skills(app) {
+            content.append(&self.skills_section(app, &bot, control, &machine_name));
+        }
+
         // Instructions.
         let instructions = self
             .instructions
@@ -343,6 +370,124 @@ impl BotPage {
             ));
         }
         self.sheet.cancel("Close");
+    }
+
+    /// Whether the bot's machine speaks a protocol with skills.
+    fn has_skills(&self, app: &Rc<App>) -> bool {
+        app.state
+            .borrow()
+            .machine(&self.bot.machine)
+            .is_some_and(|m| m.protocol >= SKILLS_SINCE)
+    }
+
+    /// The skills it may follow: every one, or a switch each.
+    fn skills_section(
+        self: &Rc<Self>,
+        app: &Rc<App>,
+        bot: &Bot,
+        control: bool,
+        machine: &str,
+    ) -> gtk::Box {
+        const TITLE: &str = "Skills it may follow";
+        let all = match self.skills.borrow().as_ref() {
+            None => {
+                let section = widgets::vbox(8);
+                section.append(&widgets::label(TITLE, &["label"]));
+                section.append(&widgets::loading_line("Asking the hub"));
+                return section;
+            }
+            Some(Err(why)) => {
+                let section = widgets::vbox(8);
+                section.append(&widgets::label(TITLE, &["label"]));
+                if !why.is_empty() {
+                    section.append(&widgets::error_line(why));
+                }
+                return section;
+            }
+            Some(Ok(all)) => all.clone(),
+        };
+        if all.is_empty() {
+            return widgets::settings_section(
+                TITLE,
+                &[widgets::settings_row(
+                    &format!("{machine} has no skills yet."),
+                    "",
+                    None,
+                )],
+            );
+        }
+        let chosen = self
+            .chosen_skills
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| bot.skills.clone());
+        let switch_row = |title: &str, detail: &str, on: bool, set: Box<dyn Fn(bool)>| {
+            let switch = gtk::Switch::new();
+            switch.set_active(on);
+            switch.set_sensitive(control);
+            widgets::name(&switch, title);
+            switch.connect_active_notify(move |s| set(s.is_active()));
+            widgets::settings_row(title, detail, Some(switch.upcast_ref()))
+        };
+        let mut rows: Vec<gtk::Widget> = Vec::new();
+        let names: Vec<String> = all.iter().map(|s| s.name.clone()).collect();
+        let (weak, app_weak) = (Rc::downgrade(self), Rc::downgrade(app));
+        rows.push(switch_row(
+            "Every skill on this machine",
+            "Also what is added later",
+            chosen.is_none(),
+            Box::new(move |on| {
+                if let (Some(page), Some(app)) = (weak.upgrade(), app_weak.upgrade()) {
+                    page.choose_skills(&app, (!on).then(|| names.clone()));
+                }
+            }),
+        ));
+        if let Some(chosen) = &chosen {
+            for skill in &all {
+                let (weak, app_weak, name, now) = (
+                    Rc::downgrade(self),
+                    Rc::downgrade(app),
+                    skill.name.clone(),
+                    chosen.clone(),
+                );
+                rows.push(switch_row(
+                    &skill.name,
+                    &skill.description,
+                    chosen.contains(&skill.name),
+                    Box::new(move |on| {
+                        if let (Some(page), Some(app)) = (weak.upgrade(), app_weak.upgrade()) {
+                            let mut next: Vec<String> =
+                                now.iter().filter(|n| **n != name).cloned().collect();
+                            if on {
+                                next.push(name.clone());
+                            }
+                            page.choose_skills(&app, Some(next));
+                        }
+                    }),
+                ));
+            }
+        }
+        widgets::settings_section(TITLE, &rows)
+    }
+
+    fn choose_skills(self: &Rc<Self>, app: &Rc<App>, skills: Option<Vec<String>>) {
+        if self.filling.get() {
+            return;
+        }
+        *self.chosen_skills.borrow_mut() = Some(skills.clone());
+        let command = Command::SetBotSkills {
+            bot: self.bot.bot.clone(),
+            skills,
+        };
+        let weak = Rc::downgrade(self);
+        app.call(&self.bot.machine, command, move |app, answer| {
+            let Some(page) = weak.upgrade() else { return };
+            if let Err(why) = answer {
+                *page.chosen_skills.borrow_mut() = None;
+                page.sheet.fail(&why);
+            }
+            page.fill(app);
+        });
     }
 
     /// Whether the bot has a browser: it is open, or the machine has the
