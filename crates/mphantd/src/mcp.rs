@@ -388,22 +388,40 @@ pub(crate) fn refusal(
     }
     .unwrap_or_default();
     Some(refused(
-        home, kind, name, bot, reason, &tools, &redirects, secret,
+        home,
+        &Registration {
+            kind,
+            name,
+            bot,
+            tools: &tools,
+            redirects: &redirects,
+            secret,
+        },
+        reason,
     ))
 }
 
+/// A client's registration as at hand: what makes it again as it was.
+pub struct Registration<'a> {
+    /// `token` or `oauth`.
+    pub kind: &'a str,
+    pub name: &'a str,
+    pub bot: &'a str,
+    pub tools: &'a [String],
+    pub redirects: &'a [String],
+    pub secret: bool,
+}
+
 /// The refusal of a client whose registration is at hand, for `reason`.
-#[allow(clippy::too_many_arguments)]
-pub fn refused(
-    home: &Path,
-    kind: &str,
-    name: &str,
-    bot: &str,
-    reason: String,
-    tools: &[String],
-    redirects: &[String],
-    secret: bool,
-) -> Refusal {
+pub fn refused(home: &Path, registration: &Registration, reason: String) -> Refusal {
+    let &Registration {
+        kind,
+        name,
+        bot,
+        tools,
+        redirects,
+        secret,
+    } = registration;
     Refusal {
         name: name.to_owned(),
         bot: bot.to_owned(),

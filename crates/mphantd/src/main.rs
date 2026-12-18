@@ -123,13 +123,15 @@ fn standing(
     };
     let refusal = mcp::refused(
         home,
-        kind,
-        name,
-        bot,
+        &mcp::Registration {
+            kind,
+            name,
+            bot,
+            tools,
+            redirects,
+            secret,
+        },
         format!("{e:#}"),
-        tools,
-        redirects,
-        secret,
     );
     // `bots::bound` refused it; only the label comes from here.
     let state = if refusal.gone {

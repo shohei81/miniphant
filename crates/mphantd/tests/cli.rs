@@ -214,13 +214,15 @@ fn refusal_fix(home: &Home, kind: &str, client: &str, bot: &str, gone: bool) -> 
     };
     let refusal = mphantd::mcp::refused(
         &home.mphant(),
-        kind,
-        client,
-        bot,
+        &mphantd::mcp::Registration {
+            kind,
+            name: client,
+            bot,
+            tools: &["remember".to_owned()],
+            redirects: &redirects,
+            secret: oauth,
+        },
         String::new(),
-        &["remember".to_owned()],
-        &redirects,
-        oauth,
     );
     let redirect = if oauth {
         " --redirect 'https://agent.example/cb?a=1&b=2' --secret"

@@ -226,13 +226,15 @@ impl McpClient {
             .map(|e| {
                 mcp::refused(
                     home,
-                    kind,
-                    &name,
-                    &bot,
+                    &mcp::Registration {
+                        kind,
+                        name: &name,
+                        bot: &bot,
+                        tools,
+                        redirects,
+                        secret,
+                    },
                     format!("{e:#}"),
-                    tools,
-                    redirects,
-                    secret,
                 )
             });
         Self {
