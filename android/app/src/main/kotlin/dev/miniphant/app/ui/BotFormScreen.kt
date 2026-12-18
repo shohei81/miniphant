@@ -188,13 +188,14 @@ fun BotFormScreen(
                             hubs.setSecret(machine.id, engine, secret)
                             apiKey.clearText()
                         }
-                        val key = BotKey(machine.id, editing ?: name.trim())
                         val chosenModel = model.trim().takeIf { provider && it.isNotEmpty() }
                         val chosenCwd = cwd.trim().ifEmpty { null }
-                        if (editing == null) {
-                            hubs.createBot(key, title.trim(), engine, chosenModel, chosenCwd, text.orEmpty())
+                        val key = if (editing == null) {
+                            hubs.createBot(machine.id, name.trim(), title.trim(), engine, chosenModel, chosenCwd, text.orEmpty())
                         } else {
-                            hubs.editBot(key, title.trim(), engine, chosenModel, chosenCwd, text.orEmpty())
+                            BotKey(machine.id, editing).also {
+                                hubs.editBot(it, title.trim(), engine, chosenModel, chosenCwd, text.orEmpty())
+                            }
                         }
                         // Only where the hub offers the choice, and only a change.
                         val choice = if (everyConnector) null else chosenConnectors

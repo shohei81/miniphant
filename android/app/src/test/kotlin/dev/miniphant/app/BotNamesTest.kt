@@ -22,6 +22,17 @@ class BotNamesTest {
     }
 
     @Test
+    fun a_made_bot_is_the_one_the_hub_lists() {
+        // Listed as sent: that is the bot, whatever else is new.
+        assertEquals("pal", madeBotName("pal", listOf("mail"), listOf("mail", "pal", "news")))
+        // Listed under another name: the one bot that is new.
+        assertEquals("pal", madeBotName("Pal ", listOf("mail"), listOf("mail", "pal")))
+        // Not listed yet, or several new ones: the name sent.
+        assertEquals("pal", madeBotName("pal", listOf("mail"), listOf("mail")))
+        assertEquals("pal", madeBotName("pal", emptyList(), listOf("a", "b")))
+    }
+
+    @Test
     fun a_taken_or_empty_name_is_refused_before_start() {
         assertEquals(NameProblem.Empty, nameProblem("  ", emptyList()))
         assertEquals(NameProblem.Taken("pal"), nameProblem("Pal", listOf("pal")))

@@ -558,15 +558,29 @@ class HubRepository(
         start: Boolean,
     ): CreatedBot = hub(machineId).createBotFromRole(role, name, title, engine, null, about, routines, start)
 
+    /**
+     * Makes a bot asked to be called [name] and returns it as the hub lists
+     * it, which what the hub warned about it is kept under.
+     */
     @Throws(HubException::class)
     suspend fun createBot(
-        bot: BotKey,
+        machineId: String,
+        name: String,
         title: String,
         engine: String,
         model: String?,
         cwd: String?,
         instructions: String,
-    ) = warned(bot, hub(bot.machineId).createBot(bot.name, title, engine, model, cwd, instructions))
+    ): BotKey {
+        val before = botNames(machineId)
+        val warning = hub(machineId).createBot(name, title, engine, model, cwd, instructions)
+        val bot = BotKey(machineId, madeBotName(name, before, botNames(machineId)))
+        warned(bot, warning)
+        return bot
+    }
+
+    private fun botNames(machineId: String): List<String> =
+        state.value.find { it.id == machineId }?.bots.orEmpty().map { it.name }
 
     /** Replaces everything about [bot] but its name, memory, routines and conversation. */
     @Throws(HubException::class)

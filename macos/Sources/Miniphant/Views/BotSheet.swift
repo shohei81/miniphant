@@ -1,4 +1,5 @@
 import HubSession
+import ImportRules
 import MphantFFI
 import SwiftUI
 
@@ -266,11 +267,14 @@ struct BotSheet: View {
                 }
                 switch request {
                 case .create, .named:
-                    let name = name.trimmingCharacters(in: .whitespaces)
+                    let sent = name.trimmingCharacters(in: .whitespaces)
+                    let before = Set(machine.bots.map(\.name))
                     let warning = try await machine.createBot(
-                        name: name, title: title, engine: engine,
+                        name: sent, title: title, engine: engine,
                         model: isProvider ? modelName : nil, cwd: cwd.isEmpty ? nil : cwd,
                         instructions: instructions)
+                    let name = madeBotName(
+                        sent: sent, before: before, after: machine.bots.map(\.name))
                     model.botWarning = warning.map {
                         (BotRef(machine: machine.id, bot: name), $0)
                     }

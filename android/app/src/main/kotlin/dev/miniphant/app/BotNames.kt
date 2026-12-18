@@ -25,6 +25,18 @@ fun botName(title: String): String? {
     return name.toString().take(32).trimEnd('-').ifEmpty { null }
 }
 
+/**
+ * The name the hub keeps for a bot this phone asked to be called [sent], read
+ * from the hub's bot list: [sent] when [after] has it, else the one name in
+ * [after] that was not [before], else [sent]. The hub keeps names as sent;
+ * reading the list keeps what is said about the bot, such as the hub's
+ * warning, on the bot the hub made.
+ */
+fun madeBotName(sent: String, before: Collection<String>, after: Collection<String>): String {
+    if (sent in after) return sent
+    return after.filter { it !in before }.singleOrNull() ?: sent
+}
+
 /** Why a new bot cannot be titled so, before the hub is asked. */
 sealed interface NameProblem {
     data object Empty : NameProblem

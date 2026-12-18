@@ -20,6 +20,17 @@ public func botName(for title: String) -> String? {
     return name.isEmpty ? nil : name
 }
 
+/// The name the hub keeps for a bot this device asked to be called `sent`,
+/// read from the hub's bot list: `sent` when the list has it, else the one
+/// name listed `after` the bot was made that was not `before`, else `sent`.
+/// The hub keeps names as sent; reading the list keeps what is said about
+/// the bot, such as the hub's warning, on the bot the hub made.
+public func madeBotName(sent: String, before: Set<String>, after: [String]) -> String {
+    if after.contains(sent) { return sent }
+    let new = after.filter { !before.contains($0) }
+    return new.count == 1 ? new[0] : sent
+}
+
 /// Why a new bot cannot be called `title` on a machine whose bots have the
 /// names `taken`, or `nil` when it can.
 public func botNameProblem(_ title: String, taken: Set<String>) -> String? {
