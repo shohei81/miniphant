@@ -243,8 +243,9 @@ its screen. `sessions --json` prints one answer, so it is refused with
 
 `mph` exits 0 when it did what was asked and 1 when it could not (not
 logged in, the hub unreachable or refusing, or answering with something
-other than what the command asked for: `mph: the voice answered with
-Done`), with `mph: <why>` on standard error. A command given arguments it
+other than what the command asked for: `mph: unexpected data from the hub:
+the voice answered with Done { … }`), with `mph: <why>` on standard error.
+A command given arguments it
 does not take exits 2 with nothing on
 standard output; standard error says why and shows only that command's
 lines of the usage: ``mph bots: unknown option `--yaml` ``, then `usage:`
@@ -580,7 +581,7 @@ the form holds.
 
 ```sh
 mph bot browser pal --watch frames/        # a picture per change, as JPEG files
-mph bot browser pal --take-over            # use it yourself: click X Y, type TEXT, key Enter, open URL
+mph bot browser pal --take-over            # use it yourself: click X Y, type TEXT, key Enter, scroll X Y DY, open URL
 mph bot browser pal --forget               # close it and delete its profile
 ```
 
