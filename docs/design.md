@@ -414,12 +414,27 @@ when it is done, or the text it said (a warning about the bot it made or
 changed). A refusal is `HubError::Refused` in the hub's words; an answer
 of the wrong kind is always a `Protocol` error, where some commands used
 to take it for an empty list or a refusal. The FFI only turns the readings
-into its UniFFI records (`From` impls, each tested). In `mph`, making a
-bot from a role, the connector list, connector sign-in and the skills read
-their answers through one helper (`reply` in `main.rs`): a refusal is an
-error in the hub's words, and any other unexpected answer is `unexpected
-answer: …`, naming it. The rest (voice, engines, roles, history, call,
-inbox and notify's fallback) still ignore an answer of another kind.
+into its UniFFI records (`From` impls, each tested). `create_bot` and
+`edit_bot` return that warning (e.g. the engine is not installed; the bot
+is made or changed all the same), which the Mac and Android apps show
+above the bot's conversation until dismissed; iOS has no bot editor, and
+the Linux app does not show it.
+
+The readings are public (`mphant_client::replies`), each a function over
+the hub's answer, for a caller that sends through a `Connection`. Every
+`mph` command reads its answer through them, with one of two helpers in
+`main.rs`. With `reply`, a refusal is an error in the hub's words and an
+answer of another kind an error naming it ("the skills answered with
+Done"): making a bot from a role, the connector list, connector sign-in
+and its finish, and the skills. With `lenient`, a refusal is still an
+error, but an answer of another kind passes as it always has, so no exit
+code changed: voice, engines, roles and chat's history print nothing for
+it, `bot retry` waits on, notify's fallback names no notice, and every
+command sent through `call` (the rest: browser, instructions, memory and
+notes, bot new, edit, stop, details, new chat and remove, routines, apps,
+approvals, connector and skill switches, `mph mcp`) takes it for done.
+`inbox` reads each session's screen likewise (`screen`): a refusal says
+why it cannot be read, another answer leaves it blank.
 
 **Keep-alive.** `mphant_client::Client` pings the hub after 20 s without a
 word from it, and counts the connection as lost when 10 s more pass without
