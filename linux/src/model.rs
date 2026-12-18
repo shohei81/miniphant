@@ -668,6 +668,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_bot_that_leaves_the_list_takes_its_warning_with_it() {
+        let bot = |name: &str| -> Bot {
+            serde_json::from_value(serde_json::json!({
+                "name": name, "title": name, "engine": "codex", "busy": false, "routines": []
+            }))
+            .unwrap()
+        };
+        let mut m = Machine::new("hub".into(), None);
+        m.apply_bots(vec![bot("pal"), bot("scribe")]);
+        m.chat("pal").warning = Some("Acts without asking".into());
+        m.chat("scribe").warning = Some("Reads everything".into());
+        m.apply_bots(vec![bot("scribe")]);
+        assert_eq!(m.chats.get("pal").and_then(|c| c.warning.as_ref()), None);
+        // A bot made again under the same name starts without the old warning.
+        m.apply_bots(vec![bot("pal"), bot("scribe")]);
+        assert_eq!(m.chat("pal").warning, None);
+        assert_eq!(m.chat("scribe").warning.as_deref(), Some("Reads everything"));
+    }
+
+    #[test]
     fn ages_count_in_the_largest_whole_unit() {
         assert_eq!(age(30), "now");
         assert_eq!(age(4 * 60 + 59), "4m");
