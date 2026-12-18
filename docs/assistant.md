@@ -8,7 +8,8 @@ that says what it knows, what it does by itself and what it may touch.
 
 What the hub does is built (role templates, `Roles`, `CreateBotFromRole`,
 `mph bot new --role`, the default engine, the shared rules every bot is
-told). The screens are for the apps to build; the last section lists them.
+told), and so are the first run and the bot page in the Mac, Android and
+Linux apps; the last section says what is left.
 
 ## Bot or session: what the user sees
 
@@ -276,8 +277,8 @@ questions, small plans.
   on my mind this week, then turn my answer into a short list of what to do
   first, and offer reminders for the rest."
 
-"Assistant" is also the role behind "Something else" in the first run: the
-user's own words are added to its instructions.
+"Assistant" is also the role behind "No starting point" in the first run:
+what the user said the bot should be like is added to its instructions.
 
 ## What every bot is told
 
@@ -304,34 +305,40 @@ waits for the user, whatever a bot was told
 
 ## First run
 
-The first run is the same on every device. Every step is one view with one
+The first run is the same in the Mac, Android and Linux apps. Every step is one view with one
 primary button; the engine is not shown unless no engine is ready.
 
-1. **"What do you want help with?"** A list of rows, one per role: title,
-   summary as the second line. The last row is "Something else", which
-   opens one field: "In a few words, what should it help with?"
-2. **Connect.** "Secretary works best with:" the role's connectors as
+1. **"What should your bot be called?"** Its name, checked against the
+   bots the machine has, and an optional "What should it be like?" (brief,
+   cheerful, plain words).
+2. **A starting point.** A list of rows, one per role: title, summary as
+   the second line. Then "No starting point" (just its name and what it
+   should be like) and, from New bot, "Blank": the form for a bot of one's
+   own (a name, an engine and instructions).
+3. **Connect.** "Secretary works best with:" the role's connectors as
    settings rows, each with its state (Added, or an Add button that runs the
    connector's own add and sign-in flow from #17). Primary button: Continue.
    Plain button: Skip. Nothing here is required.
-3. **By itself.** "It will also do this by itself:" each routine as a row
+4. **By itself.** "It will also do this by itself:" each routine as a row
    with its schedule ("Weekdays at 08:00"), the instruction as the second
    line, and a switch, on. Primary button: Start.
-4. **The chat.** The bot exists, and its chat opens on the first thing being
+5. **The chat.** The bot exists, and its chat opens on the first thing being
    done: the instruction shows as the user's message, the bot's tool steps
    and its answer follow. If it asks something (the "without connectors"
    tasks start with questions), the user answers in the composer, and the
    bot finishes with the plan or list it promised.
 
-Start sends one `CreateBotFromRole` with `start: true`. The app does not
-pick a name, a title or an engine: the hub names the bot after the role
-(`secretary`, then `secretary-2`, …), titles it after the role, chooses the
-engine, sets the routines that were left on and the role's connectors, and
-says the first thing. When the first thing fails (the engine needs signing
-in, say) the chat shows the problem with what helps, as for any message,
-and Try again repeats it.
+Start sends one `CreateBotFromRole` with `start: true`, the name the user
+gave as its `title` and a `name` made from it, and what it should be like
+as `about`. The app does not pick an engine: the hub chooses it, sets the
+routines that were left on and the role's connectors, and says the first
+thing. Without a name or title in the request the hub names the bot after
+the role (`secretary`, then `secretary-2`, …) and titles it after the
+role. When the first thing fails (the engine needs signing in, say) the
+chat shows the problem with what helps, as for any message, and Try again
+repeats it.
 
-When no engine is ready on the hub, step 3's Start is replaced by "Choose
+When no engine is ready on the hub, step 4's Start is replaced by "Choose
 what answers", the only place the first run shows engines: the list from
 `Engines` with what each needs (install, sign in, a key).
 
@@ -359,7 +366,8 @@ unless the request names one:
    ready now: the person who made a bot with Claude Code gets Claude Code
    again, the one who uses DeepSeek gets DeepSeek with the same model.
 2. Otherwise the first harness the hub can make ask before it acts and that
-   is installed, in the hub's order: OpenCode, Codex, Claude Code, omp.
+   is installed, in the hub's order: OpenCode, Codex, Claude Code, omp,
+   Grok Build.
 3. Otherwise there is none: the bot is not made, and the hub answers with
    one sentence saying so and what helps; the apps then show the engine list
    (first run, above).
@@ -371,19 +379,17 @@ by hand, so a hub set up with its own provider keeps using it.
 A provider is never chosen without a bot that already uses it, because the
 hub does not know which model to ask for.
 
-What this costs today: a harness bot uses connectors by running `mph app
-call`, and every harness in its asking mode asks before running a command,
-so a harness assistant asks before each look at the mail. A provider bot
-gets connectors as tools and asks only for what sends, shares or deletes.
-The fix for harnesses is to give them the hub's tools as an MCP server in
-`session/new`, designed in [computer-use.md](computer-use.md#one-interface);
-until then a provider is the smoother engine for an assistant, and the app
-may say so in the engine select.
+A harness bot gets its connectors as tools of the hub's MCP server
+(`mph mcp`, listed in `session/new`), and each harness that asks is told to
+leave those tools to the hub ([engines.md](engines.md#tools-over-mcp)), so
+a harness assistant looks at the mail without asking and, like a provider
+bot, asks only for what sends, shares or deletes. Codex alone asks once
+itself before such a call, then the hub asks.
 
 ## Protocol and command line
 
-Protocol version 5 (`PROTOCOL_VERSION`); a client does not send these to a
-hub that announced less.
+Since protocol version 5 (`PROTOCOL_VERSION`); a client does not send these
+to a hub that announced less.
 
 - `Command::Roles` → `ServerMessage::Roles { roles: Vec<BotRole> }`, open to
   read-only devices. A `BotRole` has `name`, `title`, `summary`,
@@ -394,7 +400,7 @@ hub that announced less.
   routines, start }`: everything but `role` is optional. `name` defaults to
   the role's name (with `-2`, `-3`, … when taken), `title` to the role's
   title, the engine as above. `about` is the user's own words, added to the
-  instructions as a last line, "What I want help with, in my words: …".
+  instructions as a last line, "What I want from you, in my words: …".
   `routines` names the role's routines to make; absent makes them all.
   `start` has the bot do the first thing. Answered with
   `ServerMessage::BotCreated { bot, notes }`: the bot's name and sentences
@@ -412,11 +418,10 @@ mph bot new helper --role assistant --about "my parents' paperwork"
 
 `mph bot new` without `--role` still needs an engine and works as before.
 
-## What the apps have to build
+## In the apps
 
-On Mac, Android and Linux (#17 for connectors, these for #6):
-
-- The first run above, shown when a hub has no bots and from New bot.
-- The bot page above; the bot's row and header without engine names.
-- New bot starts from the role list too; "Blank" at the end keeps today's
-  form (name, engine, instructions) for people who want it.
+The Mac, Android and Linux apps have the first run above, shown when a
+machine has no bots and from New bot, with "Blank" at the end of the role
+list for the form of a bot of one's own (name, engine, instructions), and
+the bot page above. The iOS app has neither yet: it opens the bots a hub
+already has.

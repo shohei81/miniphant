@@ -7,7 +7,7 @@ guessing by kind or name, and the conformance suite that checks it.
 
 ## Kinds
 
-Engines are listed in `crates/mphantd/src/bots.rs`: `HARNESSES` (name,
+Engines are listed in `crates/mphantd/src/engines.rs`: `HARNESSES` (name,
 title, ACP command), `PROVIDERS` (name, title, OpenAI-compatible base
 address, whether a key is needed) and `REMOTES` (name, title, base
 address). A `bot.toml` may name one of them or give its own `command` (a
@@ -29,10 +29,11 @@ on the kind; everything else asks for capabilities.
 ## What an engine is given
 
 - **Harness**: `initialize` with protocol version 1 and *no* client
-  capabilities — no file system, no terminal (`acp.rs` ~line 101: the
-  hub's files are not the bot's). Then `session/resume`, else
-  `session/load`, with the id kept in `<bot>/session`, else `session/new`
-  (`acp.rs` ~line 220), with `cwd` = the bot's working directory and one
+  capabilities — no file system, no terminal (`acp.rs`
+  `Agent::start_within`: the hub's files are not the bot's). Then
+  `session/resume`, else `session/load`, with the id kept in
+  `<bot>/session`, else `session/new` (`acp.rs` `Agent::open`), with
+  `cwd` = the bot's working directory and one
   MCP server, the hub's own tools (see [Tools over MCP](#tools-over-mcp)),
   on every one of the three. Where the harness has a mode in which it asks
   before acting, `session/set_mode` puts every session in it before the
@@ -45,10 +46,10 @@ on the kind; everything else asks for capabilities.
   (`handover::compose`). Later prompts carry only the user's message.
   Environment: `MPHANT_HOME` and `MPHANT_BOT`, so the harness reaches the
   hub through `mph` as device `bot:<name>`, and what makes the harness ask
-  (`bots.rs` `HARNESSES`).
+  (`engines.rs` `HARNESSES`).
 - **Provider**: the instructions as a system message, at most
   `MAX_CONTEXT` (60) earlier messages, and the tools from
-  `Hub::tools_for_models` (`provider.rs` ~line 416): the hub's own tools
+  `Hub::tools_for_models` (`provider.rs`): the hub's own tools
   and each connected app's tools. No shell, no files.
 - **Remote agent**: a session opened with no environment (no sandbox), and
   either a saved agent (`agent_id` in `bot.toml`) as it was saved, or an
@@ -69,7 +70,7 @@ Everything becomes `ChatMessage`s through `chat::Reply`:
   `completed` whose `rawOutput` carries a non-zero exit code (OpenCode's
   `metadata.exit`, Grok Build's `Bash` `exit_code`)
   (`Reply::action`);
-- an ACP `session/request_permission` (`chat.rs` ~line 1180) or a provider
+- an ACP `session/request_permission` (`chat.rs` `prompt_harness`) or a provider
   tool that needs approval → an `Approval` the user decides; the answer
   picks the agent's allow-once/reject option (`acp::option`). A harness
   asks only what its permission mode makes it ask; the hub chooses that
@@ -139,7 +140,7 @@ Everything becomes `ChatMessage`s through `chat::Reply`:
 
 Whether a harness bot asks before it acts depends on the harness's own
 permission mode (#27). The hub sets the strictest mode that still lets the
-harness work, from `bots.rs` `HARNESSES` (`asks`, `modes`, `env`, flags in
+harness work, from `engines.rs` `HARNESSES` (`asks`, `modes`, `env`, flags in
 `command`):
 
 - `chat.rs` `start_harness` starts the harness with that environment, opens
@@ -166,7 +167,7 @@ What each adapter offered at `session/new`, and what the hub sets
 | --- | --- | --- | --- |
 | Codex (`codex-acp` 2.13.0, codex-cli 0.174.0) | `read-only`, `workspace-write`, `agent` ("Auto review"), `agent-full-access`; the same as the `mode` config option | `agent` | `INITIAL_AGENT_MODE=read-only`, then `session/set_mode` `read-only` |
 | Claude Code (`claude-agent-acp` 0.117.0, Claude Code 2.1.345) | `default` ("Manual"), `acceptEdits`, `plan`, `auto`, `bypassPermissions` | the user's `permissions.defaultMode` (`auto` here), or the mode a resumed session had | `session/set_mode` `default`; `plan` is accepted too |
-| OpenCode 1.19.6 | no `modes`; a `mode` config option `build` / `plan`, which picks an agent, not permissions | `build` | `OPENCODE_PERMISSION` (`OPENCODE_ASKS` in `bots.rs`) |
+| OpenCode 1.19.6 | no `modes`; a `mode` config option `build` / `plan`, which picks an agent, not permissions | `build` | `OPENCODE_PERMISSION` (`OPENCODE_ASKS` in `engines.rs`) |
 | omp 19.4.11 | `default`, `plan` | `default` | `omp acp --approval-mode always-ask`, and `elicitation.form` in the client capabilities |
 | Grok Build 2.0.21 (recorded 2026-12-17) | `default` ("Agent"), `plan`, `ask` ("Ask"): agents, not permission modes | `default`; its permission mode, which ACP does not show, is `ask` unless the user's settings say otherwise (here `auto`, from Claude Code's `defaultMode`) | `grok --permission-mode default … agent --no-leader stdio` with `GROK_AUTO_PERMISSION_MODE=false` |
 
@@ -336,7 +337,8 @@ connector the bot may use) as MCP tools: `session/new`, `session/load` and
   call (`notifications/cancelled`) closes its connection to the hub, which
   withdraws the approval.
 - **The harness's own asking.** The hub tells a harness that asks before
-  acting that these tools need no asking of its own (`Trust` in `bots.rs`):
+  acting that these tools need no asking of its own (`trust` in
+  `engines.rs` `HARNESSES`, a `bots::Trust`):
   OpenCode by `"miniphant_*": "allow"` in `OPENCODE_ASKS`, Claude Code by
   `_meta.claudeCode.options.allowedTools: ["mcp__miniphant"]`, omp by a
   settings overlay (`<bot>/.mphant/approvals.yml`, `--config`) allowing each
@@ -492,7 +494,7 @@ status ends in, and what an MCP item looks like after a denial).
 
 They are derived from the kind in `bots::capabilities`, because today every
 harness is run the same way and every provider the same way, except
-`asks_before_acting`, which is per harness (`bots.rs` `HARNESSES`, or
+`asks_before_acting`, which is per harness (`engines.rs` `HARNESSES`, or
 `asking_mode` for a harness given by `command`), and for a remote agent
 depends on whether it is a saved agent ([Remote agents](#remote-agents)).
 `Engines` lists `openai-agents` as the apps make it, from a model. An app
@@ -510,13 +512,13 @@ Voice is not an engine capability: calls use the hub's voice model
 
 | Where | What | Now |
 | --- | --- | --- |
-| `voice.rs` ~261 | what a call tells the voice model the bot can do at its desk, by kind | `capabilities().shell` |
-| `archive.rs` 534 | ask before importing files into a harness's directory, by kind (`Foreign::harness`) | `capabilities().files`; `Foreign::harness` removed |
-| `chat.rs` 883/920 | start an ACP agent or load a model | stays: this is the transport, not a capability |
-| `chat.rs` 88 | `engine.json` records a model only for a provider | stays: a harness keeps its model in its own settings |
-| `bots.rs` 572 | readiness: harness installed / provider key stored | stays; sent as `ready` |
+| `voice.rs` `instructions` | what a call tells the voice model the bot can do at its desk, by kind | `capabilities().shell` |
+| `archive.rs` `unpack` | ask before importing files into a harness's directory, by kind (`Foreign::harness`) | `capabilities().files`; `Foreign::harness` removed |
+| `chat.rs` `Hub::turn` | start an ACP agent or load a model | stays: this is the transport, not a capability |
+| `chat.rs` `Label` | `engine.json` records a model only for a provider or a remote agent | stays: a harness keeps its model in its own settings |
+| `bots.rs` `engines` | readiness: harness installed / provider or remote agent key stored | stays; sent as `ready` |
 | `mphant-ffi` `EngineChoice.provider` | the apps ask for a model name for a provider | stays: a provider needs a model |
-| `voice.rs` 124 | `openai` / `xai` known by name for voice | voice providers, a separate table; not an engine |
+| `voice.rs` `provider` | `openai` / `xai` known by name for voice | voice providers, a separate table; not an engine |
 
 No engine is special-cased by its name in the hub. The apps should show
 capabilities instead of describing engines by kind.
@@ -596,7 +598,7 @@ MPH_CONFORMANCE=opencode cargo test -p mphantd --test hub conformance::real \
   -- --ignored --test-threads=1
 ```
 
-`MPH_CONFORMANCE` is the engine's name in `bots.rs` `HARNESSES` (`opencode`,
+`MPH_CONFORMANCE` is the engine's name in `engines.rs` `HARNESSES` (`opencode`,
 `claude`, `codex`, `omp`, …). Each case makes a hub of its own under
 `TMPDIR` and a bot `pal` working in a throwaway directory there; the hub's
 herdr socket is in that directory too, and `HERDR_SOCKET_PATH` keeps the

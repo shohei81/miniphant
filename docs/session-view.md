@@ -55,7 +55,7 @@ in `session.snapshot`:
 
 herdr keeps a **path** only for omp and pi; for every other harness it keeps
 the **session id** even when the hook sent a path too
-(`agent_resume.rs` `session_ref_from_report`). So the hub finds Claude
+(herdr's own `agent_resume.rs` `session_ref_from_report`). So the hub finds Claude
 Code's and Codex's files from the id.
 
 | Harness | Reported | When (observed) |
