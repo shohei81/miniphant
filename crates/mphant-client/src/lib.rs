@@ -547,7 +547,19 @@ impl Connection {
                             "what the hub announced did not follow".into(),
                         ));
                     }
-                    match serde_json::from_str(&text).map_err(|e| Error::Protocol(e.to_string()))? {
+                    let message: ServerMessage =
+                        serde_json::from_str(&text).map_err(|e| Error::Protocol(e.to_string()))?;
+                    // Ids start at 1 and go up with each request: a reply
+                    // to any other is to nothing this connection sent, and
+                    // whoever waits for theirs would wait for ever.
+                    if let Some(id) = message.reply_id()
+                        && (id == 0 || id >= self.next_id)
+                    {
+                        return Err(Error::Protocol(format!(
+                            "a reply to request {id}, which was never sent"
+                        )));
+                    }
+                    match message {
                         // Kept here rather than awaited, so a caller that
                         // stops waiting in between loses nothing.
                         ServerMessage::Chunk { id, bytes } => {
