@@ -152,7 +152,9 @@ type into the agent's settings. Both lists and `mphd relay mcp status`
 build the reason and fix from `mcp::Refusal`, as the hub's log and `mphd
 doctor` do, so all say it in the same words; a client whose bot is gone
 gets both ways out (remove it, or make the bot and then the client
-again). `--json` gives an array of clients, each
+again). The wording is tested once, in `mcp.rs`
+(`fix_says_both_ways_for_a_deleted_bot`); the other tests check only what
+fills it. `--json` gives an array of clients, each
 with `state` (`ok`, `deleted`, `replaced` or `legacy`) and, when refused,
 `reason` and `hint`. Neither shows a token, secret or digest.
 

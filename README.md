@@ -355,7 +355,8 @@ stopped after 15 idle minutes; the conversation continues where it was.
 
 Giving a bot an engine that does not ask before it acts is allowed, with a
 warning: `mph bot new` and `mph bot engine` print it, and the Mac, Android and
-Linux apps show it above that bot's conversation until you close it.
+Linux apps show it above that bot's conversation until you close it or the
+bot is removed; a bot made again under the same name starts without it.
 
 A new bot can start from a role: Secretary, Home, Travel, Health, Money,
 Study, Research or Assistant. The role writes the bot's instructions in

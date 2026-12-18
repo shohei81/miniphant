@@ -425,7 +425,13 @@ else the one bot new to the list, else the name sent. The hub sends the
 changed bot list before its answer on the asking connection, so the list
 already holds the new bot; it keeps names as sent today, so this only
 guards against a hub that one day changes a name. An edit is keyed by the
-listed name it was sent with.
+listed name it was sent with. A warning lasts only while its bot is in the
+hub's list: each bot list drops the warnings of bots it no longer holds
+(`botWarningStands` in `apple/Sources/BotRules`, `standingWarnings` in
+`android/.../BotNames.kt`; the Linux app keeps it in the bot's chat, which
+goes with the bot), and the Mac and Android apps also drop it as soon as
+they remove the bot, so a bot made again under the same name never shows
+the old one.
 
 The readings are public (`mphant_client::replies`), each a function over
 the hub's answer, for a caller that sends through a `Connection`. Every
@@ -434,9 +440,16 @@ the hub's answer, for a caller that sends through a `Connection`. Every
 answer of another kind an error naming it ("the skills answered with
 Done"), so `mph` exits 1 for either, whatever the command. Commands
 answered with no more than a sentence go through `call`, which reads with
-`replies::ran` and `reply`. `inbox` reads each session's screen
-(`screen`): a refusal says why that screen cannot be read and the others
-are still shown; an answer of another kind fails the command.
+`replies::ran` and `reply`. Commands whose answer is text (`read`, `bot
+details`, `bot memory`, `user`, `apps`, `app tools`, `app call`, and the
+instructions `bot engine` keeps) go through `ask`, which reads with
+`replies::said`: any other answer, `Done` included, is an error ("a reading
+answered with Done"), never an empty text. `crates/mphant/tests/stray.rs`
+runs `mph` against a fake hub that speaks the real handshake and answers
+with the wrong kind, and checks that `mph` exits 1 naming it. `inbox`
+reads each session's screen (`screen`): a refusal says why that screen
+cannot be read and the others are still shown; an answer of another kind
+fails the command.
 
 **Keep-alive.** `mphant_client::Client` pings the hub after 20 s without a
 word from it, and counts the connection as lost when 10 s more pass without
