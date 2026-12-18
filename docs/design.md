@@ -428,10 +428,12 @@ guards against a hub that one day changes a name. An edit is keyed by the
 listed name it was sent with. A warning lasts only while its bot is in the
 hub's list: each bot list drops the warnings of bots it no longer holds
 (`botWarningStands` in `apple/Sources/BotRules`, `standingWarnings` in
-`android/.../BotNames.kt`; the Linux app keeps it in the bot's chat, which
-goes with the bot), and the Mac and Android apps also drop it as soon as
-they remove the bot, so a bot made again under the same name never shows
-the old one.
+`android/.../BotNames.kt`; the Linux app keeps it in the bot's chat), and
+all three apps also drop it as soon as the hub confirms the removal (Linux:
+`Machine::bot_removed`), so a bot made again under the same name never
+shows the old one. The Mac app keeps one warning per bot, keyed by machine
+and name (`BotWarnings` in `apple/Sources/BotRules`), so a warning about
+one bot never replaces another's.
 
 The readings are public (`mphant_client::replies`), each a function over
 the hub's answer, for a caller that sends through a `Connection`. Every
@@ -446,7 +448,14 @@ instructions `bot engine` keeps) go through `ask`, which reads with
 `replies::said`: any other answer, `Done` included, is an error ("a reading
 answered with Done"), never an empty text. `crates/mphant/tests/stray.rs`
 runs `mph` against a fake hub that speaks the real handshake and answers
-with the wrong kind, and checks that `mph` exits 1 naming it. `inbox`
+with the wrong kind, and checks that `mph` exits 1 naming it;
+`crates/mphant/tests/broken.rs` does the same with broken traffic (a
+welcome cut short or misshapen, a reply with another id, a frame that is
+not JSON or of an unknown type, a connection closed or dropped while a
+request waits). A reply
+to a request id the connection never sent (0, or one not yet used) is a
+protocol error ("a reply to request N, which was never sent"), so `mph`
+exits 1 rather than waiting for ever. `inbox`
 reads each session's screen (`screen`): a refusal says why that screen
 cannot be read and the others are still shown; an answer of another kind
 fails the command.
