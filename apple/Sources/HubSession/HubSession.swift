@@ -323,7 +323,10 @@ public final class HubSession: Identifiable {
     /// Keeps what it said last when it cannot answer now.
     public func refreshUsage() async {
         guard state == .connected, let hub else { return }
-        if let usage = try? await hub.usage() { self.usage = usage }
+        guard let usage = try? await hub.usage(), !Task.isCancelled, self.hub === hub,
+            self.usage != usage
+        else { return }
+        self.usage = usage
     }
 
     /// Stores a secret in the hub's vault. Problems that asked for a key

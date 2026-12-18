@@ -39,6 +39,7 @@ let package = Package(
                 .linkedLibrary("c++"),
             ]
         ),
+        .testTarget(name: "MiniphantTests", dependencies: ["Miniphant"]),
         // The hub connection shared with the iOS app. Its sources are in
         // ../apple/Sources/HubSession (linked here, as a package cannot reach
         // outside its folder); each app builds it against its own bindings.

@@ -19,9 +19,9 @@ use serde::Deserialize;
 
 use crate::transcript::Roots;
 
-/// How much of the end of a Codex session file is searched for its last
-/// rate limits. Each turn writes them, in a line of about a kilobyte.
-const CODEX_TAIL_BYTES: u64 = 1 << 20;
+/// Search a rollout backwards one block at a time. A rate-limit record is
+/// about a kilobyte; unrelated tool output can be many megabytes per line.
+const CODEX_BLOCK_BYTES: u64 = 1 << 20;
 
 /// How many of the latest Codex session files are searched.
 const CODEX_FILES: usize = 8;
@@ -167,19 +167,45 @@ fn codex_files(sessions: &Path) -> Vec<PathBuf> {
     files.into_iter().map(|(_, path)| path).collect()
 }
 
-/// The end of a file, from the first whole line.
-fn tail(path: &Path) -> Option<String> {
+/// Find the last reading, not just the last one still in the tail. Keep
+/// memory bounded even when a single intervening tool result is enormous.
+fn codex_file(path: &Path, now: u64) -> Option<EngineUsage> {
     let mut file = File::open(path).ok()?;
-    let length = file.metadata().ok()?.len();
-    let start = length.saturating_sub(CODEX_TAIL_BYTES);
-    file.seek(SeekFrom::Start(start)).ok()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    Some(match start {
-        0 => text,
-        _ => text.split_once('\n').map(|(_, rest)| rest.to_owned())?,
-    })
+    let mut end = file.metadata().ok()?.len();
+    let mut block = vec![0; end.min(CODEX_BLOCK_BYTES) as usize];
+    let mut cut_line = false;
+    while end > 0 {
+        let start = end.saturating_sub(CODEX_BLOCK_BYTES);
+        let bytes = &mut block[..(end - start) as usize];
+        file.seek(SeekFrom::Start(start)).ok()?;
+        file.read_exact(bytes).ok()?;
+        let first = if start == 0 {
+            0
+        } else if let Some(newline) = bytes.iter().position(|&b| b == b'\n') {
+            newline + 1
+        } else {
+            // No complete line in this block. Skip the rest of the
+            // oversized entry, too; a fragment is not a quota record.
+            cut_line = true;
+            end = start;
+            continue;
+        };
+        let last = if cut_line {
+            bytes.iter().rposition(|&b| b == b'\n').unwrap_or(0)
+        } else {
+            bytes.len()
+        };
+        if first < last
+            && let Some(usage) = codex_in(&String::from_utf8_lossy(&bytes[first..last]), now)
+        {
+            return Some(usage);
+        }
+        // The first newline ends the partial line to read in the preceding
+        // block. Exclude the newline itself so every iteration advances.
+        end = (start + first as u64).saturating_sub(1);
+        cut_line = false;
+    }
+    None
 }
 
 /// The last rate limits in a session's lines.
@@ -222,7 +248,7 @@ fn codex_in(text: &str, now: u64) -> Option<EngineUsage> {
 fn codex(sessions: &Path, now: u64) -> Option<EngineUsage> {
     codex_files(sessions)
         .iter()
-        .filter_map(|file| codex_in(&tail(file)?, now))
+        .filter_map(|file| codex_file(file, now))
         .max_by_key(|usage| usage.as_of)
 }
 

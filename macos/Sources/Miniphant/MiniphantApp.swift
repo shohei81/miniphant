@@ -329,7 +329,7 @@ private struct Shell: View {
 
 /// Gives the window the app's look: a transparent title bar without a
 /// title, on the theme's opaque background.
-private struct WindowLook: NSViewRepresentable {
+struct WindowLook: NSViewRepresentable {
     let background: Color
 
     func makeNSView(context: Context) -> Probe {
@@ -337,25 +337,29 @@ private struct WindowLook: NSViewRepresentable {
     }
 
     func updateNSView(_ probe: Probe, context: Context) {
-        probe.background = NSColor(background)
+        probe.background = background
     }
 
     final class Probe: NSView {
-        var background: NSColor? {
-            didSet { apply() }
+        var background: Color? {
+            didSet {
+                if oldValue != background { applyBackground() }
+            }
         }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            apply()
+            guard let window else { return }
+            if !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
+            if window.titleVisibility != .hidden { window.titleVisibility = .hidden }
+            if !window.isOpaque { window.isOpaque = true }
+            applyBackground()
         }
 
-        private func apply() {
-            guard let window else { return }
-            window.titlebarAppearsTransparent = true
-            window.titleVisibility = .hidden
-            window.isOpaque = true
-            if let background { window.backgroundColor = background }
+        private func applyBackground() {
+            guard let window, let background else { return }
+            let color = NSColor(background)
+            if window.backgroundColor != color { window.backgroundColor = color }
         }
     }
 }

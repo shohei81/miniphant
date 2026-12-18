@@ -655,6 +655,8 @@ async fn an_answer_reaches_only_the_question_it_was_meant_for() {
 
 #[tokio::test]
 async fn usage_is_read_from_what_the_engines_recorded() {
+    use std::io::Write;
+
     let home = Home::new("usage");
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/usage");
     let user = home.0.join("user");
@@ -691,6 +693,32 @@ async fn usage_is_read_from_what_the_engines_recorded() {
             ("codex", vec![300, 10_080])
         ]
     );
+
+    // Tool output is not a new quota reading. Even if a single entry fills
+    // the end of the rollout, the next poll should still show both engines.
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(sessions.join(rollout))
+        .unwrap();
+    let output = json!({"type": "response_item", "payload": {
+        "type": "function_call_output", "output": "x".repeat(2 << 20)
+    }});
+    writeln!(file, "{output}").unwrap();
+    let ServerMessage::Usage { engines: next, .. } = hub.call(Command::Usage).await.unwrap() else {
+        panic!("no usage");
+    };
+    assert_eq!(next, engines);
+
+    // A newer reading wins even when a block boundary splits its record.
+    let reading = json!({"timestamp": "2026-12-11T07:00:00Z", "payload": {
+        "rate_limits": {"primary": {"used_percent": 42, "window_minutes": 300}}
+    }});
+    writeln!(file, "{reading}").unwrap();
+    writeln!(file, "{}", " ".repeat((1 << 20) - 64)).unwrap();
+    let ServerMessage::Usage { engines, .. } = hub.call(Command::Usage).await.unwrap() else {
+        panic!("no usage");
+    };
+    assert_eq!(engines[1].windows[0].used_percent, 42);
 }
 
 #[tokio::test]
