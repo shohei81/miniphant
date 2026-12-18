@@ -97,9 +97,10 @@ its bot, whether it holds a token or signs in with OAuth (for OAuth, how
 many live grants it has and whether it has a secret), and `ok` or
 `refused (<why>)` as `mphd mcp token list` marks it (below). For each
 refused client, standard error gives the hub's reason and the commands
-that make it again. No token, secret or digest is shown. `--json` gives
+that make it again, as ``The hub refuses `<client>`: <reason>. To <fix>``.
+No token, secret or digest is shown. `--json` gives
 the same as JSON: `refused` is the count, and each client has `state` and,
-when refused, `reason` and `hint`. `mphd doctor` also warns when it is on but
+when refused, `reason` and `hint` (the fix, without "to"). `mphd doctor` also warns when it is on but
 useless (the relay carries no MCP, or no client exists), about clients
 whose bot is gone and about every other client the hub refuses, in the
 words of the hub's log (`mcp::Refusal`, which both use): its reason, then
@@ -147,7 +148,11 @@ hub agree. Each line ends in `ok` or `refused (<why>)`:
 For each refused client, standard error repeats the hub's reason and the
 commands that make it again, with its tools, and for OAuth its redirect
 URIs and `--secret`; an OAuth client made again has a new client id to
-type into the agent's settings. `--json` gives an array of clients, each
+type into the agent's settings. Both lists and `mphd relay mcp status`
+build the reason and fix from `mcp::Refusal`, as the hub's log and `mphd
+doctor` do, so all say it in the same words; a client whose bot is gone
+gets both ways out (remove it, or make the bot and then the client
+again). `--json` gives an array of clients, each
 with `state` (`ok`, `deleted`, `replaced` or `legacy`) and, when refused,
 `reason` and `hint`. Neither shows a token, secret or digest.
 

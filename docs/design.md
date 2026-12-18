@@ -415,26 +415,28 @@ changed). A refusal is `HubError::Refused` in the hub's words; an answer
 of the wrong kind is always a `Protocol` error, where some commands used
 to take it for an empty list or a refusal. The FFI only turns the readings
 into its UniFFI records (`From` impls, each tested). `create_bot` and
-`edit_bot` return that warning (e.g. the engine is not installed; the bot
-is made or changed all the same), which the Mac and Android apps show
-above the bot's conversation until dismissed; iOS has no bot editor, and
-the Linux app does not show it.
+`edit_bot` return that warning (`bots::unasked`: the engine does not ask
+before it acts; the bot is made or changed all the same), which the Mac,
+Android and Linux apps show above the bot's conversation until dismissed;
+iOS has no bot editor. The apps keep the warning under the bot's name as
+the hub lists it (`madeBotName` in `apple/Sources/ImportRules` and
+`android/.../BotNames.kt`): the name sent when the hub's bot list has it,
+else the one bot new to the list, else the name sent. The hub sends the
+changed bot list before its answer on the asking connection, so the list
+already holds the new bot; it keeps names as sent today, so this only
+guards against a hub that one day changes a name. An edit is keyed by the
+listed name it was sent with.
 
 The readings are public (`mphant_client::replies`), each a function over
 the hub's answer, for a caller that sends through a `Connection`. Every
-`mph` command reads its answer through them, with one of two helpers in
-`main.rs`. With `reply`, a refusal is an error in the hub's words and an
+`mph` command reads its answer through them, with one helper in
+`main.rs`, `reply`: a refusal is an error in the hub's words and an
 answer of another kind an error naming it ("the skills answered with
-Done"): making a bot from a role, the connector list, connector sign-in
-and its finish, and the skills. With `lenient`, a refusal is still an
-error, but an answer of another kind passes as it always has, so no exit
-code changed: voice, engines, roles and chat's history print nothing for
-it, `bot retry` waits on, notify's fallback names no notice, and every
-command sent through `call` (the rest: browser, instructions, memory and
-notes, bot new, edit, stop, details, new chat and remove, routines, apps,
-approvals, connector and skill switches, `mph mcp`) takes it for done.
-`inbox` reads each session's screen likewise (`screen`): a refusal says
-why it cannot be read, another answer leaves it blank.
+Done"), so `mph` exits 1 for either, whatever the command. Commands
+answered with no more than a sentence go through `call`, which reads with
+`replies::ran` and `reply`. `inbox` reads each session's screen
+(`screen`): a refusal says why that screen cannot be read and the others
+are still shown; an answer of another kind fails the command.
 
 **Keep-alive.** `mphant_client::Client` pings the hub after 20 s without a
 word from it, and counts the connection as lost when 10 s more pass without

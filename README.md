@@ -242,8 +242,10 @@ its screen. `sessions --json` prints one answer, so it is refused with
 `--watch`.
 
 `mph` exits 0 when it did what was asked and 1 when it could not (not
-logged in, the hub unreachable or refusing), with `mph: <why>` on standard
-error. A command given arguments it does not take exits 2 with nothing on
+logged in, the hub unreachable or refusing, or answering with something
+other than what the command asked for: `mph: the voice answered with
+Done`), with `mph: <why>` on standard error. A command given arguments it
+does not take exits 2 with nothing on
 standard output; standard error says why and shows only that command's
 lines of the usage: ``mph bots: unknown option `--yaml` ``, then `usage:`
 and the `bots [--json]` line. A command `mph` does not know exits 2 too.
@@ -350,6 +352,10 @@ The same conversation shows on every device, including what the bot did and
 what waits for your approval. The engine starts when you say something and is
 stopped after 15 idle minutes; the conversation continues where it was.
 
+Giving a bot an engine that does not ask before it acts is allowed, with a
+warning: `mph bot new` and `mph bot engine` print it, and the Mac, Android and
+Linux apps show it above that bot's conversation until you close it.
+
 A new bot can start from a role: Secretary, Home, Travel, Health, Money,
 Study, Research or Assistant. The role writes the bot's instructions in
 plain words, chooses which connectors it may use, adds routines that only
@@ -379,8 +385,9 @@ its own earlier session keeps doing that instead.
 
 When a bot cannot answer, the chat says so in one plain sentence: the engine
 is not installed or needs signing in, the key is missing or was refused, the
-account is out of credit, the provider is busy, unreachable or having
-trouble, it does not know the model, the model declined, the reply was cut
+account is out of credit, the provider is busy or unreachable, the engine
+is not responding (a provider's outage or a hung harness alike: "… is not
+responding right now"), it does not know the model, the model declined, the reply was cut
 short, something the bot tried failed, or the bot was stopped. The same
 holds on a voice call and for a routine. Each problem says whether trying
 again can help and what else does (sign in, add a key, change the engine),
@@ -390,8 +397,8 @@ you have said more since, the message is repeated at the end of the
 conversation first. The error as the hub saw it is kept out of the chat, in
 the bot's directory with keys and tokens removed, and shown when you ask for
 the details: `mph bot details`, or Details under the problem in the Mac,
-iOS, Android and Linux apps, as selectable monospace text with Copy (the
-Mac, iOS and Android apps say so when the hub kept none).
+iOS, Android and Linux apps, as selectable monospace text with Copy (each
+app says so when the hub kept none).
 
 A bot is a directory of plain files on the hub's machine,
 `~/.mphant/bots/<name>/`:
@@ -635,7 +642,9 @@ mphd relay mcp status --json              # on or off, the URL, and every client
 `mphd relay mcp status` lists every client with its bot, whether it holds
 a token or signs in with OAuth, and whether the hub refuses it (`ok` or
 `refused (<why>)`, as below), under a header counting the clients and the
-refused ones; standard error gives each refused client's reason and fix.
+refused ones; standard error gives each refused client's reason and fix,
+in the words of the hub's log and `mphd doctor`: ``The hub refuses
+`<client>`: <reason>. To <fix>``.
 `--json` prints the same as one JSON object, with `refused` the count and
 each client's `state`, `reason` and `hint`. No token, secret or digest is
 shown.
@@ -659,8 +668,9 @@ rule the hub applies to every request: `ok`, or `refused (deleted)` (its
 bot is gone), `refused (replaced)` (the bot of that name is another) or
 `refused (legacy)` (from 0.1.3 or earlier, not provably for this bot). For
 each refused client, standard error gives the reason and the commands that
-fix it. `--json` prints an array of clients with `state` and, when refused,
-`reason` and `hint`.
+fix it, as `mphd relay mcp status` does. `--json` prints an array of
+clients with `state` and, when refused, `reason` and `hint` (the fix,
+without its leading "to").
 
 `~/.mphant/connectors.toml`, in the shape of the built-in
 [catalogue](crates/mphantd/connectors.toml), adds connectors or replaces
