@@ -37,6 +37,19 @@ fun madeBotName(sent: String, before: Collection<String>, after: Collection<Stri
     return after.filter { it !in before }.singleOrNull() ?: sent
 }
 
+/**
+ * What the hub warned about bots, by bot, that still stands once machine
+ * [machineId] lists its bots, named [listed]: a warning stays while its bot
+ * is listed, so a removed bot takes its warning with it and a bot made again
+ * under the same name never shows the old one. Another machine's list says
+ * nothing about its bots.
+ */
+fun standingWarnings(
+    warnings: Map<BotKey, String>,
+    machineId: String,
+    listed: Collection<String>,
+): Map<BotKey, String> = warnings.filterKeys { it.machineId != machineId || it.name in listed }
+
 /** Why a new bot cannot be titled so, before the hub is asked. */
 sealed interface NameProblem {
     data object Empty : NameProblem

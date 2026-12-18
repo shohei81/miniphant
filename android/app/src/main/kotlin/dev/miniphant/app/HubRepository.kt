@@ -597,7 +597,10 @@ class HubRepository(
     suspend fun instructions(bot: BotKey): String = hub(bot.machineId).instructions(bot.name)
 
     @Throws(HubException::class)
-    suspend fun removeBot(bot: BotKey) = hub(bot.machineId).removeBot(bot.name)
+    suspend fun removeBot(bot: BotKey) {
+        hub(bot.machineId).removeBot(bot.name)
+        warnings.value -= bot
+    }
 
     /**
      * Shows [bot]'s open browser: [listener] gets its pictures, the next one
@@ -904,6 +907,7 @@ class HubRepository(
                 conversations.value = conversations.value.filterKeys { chat ->
                     chat.machineId != id || bots.any { it.name == chat.name }
                 }
+                warnings.value = standingWarnings(warnings.value, id, bots.map { it.name })
             }
         }
 

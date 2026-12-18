@@ -38,4 +38,18 @@ class BotNamesTest {
         assertEquals(NameProblem.Taken("pal"), nameProblem("Pal", listOf("pal")))
         assertNull(nameProblem("Pal", listOf("mail")))
     }
+
+    @Test
+    fun a_warning_stands_only_while_its_bot_is_listed() {
+        val pal = BotKey("a", "pal")
+        val mail = BotKey("a", "mail")
+        val other = BotKey("b", "pal")
+        val warnings = mapOf(pal to "no codex", mail to "no claude", other to "no kimi")
+        // Removed from machine a: its warning goes, the listed bot's stays.
+        assertEquals(mapOf(mail to "no claude", other to "no kimi"), standingWarnings(warnings, "a", listOf("mail")))
+        // Every bot still listed: nothing goes.
+        assertEquals(warnings, standingWarnings(warnings, "a", listOf("mail", "pal")))
+        // Another machine's list leaves machine a's warnings be.
+        assertEquals(mapOf(pal to "no codex", mail to "no claude"), standingWarnings(warnings, "b", emptyList()))
+    }
 }
