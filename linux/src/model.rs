@@ -684,7 +684,10 @@ mod tests {
         // A bot made again under the same name starts without the old warning.
         m.apply_bots(vec![bot("pal"), bot("scribe")]);
         assert_eq!(m.chat("pal").warning, None);
-        assert_eq!(m.chat("scribe").warning.as_deref(), Some("Reads everything"));
+        assert_eq!(
+            m.chat("scribe").warning.as_deref(),
+            Some("Reads everything")
+        );
     }
 
     #[test]
