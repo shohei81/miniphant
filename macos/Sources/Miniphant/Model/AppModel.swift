@@ -1,4 +1,5 @@
 import AppKit
+import BotRules
 import DeviceRules
 import HubSession
 import MphantFFI
@@ -438,6 +439,15 @@ final class AppModel {
             guard let self, let machine else { return }
             let snapshot = self.snapshot(of: machine)
             self.plan { $0.sessions(sessions.map(Self.snapshot(of:)), on: snapshot) }
+        }
+        machine.onBots = { [weak self, weak machine] bots in
+            guard let self, let machine, let warning = self.botWarning else { return }
+            let listed = bots.map(\.name)
+            if !botWarningStands(
+                bot: warning.ref.bot, on: warning.ref.machine, after: listed, of: machine.id)
+            {
+                self.botWarning = nil
+            }
         }
         machine.onReset = { [weak self, weak machine] in
             guard let self, let machine else { return }
@@ -917,7 +927,9 @@ final class AppModel {
         guard let machine = machine(id: ref.machine) else { return }
         Task {
             let removed = await report { try await machine.removeBot(ref.bot) }
-            if removed, bot == ref { bot = nil }
+            guard removed else { return }
+            if bot == ref { bot = nil }
+            if botWarning?.ref == ref { botWarning = nil }
         }
     }
 

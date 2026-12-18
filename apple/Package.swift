@@ -23,7 +23,8 @@ let rules = [
     "LayoutRules",
     // Hub addresses, and what a failed Check connection asks to look at.
     "ConnectionRules",
-    // Which skills a bot may follow, and the picture on an approval.
+    // Which skills a bot may follow, the picture on an approval, and which
+    // of the hub's bot warnings still stand.
     "BotRules",
 ]
 

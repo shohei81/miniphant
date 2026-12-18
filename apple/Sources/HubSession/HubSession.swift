@@ -67,6 +67,8 @@ public final class HubSession: Identifiable {
     /// Runs when what the hub reported is gone: the connection was replaced
     /// or ended for good.
     @ObservationIgnored public var onReset: (() -> Void)?
+    /// Runs with every list of bots the hub sends, a removed bot left out.
+    @ObservationIgnored public var onBots: (([Bot]) -> Void)?
     @ObservationIgnored public var onNotice: ((Notice) -> Void)?
     /// Runs when the list of approvals changes, with the new list.
     @ObservationIgnored public var onApprovals: (([Approval]) -> Void)?
@@ -658,6 +660,7 @@ public final class HubSession: Identifiable {
             if self.bots != bots { self.bots = bots }
             // A removed bot's conversation is gone with it.
             chats = chats.filter { name, _ in bots.contains { $0.name == name } }
+            onBots?(bots)
         case .approvals(let approvals):
             apply(approvals)
         case .notice(let notice):
