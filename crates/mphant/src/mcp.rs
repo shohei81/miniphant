@@ -24,7 +24,7 @@ use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::task::AbortHandle;
 use tokio::time::{Instant, interval_at};
 
-use crate::{call, connect};
+use crate::{ask, connect};
 
 /// How often a call that waits, for the user mostly, says it still does.
 /// Harnesses give up on a tool call after 30 to 60 s without news; the
@@ -37,7 +37,7 @@ async fn ask_hub(command: Command) -> Result<String> {
     if !hub.supports(&command) {
         bail!("the hub is older than `mph mcp`; update Miniphant on it");
     }
-    Ok(call(&mut hub, command).await?.unwrap_or_default())
+    ask(&mut hub, command).await
 }
 
 /// The answer to `tools/list`.

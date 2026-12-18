@@ -247,6 +247,13 @@ async fn call(hub: &mut Connection, command: Command) -> Result<Option<String>> 
     reply(replies::ran(hub.call(command).await?))
 }
 
+/// Sends a command that answers with text, such as a reading, and turns a
+/// refusal into an error. Any other answer, `Done` included, is an error
+/// naming it rather than an empty text.
+async fn ask(hub: &mut Connection, command: Command) -> Result<String> {
+    reply(replies::said(hub.call(command).await?))
+}
+
 /// What a reading found in the hub's answer. A refusal becomes an error in
 /// the hub's words, and an answer of another kind an error naming it.
 fn reply<T>(reading: Reply<T>) -> Result<T> {
@@ -387,9 +394,7 @@ async fn notes(bot: Option<&str>, options: &[&str]) -> Result<()> {
     };
     match *options {
         [] => {
-            let text = call(&mut connect().await?, read())
-                .await?
-                .unwrap_or_default();
+            let text = ask(&mut connect().await?, read()).await?;
             print!("{text}");
             if !text.is_empty() && !text.ends_with('\n') {
                 println!();
@@ -403,9 +408,7 @@ async fn notes(bot: Option<&str>, options: &[&str]) -> Result<()> {
             call(&mut connect().await?, replace(text)).await?;
         }
         ["--edit"] => {
-            let old = call(&mut connect().await?, read())
-                .await?
-                .unwrap_or_default();
+            let old = ask(&mut connect().await?, read()).await?;
             // No connection is held while the editor is open.
             let new = edit(&old)?;
             if new == old {
@@ -469,11 +472,11 @@ async fn read(args: &[&str]) -> Result<()> {
         session: session.id.clone(),
         lines,
     };
-    let text = call(&mut hub, read).await?;
-    let text = text.as_deref().map(str::trim_end);
+    let text = ask(&mut hub, read).await?;
+    let text = text.trim_end();
     if as_json {
-        println!("{}", status::screen(&session, Ok(text.unwrap_or_default())));
-    } else if let Some(text) = text {
+        println!("{}", status::screen(&session, Ok(text)));
+    } else {
         println!("{text}");
     }
     Ok(())
@@ -620,7 +623,7 @@ async fn switch_engine(name: &str, engine: &str, options: &[&str]) -> Result<()>
     let instructions = Command::Instructions {
         bot: name.to_owned(),
     };
-    let instructions = call(&mut hub, instructions).await?.unwrap_or_default();
+    let instructions = ask(&mut hub, instructions).await?;
     // Everything but the engine stays as it is.
     let edit = Command::EditBot {
         bot: bot.name,
@@ -1008,9 +1011,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
                 bot: (*name).to_owned(),
                 problem: None,
             };
-            if let Some(detail) = call(&mut connect().await?, detail).await? {
-                println!("{detail}");
-            }
+            println!("{}", ask(&mut connect().await?, detail).await?);
         }
         ["bot", "reset", name] => {
             let bot = (*name).to_owned();
@@ -1090,17 +1091,13 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         ["bot", "skills", "none", bot] => skills::every(bot, false).await?,
         ["bot", "browser", bot, ref options @ ..] => browser::run(bot, options).await?,
         ["apps"] => {
-            if let Some(names) = call(&mut connect().await?, Command::Apps).await? {
-                println!("{names}");
-            }
+            println!("{}", ask(&mut connect().await?, Command::Apps).await?);
         }
         ["app", "tools", app] => {
             let tools = Command::AppTools {
                 app: (*app).to_owned(),
             };
-            if let Some(tools) = call(&mut connect().await?, tools).await? {
-                println!("{tools}");
-            }
+            println!("{}", ask(&mut connect().await?, tools).await?);
         }
         ["app", "call", app, tool] | ["app", "call", app, tool, _] => {
             let run = Command::AppCall {
@@ -1108,9 +1105,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
                 tool: (*tool).to_owned(),
                 arguments: args.get(4).copied().unwrap_or("{}").to_owned(),
             };
-            if let Some(result) = call(&mut connect().await?, run).await? {
-                println!("{result}");
-            }
+            println!("{}", ask(&mut connect().await?, run).await?);
         }
         ["mcp"] => mcp::serve().await?,
         ["approvals", "--json"] => {
