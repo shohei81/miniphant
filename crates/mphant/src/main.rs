@@ -49,7 +49,8 @@ const USAGE: &str = "usage: mph <command>
                              omp, grok, hermes, kimi) or a provider with --model (openai,
                              anthropic, google, xai, openrouter, groq, deepseek,
                              zhipu, moonshot, meta, ollama; zhipu-cn and moonshot-cn
-                             are the mainland-China platforms)
+                             are the mainland-China platforms) or the remote agent
+                             openai-agents (beta) with --model
   bot engine <name> <engine> [--model M]
                              give the bot another engine; it keeps its conversation
   chat <bot> [text]          talk to a bot; without text, show the conversation
