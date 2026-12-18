@@ -1115,6 +1115,7 @@ dependencies = [
  "anyhow",
  "base64",
  "chrono",
+ "futures-util",
  "mphant-client",
  "mphant-protocol",
  "mphantd",
@@ -1122,6 +1123,8 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
  "toml",
 ]
 
