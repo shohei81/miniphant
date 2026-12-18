@@ -202,23 +202,38 @@ fn relay_mcp_status_lists_token_and_oauth_clients_without_credentials() {
     }
 }
 
-/// The fix `mcp::Refusal::fix` gives for the client `client` of `kind`,
-/// word for word, as the hub's log and doctor say it.
-fn refusal_fix(kind: &str, client: &str, bot: &str, gone: bool) -> String {
-    let redirect = if kind == "oauth" {
+/// The fix `mcp::Refusal::fix` gives for the client `client` of `kind`, as
+/// the test made it, its bot `bot` there now in `home` or `gone`: the
+/// wording is `mcp`'s own and tested there, so only what fills it is here.
+fn refusal_fix(home: &Home, kind: &str, client: &str, bot: &str, gone: bool) -> String {
+    let oauth = kind == "oauth";
+    let redirects = if oauth {
+        vec!["https://agent.example/cb?a=1&b=2".to_owned()]
+    } else {
+        Vec::new()
+    };
+    let refusal = mphantd::mcp::refused(
+        &home.mphant(),
+        kind,
+        client,
+        bot,
+        String::new(),
+        &["remember".to_owned()],
+        &redirects,
+        oauth,
+    );
+    let redirect = if oauth {
         " --redirect 'https://agent.example/cb?a=1&b=2' --secret"
     } else {
         ""
     };
-    let revoke = format!("mphd mcp {kind} revoke {client}");
-    let remake = format!("mphd mcp {kind} new {client} --bot {bot} --tools remember{redirect}");
-    if gone {
-        format!(
-            "remove it if the bot `{bot}` is not coming back: `{revoke}`; or, to bring the bot back, make the bot `{bot}` again, then make the client again: `{revoke}`, then `{remake}`"
-        )
-    } else {
-        format!("let it use the bot `{bot}` there now, make it again: `{revoke}`, then `{remake}`")
-    }
+    assert_eq!(refusal.revoke, format!("mphd mcp {kind} revoke {client}"));
+    assert_eq!(
+        refusal.remake,
+        format!("mphd mcp {kind} new {client} --bot {bot} --tools remember{redirect}")
+    );
+    assert_eq!(refusal.gone, gone, "{client}");
+    refusal.fix()
 }
 
 #[test]
@@ -328,7 +343,7 @@ fn mcp_lists_mark_the_clients_the_hub_refuses_and_how_to_make_them_again() {
             ("dead", "gone", "no longer exists", true),
         ] {
             let client = format!("{prefix}{client}");
-            let fix = refusal_fix(kind, &client, bot, gone);
+            let fix = refusal_fix(&home, kind, &client, bot, gone);
             let line = said
                 .lines()
                 .find(|l| l.starts_with(&format!("The hub refuses `{client}`")))
@@ -412,7 +427,7 @@ fn mcp_lists_mark_the_clients_the_hub_refuses_and_how_to_make_them_again() {
         } else {
             let kind = c["kind"].as_str().unwrap();
             let bot = c["bot"].as_str().unwrap();
-            let fix = refusal_fix(kind, name, bot, state == "deleted");
+            let fix = refusal_fix(&home, kind, name, bot, state == "deleted");
             assert_eq!(c["hint"], fix.as_str(), "{c}");
             assert!(c["reason"].as_str().is_some_and(|r| !r.is_empty()), "{c}");
         }

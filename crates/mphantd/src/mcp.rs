@@ -1290,31 +1290,44 @@ mod tests {
         new_token(&home.0, "grok", "pal", &remember).unwrap();
         new_oauth_client(&home.0, "gpt", "pal", &remember, &redirects, true).unwrap();
         new_oauth_client(&home.0, "web", "pal", &remember, &redirects[..1], false).unwrap();
-        let token_hint = "`mphd mcp token revoke grok`, then \
-             `mphd mcp token new grok --bot pal --tools remember,share`";
-        let gpt_hint = "`mphd mcp oauth revoke gpt`, then `mphd mcp oauth new gpt --bot pal \
-             --tools remember,share --redirect https://vendor.example/cb \
-             --redirect 'https://x.example/cb?a=1&b=it'\\''s' --secret`";
-        let web_hint = "`mphd mcp oauth revoke web`, then `mphd mcp oauth new web --bot pal \
-             --tools remember,share --redirect https://vendor.example/cb`";
+        let token_hint = (
+            "mphd mcp token revoke grok",
+            "mphd mcp token new grok --bot pal --tools remember,share",
+        );
+        let gpt_hint = (
+            "mphd mcp oauth revoke gpt",
+            "mphd mcp oauth new gpt --bot pal --tools remember,share \
+             --redirect https://vendor.example/cb \
+             --redirect 'https://x.example/cb?a=1&b=it'\\''s' --secret",
+        );
+        let web_hint = (
+            "mphd mcp oauth revoke web",
+            "mphd mcp oauth new web --bot pal --tools remember,share \
+             --redirect https://vendor.example/cb",
+        );
         let incarnation = bots::incarnation(&home.0, "pal").unwrap();
+        // The wording is `fix_says_both_ways_for_a_deleted_bot`'s; here,
+        // what fills it, and that `check` says the refusal.
         let refused = |kind: &str, name: &str, incarnation: Option<&str>, created: u64| {
-            check(&home.0, kind, name, "pal", incarnation, created).err()
+            let said = check(&home.0, kind, name, "pal", incarnation, created).err();
+            let refusal = refusal(&home.0, kind, name, "pal", incarnation, created);
+            assert_eq!(said, refusal.as_ref().map(|r| format!("mphd: {r}")));
+            refusal
         };
-        let expect = |name: &str, why: &str, hint: &str| {
-            Some(format!(
-                "mphd: MCP client `{name}` refused: {why}. To let it use the bot `pal` there now, \
-                 make it again: {hint}"
-            ))
+        let expect_as = |gone: bool| {
+            move |name: &str, why: &str, (revoke, remake): (&str, &str)| {
+                Some(Refusal {
+                    name: name.to_owned(),
+                    bot: "pal".to_owned(),
+                    reason: why.to_owned(),
+                    revoke: revoke.to_owned(),
+                    remake: remake.to_owned(),
+                    gone,
+                })
+            }
         };
-        let expect_gone = |name: &str, why: &str, hint: &str| {
-            let revoke = hint.split(", then ").next().unwrap();
-            Some(format!(
-                "mphd: MCP client `{name}` refused: {why}. To remove it if the bot `pal` is not \
-                 coming back: {revoke}; or, to bring the bot back, make the bot `pal` again, \
-                 then make the client again: {hint}"
-            ))
-        };
+        let expect = expect_as(false);
+        let expect_gone = expect_as(true);
         let now = unix_now();
         assert_eq!(refused("token", "grok", Some(&incarnation), now), None);
 
