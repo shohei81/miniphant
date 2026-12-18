@@ -1,6 +1,8 @@
 //! `mph voice`, `mph engines`, `mph roles`, `mph chat`, `mph bot retry`
 //! and `mph bot new --role` against a real hub: what each prints, and that a
-//! refusal fails in the hub's words with exit code 1.
+//! refusal fails in the hub's words with exit code 1. An answer of another
+//! kind fails too (see the unit tests in `main.rs`); a valid empty one
+//! succeeds and prints nothing.
 
 use std::path::PathBuf;
 use std::process::{Command as Process, Output, Stdio};
@@ -167,6 +169,12 @@ async fn readings_print_what_the_hub_answers_and_fail_in_its_words() {
     let made = user.call(create).await.unwrap();
     assert!(matches!(made, ServerMessage::Done { .. }), "{made:?}");
     assert_eq!(home.ok(&["chat", "pal"]), "");
+    // Commands the hub answers with nothing succeed and print nothing.
+    assert_eq!(home.ok(&["bot", "stop", "pal"]), "");
+    assert_eq!(home.ok(&["bot", "reset", "pal"]), "");
+    assert_eq!(home.ok(&["chat", "pal"]), "");
+    let refused = home.failed(&["bot", "stop", "ghost"]);
+    assert!(refused.contains("ghost"), "{refused}");
     let refused = home.failed(&["chat", "ghost"]);
     assert!(refused.starts_with("mph: "), "{refused}");
     assert!(refused.contains("ghost"), "{refused}");

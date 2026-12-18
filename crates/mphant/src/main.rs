@@ -244,7 +244,7 @@ async fn approvals(hub: &mut Connection) -> Result<Vec<Approval>> {
 /// Sends one command and turns a refusal into an error. Returns the terminal
 /// text, if the command produces any.
 async fn call(hub: &mut Connection, command: Command) -> Result<Option<String>> {
-    Ok(lenient(replies::ran(hub.call(command).await?))?.flatten())
+    reply(replies::ran(hub.call(command).await?))
 }
 
 /// What a reading found in the hub's answer. A refusal becomes an error in
@@ -256,27 +256,11 @@ fn reply<T>(reading: Reply<T>) -> Result<T> {
     }
 }
 
-/// As [`reply`], but an answer of another kind is `None`: the commands
-/// that read with it have always let one pass, and exit as they did.
-fn lenient<T>(reading: Reply<T>) -> Result<Option<T>> {
-    match reading {
-        Ok(Ok(found)) => Ok(Some(found)),
-        Ok(Err(refusal)) => bail!(refusal),
-        Err(mphant_client::Error::Protocol(_)) => Ok(None),
-        Err(e) => Err(e.into()),
-    }
-}
-
 /// What `mph inbox` shows of a session from the answer to reading it: the
 /// end of its terminal, or why it cannot be read. An answer of another
-/// kind has always been a blank screen.
+/// kind is an error naming it.
 fn screen(answer: ServerMessage) -> Result<std::result::Result<String, String>> {
-    Ok(match replies::said(answer) {
-        Ok(Ok(text)) => Ok(text.trim_end().to_owned()),
-        Ok(Err(refusal)) => Err(refusal),
-        Err(mphant_client::Error::Protocol(_)) => Ok(String::new()),
-        Err(e) => return Err(e.into()),
-    })
+    Ok(replies::said(answer)?.map(|text| text.trim_end().to_owned()))
 }
 
 /// Shows how far a transfer is, on one line, when someone is watching.
@@ -686,10 +670,9 @@ fn advise(bot: &str, message: &ChatMessage) {
 async fn voice(args: &[&str]) -> Result<()> {
     let voice = match *args {
         [] => {
-            match lenient(replies::voice(connect().await?.call(Command::Voice).await?))? {
-                Some(Some(v)) => println!("{}\t{}\t{}", v.engine, v.model, v.voice),
-                Some(None) => println!("No voice model is chosen; calls cannot be placed."),
-                None => {}
+            match reply(replies::voice(connect().await?.call(Command::Voice).await?))? {
+                Some(v) => println!("{}\t{}\t{}", v.engine, v.model, v.voice),
+                None => println!("No voice model is chosen; calls cannot be placed."),
             }
             return Ok(());
         }
@@ -821,7 +804,7 @@ async fn retry(bot: &str) -> Result<()> {
     loop {
         match hub.recv().await? {
             answer if answer.reply_id() == Some(asked) => {
-                answering = lenient(replies::retrying(answer))?;
+                answering = Some(reply(replies::retrying(answer))?);
             }
             ServerMessage::Chat { bot: from, message }
                 if from == bot && message.done && answering.is_some() =>
@@ -899,9 +882,8 @@ async fn notify(title: &str, body: String, as_json: bool) -> Result<()> {
             } if shown == title && said == body => {
                 heard.push((id, status::notice_json(id, bot.as_deref(), &shown, &said)));
             }
-            // An answer of another kind names no notice.
             answer if answer.reply_id() == Some(sent) => {
-                answered = Some(lenient(replies::notice_shown(answer))?.flatten());
+                answered = Some(reply(replies::notice_shown(answer))?);
             }
             _ => {}
         }
@@ -967,7 +949,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         ["call", bot] => voice_call(bot).await?,
         ["engines"] => {
             let answer = connect().await?.call(Command::Engines).await?;
-            for engine in lenient(replies::engines(answer))?.unwrap_or_default() {
+            for engine in reply(replies::engines(answer))? {
                 let kind = match engine.kind {
                     EngineKind::Harness => "harness",
                     EngineKind::Provider => "provider",
@@ -1005,7 +987,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
         }
         ["roles"] => {
             let answer = connect().await?.call(Command::Roles).await?;
-            for role in lenient(replies::roles(answer))?.unwrap_or_default() {
+            for role in reply(replies::roles(answer))? {
                 println!("{}\t{}\t{}", role.name, role.title, role.summary);
             }
         }
@@ -1045,7 +1027,7 @@ async fn dispatch(args: &[&str]) -> Result<Option<()>> {
                 limit: CHAT_LINES,
             };
             let answer = connect().await?.call(history).await?;
-            let messages = lenient(replies::history(answer))?.unwrap_or_default();
+            let messages = reply(replies::history(answer))?;
             messages.iter().for_each(|m| show(m, true));
             // What to do about a problem matters while it is the last word.
             if let Some(last) = messages.last() {
@@ -1236,29 +1218,40 @@ mod tests {
     }
 
     #[test]
-    fn lenient_lets_an_answer_of_another_kind_pass_and_refusals_fail() {
+    fn readings_keep_empty_answers_and_fail_on_another_kind() {
         let engines: Vec<EngineChoice> = vec![];
         let answer = ServerMessage::Engines {
             id: 3,
             engines: engines.clone(),
         };
-        assert_eq!(lenient(replies::engines(answer)).unwrap(), Some(engines));
-        // voice, engines, roles and chat print nothing for it and succeed.
-        assert_eq!(lenient(replies::voice(stray())).unwrap(), None);
-        assert_eq!(lenient(replies::engines(done())).unwrap(), None);
-        assert_eq!(lenient(replies::roles(text("x"))).unwrap(), None);
-        assert_eq!(lenient(replies::history(done())).unwrap(), None);
-        let refused = lenient(replies::history(refusal())).unwrap_err();
+        assert_eq!(reply(replies::engines(answer)).unwrap(), engines);
+        let none = ServerMessage::Voice { id: 3, voice: None };
+        assert_eq!(reply(replies::voice(none)).unwrap(), None);
+        let empty = ServerMessage::History {
+            id: 3,
+            messages: vec![],
+        };
+        assert!(reply(replies::history(empty)).unwrap().is_empty());
+        for other in [
+            reply(replies::voice(stray())).map(|_| ()),
+            reply(replies::engines(done())).map(|_| ()),
+            reply(replies::roles(text("x"))).map(|_| ()),
+            reply(replies::history(done())).map(|_| ()),
+        ] {
+            let e = other.unwrap_err().to_string();
+            assert!(e.contains("answered with"), "{e}");
+        }
+        let refused = reply(replies::history(refusal())).unwrap_err();
         assert_eq!(refused.to_string(), "no bot named `ghost`");
     }
 
     #[test]
     fn a_command_answers_with_its_text_or_nothing() {
-        let ran = |answer| lenient(replies::ran(answer)).map(Option::flatten);
+        let ran = |answer| reply(replies::ran(answer));
         assert_eq!(ran(text("warning")).unwrap(), Some("warning".to_owned()));
         assert_eq!(ran(done()).unwrap(), None);
-        // As ever, any other answer is no text.
-        assert_eq!(ran(stray()).unwrap(), None);
+        // Any other answer is an error naming it.
+        assert!(ran(stray()).is_err());
         let history = ServerMessage::History {
             id: 3,
             messages: vec![ChatMessage {
@@ -1272,7 +1265,8 @@ mod tests {
                 mark: None,
             }],
         };
-        assert_eq!(ran(history).unwrap(), None);
+        let e = ran(history).unwrap_err().to_string();
+        assert!(e.contains("a command answered with History"), "{e}");
         assert_eq!(
             ran(refusal()).unwrap_err().to_string(),
             "no bot named `ghost`"
@@ -1280,7 +1274,7 @@ mod tests {
     }
 
     #[test]
-    fn an_inbox_screen_is_the_text_why_not_or_blank() {
+    fn an_inbox_screen_is_the_text_or_why_not() {
         assert_eq!(
             screen(text("Run it?\n\n")).unwrap(),
             Ok("Run it?".to_owned())
@@ -1289,28 +1283,29 @@ mod tests {
             screen(refusal()).unwrap(),
             Err("no bot named `ghost`".to_owned())
         );
-        // An answer of another kind is a blank screen, not a failure.
-        assert_eq!(screen(done()).unwrap(), Ok(String::new()));
+        // An answer of another kind fails rather than showing a blank screen.
+        let e = screen(done()).unwrap_err().to_string();
+        assert!(e.contains("answered with Done"), "{e}");
     }
 
     #[test]
-    fn notify_takes_an_answer_of_another_kind_for_no_notice() {
-        let shown = |answer| lenient(replies::notice_shown(answer)).map(Option::flatten);
+    fn notify_fails_on_an_answer_of_another_kind() {
+        let shown = |answer| reply(replies::notice_shown(answer));
         let named = ServerMessage::Done {
             id: 3,
             notice: Some(17),
         };
         assert_eq!(shown(named).unwrap(), Some(17));
         assert_eq!(shown(done()).unwrap(), None);
-        assert_eq!(shown(text("x")).unwrap(), None);
+        assert!(shown(text("x")).is_err());
         assert!(shown(refusal()).is_err());
     }
 
     #[test]
-    fn retry_waits_on_through_an_answer_of_another_kind() {
+    fn retry_fails_on_an_answer_of_another_kind() {
         let answer = ServerMessage::Retrying { id: 3, seq: 12 };
-        assert_eq!(lenient(replies::retrying(answer)).unwrap(), Some(12));
-        assert_eq!(lenient(replies::retrying(done())).unwrap(), None);
-        assert!(lenient(replies::retrying(refusal())).is_err());
+        assert_eq!(reply(replies::retrying(answer)).unwrap(), 12);
+        assert!(reply(replies::retrying(done())).is_err());
+        assert!(reply(replies::retrying(refusal())).is_err());
     }
 }
