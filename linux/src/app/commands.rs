@@ -220,6 +220,9 @@ impl App {
             move |app, answer| match answer {
                 Ok(_) => {
                     let mut state = app.state.borrow_mut();
+                    if let Some(machine) = state.machine_mut(&removed.machine) {
+                        machine.bot_removed(&removed.bot);
+                    }
                     if state.bot.as_ref() == Some(&removed) {
                         state.bot = None;
                     }

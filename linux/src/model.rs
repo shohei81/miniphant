@@ -528,6 +528,14 @@ impl Machine {
         self.bots = bots;
     }
 
+    /// The hub confirmed this bot is gone: its warning goes now, not with
+    /// the next bot list.
+    pub fn bot_removed(&mut self, name: &str) {
+        if let Some(chat) = self.chats.get_mut(name) {
+            chat.warning = None;
+        }
+    }
+
     /// Takes the approvals now waiting, and says which are new and which went.
     pub fn apply_approvals(&mut self, approvals: Vec<Approval>) -> (Vec<Approval>, Vec<u64>) {
         let added = approvals
@@ -688,6 +696,21 @@ mod tests {
             m.chat("scribe").warning.as_deref(),
             Some("Reads everything")
         );
+    }
+
+    #[test]
+    fn a_removed_bot_loses_its_warning_at_once_and_others_keep_theirs() {
+        let mut m = Machine::new("hub".into(), None);
+        m.chat("pal").warning = Some("Acts without asking".into());
+        m.chat("scribe").warning = Some("Reads everything".into());
+        m.bot_removed("pal");
+        assert_eq!(m.chat("pal").warning, None);
+        assert_eq!(
+            m.chat("scribe").warning.as_deref(),
+            Some("Reads everything")
+        );
+        m.bot_removed("ghost");
+        assert!(!m.chats.contains_key("ghost"));
     }
 
     #[test]
