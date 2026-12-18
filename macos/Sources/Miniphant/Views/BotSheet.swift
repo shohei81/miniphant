@@ -275,9 +275,7 @@ struct BotSheet: View {
                         instructions: instructions)
                     let name = madeBotName(
                         sent: sent, before: before, after: machine.bots.map(\.name))
-                    model.botWarning = warning.map {
-                        (BotRef(machine: machine.id, bot: name), $0)
-                    }
+                    model.recordBotWarning(warning, of: BotRef(machine: machine.id, bot: name))
                     if allowed != nil {
                         try await machine.setBotConnectors(allowed, of: name)
                     }
@@ -291,7 +289,7 @@ struct BotSheet: View {
                         ref.bot, title: title, engine: engine,
                         model: isProvider ? modelName : nil, cwd: cwd.isEmpty ? nil : cwd,
                         instructions: instructions)
-                    model.botWarning = warning.map { (ref, $0) }
+                    model.recordBotWarning(warning, of: ref)
                     if allowed != editedBot?.connectors {
                         try await machine.setBotConnectors(allowed, of: ref.bot)
                     }

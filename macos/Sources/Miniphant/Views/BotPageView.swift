@@ -381,7 +381,7 @@ struct BotPageView: View {
             let warning = try await machine.editBot(
                 bot.name, title: bot.title, engine: name, model: nil, cwd: bot.cwd,
                 instructions: instructions)
-            model.botWarning = warning.map { (ref, $0) }
+            model.recordBotWarning(warning, of: ref)
         }
     }
 

@@ -56,13 +56,13 @@ struct BotDetailView: View {
                         ]
                     }
                 }
-                if let warning = model.botWarning, warning.ref == ref {
+                if let warning = model.botWarning(of: ref) {
                     HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
-                        DetailText(warning.text)
+                        DetailText(warning)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         IconButton(symbol: "xmark", label: "Dismiss") {
-                            model.botWarning = nil
+                            model.clearBotWarning(of: ref)
                         }
                     }
                     .padding(.horizontal, Space.x24)

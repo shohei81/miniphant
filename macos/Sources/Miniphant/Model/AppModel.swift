@@ -179,9 +179,24 @@ final class AppModel {
     /// True while the sheet for the relay of this Mac's hub is showing.
     var changingHubRelay = false
     var botSheet: BotSheetRequest?
-    /// What the hub warned about a bot it was just asked to make or change,
-    /// shown above its conversation until the user dismisses it.
-    var botWarning: (ref: BotRef, text: String)?
+    /// What the hub warned about each bot it was asked to make or change,
+    /// shown above that bot's conversation until the user dismisses it.
+    var botWarnings = BotWarnings<UUID>()
+
+    func botWarning(of ref: BotRef) -> String? {
+        botWarnings[bot: ref.bot, on: ref.machine]
+    }
+
+    /// Records the hub's answer to making or changing a bot: its warning,
+    /// or none, which clears the one it had.
+    func recordBotWarning(_ warning: String?, of ref: BotRef) {
+        botWarnings.record(warning, bot: ref.bot, on: ref.machine)
+    }
+
+    func clearBotWarning(of ref: BotRef) {
+        botWarnings.clear(bot: ref.bot, on: ref.machine)
+    }
+
     /// True while the Sessions tab shows a new session, with nothing said
     /// in it yet, in the place of its panes.
     var newSession = false {
@@ -441,13 +456,8 @@ final class AppModel {
             self.plan { $0.sessions(sessions.map(Self.snapshot(of:)), on: snapshot) }
         }
         machine.onBots = { [weak self, weak machine] bots in
-            guard let self, let machine, let warning = self.botWarning else { return }
-            let listed = bots.map(\.name)
-            if !botWarningStands(
-                bot: warning.ref.bot, on: warning.ref.machine, after: listed, of: machine.id)
-            {
-                self.botWarning = nil
-            }
+            guard let self, let machine else { return }
+            self.botWarnings.prune(after: bots.map(\.name), of: machine.id)
         }
         machine.onReset = { [weak self, weak machine] in
             guard let self, let machine else { return }
@@ -929,7 +939,7 @@ final class AppModel {
             let removed = await report { try await machine.removeBot(ref.bot) }
             guard removed else { return }
             if bot == ref { bot = nil }
-            if botWarning?.ref == ref { botWarning = nil }
+            clearBotWarning(of: ref)
         }
     }
 
