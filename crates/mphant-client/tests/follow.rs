@@ -3,109 +3,18 @@
 //! the hub read them twice (#59). A hub played here holds its answers, so
 //! either order of the app's request and the hub's answer is certain.
 
-use std::sync::Arc;
-use std::time::Duration;
+mod common;
 
-use futures_util::{SinkExt, StreamExt};
+use std::sync::Arc;
+
+use common::{Hub, WAIT, done, request, send};
 use mphant_client::{Client, Machine, Notice, Observer, Status};
-use mphant_protocol::{
-    Approval, Bot, ChatMessage, Command, PROTOCOL_VERSION, PairingCode, PairingLink, Request, Role,
-    ServerMessage,
-};
-use rustls::ServerConfig;
-use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
-use sha2::{Digest, Sha256};
-use tokio::net::{TcpListener, TcpStream};
+use mphant_protocol::{Approval, Bot, ChatMessage, Command, Role, ServerMessage};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
-use tokio_rustls::TlsAcceptor;
-use tokio_rustls::server::TlsStream;
-use tokio_tungstenite::WebSocketStream;
-use tokio_tungstenite::tungstenite::Message;
 
-const WAIT: Duration = Duration::from_secs(30);
 const SESSION: &str = "s1";
 const LIMIT: u32 = 10;
-
-type Ws = WebSocketStream<TlsStream<TcpStream>>;
-
-/// A hub that answers nothing by itself.
-struct Hub {
-    listener: TcpListener,
-    tls: TlsAcceptor,
-    link: PairingLink,
-}
-
-impl Hub {
-    async fn start() -> Self {
-        let generated = rcgen::generate_simple_self_signed(vec!["mphantd".to_owned()]).unwrap();
-        let certificate = CertificateDer::from(generated.cert.der().to_vec());
-        let key = PrivatePkcs8KeyDer::from(generated.signing_key.serialize_der());
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let config = ServerConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(vec![certificate.clone()], key.into())
-            .unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let link = PairingLink {
-            addr: listener.local_addr().unwrap().to_string(),
-            relay: None,
-            code: PairingCode {
-                fingerprint: Sha256::digest(&certificate).into(),
-                secret: "0".repeat(64),
-            },
-        };
-        Self {
-            listener,
-            tls: TlsAcceptor::from(Arc::new(config)),
-            link,
-        }
-    }
-
-    /// The client's next connection, welcomed.
-    async fn accept(&self) -> Ws {
-        let (tcp, _) = timeout(WAIT, self.listener.accept())
-            .await
-            .expect("the client never came back")
-            .unwrap();
-        let tls = self.tls.accept(tcp).await.unwrap();
-        let mut ws = tokio_tungstenite::accept_async(tls).await.unwrap();
-        let welcome = ServerMessage::Welcome {
-            control: true,
-            herdr_socket: String::new(),
-            protocol: PROTOCOL_VERSION,
-            features: Vec::new(),
-        };
-        send(&mut ws, &welcome).await;
-        ws
-    }
-}
-
-async fn send(ws: &mut Ws, message: &ServerMessage) {
-    let text = serde_json::to_string(message).unwrap();
-    ws.send(Message::text(text)).await.unwrap();
-}
-
-/// The next request from the device, the relay it may follow answered on
-/// the way.
-async fn request(ws: &mut Ws) -> Request {
-    timeout(WAIT, async {
-        loop {
-            let Message::Text(text) = ws.next().await.unwrap().unwrap() else {
-                continue;
-            };
-            let request: Request = serde_json::from_str(&text).unwrap();
-            if request.command != Command::FollowRelay {
-                return request;
-            }
-            send(ws, &done(request.id)).await;
-        }
-    })
-    .await
-    .expect("the device sent nothing")
-}
 
 fn follow() -> Command {
     Command::SessionChat {
@@ -120,10 +29,6 @@ fn fence() -> Command {
         title: "t".into(),
         body: "b".into(),
     }
-}
-
-fn done(id: u64) -> ServerMessage {
-    ServerMessage::Done { id, notice: None }
 }
 
 fn history(id: u64, messages: &[ChatMessage]) -> ServerMessage {
