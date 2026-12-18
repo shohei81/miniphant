@@ -352,7 +352,7 @@ pub(crate) fn describe(kind: ProblemKind, subject: &Subject) -> (String, Problem
             None,
         ),
         ProblemKind::Unavailable => (
-            format!("{who} is having trouble right now. Try again in a little while."),
+            format!("{who} is not responding right now. Try again in a little while."),
             true,
             None,
         ),
@@ -818,6 +818,17 @@ mod tests {
                 assert_eq!(problem.voice, voice, "{kind:?}");
             }
         }
+    }
+
+    #[test]
+    fn an_unavailable_engine_reads_as_not_responding() {
+        // Covers a hung local harness as well as a provider outage.
+        let (text, problem) = describe(ProblemKind::Unavailable, &subject(false));
+        assert_eq!(
+            text,
+            "DeepSeek is not responding right now. Try again in a little while."
+        );
+        assert!(problem.retry);
     }
 
     #[test]
