@@ -202,6 +202,25 @@ fn relay_mcp_status_lists_token_and_oauth_clients_without_credentials() {
     }
 }
 
+/// The fix `mcp::Refusal::fix` gives for the client `client` of `kind`,
+/// word for word, as the hub's log and doctor say it.
+fn refusal_fix(kind: &str, client: &str, bot: &str, gone: bool) -> String {
+    let redirect = if kind == "oauth" {
+        " --redirect 'https://agent.example/cb?a=1&b=2' --secret"
+    } else {
+        ""
+    };
+    let revoke = format!("mphd mcp {kind} revoke {client}");
+    let remake = format!("mphd mcp {kind} new {client} --bot {bot} --tools remember{redirect}");
+    if gone {
+        format!(
+            "remove it if the bot `{bot}` is not coming back: `{revoke}`; or, to bring the bot back, make the bot `{bot}` again, then make the client again: `{revoke}`, then `{remake}`"
+        )
+    } else {
+        format!("let it use the bot `{bot}` there now, make it again: `{revoke}`, then `{remake}`")
+    }
+}
+
 #[test]
 fn mcp_lists_mark_the_clients_the_hub_refuses_and_how_to_make_them_again() {
     let home = Home::new("mcpbound");
@@ -296,39 +315,36 @@ fn mcp_lists_mark_the_clients_the_hub_refuses_and_how_to_make_them_again() {
                 .unwrap_or_else(|| panic!("{client}: {human}"));
             assert!(line.ends_with(&format!("\t{state}")), "{line}");
         }
-        let redirect = if kind == "oauth" {
-            " --redirect 'https://agent.example/cb?a=1&b=2' --secret"
-        } else {
-            ""
-        };
-        for (client, bot, reason) in [
-            ("twin", "redo", "removed or replaced since"),
+        let (json, _) = ok(&["mcp", kind, "list", "--json"]);
+        let listed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for (client, bot, reason, gone) in [
+            ("twin", "redo", "removed or replaced since", false),
             (
                 "old",
                 "ops",
                 "made before Miniphant told bots of one name apart",
+                false,
             ),
-            ("dead", "gone", "no longer exists"),
+            ("dead", "gone", "no longer exists", true),
         ] {
             let client = format!("{prefix}{client}");
+            let fix = refusal_fix(kind, &client, bot, gone);
             let line = said
                 .lines()
                 .find(|l| l.starts_with(&format!("The hub refuses `{client}`")))
                 .unwrap_or_else(|| panic!("{client}: {said}"));
             assert!(line.contains(reason), "{line}");
-            assert!(
-                line.contains(&format!(
-                    "`mphd mcp {kind} revoke {client}`, then `mphd mcp {kind} new {client} --bot {bot} --tools remember{redirect}`"
-                )) || line.contains(&format!(
-                    "`mphd mcp {kind} revoke {client}`; to keep the client, make the bot `{bot}` again, then `mphd mcp {kind} new {client} --bot {bot} --tools remember{redirect}`"
-                )),
-                "{line}"
-            );
+            assert!(line.ends_with(&format!(". To {fix}")), "{line}");
+            let entry = listed
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["name"] == client.as_str())
+                .unwrap();
+            assert_eq!(entry["hint"], fix.as_str(), "{entry}");
         }
         assert!(!said.contains(&format!("`{prefix}keep`")), "{said}");
 
-        let (json, _) = ok(&["mcp", kind, "list", "--json"]);
-        let listed: serde_json::Value = serde_json::from_str(&json).unwrap();
         let listed: Vec<(&str, &str)> = listed
             .as_array()
             .unwrap()
@@ -373,7 +389,7 @@ fn mcp_lists_mark_the_clients_the_hub_refuses_and_how_to_make_them_again() {
                 .lines()
                 .find(|l| l.starts_with(&format!("The hub refuses `{prefix}{client}`")))
                 .unwrap_or_else(|| panic!("{client}: {said}"));
-            assert!(line.contains(reason) && line.contains("Fix: "), "{line}");
+            assert!(line.contains(reason) && line.contains(". To "), "{line}");
         }
     }
     assert!(
@@ -394,8 +410,10 @@ fn mcp_lists_mark_the_clients_the_hub_refuses_and_how_to_make_them_again() {
         if state == "ok" {
             assert!(c.get("reason").is_none() && c.get("hint").is_none(), "{c}");
         } else {
-            let hint = c["hint"].as_str().unwrap();
-            assert!(hint.contains(&format!("revoke {name}")), "{c}");
+            let kind = c["kind"].as_str().unwrap();
+            let bot = c["bot"].as_str().unwrap();
+            let fix = refusal_fix(kind, name, bot, state == "deleted");
+            assert_eq!(c["hint"], fix.as_str(), "{c}");
             assert!(c["reason"].as_str().is_some_and(|r| !r.is_empty()), "{c}");
         }
     }

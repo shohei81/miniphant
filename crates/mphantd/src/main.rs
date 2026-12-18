@@ -97,22 +97,14 @@ fn local_time(at: u64) -> Result<String> {
         .unwrap_or_default())
 }
 
-/// A word for the shell as it is, or in single quotes.
-fn shell_word(word: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "-_.,:/@=+%".contains(c);
-    if !word.is_empty() && word.chars().all(plain) {
-        word.to_owned()
-    } else {
-        format!("'{}'", word.replace('\'', r"'\''"))
-    }
-}
-
 /// Whether the hub accepts a client of `kind` (`token` or `oauth`) now, by
 /// its own rule (`bots::bound`, read on every request), as the JSON fields
 /// `state` (`ok`, or why it is refused: `deleted`, its bot is gone;
 /// `replaced`, the bot of that name is another; `legacy`, made before bots
-/// were told apart and not provably for this bot), `reason` and `hint`.
-/// `again` is what follows `--bot <bot>` to make it again.
+/// were told apart and not provably for this bot), `reason` and `hint`:
+/// the hint is `mcp::Refusal::fix`, as the hub's log and doctor say it.
+/// `tools`, `redirects` and `secret` are the client's, to make it again.
+#[allow(clippy::too_many_arguments)]
 fn standing(
     home: &std::path::Path,
     kind: &str,
@@ -120,39 +112,36 @@ fn standing(
     bot: &str,
     incarnation: Option<&str>,
     created: u64,
-    again: &str,
+    tools: &[String],
+    redirects: &[String],
+    secret: bool,
 ) -> serde_json::Map<String, serde_json::Value> {
     let mut fields = serde_json::Map::new();
     let Err(e) = bots::bound(home, bot, incarnation, created) else {
         fields.insert("state".into(), "ok".into());
         return fields;
     };
+    let refusal = mcp::refused(
+        home,
+        kind,
+        name,
+        bot,
+        format!("{e:#}"),
+        tools,
+        redirects,
+        secret,
+    );
     // `bots::bound` refused it; only the label comes from here.
-    let gone = !bots::valid_name(bot) || !home.join("bots").join(bot).join("bot.toml").is_file();
-    let (state, hint) = if gone {
-        (
-            "deleted",
-            format!(
-                "`mphd mcp {kind} revoke {name}`; to keep the client, make the bot `{bot}` \
-                 again, then `mphd mcp {kind} new {name} --bot {bot} {again}`"
-            ),
-        )
+    let state = if refusal.gone {
+        "deleted"
+    } else if incarnation.is_some() {
+        "replaced"
     } else {
-        (
-            if incarnation.is_some() {
-                "replaced"
-            } else {
-                "legacy"
-            },
-            format!(
-                "to let it use the bot `{bot}` there now, `mphd mcp {kind} revoke {name}`, then \
-                 `mphd mcp {kind} new {name} --bot {bot} {again}`"
-            ),
-        )
+        "legacy"
     };
     fields.insert("state".into(), state.into());
-    fields.insert("reason".into(), format!("{e:#}").into());
-    fields.insert("hint".into(), hint.into());
+    fields.insert("hint".into(), refusal.fix().into());
+    fields.insert("reason".into(), refusal.reason.into());
     fields
 }
 
@@ -164,9 +153,18 @@ fn mcp_list(home: &std::path::Path, kind: &str, json: bool) -> Result<()> {
     if kind == "token" {
         for c in mcp::list(home)? {
             let tools = c.tools.join(",");
-            let again = format!("--tools {}", shell_word(&tools));
             let incarnation = c.bot_incarnation.as_deref();
-            let mut fields = standing(home, kind, &c.name, &c.bot, incarnation, c.created, &again);
+            let mut fields = standing(
+                home,
+                kind,
+                &c.name,
+                &c.bot,
+                incarnation,
+                c.created,
+                &c.tools,
+                &[],
+                false,
+            );
             let line = format!("{}\t{}\t{tools}\t{}", c.name, c.bot, local_time(c.created)?);
             fields.insert("name".into(), c.name.into());
             fields.insert("bot".into(), c.bot.into());
@@ -178,9 +176,18 @@ fn mcp_list(home: &std::path::Path, kind: &str, json: bool) -> Result<()> {
         for (c, grants) in mcp::oauth_clients(home)? {
             let tools = c.tools.join(",");
             let secret = c.secret_sha256.is_some();
-            let again = oauth_again(&c);
             let incarnation = c.bot_incarnation.as_deref();
-            let mut fields = standing(home, kind, &c.name, &c.bot, incarnation, c.created, &again);
+            let mut fields = standing(
+                home,
+                kind,
+                &c.name,
+                &c.bot,
+                incarnation,
+                c.created,
+                &c.tools,
+                &c.redirect_uris,
+                secret,
+            );
             let line = format!(
                 "{}\t{}\t{tools}\t{}\t{}\t{}\t{grants} grants\t{}",
                 c.name,
@@ -214,25 +221,13 @@ fn mcp_list(home: &std::path::Path, kind: &str, json: bool) -> Result<()> {
     }
     for (_, fields) in clients.iter().filter(|(_, f)| f["state"] != "ok") {
         eprintln!(
-            "The hub refuses `{}`: {}. Fix: {}",
+            "The hub refuses `{}`: {}. To {}",
             fields["name"].as_str().unwrap_or_default(),
             fields["reason"].as_str().unwrap_or_default(),
             fields["hint"].as_str().unwrap_or_default()
         );
     }
     Ok(())
-}
-
-/// What follows `--bot <bot>` in `mphd mcp oauth new` to make `c` again.
-fn oauth_again(c: &mcp::OAuthClient) -> String {
-    let mut again = format!("--tools {}", shell_word(&c.tools.join(",")));
-    for uri in &c.redirect_uris {
-        again.push_str(&format!(" --redirect {}", shell_word(uri)));
-    }
-    if c.secret_sha256.is_some() {
-        again.push_str(" --secret");
-    }
-    again
 }
 
 fn relay_mcp_status(home: &std::path::Path, json: bool) -> Result<()> {
@@ -253,7 +248,6 @@ fn relay_mcp_status(home: &std::path::Path, json: bool) -> Result<()> {
     // Each with whether the hub accepts it now (`standing`).
     let mut clients: Vec<serde_json::Value> = Vec::new();
     for c in mcp::list(home)? {
-        let again = format!("--tools {}", shell_word(&c.tools.join(",")));
         let incarnation = c.bot_incarnation.as_deref();
         let mut fields = standing(
             home,
@@ -262,7 +256,9 @@ fn relay_mcp_status(home: &std::path::Path, json: bool) -> Result<()> {
             &c.bot,
             incarnation,
             c.created,
-            &again,
+            &c.tools,
+            &[],
+            false,
         );
         fields.insert("name".into(), c.name.into());
         fields.insert("bot".into(), c.bot.into());
@@ -271,7 +267,6 @@ fn relay_mcp_status(home: &std::path::Path, json: bool) -> Result<()> {
         clients.push(fields.into());
     }
     for (c, grants) in mcp::oauth_clients(home)? {
-        let again = oauth_again(&c);
         let incarnation = c.bot_incarnation.as_deref();
         let mut fields = standing(
             home,
@@ -280,7 +275,9 @@ fn relay_mcp_status(home: &std::path::Path, json: bool) -> Result<()> {
             &c.bot,
             incarnation,
             c.created,
-            &again,
+            &c.tools,
+            &c.redirect_uris,
+            c.secret_sha256.is_some(),
         );
         fields.insert("name".into(), c.name.into());
         fields.insert("bot".into(), c.bot.into());
@@ -354,7 +351,7 @@ fn relay_mcp_status(home: &std::path::Path, json: bool) -> Result<()> {
     }
     for c in clients.iter().filter(|c| c["state"] != "ok") {
         eprintln!(
-            "The hub refuses `{}`: {}. Fix: {}",
+            "The hub refuses `{}`: {}. To {}",
             c["name"].as_str().unwrap_or_default(),
             c["reason"].as_str().unwrap_or_default(),
             c["hint"].as_str().unwrap_or_default()

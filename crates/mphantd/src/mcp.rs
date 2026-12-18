@@ -316,7 +316,7 @@ pub(crate) fn check(
 /// Why a client is refused, and the commands that make it again for the
 /// bot there now: the hub's log and doctor say it in these same words.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Refusal {
+pub struct Refusal {
     pub name: String,
     pub bot: String,
     /// Why, as `bots::bound` says.
@@ -329,7 +329,7 @@ pub(crate) struct Refusal {
 
 impl Refusal {
     /// How the owner lets it in again, to follow "to ".
-    pub(crate) fn fix(&self) -> String {
+    pub fn fix(&self) -> String {
         self.fix_then("")
     }
 
@@ -394,7 +394,7 @@ pub(crate) fn refusal(
 
 /// The refusal of a client whose registration is at hand, for `reason`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn refused(
+pub fn refused(
     home: &Path,
     kind: &str,
     name: &str,
