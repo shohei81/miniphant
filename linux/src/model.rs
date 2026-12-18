@@ -212,6 +212,10 @@ pub struct ChatLog {
     arrived_while_loading: Option<Vec<ChatMessage>>,
     /// Problems whose fix was applied on this device since they were shown.
     pub fixed: HashSet<u64>,
+    /// What the hub warned when this device last made or changed the bot,
+    /// e.g. an engine that acts without asking; shown above its
+    /// conversation until dismissed.
+    pub warning: Option<String>,
 }
 
 impl ChatLog {

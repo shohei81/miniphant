@@ -103,6 +103,11 @@ pub fn problem_detail(app: &Rc<App>, bot: &BotRef, seq: u64) {
         move |_, answer| {
             widgets::clear(&body);
             match answer {
+                Ok(ServerMessage::Text { text, .. }) if text.trim().is_empty() => {
+                    body.append(&widgets::quiet_line(
+                        "The machine kept no details for this.",
+                    ));
+                }
                 Ok(ServerMessage::Text { text, .. }) => {
                     body.append(&widgets::wrapping_well(&text));
                     *detail.borrow_mut() = text;

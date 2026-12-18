@@ -46,6 +46,9 @@ pub struct ChatPage {
     browser: Rc<BrowserView>,
     scroller: gtk::ScrolledWindow,
     failure: gtk::Label,
+    /// What the hub warned about the bot, with a button that dismisses it.
+    warning: gtk::Box,
+    warning_text: gtk::Label,
     entries: gtk::Box,
     approvals: gtk::Box,
     approvals_drawn: Cell<u64>,
@@ -109,6 +112,28 @@ impl ChatPage {
             .and_downcast::<gtk::Label>()
             .expect("a detail");
         root.append(&header);
+        let warning_text = widgets::text("", &["body"]);
+        warning_text.set_hexpand(true);
+        let dismiss = widgets::small_pill("Close", Pill::Normal);
+        dismiss.set_valign(gtk::Align::Center);
+        let warning = widgets::hbox(12);
+        warning.add_css_class("bot-warning");
+        warning.set_margin_start(16);
+        warning.set_margin_end(16);
+        warning.set_margin_top(8);
+        warning.set_margin_bottom(8);
+        warning.append(&warning_text);
+        warning.append(&dismiss);
+        warning.set_visible(false);
+        root.append(&warning);
+        let (weak, dismissed) = (Rc::downgrade(app), bot.clone());
+        dismiss.connect_clicked(move |_| {
+            let Some(app) = weak.upgrade() else { return };
+            if let Some(m) = app.state.borrow_mut().machine_mut(&dismissed.machine) {
+                m.chat(&dismissed.bot).warning = None;
+            }
+            app.pane_changed();
+        });
 
         let failure = widgets::error_line("");
         failure.add_css_class("chat");
@@ -203,6 +228,8 @@ impl ChatPage {
                 browser,
                 scroller: scroller.clone(),
                 failure,
+                warning,
+                warning_text,
                 entries,
                 approvals,
                 approvals_drawn: Cell::new(0),
@@ -389,6 +416,9 @@ impl ChatPage {
         }
         self.failure.set_visible(failure.is_some());
         self.failure.set_text(failure.as_deref().unwrap_or(""));
+        let warning = empty_chat.and_then(|c| c.warning.as_deref());
+        self.warning.set_visible(warning.is_some());
+        self.warning_text.set_text(warning.unwrap_or(""));
 
         self.draw_entries(app, machine, messages);
 

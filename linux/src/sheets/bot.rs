@@ -352,7 +352,17 @@ pub fn bot_sheet(app: &Rc<App>, editing: Option<BotRef>) {
         let make = move |app: &Rc<App>| {
             let (target, hub) = (machine.clone(), machine.clone());
             app.call(&target, command, move |app, answer| match answer {
-                Ok(_) => {
+                Ok(answer) => {
+                    // The bot was made or changed all the same; what the hub
+                    // warned stays above its conversation until dismissed.
+                    let warning = match answer {
+                        ServerMessage::Text { text, .. } => Some(text),
+                        _ => None,
+                    };
+                    let warned = editing.as_ref().unwrap_or(&created);
+                    if let Some(m) = app.state.borrow_mut().machine_mut(&warned.machine) {
+                        m.chat(&warned.bot).warning = warning;
+                    }
                     match &editing {
                         // The bot was given another engine or model: what
                         // failed for want of one can be tried again.

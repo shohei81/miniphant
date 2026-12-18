@@ -408,6 +408,12 @@ button.send:disabled {
   line-height: 1.35;
 }
 
+.bot-warning {
+  background: var(--fill);
+  border-radius: 12px;
+  padding: 8px 8px 8px 14px;
+}
+
 .bubble {
   background: var(--fill);
   border-radius: 20px;
@@ -626,14 +632,25 @@ button.theme-tile.selected {
   padding: 0;
 }
 
-.theme-preview.halves .mini-window.dark .mini-sidebar > box {
+.theme-preview.halves .mini-window.dark .mini-sidebar>box {
   min-width: 0;
 }
 
-.mini-window.light { background: #ffffff; }
-.mini-window.dark { background: #151517; }
-.mini-window.light .mini-sidebar { background: #f9f9f9; }
-.mini-window.dark .mini-sidebar { background: #1b1b1d; }
+.mini-window.light {
+  background: #ffffff;
+}
+
+.mini-window.dark {
+  background: #151517;
+}
+
+.mini-window.light .mini-sidebar {
+  background: #f9f9f9;
+}
+
+.mini-window.dark .mini-sidebar {
+  background: #1b1b1d;
+}
 
 .mini-sidebar {
   min-width: 16px;
@@ -641,7 +658,8 @@ button.theme-tile.selected {
   border-radius: 4px 0 0 4px;
 }
 
-.mini-row, .mini-row-on {
+.mini-row,
+.mini-row-on {
   min-height: 3px;
   min-width: 10px;
   border-radius: 2px;
@@ -662,10 +680,25 @@ button.theme-tile.selected {
   border-radius: 3px;
 }
 
-.mini-window.light .mini-row, .mini-window.light .mini-composer { background: rgb(13 13 13 / 0.10); }
-.mini-window.light .mini-row-on, .mini-window.light .mini-bubble { background: rgb(13 13 13 / 0.12); }
-.mini-window.dark .mini-row, .mini-window.dark .mini-composer { background: rgb(245 245 245 / 0.12); }
-.mini-window.dark .mini-row-on, .mini-window.dark .mini-bubble { background: rgb(245 245 245 / 0.16); }
+.mini-window.light .mini-row,
+.mini-window.light .mini-composer {
+  background: rgb(13 13 13 / 0.10);
+}
+
+.mini-window.light .mini-row-on,
+.mini-window.light .mini-bubble {
+  background: rgb(13 13 13 / 0.12);
+}
+
+.mini-window.dark .mini-row,
+.mini-window.dark .mini-composer {
+  background: rgb(245 245 245 / 0.12);
+}
+
+.mini-window.dark .mini-row-on,
+.mini-window.dark .mini-bubble {
+  background: rgb(245 245 245 / 0.16);
+}
 
 /* The selects above a new session's composer: on the fill, in ink. */
 menubutton.composer-control.filled>button {
