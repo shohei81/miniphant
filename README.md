@@ -32,9 +32,13 @@ certificate, or through a relay of your own that cannot read the traffic.
 
 ## What you get
 
-**One inbox for everything that waits for you.** A coding agent asks whether it
-may run a command; a bot wants to send a mail. Both land in the same list on
-every device, with the exact command or arguments, and one tap answers.
+**Notifications in one place, CLI-style answers.** A coding agent asks whether
+it may run a command; a bot wants to send a mail. Both land behind the
+**Notifications** bell button (lit with an orange dot when something waits),
+leaving the main navigation focused on **Sessions** and **Bots**. Agent prompts
+render as a CLI-style interactive selector (`❯ 1. …`) with direct click/tap,
+keyboard navigation (`↑`/`↓`, `Enter`, `1`–`9`, `Esc`), and an inline reply
+prompt instead of detached number buttons.
 
 <p align="center">
   <picture>
@@ -45,12 +49,15 @@ every device, with the exact command or arguments, and one tap answers.
 
 **Your agents, from anywhere.** Sessions come from
 [herdr](https://github.com/herdrdev/herdr), which keeps agent terminals alive.
-A session of Claude Code, Codex, OpenCode or omp reads as a chat, with its
-finished steps folded into one line; beside it, a right pane holds the
-session's **Terminal** (the real one on the machine it runs on), its
-**Files** and its **Diff**, per turn or since the session began. **New
-session** starts an agent in a folder you pick, from a composer in the
-middle of the window. On the phone the same pane is a screen of its own.
+A session of Claude Code, Codex, OpenCode or omp reads as a rich chat
+(Markdown tables, code blocks with copy, sanitized SVG previews, and inline
+images) with its finished steps folded into one line; beside it, a right pane
+holds an independent interactive **Terminal** shell in the session's working
+folder (separate from the agent's own chat TUI, which stays available under
+More › **Attach agent terminal**), its **Files** (with image and SVG preview),
+and its **Diff** (horizontally scrollable, per turn or since the session
+began). **New session** starts an agent in a folder you pick, from a composer
+in the middle of the window. On the phone the same pane is a screen of its own.
 
 <p align="center">
   <picture>
@@ -85,19 +92,24 @@ encrypted and pinned, and a device can be revoked in one command.
 
 ### The apps
 
-The apps share one quiet design: black and white, with colour only for
-what needs you (an orange dot) or what failed or ends something (red), a
-light theme and a dark one (`#151517`) that follow the system or your
-choice. A sidebar has **New session** or **New bot**, the tabs Sessions,
-Bots and Inbox, and one-line rows whose single mark is a spinner, a dot,
-or the age of the last activity (`4m`, `2d`). The composer is one card of
-two rows: the message, then attach, in a bot's chat the permission mode
-where the engine has more than one in which it still asks (Claude Code's
-Default and Plan), the model, the effort, and send, which turns into stop
-while a turn runs.
-Settings is a sheet over the window: appearance, voice, machines and their
-connection check, and devices. [docs/visual-design.md](docs/visual-design.md)
-is the whole design, and [design/app](design/app) holds the mockups.
+The apps share one quiet, tactile matte design: cool neutral surfaces with
+subtle grain, a DeepSeek Blue accent, and clear signal colours for what needs
+you (an orange dot) or what failed or ends something (red), in a light theme
+and a dark one (`#151517`) that follow the system or your choice. The sidebar
+has **New session** or **Import bot** (wrapping external harnesses/agents or
+importing `.zip` archives), the two primary tabs **Sessions** and **Bots**
+with a separate **Notifications** bell button, stable Claude and Codex usage
+meters, and one-line rows whose single mark is a spinner, a dot, or the age of
+the last activity (`4m`, `2d`). Chat renders rich Markdown (GFM tables, code
+blocks, sanitized SVG previews, and images) and CLI-style interactive choices.
+The composer is one card of two rows: the message, then attach, in a bot's chat
+the permission mode where the engine has more than one in which it still asks
+(Claude Code's Default and Plan), the model, the effort, and send, which turns
+into stop while a turn runs.
+Settings is a sheet over the window: appearance, live **English / Japanese**
+language switching, voice, machines and their connection check, and devices.
+[docs/visual-design.md](docs/visual-design.md) is the whole design, and
+[design/app](design/app) holds the mockups.
 
 <p align="center">
   <picture>
@@ -135,7 +147,7 @@ your user, `mphd` and `mph` and, on a desktop, the app: Miniphant.app on a
 Mac, the Flatpak on Linux (it says what
 is missing). On Linux the hub runs as a systemd user service. Then open
 Miniphant: on a Mac choose **Run the hub**, on Linux **Use the hub on this
-computer**. Choose **New bot**, pick an engine you use, and say something.
+computer**. Choose **Import bot**, connect an engine you use, and say something.
 
 **Without a terminal**, download `Miniphant-<version>.dmg` from the
 [Releases page](https://github.com/shohei81/miniphant/releases) and drag
