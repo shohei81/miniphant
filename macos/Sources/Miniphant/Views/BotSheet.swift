@@ -6,6 +6,7 @@ import SwiftUI
 /// Defines a bot on a machine this device may control, or changes one. What
 /// answers for the bot is chosen from the engines its hub offers.
 struct BotSheet: View {
+    @Environment(\.appLanguage) private var lang
     let model: AppModel
     let request: AppModel.BotSheetRequest
 
@@ -37,41 +38,49 @@ struct BotSheet: View {
         SheetFrame(
             title: heading,
             message:
-                "A bot keeps its instructions, memory and conversation whichever engine answers for it.",
+                lang.t(
+                    "A bot keeps its instructions, memory and conversation whichever engine answers for it.",
+                    "エンジンを変更してもボットの指示、メモリ、会話は保持されます。"),
             width: Size.wideSheet
         ) {
             VStack(alignment: .leading, spacing: Space.x12) {
                 identity
                 enginePicker
                 if isProvider {
-                    Field(label: "Model") {
+                    Field(label: lang.localized("Model")) {
                         TextBox(
-                            label: "Model", prompt: "The provider's name for it", text: $modelName)
+                            label: lang.localized("Model"),
+                            prompt: lang.t("The provider's name for it", "プロバイダーのモデル名"),
+                            text: $modelName)
                     }
                     if selected?.ready == false {
                         Field(
-                            label: "API key", note: "Goes to the hub's vault, not kept on this Mac"
+                            label: lang.localized("API key"),
+                            note: lang.t(
+                                "Goes to the hub's vault, not kept on this Mac",
+                                "ハブの保管庫に保存され、このMacには残りません")
                         ) {
-                            TextBox(label: "API key", text: $apiKey, secure: true)
+                            TextBox(label: lang.localized("API key"), text: $apiKey, secure: true)
                         }
                     }
                 }
                 Field(
-                    label: "Working directory",
-                    note: "Optional; the bot's own directory otherwise"
+                    label: lang.localized("Working directory"),
+                    note: lang.t(
+                        "Optional; the bot's own directory otherwise", "省略するとボット専用のディレクトリを使用します")
                 ) {
-                    TextBox(label: "Working directory", text: $cwd)
+                    TextBox(label: lang.localized("Working directory"), text: $cwd)
                 }
-                Field(label: "Instructions") {
-                    TextArea(label: "Instructions", text: $instructions)
+                Field(label: lang.localized("Instructions")) {
+                    TextArea(label: lang.localized("Instructions"), text: $instructions)
                 }
                 if let machine, machine.connectors != nil {
-                    Field(label: "May use") {
+                    Field(label: lang.t("May use", "使用できるコネクタ")) {
                         BotConnectorsGroup(machine: machine, allowed: $allowed)
                     }
                 }
                 if let machine, machine.choosesSkills, machine.skills != nil {
-                    Field(label: "May follow") {
+                    Field(label: lang.t("May follow", "使用できるスキル")) {
                         BotSkillsGroup(machine: machine, allowed: $skills)
                     }
                 }
@@ -84,10 +93,10 @@ struct BotSheet: View {
             if loading {
                 Spinner()
             }
-            Button("Cancel") { dismiss() }
+            Button(lang.localized("Cancel")) { dismiss() }
                 .buttonStyle(.pill)
                 .keyboardShortcut(.cancelAction)
-            Button(isEditing ? "Save" : "Create", action: submit)
+            Button(isEditing ? lang.localized("Save") : lang.localized("Import"), action: submit)
                 .buttonStyle(.pill(.primary))
                 .keyboardShortcut(.defaultAction)
                 .disabled(busy || loading || !isComplete)
@@ -105,36 +114,44 @@ struct BotSheet: View {
         switch request {
         case .create, .named:
             if model.machinesForNewBot.count > 1 {
-                Field(label: "Machine") {
+                Field(label: lang.t("Machine", "マシン")) {
                     Select(
-                        label: "Machine", selection: $machineID,
+                        label: lang.t("Machine", "マシン"), selection: $machineID,
                         options: model.machinesForNewBot.map {
                             SelectOption(value: UUID?.some($0.id), title: $0.name)
                         },
                         wide: true)
                 }
             }
-            Field(label: "Name") {
-                TextBox(label: "Name", prompt: "a-z, 0-9 and -", text: $name)
-                    .focused($focus, equals: .name)
+            Field(label: lang.localized("Name")) {
+                TextBox(
+                    label: lang.localized("Name"), prompt: lang.t("a-z, 0-9 and -", "英小文字、数字、ハイフン"),
+                    text: $name
+                )
+                .focused($focus, equals: .name)
             }
         case .edit(let ref):
-            Field(label: "Name") {
+            Field(label: lang.localized("Name")) {
                 Text(ref.bot)
                     .text(.body)
                     .textSelection(.enabled)
             }
         }
-        Field(label: "Title") {
-            TextBox(label: "Title", prompt: "How the bot is shown, e.g. Mail bot", text: $title)
-                .focused($focus, equals: .title)
+        Field(label: lang.localized("Title")) {
+            TextBox(
+                label: lang.localized("Title"),
+                prompt: lang.t("How the bot is shown, e.g. Mail bot", "表示名（例：メールボット）"), text: $title
+            )
+            .focused($focus, equals: .title)
         }
     }
 
     /// The chosen engine's own title says when it cannot answer yet, and why.
     private var enginePicker: some View {
-        Field(label: "Engine") {
-            Select(label: "Engine", selection: $engine, options: engineOptions, wide: true)
+        Field(label: lang.localized("Engine")) {
+            Select(
+                label: lang.localized("Engine"), selection: $engine, options: engineOptions,
+                wide: true)
         }
     }
 
@@ -150,10 +167,11 @@ struct BotSheet: View {
                 )
             }
         }
-        add(engines.filter { !$0.provider }, under: "Harnesses")
-        add(engines.filter(\.provider), under: "Model providers")
+        add(engines.filter { !$0.provider }, under: lang.localized("Harnesses"))
+        add(engines.filter(\.provider), under: lang.t("Model providers", "モデルプロバイダー"))
         if !engine.isEmpty, selected == nil {
-            options.append(SelectOption(value: engine, title: engine, header: "Custom"))
+            options.append(
+                SelectOption(value: engine, title: engine, header: lang.t("Custom", "カスタム")))
         }
         return options
     }
@@ -162,7 +180,10 @@ struct BotSheet: View {
         if choice.ready { return choice.name }
         let reason =
             choice.provider
-            ? "needs an API key" : "not installed on \(machine?.name ?? "the machine")"
+            ? lang.t("needs an API key", "APIキーが必要")
+            : lang.t(
+                "not installed on \(machine?.name ?? "the machine")",
+                "\(machine?.name ?? "マシン") に未インストール")
         return "\(choice.name) — \(reason)"
     }
 
@@ -174,8 +195,9 @@ struct BotSheet: View {
 
     private var heading: String {
         switch request {
-        case .create, .named: "New bot"
-        case .edit(let ref): "Edit “\(editedBot?.title ?? ref.bot)”"
+        case .create, .named: lang.localized("Import bot")
+        case .edit(let ref):
+            lang.t("Edit “\(editedBot?.title ?? ref.bot)”", "「\(editedBot?.title ?? ref.bot)」を編集")
         }
     }
 

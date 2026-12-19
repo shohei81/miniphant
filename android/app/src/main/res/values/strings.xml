@@ -495,4 +495,44 @@
     <string name="browser_page">Page</string>
     <string name="browser_element">Element</string>
     <string name="browser_typed">Typed into the form</string>
+
+    <string name="language">Language</string>
+    <string name="language_system">System</string>
+    <string name="language_english">English</string>
+    <string name="language_japanese">Japanese</string>
+
+    <string name="refresh">Refresh</string>
+
+    <string name="question_response_hint">Type a response…</string>
+
+    <string name="code_label">Code</string>
+    <string name="svg_label">SVG</string>
+    <string name="svg_source">Source</string>
+    <string name="svg_preview">Preview</string>
+    <string name="image_loading">Loading image…</string>
+    <string name="image_failed">Image could not be loaded</string>
+
+    <string name="import_bot_action">Import bot</string>
+    <string name="import_connect_external">Connect external bot</string>
+    <string name="import_from_archive">From archive (.zip)</string>
+    <string name="import_archive_hint">Choose a bot archive exported from another Miniphant. The machine shows what it contains before importing it.</string>
+    <string name="import_choose_archive">Choose .zip archive</string>
+    <string name="import_harnesses">Harnesses</string>
+    <string name="import_providers">Remote agents &amp; providers</string>
+    <string name="import_ready">Ready</string>
+    <string name="import_not_installed">Not installed</string>
+    <string name="import_needs_key">Needs API key</string>
+    <string name="import_engine">Engine: %1$s</string>
+    <string name="import_change_engine">Change</string>
+    <string name="import_title">Title</string>
+    <string name="import_name">Name</string>
+    <string name="import_name_hint">Lowercase letters, digits and hyphens</string>
+    <string name="import_name_invalid">Use lowercase letters, digits and hyphens</string>
+    <string name="import_model">Model</string>
+    <string name="import_api_key">API key</string>
+    <string name="import_api_key_hint">Stored on the machine and never shown again</string>
+    <string name="import_key_stored">An API key is already stored for this provider.</string>
+    <string name="import_working_dir">Working directory (optional)</string>
+    <string name="import_working_dir_hint">An existing absolute folder on the machine</string>
+    <string name="import_instructions">Instructions (optional)</string>
 </resources>

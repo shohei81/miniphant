@@ -8,6 +8,7 @@ import SwiftUI
 /// did, what waits for the user's decision, and at the bottom the composer,
 /// or the bar of a call in its place.
 struct BotChatView: View {
+    @Environment(\.appLanguage) private var lang
     let model: AppModel
     let machine: HubSession
     let bot: Bot
@@ -25,7 +26,8 @@ struct BotChatView: View {
             Conversation(
                 model: model, machine: machine, chat: machine.chat(for: bot.name), bot: bot,
                 approvals: machine.approvals.filter { $0.bot == bot.name }, busy: bot.busy,
-                empty: "Say something to \(bot.title)", atBottom: $atBottom
+                empty: lang.t("Say something to \(bot.title)", "\(bot.title) に話しかけましょう"),
+                atBottom: $atBottom
             ) {}
             dock
         }
@@ -80,7 +82,8 @@ struct BotChatView: View {
         Composer(
             text: $draft,
             placeholder: machine.control
-                ? "Message \(bot.title)" : "This device is paired read-only",
+                ? lang.t("Message \(bot.title)", "\(bot.title) にメッセージを送る")
+                : lang.localized("This device is paired read-only"),
             isEnabled: machine.control, canStop: bot.busy,
             focusRequests: model.promptFocusRequests, more: more, onSend: send, onStop: stop
         ) {
@@ -95,15 +98,20 @@ struct BotChatView: View {
     /// What `+` offers in a bot's chat: a call.
     private var more: [MenuEntry] {
         guard machine.control, machine.state == .connected else { return [] }
-        return [.item("Call \(bot.title)") { model.startCall(ref) }]
+        return [.item(lang.t("Call \(bot.title)", "\(bot.title) に電話する")) { model.startCall(ref) }]
     }
 
     /// The harness's modes in which it still asks before it acts; the hub
     /// offers no others.
     private var permissionSwitch: some View {
         let current = bot.modes.first { $0.id == bot.mode } ?? bot.modes[0]
-        return ComposerMenu(title: current.name, label: "Permission mode") {
-            [.header("Modes in which \(bot.title) asks before acting")]
+        return ComposerMenu(title: current.name, label: lang.t("Permission mode", "権限モード")) {
+            [
+                .header(
+                    lang.t(
+                        "Modes in which \(bot.title) asks before acting",
+                        "\(bot.title) が実行前に確認するモード"))
+            ]
                 + bot.modes.map { mode in
                     .item(mode.name, on: mode.id == current.id) {
                         Task {
@@ -533,6 +541,7 @@ private final class ChatSearch {
 }
 
 private struct EntryView: View {
+    @Environment(\.appLanguage) private var lang
     let model: AppModel
     let machine: HubSession
     /// `nil` in a session's conversation.
@@ -598,7 +607,7 @@ private struct EntryView: View {
             bubble(message.text)
         case .routine:
             VStack(alignment: .trailing, spacing: Space.x4) {
-                DetailText("From a routine")
+                DetailText(lang.t("From a routine", "ルーチンから"))
                 bubble(message.text)
             }
         case .bot:
@@ -632,7 +641,11 @@ private struct EntryView: View {
             .textSelection(.enabled)
             .padding(.horizontal, Space.x14)
             .padding(.vertical, Space.x8)
-            .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.card))
+            .background(theme.userBubble, in: RoundedRectangle(cornerRadius: Radius.card))
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.card)
+                    .stroke(theme.accent.opacity(theme.isDark ? 0.22 : 0.16), lineWidth: 0.5)
+            }
             .frame(maxWidth: column * Size.bubbleShare, alignment: .trailing)
             .frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -674,6 +687,7 @@ private struct FoldLine: View {
 /// the pointer is over the reply or the button has the keyboard. It copies the
 /// reply as Markdown.
 private struct Reply<Content: View>: View {
+    @Environment(\.appLanguage) private var lang
     let message: ChatMessage
     @ViewBuilder let content: Content
     @ViewState private var hovered = false
@@ -687,7 +701,7 @@ private struct Reply<Content: View>: View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .bottomLeading) {
-                IconButton(symbol: "doc.on.doc", label: "Copy") {
+                IconButton(symbol: "doc.on.doc", label: lang.localized("Copy")) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(message.text, forType: .string)
                 }
@@ -730,6 +744,7 @@ private struct StepLine: View {
 /// asks, the exact input, and the two answers. A step in a bot's browser
 /// shows the page, the element and what the form holds.
 struct ApprovalCard: View {
+    @Environment(\.appLanguage) private var lang
     let model: AppModel
     let pending: AppModel.PendingApproval
     /// Whether Allow is the one primary button of the view it is in.
@@ -755,7 +770,7 @@ struct ApprovalCard: View {
             }
             HStack(spacing: Space.x8) {
                 if opensChat, let bot = pending.approval.bot {
-                    Button("Open chat") {
+                    Button(lang.localized("Open chat")) {
                         model.bot = BotRef(machine: machine.id, bot: bot)
                         model.botPage = nil
                         model.botBrowser = nil
@@ -766,25 +781,28 @@ struct ApprovalCard: View {
                 if offersBrowser, ask != nil, let bot = pending.approval.bot,
                     machine.bot(named: bot)?.browser == true
                 {
-                    Button("Watch") { model.showBrowser(BotRef(machine: machine.id, bot: bot)) }
-                        .buttonStyle(.pill(.plain))
-                        .help("See the page in the bot's browser")
+                    Button(lang.localized("Watch")) {
+                        model.showBrowser(BotRef(machine: machine.id, bot: bot))
+                    }
+                    .buttonStyle(.pill(.plain))
+                    .help(lang.t("See the page in the bot's browser", "ボットのブラウザでページを見る"))
                 }
                 if !machine.control {
-                    DetailText("This device is paired read-only")
+                    DetailText(lang.localized("This device is paired read-only"))
                 }
                 Spacer(minLength: 0)
                 Group {
-                    Button("Deny") { model.decide(pending.ref, allow: false) }
+                    Button(lang.localized("Deny")) { model.decide(pending.ref, allow: false) }
                         .buttonStyle(.pill)
-                    Button("Allow") { model.decide(pending.ref, allow: true) }
+                    Button(lang.localized("Allow")) { model.decide(pending.ref, allow: true) }
                         .buttonStyle(.pill(primary ? .primary : .normal))
                 }
                 .disabled(!machine.control || model.deciding.contains(pending.ref))
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Approval: \(pending.approval.title)")
+        .accessibilityLabel(
+            lang.t("Approval: \(pending.approval.title)", "承認：\(pending.approval.title)"))
     }
 
     /// Who asks, on which machine when there are several, and where it
@@ -793,10 +811,18 @@ struct ApprovalCard: View {
         let asker =
             // In the bot's own chat its machine is already known.
             opensChat && model.machines.count > 1
-            ? "\(pending.asker) on \(pending.machine.name)" : pending.asker
-        guard ask == nil else { return "\(asker) asks before it does this in its browser" }
+            ? lang.t(
+                "\(pending.asker) on \(pending.machine.name)",
+                "\(pending.machine.name) の \(pending.asker)")
+            : pending.asker
+        guard ask == nil else {
+            return lang.t(
+                "\(asker) asks before it does this in its browser", "\(asker) がブラウザでの実行前に確認しています")
+        }
         let destination = pending.approval.destination.map { " · \($0)" } ?? ""
-        return "\(asker) asks before it does this\(destination)"
+        return lang.t(
+            "\(asker) asks before it does this\(destination)", "\(asker) が実行前に確認しています\(destination)"
+        )
     }
 }
 

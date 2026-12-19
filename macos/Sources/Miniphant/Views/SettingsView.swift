@@ -10,6 +10,7 @@ import SwiftUI
 /// Cmd-W close it; what was on show under it stays as it was, and the
 /// settings open again on the page they were left on.
 struct SettingsView: View {
+    @Environment(\.appLanguage) private var lang
     @Bindable var model: AppModel
     @Environment(\.theme) private var theme
 
@@ -22,12 +23,14 @@ struct SettingsView: View {
                 .accessibilityHidden(true)
             VStack(spacing: 0) {
                 HStack {
-                    Text("Settings")
+                    Text(lang.localized("Settings"))
                         .font(.system(size: 15, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 0)
-                    IconButton(symbol: "xmark", label: "Close settings") { model.settings = nil }
-                        .keyboardShortcut(.cancelAction)
+                    IconButton(symbol: "xmark", label: lang.localized("Close settings")) {
+                        model.settings = nil
+                    }
+                    .keyboardShortcut(.cancelAction)
                 }
                 .padding(.leading, Space.x24)
                 .padding(.trailing, Space.x16)
@@ -35,7 +38,7 @@ struct SettingsView: View {
                 HStack(alignment: .top, spacing: 0) {
                     VStack(spacing: Space.x2) {
                         ForEach(AppModel.SettingsPage.allCases) { item in
-                            NavRow(title: item.title, selected: item == page) {
+                            NavRow(title: item.title(in: lang), selected: item == page) {
                                 model.settings = item
                             }
                         }
@@ -45,7 +48,7 @@ struct SettingsView: View {
                     .frame(width: Size.settingsList)
                     ScrollView {
                         VStack(alignment: .leading, spacing: Space.x20) {
-                            Text(page.title)
+                            Text(page.title(in: lang))
                                 .text(.title, .semibold)
                                 .padding(.horizontal, Space.x4)
                                 .accessibilityAddTraits(.isHeader)
@@ -80,12 +83,12 @@ struct SettingsView: View {
             .shadow(color: .black.opacity(theme.isDark ? 0.45 : 0.16), radius: 30, y: 16)
             .padding(Space.x24)
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Settings")
+            .accessibilityLabel(lang.localized("Settings"))
         }
         // Cmd-W closes the settings rather than the window. A shortcut in
         // the window comes before the menu's.
         .background {
-            Button("Close settings") { model.settings = nil }
+            Button(lang.localized("Close settings")) { model.settings = nil }
                 .keyboardShortcut("w")
                 .opacity(0)
                 .accessibilityHidden(true)
@@ -111,6 +114,7 @@ private struct ThemeTiles: View {
 }
 
 private struct ThemeTile: View {
+    @Environment(\.appLanguage) private var lang
     let item: ThemeChoice
     let selected: Bool
     let action: () -> Void
@@ -121,18 +125,18 @@ private struct ThemeTile: View {
         Button(action: action) {
             VStack(spacing: Space.x8) {
                 preview
-                Text(item == .system ? "System" : item.label)
+                Text(item == .system ? lang.localized("System") : lang.localized(item.label))
                     .text(.body, selected ? .medium : .regular)
                     .foregroundStyle(theme.ink)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, Space.x14)
             .background(selected ? theme.fillPressed : theme.fill, in: shape)
-            .overlay(shape.strokeBorder(selected ? theme.ink : .clear, lineWidth: Size.line))
+            .overlay(shape.strokeBorder(selected ? theme.accent : .clear, lineWidth: Size.line))
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(item == .system ? "System" : item.label)
+        .accessibilityLabel(item == .system ? lang.localized("System") : lang.localized(item.label))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -201,40 +205,55 @@ private struct WindowPicture: View {
 // MARK: - General
 
 private struct GeneralPage: View {
+    @Environment(\.appLanguage) private var lang
     @Bindable var model: AppModel
 
     var body: some View {
-        SettingsSection(label: "Appearance") {
+        SettingsSection(label: lang.localized("Appearance")) {
             ThemeTiles(choice: $model.themeChoice)
             SettingsRow(
-                label: "Usage limits",
-                detail: "How much of Claude’s and Codex’s usage windows is left, below the list"
+                label: lang.localized("Language"),
+                detail: lang.localized("Interface language (applies immediately)")
             ) {
-                Switch(label: "Usage limits", isOn: $model.showsUsage)
+                Select(
+                    label: lang.localized("Language"), selection: $model.language,
+                    options: AppLanguage.allCases.map {
+                        SelectOption(value: $0, title: $0.displayName(in: lang))
+                    })
+            }
+            SettingsRow(
+                label: lang.localized("Usage limits"),
+                detail: lang.localized(
+                    "How much of Claude’s and Codex’s usage windows is left, below the list")
+            ) {
+                Switch(label: lang.localized("Usage limits"), isOn: $model.showsUsage)
             }
         }
         if model.localHub.available {
             ThisMacSection(model: model)
         }
-        SettingsSection(label: "Machines") {
+        SettingsSection(label: lang.localized("Machines")) {
             ForEach(model.machines) { machine in
                 SettingsRow(label: machine.name, detail: detail(of: machine)) {
                     HStack(spacing: Space.x8) {
                         if !machine.isLocal {
-                            Button("Check") { model.checking = machine }
+                            Button(lang.localized("Check")) { model.checking = machine }
                                 .buttonStyle(.pill(height: Size.smallButton))
-                                .help("Check how this Mac reaches “\(machine.name)” from here")
+                                .help(
+                                    lang.t(
+                                        "Check how this Mac reaches “\(machine.name)” from here",
+                                        "このMacから「\(machine.name)」への接続を確認"))
                         }
-                        Button("Remove") { model.removing = machine }
+                        Button(lang.localized("Remove")) { model.removing = machine }
                             .buttonStyle(.pill(height: Size.smallButton))
                     }
                 }
             }
             SettingsRow(
-                label: "Add a machine",
-                detail: "With the pairing link that “mphd pair” prints on it"
+                label: lang.localized("Add a machine"),
+                detail: lang.localized("With the pairing link that “mphd pair” prints on it")
             ) {
-                Button("Add") { model.pairing = .add }
+                Button(lang.localized("Add")) { model.pairing = .add }
                     .buttonStyle(.pill(height: Size.smallButton))
             }
         }
@@ -243,12 +262,17 @@ private struct GeneralPage: View {
 
     /// Where the machine is, and what is the matter with it if anything is.
     private func detail(of machine: HubSession) -> String {
-        let place = machine.isLocal ? "This Mac" : machine.address ?? "No pairing link"
+        let place =
+            machine.isLocal
+            ? lang.localized("This Mac") : machine.address ?? lang.localized("No pairing link")
         switch machine.state {
-        case .connected: return machine.control ? place : "\(place) · read-only"
-        case .connecting, .retrying: return "\(place) · offline"
-        case .rejected, .linkMissing: return "\(place) · must be paired again"
-        case .untrusted: return "\(place) · not the hub it was paired with"
+        case .connected:
+            return machine.control ? place : lang.t("\(place) · read-only", "\(place) · 読み取り専用")
+        case .connecting, .retrying: return lang.t("\(place) · offline", "\(place) · オフライン")
+        case .rejected, .linkMissing:
+            return lang.t("\(place) · must be paired again", "\(place) · 再ペアリングが必要です")
+        case .untrusted:
+            return lang.t("\(place) · not the hub it was paired with", "\(place) · ペアリングしたハブと異なります")
         }
     }
 }
@@ -258,53 +282,59 @@ private struct GeneralPage: View {
 /// A switch per kind of notification, kept on this Mac only, and what to
 /// do when macOS does not let the app notify.
 private struct NotificationsPage: View {
+    @Environment(\.appLanguage) private var lang
     @Bindable var model: AppModel
 
     var body: some View {
         switch model.notificationPermission {
         case .notAsked:
-            SettingsSection(label: "This Mac") {
+            SettingsSection(label: lang.localized("This Mac")) {
                 SettingsRow(
-                    label: "Miniphant may not notify you yet",
-                    detail: "macOS asks you once."
+                    label: lang.localized("Miniphant may not notify you yet"),
+                    detail: lang.t("macOS asks you once.", "macOSが一度だけ許可を求めます。")
                 ) {
-                    Button("Allow") { model.askNotificationPermission() }
+                    Button(lang.localized("Allow")) { model.askNotificationPermission() }
                         .buttonStyle(.pill(height: Size.smallButton))
                 }
             }
         case .denied:
-            SettingsSection(label: "This Mac") {
+            SettingsSection(label: lang.localized("This Mac")) {
                 SettingsRow(
-                    label: "Notifications are off for Miniphant",
-                    detail: "Turn them on in System Settings, under Notifications."
+                    label: lang.localized("Notifications are off for Miniphant"),
+                    detail: lang.localized("Turn them on in System Settings, under Notifications.")
                 ) {
-                    Button("Open System Settings") { NSWorkspace.shared.open(Self.systemSettings) }
-                        .buttonStyle(.pill(height: Size.smallButton))
+                    Button(lang.localized("Open System Settings")) {
+                        NSWorkspace.shared.open(Self.systemSettings)
+                    }
+                    .buttonStyle(.pill(height: Size.smallButton))
                 }
             }
         case .allowed, nil:
             EmptyView()
         }
-        SettingsSection(label: "Tell me about") {
+        SettingsSection(label: lang.localized("Tell me about")) {
             ForEach(NotificationKind.allCases, id: \.self) { kind in
-                SettingsRow(label: kind.title, detail: kind.detail) {
+                SettingsRow(label: lang.localized(kind.title), detail: lang.localized(kind.detail))
+                {
                     Switch(
-                        label: kind.title,
+                        label: lang.localized(kind.title),
                         isOn: Binding(
                             get: { model.notified.contains(kind) },
                             set: { model.setNotifies(kind, $0) }))
                 }
             }
         }
-        DetailText("These switches are for this Mac; your other devices keep their own.")
-            .padding(.horizontal, Space.x4)
-            .task { await model.refreshNotificationPermission() }
-            .onReceive(
-                NotificationCenter.default.publisher(
-                    for: NSApplication.didBecomeActiveNotification)
-            ) { _ in
-                Task { await model.refreshNotificationPermission() }
-            }
+        DetailText(
+            lang.localized("These switches are for this Mac; your other devices keep their own.")
+        )
+        .padding(.horizontal, Space.x4)
+        .task { await model.refreshNotificationPermission() }
+        .onReceive(
+            NotificationCenter.default.publisher(
+                for: NSApplication.didBecomeActiveNotification)
+        ) { _ in
+            Task { await model.refreshNotificationPermission() }
+        }
     }
 
     /// Miniphant's own page of the Notifications settings.
@@ -320,6 +350,7 @@ private struct NotificationsPage: View {
 /// A page about one machine's hub: which machine, when there are several,
 /// then what the page shows for it.
 private struct MachinePage<Content: View>: View {
+    @Environment(\.appLanguage) private var lang
     @Bindable var model: AppModel
     /// What the machine choice is for, e.g. "Voice calls with bots on".
     let label: String
@@ -328,10 +359,10 @@ private struct MachinePage<Content: View>: View {
     var body: some View {
         if let machine {
             if model.machines.count > 1 {
-                SettingsSection(label: "Machine") {
+                SettingsSection(label: lang.localized("Machine")) {
                     SettingsRow(label: label) {
                         Select(
-                            label: "Machine",
+                            label: lang.localized("Machine"),
                             selection: Binding(
                                 get: { machine.id },
                                 set: {
@@ -348,7 +379,7 @@ private struct MachinePage<Content: View>: View {
                 // A fresh page per machine: each has its own settings.
                 .id(machine.id)
         } else {
-            DetailText("No machines yet")
+            DetailText(lang.localized("No machines yet"))
                 .padding(.horizontal, Space.x4)
         }
     }
@@ -367,16 +398,18 @@ private struct MachinePage<Content: View>: View {
 
 /// The speech-to-speech model a machine's hub uses for voice calls.
 private struct VoicePage: View {
+    @Environment(\.appLanguage) private var lang
     @Bindable var model: AppModel
 
     var body: some View {
-        MachinePage(model: model, label: "Voice calls with bots on") { machine in
+        MachinePage(model: model, label: lang.localized("Voice calls with bots on")) { machine in
             VoiceForm(machine: machine, forCall: model.voiceForCall)
         }
     }
 }
 
 private struct VoiceForm: View {
+    @Environment(\.appLanguage) private var lang
     let machine: HubSession
     /// A call the hub has no voice model for led here.
     let forCall: Bool
@@ -402,34 +435,38 @@ private struct VoiceForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.x12) {
-            SettingsSection(label: "Speech-to-speech model") {
-                SettingsRow(label: "Provider") {
-                    Select(label: "Provider", selection: $engine, options: providerOptions)
+            SettingsSection(label: lang.localized("Speech-to-speech model")) {
+                SettingsRow(label: lang.localized("Provider")) {
+                    Select(
+                        label: lang.localized("Provider"), selection: $engine,
+                        options: providerOptions)
                 }
                 if let custom, engine == custom.engine {
                     // Set up by hand on the hub, with an address this page
                     // does not know; it is only shown.
-                    SettingsRow(label: "Model") { DetailText(custom.model) }
-                    SettingsRow(label: "Voice") { DetailText(custom.voice) }
+                    SettingsRow(label: lang.localized("Model")) { DetailText(custom.model) }
+                    SettingsRow(label: lang.localized("Voice")) { DetailText(custom.voice) }
                 } else {
-                    SettingsRow(label: "Model") {
+                    SettingsRow(label: lang.localized("Model")) {
                         TextBox(
-                            label: "Model", prompt: "The provider's name for it", text: $modelName
+                            label: lang.localized("Model"),
+                            prompt: lang.localized("The provider's name for it"), text: $modelName
                         )
                         .frame(width: Size.settingsField)
                     }
-                    SettingsRow(label: "Voice") {
+                    SettingsRow(label: lang.localized("Voice")) {
                         TextBox(
-                            label: "Voice", prompt: "The provider's name for it", text: $voice
+                            label: lang.localized("Voice"),
+                            prompt: lang.localized("The provider's name for it"), text: $voice
                         )
                         .frame(width: Size.settingsField)
                     }
                     if isReady == false {
                         SettingsRow(
-                            label: "API key",
-                            detail: "Goes to the hub's vault, not kept on this Mac"
+                            label: lang.localized("API key"),
+                            detail: lang.localized("Goes to the hub's vault, not kept on this Mac")
                         ) {
-                            TextBox(label: "API key", text: $apiKey, secure: true)
+                            TextBox(label: lang.localized("API key"), text: $apiKey, secure: true)
                                 .frame(width: Size.settingsField)
                         }
                     }
@@ -447,11 +484,11 @@ private struct VoiceForm: View {
                     Spinner()
                 }
                 Spacer(minLength: 0)
-                Button("Turn off") { store(nil) }
+                Button(lang.localized("Turn off")) { store(nil) }
                     .buttonStyle(.pill)
-                    .help("Choose no voice model; calls cannot be placed then")
+                    .help(lang.localized("Choose no voice model; calls cannot be placed then"))
                     .disabled(busy || loading || saved == nil)
-                Button("Save") { store(edited) }
+                Button(lang.localized("Save")) { store(edited) }
                     .buttonStyle(.pill(.primary))
                     .disabled(busy || loading || !isComplete || !isChanged)
             }
@@ -467,19 +504,26 @@ private struct VoiceForm: View {
         if !machine.canChangeVoice {
             DetailText(
                 machine.state == .connected
-                    ? "This device is paired read-only"
-                    : "“\(machine.name)” is not connected")
+                    ? lang.localized("This device is paired read-only")
+                    : lang.t("“\(machine.name)” is not connected", "「\(machine.name)」は未接続です"))
         } else if forCall, saved == nil, !loading {
-            Text("No voice model is chosen for this machine yet. Choose one to call its bots.")
-                .text(.body)
+            Text(
+                lang.localized(
+                    "No voice model is chosen for this machine yet. Choose one to call its bots.")
+            )
+            .text(.body)
         }
         DetailText(
-            "A voice call connects this Mac's microphone and speaker to a speech-to-speech model. The hub holds the connection to the provider and keeps its key."
+            lang.localized(
+                "A voice call connects this Mac's microphone and speaker to a speech-to-speech model. The hub holds the connection to the provider and keeps its key."
+            )
         )
         .fixedSize(horizontal: false, vertical: true)
         if let custom, engine == custom.engine {
             DetailText(
-                "“\(custom.engine)” was set up in the hub's voice.toml. Choosing another provider here replaces it."
+                lang.t(
+                    "“\(custom.engine)” was set up in the hub's voice.toml. Choosing another provider here replaces it.",
+                    "「\(custom.engine)」はハブのvoice.tomlで設定されています。別のプロバイダーを選ぶと上書きされます。")
             )
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -494,7 +538,8 @@ private struct VoiceForm: View {
         var options = Self.known.map { SelectOption(value: $0.engine, title: label($0.engine)) }
         if let custom {
             options.append(
-                SelectOption(value: custom.engine, title: custom.engine, header: "Custom"))
+                SelectOption(
+                    value: custom.engine, title: custom.engine, header: lang.localized("Custom")))
         }
         return options
     }
@@ -514,7 +559,7 @@ private struct VoiceForm: View {
 
     private func label(_ engine: String) -> String {
         providers.first { $0.name == engine }?.ready == false
-            ? "\(engine) — needs an API key" : engine
+            ? lang.t("\(engine) — needs an API key", "\(engine) — APIキーが必要です") : engine
     }
 
     private var edited: VoiceSettings {
@@ -594,13 +639,14 @@ private struct VoiceForm: View {
 /// This device's pairings, and the devices of the hub on this Mac. Other
 /// hubs' devices are managed on their machines, with `mphd`.
 private struct DevicesPage: View {
+    @Environment(\.appLanguage) private var lang
     let model: AppModel
 
     var body: some View {
-        SettingsSection(label: "This Mac is paired with") {
+        SettingsSection(label: lang.localized("This Mac is paired with")) {
             ForEach(model.machines) { machine in
                 SettingsRow(label: machine.name, detail: pairing(of: machine)) {
-                    Button("Pair again") { model.pairAgain(machine) }
+                    Button(lang.localized("Pair again")) { model.pairAgain(machine) }
                         .buttonStyle(.pill(height: Size.smallButton))
                 }
             }
@@ -609,7 +655,9 @@ private struct DevicesPage: View {
             HubDevicesSection(model: model)
         }
         DetailText(
-            "The devices of a hub on another machine are managed there: “mphd pair <name>” prints a pairing link for a new device, “mphd devices” lists the paired ones with when each was last connected, “mphd rename <name> <new-name>” renames one, and “mphd revoke <name>” removes one."
+            lang.localized(
+                "The devices of a hub on another machine are managed there: “mphd pair <name>” prints a pairing link for a new device, “mphd devices” lists the paired ones with when each was last connected, “mphd rename <name> <new-name>” renames one, and “mphd revoke <name>” removes one."
+            )
         )
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, Space.x4)
@@ -618,11 +666,12 @@ private struct DevicesPage: View {
     /// What this Mac may do on the machine, or why it can do nothing.
     private func pairing(of machine: HubSession) -> String {
         switch machine.state {
-        case .connected: machine.control ? "Can control" : "Read-only"
-        case .connecting, .retrying: "Not connected"
-        case .rejected: "The hub no longer knows this device"
-        case .linkMissing: "The pairing link is missing from the Keychain"
-        case .untrusted: "Not the hub it was paired with"
+        case .connected:
+            machine.control ? lang.localized("Can control") : lang.localized("Read-only")
+        case .connecting, .retrying: lang.localized("Not connected")
+        case .rejected: lang.localized("The hub no longer knows this device")
+        case .linkMissing: lang.localized("The pairing link is missing from the Keychain")
+        case .untrusted: lang.localized("Not the hub it was paired with")
         }
     }
 }

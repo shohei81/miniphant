@@ -3,6 +3,8 @@ package dev.miniphant.app.ui
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -19,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -105,12 +109,17 @@ fun SessionsTab(
 @Composable
 private fun UsageLines(engines: List<EngineUsage>) {
     val format = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
+    val shape = RoundedCornerShape(Theme.radius.control)
     Column(
         Modifier
             .fillMaxWidth()
+            .padding(horizontal = Theme.space.x16, vertical = Theme.space.x4)
+            .clip(shape)
+            .background(Theme.colors.cardFill)
+            .border(Theme.size.line, Theme.colors.line, shape)
             .semantics(mergeDescendants = true) {}
-            .padding(horizontal = Theme.space.x20, vertical = Theme.space.x6),
-        verticalArrangement = Arrangement.spacedBy(Theme.space.x2),
+            .padding(horizontal = Theme.space.x12, vertical = Theme.space.x8),
+        verticalArrangement = Arrangement.spacedBy(Theme.space.x4),
     ) {
         for (engine in engines) {
             Text(

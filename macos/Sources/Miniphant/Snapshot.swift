@@ -110,7 +110,7 @@
                     model.botPage = nil
                     try? await Task.sleep(for: .seconds(1))
                 }
-                model.show(.inbox)
+                model.openInbox()
                 try? await Task.sleep(for: .seconds(3))
                 // A new session, with nothing said yet.
                 model.newSession = true

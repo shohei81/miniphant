@@ -64,6 +64,8 @@ final class AppModel {
     enum SettingsPage: String, CaseIterable, Identifiable {
         case general, notifications, voice, devices
 
+        func title(in lang: AppLanguage.ResolvedLanguage) -> String { lang.localized(title) }
+
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -73,6 +75,25 @@ final class AppModel {
             case .devices: "Devices"
             }
         }
+    }
+
+    var language: AppLanguage {
+        didSet { language.save() }
+    }
+
+    var showingInbox = false {
+        didSet { paneChanged() }
+    }
+
+    func openInbox() {
+        settings = nil
+        showingInbox = true
+    }
+
+    func closeInbox() { showingInbox = false }
+
+    func toggleInbox() {
+        if showingInbox { closeInbox() } else { openInbox() }
     }
 
     var tab: SidebarTab {
@@ -85,7 +106,10 @@ final class AppModel {
     var session: SessionRef? {
         get { panes.session }
         set {
-            if newValue != nil { newSession = false }
+            if newValue != nil {
+                showingInbox = false
+                newSession = false
+            }
             panes.session = newValue
             savePanes()
             paneChanged()
@@ -106,6 +130,7 @@ final class AppModel {
     /// The bot the Bots tab shows.
     var bot: BotRef? {
         didSet {
+            if bot != nil { showingInbox = false }
             save(bot, as: DefaultsKey.bot)
             if botPage != bot { botPage = nil }
             if botBrowser != bot { botBrowser = nil }
@@ -128,10 +153,10 @@ final class AppModel {
     }
     /// What the pane beside the sidebar shows: the chosen tab's selection.
     var selection: SidebarSelection? {
-        switch tab {
+        if showingInbox { return .inbox }
+        return switch tab {
         case .sessions: session.map(SidebarSelection.session)
         case .bots: bot.map(SidebarSelection.bot)
-        case .inbox: .inbox
         }
     }
     /// The entry of the inbox its list points at.
@@ -200,7 +225,7 @@ final class AppModel {
     /// True while the Sessions tab shows a new session, with nothing said
     /// in it yet, in the place of its panes.
     var newSession = false {
-        didSet { if newSession { tab = .sessions } }
+        didSet { if newSession { show(.sessions) } }
     }
     /// The bot whose routines are on show.
     var routines: BotRef?
@@ -324,6 +349,7 @@ final class AppModel {
     @ObservationIgnored private var started = false
 
     init() {
+        language = AppLanguage.stored
         tab = defaults.string(forKey: DefaultsKey.tab).flatMap(SidebarTab.init) ?? .sessions
         themeChoice = ThemeChoice.stored
         showsUsage = defaults.object(forKey: DefaultsKey.showsUsage) as? Bool ?? true
@@ -339,8 +365,8 @@ final class AppModel {
             machine.onThisDevice = machine.id == localMachine
             observe(machine)
         }
-        panes = load(DefaultsKey.panes) ?? PaneLayout()
-        sessionPanes = load(DefaultsKey.sessionPanes) ?? [:]
+        panes = load(DefaultsKey.panes) ?? load("sessionPanes") ?? PaneLayout()
+        sessionPanes = load(DefaultsKey.sessionPanes) ?? load("sessionPanes") ?? [:]
         bot = load(DefaultsKey.bot)
         let off = Set(defaults.stringArray(forKey: DefaultsKey.notificationsOff) ?? [])
         notified = Set(NotificationKind.allCases.filter { !off.contains($0.rawValue) })
@@ -645,6 +671,7 @@ final class AppModel {
     /// Brings a tab forward, from a menu command or a notification.
     func show(_ tab: SidebarTab) {
         settings = nil
+        showingInbox = false
         self.tab = tab
     }
 
@@ -669,13 +696,13 @@ final class AppModel {
 
     /// Opens or closes the selected session's right pane.
     func togglePane() {
-        guard tab == .sessions, let ref = session else { return }
+        guard !showingInbox, tab == .sessions, let ref = session else { return }
         updatePane(of: ref) { $0.open.toggle() }
     }
 
     /// Whether the selected session's machine can open a herdr pane for it.
     var canOpenHerdrPane: Bool {
-        guard tab == .sessions, settings == nil, let ref = session,
+        guard !showingInbox, tab == .sessions, settings == nil, let ref = session,
             let machine = machine(id: ref.machine)
         else { return false }
         return machine.control && machine.state == .connected
@@ -718,7 +745,7 @@ final class AppModel {
 
     /// Whether a pane command would do anything now.
     func canPerform(_ command: PaneCommand) -> Bool {
-        guard tab == .sessions, settings == nil else { return false }
+        guard !showingInbox, tab == .sessions, settings == nil else { return false }
         switch command {
         case .split: return true
         case .focus(let move): return panes.target(move) != nil
@@ -1222,7 +1249,7 @@ final class AppModel {
         case .approval(let machine, let id):
             // Approvals from every machine are answered in the inbox.
             inboxFocus = .approval(ApprovalRef(machine: machine, id: id))
-            show(.inbox)
+            openInbox()
         case nil:
             break
         }
@@ -1249,7 +1276,7 @@ final class AppModel {
     private enum DefaultsKey {
         static let machines = "machines"
         /// The panes of the Sessions tab of the window.
-        static let panes = "sessionPanes"
+        static let panes = "windowPaneLayout"
         static let bot = "selectedBot"
         static let tab = "tab"
         static let localMachine = "localMachine"
@@ -1258,7 +1285,7 @@ final class AppModel {
         /// Whether the sidebar shows the engines' usage windows.
         static let showsUsage = "showsUsage"
         /// Each session's right pane: open, its tab and its width.
-        static let sessionPanes = "sessionPanes"
+        static let sessionPanes = "sessionRightPanes"
         /// The folders sessions were last opened in on a machine.
         static func sessionFolders(_ machine: UUID) -> String { "sessionFolders.\(machine)" }
     }

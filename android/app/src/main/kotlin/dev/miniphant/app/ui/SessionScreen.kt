@@ -346,18 +346,24 @@ private fun SessionChatPane(
                 newest = {
                     if (blocked) {
                         item(key = "question") {
-                            Card(Modifier.padding(top = Theme.space.x14)) {
-                                CardHeader(
-                                    open?.text ?: stringResource(R.string.session_question),
-                                    stringResource(R.string.session_waits, agent, machine.name),
-                                )
-                                if (screen.text.isNotEmpty()) Well(screen.text.lines().takeLast(QUESTION_SHOWN).joinToString("\n"))
-                                if (machine.readOnly) {
-                                    Text(stringResource(R.string.read_only), style = Theme.type.label, color = Theme.colors.secondary)
+                            InteractiveQuestionCard(
+                                hubs = hubs,
+                                key = key,
+                                commands = commands,
+                                modifier = Modifier.padding(top = Theme.space.x14),
+                                enabled = usable,
+                                fallback = if (screen.text.isNotEmpty()) {
+                                    screen.text.lines().takeLast(QUESTION_SHOWN).joinToString("\n")
                                 } else {
-                                    AnswerKeys(hubs, key, commands, enabled = usable)
-                                }
-                            }
+                                    null
+                                },
+                                header = {
+                                    CardHeader(
+                                        open?.text ?: stringResource(R.string.session_question),
+                                        stringResource(R.string.session_waits, agent, machine.name),
+                                    )
+                                },
+                            )
                         }
                     } else if (working) {
                         item(key = "working") {

@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, bail};
@@ -29,6 +30,8 @@ const KEPT_TURNS: usize = 20;
 /// `path`, relative to the session's folder `cwd`, as a path on disk that
 /// is inside it, links resolved.
 pub fn inside(cwd: &str, path: &str) -> Result<PathBuf> {
+    let cwd = cwd.trim_end();
+    let path = path.trim_end();
     let outside = || anyhow::anyhow!("`{path}` is not inside the session's folder");
     let relative = Path::new(path);
     if relative
@@ -37,7 +40,7 @@ pub fn inside(cwd: &str, path: &str) -> Result<PathBuf> {
     {
         return Err(outside());
     }
-    let root = Path::new(cwd)
+    let root = expand_home(cwd)
         .canonicalize()
         .context("the session's folder is gone")?;
     let target = root
@@ -48,6 +51,21 @@ pub fn inside(cwd: &str, path: &str) -> Result<PathBuf> {
         return Err(outside());
     }
     Ok(target)
+}
+
+/// `~` or `~/...` as the user's home, which some sessions record instead of
+/// its path.
+fn expand_home(path: &str) -> PathBuf {
+    if path == "~" {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home);
+        }
+    } else if let Some(rest) = path.strip_prefix("~/")
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        return PathBuf::from(home).join(rest);
+    }
+    PathBuf::from(path)
 }
 
 /// Lists the folder `path` in `cwd`, as [`mphant_protocol::Command::Files`]
@@ -65,14 +83,20 @@ pub fn list(cwd: &str, path: &str) -> Result<(Vec<FileEntry>, bool)> {
             more = true;
             break;
         }
-        let entry = entry?;
+        // One unreadable entry, e.g. a temp file that vanished or a link
+        // whose target is gone, does not fail the whole listing.
+        let Ok(entry) = entry else {
+            continue;
+        };
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
         if name == ".git" {
             continue;
         }
-        let file_type = entry.file_type()?;
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
         let (kind, size) = if file_type.is_symlink() {
             // A link reads as what it points at while that is inside.
             match entry.path().canonicalize() {
@@ -162,8 +186,35 @@ pub fn read(cwd: &str, path: &str) -> Result<(u64, FileBody)> {
     Ok((size, body))
 }
 
+/// `git`, found where the user's shell would find it, or else where the
+/// usual installers put it: a hub started by launchd does not inherit the
+/// user's `PATH`.
+fn git_bin() -> &'static Path {
+    static GIT: OnceLock<PathBuf> = OnceLock::new();
+    GIT.get_or_init(|| {
+        if let Some(path) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path) {
+                let candidate = dir.join("git");
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+        }
+        for path in [
+            "/opt/homebrew/bin/git",
+            "/usr/local/bin/git",
+            "/usr/bin/git",
+        ] {
+            if Path::new(path).is_file() {
+                return PathBuf::from(path);
+            }
+        }
+        PathBuf::from("git")
+    })
+}
+
 fn git_in(dir: &Path) -> Command {
-    let mut git = Command::new("git");
+    let mut git = Command::new(git_bin());
     git.arg("-C")
         .arg(dir)
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -221,9 +272,21 @@ pub fn snapshot(cwd: &str) -> Result<String> {
         }
     }
     let copy = Removed(copy);
-    // A repository without a commit may have no index yet.
-    let _ = std::fs::copy(&index, &copy.0);
-    git(cwd, Some(&copy.0), &["add", "-A", "--", "."])?;
+    // A repository without a commit may have no index yet, and a copy left
+    // from an interrupted run may be empty: either way start from none.
+    if let Ok(meta) = std::fs::metadata(&index)
+        && meta.len() > 0
+        && std::fs::copy(&index, &copy.0).is_err()
+    {
+        let _ = std::fs::remove_file(&copy.0);
+    }
+    let added = git(cwd, Some(&copy.0), &["add", "-A", "--", "."]);
+    if added.is_err() {
+        // A corrupted copy is no use; read the tree without it.
+        let _ = std::fs::remove_file(&copy.0);
+        git(cwd, Some(&copy.0), &["add", "-A", "--", "."])
+            .with_context(|| format!("could not read the working tree of `{cwd}`"))?;
+    }
     git(cwd, Some(&copy.0), &["write-tree"])
 }
 
@@ -636,5 +699,52 @@ mod tests {
         assert!(files[0].too_large && files[0].hunks.is_empty());
         assert_eq!(files[0].added as usize, MAX_FILE_LINES + 1);
         assert!(!files[1].too_large);
+    }
+
+    #[test]
+    fn listing_works_outside_a_git_repository() {
+        let dir = std::env::temp_dir().join(format!("mphd-worktree-plain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        std::fs::write(dir.join("sub/b.txt"), "b").unwrap();
+        let cwd = dir.to_str().unwrap();
+        let (entries, _) = list(cwd, "").unwrap();
+        let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["sub", "a.txt"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn listing_keeps_a_broken_link_and_the_rest_of_the_folder() {
+        let dir = std::env::temp_dir().join(format!("mphd-worktree-broken-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ok.txt"), "ok").unwrap();
+        std::os::unix::fs::symlink(dir.join("missing"), dir.join("broken")).unwrap();
+        let cwd = dir.to_str().unwrap();
+        let (entries, _) = list(cwd, "").unwrap();
+        assert!(entries.iter().any(|e| e.name == "ok.txt"));
+        let broken = entries.iter().find(|e| e.name == "broken").unwrap();
+        assert_eq!(broken.kind, FileKind::Link);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn diff_works_in_a_subdirectory_of_a_repository() {
+        let dir = repo("subdiff");
+        let cwd = dir.to_str().unwrap();
+        write(&dir, "root.txt", "root\n");
+        write(&dir, "sub/a.rs", "one\n");
+        git(cwd, None, &["add", "."]).unwrap();
+        git(cwd, None, &["commit", "-qm", "one"]).unwrap();
+        write(&dir, "root.txt", "changed\n");
+        write(&dir, "sub/a.rs", "one\ntwo\n");
+        let sub = dir.join("sub");
+        let sub = sub.to_str().unwrap();
+        let files = diff(sub, &head(sub).unwrap(), &snapshot(sub).unwrap()).unwrap();
+        let paths: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["a.rs"]);
+        assert_eq!(files[0].added, 1);
     }
 }

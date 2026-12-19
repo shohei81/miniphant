@@ -19,16 +19,31 @@ enum class ThemeChoice(val key: String, @param:StringRes val label: Int) {
     }
 }
 
-/** How the app looks, as far as the user chose it. Kept in the app's preferences. */
+/** Which language the app speaks. [key] is how the choice is written down; a null [tag] follows the system. */
+enum class LanguageChoice(val key: String, val tag: String?, @param:StringRes val label: Int) {
+    System("system", null, R.string.language_system),
+    English("en", "en", R.string.language_english),
+    Japanese("ja", "ja", R.string.language_japanese),
+    ;
+
+    companion object {
+        fun of(key: String?): LanguageChoice = entries.find { it.key == key } ?: System
+    }
+}
+
+/** How the app looks and speaks, as far as the user chose it. Kept in the app's preferences. */
 class Appearance(context: Context) {
     private val stored = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
     private val choice = MutableStateFlow(ThemeChoice.of(stored.getString(THEME, null)))
     private val usage = MutableStateFlow(stored.getBoolean(USAGE, true))
+    private val languageChoice = MutableStateFlow(LanguageChoice.of(stored.getString(LANGUAGE, null)))
 
     val theme: StateFlow<ThemeChoice> = choice.asStateFlow()
 
     /** Whether the Sessions tab shows how much of each engine's usage windows is left. */
     val showsUsage: StateFlow<Boolean> = usage.asStateFlow()
+
+    val language: StateFlow<LanguageChoice> = languageChoice.asStateFlow()
 
     fun setTheme(theme: ThemeChoice) {
         stored.edit { putString(THEME, theme.key) }
@@ -40,8 +55,14 @@ class Appearance(context: Context) {
         usage.value = shown
     }
 
+    fun setLanguage(language: LanguageChoice) {
+        stored.edit { putString(LANGUAGE, language.key) }
+        languageChoice.value = language
+    }
+
     private companion object {
         const val THEME = "theme"
         const val USAGE = "usage"
+        const val LANGUAGE = "language"
     }
 }

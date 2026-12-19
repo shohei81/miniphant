@@ -209,7 +209,8 @@ struct Row: View {
         .buttonStyle(RowStyle(selected: selected, inset: 0))
         .accessibilityLabel(detail.isEmpty ? name : "\(name), \(detail)")
         .accessibilityValue(
-            mark != .none ? mark.label : activeAt.map { age($0, now: Date()) } ?? "")
+            mark != .none ? mark.label : activeAt.map { age($0, now: Date()) } ?? ""
+        )
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
@@ -310,6 +311,7 @@ struct TabItem<Value: Hashable>: Identifiable {
 
 /// Text tabs; the selected one sits on a fill pill.
 struct Tabs<Value: Hashable>: View {
+    @Environment(\.theme) private var theme
     @Binding var selection: Value
     let items: [TabItem<Value>]
     /// The tabs share the width equally.
@@ -331,6 +333,14 @@ struct Tabs<Value: Hashable>: View {
                 .accessibilityAddTraits(selection == item.value ? .isSelected : [])
             }
         }
+        .padding(3)
+        .background(theme.tabTray, in: RoundedRectangle(cornerRadius: Radius.control))
+        .tactileGrain(strength: 0.9)
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.control).strokeBorder(
+                theme.line.opacity(0.6), lineWidth: Size.line)
+        )
+        .transaction { $0.animation = nil }
     }
 }
 
@@ -357,6 +367,7 @@ private struct TabStyle: ButtonStyle {
     private struct Face: View {
         let title: String
         let selected: Bool
+        @ViewState private var hovered = false
         let configuration: Configuration
         @Environment(\.theme) private var theme
 
@@ -372,10 +383,22 @@ private struct TabStyle: ButtonStyle {
                 }
                 .padding(.horizontal, Space.x12)
                 .frame(height: Size.tab)
-                .background(
-                    configuration.isPressed ? theme.fillPressed : selected ? theme.fill : .clear,
-                    in: RoundedRectangle(cornerRadius: Radius.tab)
-                )
+                .background {
+                    RoundedRectangle(cornerRadius: Radius.tab)
+                        .fill(
+                            configuration.isPressed
+                                ? theme.fillPressed
+                                : selected ? theme.activeTab : hovered ? theme.fill : .clear
+                        )
+                        .shadow(
+                            color: .black.opacity(selected ? (theme.isDark ? 0.28 : 0.08) : 0),
+                            radius: 2, y: 1
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Radius.tab).strokeBorder(
+                                selected ? theme.borderStrong : .clear, lineWidth: 0.5))
+                }
+                .onHover { hovered = $0 }
                 .contentShape(RoundedRectangle(cornerRadius: Radius.tab))
         }
     }
@@ -424,7 +447,7 @@ struct PillButtonStyle: ButtonStyle {
                 .overlay {
                     if kind == .outline {
                         RoundedRectangle(cornerRadius: Radius.control)
-                            .strokeBorder(theme.line, lineWidth: Size.line)
+                            .strokeBorder(theme.borderStrong, lineWidth: 0.5)
                     }
                 }
                 .contentShape(RoundedRectangle(cornerRadius: Radius.control))
@@ -440,7 +463,7 @@ struct PillButtonStyle: ButtonStyle {
         private var foreground: Color {
             switch kind {
             case .normal, .outline: theme.ink
-            case .primary: theme.background
+            case .primary: theme.onAccent
             case .danger: theme.onDanger
             case .plain: hovered && isEnabled ? theme.ink : theme.secondary
             }
@@ -451,11 +474,11 @@ struct PillButtonStyle: ButtonStyle {
             switch kind {
             case .normal:
                 return isEnabled && (hovered || pressed) ? theme.fillPressed : theme.fill
-            case .primary: return theme.ink.opacity(pressed ? Strength.pressed : 1)
+            case .primary: return theme.accent.opacity(pressed ? Strength.pressed : 1)
             case .danger: return theme.danger.opacity(pressed ? Strength.pressed : 1)
             case .plain: return .clear
             case .outline:
-                return isEnabled && (hovered || pressed) ? theme.fill : theme.background
+                return isEnabled && (hovered || pressed) ? theme.fill : theme.activeTab
             }
         }
     }
@@ -540,6 +563,7 @@ private struct IconButtonStyle: ButtonStyle {
 /// The round button inside the composer: sends, or stops a running turn.
 /// The same place and size either way.
 struct SendButton: View {
+    @Environment(\.appLanguage) private var lang
     enum Role {
         /// Nothing to send yet.
         case idle
@@ -556,16 +580,22 @@ struct SendButton: View {
         Button(action: action) {
             Image(systemName: role == .stop ? "stop.fill" : "arrow.up")
                 .font(.system(size: role == .stop ? Space.x10 : Size.icon, weight: .semibold))
-                .foregroundStyle(role == .idle ? theme.tertiary : theme.background)
+                .foregroundStyle(
+                    role == .idle
+                        ? theme.tertiary : role == .send ? theme.onAccent : theme.background
+                )
                 .frame(width: Size.send, height: Size.send)
-                .background(role == .idle ? theme.fill : theme.ink, in: Circle())
+                .background(
+                    role == .idle ? theme.fill : role == .send ? theme.accent : theme.ink,
+                    in: Circle()
+                )
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .disabled(role == .idle)
         .opacity(isEnabled ? 1 : Strength.dimmed)
-        .help(role == .stop ? "Stop" : "Send")
-        .accessibilityLabel(role == .stop ? "Stop" : "Send")
+        .help(role == .stop ? lang.localized("Stop") : lang.localized("Send"))
+        .accessibilityLabel(role == .stop ? lang.localized("Stop") : lang.localized("Send"))
     }
 }
 
@@ -685,6 +715,7 @@ struct Card<Content: View>: View {
         }
         .padding(Space.x14)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.cardFill, in: RoundedRectangle(cornerRadius: Radius.card))
         .overlay(
             RoundedRectangle(cornerRadius: Radius.card).strokeBorder(
                 theme.line, lineWidth: Size.cardLine)
@@ -866,6 +897,7 @@ extension SettingsRow where Control == EmptyView {
 
 /// On or off. Ink when on.
 struct Switch: View {
+    @Environment(\.appLanguage) private var lang
     let label: String
     @Binding var isOn: Bool
     @Environment(\.theme) private var theme
@@ -877,17 +909,17 @@ struct Switch: View {
         } label: {
             let inset = Space.x2
             Circle()
-                .fill(isOn ? theme.background : theme.knob)
+                .fill(isOn ? theme.onAccent : theme.knob)
                 .padding(inset)
                 .frame(width: Size.switchHeight, height: Size.switchHeight)
                 .frame(width: Size.switchWidth, alignment: isOn ? .trailing : .leading)
-                .background(isOn ? theme.ink : theme.fillPressed, in: Capsule())
+                .background(isOn ? theme.accent : theme.fillPressed, in: Capsule())
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .opacity(isEnabled ? 1 : Strength.dimmed)
         .accessibilityLabel(label)
-        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityValue(isOn ? lang.localized("On") : lang.localized("Off"))
         .accessibilityAddTraits(.isToggle)
     }
 }
@@ -1286,6 +1318,7 @@ struct MarkedText: View {
 /// go on to the one before it, Shift-Return and the downward button come
 /// back, and Esc ends the search.
 struct SearchField: View {
+    @Environment(\.appLanguage) private var lang
     @Binding var text: String
     /// How many places the words stand in; `nil` while that is not known.
     let total: Int?
@@ -1301,18 +1334,21 @@ struct SearchField: View {
 
     var body: some View {
         HStack(spacing: Space.x2) {
-            TextField("Find", text: $text, prompt: Text("Find").foregroundStyle(theme.tertiary))
-                .textFieldStyle(.plain)
-                .font(TextStyle.body.font())
-                .focused($focused)
-                .onSubmit(onNext)
-                .onKeyPress(.return, phases: .down) { press in
-                    guard press.modifiers.contains(.shift) else { return .ignored }
-                    onPrevious()
-                    return .handled
-                }
-                .onExitCommand(perform: onClose)
-                .frame(width: Size.searchText)
+            TextField(
+                lang.localized("Find"), text: $text,
+                prompt: Text(lang.localized("Find")).foregroundStyle(theme.tertiary)
+            )
+            .textFieldStyle(.plain)
+            .font(TextStyle.body.font())
+            .focused($focused)
+            .onSubmit(onNext)
+            .onKeyPress(.return, phases: .down) { press in
+                guard press.modifiers.contains(.shift) else { return .ignored }
+                onPrevious()
+                return .handled
+            }
+            .onExitCommand(perform: onClose)
+            .frame(width: Size.searchText)
             // The widest count keeps the place, so the buttons stay where
             // they are while the count changes.
             Text("0000 of 0000")
@@ -1325,8 +1361,11 @@ struct SearchField: View {
                 .accessibilityElement()
                 .accessibilityLabel(count)
             Group {
-                IconButton(symbol: "chevron.up", label: "Next match", action: onNext)
-                IconButton(symbol: "chevron.down", label: "Previous match", action: onPrevious)
+                IconButton(
+                    symbol: "chevron.up", label: lang.localized("Next match"), action: onNext)
+                IconButton(
+                    symbol: "chevron.down", label: lang.localized("Previous match"),
+                    action: onPrevious)
             }
             .disabled((total ?? 0) == 0)
         }
@@ -1334,17 +1373,20 @@ struct SearchField: View {
         .padding(.trailing, Space.x2)
         .padding(.vertical, Space.x2)
         .background(theme.background, in: RoundedRectangle(cornerRadius: Radius.control))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(theme.line, lineWidth: Size.line))
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.control).strokeBorder(
+                theme.line, lineWidth: Size.line)
+        )
         .onAppear { focused = true }
         .onChange(of: focusRequests) { focused = true }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Find")
+        .accessibilityLabel(lang.localized("Find"))
     }
 
     /// What was found, in a few words; nothing before anything was typed.
     private var count: String {
         guard !text.isEmpty, let total else { return "" }
-        if total == 0 { return "No matches" }
+        if total == 0 { return lang.localized("No matches") }
         if let current { return "\(current + 1) of \(total)" }
         return total == 1 ? "1 match" : "\(total) matches"
     }
@@ -1505,6 +1547,7 @@ struct SheetFrame<Content: View, Actions: View>: View {
 /// A question with two answers. `destructive` makes the confirming button
 /// the danger one; that is the only place a destructive action is red.
 struct ConfirmSheet: View {
+    @Environment(\.appLanguage) private var lang
     let title: String
     let message: String
     let confirm: String
@@ -1515,7 +1558,7 @@ struct ConfirmSheet: View {
     var body: some View {
         SheetFrame(title: title, message: message, width: Size.dialog) {
         } actions: {
-            Button("Cancel") { dismiss() }
+            Button(lang.localized("Cancel")) { dismiss() }
                 .buttonStyle(.pill)
                 .keyboardShortcut(.cancelAction)
             Button(confirm) {

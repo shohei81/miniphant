@@ -20,7 +20,18 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
+import android.graphics.Bitmap
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -56,6 +67,22 @@ class Palette(
     val diffAddedLine: Color,
     val diffRemoved: Color,
     val diffRemovedLine: Color,
+    /** The DeepSeek Blue accent, and what sits on it. */
+    val accent: Color,
+    /** A quiet accent wash: selected rows, inline emphasis. */
+    val accentSoft: Color,
+    val onAccent: Color,
+    /** The tray the segmented tabs sit in, and the tab that is chosen. */
+    val tabTray: Color,
+    val activeTab: Color,
+    /** A firmer hairline for a tab that must read apart from its tray. */
+    val borderStrong: Color,
+    /** The user's own message. */
+    val userBubble: Color,
+    /** A code block's surface. */
+    val codeBackground: Color,
+    /** A quiet card, e.g. usage meters. */
+    val cardFill: Color,
 ) {
     /** Second lines, labels, tool steps, unselected tabs. */
     val secondary = ink.copy(alpha = secondary)
@@ -85,38 +112,94 @@ class Palette(
 private val White = Color(0xFFFFFFFF)
 
 private val LightPalette = Palette(
-    background = White,
-    raised = White,
-    ink = Color(0xFF0D0D0D),
+    background = Color(0xFFFFFFFF),
+    raised = Color(0xFFFFFFFF),
+    ink = Color(0xFF0F1115),
     secondary = 0.56f,
     tertiary = 0.36f,
     fill = 0.05f,
     pressed = 0.09f,
     line = 0.10f,
-    attention = Color(0xFFFF9500),
-    danger = Color(0xFFFF3B30),
-    diffAdded = Color(0xFF1A7F37),
-    diffAddedLine = Color(0xFFE6F4E7),
-    diffRemoved = Color(0xFFCF222E),
-    diffRemovedLine = Color(0xFFFCE6E2),
+    attention = Color(0xFFF59E0B),
+    danger = Color(0xFFEF4444),
+    diffAdded = Color(0xFF16A34A),
+    diffAddedLine = Color(0xFFE6FAED),
+    diffRemoved = Color(0xFFDC2626),
+    diffRemovedLine = Color(0xFFFEE2E2),
+    accent = Color(0xFF4176E6),
+    accentSoft = Color(0xFFE4EDFD),
+    onAccent = Color(0xFFFFFFFF),
+    tabTray = Color(0xFFEEF1F5),
+    activeTab = Color(0xFFFFFFFF),
+    borderStrong = Color(0x240F1115),
+    userBubble = Color(0xFFEBF1FC),
+    codeBackground = Color(0xFFF3F5F8),
+    cardFill = Color(0xFFF8FAFC),
 )
 
 private val DarkPalette = Palette(
     background = Color(0xFF151517),
-    raised = Color(0xFF222224),
-    ink = Color(0xFFF5F5F5),
+    raised = Color(0xFF28292C),
+    ink = Color(0xFFF5F7FA),
     secondary = 0.60f,
     tertiary = 0.40f,
     fill = 0.09f,
     pressed = 0.15f,
     line = 0.15f,
-    attention = Color(0xFFFF9F0A),
-    danger = Color(0xFFFF453A),
-    diffAdded = Color(0xFF3FB950),
-    diffAddedLine = Color(0xFF1F3124),
-    diffRemoved = Color(0xFFF85149),
-    diffRemovedLine = Color(0xFF3C1F1B),
+    attention = Color(0xFFF7AD31),
+    danger = Color(0xFFF25A5A),
+    diffAdded = Color(0xFF4ED17E),
+    diffAddedLine = Color(0xFF1D3326),
+    diffRemoved = Color(0xFFF25A5A),
+    diffRemovedLine = Color(0xFF3A1E1E),
+    accent = Color(0xFF7AAAFF),
+    accentSoft = Color(0xFF283142),
+    onAccent = Color(0xFF0F1115),
+    tabTray = Color(0xFF222326),
+    activeTab = Color(0xFF34363A),
+    borderStrong = Color(0x2BFFFFFF),
+    userBubble = Color(0xFF252F42),
+    codeBackground = Color(0xFF1D1E22),
+    cardFill = Color(0xFF1E1F22),
 )
+
+/**
+ * A procedural grain, made once and tiled: a 128×128 bitmap of faint speckles
+ * repeated by a shader, so drawing it costs no allocation per frame. Light
+ * themes get dark grain, dark themes light grain.
+ */
+private val grainTiles: Map<Boolean, ImageBitmap> by lazy {
+    mapOf(true to grainTile(dark = true), false to grainTile(dark = false))
+}
+
+private val grainBrushes: Map<Boolean, Brush> by lazy {
+    grainTiles.mapValues { (_, tile) ->
+        val shader = ImageShader(tile, TileMode.Repeated, TileMode.Repeated)
+        object : ShaderBrush() {
+            override fun createShader(size: Size): Shader = shader
+        }
+    }
+}
+
+private fun grainTile(dark: Boolean): ImageBitmap {
+    val size = 128
+    val pixels = IntArray(size * size)
+    var state = if (dark) 0x2545F4914F6CDD1DL else 0x9E3779B97F4A7C15uL.toLong()
+    val speck = if (dark) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+    for (i in pixels.indices) {
+        state = state * 6364136223846793005L + 1442695040888963407L
+        val value = (state ushr 56).toInt() and 0xFF
+        pixels[i] = if (value < 34) speck else 0x00000000
+    }
+    return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888).asImageBitmap()
+}
+
+/** A subtle tactile grain over whatever [Modifier] draws, from a cached tiled shader. */
+fun Modifier.tactileGrain(dark: Boolean, alpha: Float = if (dark) 0.045f else 0.032f): Modifier =
+    drawWithContent {
+        drawContent()
+        drawRect(brush = grainBrushes.getValue(dark), alpha = alpha)
+    }
 
 /**
  * A style of [size] on lines of [line], both in sp. The line keeps its full

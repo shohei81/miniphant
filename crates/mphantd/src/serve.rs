@@ -341,11 +341,20 @@ impl Hub {
                             | Command::SignIn { .. }
                             | Command::FinishSignIn { .. }
                             | Command::AwaitSignIn { .. }
-                            | Command::CheckConnector { .. } => {
+                            | Command::CheckConnector { .. }
+                            | Command::Files { .. }
+                            | Command::ReadFile { .. }
+                            | Command::Diff { .. }
+                            | Command::Usage
+                            | Command::Question { .. }
+                            | Command::Read { .. } => {
                                 // An app call may wait minutes for the user,
                                 // and listing a bot's tools starts its apps.
-                                // They run beside the connection so everything
-                                // else keeps flowing, and end with the connection.
+                                // Reading a folder, a diff, usage or a
+                                // question's screen runs git or disk I/O, and
+                                // may wait on the terminal. They run beside the
+                                // connection so everything else keeps flowing,
+                                // and end with the connection.
                                 let hub = self.clone();
                                 let device = device.clone();
                                 let answers = answers.clone();

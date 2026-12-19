@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -48,6 +49,7 @@ import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
 import dev.miniphant.app.SessionKey
+import dev.miniphant.app.describeStatus
 import dev.miniphant.app.diffChoices
 import dev.miniphant.app.name
 import kotlinx.coroutines.delay
@@ -59,6 +61,7 @@ import uniffi.mphant_ffi.FileText
 import uniffi.mphant_ffi.Folder
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.LineKind
+import uniffi.mphant_ffi.Status
 
 /** How often the changes on show are asked again. */
 private const val REFRESH_MILLIS = 5000L
@@ -86,6 +89,9 @@ fun PaneScreen(hubs: HubRepository, machine: MachineState?, key: SessionKey, sta
     val search = rememberSearch()
     BackHandler(enabled = search.open, onBack = search::close)
     var prompt by rememberSaveable(key) { mutableStateOf("") }
+    var refreshTick by rememberSaveable(key) { mutableStateOf(0) }
+    val connected = machine.status is Status.Connected
+    val protocolKnown = machine.snapshot != null
 
     Page(
         top = {
@@ -94,6 +100,15 @@ fun PaneScreen(hubs: HubRepository, machine: MachineState?, key: SessionKey, sta
                     title = session?.name ?: machine.name,
                     onBack = onBack,
                     second = listOfNotNull(session?.agent, machine.name).joinToString(" · "),
+                    actions = {
+                        if (tab != PaneTab.Terminal) {
+                            IconAction(
+                                R.drawable.ic_refresh,
+                                stringResource(R.string.refresh),
+                                onClick = { refreshTick++ },
+                            )
+                        }
+                    },
                 )
                 Tabs(
                     PaneTab.entries,
@@ -110,9 +125,11 @@ fun PaneScreen(hubs: HubRepository, machine: MachineState?, key: SessionKey, sta
         val modifier = Modifier.fillMaxSize().padding(padding)
         when {
             tab == PaneTab.Terminal -> SessionPane(hubs, machine, key, commands, search, prompt, { prompt = it }, modifier)
+            !connected -> Loading(machine.describeStatus(LocalResources.current), modifier)
+            !protocolKnown -> Loading(stringResource(R.string.reading_changes), modifier)
             !machine.showsFiles -> EmptyState(stringResource(R.string.files_need_update), modifier)
-            tab == PaneTab.Files -> FilesPane(hubs, key, session?.cwd, modifier)
-            else -> DiffPane(hubs, key, modifier)
+            tab == PaneTab.Files -> FilesPane(hubs, key, connected, session?.cwd, refreshTick, modifier)
+            else -> DiffPane(hubs, key, connected, refreshTick, modifier)
         }
     }
 }
@@ -121,14 +138,22 @@ fun PaneScreen(hubs: HubRepository, machine: MachineState?, key: SessionKey, sta
 
 /** The working folder as a list, the path as a breadcrumb above it; a file opens in a monospace preview. */
 @Composable
-private fun FilesPane(hubs: HubRepository, key: SessionKey, cwd: String?, modifier: Modifier) {
+private fun FilesPane(
+    hubs: HubRepository,
+    key: SessionKey,
+    connected: Boolean,
+    cwd: String?,
+    refreshTick: Int,
+    modifier: Modifier,
+) {
     var trail by rememberSaveable(key) { mutableStateOf(listOf<String>()) }
     var opened by rememberSaveable(key) { mutableStateOf<String?>(null) }
     val path = (trail + listOfNotNull(opened)).joinToString("/")
     var folder by remember(key) { mutableStateOf<Folder?>(null) }
     var file by remember(key) { mutableStateOf<FileText?>(null) }
     var problem by remember(key) { mutableStateOf<String?>(null) }
-    LaunchedEffect(key, path) {
+    LaunchedEffect(key, path, connected, cwd, refreshTick) {
+        if (!connected) return@LaunchedEffect
         problem = null
         try {
             if (opened != null) file = hubs.file(key, path) else folder = hubs.folder(key, path)
@@ -249,14 +274,15 @@ private fun FilesPane(hubs: HubRepository, key: SessionKey, cwd: String?, modifi
 
 /** A select of the working tree or a turn, the total counts, then each file's unified diff. */
 @Composable
-private fun DiffPane(hubs: HubRepository, key: SessionKey, modifier: Modifier) {
+private fun DiffPane(hubs: HubRepository, key: SessionKey, connected: Boolean, refreshTick: Int, modifier: Modifier) {
     var turn by rememberSaveable(key) { mutableStateOf<Int?>(null) }
     var changes by remember(key, turn) { mutableStateOf<Changes?>(null) }
     var problem by remember(key) { mutableStateOf<String?>(null) }
     var folded by rememberSaveable(key) { mutableStateOf(setOf<String>()) }
     var choosing by remember { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(key, turn) {
+    LaunchedEffect(key, turn, connected, refreshTick) {
+        if (!connected) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 try {
@@ -408,6 +434,8 @@ private fun DiffRow(old: String, new: String, mark: String, text: String, fill: 
         Text(old, Modifier.width(NUMBER), style = style, color = Theme.colors.tertiary, textAlign = TextAlign.End)
         Text(new, Modifier.width(NUMBER), style = style, color = Theme.colors.tertiary, textAlign = TextAlign.End)
         Text(mark, Modifier.width(MARK), style = style, color = markColour, textAlign = TextAlign.Center)
-        Text(text, Modifier.weight(1f), style = style, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+            Text(text, style = style, color = ink, softWrap = false)
+        }
     }
 }

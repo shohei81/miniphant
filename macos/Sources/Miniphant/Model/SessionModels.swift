@@ -82,7 +82,14 @@ enum InboxItem: Hashable {
 }
 
 enum SidebarTab: String, CaseIterable {
-    case sessions, bots, inbox
+    case sessions, bots
+
+    func title(in lang: AppLanguage.ResolvedLanguage) -> String {
+        switch self {
+        case .sessions: lang.t("Sessions", "セッション")
+        case .bots: lang.t("Bots", "ボット")
+        }
+    }
 
     var title: String { rawValue.capitalized }
 }

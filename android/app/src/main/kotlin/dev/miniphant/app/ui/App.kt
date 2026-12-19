@@ -33,6 +33,9 @@ import dev.miniphant.app.permissionsToRequestOnPairing
 private sealed interface Screen {
     data object Home : Screen
 
+    /** What waits for the user: agents with a question, and approvals. */
+    data object Inbox : Screen
+
     data class Session(val key: SessionKey) : Screen
 
     /** A session's terminal, files and changes; on its changes with [diff]. */
@@ -78,6 +81,7 @@ private sealed interface Screen {
     fun encode(): String =
         when (this) {
             Home -> "home"
+            Inbox -> "inbox"
             Settings -> "settings"
             is Pairing -> "pairing|${replaces.orEmpty()}"
             is BotForm -> "bot-form|$machineId|${bot.orEmpty()}"
@@ -101,6 +105,7 @@ private sealed interface Screen {
             val parts = text.split('|', limit = 3)
             return when (parts[0]) {
                 "home" -> Home
+                "inbox" -> Inbox
                 "settings" -> Settings
                 "pairing" -> Pairing(parts[1].ifEmpty { null })
                 "bot-form" -> BotForm(parts[1], parts[2].ifEmpty { null })
@@ -175,7 +180,7 @@ fun App(
         if (requested != null) {
             back(to = 1)
             when (requested) {
-                Destination.Inbox -> tab = HomeTab.Inbox
+                Destination.Inbox -> backStack += Screen.Inbox
                 is Destination.Session -> backStack += Screen.Session(requested.key)
                 is Destination.Chat -> backStack += Screen.Bot(requested.bot)
                 is Destination.Call -> {
@@ -192,9 +197,9 @@ fun App(
             when (screen) {
                 Screen.Home -> when (tab) {
                     HomeTab.Sessions -> Visible.Sessions
-                    HomeTab.Inbox -> Visible.Inbox
                     HomeTab.Bots -> null
                 }
+                Screen.Inbox -> Visible.Inbox
                 is Screen.Session -> Visible.Detail(screen.key)
                 is Screen.Bot -> Visible.Chat(screen.key)
                 // The call shows the bot's replies and approvals as its chat does.
@@ -234,11 +239,19 @@ fun App(
                 onOpenBrowser = { backStack += Screen.Browser(it, takeOver = false) },
                 onNewBot = { backStack += Screen.NewBot(it) },
                 onNewSession = { backStack += Screen.NewSession(it) },
-                onImport = { machineId, uri ->
-                    archives.import(machineId, uri, machines.find { it.id == machineId }?.name.orEmpty())
-                },
                 onPair = { replaces -> backStack += Screen.Pairing(replaces) },
+                onOpenInbox = { backStack += Screen.Inbox },
                 onSettings = { backStack += Screen.Settings },
+            )
+
+            Screen.Inbox -> InboxTab(
+                hubs = hubs,
+                machines = machines,
+                onOpenSession = { backStack += Screen.Session(it) },
+                onOpenPane = { key, diff -> backStack += Screen.Pane(key, diff) },
+                onOpenBot = { backStack += Screen.Bot(it) },
+                onOpenBrowser = { backStack += Screen.Browser(it, takeOver = false) },
+                onBack = ::leave,
             )
 
             is Screen.Session -> SessionScreen(
@@ -297,9 +310,8 @@ fun App(
             is Screen.NewBot -> NewBotScreen(
                 hubs = hubs,
                 machine = machines.find { it.id == screen.machineId },
-                onConnector = { backStack += Screen.Connector(screen.machineId, it) },
-                onBlank = {
-                    if (leave()) backStack += Screen.BotForm(screen.machineId, bot = null)
+                onImport = { machineId, archive ->
+                    archives.import(machineId, archive, machines.find { it.id == machineId }?.name.orEmpty())
                 },
                 onCreated = { bot ->
                     if (leave()) backStack += Screen.Bot(bot)

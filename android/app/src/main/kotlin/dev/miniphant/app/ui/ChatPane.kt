@@ -528,7 +528,7 @@ private fun Said(text: String, label: String?, modifier: Modifier = Modifier, hi
                 .fillMaxWidth(Theme.BUBBLE_SHARE)
                 .wrapContentWidth(Alignment.End)
                 .clip(RoundedCornerShape(Theme.radius.card))
-                .background(Theme.colors.fill)
+                .background(Theme.colors.userBubble)
                 .padding(horizontal = Theme.space.x14, vertical = Theme.space.x8),
         ) {
             if (label != null) Text(label, style = Theme.type.label, color = Theme.colors.secondary)

@@ -645,7 +645,7 @@ fun PillButton(
     val colors = Theme.colors
     val (container, content) = when (kind) {
         ButtonKind.Default -> colors.fill to colors.ink
-        ButtonKind.Primary -> colors.ink to colors.background
+        ButtonKind.Primary -> colors.accent to colors.onAccent
         ButtonKind.Danger -> colors.danger to colors.onDanger
         ButtonKind.Plain -> Color.Transparent to colors.secondary
     }
@@ -721,11 +721,14 @@ fun Chip(
     role: Role = Role.Tab,
     enabled: Boolean = true,
 ) {
+    val shape = RoundedCornerShape(Theme.radius.tab)
     Box(
         modifier
             .height(Theme.size.tab)
-            .clip(Control)
-            .background(if (selected) Theme.colors.fill else Color.Transparent)
+            .clip(shape)
+            .background(if (selected) Theme.colors.activeTab else Color.Transparent)
+            .then(if (selected) Modifier.border(0.5.dp, Theme.colors.borderStrong, shape) else Modifier)
+            .then(if (selected) Modifier.tactileGrain(Theme.colors.dark, alpha = 0.022f) else Modifier)
             .selectable(selected, enabled = enabled, role = role, onClick = onClick)
             .padding(horizontal = Theme.space.x14),
         contentAlignment = Alignment.Center,
@@ -748,7 +751,15 @@ fun <T> Tabs(
     modifier: Modifier = Modifier,
     label: @Composable (T) -> String,
 ) {
-    Row(modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(Theme.space.x2)) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(Theme.radius.control))
+            .background(Theme.colors.tabTray)
+            .tactileGrain(Theme.colors.dark, alpha = 0.018f)
+            .padding(3.dp)
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(Theme.space.x2),
+    ) {
         for (entry in entries) {
             Chip(label(entry), selected = entry == selected, onClick = { onSelect(entry) })
         }
@@ -762,7 +773,7 @@ fun Toggle(checked: Boolean, modifier: Modifier = Modifier) {
         modifier
             .size(Theme.size.switchWidth, Theme.size.switchHeight)
             .clip(Round)
-            .background(if (checked) Theme.colors.ink else Theme.colors.fillPressed)
+            .background(if (checked) Theme.colors.accent else Theme.colors.fillPressed)
             .padding(Theme.space.x2),
         contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
@@ -770,7 +781,7 @@ fun Toggle(checked: Boolean, modifier: Modifier = Modifier) {
             Modifier
                 .size(Theme.size.knob)
                 .shadow(Theme.size.knobShadow, CircleShape)
-                .background(if (checked) Theme.colors.background else Theme.colors.onDanger, CircleShape),
+                .background(if (checked) Theme.colors.onAccent else Theme.colors.onDanger, CircleShape),
         )
     }
 }
@@ -1092,10 +1103,10 @@ fun Composer(
             Modifier
                 .size(Theme.size.send)
                 .clip(CircleShape)
-                .background(if (ready) colors.ink else colors.fill)
+                .background(if (ready) colors.accent else colors.fill)
                 .clickable(
                     interactionSource = null,
-                    indication = ripple(color = colors.background),
+                    indication = ripple(color = colors.onAccent),
                     enabled = ready,
                     role = Role.Button,
                     onClick = { if (stops) onStop() else onSend() },
@@ -1106,7 +1117,7 @@ fun Composer(
                 painterResource(if (stops) R.drawable.ic_stop else R.drawable.ic_up),
                 stringResource(if (stops) R.string.stop else R.string.send),
                 Modifier.size(Theme.size.smallIcon),
-                tint = if (ready) colors.background else colors.tertiary,
+                tint = if (ready) colors.onAccent else colors.tertiary,
             )
         }
     }

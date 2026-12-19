@@ -20,6 +20,7 @@ const MAX_FOOTER_LINES: usize = 4;
 /// question whose choices cannot be made out keeps the end of the screen as
 /// its text and offers no choices.
 pub fn read(screen: &str) -> Option<Question> {
+    let screen = strip_ansi(screen);
     let mut lines: Vec<&str> = screen.lines().map(unframed).collect();
     while lines.last().is_some_and(|l| l.trim().is_empty()) {
         lines.pop();
@@ -37,6 +38,50 @@ pub fn read(screen: &str) -> Option<Question> {
         choices,
         seen,
     })
+}
+
+/// `screen` without escape sequences, so stray ones cannot break a choice:
+/// CSI (`ESC [ ... letter`), OSC (`ESC ] ... BEL` or `ESC \`), and the rest
+/// of the two-character escapes.
+fn strip_ansi(screen: &str) -> String {
+    let mut out = String::with_capacity(screen.len());
+    let mut chars = screen.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek() {
+            Some('[') => {
+                chars.next();
+                for n in chars.by_ref() {
+                    if ('@'..='~').contains(&n) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                chars.next();
+                while let Some(n) = chars.next() {
+                    if n == '\u{7}' {
+                        break;
+                    }
+                    if n == '\u{1b}' {
+                        if chars.peek() == Some(&'\\') {
+                            chars.next();
+                        }
+                        break;
+                    }
+                }
+            }
+            // A two-character escape, e.g. `ESC ( B`.
+            Some(_) => {
+                chars.next();
+            }
+            None => {}
+        }
+    }
+    out
 }
 
 /// The line without the edges of a box drawn around it.
@@ -127,11 +172,15 @@ fn numbered(lines: &[&str]) -> Option<(usize, Vec<Choice>)> {
     while at > 0 {
         at -= 1;
         let line = lines[at];
+        if line.trim().is_empty() {
+            // Blank lines may sit between choices or under a description.
+            continue;
+        }
         if let Some(mut more) = line_choices(line) {
             more.append(&mut found);
             found = more;
             top = at;
-        } else if !line.trim().is_empty() && indent(line) > indent(lines[top]) + 2 {
+        } else if indent(line) > indent(lines[top]) + 2 {
             // A description of the choice above it, it is not the question.
             continue;
         } else {
@@ -345,5 +394,25 @@ mod tests {
         // Where the cursor is says nothing of which question it is.
         let moved = read("Run this?\n  ls\n  1. Yes\n❯ 2. No\n").unwrap().seen;
         assert_eq!(moved, asks("ls"));
+    }
+
+    #[test]
+    fn escape_sequences_do_not_hide_the_choices() {
+        let screen = "Allow?\n\u{1b}[32m\u{1b}[1m❯ 1\u{1b}[0m. Yes\n  2. No\n";
+        let question = read(screen).unwrap();
+        assert_eq!(question.text, "Allow?");
+        assert_eq!(keys(&question), [("1", "Yes"), ("2", "No")]);
+    }
+
+    #[test]
+    fn ten_choices_with_blank_lines_and_descriptions_are_read() {
+        let mut screen = String::from("Pick one.\n");
+        for n in 1..=10 {
+            screen.push_str(&format!("\n{n}. Choice {n}\n   more about {n}\n"));
+        }
+        let question = read(&screen).unwrap();
+        assert_eq!(question.text, "Pick one.");
+        let numbers: Vec<_> = question.choices.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(numbers, ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
     }
 }

@@ -9,6 +9,7 @@ import SwiftUI
 /// What the pane shows while no machine is paired: the offer to run a hub
 /// on this Mac, said in one sentence.
 struct FirstRunView: View {
+    @Environment(\.appLanguage) private var lang
     let model: AppModel
     @Environment(\.theme) private var theme
 
@@ -26,7 +27,7 @@ struct FirstRunView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: Space.x8) {
-                Button("Add another machine") { model.pairing = .add }
+                Button(lang.localized("Add another machine")) { model.pairing = .add }
                     .buttonStyle(.pill)
                 Button(action) { model.setUpThisMac() }
                     .buttonStyle(.pill(.primary))
@@ -35,7 +36,7 @@ struct FirstRunView: View {
             // A line's room is kept, so what is said in it moves nothing.
             Group {
                 if hub.busy {
-                    LoadingLine(text: "Starting the hub")
+                    LoadingLine(text: lang.localized("Starting the hub"))
                 } else if let failure = hub.failure {
                     ErrorLine(message: failure)
                         .multilineTextAlignment(.center)
@@ -51,49 +52,55 @@ struct FirstRunView: View {
 
     private var title: String {
         switch model.localHub.state {
-        case .absent: "Run Miniphant on this Mac"
-        case .foreign: "A hub runs on this Mac"
-        case .stopped, .starting, .running: "A hub is set up on this Mac"
+        case .absent: lang.localized("Run Miniphant on this Mac")
+        case .foreign: lang.localized("A hub runs on this Mac")
+        case .stopped, .starting, .running: lang.localized("A hub is set up on this Mac")
         }
     }
 
     private var sentence: String {
         switch model.localHub.state {
         case .absent:
-            "Your bots and sessions live in a hub: a small program that keeps running in the background on this Mac and starts when you log in."
+            lang.localized(
+                "Your bots and sessions live in a hub: a small program that keeps running in the background on this Mac and starts when you log in."
+            )
         case .foreign(let address):
-            "It answers at \(address) and was started outside Miniphant. The app pairs with it and leaves it as it is."
+            lang.t(
+                "It answers at \(address) and was started outside Miniphant. The app pairs with it and leaves it as it is.",
+                "\(address) で応答しています。Miniphantの外で起動されたため、アプリは設定を変更せずにペアリングします。")
         case .stopped, .starting, .running:
-            "The app pairs with it, and starts it if it is stopped."
+            lang.localized("The app pairs with it, and starts it if it is stopped.")
         }
     }
 
     private var action: String {
-        model.localHub.state == .absent ? "Run the hub" : "Pair with it"
+        model.localHub.state == .absent
+            ? lang.localized("Run the hub") : lang.localized("Pair with it")
     }
 }
 
 /// What the pane shows while nothing has been made yet: the two things to
 /// do next.
 struct NextStepsView: View {
+    @Environment(\.appLanguage) private var lang
     let model: AppModel
 
     var body: some View {
         SettingsGroup {
             SettingsRow(
-                label: "Make a bot",
-                detail: "An assistant you chat with or call, answered by the engine you choose"
+                label: lang.localized("Import a bot"),
+                detail: lang.localized("Connect an external bot or harness you chat with or call")
             ) {
-                Button("New bot") { model.botSheet = .create }
+                Button(lang.localized("Import bot")) { model.botSheet = .create }
                     .buttonStyle(.pill(height: Size.smallButton))
                     .disabled(model.machinesForNewBot.isEmpty)
             }
             if model.localHub.canPair {
                 SettingsRow(
-                    label: "Pair a phone",
-                    detail: "Shows a code for the Android app to scan"
+                    label: lang.localized("Pair a phone"),
+                    detail: lang.localized("Shows a code for the Android app to scan")
                 ) {
-                    Button("Pair") { model.pairingPhone = true }
+                    Button(lang.localized("Pair")) { model.pairingPhone = true }
                         .buttonStyle(.pill(height: Size.smallButton))
                 }
             }
@@ -109,71 +116,83 @@ struct NextStepsView: View {
 /// The hub on this Mac: whether it runs, whether it starts at login, where
 /// it listens, and the way to take it off again.
 struct ThisMacSection: View {
+    @Environment(\.appLanguage) private var lang
     let model: AppModel
 
     var body: some View {
         let hub = model.localHub
         VStack(alignment: .leading, spacing: Space.x8) {
-            SettingsSection(label: "This Mac") {
+            SettingsSection(label: lang.localized("This Mac")) {
                 switch hub.state {
                 case .absent:
                     SettingsRow(
-                        label: "Hub",
-                        detail: "Not set up. It keeps your bots and sessions, in the background"
+                        label: lang.localized("Hub"),
+                        detail: lang.localized(
+                            "Not set up. It keeps your bots and sessions, in the background")
                     ) {
-                        HubButton(title: "Set up", hub: hub) { model.setUpThisMac() }
+                        HubButton(title: lang.localized("Set up"), hub: hub) {
+                            model.setUpThisMac()
+                        }
                     }
                 case .foreign(let address):
                     SettingsRow(
-                        label: "Hub", detail: "Running at \(address), started outside Miniphant"
+                        label: lang.localized("Hub"),
+                        detail: lang.t(
+                            "Running at \(address), started outside Miniphant",
+                            "\(address) で実行中（Miniphantの外で起動）")
                     ) {
                         if model.localConnection == nil {
-                            HubButton(title: "Pair", hub: hub) { model.setUpThisMac() }
+                            HubButton(title: lang.localized("Pair"), hub: hub) {
+                                model.setUpThisMac()
+                            }
                         }
                     }
                 case .stopped, .starting, .running:
-                    SettingsRow(label: "Hub", detail: status) {
+                    SettingsRow(label: lang.localized("Hub"), detail: status) {
                         if hub.state == .stopped {
-                            HubButton(title: "Start", hub: hub) { model.startHub() }
+                            HubButton(title: lang.localized("Start"), hub: hub) { model.startHub() }
                         } else {
-                            HubButton(title: "Stop", hub: hub) { model.stopHub() }
+                            HubButton(title: lang.localized("Stop"), hub: hub) { model.stopHub() }
                         }
                     }
                     SettingsRow(
-                        label: "Start at login",
-                        detail: "Bots and routines then work while Miniphant is closed"
+                        label: lang.localized("Start at login"),
+                        detail: lang.localized(
+                            "Bots and routines then work while Miniphant is closed")
                     ) {
                         Switch(
-                            label: "Start at login",
+                            label: lang.localized("Start at login"),
                             isOn: Binding(
                                 get: { hub.startsAtLogin },
                                 set: { model.setHubStartsAtLogin($0) }))
                     }
-                    SettingsRow(label: "Address", detail: addressDetail) {
+                    SettingsRow(label: lang.localized("Address"), detail: addressDetail) {
                         Select(
-                            label: "Address",
+                            label: lang.localized("Address"),
                             selection: Binding(
                                 get: { hub.listen }, set: { model.setHubListen($0) }),
                             options: addresses)
                     }
-                    SettingsRow(label: "Relay", detail: relayDetail) {
-                        Button("Change") { model.changingHubRelay = true }
+                    SettingsRow(label: lang.localized("Relay"), detail: relayDetail) {
+                        Button(lang.localized("Change")) { model.changingHubRelay = true }
                             .buttonStyle(.pill(height: Size.smallButton))
                     }
                     SettingsRow(
-                        label: "Uninstall hub",
-                        detail: "Bots and everything else in \(hub.homeName) stay"
+                        label: lang.localized("Uninstall hub"),
+                        detail: lang.t(
+                            "Bots and everything else in \(hub.homeName) stay",
+                            "ボットを含む \(hub.homeName) の内容は残ります")
                     ) {
-                        Button("Uninstall") { model.uninstallingHub = true }
+                        Button(lang.localized("Uninstall")) { model.uninstallingHub = true }
                             .buttonStyle(.pill(height: Size.smallButton))
                     }
                 }
-                SettingsRow(label: "Command line", detail: commandLineDetail) {
+                SettingsRow(label: lang.localized("Command line"), detail: commandLineDetail) {
                     if hub.commandLine == nil {
-                        Button("Install") { model.installCommandLine() }
+                        Button(lang.localized("Install")) { model.installCommandLine() }
                             .buttonStyle(.pill(height: Size.smallButton))
                     } else {
-                        Button("Remove") { model.removeCommandLine() }
+                        Button(lang.localized("Remove")) { model.removeCommandLine() }
                             .buttonStyle(.pill(height: Size.smallButton))
                     }
                 }
@@ -196,17 +215,23 @@ struct ThisMacSection: View {
     private var status: String {
         let hub = model.localHub
         switch hub.state {
-        case .running: return "Running"
-        case .stopped: return "Stopped"
+        case .running: return lang.localized("Running")
+        case .stopped: return lang.localized("Stopped")
         case .starting:
-            return hub.busy ? "Starting" : "Started, and not answering. Its log is \(hub.logName)"
+            return hub.busy
+                ? lang.localized("Starting")
+                : lang.t(
+                    "Started, and not answering. Its log is \(hub.logName)",
+                    "起動しましたが応答がありません。ログは \(hub.logName) にあります")
         case .absent, .foreign: return ""
         }
     }
 
     private var addresses: [SelectOption<String>] {
         let hub = model.localHub
-        var options = [SelectOption(value: hub.loopbackListen, title: "This Mac only")]
+        var options = [
+            SelectOption(value: hub.loopbackListen, title: lang.localized("This Mac only"))
+        ]
         if let tailscale = hub.tailscaleListen {
             options.append(SelectOption(value: tailscale, title: "Tailscale"))
         }
@@ -219,20 +244,27 @@ struct ThisMacSection: View {
     private var addressDetail: String {
         let hub = model.localHub
         if hub.listen == hub.loopbackListen {
-            return "\(hub.listen) · other devices cannot reach it"
+            return lang.t(
+                "\(hub.listen) · other devices cannot reach it", "\(hub.listen) · 他のデバイスからは接続できません")
         }
         if hub.listen == hub.tailscaleListen {
-            return "\(hub.listen) · your tailnet reaches it, while Tailscale is on"
+            return lang.t(
+                "\(hub.listen) · your tailnet reaches it, while Tailscale is on",
+                "\(hub.listen) · Tailscaleがオンの間はtailnetから接続できます")
         }
         return hub.listen
     }
 
     private var commandLineDetail: String {
         let hub = model.localHub
-        guard let directory = hub.commandLineName else { return "mph and mphd, for the terminal" }
+        guard let directory = hub.commandLineName else {
+            return lang.t("mph and mphd, for the terminal", "ターミナル用のmphとmphd")
+        }
         return hub.commandLineOnPath
-            ? "mph and mphd are in \(directory)"
-            : "mph and mphd are in \(directory), which your shell does not search yet"
+            ? lang.t("mph and mphd are in \(directory)", "mphとmphdは \(directory) にあります")
+            : lang.t(
+                "mph and mphd are in \(directory), which your shell does not search yet",
+                "mphとmphdは \(directory) にあります。シェルの検索パスに追加してください")
     }
 }
 
@@ -256,20 +288,21 @@ private struct HubButton: View {
 
 /// Whether a newer version has been released, and whether the app asks.
 struct UpdatesSection: View {
+    @Environment(\.appLanguage) private var lang
     @Bindable var updates: Updates
 
     var body: some View {
-        SettingsSection(label: "Updates") {
+        SettingsSection(label: lang.localized("Updates")) {
             SettingsRow(label: "Miniphant \(updates.version)", detail: status) {
                 HStack(spacing: Space.x8) {
                     Spinner()
                         .opacity(updates.state == .checking ? 1 : 0)
                         .accessibilityHidden(updates.state != .checking)
                     if case .available = updates.state {
-                        Button("Download") { updates.open() }
+                        Button(lang.localized("Download")) { updates.open() }
                             .buttonStyle(.pill(height: Size.smallButton))
                     } else {
-                        Button("Check now") {
+                        Button(lang.localized("Check now")) {
                             Task { await updates.check() }
                         }
                         .buttonStyle(.pill(height: Size.smallButton))
@@ -278,21 +311,24 @@ struct UpdatesSection: View {
                 }
             }
             SettingsRow(
-                label: "Check automatically",
-                detail: "Asks GitHub for the newest release once a day"
+                label: lang.localized("Check automatically"),
+                detail: lang.localized("Asks GitHub for the newest release once a day")
             ) {
-                Switch(label: "Check automatically", isOn: $updates.automatic)
+                Switch(label: lang.localized("Check automatically"), isOn: $updates.automatic)
             }
         }
     }
 
     private var status: String {
         switch updates.state {
-        case .unknown: "Not checked yet"
-        case .checking: "Asking GitHub"
-        case .current: "This is the newest version"
-        case .available(let version, _): "Version \(version) is out, on its page at GitHub"
-        case .failed: "GitHub could not be asked"
+        case .unknown: lang.localized("Not checked yet")
+        case .checking: lang.localized("Asking GitHub")
+        case .current: lang.localized("This is the newest version")
+        case .available(let version, _):
+            lang.t(
+                "Version \(version) is out, on its page at GitHub",
+                "GitHubでバージョン \(version) が公開されました")
+        case .failed: lang.localized("GitHub could not be asked")
         }
     }
 }
@@ -303,6 +339,7 @@ struct UpdatesSection: View {
 /// and when it was last connected, to rename or revoke; and the way to pair
 /// one more.
 struct HubDevicesSection: View {
+    @Environment(\.appLanguage) private var lang
     let model: AppModel
 
     var body: some View {
@@ -312,16 +349,16 @@ struct HubDevicesSection: View {
         let devices = hub.devices.filter { !$0.isBot }
         // The times read "5 minutes ago" from now.
         TimelineView(.periodic(from: .now, by: 30)) { timeline in
-            SettingsSection(label: "Devices of the hub on this Mac") {
+            SettingsSection(label: lang.localized("Devices of the hub on this Mac")) {
                 ForEach(devices) { device in
                     row(device, now: timeline.date)
                 }
                 SettingsRow(
                     label: devices.contains { $0.name != HubInstall.device }
-                        ? "Pair another phone" : "Pair a phone",
-                    detail: "Shows a code for the Android app to scan"
+                        ? lang.localized("Pair another phone") : lang.localized("Pair a phone"),
+                    detail: lang.localized("Shows a code for the Android app to scan")
                 ) {
-                    Button("Pair") { model.pairingPhone = true }
+                    Button(lang.localized("Pair")) { model.pairingPhone = true }
                         .buttonStyle(.pill(height: Size.smallButton))
                 }
             }
@@ -341,22 +378,25 @@ struct HubDevicesSection: View {
 
     @ViewBuilder
     private func row(_ device: PairedDevice, now: Date) -> some View {
-        let access = device.control ? "Can control" : "Read-only"
+        let access = device.control ? lang.localized("Can control") : lang.localized("Read-only")
         // Without its own device the app could not reach the hub; removing
         // the machine is the way to let go of it.
         if device.name == HubInstall.device {
-            SettingsRow(label: device.name, detail: "\(access) · This app")
+            SettingsRow(
+                label: device.name, detail: lang.t("\(access) · This app", "\(access) · このアプリ"))
         } else {
             SettingsRow(
                 label: device.name, detail: "\(access) · \(lastSeenText(device.lastSeen, now: now))"
             ) {
                 HStack(spacing: Space.x8) {
-                    Button("Rename") { model.renamingDevice = device }
+                    Button(lang.localized("Rename")) { model.renamingDevice = device }
                         .buttonStyle(.pill(height: Size.smallButton))
-                        .accessibilityLabel("Rename “\(device.name)”")
-                    Button("Revoke") { model.revoking = device }
+                        .accessibilityLabel(
+                            lang.t("Rename “\(device.name)”", "「\(device.name)」の名前を変更"))
+                    Button(lang.localized("Revoke")) { model.revoking = device }
                         .buttonStyle(.pill(height: Size.smallButton))
-                        .accessibilityLabel("Revoke “\(device.name)”")
+                        .accessibilityLabel(
+                            lang.t("Revoke “\(device.name)”", "「\(device.name)」のペアリングを解除"))
                 }
                 .disabled(model.localHub.busy)
             }
@@ -599,11 +639,14 @@ extension ThisMacSection {
     fileprivate var relayDetail: String {
         let hub = model.localHub
         guard let relay = hub.relay else {
-            return "Off. Devices reach this Mac at its address only"
+            return lang.t(
+                "Off. Devices reach this Mac at its address only", "オフ。このMacのアドレスに直接接続する必要があります")
         }
         return hub.relayRegistered
-            ? "\(relay), for devices that cannot reach this Mac's address"
-            : "\(relay), not registered there yet"
+            ? lang.t(
+                "\(relay), for devices that cannot reach this Mac's address",
+                "\(relay)（このMacに直接接続できないデバイス用）")
+            : lang.t("\(relay), not registered there yet", "\(relay)（未登録）")
     }
 }
 

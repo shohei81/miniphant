@@ -1,8 +1,5 @@
 package dev.miniphant.app.ui
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -32,15 +29,12 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import dev.miniphant.app.BotKey
 import dev.miniphant.app.HubRepository
@@ -54,16 +48,13 @@ import uniffi.mphant_ffi.EngineUsage
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.Status
 
-/** The app's top-level destinations. */
+/** The app's top-level destinations. What waits for the user is the bell in the top bar. */
 enum class HomeTab(@param:StringRes val label: Int, @param:DrawableRes val icon: Int) {
     Sessions(R.string.sessions, R.drawable.ic_terminal),
     Bots(R.string.bots, R.drawable.ic_bubble),
-
-    /** What waits for the user: agents with a question, and approvals. */
-    Inbox(R.string.inbox, R.drawable.ic_inbox),
 }
 
-/** Everything on the paired machines: its sessions, its bots, and what waits for the user. */
+/** Everything on the paired machines: its sessions and its bots. */
 @Composable
 fun HomeScreen(
     hubs: HubRepository,
@@ -78,8 +69,8 @@ fun HomeScreen(
     onOpenBrowser: (BotKey) -> Unit,
     onNewBot: (machineId: String) -> Unit,
     onNewSession: (machineId: String) -> Unit,
-    onImport: (machineId: String, archive: Uri) -> Unit,
     onPair: (replaces: String?) -> Unit,
+    onOpenInbox: () -> Unit,
     onSettings: () -> Unit,
 ) {
     val commands = rememberCommands()
@@ -88,13 +79,12 @@ fun HomeScreen(
         top = {
             TopBar(stringResource(tab.label)) {
                 if (tab == HomeTab.Sessions) AddSessionAction(machines, onNewSession)
-                if (tab == HomeTab.Bots) AddBotAction(machines, onNewBot, onImport)
-                if (tab != HomeTab.Inbox) {
-                    IconAction(R.drawable.ic_sliders, stringResource(R.string.settings), onSettings)
-                }
+                if (tab == HomeTab.Bots) AddBotAction(machines, onNewBot)
+                BellAction(waiting = machines.waiting > 0, onOpen = onOpenInbox)
+                IconAction(R.drawable.ic_sliders, stringResource(R.string.settings), onSettings)
             }
         },
-        bottom = { Destinations(tab, onTab, waiting = machines.waiting > 0) },
+        bottom = { Destinations(tab, onTab) },
         commands = commands,
     ) { padding ->
         val named = machines.size > 1
@@ -103,8 +93,26 @@ fun HomeScreen(
                 PillButton(stringResource(R.string.pair_machine), onClick = { onPair(null) })
             }
             tab == HomeTab.Sessions -> SessionsTab(machines, usage, named, onOpenSession, onPair, padding)
-            tab == HomeTab.Bots -> BotsTab(machines, named, onOpenBot, onPair, onNewBot, padding)
-            else -> InboxTab(hubs, machines, commands, onOpenSession, onOpenPane, onOpenBot, onOpenBrowser, padding)
+            else -> BotsTab(machines, named, onOpenBot, onPair, onNewBot, padding)
+        }
+    }
+}
+
+/** The bell that leads to what waits for the user, with a dot while anything does. */
+@Composable
+private fun BellAction(waiting: Boolean, onOpen: () -> Unit) {
+    Box {
+        IconAction(R.drawable.ic_notification, stringResource(R.string.notifications), onOpen)
+        if (waiting) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = -Theme.space.x8, y = Theme.space.x8)
+                    .background(Theme.colors.background, CircleShape)
+                    .padding(Theme.size.dotRing),
+            ) {
+                Dot(Theme.colors.attention, size = Theme.size.dot)
+            }
         }
     }
 }
@@ -141,49 +149,31 @@ private fun rememberUsage(
 private const val USAGE_EVERY_MS = 60_000L
 
 /**
- * Defines a bot, or imports one from an archive the system's file picker
- * finds. With more than one machine that could have it, each says on which.
+ * Imports a bot on a machine: from an external harness or provider, or from
+ * a `.zip` archive. With more than one machine that could have it, each says
+ * on which.
  */
 @Composable
 private fun AddBotAction(
     machines: List<MachineState>,
     onNewBot: (machineId: String) -> Unit,
-    onImport: (machineId: String, archive: Uri) -> Unit,
 ) {
     val able = machines.filter { it.controllable }
-    var choosing by remember { mutableStateOf(false) }
-    // Where the archive being picked goes; kept while the picker is in front.
-    var importTo by rememberSaveable { mutableStateOf<String?>(null) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { archive ->
-        val machine = importTo
-        importTo = null
-        if (archive != null && machine != null) onImport(machine, archive)
+    if (able.isEmpty()) return
+    if (able.size == 1) {
+        IconAction(R.drawable.ic_plus, stringResource(R.string.import_bot_action), onClick = { onNewBot(able[0].id) })
+        return
     }
-    val one = able.size == 1
+    var choosing by remember { mutableStateOf(false) }
     Box {
-        IconAction(
-            R.drawable.ic_plus,
-            stringResource(R.string.add_bot),
-            onClick = { choosing = true },
-            enabled = able.isNotEmpty(),
-        )
+        IconAction(R.drawable.ic_plus, stringResource(R.string.import_bot_action), onClick = { choosing = true })
         Menu(choosing, onDismiss = { choosing = false }) {
             for (machine in able) {
                 MenuItem(
-                    if (one) stringResource(R.string.new_bot) else stringResource(R.string.new_bot_on, machine.name),
+                    stringResource(R.string.import_bot_to, machine.name),
                     onClick = {
                         choosing = false
                         onNewBot(machine.id)
-                    },
-                )
-            }
-            for (machine in able) {
-                MenuItem(
-                    if (one) stringResource(R.string.import_bot_file) else stringResource(R.string.import_bot_to, machine.name),
-                    onClick = {
-                        choosing = false
-                        importTo = machine.id
-                        pick.launch(ARCHIVE_TYPES)
                     },
                 )
             }
@@ -221,15 +211,12 @@ private fun AddSessionAction(machines: List<MachineState>, onNewSession: (machin
     }
 }
 
-/** What a bot archive may be labelled as: some apps that hand files on know it only as bytes. */
-private val ARCHIVE_TYPES = arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
-
 /**
  * The bottom bar. The chosen destination is in ink and heavier, the others
- * recede; no shape marks it. The dot on the Inbox says something waits.
+ * recede; no shape marks it.
  */
 @Composable
-private fun Destinations(tab: HomeTab, onTab: (HomeTab) -> Unit, waiting: Boolean) {
+private fun Destinations(tab: HomeTab, onTab: (HomeTab) -> Unit) {
     Column(Modifier.background(Theme.colors.background)) {
         Line()
         Row(
@@ -243,38 +230,21 @@ private fun Destinations(tab: HomeTab, onTab: (HomeTab) -> Unit, waiting: Boolea
         ) {
             for (entry in HomeTab.entries) {
                 val selected = entry == tab
-                val dotted = waiting && entry == HomeTab.Inbox
-                val spoken = stringResource(R.string.mark_waiting)
                 val color = if (selected) Theme.colors.ink else Theme.colors.tertiary
                 Column(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .selectable(selected, role = Role.Tab, onClick = { onTab(entry) })
-                        .then(if (dotted) Modifier.semantics { stateDescription = spoken } else Modifier),
+                        .selectable(selected, role = Role.Tab, onClick = { onTab(entry) }),
                     verticalArrangement = Arrangement.spacedBy(Theme.space.x2, Alignment.CenterVertically),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box {
-                        Icon(
-                            painterResource(entry.icon),
-                            contentDescription = null,
-                            Modifier.size(Theme.size.destinationIcon),
-                            tint = color,
-                        )
-                        if (dotted) {
-                            // Ringed in the background's colour, so that it reads apart from the icon it overlaps.
-                            Box(
-                                Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset(x = Theme.space.x8, y = -Theme.size.dotRing)
-                                    .background(Theme.colors.background, CircleShape)
-                                    .padding(Theme.size.dotRing),
-                            ) {
-                                Dot(Theme.colors.attention, size = Theme.size.dot)
-                            }
-                        }
-                    }
+                    Icon(
+                        painterResource(entry.icon),
+                        contentDescription = null,
+                        Modifier.size(Theme.size.destinationIcon),
+                        tint = color,
+                    )
                     Text(
                         stringResource(entry.label),
                         style = Theme.type.destination,

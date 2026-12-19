@@ -32,8 +32,52 @@ class MarkdownTest {
     fun an_unfinished_reply_shows_as_far_as_it_goes() {
         // What a streaming bot has sent so far: the fence and the emphasis are still open.
         assertEquals(
-            listOf(paragraph(text("Here **it")), Block.Code("fn main() {")),
+            listOf(paragraph(text("Here **it")), Block.Code("fn main() {", "rust")),
             Markdown.parse("Here **it\n```rust\nfn main() {"),
+        )
+    }
+
+    @Test
+    fun pipe_tables_parse_headers_and_rows() {
+        assertEquals(
+            listOf(
+                Block.Table(
+                    listOf(listOf(text("Name")), listOf(text("Value"))),
+                    listOf(
+                        listOf(listOf(text("a")), listOf(text("1"))),
+                        listOf(listOf(text("b")), listOf(Inline.Code("x"))),
+                    ),
+                ),
+            ),
+            Markdown.parse("| Name | Value |\n| --- | :---: |\n| a | 1 |\n| b | `x` |"),
+        )
+    }
+
+    @Test
+    fun svg_fences_and_raw_svg_become_svg_blocks() {
+        assertEquals(
+            listOf(Block.Svg("<svg><circle r=\"1\"/></svg>")),
+            Markdown.parse("```svg\n<svg><circle r=\"1\"/></svg>\n```"),
+        )
+        assertEquals(
+            listOf(Block.Svg("<svg width=\"10\">\n<rect/>\n</svg>")),
+            Markdown.parse("<svg width=\"10\">\n<rect/>\n</svg>"),
+        )
+        assertEquals(
+            listOf(Block.Code("<svg/>", "xml")),
+            Markdown.parse("```xml\n<svg/>\n```"),
+        )
+    }
+
+    @Test
+    fun markdown_and_html_images_become_image_blocks() {
+        assertEquals(
+            listOf(Block.Image("A cat", "https://example.com/cat.png")),
+            Markdown.parse("![A cat](https://example.com/cat.png)"),
+        )
+        assertEquals(
+            listOf(Block.Image("A dog", "data:image/png;base64,AAAA")),
+            Markdown.parse("<img src=\"data:image/png;base64,AAAA\" alt=\"A dog\">"),
         )
     }
 

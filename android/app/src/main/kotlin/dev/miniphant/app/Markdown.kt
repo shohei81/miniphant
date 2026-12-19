@@ -7,7 +7,8 @@ package dev.miniphant.app
  * Deliberately not all of CommonMark. A reply is parsed again every time it
  * grows by a few words, so whatever is unfinished (an open code fence, a
  * `**` without its partner) must still read well: it is shown as far as it
- * goes instead of being rejected. Tables and inline HTML stay as written.
+ * goes instead of being rejected. Pipe tables, SVG and images are recognized;
+ * other inline HTML stays as written.
  */
 object Markdown {
     sealed interface Block {
@@ -15,7 +16,19 @@ object Markdown {
 
         data class Heading(val level: Int, val text: List<Inline>) : Block
 
-        data class Code(val text: String) : Block
+        data class Code(val text: String, val language: String? = null) : Block
+
+        /** A pipe table: [headers] are the header cells, [rows] the body rows of cells. */
+        data class Table(
+            val headers: List<List<Inline>>,
+            val rows: List<List<List<Inline>>>,
+        ) : Block
+
+        /** An SVG, from a ```svg fence or a raw `<svg>` block. */
+        data class Svg(val source: String) : Block
+
+        /** An image from `![alt](url)` or `<img src="..." alt="...">`. */
+        data class Image(val alt: String, val url: String) : Block
 
         /** [first] is the number of the first item of an ordered list, null for bullets. */
         data class Items(val first: Int?, val items: List<List<Block>>) : Block
@@ -53,6 +66,12 @@ object Markdown {
     private val quote = Regex("""^ {0,3}> ?(.*)$""")
     private val item = Regex("""^( {0,3})([-*+]|\d{1,9}[.)])( +|$)(.*)$""")
     private val url = Regex("""https?://[^\s<>]*[^\s<>.,;:!?)\]'"]""")
+    private val imageLine = Regex("""^ {0,3}!\[([^\]]*)]\(([^)\s]+)(?:\s+["'][^"']*["'])?\)\s*$""")
+    private val imgTag = Regex("""(?is)<img\b[^>]*>""")
+    private val imgSrc = Regex("""(?i)src\s*=\s*["']([^"']*)["']""")
+    private val imgAlt = Regex("""(?i)alt\s*=\s*["']([^"']*)["']""")
+    private val svgLine = Regex("""(?is)^\s*<svg\b.*""")
+    private val tableRule = Regex("""^ {0,3}\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$""")
 
     private fun blocks(lines: List<String>): List<Block> {
         val blocks = ArrayList<Block>()
@@ -66,10 +85,45 @@ object Markdown {
 
                 fenced != null -> {
                     val marker = fenced.groupValues[1]
+                    val language = fenced.groupValues[2].trim().substringBefore(' ').substringBefore('{').trim().ifEmpty { null }
                     // Runs to the end when the bot has not closed it yet.
                     val end = (at + 1 until lines.size).firstOrNull { closes(lines[it], marker) } ?: lines.size
-                    blocks += Block.Code(lines.subList(at + 1, end).joinToString("\n"))
+                    val body = lines.subList(at + 1, end).joinToString("\n")
+                    blocks += if (language.equals("svg", ignoreCase = true)) Block.Svg(body) else Block.Code(body, language)
                     at = end + 1
+                }
+
+                svgLine.matches(line) -> {
+                    val end = (at until lines.size).firstOrNull { lines[it].contains("</svg>", ignoreCase = true) }
+                        ?: (lines.size - 1)
+                    blocks += Block.Svg(lines.subList(at, end + 1).joinToString("\n"))
+                    at = end + 1
+                }
+
+                imageLine.matches(line) -> {
+                    val found = imageLine.find(line)!!.destructured
+                    blocks += Block.Image(found.component1(), found.component2())
+                    at++
+                }
+
+                imgTag.containsMatchIn(line) && line.trimStart().startsWith("<img", ignoreCase = true) -> {
+                    val tag = imgTag.find(line)!!.value
+                    val src = imgSrc.find(tag)?.groupValues?.get(1).orEmpty()
+                    val alt = imgAlt.find(tag)?.groupValues?.get(1).orEmpty()
+                    if (src.isNotEmpty()) blocks += Block.Image(alt, src) else blocks += Block.Paragraph(inline(line))
+                    at++
+                }
+
+                at + 1 < lines.size && line.contains('|') && tableRule.matches(lines[at + 1]) -> {
+                    val headers = cells(line).map { inline(it) }
+                    val rows = ArrayList<List<List<Inline>>>()
+                    var next = at + 2
+                    while (next < lines.size && lines[next].isNotBlank() && lines[next].contains('|')) {
+                        rows += cells(lines[next]).map { inline(it) }
+                        next++
+                    }
+                    blocks += Block.Table(headers, rows)
+                    at = next
                 }
 
                 rule.matches(line) -> {
@@ -121,8 +175,9 @@ object Markdown {
                 }
 
                 else -> {
-                    val end = (at + 1 until lines.size).firstOrNull { lines[it].isBlank() || startsBlock(lines[it]) }
-                        ?: lines.size
+                    val end = (at + 1 until lines.size).firstOrNull {
+                        lines[it].isBlank() || startsBlock(lines[it]) || startsTable(lines, it)
+                    } ?: lines.size
                     blocks += Block.Paragraph(inline(lines.subList(at, end).joinToString("\n") { it.trimStart() }))
                     at = end
                 }
@@ -139,7 +194,16 @@ object Markdown {
 
     private fun startsBlock(line: String): Boolean =
         fence.matches(line) || heading.matches(line) || rule.matches(line) || quote.matches(line) ||
-            item.matches(line)
+            item.matches(line) || svgLine.matches(line) || imageLine.matches(line) ||
+            line.trimStart().startsWith("<img", ignoreCase = true)
+
+    /** True when a pipe table starts at [at]: a row with at least one pipe, then its rule. */
+    private fun startsTable(lines: List<String>, at: Int): Boolean =
+        at + 1 < lines.size && lines[at].contains('|') && tableRule.matches(lines[at + 1])
+
+    /** The cells of one row of a pipe table: outer pipes are optional. */
+    private fun cells(line: String): List<String> =
+        line.trim().removePrefix("|").removeSuffix("|").split('|').map { it.trim() }
 
     /** Parses the inside of a paragraph, heading or link text. */
     private fun inline(text: String): List<Inline> {
@@ -300,6 +364,10 @@ object Markdown {
             is Block.Paragraph -> plain(block.text)
             is Block.Heading -> plain(block.text)
             is Block.Code -> block.text
+            is Block.Table -> (listOf(block.headers) + block.rows)
+                .joinToString("\n") { row -> row.joinToString(" | ") { plain(it) } }
+            is Block.Svg -> "[SVG]"
+            is Block.Image -> block.alt.ifEmpty { block.url }
             is Block.Items -> block.items.joinToString("\n") { item -> item.joinToString(" ") { plain(it) } }
             is Block.Quote -> block.blocks.joinToString("\n") { plain(it) }
             Block.Rule -> ""

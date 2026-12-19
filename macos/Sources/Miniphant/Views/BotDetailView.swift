@@ -7,6 +7,7 @@ import SwiftUI
 /// that its conversation, or its page. Nothing here names its engine; the
 /// page does, under More.
 struct BotDetailView: View {
+    @Environment(\.appLanguage) private var lang
     let model: AppModel
     let machine: HubSession
     let ref: BotRef
@@ -19,7 +20,9 @@ struct BotDetailView: View {
             VStack(spacing: 0) {
                 PaneHeader(name: bot.title, detail: "\(bot.engineLabel) · \(machine.name)") {
                     IconButton(
-                        symbol: "waveform", label: onCall ? "End call" : "Call", on: onCall
+                        symbol: "waveform",
+                        label: onCall ? lang.localized("End call") : lang.localized("Call"),
+                        on: onCall
                     ) {
                         if onCall {
                             model.endCall()
@@ -30,27 +33,30 @@ struct BotDetailView: View {
                     .disabled(!machine.control || machine.state != .connected)
                     // While the bot's browser is open, and while it is on show.
                     if bot.browser || onBrowser {
-                        IconButton(symbol: "macwindow", label: "Browser", on: onBrowser) {
+                        IconButton(
+                            symbol: "macwindow", label: lang.localized("Browser"), on: onBrowser
+                        ) {
                             model.botBrowser = onBrowser ? nil : ref
                         }
                     }
-                    IconButton(symbol: "info.circle", label: "Bot page", on: onPage) {
+                    IconButton(symbol: "info.circle", label: lang.localized("Bot page"), on: onPage)
+                    {
                         model.botPage = onPage ? nil : ref
                     }
-                    IconMenu(symbol: "ellipsis", label: "More") {
+                    IconMenu(symbol: "ellipsis", label: lang.localized("More")) {
                         [
-                            .item("Memory…") { model.memory = ref },
-                            .item("Routines…") { model.routines = ref },
-                            .item("Export…") { model.exportBot(ref) },
+                            .item(lang.localized("Memory…")) { model.memory = ref },
+                            .item(lang.localized("Routines…")) { model.routines = ref },
+                            .item(lang.localized("Export…")) { model.exportBot(ref) },
                             .separator,
-                            .item("Edit bot…", enabled: machine.control) {
+                            .item(lang.localized("Edit bot…"), enabled: machine.control) {
                                 model.botSheet = .edit(ref)
                             },
-                            .item("New conversation…", enabled: machine.control) {
+                            .item(lang.localized("New conversation…"), enabled: machine.control) {
                                 model.resettingBot = ref
                             },
                             .separator,
-                            .item("Remove bot…", enabled: machine.control) {
+                            .item(lang.localized("Remove bot…"), enabled: machine.control) {
                                 model.removingBot = ref
                             },
                         ]
@@ -61,7 +67,7 @@ struct BotDetailView: View {
                         DetailText(warning)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        IconButton(symbol: "xmark", label: "Dismiss") {
+                        IconButton(symbol: "xmark", label: lang.t("Dismiss", "閉じる")) {
                             model.clearBotWarning(of: ref)
                         }
                     }
@@ -82,7 +88,7 @@ struct BotDetailView: View {
                 }
             }
         } else if machine.state == .connected {
-            EmptyNote("This bot was removed")
+            EmptyNote(lang.t("This bot was removed", "このボットは削除されました"))
         } else {
             ConnectingView(machine: machine)
         }
@@ -93,6 +99,7 @@ struct BotDetailView: View {
 /// Back button at the top, Cmd-W, and Esc unless the page under it needs
 /// that key.
 struct BackToChat: View {
+    @Environment(\.appLanguage) private var lang
     let model: AppModel
     let bot: Bot
     /// False while Esc belongs to what is on show, e.g. a browser the user
@@ -102,11 +109,11 @@ struct BackToChat: View {
     var body: some View {
         HStack(spacing: Space.x8) {
             Button(action: back) {
-                Label("Back", systemImage: "chevron.backward")
+                Label(lang.t("Back", "戻る"), systemImage: "chevron.backward")
             }
             .buttonStyle(.pill)
             .keyboardShortcut(escape ? KeyboardShortcut.cancelAction : nil)
-            .help("Back to the conversation with \(bot.title)")
+            .help(lang.t("Back to the conversation with \(bot.title)", "\(bot.title) との会話に戻る"))
             Spacer(minLength: 0)
         }
         .padding(.horizontal, Space.x20)
@@ -114,7 +121,7 @@ struct BackToChat: View {
         // Cmd-W leads back rather than closing the window. A shortcut in
         // the window comes before the menu's.
         .background {
-            Button("Back to the conversation", action: back)
+            Button(lang.t("Back to the conversation", "会話に戻る"), action: back)
                 .keyboardShortcut("w")
                 .opacity(0)
                 .accessibilityHidden(true)

@@ -9,10 +9,20 @@ struct Theme: Equatable, Sendable {
     let isDark: Bool
     /// Window, panes, bars.
     let background: Color
-    /// The sidebar's surface: the ink at 2.5 % over the background.
+    /// The sidebar's surface, under its cool wash and grain.
     let sidebar: Color
     /// The composer and sheets.
     let raised: Color
+    /// The inset track that holds the tabs.
+    let tabTray: Color
+    /// The elevated pill of the selected tab.
+    let activeTab: Color
+    /// A card's fill, a little above the background.
+    let cardFill: Color
+    /// The subtle cool tint of your message.
+    let userBubble: Color
+    /// The well that code sits in.
+    let codeBackground: Color
     /// Text, icons, the primary button, a switch that is on.
     let ink: Color
     /// Second lines, labels, tool steps, unselected tabs.
@@ -25,6 +35,14 @@ struct Theme: Equatable, Sendable {
     let fillPressed: Color
     /// Card and field outlines, dividers.
     let line: Color
+    /// A crisp edge for the active tab and elevated controls.
+    let borderStrong: Color
+    /// The one signal colour: DeepSeek Blue.
+    let accent: Color
+    /// A faint wash of the accent, for selected and quiet fills.
+    let accentSoft: Color
+    /// The label on an accent fill.
+    let onAccent: Color
     /// It waits for you. Only ever a dot.
     let attention: Color
     /// It failed, or it ends something.
@@ -39,53 +57,118 @@ struct Theme: Equatable, Sendable {
     /// Inside the diff view only: the text and line fill of a removed line.
     let diffRemoved: Color
     let diffRemovedLine: Color
+    /// The cool light that settles at the top of the sidebar.
+    let sidebarWashTop: Color
+    /// The lavender light that settles at the bottom of the sidebar.
+    let sidebarWashBottom: Color
 
     static let light = Theme(
-        isDark: false, background: 0xFFFFFF, raised: 0xFFFFFF, ink: 0x0D0D0D, secondary: 0.56,
-        tertiary: 0.36, fill: 0.05, fillPressed: 0.09, line: 0.10, attention: rgb(0xFF9500),
-        danger: rgb(0xFF3B30), diff: (0x1A7F37, 0xE6F4E7, 0xCF222E, 0xFCE6E2))
+        isDark: false,
+        background: rgb(0xFFFFFF),
+        sidebar: rgb(0xF6F8FB),
+        raised: rgb(0xFFFFFF),
+        tabTray: rgb(0xEEF1F5),
+        activeTab: rgb(0xFFFFFF),
+        cardFill: rgb(0xF8FAFC),
+        userBubble: rgb(0xEBF1FC),
+        codeBackground: rgb(0xF3F5F8),
+        ink: rgb(0x0F1115),
+        secondary: rgb(0x61666B),
+        tertiary: rgb(0x81858C),
+        fill: Color(.sRGB, red: 38 / 255, green: 49 / 255, blue: 72 / 255, opacity: 0.06),
+        fillPressed: Color(.sRGB, red: 38 / 255, green: 49 / 255, blue: 72 / 255, opacity: 0.11),
+        line: Color(.sRGB, red: 15 / 255, green: 17 / 255, blue: 21 / 255, opacity: 0.10),
+        borderStrong: Color(.sRGB, red: 15 / 255, green: 17 / 255, blue: 21 / 255, opacity: 0.14),
+        accent: rgb(0x4176E6),
+        accentSoft: rgb(0xE4EDFD),
+        onAccent: rgb(0xFFFFFF),
+        attention: rgb(0xF59E0B),
+        danger: rgb(0xEF4444),
+        onDanger: rgb(0xFFFFFF),
+        knob: rgb(0xFFFFFF),
+        diffAdded: rgb(0x16A34A),
+        diffAddedLine: rgb(0xE6FAED),
+        diffRemoved: rgb(0xDC2626),
+        diffRemovedLine: rgb(0xFEE2E2),
+        sidebarWashTop: Color(
+            .sRGB, red: 122 / 255, green: 155 / 255, blue: 240 / 255, opacity: 0.08),
+        sidebarWashBottom: Color(
+            .sRGB, red: 143 / 255, green: 137 / 255, blue: 184 / 255, opacity: 0.07))
 
     static let dark = Theme(
-        isDark: true, background: 0x151517, raised: 0x222224, ink: 0xF5F5F5, secondary: 0.60,
-        tertiary: 0.40, fill: 0.09, fillPressed: 0.15, line: 0.15, attention: rgb(0xFF9F0A),
-        danger: rgb(0xFF453A), diff: (0x3FB950, 0x1F3124, 0xF85149, 0x3C1F1B))
+        isDark: true,
+        background: rgb(0x151517),
+        sidebar: rgb(0x1B1B1D),
+        raised: rgb(0x28292C),
+        tabTray: rgb(0x222326),
+        activeTab: rgb(0x34363A),
+        cardFill: rgb(0x1E1F22),
+        userBubble: rgb(0x252F42),
+        codeBackground: rgb(0x1D1E22),
+        ink: rgb(0xF5F7FA),
+        secondary: Color(
+            .sRGB, red: 0xCF / 255, green: 0xD3 / 255, blue: 0xD6 / 255, opacity: 0.78),
+        tertiary: rgb(0x8E949E),
+        fill: Color.white.opacity(0.08),
+        fillPressed: Color.white.opacity(0.14),
+        line: Color.white.opacity(0.11),
+        borderStrong: Color.white.opacity(0.17),
+        accent: rgb(0x7AAAFF),
+        accentSoft: rgb(0x283142),
+        onAccent: rgb(0x0F1115),
+        attention: rgb(0xF7AD31),
+        danger: rgb(0xF25A5A),
+        onDanger: rgb(0xFFFFFF),
+        knob: rgb(0xFFFFFF),
+        diffAdded: rgb(0x4ED17E),
+        diffAddedLine: rgb(0x1D3326),
+        diffRemoved: rgb(0xF25A5A),
+        diffRemovedLine: rgb(0x3A1E1E),
+        sidebarWashTop: Color(
+            .sRGB, red: 122 / 255, green: 155 / 255, blue: 240 / 255, opacity: 0.08),
+        sidebarWashBottom: Color(
+            .sRGB, red: 143 / 255, green: 137 / 255, blue: 184 / 255, opacity: 0.06))
 
-    /// Everything but the surfaces, the signals and the diff colours is `ink`
-    /// at an opacity.
     private init(
-        isDark: Bool, background: UInt32, raised: UInt32, ink inkHex: UInt32, secondary: Double,
-        tertiary: Double, fill: Double, fillPressed: Double, line: Double, attention: Color,
-        danger: Color,
-        diff: (added: UInt32, addedLine: UInt32, removed: UInt32, removedLine: UInt32)
+        isDark: Bool,
+        background: Color, sidebar: Color, raised: Color, tabTray: Color, activeTab: Color,
+        cardFill: Color, userBubble: Color, codeBackground: Color,
+        ink: Color, secondary: Color, tertiary: Color,
+        fill: Color, fillPressed: Color, line: Color, borderStrong: Color,
+        accent: Color, accentSoft: Color, onAccent: Color,
+        attention: Color, danger: Color, onDanger: Color, knob: Color,
+        diffAdded: Color, diffAddedLine: Color, diffRemoved: Color, diffRemovedLine: Color,
+        sidebarWashTop: Color, sidebarWashBottom: Color
     ) {
-        let ink = Self.rgb(inkHex)
         self.isDark = isDark
-        self.background = Self.rgb(background)
-        sidebar = Self.rgb(Self.mix(inkHex, over: background, 0.025))
-        self.raised = Self.rgb(raised)
+        self.background = background
+        self.sidebar = sidebar
+        self.raised = raised
+        self.tabTray = tabTray
+        self.activeTab = activeTab
+        self.cardFill = cardFill
+        self.userBubble = userBubble
+        self.codeBackground = codeBackground
         self.ink = ink
-        self.secondary = ink.opacity(secondary)
-        self.tertiary = ink.opacity(tertiary)
-        self.fill = ink.opacity(fill)
-        self.fillPressed = ink.opacity(fillPressed)
-        self.line = ink.opacity(line)
+        self.secondary = secondary
+        self.tertiary = tertiary
+        self.fill = fill
+        self.fillPressed = fillPressed
+        self.line = line
+        self.borderStrong = borderStrong
+        self.accent = accent
+        self.accentSoft = accentSoft
+        self.onAccent = onAccent
         self.attention = attention
         self.danger = danger
-        onDanger = Self.rgb(0xFFFFFF)
-        knob = Self.rgb(0xFFFFFF)
-        diffAdded = Self.rgb(diff.added)
-        diffAddedLine = Self.rgb(diff.addedLine)
-        diffRemoved = Self.rgb(diff.removed)
-        diffRemovedLine = Self.rgb(diff.removedLine)
-    }
-
-    /// `top` at `opacity` over `bottom`, as one opaque colour.
-    private static func mix(_ top: UInt32, over bottom: UInt32, _ opacity: Double) -> UInt32 {
-        [16, 8, 0].reduce(0) { result, shift in
-            let a = Double((top >> shift) & 0xff)
-            let b = Double((bottom >> shift) & 0xff)
-            return result | UInt32((a * opacity + b * (1 - opacity)).rounded()) << shift
-        }
+        self.onDanger = onDanger
+        self.knob = knob
+        self.diffAdded = diffAdded
+        self.diffAddedLine = diffAddedLine
+        self.diffRemoved = diffRemoved
+        self.diffRemovedLine = diffRemovedLine
+        self.sidebarWashTop = sidebarWashTop
+        self.sidebarWashBottom = sidebarWashBottom
     }
 
     private static func rgb(_ hex: UInt32) -> Color {
@@ -158,7 +241,101 @@ struct Themed<Content: View>: View {
         content
             .environment(\.theme, theme)
             .foregroundStyle(theme.ink)
-            .tint(theme.ink)
+            .tint(theme.accent)
+    }
+}
+
+// MARK: - Tactile surfaces
+
+/// A deterministic 128 × 128 monochrome noise tile, made once and reused by
+/// every surface that wants a matte, grainy finish. A xorshift generator keeps
+/// it pure Swift and identical on every launch and every render.
+@MainActor
+private enum Grain {
+    static let image: CGImage = makeImage()
+
+    private static func makeImage() -> CGImage {
+        let size = 128
+        var pixels = [UInt8](repeating: 0, count: size * size * 4)
+        var state: UInt32 = 0x9E37_79B9
+        for pixel in 0..<(size * size) {
+            state ^= state << 13
+            state ^= state >> 17
+            state ^= state << 5
+            let value = UInt8((state >> 24) & 0xFF)
+            let offset = pixel * 4
+            pixels[offset] = value
+            pixels[offset + 1] = value
+            pixels[offset + 2] = value
+            pixels[offset + 3] = 255
+        }
+        let provider = CGDataProvider(data: Data(pixels) as CFData)
+        guard let provider,
+            let image = CGImage(
+                width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: size * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        else { fatalError("The grain tile could not be made") }
+        return image
+    }
+}
+
+/// A fine grain laid over a surface. It never takes a hit and never allocates
+/// after the first tile is made, so scrolling cannot flicker.
+struct GrainOverlay: View {
+    /// Scales the theme's base strength; 1 is the usual finish.
+    var strength: Double = 1.0
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let base = theme.isDark ? 0.045 : 0.032
+        Image(decorative: Grain.image, scale: 2)
+            .resizable(resizingMode: .tile)
+            .opacity(base * strength)
+            .blendMode(theme.isDark ? .screen : .multiply)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The sidebar: its cool neutral base, a faint blue-to-lavender wash, and the
+/// grain that makes it feel like a matte surface rather than a flat rectangle.
+struct SidebarSurface: View {
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        ZStack {
+            theme.sidebar
+            LinearGradient(
+                stops: [
+                    .init(color: theme.sidebarWashTop, location: 0),
+                    .init(color: .clear, location: 0.42),
+                    .init(color: .clear, location: 0.68),
+                    .init(color: theme.sidebarWashBottom, location: 1),
+                ], startPoint: .top, endPoint: .bottom)
+            GrainOverlay(strength: 1.2)
+        }
+    }
+}
+
+/// A tab track or card with the same subtle tactile finish as the sidebar.
+struct TactileTabSurface<Content: View>: View {
+    var strength: Double = 1.0
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content.tactileGrain(strength: strength)
+    }
+}
+
+extension View {
+    /// Lays the theme's grain over this view, clipped to the view's shape.
+    func tactileGrain(strength: Double = 1.0) -> some View {
+        overlay {
+            GrainOverlay(strength: strength)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.control))
+        }
     }
 }
 

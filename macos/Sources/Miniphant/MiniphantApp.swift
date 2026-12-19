@@ -28,20 +28,22 @@ struct MiniphantApp: App {
         .defaultSize(Size.window)
         .commands {
             CommandGroup(replacing: .appSettings) {
-                Button("Settings…") { model.settings = model.settings ?? model.lastSettingsPage }
-                    .keyboardShortcut(",")
+                Button(model.language.resolved.localized("Settings…")) {
+                    model.settings = model.settings ?? model.lastSettingsPage
+                }
+                .keyboardShortcut(",")
             }
             CommandGroup(replacing: .newItem) {
-                Button("New machine…") { model.pairing = .add }
+                Button(model.language.resolved.localized("New machine…")) { model.pairing = .add }
                     .keyboardShortcut("n")
                 NewBotMenuItem(model: model)
             }
             CommandGroup(before: .sidebar) {
-                Button("Sessions") { model.show(.sessions) }
+                Button(model.language.resolved.localized("Sessions")) { model.show(.sessions) }
                     .keyboardShortcut("1")
-                Button("Bots") { model.show(.bots) }
+                Button(model.language.resolved.localized("Bots")) { model.show(.bots) }
                     .keyboardShortcut("2")
-                Button("Inbox") { model.show(.inbox) }
+                Button(model.language.resolved.localized("Notifications")) { model.openInbox() }
                     .keyboardShortcut("3")
                 Divider()
                 SidebarMenuItem(model: model)
@@ -52,26 +54,32 @@ struct MiniphantApp: App {
             }
             // There is no help book; an empty Help menu would only show a dead item.
             CommandGroup(replacing: .help) {}
-            CommandMenu("Session") {
-                Button("Show inbox") { model.show(.inbox) }
-                    .keyboardShortcut("i", modifiers: [.command, .shift])
+            CommandMenu(model.language.resolved.localized("Session")) {
+                Button(model.language.resolved.localized("Show notifications")) {
+                    model.openInbox()
+                }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
                 Divider()
-                Button("Previous session") { model.selectSession(offset: -1) }
-                    .keyboardShortcut(.upArrow, modifiers: [.command, .option])
-                Button("Next session") { model.selectSession(offset: 1) }
-                    .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                Button(model.language.resolved.localized("Previous session")) {
+                    model.selectSession(offset: -1)
+                }
+                .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                Button(model.language.resolved.localized("Next session")) {
+                    model.selectSession(offset: 1)
+                }
+                .keyboardShortcut(.downArrow, modifiers: [.command, .option])
                 Divider()
                 PaneMenuItems(model: model)
                 Divider()
                 SessionViewMenuItems(model: model)
                 Divider()
-                Button("Focus prompt") { model.focusPrompt() }
+                Button(model.language.resolved.localized("Focus prompt")) { model.focusPrompt() }
                     .keyboardShortcut("l")
             }
-            CommandMenu("Bot") {
+            CommandMenu(model.language.resolved.localized("Bot")) {
                 BotMenuItems(model: model)
             }
-            CommandMenu("Machine") {
+            CommandMenu(model.language.resolved.localized("Machine")) {
                 MachineMenuItems(model: model)
             }
         }
@@ -87,7 +95,7 @@ private struct RootView: View {
 
     var body: some View {
         Themed {
-            Shell(model: model)
+            Shell(model: model).environment(\.appLanguage, model.language.resolved)
         }
         #if DEBUG
             .onChange(of: model.selection, initial: true) { Snapshot.take(snapshotLabel) }
@@ -203,6 +211,7 @@ private struct RootView: View {
         .sheet(item: $model.importing) { request in
             ImportSheet(model: model, request: request)
         }
+        .environment(\.appLanguage, model.language.resolved)
         .task { await model.start() }
         // A closed window keeps its views alive. The model is told, so the
         // pane can let go of its terminal until the window is back.
@@ -261,21 +270,25 @@ private struct Shell: View {
             if model.sidebarHidden || (windowWidth < Size.sidebarFoldWidth && !openedNarrow) {
                 // Folded: a strip that brings the sidebar back.
                 VStack {
-                    IconButton(symbol: "sidebar.left", label: "Show sidebar") {
+                    IconButton(
+                        symbol: "sidebar.left",
+                        label: model.language.resolved.localized("Show sidebar")
+                    ) {
                         model.sidebarHidden = false
                         openedNarrow = windowWidth < Size.sidebarFoldWidth
                     }
                     .padding(.top, Size.header)
+                    NotificationBellButton(model: model)
                     Spacer()
                 }
                 .frame(width: Size.sidebarStrip)
-                .background(theme.sidebar)
+                .background(SidebarSurface())
                 Line(vertical: true)
                     .ignoresSafeArea()
             } else {
                 SidebarView(model: model)
                     .frame(width: sidebarWidth)
-                    .background(theme.sidebar)
+                    .background(SidebarSurface())
                 Line(vertical: true)
                     .ignoresSafeArea()
                     .overlay {
@@ -369,10 +382,10 @@ private struct NewBotMenuItem: View {
     let model: AppModel
 
     var body: some View {
-        Button("New bot…") { model.botSheet = .create }
+        Button(model.language.resolved.localized("Import bot…")) { model.botSheet = .create }
             .keyboardShortcut("n", modifiers: [.command, .shift])
             .disabled(model.machinesForNewBot.isEmpty)
-        Button("Import bot…") { model.importBot() }
+        Button(model.language.resolved.localized("Import from archive…")) { model.importBot() }
             .disabled(model.machinesForNewBot.isEmpty)
     }
 }
@@ -383,25 +396,25 @@ private struct PaneMenuItems: View {
     let model: AppModel
 
     var body: some View {
-        item("Split right", .split(.right))
-        item("Split down", .split(.down))
-        item("Close pane", .close)
-        Menu("Select pane") {
-            item("Previous pane", .focus(.previous))
-            item("Next pane", .focus(.next))
+        item(model.language.resolved.localized("Split right"), .split(.right))
+        item(model.language.resolved.localized("Split down"), .split(.down))
+        item(model.language.resolved.localized("Close pane"), .close)
+        Menu(model.language.resolved.localized("Select pane")) {
+            item(model.language.resolved.localized("Previous pane"), .focus(.previous))
+            item(model.language.resolved.localized("Next pane"), .focus(.next))
             Divider()
-            item("Pane above", .focus(.toward(.up)))
-            item("Pane below", .focus(.toward(.down)))
-            item("Pane on the left", .focus(.toward(.left)))
-            item("Pane on the right", .focus(.toward(.right)))
+            item(model.language.resolved.localized("Pane above"), .focus(.toward(.up)))
+            item(model.language.resolved.localized("Pane below"), .focus(.toward(.down)))
+            item(model.language.resolved.localized("Pane on the left"), .focus(.toward(.left)))
+            item(model.language.resolved.localized("Pane on the right"), .focus(.toward(.right)))
         }
-        Menu("Resize pane") {
-            item("Share space evenly", .equalize)
+        Menu(model.language.resolved.localized("Resize pane")) {
+            item(model.language.resolved.localized("Share space evenly"), .equalize)
             Divider()
-            item("Move line up", PaneKey.resize(.up))
-            item("Move line down", PaneKey.resize(.down))
-            item("Move line left", PaneKey.resize(.left))
-            item("Move line right", PaneKey.resize(.right))
+            item(model.language.resolved.localized("Move line up"), PaneKey.resize(.up))
+            item(model.language.resolved.localized("Move line down"), PaneKey.resize(.down))
+            item(model.language.resolved.localized("Move line left"), PaneKey.resize(.left))
+            item(model.language.resolved.localized("Move line right"), PaneKey.resize(.right))
         }
     }
 
@@ -418,13 +431,17 @@ private struct SessionViewMenuItems: View {
     let model: AppModel
 
     var body: some View {
-        let ref = model.tab == .sessions ? model.session : nil
-        Button(ref.map { model.pane(of: $0).open } == true ? "Hide pane" : "Show pane") {
+        let ref = !model.showingInbox && model.tab == .sessions ? model.session : nil
+        Button(
+            ref.map { model.pane(of: $0).open } == true
+                ? model.language.resolved.localized("Hide pane")
+                : model.language.resolved.localized("Show pane")
+        ) {
             model.togglePane()
         }
         .keyboardShortcut("t", modifiers: [.command, .shift])
         .disabled(ref == nil)
-        Button("Open a new herdr pane") { model.openHerdrPane() }
+        Button(model.language.resolved.localized("Open a new herdr pane")) { model.openHerdrPane() }
             .disabled(!model.canOpenHerdrPane)
     }
 }
@@ -436,16 +453,16 @@ private struct FindMenuItems: View {
 
     var body: some View {
         Group {
-            Button("Find…") { model.find(.open) }
+            Button(model.language.resolved.localized("Find…")) { model.find(.open) }
                 .keyboardShortcut("f")
-            Button("Find next") { model.find(.next) }
+            Button(model.language.resolved.localized("Find next")) { model.find(.next) }
                 .keyboardShortcut("g")
-            Button("Find previous") { model.find(.previous) }
+            Button(model.language.resolved.localized("Find previous")) { model.find(.previous) }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
         }
         .disabled(!model.canFind)
         Divider()
-        Button("Find session…") { model.focusSearch() }
+        Button(model.language.resolved.localized("Find session…")) { model.focusSearch() }
             .keyboardShortcut("f", modifiers: [.command, .shift])
     }
 }
@@ -454,7 +471,11 @@ private struct SidebarMenuItem: View {
     let model: AppModel
 
     var body: some View {
-        Button(model.sidebarHidden ? "Show sidebar" : "Hide sidebar") {
+        Button(
+            model.sidebarHidden
+                ? model.language.resolved.localized("Show sidebar")
+                : model.language.resolved.localized("Hide sidebar")
+        ) {
             model.sidebarHidden.toggle()
         }
         .keyboardShortcut("s", modifiers: [.command, .control])
@@ -467,11 +488,17 @@ private struct BotMenuItems: View {
     let model: AppModel
 
     var body: some View {
-        let machine = model.tab == .bots ? model.bot.flatMap { model.machine(id: $0.machine) } : nil
+        let machine =
+            !model.showingInbox && model.tab == .bots
+            ? model.bot.flatMap { model.machine(id: $0.machine) } : nil
         let ref = model.bot.flatMap { ref in machine?.bot(named: ref.bot) == nil ? nil : ref }
         let onCall = ref != nil && model.call.map { $0.ref == ref && $0.isUp } == true
         let canChange = ref != nil && machine?.control == true
-        Button(onCall ? "End call" : "Call") {
+        Button(
+            onCall
+                ? model.language.resolved.localized("End call")
+                : model.language.resolved.localized("Call")
+        ) {
             guard let ref else { return }
             if onCall {
                 model.endCall()
@@ -480,20 +507,24 @@ private struct BotMenuItems: View {
             }
         }
         .disabled(!canChange || machine?.state != .connected)
-        Button("Routines…") { model.routines = ref }
+        Button(model.language.resolved.localized("Routines…")) { model.routines = ref }
             .disabled(ref == nil)
-        Button("Memory…") { model.memory = ref }
+        Button(model.language.resolved.localized("Memory…")) { model.memory = ref }
             .disabled(ref == nil)
-        Button("Export…") {
+        Button(model.language.resolved.localized("Export…")) {
             if let ref { model.exportBot(ref) }
         }
         .disabled(ref == nil)
         Divider()
         Group {
-            Button("Edit…") { model.botSheet = ref.map(AppModel.BotSheetRequest.edit) }
-            Button("New conversation…") { model.resettingBot = ref }
+            Button(model.language.resolved.localized("Edit…")) {
+                model.botSheet = ref.map(AppModel.BotSheetRequest.edit)
+            }
+            Button(model.language.resolved.localized("New conversation…")) {
+                model.resettingBot = ref
+            }
             Divider()
-            Button("Remove…") { model.removingBot = ref }
+            Button(model.language.resolved.localized("Remove…")) { model.removingBot = ref }
         }
         .disabled(!canChange)
     }
@@ -507,18 +538,28 @@ private struct MachineMenuItems: View {
 
     var body: some View {
         Group {
-            Button("Check connection…") { model.checking = model.selectedMachine }
-                .disabled(model.selectedMachine?.isLocal != false)
-            Button("Rename…") { model.renaming = model.selectedMachine }
-            Button("Pair again…") {
+            Button(model.language.resolved.localized("Check connection…")) {
+                model.checking = model.selectedMachine
+            }
+            .disabled(model.selectedMachine?.isLocal != false)
+            Button(model.language.resolved.localized("Rename…")) {
+                model.renaming = model.selectedMachine
+            }
+            Button(model.language.resolved.localized("Pair again…")) {
                 if let machine = model.selectedMachine { model.pairAgain(machine) }
             }
-            Button("Voice…") { model.showVoiceSettings(for: model.selectedMachine) }
-                .disabled(model.selectedMachine?.canChangeVoice != true)
-            Button("Relay…") { model.relaying = model.selectedMachine }
-                .disabled(model.selectedMachine?.isLocal != false)
+            Button(model.language.resolved.localized("Voice…")) {
+                model.showVoiceSettings(for: model.selectedMachine)
+            }
+            .disabled(model.selectedMachine?.canChangeVoice != true)
+            Button(model.language.resolved.localized("Relay…")) {
+                model.relaying = model.selectedMachine
+            }
+            .disabled(model.selectedMachine?.isLocal != false)
             Divider()
-            Button("Remove…") { model.removing = model.selectedMachine }
+            Button(model.language.resolved.localized("Remove…")) {
+                model.removing = model.selectedMachine
+            }
         }
         .disabled(model.selectedMachine == nil)
     }

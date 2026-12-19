@@ -24,6 +24,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.Appearance
+import dev.miniphant.app.LanguageChoice
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.NotificationKind
 import dev.miniphant.app.Notifier
@@ -66,6 +67,7 @@ fun SettingsScreen(
         Form(padding) {
             SettingsGroup(stringResource(R.string.appearance)) {
                 row { SettingsRow(stringResource(R.string.theme)) { ThemeSelect(appearance) } }
+                row { SettingsRow(stringResource(R.string.language)) { LanguageSelect(appearance) } }
                 row { UsageSwitch(appearance) }
             }
             SettingsGroup(stringResource(R.string.machines)) {
@@ -220,6 +222,23 @@ private fun ThemeSelect(appearance: Appearance) {
                 onClick = {
                     choosing = false
                     appearance.setTheme(choice)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun LanguageSelect(appearance: Appearance) {
+    val language by appearance.language.collectAsStateWithLifecycle()
+    var choosing by remember { mutableStateOf(false) }
+    Select(stringResource(language.label), expanded = choosing, onExpanded = { choosing = it }) {
+        for (choice in LanguageChoice.entries) {
+            MenuItem(
+                stringResource(choice.label),
+                onClick = {
+                    choosing = false
+                    appearance.setLanguage(choice)
                 },
             )
         }

@@ -50,7 +50,7 @@ fun BotsTab(
                     Note(stringResource(R.string.no_bots))
                     if (machine.controllable) {
                         PillButton(
-                            stringResource(R.string.new_bot),
+                            stringResource(R.string.import_bot_action),
                             onClick = { onNewBot(machine.id) },
                             Modifier.padding(horizontal = Theme.space.x20, vertical = Theme.space.x4),
                             small = true,

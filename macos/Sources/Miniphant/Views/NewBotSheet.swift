@@ -1,529 +1,368 @@
+import AppKit
 import HubSession
 import ImportRules
 import MphantFFI
 import SwiftUI
 
-/// The first thing a machine without bots shows in the Bots pane: the
-/// bot's name, and what it should be like if the user wants to say. The
-/// roles come next, in `NewBotSheet`, as optional starting points.
+private func displayName(_ engine: String) -> String {
+    switch engine.lowercased() {
+    case "claude", "claude-code": "Claude"
+    case "codex": "Codex"
+    case "opencode": "OpenCode"
+    case "deepseek": "DeepSeek"
+    case "openai": "OpenAI"
+    case "openai-agents": "OpenAI Agents"
+    case "xai": "xAI"
+    case "glm": "GLM"
+    case "omp": "omp"
+    default: engine.prefix(1).uppercased() + engine.dropFirst()
+    }
+}
+
 struct RolePickerView: View {
     let model: AppModel
     let machine: HubSession
-
-    @ViewState private var title = ""
-    @ViewState private var like = ""
+    @Environment(\.appLanguage) private var lang
+    @ViewState private var engines: [EngineChoice]?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.x16) {
-                Text("What should your bot be called?")
+                Text(lang.t("Import an external bot", "外部ボットを読み込む"))
                     .text(.title, .semibold)
                     .accessibilityAddTraits(.isHeader)
-                NameFields(title: $title, like: $like, problem: problem)
+                DetailText(
+                    lang.t(
+                        "Connect Claude, Codex, OpenCode, or another external bot to chat with it here.",
+                        "Claude、Codex、OpenCodeなどの外部ボットを接続してここでチャットできます。"))
                 HStack {
-                    Spacer()
-                    Button("Continue") {
-                        model.botSheet = .named(
-                            machine: machine.id,
-                            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                            like: like.trimmingCharacters(in: .whitespacesAndNewlines))
+                    Button(lang.localized("Import bot")) { model.botSheet = .create }
+                        .buttonStyle(.pill(.primary))
+                    Button(lang.localized("From archive (.zip)")) { model.importBot() }
+                        .buttonStyle(.pill)
+                }
+                VStack(spacing: Space.x2) {
+                    ForEach((engines ?? []).filter(\.ready), id: \.name) { engine in
+                        Row(name: displayName(engine.name), detail: lang.t("Ready", "準備完了")) {
+                            model.botSheet = .create
+                        }
                     }
-                    .buttonStyle(.pill(.primary))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(problem != nil)
                 }
             }
             .padding(Space.x24)
             .frame(maxWidth: Size.sheet + 2 * Space.x24)
             .frame(maxWidth: .infinity)
         }
-        .frame(maxHeight: .infinity)
-    }
-
-    private var problem: String? {
-        botNameProblem(title, taken: Set(machine.bots.map(\.name)))
-    }
-}
-
-/// The first question of a new bot: its name, checked against the bots the
-/// machine has, and, optionally, what it should be like.
-private struct NameFields: View {
-    @Binding var title: String
-    @Binding var like: String
-    let problem: String?
-
-    var body: some View {
-        Field(label: "Name") {
-            TextBox(label: "Name", prompt: "e.g. Pal", text: $title)
-        }
-        // Said once there is a name to say it about.
-        if let problem, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            ErrorLine(message: problem)
-        }
-        Field(label: "What should it be like?", note: "Optional") {
-            TextBox(
-                label: "What should it be like?", prompt: "e.g. brief, cheerful, plain words",
-                text: $like)
+        .task(id: machine.id) {
+            engines = nil
+            let result = try? await machine.engines()
+            if !Task.isCancelled { engines = result }
         }
     }
 }
 
-/// The roles as rows, then "No starting point", then, for New bot,
-/// "Blank". `choose` hears a role's name, `nil` for no starting point, or ""
-/// for blank.
-private struct RoleRows: View {
-    let roles: [BotRole]
-    let blank: Bool
-    let choose: (String?) -> Void
-
-    var body: some View {
-        VStack(spacing: Space.x2) {
-            // "No starting point" is the role that takes the user's words.
-            ForEach(roles.filter { $0.name != NewBotSheet.ownWords }, id: \.name) { role in
-                Row(name: role.title, detail: role.summary) { choose(role.name) }
-            }
-            Row(name: "No starting point", detail: "Just its name and what it should be like") {
-                choose(nil)
-            }
-            if blank {
-                Row(name: "Blank", detail: "A name, an engine and instructions of your own") {
-                    choose("")
-                }
-            }
-        }
-    }
-}
-
-/// Makes a bot, one step at a time, each with one primary button: its name
-/// and what it should be like, a role to start from if any, the connectors it works best with, what it will do by
-/// itself, then Start, which has the hub make it and do its first thing in
-/// its chat. The engine shows only when nothing on the machine can answer.
-/// "Blank" leads to the form for a bot of one's own.
 struct NewBotSheet: View {
     let model: AppModel
     let request: AppModel.BotSheetRequest
-
+    private enum Mode { case external, archive }
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.theme) private var theme
+    @ViewState private var mode = Mode.external
     @ViewState private var machineID: UUID?
-    @ViewState private var step = Step.name
-    @ViewState private var roleName: String?
-    @ViewState private var botTitle = ""
-    /// What the user said it should be like, in their own words.
-    @ViewState private var about = ""
-    /// The role's routines switched off.
-    @ViewState private var routinesOff: Set<String> = []
-    /// `nil` until the hub listed them.
     @ViewState private var engines: [EngineChoice]?
-    /// The engine chosen in the last step; `nil` leaves it to the hub.
-    @ViewState private var engine: String?
+    @ViewState private var chosen: EngineChoice?
+    @ViewState private var title = ""
+    @ViewState private var customTitle = false
     @ViewState private var modelName = ""
+    @ViewState private var savedKeys: Set<String> = []
     @ViewState private var apiKey = ""
+    @ViewState private var cwd = ""
+    @ViewState private var instructions = ""
     @ViewState private var failure: String?
     @ViewState private var busy = false
-    @ViewState private var setUp: ConnectorRef?
-    @ViewState private var notes: [String] = []
-    @ViewState private var started = false
-
-    private enum Step {
-        case name, roles, connect, routines, engines, blank, made
-    }
-
-    /// The role behind "No starting point": what the user said it should be
-    /// like goes into its instructions.
-    static let ownWords = "assistant"
-
-    var body: some View {
-        Group {
-            if step == .blank {
-                BotSheet(model: model, request: .create)
-            } else if let machine {
-                frame(machine)
-            } else {
-                SheetFrame(title: "New bot", message: "No machine can make a bot now.") {
-                } actions: {
-                    Button("Close") { dismiss() }
-                        .buttonStyle(.pill(.primary))
-                        .keyboardShortcut(.defaultAction)
-                }
-            }
-        }
-        .onAppear(perform: begin)
-        .task(id: machineID) {
-            guard let machine else { return }
-            do {
-                try await machine.loadRoles()
-                try await machine.loadConnectors()
-                failure = nil
-            } catch {
-                failure = error.userMessage
-            }
-        }
-        .sheet(item: $setUp) { ref in
-            if let machine {
-                ConnectorSheet(machine: machine, name: ref.name)
-            }
-        }
-    }
-
-    // MARK: Steps
-
-    private func frame(_ machine: HubSession) -> some View {
-        SheetFrame(title: title, message: message(machine), width: Size.wideSheet) {
-            switch step {
-            case .name: nameStep(machine)
-            case .roles: rolesStep(machine)
-            case .connect: connectStep(machine)
-            case .routines: routinesStep
-            case .engines: enginesStep(machine)
-            case .made: madeStep
-            case .blank: EmptyView()
-            }
-            if let failure {
-                ErrorLine(message: failure)
-            }
-        } actions: {
-            if busy {
-                Spinner()
-            }
-            actions(machine)
-        }
-        .onExitCommand { dismiss() }
-    }
-
-    @ViewBuilder
-    private func nameStep(_ machine: HubSession) -> some View {
-        if model.machinesForNewBot.count > 1 {
-            Field(label: "On") {
-                Select(
-                    label: "Machine", selection: $machineID,
-                    options: model.machinesForNewBot.map {
-                        SelectOption(value: UUID?.some($0.id), title: $0.name)
-                    },
-                    wide: true)
-            }
-        }
-        NameFields(title: $botTitle, like: $about, problem: nameProblem(on: machine))
-    }
-
-    @ViewBuilder
-    private func rolesStep(_ machine: HubSession) -> some View {
-        if let roles = machine.roles {
-            RoleRows(roles: roles, blank: true) { name in
-                switch name {
-                case "": step = .blank
-                case nil:
-                    roleName = Self.ownWords
-                    afterRole()
-                case let name?:
-                    roleName = name
-                    afterRole()
-                }
-            }
-        } else if failure == nil {
-            LoadingLine(text: "Asking “\(machine.name)”")
-        }
-    }
-
-    @ViewBuilder
-    private func connectStep(_ machine: HubSession) -> some View {
-        if let role {
-            SettingsGroup {
-                ForEach(role.connectors, id: \.self) { name in
-                    let connector = machine.connector(named: name)
-                    SettingsRow(
-                        label: connector?.title ?? name,
-                        detail: connector.map { $0.state == .ready ? "Added" : $0.standing }
-                            ?? "Not on “\(machine.name)”",
-                        failure: connector?.failure
-                    ) {
-                        if let connector, connector.state != .ready {
-                            Button(connector.state == .notAdded ? "Add" : "Set up") {
-                                add(connector, on: machine)
-                            }
-                            .buttonStyle(.pill(height: Size.smallButton))
-                            .accessibilityLabel("Add \(connector.title)")
-                        }
-                    }
-                }
-            }
-            DetailText("Nothing here is required. Each can be added later on the bot's page.")
-        }
-    }
-
-    @ViewBuilder
-    private var routinesStep: some View {
-        if let role {
-            SettingsGroup {
-                if role.routines.isEmpty {
-                    SettingsRow(label: "Nothing yet")
-                }
-                ForEach(role.routines, id: \.name) { routine in
-                    SettingsRow(label: routine.when, detail: routine.what) {
-                        Switch(
-                            label: routine.when,
-                            isOn: Binding(
-                                get: { !routinesOff.contains(routine.name) },
-                                set: { on in
-                                    if on {
-                                        routinesOff.remove(routine.name)
-                                    } else {
-                                        routinesOff.insert(routine.name)
-                                    }
-                                }))
-                    }
-                }
-            }
-            DetailText("It only tells you what it finds; it changes nothing by itself.")
-        }
-    }
-
-    @ViewBuilder
-    private func enginesStep(_ machine: HubSession) -> some View {
-        VStack(spacing: Space.x2) {
-            ForEach(engines ?? [], id: \.name) { choice in
-                Row(
-                    name: choice.name, detail: need(of: choice, on: machine),
-                    selected: engine == choice.name, dimmed: !choosable(choice)
-                ) {
-                    engine = choice.name
-                    modelName = ""
-                    apiKey = ""
-                }
-                .disabled(!choosable(choice))
-            }
-        }
-        if let chosen, chosen.provider {
-            Field(label: "Model") {
-                TextBox(label: "Model", prompt: "The provider's name for it", text: $modelName)
-            }
-            if !chosen.ready {
-                Field(label: "API key", note: "Goes to the hub's vault, not kept on this Mac") {
-                    TextBox(label: "API key", text: $apiKey, secure: true)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var madeStep: some View {
-        ForEach(notes, id: \.self) { note in
-            Text(note)
-                .text(.body)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    @ViewBuilder
-    private func actions(_ machine: HubSession) -> some View {
-        switch step {
-        case .name:
-            Button("Cancel") { dismiss() }
-                .buttonStyle(.pill)
-                .keyboardShortcut(.cancelAction)
-            Button("Continue") { step = .roles }
-                .buttonStyle(.pill(.primary))
-                .keyboardShortcut(.defaultAction)
-                .disabled(nameProblem(on: machine) != nil)
-        case .roles:
-            Button("Back") { step = .name }
-                .buttonStyle(.pill(.plain))
-        case .blank:
-            Button("Cancel") { dismiss() }
-                .buttonStyle(.pill)
-                .keyboardShortcut(.cancelAction)
-        case .connect:
-            Button("Skip") { step = .routines }
-                .buttonStyle(.pill(.plain))
-            Button("Continue") { step = .routines }
-                .buttonStyle(.pill(.primary))
-                .keyboardShortcut(.defaultAction)
-        case .routines:
-            if engineReady(on: machine) {
-                Button("Start") { start(on: machine) }
-                    .buttonStyle(.pill(.primary))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(busy || started)
-            } else {
-                Button("Choose what answers") { step = .engines }
-                    .buttonStyle(.pill(.primary))
-                    .keyboardShortcut(.defaultAction)
-            }
-        case .engines:
-            Button("Start") { start(on: machine) }
-                .buttonStyle(.pill(.primary))
-                .keyboardShortcut(.defaultAction)
-                .disabled(busy || started || !engineComplete)
-        case .made:
-            Button("Open chat") { dismiss() }
-                .buttonStyle(.pill(.primary))
-                .keyboardShortcut(.defaultAction)
-        }
-    }
-
-    // MARK: State
 
     private var machine: HubSession? {
         model.machinesForNewBot.first { $0.id == machineID }
     }
 
-    private var role: BotRole? {
-        roleName.flatMap { machine?.role(named: $0) }
-    }
-
-    private var title: String {
-        switch step {
-        case .name: "New bot"
-        case .roles: "Start from a role?"
-        case .connect, .routines: trimmedTitle
-        case .engines: "Choose what answers"
-        case .made: "\(trimmedTitle) is ready"
-        case .blank: "New bot"
-        }
-    }
-
-    private func message(_ machine: HubSession) -> String? {
-        switch step {
-        case .name, .blank, .made: nil
-        case .roles:
-            "Optional: a role gives “\(trimmedTitle)” instructions, connectors and routines to start from."
-        case .connect: "\(trimmedTitle) works best with:"
-        case .routines: "It will also do this by itself:"
-        case .engines:
-            "Nothing on “\(machine.name)” can answer for it yet. Choose what should; it can be changed later on its page."
-        }
-    }
-
-    private var trimmedTitle: String {
-        botTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private func nameProblem(on machine: HubSession) -> String? {
-        botNameProblem(botTitle, taken: Set(machine.bots.map(\.name)))
-    }
-
-    private var chosen: EngineChoice? {
-        engines?.first { $0.name == engine }
-    }
-
-    /// A harness needs to be installed; a provider can get its key here.
-    private func choosable(_ choice: EngineChoice) -> Bool {
-        choice.provider || choice.ready
-    }
-
-    private func need(of choice: EngineChoice, on machine: HubSession) -> String {
-        if choice.ready { return choice.provider ? "Needs a model" : "Ready" }
-        return choice.provider ? "Needs an API key" : "Install it on “\(machine.name)”"
-    }
-
-    private var engineComplete: Bool {
-        guard let chosen else { return false }
-        guard chosen.provider else { return chosen.ready }
-        let hasKey = chosen.ready || !apiKey.trimmingCharacters(in: .whitespaces).isEmpty
-        return hasKey && !modelName.trimmingCharacters(in: .whitespaces).isEmpty
-    }
-
-    /// Whether the hub has something to answer for a new bot by itself:
-    /// what its bots already have, or a harness that asks before it acts.
-    /// While the hub has not said, it is left to the hub.
-    private func engineReady(on machine: HubSession) -> Bool {
-        guard let engines else { return true }
-        if engines.contains(where: { $0.ready && !$0.provider && $0.capabilities.asksBeforeActing })
-        {
-            return true
-        }
-        return machine.bots.contains { bot in
-            engines.first { $0.name == bot.engine }?.ready ?? true
-        }
-    }
-
-    /// Where the request leads first: the name, or, after the first run
-    /// named the bot, the roles.
-    private func begin() {
-        switch request {
-        case .create, .edit:
-            let preferred = model.selectedMachine.flatMap { selected in
-                model.machinesForNewBot.first { $0.id == selected.id }
+    var body: some View {
+        SheetFrame(
+            title: lang.localized("Import bot"),
+            message: lang.t(
+                "Wrap an external bot, harness, or agent so you can chat with it from Miniphant.",
+                "外部のボットやハーネス、エージェントを読み込んで、Miniphantからやり取りできるようにします。"),
+            width: Size.wideSheet
+        ) {
+            Tabs(
+                selection: $mode,
+                items: [
+                    TabItem(value: .external, title: lang.localized("Connect external bot")),
+                    TabItem(value: .archive, title: lang.localized("From archive (.zip)")),
+                ], fills: true)
+            if mode == .archive {
+                Card {
+                    CardTitle(
+                        title: lang.localized("From archive (.zip)"),
+                        detail: lang.t(
+                            "Import an exported bot with its instructions, memory, and conversation history.",
+                            "書き出したボットを指示、メモリ、会話履歴と一緒に読み込みます。"))
+                }
+            } else {
+                external
             }
-            machineID = (preferred ?? model.machinesForNewBot.first)?.id
-        case .named(let machine, let title, let like):
-            machineID = machine
-            botTitle = title
-            about = like
-            step = .roles
-        }
-        Task { await loadEngines() }
-    }
-
-    /// The connectors step only when the role has connectors.
-    private func afterRole() {
-        let connectors = role?.connectors ?? []
-        step = connectors.isEmpty ? .routines : .connect
-        Task { await loadEngines() }
-    }
-
-    private func loadEngines() async {
-        guard let machine, engines == nil else { return }
-        engines = try? await machine.engines()
-    }
-
-    /// Adds it and opens its sheet for the keys or the sign-in it needs.
-    private func add(_ connector: Connector, on machine: HubSession) {
-        Task {
-            do {
-                if connector.state == .notAdded {
-                    try await machine.addConnector(connector.name)
-                }
-                failure = nil
-                if machine.connector(named: connector.name)?.state != .ready {
-                    setUp = ConnectorRef(name: connector.name)
-                }
-            } catch {
-                failure = error.userMessage
-            }
-        }
-    }
-
-    /// Has the hub make the bot and do its first thing; its chat opens on
-    /// it. Without anything to answer, the engines are offered.
-    private func start(on machine: HubSession) {
-        guard let role else { return }
-        busy = true
-        let words = about.trimmingCharacters(in: .whitespacesAndNewlines)
-        let chosen = chosen
-        Task {
-            do {
-                if let chosen, chosen.provider, !chosen.ready {
-                    let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                    // The provider's key is the vault secret named like it.
-                    try await machine.setSecret(key, named: chosen.name)
-                    apiKey = ""
-                }
-                let kept = role.routines.map(\.name).filter { !routinesOff.contains($0) }
-                let created = try await machine.createBot(
-                    fromRole: role.name, name: botName(for: trimmedTitle), title: trimmedTitle,
-                    about: words.isEmpty ? nil : words,
-                    routines: routinesOff.isEmpty ? nil : kept, engine: chosen?.name,
-                    model: chosen?.provider == true
-                        ? modelName.trimmingCharacters(in: .whitespaces) : nil)
-                started = true
-                failure = nil
-                model.bot = BotRef(machine: machine.id, bot: created.bot)
-                model.show(.bots)
-                if created.notes.isEmpty {
+        } actions: {
+            if busy { Spinner() }
+            Button(lang.localized("Cancel")) { dismiss() }
+                .buttonStyle(.pill)
+                .keyboardShortcut(.cancelAction)
+            if mode == .archive {
+                Button(lang.t("Choose archive (.zip)…", "アーカイブ（.zip）を選択…")) {
                     dismiss()
-                } else {
-                    notes = created.notes
-                    step = .made
+                    Task { @MainActor in
+                        await Task.yield()
+                        model.importBot()
+                    }
                 }
-            } catch {
-                failure = error.userMessage
-                // The hub found nothing to answer: the user chooses.
-                if step == .routines, chosen == nil {
-                    await loadEngines()
-                    if engines?.isEmpty == false { step = .engines }
+                .buttonStyle(.pill(.primary))
+                .keyboardShortcut(.defaultAction)
+            } else {
+                Button(lang.localized("Import"), action: submit)
+                    .buttonStyle(.pill(.primary))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!complete)
+            }
+        }
+        .disabled(busy)
+        .interactiveDismissDisabled(busy)
+        .onAppear {
+            if case .named(let id, let name, let like) = request {
+                machineID = id
+                title = name
+                customTitle = !name.isEmpty
+                instructions = like
+            } else {
+                let preferred = model.machinesForNewBot.first { $0.id == model.selectedMachine?.id }
+                machineID = (preferred ?? model.machinesForNewBot.first)?.id
+            }
+        }
+        .task(id: machine?.id) { await load() }
+    }
+
+    @ViewBuilder private var external: some View {
+        if model.machinesForNewBot.count > 1 {
+            Field(label: lang.t("Machine", "マシン")) {
+                Select(
+                    label: lang.t("Machine", "マシン"), selection: $machineID,
+                    options: model.machinesForNewBot.map {
+                        SelectOption(value: UUID?.some($0.id), title: $0.name)
+                    }, wide: true)
+            }
+        }
+        if let machine {
+            if let engines {
+                engineGroup(lang.localized("Harnesses"), engines.filter { !$0.provider })
+                engineGroup(
+                    lang.t("Remote agents & providers", "リモートエージェントとプロバイダー"),
+                    engines.filter(\.provider))
+                if let chosen {
+                    fields(machine, chosen)
+                } else if !engines.contains(where: { $0.provider || $0.ready }) {
+                    DetailText(lang.t("No engines are available.", "利用可能なエンジンがありません。"))
+                }
+            } else if failure == nil {
+                LoadingLine(text: lang.t("Loading engines…", "エンジンを読み込み中…"))
+            }
+            if let failure { ErrorLine(message: failure) }
+        } else {
+            DetailText(lang.t("No machine can import a bot now.", "現在ボットを読み込めるマシンがありません。"))
+        }
+    }
+
+    @ViewBuilder private func engineGroup(_ heading: String, _ choices: [EngineChoice]) -> some View
+    {
+        if !choices.isEmpty {
+            Field(label: heading) {
+                VStack(spacing: Space.x2) {
+                    ForEach(choices, id: \.name) { choice in
+                        let selected = chosen?.name == choice.name
+                        let available = choice.provider || choice.ready
+                        Button {
+                            select(choice)
+                        } label: {
+                            HStack {
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(selected ? theme.accent : theme.tertiary)
+                                Text(displayName(choice.name))
+                                Spacer()
+                                Text(
+                                    (choice.ready || savedKeys.contains(choice.name))
+                                        ? lang.t("Ready", "準備完了")
+                                        : choice.provider
+                                            ? lang.t("Needs an API key", "APIキーが必要")
+                                            : lang.t("Not installed", "未インストール")
+                                )
+                                .font(.caption)
+                                .foregroundStyle(choice.ready ? theme.accent : theme.secondary)
+                                .padding(.horizontal, Space.x8).padding(.vertical, Space.x4)
+                                .background(
+                                    choice.ready ? theme.accentSoft : theme.fill, in: Capsule())
+                            }
+                            .padding(Space.x6)
+                            .background(
+                                selected ? theme.accentSoft : theme.cardFill,
+                                in: RoundedRectangle(cornerRadius: Radius.tab)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!available)
+                        .opacity(available ? 1 : 0.55)
+                    }
                 }
             }
-            busy = false
+        }
+    }
+
+    @ViewBuilder private func fields(_ machine: HubSession, _ choice: EngineChoice) -> some View {
+        let label = lang.t("Display name", "表示名")
+        Field(label: label) {
+            TextBox(
+                label: label,
+                text: Binding(
+                    get: { title },
+                    set: {
+                        title = $0
+                        customTitle = !trim($0).isEmpty
+                    }))
+        }
+        if let problem { ErrorLine(message: problem) }
+        if choice.provider {
+            Field(label: lang.localized("Model")) {
+                TextBox(
+                    label: lang.localized("Model"),
+                    prompt: lang.t("The provider's name for it", "プロバイダーのモデル名"), text: $modelName)
+            }
+            if !choice.ready && !savedKeys.contains(choice.name) {
+                Field(
+                    label: lang.localized("API key"),
+                    note: lang.t(
+                        "Stored in the hub's vault, not kept on this Mac",
+                        "ハブの保管庫に保存され、このMacには残りません")
+                ) {
+                    TextBox(label: lang.localized("API key"), text: $apiKey, secure: true)
+                }
+            }
+        }
+        Field(label: lang.localized("Working directory"), note: lang.t("Optional", "任意")) {
+            HStack {
+                TextBox(label: lang.localized("Working directory"), text: $cwd)
+                if machine.isLocal {
+                    Button(lang.t("Browse…", "参照…")) {
+                        let panel = NSOpenPanel()
+                        panel.canChooseFiles = false
+                        panel.canChooseDirectories = true
+                        if panel.runModal() == .OK, let url = panel.url { cwd = url.path }
+                    }.buttonStyle(.pill)
+                }
+            }
+        }
+        let wrapper = lang.t("Wrapper instructions", "ラッパーへの指示")
+        Field(label: wrapper, note: lang.t("Optional", "任意")) {
+            TextArea(label: wrapper, text: $instructions, height: 80)
+        }
+    }
+
+    private func load() async {
+        savedKeys = []
+        engines = nil
+        chosen = nil
+        apiKey = ""
+        modelName = ""
+        cwd = ""
+        failure = nil
+        guard let machine else { return }
+        do {
+            let result = try await machine.engines()
+            guard !Task.isCancelled else { return }
+            engines = result
+            if let first = result.first(where: { $0.ready && !$0.provider }) ?? result.first(
+                where: {
+                    $0.ready
+                }) ?? result.first(where: { $0.provider })
+            {
+                select(first)
+            }
+        } catch {
+            if !Task.isCancelled { failure = error.userMessage }
+        }
+    }
+
+    private func select(_ choice: EngineChoice) {
+        guard chosen?.name != choice.name else { return }
+        chosen = choice
+        apiKey = ""
+        modelName = ""
+        failure = nil
+        if !customTitle { title = displayName(choice.name) }
+    }
+
+    private func trim(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var problem: String? {
+        guard let machine,
+            let message = botNameProblem(trim(title), taken: Set(machine.bots.map(\.name)))
+        else { return nil }
+        return lang.t(
+            message, trim(title).isEmpty ? "表示名を入力してください。" : "同じ名前のボットがあります。別の名前を入力してください。")
+    }
+
+    private var complete: Bool {
+        guard machine != nil, let chosen, problem == nil else { return false }
+        return chosen.provider
+            ? !trim(modelName).isEmpty
+                && (chosen.ready || savedKeys.contains(chosen.name) || !trim(apiKey).isEmpty)
+            : chosen.ready
+    }
+
+    private func submit() {
+        guard complete, !busy, let machine, let chosen else { return }
+        let before = Set(machine.bots.map(\.name))
+        let title = trim(title)
+        // A display name entirely in Japanese has no ASCII slug.
+        let base = String((botName(for: chosen.name) ?? "bot").prefix(22))
+        var sent = botName(for: title) ?? base
+        var suffix = 2
+        while before.contains(sent) {
+            sent = "\(base)-\(suffix)"
+            suffix += 1
+        }
+        let directory = trim(cwd)
+        busy = true
+        failure = nil
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                if chosen.provider && !chosen.ready && !savedKeys.contains(chosen.name) {
+                    try await machine.setSecret(trim(apiKey), named: chosen.name)
+                    apiKey = ""
+                    savedKeys.insert(chosen.name)
+                }
+                let warning = try await machine.createBot(
+                    name: sent, title: title, engine: chosen.name,
+                    model: chosen.provider ? trim(modelName) : nil,
+                    cwd: directory.isEmpty ? nil : directory, instructions: instructions)
+                let name = madeBotName(sent: sent, before: before, after: machine.bots.map(\.name))
+                let ref = BotRef(machine: machine.id, bot: name)
+                model.recordBotWarning(warning, of: ref)
+                model.bot = ref
+                model.show(.bots)
+                dismiss()
+            } catch {
+                failure = error.userMessage
+            }
         }
     }
 }

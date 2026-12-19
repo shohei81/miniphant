@@ -1616,7 +1616,7 @@ mod tests {
                 // A model: its tools, which are not a server to it.
                 _ => assert!(!mcp && !cli, "{kind}: {text}"),
             }
-            assert!(text.contains("`remember`") == !cli, "{kind}: {text}");
+            assert!(text.contains("`remember`") != cli, "{kind}: {text}");
             // Skills by name and description, read by tool or, without the
             // hub's tools, as files.
             assert!(
@@ -1624,7 +1624,7 @@ mod tests {
                 "{kind}: {text}"
             );
             assert!(!text.contains("Steps."), "{kind}: {text}");
-            assert!(text.contains("`skill_read`") == !cli, "{kind}: {text}");
+            assert!(text.contains("`skill_read`") != cli, "{kind}: {text}");
             assert!(
                 text.contains("/skills/<name>/SKILL.md") == cli,
                 "{kind}: {text}"

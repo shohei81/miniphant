@@ -23,13 +23,15 @@ use crate::transcript::Roots;
 /// about a kilobyte; unrelated tool output can be many megabytes per line.
 const CODEX_BLOCK_BYTES: u64 = 1 << 20;
 
-/// How many of the latest Codex session files are searched.
-const CODEX_FILES: usize = 8;
+/// How many of the latest Codex session files are searched. Subagent and
+/// ephemeral sessions write their own files, so the latest real rollout may
+/// not be among the first few.
+const CODEX_FILES: usize = 32;
 
 /// Every engine that recorded its usage, as of `now` (Unix seconds).
 pub(crate) fn read(roots: &Roots, now: u64) -> Vec<EngineUsage> {
     let mut engines = Vec::new();
-    if let Some(usage) = claude(&roots.claude_state, now) {
+    if let Some(usage) = claude(roots, now) {
         engines.push(usage);
     }
     if let Some(usage) = codex(&roots.codex, now) {
@@ -82,6 +84,16 @@ struct ClaudeUsage {
 #[derive(Deserialize)]
 struct ClaudeWindow {
     utilization: Option<f64>,
+    /// What some versions record instead of `utilization`.
+    utilization_precise: Option<f64>,
+    resets_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ClaudeLimit {
+    kind: Option<String>,
+    group: Option<String>,
+    percent: Option<f64>,
     resets_at: Option<String>,
 }
 
@@ -94,22 +106,62 @@ const CLAUDE_WINDOWS: [(&str, u32, Option<&str>); 4] = [
     ("seven_day_sonnet", 10_080, Some("Sonnet")),
 ];
 
-fn claude(state: &Path, now: u64) -> Option<EngineUsage> {
+/// Claude Code's last read, from its state file or the fallbacks beside it:
+/// some installs keep `.claude.json` one or two levels up from the projects
+/// directory.
+fn claude(roots: &Roots, now: u64) -> Option<EngineUsage> {
+    let mut paths = vec![roots.claude_state.clone()];
+    if let Some(parent) = roots.claude.parent() {
+        paths.push(parent.join(".claude.json"));
+        if let Some(grandparent) = parent.parent() {
+            paths.push(grandparent.join(".claude.json"));
+        }
+    }
+    paths.iter().find_map(|path| claude_file(path, now))
+}
+
+fn claude_file(state: &Path, now: u64) -> Option<EngineUsage> {
     let text = fs::read(state).ok()?;
     let usage = serde_json::from_slice::<ClaudeState>(&text).ok()?.usage?;
-    let windows: Vec<UsageWindow> = CLAUDE_WINDOWS
+    let mut windows: Vec<UsageWindow> = CLAUDE_WINDOWS
         .iter()
         .filter_map(|&(key, minutes, models)| {
             let found = ClaudeWindow::deserialize(usage.utilization.get(key)?).ok()?;
+            let used = found.utilization.or(found.utilization_precise)?;
             let resets_at = found.resets_at.as_deref().and_then(unix);
-            Some(window(minutes, models, found.utilization?, resets_at, now))
+            Some(window(minutes, models, used, resets_at, now))
         })
         .collect();
+    if windows.is_empty() {
+        windows = claude_limits(&usage, now);
+    }
     (!windows.is_empty()).then(|| EngineUsage {
         engine: "claude".into(),
         as_of: usage.fetched_ms / 1000,
         windows,
     })
+}
+
+/// The `limits` array some versions keep beside the named windows: each
+/// entry's `kind` (or `group`) names a window.
+fn claude_limits(usage: &ClaudeUsage, now: u64) -> Vec<UsageWindow> {
+    let Some(serde_json::Value::Array(items)) = usage.utilization.get("limits") else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let limit = ClaudeLimit::deserialize(item).ok()?;
+            let kind = limit.kind.as_deref().or(limit.group.as_deref())?;
+            let minutes = match kind {
+                "session" | "five_hour" => 300,
+                "weekly" | "seven_day" => 10_080,
+                _ => return None,
+            };
+            let resets_at = limit.resets_at.as_deref().and_then(unix);
+            Some(window(minutes, None, limit.percent?, resets_at, now))
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -167,13 +219,21 @@ fn codex_files(sessions: &Path) -> Vec<PathBuf> {
     files.into_iter().map(|(_, path)| path).collect()
 }
 
+/// A rate-limit reading, and whether it is the account's own (`codex` or
+/// unnamed) rather than another limit's.
+struct CodexReading {
+    usage: EngineUsage,
+    preferred: bool,
+}
+
 /// Find the last reading, not just the last one still in the tail. Keep
 /// memory bounded even when a single intervening tool result is enormous.
-fn codex_file(path: &Path, now: u64) -> Option<EngineUsage> {
+fn codex_file(path: &Path, now: u64) -> Option<CodexReading> {
     let mut file = File::open(path).ok()?;
     let mut end = file.metadata().ok()?.len();
     let mut block = vec![0; end.min(CODEX_BLOCK_BYTES) as usize];
     let mut cut_line = false;
+    let mut fallback = None;
     while end > 0 {
         let start = end.saturating_sub(CODEX_BLOCK_BYTES);
         let bytes = &mut block[..(end - start) as usize];
@@ -196,60 +256,101 @@ fn codex_file(path: &Path, now: u64) -> Option<EngineUsage> {
             bytes.len()
         };
         if first < last
-            && let Some(usage) = codex_in(&String::from_utf8_lossy(&bytes[first..last]), now)
+            && let Some(reading) = codex_in(&String::from_utf8_lossy(&bytes[first..last]), now)
         {
-            return Some(usage);
+            if reading.preferred {
+                return Some(reading);
+            }
+            fallback.get_or_insert(reading);
         }
         // The first newline ends the partial line to read in the preceding
         // block. Exclude the newline itself so every iteration advances.
         end = (start + first as u64).saturating_sub(1);
         cut_line = false;
     }
-    None
+    fallback
 }
 
-/// The last rate limits in a session's lines.
-fn codex_in(text: &str, now: u64) -> Option<EngineUsage> {
-    text.lines()
+/// The last rate limits in a session's lines: the account's own when it has
+/// one, else the latest of another limit so a file with only those still
+/// reports something.
+fn codex_in(text: &str, now: u64) -> Option<CodexReading> {
+    let mut fallback = None;
+    for line in text
+        .lines()
         .rev()
-        .filter(|line| line.contains("\"rate_limits\":{"))
-        .find_map(|line| {
-            let line: CodexLine = serde_json::from_str(line).ok()?;
-            let limits = line.payload.rate_limits?;
-            if limits.limit_id.as_deref().is_some_and(|id| id != "codex") {
-                return None;
-            }
-            let as_of = unix(&line.timestamp)?;
-            let mut windows: Vec<UsageWindow> = [limits.primary, limits.secondary]
-                .into_iter()
-                .flatten()
-                .filter_map(|w| {
-                    let resets_at = w
-                        .resets_at
-                        .or_else(|| w.resets_in_seconds.map(|s| as_of + s));
-                    Some(window(
-                        w.window_minutes?,
-                        None,
-                        w.used_percent,
-                        resets_at,
-                        now,
-                    ))
-                })
-                .collect();
-            windows.sort_by_key(|w| w.minutes);
-            (!windows.is_empty()).then(|| EngineUsage {
-                engine: "codex".into(),
-                as_of,
-                windows,
-            })
-        })
+        .filter(|line| line.contains("\"rate_limits\""))
+    {
+        let Ok(line) = serde_json::from_str::<CodexLine>(line) else {
+            continue;
+        };
+        let Some(limits) = line.payload.rate_limits else {
+            continue;
+        };
+        let Some(as_of) = unix(&line.timestamp) else {
+            continue;
+        };
+        let preferred = limits.limit_id.is_none() || limits.limit_id.as_deref() == Some("codex");
+        let Some(usage) = codex_usage(limits, as_of, now) else {
+            continue;
+        };
+        if preferred {
+            return Some(CodexReading {
+                usage,
+                preferred: true,
+            });
+        }
+        fallback.get_or_insert(CodexReading {
+            usage,
+            preferred: false,
+        });
+    }
+    fallback
+}
+
+/// One reading's windows, each defaulting to its usual length when the
+/// record does not say.
+fn codex_usage(limits: CodexLimits, as_of: u64, now: u64) -> Option<EngineUsage> {
+    let mut windows: Vec<UsageWindow> = [
+        limits.primary.map(|w| (w, 300)),
+        limits.secondary.map(|w| (w, 10_080)),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|(w, default_minutes)| {
+        let resets_at = w
+            .resets_at
+            .or_else(|| w.resets_in_seconds.map(|s| as_of + s));
+        window(
+            w.window_minutes.unwrap_or(default_minutes),
+            None,
+            w.used_percent,
+            resets_at,
+            now,
+        )
+    })
+    .collect();
+    windows.sort_by_key(|w| w.minutes);
+    (!windows.is_empty()).then(|| EngineUsage {
+        engine: "codex".into(),
+        as_of,
+        windows,
+    })
 }
 
 fn codex(sessions: &Path, now: u64) -> Option<EngineUsage> {
-    codex_files(sessions)
+    let readings: Vec<CodexReading> = codex_files(sessions)
         .iter()
         .filter_map(|file| codex_file(file, now))
-        .max_by_key(|usage| usage.as_of)
+        .collect();
+    // The account's own limit is the one the user cares about; another
+    // limit's reading is only used when there is no such reading at all.
+    let (preferred, other): (Vec<_>, Vec<_>) = readings.into_iter().partition(|r| r.preferred);
+    preferred
+        .into_iter()
+        .max_by_key(|r| r.usage.as_of)
+        .or_else(|| other.into_iter().max_by_key(|r| r.usage.as_of))
+        .map(|r| r.usage)
 }
 
 #[cfg(test)]
@@ -266,7 +367,7 @@ mod tests {
 
     #[test]
     fn claude_codes_last_read_usage_is_its_windows() {
-        let usage = claude(&fixtures().join("claude.json"), NOW).unwrap();
+        let usage = claude_file(&fixtures().join("claude.json"), NOW).unwrap();
         assert_eq!(usage.engine, "claude");
         assert_eq!(usage.as_of, 1_796_971_467);
         let five = &usage.windows[0];
@@ -284,7 +385,7 @@ mod tests {
         assert_eq!(usage.windows.len(), 3);
 
         // Once a window starts over, what was used of it is gone.
-        let later = claude(
+        let later = claude_file(
             &fixtures().join("claude.json"),
             unix("2026-12-12T00:00:00Z").unwrap(),
         )
@@ -302,8 +403,44 @@ mod tests {
         fs::create_dir_all(&home).unwrap();
         let state = home.join(".claude.json");
         fs::write(&state, r#"{"numStartups":3,"cachedUsageUtilization":null}"#).unwrap();
-        assert!(claude(&state, NOW).is_none());
-        assert!(claude(&home.join("missing.json"), NOW).is_none());
+        assert!(claude_file(&state, NOW).is_none());
+        assert!(claude_file(&home.join("missing.json"), NOW).is_none());
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn claude_falls_back_to_precise_utilization_and_the_limits_array() {
+        let home =
+            std::env::temp_dir().join(format!("mphantd-usage-limits-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        let state = home.join(".claude.json");
+
+        // A named window that only records the precise number.
+        fs::write(
+            &state,
+            r#"{"cachedUsageUtilization":{"fetchedAtMs":1796971467787,"utilization":{"five_hour":{"utilization_precise":42.4,"resets_at":null}}}}"#,
+        )
+        .unwrap();
+        let precise = claude_file(&state, NOW).unwrap();
+        assert_eq!(precise.windows.len(), 1);
+        assert_eq!(
+            (precise.windows[0].minutes, precise.windows[0].used_percent),
+            (300, 42)
+        );
+
+        // No named windows at all: the `limits` array names them instead.
+        fs::write(
+            &state,
+            r#"{"cachedUsageUtilization":{"fetchedAtMs":1796971467787,"utilization":{"limits":[{"kind":"session","percent":55.6,"resets_at":"2026-12-11T10:10:00Z"},{"kind":"weekly","percent":12.2}]}}}"#,
+        )
+        .unwrap();
+        let limits = claude_file(&state, NOW).unwrap();
+        let windows: Vec<_> = limits
+            .windows
+            .iter()
+            .map(|w| (w.minutes, w.used_percent))
+            .collect();
+        assert_eq!(windows, [(300, 56), (10_080, 12)]);
         fs::remove_dir_all(&home).unwrap();
     }
 
@@ -334,9 +471,41 @@ mod tests {
     fn older_codex_says_when_its_windows_reset_in_seconds() {
         let line = r#"{"timestamp":"2025-09-01T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"primary":{"used_percent":33.5,"window_minutes":300,"resets_in_seconds":600},"secondary":null}}}"#;
         let at = unix("2025-09-01T10:00:00Z").unwrap();
-        let usage = codex_in(line, at).unwrap();
+        let usage = codex_in(line, at).unwrap().usage;
         assert_eq!(usage.windows.len(), 1);
         assert_eq!(usage.windows[0].used_percent, 34);
         assert_eq!(usage.windows[0].resets_at, Some(at + 600));
+    }
+
+    #[test]
+    fn codex_reads_spaced_json_and_defaults_missing_window_lengths() {
+        let line = r#"{"timestamp":"2025-09-01T10:00:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits": {"limit_id":"codex","primary":{"used_percent":10.0},"secondary":{"used_percent":20.0,"resets_in_seconds":60}}}}"#;
+        let at = unix("2025-09-01T10:00:00Z").unwrap();
+        let usage = codex_in(line, at).unwrap().usage;
+        let windows: Vec<_> = usage
+            .windows
+            .iter()
+            .map(|w| (w.minutes, w.used_percent))
+            .collect();
+        assert_eq!(windows, [(300, 10), (10_080, 20)]);
+    }
+
+    #[test]
+    fn codex_falls_back_to_another_limit_but_prefers_its_own() {
+        let other = r#"{"timestamp":"2025-09-01T11:00:00Z","type":"event_msg","payload":{"rate_limits":{"limit_id":"codex_pro","primary":{"used_percent":30.0,"window_minutes":300}}}}"#;
+        let own = r#"{"timestamp":"2025-09-01T10:00:00Z","type":"event_msg","payload":{"rate_limits":{"limit_id":"codex","primary":{"used_percent":10.0,"window_minutes":300}}}}"#;
+        let at = unix("2025-09-01T11:00:00Z").unwrap();
+
+        // A file with only another limit still reports it.
+        let only_other = codex_in(other, at).unwrap();
+        assert!(!only_other.preferred);
+        assert_eq!(only_other.usage.windows[0].used_percent, 30);
+
+        // A newer other limit does not hide the account's own reading.
+        let both = format!("{own}\n{other}");
+        let chosen = codex_in(&both, at).unwrap();
+        assert!(chosen.preferred);
+        assert_eq!(chosen.usage.as_of, unix("2025-09-01T10:00:00Z").unwrap());
+        assert_eq!(chosen.usage.windows[0].used_percent, 10);
     }
 }

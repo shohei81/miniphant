@@ -37,6 +37,9 @@ public final class HubSession: Identifiable {
     public private(set) var hubName: String?
     /// The protocol version the hub announced; 0 until it did.
     public private(set) var hubProtocol: UInt32 = 0
+    /// Whether the hub has named its protocol yet; until it has, an old
+    /// version must not be reported as too old to show something.
+    public var hubProtocolKnown: Bool { hubProtocol > 0 }
     /// False while the hub cannot reach herdr on its machine.
     public private(set) var herdrOnline = true
     /// Whether this device may send prompts and keys and manage bots.
@@ -219,6 +222,9 @@ public final class HubSession: Identifiable {
     /// Replaces the hub connection with one for `link`.
     public func connect(link: String) throws {
         let address = try pairingLinkAddress(link: link)
+        // What this machine last reported stays while a connection to the
+        // same machine is retried; only another machine clears it.
+        let sameMachine = self.link == link && self.address == address
         generation += 1
         let generation = generation
         let observer = HubEvents(callAudio: callAudio) { [weak self] event in
@@ -237,7 +243,7 @@ public final class HubSession: Identifiable {
         connectors = nil
         skills = nil
         roles = nil
-        usage = []
+        if !sameMachine { usage = [] }
         chats = [:]
         sessionChats = [:]
         herdrOnline = true
@@ -700,6 +706,7 @@ public final class HubSession: Identifiable {
         bots = []
         chats = [:]
         sessionChats = [:]
+        usage = []
         shownBrowser?.close()
         apply([])
         onReset?()

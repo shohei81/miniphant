@@ -620,18 +620,20 @@ impl Hub {
                 if a.interactive_ready == Some(true) || a.agent_status != "unknown" {
                     ready.insert(a.terminal_id.clone());
                 }
-                if let Some(cwd) = &a.cwd {
-                    cwds.insert(a.terminal_id.clone(), cwd.clone());
+                // A blank working folder is no folder at all.
+                let cwd = a.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                if let Some(cwd) = cwd {
+                    cwds.insert(a.terminal_id.clone(), cwd.to_owned());
                 }
                 let chat = a.agent_session.as_ref().filter(|s| transcript::readable(s));
                 if let Some(session) = chat {
                     let reference = transcript::Reference {
                         session: session.clone(),
-                        cwd: a.cwd.clone(),
+                        cwd: cwd.map(str::to_owned),
                     };
                     chats.insert(a.terminal_id.clone(), reference);
                 }
-                let place = a.cwd.as_deref().and_then(|cwd| places.get(cwd));
+                let place = cwd.and_then(|cwd| places.get(cwd));
                 let seen = activity.entry(a.terminal_id.clone()).or_default();
                 if seen.status != a.agent_status {
                     // A status first seen says nothing of when its turn began.
@@ -673,7 +675,7 @@ impl Hub {
                         .unwrap_or_else(|| "agent".to_owned()),
                     status: a.agent_status.clone(),
                     title: a.terminal_title_stripped.clone(),
-                    cwd: a.cwd.clone(),
+                    cwd: cwd.map(str::to_owned),
                     chat: chat.is_some(),
                     repo: place.map(|p| p.repo.clone()),
                     branch: place.and_then(|p| p.branch.clone()),

@@ -10,11 +10,10 @@ public enum PaneTab: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    /// The tabs a session's pane offers. The terminal only beside the
-    /// session's conversation: without one, the session shows its terminal
-    /// itself.
+    /// The tabs a session's pane offers. The terminal is an independent
+    /// user shell, so it is offered beside a conversation and without one.
     public static func offered(chat: Bool) -> [PaneTab] {
-        chat ? allCases : [.files, .diff]
+        allCases
     }
 }
 
@@ -28,8 +27,8 @@ public struct SessionPaneState: Codable, Equatable, Sendable {
 
     public init() {}
 
-    /// The tab shown: the chosen one, unless the session does not offer it.
+    /// The tab shown: the chosen one.
     public func shown(chat: Bool) -> PaneTab {
-        PaneTab.offered(chat: chat).contains(tab) ? tab : .files
+        tab
     }
 }

@@ -9,6 +9,7 @@ import SwiftUI
 /// The first send opens the session in herdr with that message; the
 /// session then shows as any other, the composer at the bottom.
 struct NewSessionView: View {
+    @Environment(\.appLanguage) private var lang
     let model: AppModel
 
     @ViewState private var machineID: UUID?
@@ -29,15 +30,18 @@ struct NewSessionView: View {
                     VStack(spacing: Space.x12) {
                         HStack(spacing: Space.x8) {
                             ComposerMenu(
-                                title: place(of: machine), label: "Where the session works",
+                                title: place(of: machine),
+                                label: lang.t("Where the session works", "セッションの作業場所"),
                                 filled: true, entries: placeEntries)
                             ComposerMenu(
-                                title: harness ?? "Shell", label: "What runs in the session",
+                                title: harness ?? lang.t("Shell", "シェル"),
+                                label: lang.t("What runs in the session", "セッションで実行するもの"),
                                 filled: true, entries: harnessEntries)
                         }
                         Composer(
                             text: $draft,
-                            placeholder: harness.map { "Message \($0)" } ?? "Return opens a shell",
+                            placeholder: harness.map { lang.t("Message \($0)", "\($0) にメッセージを送る") }
+                                ?? lang.t("Return opens a shell", "Returnでシェルを開く"),
                             isEnabled: !busy && harness != nil, focusRequests: focusRequests,
                             onSend: send, minLines: Size.newSessionLines
                         ) {
@@ -58,21 +62,27 @@ struct NewSessionView: View {
                 .background {
                     // Return opens a shell, which takes no message.
                     if harness == nil {
-                        Button("Open") { send() }
+                        Button(lang.t("Open", "開く")) { send() }
                             .keyboardShortcut(.defaultAction)
                             .opacity(0)
                             .accessibilityHidden(true)
                     }
                 }
             } else {
-                EmptyNote("No machine can open a session now")
+                EmptyNote(lang.t("No machine can open a session now", "現在セッションを開けるマシンがありません"))
             }
         }
         .onAppear(perform: begin)
-        .alert("Folder on \(machine?.name ?? "the machine")", isPresented: $typingFolder) {
+        .alert(
+            lang.t(
+                "Folder on \(machine?.name ?? "the machine")", "\(machine?.name ?? "マシン") 上のフォルダ"),
+            isPresented: $typingFolder
+        ) {
             TextField("/path/on/\(machine?.name ?? "machine")", text: $typedFolder)
-            Button("Cancel", role: .cancel) {}
-            Button("Use") { folder = typedFolder.trimmingCharacters(in: .whitespaces) }
+            Button(lang.localized("Cancel"), role: .cancel) {}
+            Button(lang.t("Use", "使用")) {
+                folder = typedFolder.trimmingCharacters(in: .whitespaces)
+            }
         }
     }
 
@@ -81,7 +91,9 @@ struct NewSessionView: View {
     }
 
     private func place(of machine: HubSession) -> String {
-        guard !folder.isEmpty else { return "\(machine.name) · Choose a folder" }
+        guard !folder.isEmpty else {
+            return "\(machine.name) · " + lang.t("Choose a folder", "フォルダを選択")
+        }
         let path = machine.isLocal ? (folder as NSString).abbreviatingWithTildeInPath : folder
         return "\(machine.name) · \(path)"
     }
@@ -101,10 +113,10 @@ struct NewSessionView: View {
                 }
             }
             if machine.isLocal {
-                entries.append(.item("Choose…") { choose(on: machine) })
+                entries.append(.item(lang.t("Choose…", "選択…")) { choose(on: machine) })
             }
             entries.append(
-                .item("Other folder…") {
+                .item(lang.t("Other folder…", "その他のフォルダ…")) {
                     typedFolder = machine.id == machineID ? folder : ""
                     if machine.id != machineID { folder = "" }
                     machineID = machine.id
@@ -116,7 +128,7 @@ struct NewSessionView: View {
 
     private func harnessEntries() -> [MenuEntry] {
         sessionHarnesses.map { choice in
-            .item(choice ?? "Shell", on: choice == harness) { harness = choice }
+            .item(choice ?? lang.t("Shell", "シェル"), on: choice == harness) { harness = choice }
         }
     }
 
@@ -137,7 +149,7 @@ struct NewSessionView: View {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = "Choose"
+        panel.prompt = lang.t("Choose", "選択")
         if machine.id == machineID, !folder.isEmpty {
             panel.directoryURL = URL(fileURLWithPath: folder, isDirectory: true)
         }
@@ -151,7 +163,7 @@ struct NewSessionView: View {
         guard let machine, !busy else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !folder.isEmpty else {
-            failure = "Choose a folder for the session"
+            failure = lang.t("Choose a folder for the session", "セッションのフォルダを選択してください")
             return
         }
         guard harness == nil || !text.isEmpty else { return }
