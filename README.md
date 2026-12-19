@@ -153,7 +153,7 @@ brew install shohei81/tap/miniphant               # or the hub alone, built from
 ```
 
 **Android** (8 or later): open
-[Miniphant-0.1.5-debug-signed.apk](https://github.com/shohei81/miniphant/releases/download/v0.1.5/Miniphant-0.1.5-debug-signed.apk)
+[Miniphant-0.1.6-debug-signed.apk](https://github.com/shohei81/miniphant/releases/download/v0.1.6/Miniphant-0.1.6-debug-signed.apk)
 on the phone and allow your browser to install it. Then, in the Mac app,
 Settings › Devices › Pair a phone shows a code to scan with **Pair a
 machine**.
@@ -982,7 +982,7 @@ Early. Nobody uses it day to day yet.
 - Voice calls have only run against a scripted provider, never a real one or
   a real microphone. The `openai-agents` engine has only run against a
   scripted server.
-- The latest release, 0.1.5, is a pre-release, as were 0.1.0 to 0.1.4. Its
+- The latest release, 0.1.6, is a pre-release, as were 0.1.0 to 0.1.5. Its
   Mac app is ad-hoc signed and not notarized and its APK debug-signed; it
   has Flatpaks for arm64 and x86_64. Releases are built on a Mac by
   `packaging/release-all.sh`, which builds and checks a whole release,

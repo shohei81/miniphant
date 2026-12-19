@@ -1110,7 +1110,7 @@ dependencies = [
 
 [[package]]
 name = "mphant"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "base64",
@@ -1130,7 +1130,7 @@ dependencies = [
 
 [[package]]
 name = "mphant-client"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "bytes",
  "futures-util",
@@ -1147,7 +1147,7 @@ dependencies = [
 
 [[package]]
 name = "mphant-ffi"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64",
  "mphant-client",
@@ -1159,7 +1159,7 @@ dependencies = [
 
 [[package]]
 name = "mphant-protocol"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64",
  "serde",
@@ -1169,7 +1169,7 @@ dependencies = [
 
 [[package]]
 name = "mphantd"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
