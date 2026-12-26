@@ -105,15 +105,15 @@
 //! The app's own field under a conversation; these keys are not in the
 //! configuration.
 //!
-//! - *Insert*: `<CR>` sends, also with `Ctrl` or `Cmd`, `<S-CR>`, `<A-CR>` and `<C-j>` begin a line,
-//!   `<C-w>` and `<C-u>` delete. `/` in the empty field offers the agent's
-//!   commands, `@` files: `<C-n>`, `<C-p>` and the arrows choose, `<Tab>`
-//!   writes the chosen one out, `<CR>` does too or runs a command. Without
-//!   offers `<C-p>`, `<Up>`, `<C-n>` and `<Down>` go through what was sent
-//!   before, from the first or the last line. `<C-c>` empties the field, or
-//!   stops the agent when it is empty. `<S-Tab>` and chords a text field does
-//!   not use, such as `<C-o>`, `<C-t>`, `<C-r>`, `<C-g>` and `<A-p>`, go to
-//!   the agent.
+//! - *Insert*: `<CR>` sends, also with `Ctrl` or `Cmd`, `<S-CR>`, `<A-CR>` and
+//!   `<C-j>` begin a line, `<C-w>` and `<C-u>` delete. `/` in the empty field
+//!   offers the agent's commands, `@` files: `<C-j>`, `<C-k>`, `<C-n>`, `<C-p>`
+//!   and the arrows choose, `<Tab>` writes the chosen one out, `<CR>` does too
+//!   or runs a command. Without offers `<C-p>`, `<Up>`, `<C-n>` and `<Down>` go
+//!   through what was sent before, from the first or the last line. `<C-c>`
+//!   empties the field, or stops the agent when it is empty. `<S-Tab>` and
+//!   chords a text field does not use, such as `<C-o>`, `<C-t>`, `<C-r>`,
+//!   `<C-g>` and `<A-p>`, go to the agent.
 //! - *Normal* and *Visual*: `h j k l w b e W B E 0 ^ $ gg G f F t T ; , { }`
 //!   with numbers; `d c y` with them, doubled, and with the objects `w W p`,
 //!   the three quotes and all brackets after `i` or `a`; `x X s S r ~ J D C Y

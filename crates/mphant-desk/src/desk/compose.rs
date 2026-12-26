@@ -571,24 +571,25 @@ impl Desk {
             };
             key == shift || key == alt
         };
-        let up = key.is(Code::Up) || key == Key::ctrl('p');
-        let down = key.is(Code::Down) || key == Key::ctrl('n');
+        let up = key.is(Code::Up) || key == Key::ctrl('p') || has_offers && key == Key::ctrl('k');
+        let down =
+            key.is(Code::Down) || key == Key::ctrl('n') || has_offers && key == Key::ctrl('j');
         if is_send(key) {
             if has_offers {
                 self.take_offer(None, true, out);
             } else {
                 self.send(out);
             }
-        } else if is_line(Code::Enter) || key == Key::ctrl('j') {
-            draft.editor.write("\n");
-        } else if key.is(Code::Tab) {
-            self.take_offer(None, false, out);
         } else if (up || down) && has_offers {
             if let Some(offering) = &mut draft.offering {
                 let count = offering.rows.len();
                 let by = if down { 1 } else { count - 1 };
                 offering.chosen = (offering.chosen + by) % count;
             }
+        } else if is_line(Code::Enter) || key == Key::ctrl('j') {
+            draft.editor.write("\n");
+        } else if key.is(Code::Tab) {
+            self.take_offer(None, false, out);
         } else if up && draft.editor.on_first_line() || down && draft.editor.on_last_line() {
             return self.go_back(up);
         } else if key.is(Code::Esc) {

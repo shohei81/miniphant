@@ -199,10 +199,10 @@ elsewhere or quit.
 
 **Offers.** `/` in the empty field lists the agent's own commands, yours and
 those of its skills included; `@` finds a file of the session's folder.
-`Ctrl-n`, `Ctrl-p` and the arrows choose, `Tab` writes the chosen one out,
-`Enter` runs a command or writes a file's name. The hub reads the commands
-from the agent's menu while it is at rest, so the first time there may be none
-while it works; type the command and send it as always.
+`Ctrl-j`, `Ctrl-k`, `Ctrl-n`, `Ctrl-p` and the arrows choose, `Tab` writes the
+chosen one out, `Enter` runs a command or writes a file's name. The hub reads
+the commands from the agent's menu while it is at rest, so the first time there
+may be none while it works; type the command and send it as always.
 
 **Files.** Paste or drop one, or `<leader>af`: it is brought to the session's
 machine and sent with the message. `Backspace` in the empty field takes the last

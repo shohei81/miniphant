@@ -356,6 +356,28 @@ fn a_slash_offers_the_agents_own_commands() {
 }
 
 #[test]
+fn j_and_k_move_in_the_offers_with_ctrl() {
+    let mut app = App::writing();
+    app.writes("/");
+    let commands = ["/clear", "/model", "/mcp"].map(|name| AgentCommand {
+        name: name.into(),
+        detail: String::new(),
+    });
+    app.desk.set_agent_commands(&mac("1"), commands.to_vec());
+    let chosen = |app: &App| app.composer().offers.unwrap().chosen;
+    app.keys("<C-j><C-j>");
+    assert_eq!((chosen(&app), app.field().as_str()), (2, "/"));
+    app.keys("<C-k>");
+    assert_eq!(chosen(&app), 1);
+    // Without a list one begins a line, and the other is the field's.
+    app.keys("<C-u>");
+    app.writes("One");
+    app.keys("<C-j>");
+    assert_eq!(app.field(), "One\n");
+    assert!(!app.desk.key(Key::ctrl('k'), 0).consumed);
+}
+
+#[test]
 fn an_at_sign_offers_files() {
     let mut app = App::writing();
     app.writes("look at @ma");
