@@ -391,6 +391,31 @@ async fn the_device_used_last_gives_the_terminal_its_size() {
     laptop.row("alone").await;
 }
 
+/// `mphd join` starts one when the first does not answer yet.
+#[tokio::test]
+async fn a_home_has_one_hub() {
+    let home = Home::new("one");
+    let hub = Hub::start(&home).await;
+    let mut second = home.mphd();
+    second.env("MPHANT_LISTEN", "127.0.0.1:0");
+    let output = tokio::task::spawn_blocking(move || second.output().unwrap()).await;
+    let output = output.unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && said.contains("another hub runs already"),
+        "{said}"
+    );
+    // What leads to the first one still does.
+    assert_eq!(
+        std::fs::read_to_string(home.0.join("listen"))
+            .unwrap()
+            .trim(),
+        hub.addr
+    );
+    drop(hub);
+    Hub::start(&home).await;
+}
+
 #[tokio::test]
 async fn sessions_outlive_the_hub() {
     let home = Home::new("restart");

@@ -227,6 +227,7 @@ async fn main() -> Result<()> {
         }
     }
 
+    let _only = store::own(&home)?;
     let hub = std::env::current_exe()?.canonicalize()?;
     let config = Config {
         machine: machine_name().await?,

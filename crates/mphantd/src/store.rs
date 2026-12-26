@@ -1,12 +1,13 @@
 //! The hub's private directory. Everything in it is readable by the owner only.
 
-use std::fs;
+use std::fs::{self, TryLockError};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 /// `$MPHANT_HOME`, or `~/.mphant`, created if missing. The path is resolved
 /// through symlinks because agents are told to read uploads under it.
@@ -89,16 +90,45 @@ pub fn create_private(path: &Path, bytes: &[u8]) -> Result<bool> {
 /// rewritten by one process at a time, the hub or an `mphd` command.
 /// Released when dropped.
 pub fn lock(path: &Path) -> Result<fs::File> {
-    let file = fs::OpenOptions::new()
+    let file = lock_file(path)?;
+    file.lock()
+        .with_context(|| format!("cannot lock {}", path.display()))?;
+    Ok(file)
+}
+
+/// How long a hub that ends, as when it was updated, is waited for.
+const ENDS: Duration = Duration::from_secs(3);
+
+/// Makes this process the hub of `home` for as long as it holds what this
+/// returns. Two would take each other's terminals.
+pub fn own(home: &Path) -> Result<fs::File> {
+    let path = home.join("hub.lock");
+    let file = lock_file(&path)?;
+    let until = Instant::now() + ENDS;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(TryLockError::WouldBlock) => {
+                bail!("another hub runs already for {}", home.display())
+            }
+            Err(TryLockError::Error(e)) => {
+                return Err(e).with_context(|| format!("cannot lock {}", path.display()));
+            }
+        }
+    }
+}
+
+fn lock_file(path: &Path) -> Result<fs::File> {
+    fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .mode(0o600)
         .open(path)
-        .with_context(|| format!("cannot open {}", path.display()))?;
-    file.lock()
-        .with_context(|| format!("cannot lock {}", path.display()))?;
-    Ok(file)
+        .with_context(|| format!("cannot open {}", path.display()))
 }
 
 /// Creates the directory `path` and those above it, for the owner only.
