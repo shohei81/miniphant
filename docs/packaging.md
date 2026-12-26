@@ -24,13 +24,9 @@ the procedure. A release has:
 | `SHA256SUMS` | Checksums of all of the above. |
 
 `packaging/verify-release.sh` checks them before they are published.
-`.github/workflows/ci.yml` runs `cargo clippy` and `cargo test` on every
-push, on macOS and Linux.
-
-The workflows have been checked with `actionlint` but not yet run on GitHub:
-when 0.1.0 was tagged, GitHub Actions would not start jobs for the account.
-0.1.0 to 0.1.2 were built by hand on an Apple silicon Mac instead, with the
-steps that `release-all.sh` now runs, and published as pre-releases.
+`.github/workflows/ci.yml` checks the Rust workspace on Linux with every push,
+and that and all four apps with every pull request and when it is started by
+hand.
 
 ## The installer
 

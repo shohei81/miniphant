@@ -104,9 +104,6 @@ What it cannot do, it says:
 
 - Without `flatpak` it skips the app; install flatpak
   (`sudo apt install flatpak`, `sudo dnf install flatpak`) and run it again.
-- The releases have a Flatpak for arm64 and, from 0.1.3, for x86_64. For
-  0.1.2 and earlier on x86_64, build it from source
-  ([packaging.md](packaging.md#the-linux-app)).
 - Without a systemd user session (a container, some WSL setups) run it with
   `--no-service` and start `mphd` yourself.
 
@@ -121,8 +118,8 @@ Download the APK on the phone and open it:
 QR code for it). Android asks you to allow installing apps from your
 browser; allow it for this install. It needs Android 8 or later.
 
-The APK is signed with a debug key. A properly signed version will not be
-able to replace it: you will uninstall it first, which drops its pairings.
+The APK is signed with a debug key, another one for each release, so it cannot
+replace the version you have: uninstall that first, which drops its pairings.
 
 ## The installer's options
 
