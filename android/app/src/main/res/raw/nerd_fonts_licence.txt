@@ -1,0 +1,70 @@
+The MIT License (MIT)
+
+Copyright (c) 2014 Ryan L McIntyre
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The icons in Symbols Nerd Font Mono 3.5.1 come from:
+
+Codicons, by Microsoft, CC BY 4.0
+https://github.com/microsoft/vscode-codicons
+
+Devicons, Copyright (c) 2015 konpa, MIT
+https://github.com/devicons/devicon
+
+Font Awesome Free, Copyright (c) 2024 Fonticons, Inc., CC BY 4.0
+https://github.com/FortAwesome/Font-Awesome
+
+Font Awesome Extension, MIT
+https://github.com/AndreLZGava/font-awesome-extension
+
+Font Logos, The Unlicense
+https://github.com/lukas-w/font-logos
+
+Hack, MIT
+https://github.com/source-foundry/Hack
+
+Material Design Icons, Apache 2.0
+https://github.com/Templarian/MaterialDesign-Font
+
+Octicons, Copyright (c) 2026 GitHub Inc., MIT
+https://github.com/primer/octicons
+
+Pomicons, Copyright (c) 2021 Gabriele Lana, OFL 1.1
+https://github.com/gabrielelana/pomicons
+
+Power Symbols, MIT
+https://github.com/jloughry/Unicode
+
+Powerline Extra Symbols, Copyright (c) 2016 Ryan L McIntyre, MIT
+https://github.com/ryanoasis/powerline-extra-symbols
+
+Powerline Symbols, Copyright 2013 Kim Silkebækken and other contributors, MIT
+https://github.com/powerline/powerline
+
+Seti UI, Copyright (c) 2014 Jesse Weed, MIT
+https://github.com/jesseweed/seti-ui
+
+Weather Icons, by Erik Flowers, OFL 1.1
+https://github.com/erikflowers/weather-icons
+
+The licences CC BY 4.0, Apache 2.0 and OFL 1.1 are at
+https://creativecommons.org/licenses/by/4.0/
+https://www.apache.org/licenses/LICENSE-2.0
+https://openfontlicense.org

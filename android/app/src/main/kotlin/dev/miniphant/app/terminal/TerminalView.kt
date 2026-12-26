@@ -120,6 +120,7 @@ class TerminalView(context: Context) : View(context) {
     private val shapes = Paint(Paint.ANTI_ALIAS_FLAG)
     private val plain = Typeface.MONOSPACE
     private val bold = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    private val symbols by lazy(LazyThreadSafetyMode.NONE) { Symbols(context) }
     private var cellWidth = 1f
     private var cellHeight = 1f
     private var ascent = 0f
@@ -326,7 +327,7 @@ class TerminalView(context: Context) : View(context) {
     }
 
     private fun drawLine(canvas: Canvas, line: List<ScreenRun>, row: Int, y: Float) {
-        eachRun(line) { run, x, end ->
+        eachRun(line) { run, x, end, _ ->
             val behind = run.bg?.let(::opaque) ?: if (run.inverse) colors.ink else null
             if (behind != null) {
                 shapes.color = behind
@@ -340,20 +341,20 @@ class TerminalView(context: Context) : View(context) {
             shapes.color = colors.selection
             canvas.drawRect(from, y, to, y + cellHeight, shapes)
         }
-        eachRun(line) { run, x, _ -> drawRun(canvas, run, x, y) }
+        eachRun(line) { run, x, _, next -> drawRun(canvas, run, x, y, next) }
     }
 
-    /** The runs of [line] that are in view, with where each starts and ends. */
-    private inline fun eachRun(line: List<ScreenRun>, visit: (run: ScreenRun, x: Float, end: Float) -> Unit) {
+    /** The runs of [line] that are in view, with where each starts and ends, and the one after it. */
+    private inline fun eachRun(line: List<ScreenRun>, visit: (run: ScreenRun, x: Float, end: Float, next: ScreenRun?) -> Unit) {
         var x = -side
-        for (run in line) {
+        for ((index, run) in line.withIndex()) {
             val end = x + run.cells.toInt() * cellWidth
-            if (end > 0 && x < width) visit(run, x, end)
+            if (end > 0 && x < width) visit(run, x, end, line.getOrNull(index + 1))
             x = end
         }
     }
 
-    private fun drawRun(canvas: Canvas, run: ScreenRun, x: Float, y: Float, over: Int? = null) {
+    private fun drawRun(canvas: Canvas, run: ScreenRun, x: Float, y: Float, next: ScreenRun?, over: Int? = null) {
         val color = over ?: run.fg?.let(::opaque) ?: if (run.inverse) colors.background else colors.ink
         paint.color = color
         if (run.dim) paint.alpha = DIM_ALPHA
@@ -378,6 +379,12 @@ class TerminalView(context: Context) : View(context) {
                             y + part[3] * cellHeight,
                             paint,
                         )
+                    }
+                    isSymbol(text.codePointAt(start)) -> {
+                        // An icon may take the blank after it as well.
+                        val follows = if (end < text.length) text[end] else next?.text?.firstOrNull() ?: ' '
+                        val room = if (follows == ' ') cellWidth * 2 else cellWidth
+                        symbols.draw(canvas, text.substring(start, end), at, y, cellWidth, cellHeight, room, paint)
                     }
                     else -> {
                         // A glyph of another font may be wider than its cells; it is narrowed rather than cut.
@@ -462,7 +469,9 @@ class TerminalView(context: Context) : View(context) {
                 // The character under it, in the colour of the ground.
                 val line = lines.getOrNull(row - readFirst) ?: return
                 canvas.withClip(x, y, x + cellWidth, y + cellHeight) {
-                    eachRun(line) { run, start, end -> if (start < x + cellWidth && end > x) drawRun(canvas, run, start, y, over = colors.background) }
+                    eachRun(line) { run, start, end, next ->
+                        if (start < x + cellWidth && end > x) drawRun(canvas, run, start, y, next, over = colors.background)
+                    }
                 }
             }
         }

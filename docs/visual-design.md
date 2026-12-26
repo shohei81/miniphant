@@ -710,10 +710,12 @@ timeline. A step's sheet has its kind and name, how it ended, how long it took
 and when it began in one line, then command and output on `code`, each with
 `copy`, and `share` in its head.
 
-**Terminal.** Drawn from cells, the full width, sized to the phone. The header
-has text size and copy. Over the keyboard the row of keys, 40 tall, 6 apart,
-on fills; an arrow is an icon. Ctrl and Alt hold for the next key, on ink
-while they do.
+**Terminal.** Drawn from cells, the full width, sized to the phone. On Android
+the icons of [Nerd Fonts](https://www.nerdfonts.com), which programs such as
+`lsd` print, come from a font of the app; one takes two cells where the next is
+empty. The header has text size and copy. Over the keyboard the row of keys, 40
+tall, 6 apart, on fills; an arrow is an icon. Ctrl and Alt hold for the next key,
+on ink while they do.
 
 **Settings.** A page of cards that lead to: Appearance, Agents, Conversation,
 Terminal; Notifications, Security; About; each with what is set as its second

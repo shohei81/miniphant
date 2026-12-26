@@ -455,6 +455,7 @@ private val works = listOf(
     Work("ed25519-dalek", "BSD-3-Clause", "https://github.com/dalek-cryptography/curve25519-dalek"),
     Work("JNA", "Apache-2.0", "https://github.com/java-native-access/jna"),
     Work("KaTeX fonts", "OFL-1.1", "https://github.com/KaTeX/katex-fonts"),
+    Work("Nerd Fonts", "MIT, Apache-2.0, CC-BY-4.0, OFL-1.1", "https://github.com/ryanoasis/nerd-fonts"),
     Work("Octicons", "MIT", "https://github.com/primer/octicons"),
     Work("RaTeX", "MIT", "https://github.com/erweixin/RaTeX"),
     Work("resvg", "Apache-2.0, MIT", "https://github.com/linebender/resvg"),
@@ -474,6 +475,7 @@ fun LicencesPage(onBack: () -> Unit) {
     val notices = remember {
         listOf(
             "Lucide" to R.raw.lucide_licence,
+            "Nerd Fonts" to R.raw.nerd_fonts_licence,
             "Octicons" to R.raw.octicons_licence,
             "curve25519-dalek, ed25519-dalek" to R.raw.bsd_licence,
         ).map { (work, text) -> work to resources.openRawResource(text).bufferedReader().readText().trim() }
