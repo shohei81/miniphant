@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -138,29 +138,42 @@ impl Tally {
     }
 }
 
-/// Reads where `cwd` is. `None` outside a repository, in one without a
-/// commit yet, or without `git`.
+/// Reads where `cwd` is. `None` outside a repository or without `git`.
 pub async fn place(cwd: &str) -> Option<Place> {
-    let output = Command::new("git")
-        .args([
-            "-C",
-            cwd,
+    let read = ask_git(
+        cwd,
+        &[
             "rev-parse",
             "--path-format=absolute",
             "--git-common-dir",
-        ])
-        .args(["--abbrev-ref", "HEAD"])
+            "--abbrev-ref",
+            "HEAD",
+        ],
+    )
+    .await?;
+    let mut place = parse(&String::from_utf8_lossy(&read.stdout))?;
+    // Before the first commit `git` names the repository and then fails:
+    // `HEAD` is a branch that does not exist yet.
+    if !read.status.success() {
+        let head = ask_git(cwd, &["symbolic-ref", "--short", "-q", "HEAD"]).await?;
+        let branch = String::from_utf8_lossy(&head.stdout);
+        place.branch = branch.lines().next().map(str::to_owned);
+    }
+    Some(place)
+}
+
+/// Runs `git` in `cwd`, to read only.
+async fn ask_git(cwd: &str, args: &[&str]) -> Option<Output> {
+    Command::new("git")
+        .args(["-C", cwd])
+        .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .output()
         .await
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    parse(&String::from_utf8_lossy(&output.stdout))
+        .ok()
 }
 
 /// `git rev-parse --git-common-dir --abbrev-ref HEAD`, one per line.
@@ -256,6 +269,23 @@ mod tests {
         assert_eq!(at(&repo).await, Some(detached));
         assert_eq!(at(&root).await, None);
         assert_eq!(at(&root.join("gone")).await, None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_repository_is_one_before_its_first_commit() {
+        let root = std::env::temp_dir().join(format!("mphd-git-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("fresh");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        git(&repo, &["init", "-q", "-b", "topic/first"]);
+        let fresh = Place {
+            repo: "fresh".into(),
+            branch: Some("topic/first".into()),
+        };
+        for dir in [repo.clone(), repo.join("src")] {
+            assert_eq!(place(dir.to_str().unwrap()).await, Some(fresh.clone()));
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
