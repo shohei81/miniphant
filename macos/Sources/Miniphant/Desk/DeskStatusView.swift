@@ -8,6 +8,8 @@ import SwiftUI
 struct DeskStatusView: View {
     let status: DeskStatusLine
     let mode: DeskMode
+    /// The name of the mode.
+    let words: String
     let prompt: DeskPrompt?
     /// Of what the focused window shows beside a session's own screen.
     let detailIcon: String?
@@ -55,7 +57,7 @@ struct DeskStatusView: View {
             case .visual, .visualLine: theme.modeVisual
             case .program: theme.modeProgram
             }
-        return Text(status.mode)
+        return Text(words)
             .font(TextStyle.label.font(.semibold))
             .tracking(0.24)
             .foregroundStyle(look.ink)
@@ -65,7 +67,7 @@ struct DeskStatusView: View {
             .frame(minWidth: 92)
             .frame(maxHeight: .infinity)
             .background(look.ground)
-            .accessibilityLabel(lang.t("Mode", "モード") + ", " + status.mode)
+            .accessibilityLabel(lang.t("Mode", "モード") + ", " + words)
     }
 
     @ViewBuilder private var middle: some View {

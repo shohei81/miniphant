@@ -277,13 +277,9 @@ final class LocalHub {
         }
     }
 
-    func start() async throws {
+    private func start() async throws {
         try await refuseIfTaken()
         try await load()
-    }
-
-    func stop() async throws {
-        try await unload()
     }
 
     /// Moves the agent into or out of the directory launchd loads at login.
@@ -303,7 +299,8 @@ final class LocalHub {
         try await unload()
         try removeCommandLine()
         for url in [
-            HubInstall.loginAgent, HubInstall.manualAgent, HubInstall.support,
+            // The app's logins stay beside them.
+            HubInstall.loginAgent, HubInstall.manualAgent, HubInstall.bin,
             HubInstall.log.deletingLastPathComponent(),
         ] where files.fileExists(atPath: url.path) {
             try files.removeItem(at: url)

@@ -37,12 +37,18 @@ final class SessionTerminal {
     @ObservationIgnored var onState: ((TerminalState) -> Void)?
     /// Runs before a click reaches the program.
     @ObservationIgnored var onClick: (() -> Void)?
-    /// Runs when the size of a character is known or changed.
-    @ObservationIgnored var onCell: ((CGSize) -> Void)?
+    /// Runs when the size of a character is known or changed, with its font.
+    @ObservationIgnored var onCell: ((CGSize, CTFont?) -> Void)?
+
+    /// The size a character is known to have, before any was drawn.
+    @ObservationIgnored private let cell: CGSize?
 
     /// `open` attaches to the session and hands out what `mph` connects to.
-    init(control: Bool, open: (any TerminalPipeListener) throws -> TerminalPipe) {
+    init(
+        control: Bool, cell: CGSize?, open: (any TerminalPipeListener) throws -> TerminalPipe
+    ) {
         self.control = control
+        self.cell = cell
         let listener = PipeEvents { [weak self] event in
             switch event {
             case .state(let state): self?.heard(state)
@@ -66,10 +72,21 @@ final class SessionTerminal {
                 "このMiniphantではターミナルを起動できませんでした")
             return
         }
-        let command =
+        let attach =
             Self.quoted(programs.appending(path: "mph").path) + " attach --pipe "
             + Self.quoted(pipe.path())
-        let surface = GhosttySurfaceView(runtime: runtime, command: command)
+        let surface = GhosttySurfaceView(runtime: runtime) { [cell] size in
+            // A surface starts its command at a size of libghostty's own, and
+            // gives it the real one only a moment later: the program behind it
+            // would draw itself for both.
+            let cell = cell ?? .zero
+            guard cell.width > 0, cell.height > 0, size.width >= cell.width,
+                size.height >= cell.height
+            else { return attach }
+            let (columns, rows) = (Int(size.width / cell.width), Int(size.height / cell.height))
+            return "/bin/sh -c "
+                + Self.quoted("stty columns \(columns) rows \(rows); exec \(attach)")
+        }
         surface.onExit = { [weak self] in self?.exited() }
         surface.onGrid = { [weak self] in self?.gridChanged() }
         surface.onMouseDown = { [weak self] in
@@ -130,8 +147,7 @@ final class SessionTerminal {
         let cell = grid.cell
         grid = surface.grid
         if grid.cell != cell {
-            onCell?(grid.cell)
-            if let font = surface.font { Look.shared.use(font: font) }
+            onCell?(grid.cell, surface.font)
         }
         if !elsewhere {
             own = (grid.columns, grid.rows)

@@ -141,9 +141,11 @@ final class SpinnerLayerView: NSView {
 
 /// A row of one line, for the pages of the settings.
 struct NavRow: View {
-    let icon: Glyph
+    let icon: String
     let title: String
     let selected: Bool
+    /// The keyboard is on it.
+    var here = false
     let action: () -> Void
     @Environment(\.theme) private var theme
 
@@ -158,16 +160,17 @@ struct NavRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .buttonStyle(RowStyle(selected: selected))
+        .buttonStyle(RowStyle(selected: selected, here: here))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
 struct RowStyle: ButtonStyle {
     var selected = false
+    var here = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.rowFace(selected: selected, chosen: configuration.isPressed)
+        configuration.label.rowFace(selected: selected, chosen: here || configuration.isPressed)
     }
 }
 
@@ -200,20 +203,27 @@ struct PillButtonStyle: ButtonStyle {
         case primary
         /// Confirms something destructive.
         case danger
+        /// Leads to something destructive, which is confirmed then.
+        case ends
+        /// Waits for a key.
+        case awaits
         /// Text only, for what leads elsewhere.
         case plain
     }
 
     var kind = Kind.normal
     var height = Size.button
+    /// It stands on the ground of a chosen row.
+    var raised = false
 
     func makeBody(configuration: Configuration) -> some View {
-        Face(kind: kind, height: height, configuration: configuration)
+        Face(kind: kind, height: height, raised: raised, configuration: configuration)
     }
 
     private struct Face: View {
         let kind: Kind
         let height: CGFloat
+        let raised: Bool
         let configuration: Configuration
         @Environment(\.theme) private var theme
         @Environment(\.isEnabled) private var isEnabled
@@ -227,6 +237,11 @@ struct PillButtonStyle: ButtonStyle {
                 .padding(.horizontal, padding)
                 .frame(height: height)
                 .background(background, in: RoundedRectangle(cornerRadius: Radius.row))
+                .overlay {
+                    if kind == .awaits {
+                        RoundedRectangle(cornerRadius: Radius.row).strokeBorder(theme.accent)
+                    }
+                }
                 .contentShape(RoundedRectangle(cornerRadius: Radius.row))
                 .opacity(isEnabled ? 1 : Strength.dimmed)
                 .onHover { hovered = $0 }
@@ -241,6 +256,8 @@ struct PillButtonStyle: ButtonStyle {
             case .normal: theme.ink
             case .primary: theme.onAccent
             case .danger: theme.onDanger
+            case .ends: theme.danger
+            case .awaits: theme.accent
             case .plain: hovered && isEnabled ? theme.ink : theme.secondary
             }
         }
@@ -248,7 +265,8 @@ struct PillButtonStyle: ButtonStyle {
         private var background: Color {
             let pressed = configuration.isPressed
             switch kind {
-            case .normal:
+            case .normal, .ends, .awaits:
+                if raised { return theme.raised.opacity(pressed ? Strength.pressed : 1) }
                 return isEnabled && (hovered || pressed) ? theme.pressed : theme.fill
             case .primary: return theme.accent.opacity(pressed ? Strength.pressed : 1)
             case .danger: return theme.danger.opacity(pressed ? Strength.pressed : 1)
@@ -262,9 +280,10 @@ extension ButtonStyle where Self == PillButtonStyle {
     static var pill: PillButtonStyle { PillButtonStyle() }
 
     static func pill(
-        _ kind: PillButtonStyle.Kind = .normal, height: CGFloat = Size.button
+        _ kind: PillButtonStyle.Kind = .normal, height: CGFloat = Size.button,
+        raised: Bool = false
     ) -> Self {
-        PillButtonStyle(kind: kind, height: height)
+        PillButtonStyle(kind: kind, height: height, raised: raised)
     }
 }
 
@@ -350,99 +369,6 @@ struct MenuButton: View {
     }
 }
 
-/// Opens the menu of a choice among options. The menu itself is the
-/// platform's.
-@MainActor
-private final class MenuAnchor {
-    weak var view: NSView?
-
-    struct Entry {
-        let title: String
-        let on: Bool
-        let action: () -> Void
-    }
-
-    /// Opens the menu with the chosen entry over the view.
-    func show(_ entries: [Entry]) {
-        guard let view else { return }
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        var chosen: NSMenuItem?
-        for entry in entries {
-            let target = MenuTarget(entry.action)
-            let item = NSMenuItem(
-                title: entry.title, action: #selector(MenuTarget.run), keyEquivalent: "")
-            item.target = target
-            // The item keeps its target alive.
-            item.representedObject = target
-            item.state = entry.on ? .on : .off
-            if entry.on { chosen = item }
-            menu.addItem(item)
-        }
-        // Once the click that asked for it is done with: the menu then
-        // follows the pointer by itself, and the button is no longer held.
-        Task { @MainActor in
-            menu.popUp(positioning: chosen, at: .zero, in: view)
-        }
-    }
-}
-
-private final class MenuTarget: NSObject {
-    private let action: () -> Void
-
-    init(_ action: @escaping () -> Void) {
-        self.action = action
-    }
-
-    @objc func run() {
-        action()
-    }
-}
-
-/// What can be done with a thing, behind three dots.
-struct MoreMenu<Items: View>: View {
-    let label: String
-    @ViewBuilder let items: Items
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        Menu {
-            items
-        } label: {
-            if let dots = Icons.image(Glyph.ellipsis.rawValue, size: Size.icon) {
-                Image(nsImage: dots).renderingMode(.template)
-            }
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .foregroundStyle(theme.secondary)
-        .frame(width: Size.iconButton, height: Size.iconButton)
-        .contentShape(Rectangle())
-        .fixedSize()
-        .help(label)
-        .accessibilityLabel(label)
-    }
-}
-
-private struct MenuAnchorView: NSViewRepresentable {
-    let anchor: MenuAnchor
-
-    func makeNSView(context: Context) -> NSView {
-        let view = TopLeftView()
-        anchor.view = view
-        return view
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        anchor.view = view
-    }
-
-    private final class TopLeftView: NSView {
-        override var isFlipped: Bool { true }
-    }
-}
-
 // MARK: - Wells
 
 /// The patch that machine text sits in: code, JSON, a terminal's last lines.
@@ -475,20 +401,6 @@ struct Well: View {
 }
 
 // MARK: - Settings
-
-/// A section of a settings page: a label above a group.
-struct SettingsSection<Content: View>: View {
-    let label: String
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.x8) {
-            DetailText(label, style: .label)
-                .accessibilityAddTraits(.isHeader)
-            SettingsGroup { content }
-        }
-    }
-}
 
 /// One hairline card whose rows are split by a line.
 struct SettingsGroup<Content: View>: View {
@@ -526,59 +438,13 @@ struct SettingsGroup<Content: View>: View {
     }
 }
 
-/// A row of a settings group: an icon, a label, optionally a second line, and
-/// one control at the right.
-struct SettingsRow<Control: View>: View {
-    let icon: Glyph
-    let label: String
-    var detail: String?
-    /// The second line is a path.
-    var isPath = false
-    /// The second line says what is wrong.
-    var failed = false
-    @ViewBuilder let control: Control
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        HStack(spacing: Space.x12) {
-            Icon(icon).foregroundStyle(theme.secondary)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(label)
-                    .font(TextStyle.name.font())
-                    .frame(minHeight: TextStyle.body.lineHeight)
-                if let detail {
-                    Group {
-                        if isPath {
-                            Text(detail).mono(size: TextStyle.detail.size)
-                        } else {
-                            Text(detail).text(.detail)
-                        }
-                    }
-                    .foregroundStyle(failed ? theme.danger : theme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            control
-        }
-        .padding(.horizontal, Space.x16)
-        .padding(.vertical, Space.x8)
-        .frame(minHeight: Size.settingsRow)
-        .accessibilityElement(children: .contain)
-    }
-}
-
-extension SettingsRow where Control == EmptyView {
-    init(icon: Glyph, label: String, detail: String? = nil) {
-        self.init(icon: icon, label: label, detail: detail) {}
-    }
-}
-
 /// On or off. Ink when on.
 struct Switch: View {
     @Environment(\.appLanguage) private var lang
     let label: String
     @Binding var isOn: Bool
+    /// It stands on the ground of a chosen row.
+    var raised = false
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
 
@@ -592,7 +458,8 @@ struct Switch: View {
                 .padding(inset)
                 .frame(width: Size.switchHeight, height: Size.switchHeight)
                 .frame(width: Size.switchWidth, alignment: isOn ? .trailing : .leading)
-                .background(isOn ? theme.accent : theme.pressed, in: Capsule())
+                .background(
+                    isOn ? theme.accent : raised ? theme.tertiary : theme.pressed, in: Capsule())
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -603,11 +470,19 @@ struct Switch: View {
     }
 }
 
+/// One option of `Segments`.
+struct SelectOption<Value: Hashable> {
+    let value: Value
+    let title: String
+}
+
 /// A choice of two or three, all of them on show.
 struct Segments<Value: Hashable>: View {
     let label: String
     let selection: Value
     let options: [SelectOption<Value>]
+    /// It stands on the ground of a chosen row.
+    var raised = false
     let choose: (Value) -> Void
     @Environment(\.theme) private var theme
 
@@ -633,61 +508,12 @@ struct Segments<Value: Hashable>: View {
             }
         }
         .padding(Space.x2)
-        .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.row))
+        .background(
+            raised ? theme.raised : theme.fill, in: RoundedRectangle(cornerRadius: Radius.row)
+        )
         .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
-    }
-}
-
-/// One option of a `Select`.
-struct SelectOption<Value: Hashable> {
-    let value: Value
-    let title: String
-}
-
-/// A choice among a few options: the chosen one on a button, the rest in the
-/// platform's menu.
-struct Select<Value: Hashable>: View {
-    let label: String
-    @Binding var selection: Value
-    let options: [SelectOption<Value>]
-    /// Takes the width it is given, like a field, instead of its own.
-    var wide = false
-    @Environment(\.theme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
-    @ViewState private var anchor = MenuAnchor()
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.row)
-        Button {
-            anchor.show(entries)
-        } label: {
-            HStack(spacing: Space.x6) {
-                Text(options.first { $0.value == selection }?.title ?? "")
-                    .font(TextStyle.body.font(.medium))
-                    .lineLimit(1)
-                    .frame(maxWidth: wide ? .infinity : nil, alignment: .leading)
-                Icon(.chevronsUpDown, size: Size.smallIcon)
-            }
-            .padding(.horizontal, Space.x14)
-            .frame(height: Size.button)
-            .background(theme.fill, in: shape)
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .background(MenuAnchorView(anchor: anchor))
-        .opacity(isEnabled ? 1 : Strength.dimmed)
-        .accessibilityLabel(label)
-        .accessibilityValue(options.first { $0.value == selection }?.title ?? "")
-    }
-
-    private var entries: [MenuAnchor.Entry] {
-        options.map { option in
-            .init(title: option.title, on: option.value == selection) {
-                selection = option.value
-            }
-        }
     }
 }
 
@@ -895,6 +721,15 @@ final class Scroller {
 
     /// Half of what is on show, for the keys that move by that much.
     var half: CGFloat { (probe?.enclosingScrollView?.contentView.bounds.height ?? 0) / 2 }
+
+    /// How far down the first point on show is.
+    var offset: CGFloat { probe?.enclosingScrollView?.contentView.bounds.minY ?? 0 }
+
+    /// Brings a part of the document on show, no further than it takes.
+    func show(from top: CGFloat, to bottom: CGFloat) {
+        let low = offset + 2 * half
+        if top < offset { scroll(by: top - offset) } else if bottom > low { scroll(by: bottom - low) }
+    }
 
     /// Whether that moved anything: not where there is nothing left to scroll.
     @discardableResult

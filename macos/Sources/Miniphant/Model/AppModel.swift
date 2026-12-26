@@ -12,35 +12,19 @@ import Observation
 final class AppModel {
     private(set) var machines: [HubSession] = []
 
-    /// The pages of the settings.
+    /// The pages of the settings, by the names the desk has for them.
     enum SettingsPage: String, CaseIterable, Identifiable {
-        case general, keys, notifications, machines, devices, relay, about
+        case general, agents, appearance, keys, notifications, devices, permissions, about
 
         var id: String { rawValue }
+    }
 
-        func title(in lang: AppLanguage.ResolvedLanguage) -> String {
-            switch self {
-            case .general: lang.t("General", "一般")
-            case .keys: lang.t("Keys", "キー")
-            case .notifications: lang.t("Notifications", "通知")
-            case .machines: lang.t("Machines", "マシン")
-            case .devices: lang.t("Devices", "デバイス")
-            case .relay: lang.t("Relay", "中継")
-            case .about: lang.t("About", "情報")
-            }
-        }
-
-        var icon: Glyph {
-            switch self {
-            case .general: .settings
-            case .keys: .keyboard
-            case .notifications: .bell
-            case .machines: .server
-            case .devices: .smartphone
-            case .relay: .waypoints
-            case .about: .info
-            }
-        }
+    /// What a page of the settings leads to.
+    enum SettingsDetail: Equatable {
+        /// How this Mac is reached from afar.
+        case relay
+        /// A device, by its id in `devices`.
+        case device(String)
     }
 
     var language: AppLanguage {
@@ -63,22 +47,6 @@ final class AppModel {
         var id: String { "\(machine)/\(notice.id)" }
     }
 
-    /// The theme the app wears.
-    var themeChoice: ThemeChoice {
-        didSet {
-            themeChoice.store()
-            applyTheme()
-        }
-    }
-    /// Gives the app its appearance: what the configuration file says goes
-    /// before the choice made in the settings.
-    func applyTheme() {
-        switch desk.options.theme {
-        case .system: themeChoice.apply()
-        case .light: ThemeChoice.light.apply()
-        case .dark: ThemeChoice.dark.apply()
-        }
-    }
     /// Whether the sidebar shows how much of each engine's usage windows
     /// is left.
     var showsUsage: Bool {
@@ -88,15 +56,48 @@ final class AppModel {
     var settings: SettingsPage? {
         didSet {
             if let settings { lastSettingsPage = settings }
+            if oldValue != settings {
+                settingsDetail = nil
+                settingsRows.reset()
+                if settings == nil || oldValue == nil { settingsInPage = false }
+            }
             frontChanged()
             desk.placeKeyboard()
         }
     }
     /// The page the settings were last on, where they open again.
     private(set) var lastSettingsPage = SettingsPage.general
-    /// The machine whose rename sheet or removal confirmation is showing.
-    var renaming: HubSession?
-    var removing: HubSession?
+    private(set) var settingsDetail: SettingsDetail?
+    /// The rows of the page have the keyboard, and not the list of the pages.
+    var settingsInPage = false
+    @ObservationIgnored private(set) lazy var settingsRows = RowPage { [unowned self] in
+        SettingsRows(self).sections
+    }
+    /// The relay of the user's own that is being named.
+    let relayDraft = RelayDraft()
+    /// The page of the first start stands in place of the windows.
+    var welcoming = false {
+        didSet { if oldValue != welcoming { welcomeRows.reset() } }
+    }
+    @ObservationIgnored private(set) lazy var welcomeRows = RowPage { [unowned self] in
+        WelcomeRows(self).sections
+    }
+    /// What sessions can be started with, and what sets that up.
+    let agents = Agents()
+
+    /// Opens what a page of the settings leads to, or with `nil` goes back.
+    func showSettings(_ page: SettingsPage = .devices, detail: SettingsDetail?) {
+        let from = settingsDetail
+        if settings != page { settings = page }
+        settingsDetail = detail
+        switch from {
+        case .relay? where detail == nil: settingsRows.reset(to: SettingsRows.relay)
+        case .device(let id)? where detail == nil: settingsRows.reset(to: id)
+        default: settingsRows.reset()
+        }
+        settingsInPage = true
+    }
+
     /// The machine whose connection check is showing.
     var checking: HubSession?
     /// What a hub answered to an action that has no form to show it in.
@@ -108,25 +109,52 @@ final class AppModel {
     private(set) var localMachine: UUID? {
         didSet { defaults.set(localMachine?.uuidString, forKey: DefaultsKey.localMachine) }
     }
-    /// Whether computers on the same network may find this Mac while the app
-    /// is open, and ask to connect.
-    var visibleNearby: Bool {
+    /// Whether this Mac looks for the computers on the same network, and may be
+    /// found by them while the app is open. macOS asks the user about the local
+    /// network the first time.
+    var findsNearby: Bool {
         didSet {
-            defaults.set(visibleNearby, forKey: DefaultsKey.visibleNearby)
-            localConnection?.setVisible(visibleNearby)
+            defaults.set(findsNearby, forKey: DefaultsKey.findsNearby)
+            localConnection?.setVisible(findsNearby)
         }
     }
     /// True while the hub's uninstallation waits for confirmation.
     var uninstallingHub = false
-    /// The device whose removal waits for confirmation, and from where.
+    /// The device whose removal waits for confirmation.
+    var removing: KnownDevice?
+    /// A machine that a device is no longer to use, once that is confirmed.
     var revoking: Revocation?
-    /// The device whose rename sheet is showing.
-    var renamingDevice: PairedDevice?
+    /// What has its rename sheet showing.
+    var renaming: Renaming?
 
     struct Revocation: Identifiable {
-        let device: PairedDevice
-        let machines: [DeviceMachine]
+        let device: KnownDevice
+        let use: KnownDevice.Use
         var id: String { device.id }
+    }
+
+    enum Renaming: Identifiable {
+        case device(KnownDevice)
+        /// This very Mac's hub.
+        case machine(HubSession)
+
+        var id: String {
+            switch self {
+            case .device(let device): device.id
+            case .machine(let machine): machine.id.uuidString
+            }
+        }
+    }
+
+    /// Machines whose sessions the user does not want to see here: their logins
+    /// are kept, and nothing connects to them.
+    private(set) var resting: [RestingMachine] = []
+
+    struct RestingMachine: Identifiable {
+        let id: UUID
+        var customName: String?
+        var hubName: String?
+        var name: String { customName ?? hubName ?? "Machine" }
     }
 
     /// A hub's refusal or failure, in its own words.
@@ -143,6 +171,10 @@ final class AppModel {
     /// Whether the user let the app notify them, as last looked at; `nil`
     /// before that, and outside an app bundle.
     private(set) var notificationPermission: NotificationPermission?
+    /// The user did not turn notifications off in the app itself.
+    private var wantsNotifications: Bool {
+        didSet { defaults.set(wantsNotifications, forKey: DefaultsKey.wantsNotifications) }
+    }
 
     enum NotificationPermission {
         case notAsked, allowed, denied
@@ -150,6 +182,15 @@ final class AppModel {
 
     /// This Mac's own end of the way to other machines, one for the app.
     @ObservationIgnored let device: Device
+    /// The same with the key earlier versions kept in the Keychain, for the
+    /// logins that were brought over from there.
+    @ObservationIgnored private var earlierDevice: (key: Data, device: Device)?
+    /// The machine this Mac is itself, as its devices were told last.
+    @ObservationIgnored private var ownMachine: String?
+    /// The machines whose login is being brought over.
+    private(set) var bringingOver: Set<UUID> = []
+    /// The Keychain has none for these.
+    private(set) var notInKeychain: Set<UUID> = []
     /// Why the key machines know this Mac by could not be read. No machine is
     /// added meanwhile: its login would be worth nothing the next time.
     @ObservationIgnored private var keyFailure: (any Error)?
@@ -173,25 +214,32 @@ final class AppModel {
 
     init() {
         language = AppLanguage.stored
-        themeChoice = ThemeChoice.stored
         showsUsage = defaults.object(forKey: DefaultsKey.showsUsage) as? Bool ?? true
-        visibleNearby = defaults.object(forKey: DefaultsKey.visibleNearby) as? Bool ?? true
+        findsNearby = defaults.bool(forKey: DefaultsKey.findsNearby)
+        wantsNotifications =
+            defaults.object(forKey: DefaultsKey.wantsNotifications) as? Bool ?? true
         do {
-            device = try Device(key: SecretStore.deviceKey())
+            device = try Device(key: SecretStore.own.deviceKey(orMake: generateDeviceKey))
         } catch {
             keyFailure = error
             device = try! Device(key: generateDeviceKey())
         }
-        themeChoice.apply()
         for record in loadRecords() {
             hosts[record.id] = record.host
             answeredAt[record.id] = record.answeredAt
-            machines.append(
-                session(record.id, named: record.name, hub: record.hubName))
+            if record.rests == true {
+                resting.append(
+                    RestingMachine(
+                        id: record.id, customName: record.name, hubName: record.hubName))
+            } else {
+                machines.append(session(record.id, named: record.name, hub: record.hubName))
+            }
         }
+        welcoming = machines.isEmpty && resting.isEmpty
         localMachine = defaults.string(forKey: DefaultsKey.localMachine).flatMap(UUID.init)
         machines.forEach(observe)
-        localConnection?.setVisible(visibleNearby)
+        localConnection?.setVisible(findsNearby)
+        tellOwnMachine()
         let off = Set(defaults.stringArray(forKey: DefaultsKey.notificationsOff) ?? [])
         notified = Set(NotificationKind.allCases.filter { !off.contains($0.rawValue) })
         planner = NotificationPlanner(
@@ -200,7 +248,6 @@ final class AppModel {
             self?.respond(to: id, about: target, with: response)
         }
         notifier.isInFront = { [weak self] target in self?.inFront.contains(target) ?? false }
-        if !machines.isEmpty { askNotificationPermission() }
         // What the user has in front of them changes with the app's and
         // the window's focus too.
         observers = [
@@ -233,6 +280,7 @@ final class AppModel {
         guard !started else { return }
         started = true
         desk.start()
+        await refreshNotificationPermission()
         await localHub.launch()
         // An update replaces the hub, and the connection may have met the one
         // before, for which it waits long.
@@ -259,7 +307,9 @@ final class AppModel {
     }
 
     private func session(_ id: UUID, named name: String?, hub: String? = nil) -> HubSession {
-        let login = SecretStore.logins.text(id)
+        let access = SecretStore.own.access(to: id)
+        let login = access?.login
+        let device = access.flatMap(owner) ?? device
         return if let host = hosts[id] {
             HubSession(
                 id: id, customName: name, hubName: hub, login: login, host: host, device: device,
@@ -271,6 +321,16 @@ final class AppModel {
         }
     }
 
+    /// The device a login belongs to.
+    private func owner(of access: SecretStore.Access) -> Device? {
+        guard let key = access.key else { return device }
+        if let earlierDevice, earlierDevice.key == key { return earlierDevice.device }
+        guard let device = try? Device(key: key) else { return nil }
+        device.setMachine(id: ownMachine)
+        earlierDevice = (key, device)
+        return device
+    }
+
     /// The hub on this Mac runs behind it, not elsewhere.
     func isThisMac(_ machine: HubSession) -> Bool {
         machine.isLocal || machine.id == localMachine
@@ -280,7 +340,7 @@ final class AppModel {
     func host(of machine: HubSession) -> String? { hosts[machine.id] }
 
     /// Connects to the machine a login leads to; through `ssh`, when it is
-    /// one of a `host`. The login goes to the keychain before anything
+    /// one of a `host`. The login is kept before anything
     /// connects, so a machine never exists without it. One the app has
     /// already, also as `known`, keeps its name and takes the new login. A new
     /// one that is `called` like another gets a number behind its name.
@@ -290,17 +350,18 @@ final class AppModel {
     ) throws -> HubSession {
         // Says so when it is no login at all.
         _ = try loginMachineId(login: login)
+        if known == nil { wake(machineOf: login) }
         let known = known ?? machine(of: login)
         // The hub beside the app is reached best as it is.
         if let known, known.isLocal, !loginIsLocal(login: login) { return known }
         let id = known?.id ?? UUID()
-        try SecretStore.logins.save(login, for: id)
+        try SecretStore.own.save(.init(login: login), for: id)
         hosts[id] = host
         if let known {
             if let host {
                 try known.connect(login: login, host: host)
             } else {
-                try known.connect(login: login)
+                try known.connect(login: login, device: device)
             }
             saveRecords()
             desk.machinesChanged()
@@ -312,8 +373,53 @@ final class AppModel {
         machines.append(machine)
         saveRecords()
         desk.machinesChanged()
-        askNotificationPermission()
         return machine
+    }
+
+    /// Whether the login of a machine may still be where earlier versions
+    /// kept it.
+    func mayBringOver(_ machine: HubSession) -> Bool {
+        machine.state == .loginMissing && !isThisMac(machine)
+            && !notInKeychain.contains(machine.id)
+    }
+
+    /// Takes the login of a machine out of the Keychain, for which macOS may
+    /// ask the user: nothing else in the app reads it.
+    func bringOver(_ machine: HubSession) {
+        let id = machine.id
+        guard bringingOver.insert(id).inserted else { return }
+        Task {
+            defer { bringingOver.remove(id) }
+            await report {
+                do {
+                    let login = try await EarlierKeychain.login(of: id)
+                    var access = SecretStore.Access(login: login)
+                    // `ssh` leads there whatever key this Mac has.
+                    if self.hosts[id] == nil {
+                        let brought = self.machines.lazy
+                            .compactMap { SecretStore.own.access(to: $0.id)?.key }.first
+                        access.key =
+                            if let brought { brought } else {
+                                try await EarlierKeychain.deviceKey()
+                            }
+                    }
+                    // Connected to anew, or removed, while macOS asked.
+                    guard machine.state == .loginMissing, self.machine(id: id) != nil else {
+                        return
+                    }
+                    try SecretStore.own.save(access, for: id)
+                    if let host = self.hosts[id] {
+                        try machine.connect(login: login, host: host)
+                    } else if let owner = self.owner(of: access) {
+                        try machine.connect(login: login, device: owner)
+                    }
+                    self.desk.machinesChanged()
+                } catch let failure as EarlierKeychain.Failure where failure.isMissing {
+                    self.notInKeychain.insert(id)
+                    throw failure
+                }
+            }
+        }
     }
 
     /// Throws while no machine can be added: this Mac's key is not known.
@@ -362,6 +468,15 @@ final class AppModel {
         desk.addMachine(link: url.absoluteString)
     }
 
+    /// This Mac's hub says it to the others, so that both are one device there.
+    private func tellOwnMachine() {
+        let own = localConnection?.machineId
+        guard own != ownMachine else { return }
+        ownMachine = own
+        device.setMachine(id: own)
+        earlierDevice?.device.setMachine(id: own)
+    }
+
     func rename(_ machine: HubSession, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         machine.customName = name.isEmpty ? nil : name
@@ -369,26 +484,66 @@ final class AppModel {
         desk.machinesChanged()
     }
 
-    func remove(_ machine: HubSession) {
-        machine.disconnect()
-        plan { $0.machineGone(machine.id) }
-        SecretStore.logins.remove(machine.id)
-        machines.removeAll { $0.id == machine.id }
+    /// Forgets a machine here. What it knows of this Mac stays there.
+    func forget(_ machine: HubSession) {
+        SecretStore.own.remove(machine.id)
         hosts[machine.id] = nil
         answeredAt[machine.id] = nil
+        takeOut(machine)
+        if localMachine == machine.id { localMachine = nil }
+    }
+
+    /// Whether the sessions of a machine show here.
+    func setShows(_ id: UUID, _ on: Bool) {
+        if on {
+            guard let at = resting.firstIndex(where: { $0.id == id }) else { return }
+            let known = resting.remove(at: at)
+            let machine = session(id, named: known.customName, hub: known.hubName)
+            observe(machine)
+            machines.append(machine)
+            saveRecords()
+            desk.machinesChanged()
+        } else if let machine = machine(id: id) {
+            resting.append(
+                RestingMachine(
+                    id: id, customName: machine.customName, hubName: machine.hubName))
+            takeOut(machine)
+        }
+    }
+
+    /// Joining a machine anew that rests here takes its place, not another.
+    private func wake(machineOf login: String) {
+        guard let identity = try? loginMachineId(login: login),
+            let known = resting.first(where: { self.identity(of: $0) == identity })
+        else { return }
+        setShows(known.id, true)
+    }
+
+    private func identity(of machine: RestingMachine) -> String? {
+        SecretStore.own.access(to: machine.id).flatMap { storedMachineId(login: $0.login) }
+    }
+
+    private func takeOut(_ machine: HubSession) {
+        machine.disconnect()
+        plan { $0.machineGone(machine.id) }
+        machines.removeAll { $0.id == machine.id }
         answering.remove(machine.id)
         saveRecords()
         notices.removeAll { $0.machine == machine.id }
+        agents.forget(machine.id)
         desk.machineReset(machine.id)
         desk.machinesChanged()
-        if localMachine == machine.id { localMachine = nil }
         updateBadge()
     }
 
     private func observe(_ machine: HubSession) {
         machine.onChange = { [weak self, weak machine] in
             guard let self else { return }
-            if let machine { self.noteAnswer(of: machine) }
+            if let machine {
+                self.noteAnswer(of: machine)
+                self.agents.sessionsChanged(on: machine)
+            }
+            self.tellOwnMachine()
             self.updateBadge()
             self.desk.machinesChanged()
         }
@@ -439,42 +594,113 @@ final class AppModel {
 
     // MARK: - Devices
 
-    /// What may reach the machines this app controls, one list for all of
-    /// them, without the app itself.
-    var pairedDevices: [PairedDevice] {
-        PairedDevice.merging(
-            machines.compactMap { machine in
-                guard let devices = machine.devices else { return nil }
-                return (
-                    DeviceMachine(id: machine.id, name: machine.name),
-                    devices.filter { !$0.this }.map(ListedDevice.init)
-                )
+    /// The user's computers and phones apart from this Mac, one entry each
+    /// however they are connected with it.
+    var devices: [KnownDevice] {
+        let own = machines.map { machine in
+            DeviceMachine(
+                id: machine.id, name: machine.name, identity: machine.machineId,
+                isHere: isThisMac(machine))
+        }
+        let rest = resting.map {
+            DeviceMachine(id: $0.id, name: $0.name, identity: identity(of: $0))
+        }
+        return KnownDevice.all(
+            machines: own + rest,
+            reached: Set(machines.filter { $0.state == .connected }.map(\.id)),
+            lists: zip(machines, own).compactMap { machine, listed in
+                machine.devices.map {
+                    (listed, $0.filter { !$0.this }.map(ListedDevice.init))
+                }
             })
+    }
+
+    /// The entry of a machine there.
+    func device(of machine: HubSession) -> KnownDevice? {
+        devices.first { $0.machine?.id == machine.id }
+    }
+
+    /// Whether the sessions of a device show here.
+    func shows(_ device: KnownDevice) -> Bool {
+        device.machine.flatMap { machine(id: $0.id) } != nil
     }
 
     func refreshDevices() async {
         for machine in machines { await machine.refreshDevices() }
     }
 
-    /// Removes the device from each of `machines`.
+    /// Takes the use of one machine away from a device.
     func revoke(_ revocation: Revocation) {
-        eachMachine(revocation.machines) { try await $0.revoke(device: revocation.device.name) }
-    }
-
-    func rename(_ device: PairedDevice, to name: String) {
-        eachMachine(device.machines) { try await $0.rename(device: device.name, to: name) }
-    }
-
-    private func eachMachine(
-        _ machines: [DeviceMachine], _ change: @escaping (HubSession) async throws -> Void
-    ) {
+        guard let machine = machine(id: revocation.use.machine.id) else { return }
         Task {
-            for machine in machines {
-                guard let session = self.machine(id: machine.id) else { continue }
-                await report { try await change(session) }
-            }
+            await report { try await machine.revoke(device: revocation.use.name) }
             // Whether there is a phone among them is the desk's to know.
             desk.machinesChanged()
+        }
+    }
+
+    /// Ends all there is between a device and this app: what it may use, and
+    /// that its sessions show here, on its side as well.
+    func remove(_ device: KnownDevice) {
+        if settingsDetail == .device(device.id) { showSettings(detail: nil) }
+        Task {
+            for use in device.uses {
+                guard let machine = machine(id: use.machine.id) else { continue }
+                await report { try await machine.revoke(device: use.name) }
+            }
+            guard let own = device.machine else { return desk.machinesChanged() }
+            var told = false
+            if let machine = machine(id: own.id) {
+                told = await leave(machine)
+                forget(machine)
+            } else {
+                SecretStore.own.remove(own.id)
+                hosts[own.id] = nil
+                answeredAt[own.id] = nil
+                resting.removeAll { $0.id == own.id }
+                saveRecords()
+            }
+            guard !told else { return }
+            desk.say(
+                language.resolved.t(
+                    "Removed here. \(device.name) could not be reached; it still lists this Mac.",
+                    "ここからは削除しました。\(device.name)につながらないため、相手側にはこのMacの登録が残っています。"))
+        }
+    }
+
+    /// Has a machine forget this Mac. Whether it does.
+    private func leave(_ machine: HubSession) async -> Bool {
+        if machine.state == .rejected { return true }
+        guard machine.state == .connected, machine.control,
+            let own = machine.devices?.first(where: \.this)
+        else { return false }
+        do {
+            try await machine.revoke(device: own.name)
+            return true
+        } catch HubError.Closed {
+            // With the login its connection ends, sometimes before the answer.
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Gives a device another name, here and on every machine it may use.
+    func rename(_ device: KnownDevice, to name: String) {
+        if let id = device.machine?.id {
+            if let machine = machine(id: id) {
+                rename(machine, to: name)
+            } else if let at = resting.firstIndex(where: { $0.id == id }) {
+                resting[at].customName = name.isEmpty ? nil : name
+                saveRecords()
+            }
+        }
+        guard !name.isEmpty else { return }
+        Task {
+            for use in device.uses where use.name != name {
+                guard let machine = machine(id: use.machine.id) else { continue }
+                await report { try await machine.rename(device: use.name, to: name) }
+            }
         }
     }
 
@@ -494,14 +720,6 @@ final class AppModel {
         }
     }
 
-    func startHub() {
-        changeHub { try await self.localHub.start() }
-    }
-
-    func stopHub() {
-        changeHub { try await self.localHub.stop() }
-    }
-
     func setHubStartsAtLogin(_ atLogin: Bool) {
         changeHub { try await self.localHub.setStartsAtLogin(atLogin) }
     }
@@ -519,7 +737,7 @@ final class AppModel {
         changeHub {
             if endingSessions { try await self.localHub.endSessions() }
             try await self.localHub.uninstall()
-            if let machine = self.localMachine.flatMap(self.machine(id:)) { self.remove(machine) }
+            if let machine = self.localMachine.flatMap(self.machine(id:)) { self.forget(machine) }
         }
     }
 
@@ -543,9 +761,11 @@ final class AppModel {
     }
 
     /// The hub here changed under the app: it listens elsewhere, or the
-    /// keychain lost the login. Nobody has to say yes to that.
+    /// login is gone. Nobody has to say yes to that.
     private func joinAgainIfNeeded() async {
-        guard localHub.canPair, let machine = localConnection else { return }
+        // Joining would start one the user has stopped.
+        guard localHub.canPair, localHub.state != .stopped, let machine = localConnection
+        else { return }
         switch machine.state {
         case .loginOutdated, .loginMissing: try? await joinLocalHub()
         default: break
@@ -559,16 +779,18 @@ final class AppModel {
         Task {
             await localHub.perform(change)
             localConnection?.reconnect()
+            await joinAgainIfNeeded()
         }
     }
 
     /// Has the hub on this Mac let the app in. Its own program makes the
-    /// login, which goes into the keychain; nobody sees it.
+    /// login; nobody sees it.
     private func joinLocalHub() async throws {
         let login = try await localHub.join()
         let machine = try connect(login: login, known: localConnection)
         localMachine = machine.id
-        machine.setVisible(visibleNearby)
+        machine.setVisible(findsNearby)
+        tellOwnMachine()
     }
 
     // MARK: - Sessions
@@ -616,11 +838,23 @@ final class AppModel {
             }
     }
 
-    /// Asks the user to let the app notify them, the first time.
-    func askNotificationPermission() {
+    /// Whether the app notifies the user: macOS lets it, and the user did not
+    /// turn it off here.
+    var notifies: Bool { wantsNotifications && notificationPermission == .allowed }
+
+    /// Turning them on is what has macOS ask the user, the first time.
+    func setNotifies(_ on: Bool) {
+        wantsNotifications = on
+        guard on else { return }
         Task {
-            await notifier.requestAuthorization()
             await refreshNotificationPermission()
+            switch notificationPermission {
+            case .notAsked:
+                await notifier.requestAuthorization()
+                await refreshNotificationPermission()
+            case .denied: NSWorkspace.shared.open(UserNotifier.systemSettings)
+            case .allowed, nil: break
+            }
         }
     }
 
@@ -655,7 +889,8 @@ final class AppModel {
         effects += event(&planner)
         for effect in effects {
             switch effect {
-            case .post(let note): notifier.post(note, sound: sound(for: note))
+            case .post(let note):
+                notifier.post(note, shown: wantsNotifications, sound: sound(for: note))
             case .withdraw(let ids): notifier.withdraw(ids)
             case .readQuestion(let machine, let session): readQuestion(of: session, on: machine)
             case .seenNotice(let machine, let notice): self.machine(id: machine)?.seenNotice(notice)
@@ -797,8 +1032,8 @@ final class AppModel {
 
     // MARK: - Persistence
 
-    /// What is remembered about a machine outside the keychain. The login
-    /// itself is never written here.
+    /// What is remembered about a machine beside its login, which is never
+    /// written here.
     private struct MachineRecord: Codable {
         let id: UUID
         var name: String?
@@ -808,12 +1043,16 @@ final class AppModel {
         var host: String?
         /// When it last answered.
         var answeredAt: Date?
+        /// Its sessions do not show here.
+        var rests: Bool?
     }
 
     private enum DefaultsKey {
         static let machines = "machines"
         static let localMachine = "localMachine"
-        static let visibleNearby = "visibleNearby"
+        static let findsNearby = "findsNearby"
+        /// Off when the user turned notifications off in the app.
+        static let wantsNotifications = "notifications"
         /// The kinds of notification switched off on this device.
         static let notificationsOff = "notificationsOff"
         /// Whether the sidebar shows the engines' usage windows.
@@ -831,6 +1070,11 @@ final class AppModel {
                 id: $0.id, name: $0.customName, hubName: $0.hubName, host: hosts[$0.id],
                 answeredAt: $0.state == .connected ? Date() : answeredAt[$0.id])
         }
+            + resting.map {
+                MachineRecord(
+                    id: $0.id, name: $0.customName, hubName: $0.hubName, host: hosts[$0.id],
+                    answeredAt: answeredAt[$0.id], rests: true)
+            }
         defaults.set(try? JSONEncoder().encode(records), forKey: DefaultsKey.machines)
         keptNames = machines.reduce(into: [:]) { $0[$1.id] = $1.hubName }
     }
@@ -839,7 +1083,8 @@ final class AppModel {
 extension ListedDevice {
     init(_ device: DeviceInfo) {
         self.init(
-            name: device.name, kind: Kind(device.kind), control: device.control,
+            name: device.name, kind: Kind(device.kind), key: device.id, machine: device.machine,
+            control: device.control,
             lastSeen: device.lastSeen.map { Date(timeIntervalSince1970: TimeInterval($0)) },
             connected: device.connected)
     }

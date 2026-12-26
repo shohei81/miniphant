@@ -261,7 +261,7 @@ fi
 
 if [ "$service" = no ]; then
     if [ $os = macos ] && [ "$app" = yes ]; then
-        say "Open Miniphant and choose Run the hub: the app runs the hub on this Mac from then on."
+        say "Open Miniphant and turn on Run agents on this Mac: the app runs the hub from then on."
     else
         say "Start the hub with: $bin/mphd"
     fi

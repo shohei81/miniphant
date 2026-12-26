@@ -21,19 +21,21 @@ private final class Bench {
         view.actions = ComposerActions(
             written: { [unowned self] in written.append("\($0)|\($1)") },
             compose: { [unowned self] in composed.append("\($0) \($1)") }, ground: {},
-            offer: { _ in }, send: {}, attach: {}, detach: { _ in },
+            offer: { _ in }, send: {}, attach: {}, detach: { _ in }, open: { _ in },
             drop: { [unowned self] in dropped += $0 })
     }
 
     func show(
         _ text: String, revision: UInt32, cursor: UInt32, insert: Bool, selected: DeskSpan? = nil,
-        focused: Bool = true
+        focused: Bool = true, session: String? = nil
     ) {
         view.show(
             DeskComposer(
                 text: text, revision: revision, cursor: cursor, selected: selected,
                 insert: insert, placeholder: "", attachments: [], about: [], working: false,
-                offers: nil), focused: focused, theme: .light)
+                offers: nil),
+            of: session.map { DeskSessionRef(machine: "m", session: $0) }, focused: focused,
+            theme: .light)
     }
 
     func settle() async {
@@ -84,6 +86,49 @@ private final class Bench {
     bench.type("漢")
     #expect(bench.written.last == "漢|1")
     #expect(!DeskField.isComposing(in: bench.window))
+}
+
+/// The first words are written while the agent starts: when it is there, and
+/// when it says what stands in its own field, half a word must go on.
+@MainActor
+@Test func aWordBeingComposedOutlivesTheStartOfItsSession() async {
+    let bench = Bench()
+    bench.show("", revision: 0, cursor: 0, insert: true)
+    await bench.settle()
+    bench.type("これは")
+    let none = NSRange(location: NSNotFound, length: 0)
+    bench.view.setMarkedText(
+        "にほんg", selectedRange: NSRange(location: 4, length: 0), replacementRange: none)
+    bench.show("これは", revision: 0, cursor: 3, insert: true, session: "1")
+    bench.show("別の文", revision: 5, cursor: 3, insert: true, session: "1")
+    #expect(bench.view.string == "これはにほんg")
+    #expect(DeskField.isComposing(in: bench.window))
+    bench.type("日本語")
+    #expect(bench.view.string == "これは日本語")
+    #expect(bench.written.last == "これは日本語|6")
+    // The desk repeats that; nothing of what it said meanwhile comes back.
+    bench.show("これは日本語", revision: 5, cursor: 6, insert: true, session: "1")
+    #expect(bench.view.string == "これは日本語")
+
+    // Another session in the same window has a message of its own, also when
+    // both were changed equally often.
+    bench.view.setMarkedText(
+        "か", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+    bench.show("two", revision: 5, cursor: 3, insert: true, session: "2")
+    #expect(bench.view.string == "two" && !bench.view.hasMarkedText())
+}
+
+@MainActor
+@Test func aMessageSentByClickTakesTheHalfWordAlong() async {
+    let bench = Bench()
+    bench.show("", revision: 0, cursor: 0, insert: true)
+    await bench.settle()
+    bench.view.setMarkedText(
+        "はい", selectedRange: NSRange(location: 2, length: 0),
+        replacementRange: NSRange(location: NSNotFound, length: 0))
+    bench.view.finishComposing()
+    #expect(!bench.view.hasMarkedText())
+    #expect(bench.written.last == "はい|2")
 }
 
 @MainActor
@@ -177,7 +222,8 @@ private final class Bench {
 
 @Test func whatWasSentShowsUntilTheConversationHasIt() {
     func said(_ seq: UInt64, _ role: ChatRole) -> ChatMessage {
-        ChatMessage(seq: seq, at: 0, role: role, text: "", done: true, failed: false, step: nil)
+        ChatMessage(seq: seq, at: 0, role: role, text: "", done: true, failed: false, step: nil,
+            files: [])
     }
     let sent = ["one", "two"].map { DeskModel.SentMessage(text: $0, after: 4) }
     func missing(_ messages: [ChatMessage], working: Bool = true) -> [String] {

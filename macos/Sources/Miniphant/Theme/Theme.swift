@@ -74,8 +74,15 @@ struct Theme: Hashable, Sendable {
     static let dark = Theme(ownColors(dark: true))
 
     /// From the colours of a terminal, whose `ansi` are all 16.
-    init(_ colors: TerminalColors, mono: MonoFont = MonoFont()) {
-        let palette = colorPalette(colors: colors)
+    init(_ colors: TerminalColors) {
+        self.init(colors, colorPalette(colors: colors), mono: MonoFont())
+    }
+
+    init(_ look: DeskLook) {
+        self.init(look.colors, look.palette, mono: MonoFont(family: look.font))
+    }
+
+    private init(_ colors: TerminalColors, _ palette: ColorPalette, mono: MonoFont) {
         magenta = Color(rgb: palette.magenta)
         cyan = Color(rgb: colors.ansi[6])
         isDark = palette.dark
@@ -144,7 +151,7 @@ struct MonoFont: Hashable, Sendable {
     }
 }
 
-/// Which theme the app wears: the system's, or one chosen in Settings.
+/// Whether the app is light or dark, by the names the configuration file has.
 enum ThemeChoice: String, CaseIterable, Identifiable {
     case system, light, dark
 
@@ -157,16 +164,6 @@ enum ThemeChoice: String, CaseIterable, Identifiable {
         case .dark: lang.t("Dark", "ダーク")
         }
     }
-
-    private static let key = "theme"
-
-    /// The stored choice; the system's appearance until one is made.
-    static var stored: ThemeChoice {
-        UserDefaults.standard.string(forKey: key).flatMap(ThemeChoice.init) ?? .system
-    }
-
-    /// Remembers the choice of the settings.
-    func store() { UserDefaults.standard.set(rawValue, forKey: Self.key) }
 
     /// Gives the whole app its appearance, so the platform's own menus,
     /// sheets and text selection follow.
@@ -195,34 +192,13 @@ extension EnvironmentValues {
     }
 }
 
-/// The theme for a light and for a dark window. A terminal theme may be the
-/// same for both.
-struct Themes: Equatable, Sendable {
-    var light = Theme.light
-    var dark = Theme.dark
-}
-
-private struct ThemesKey: EnvironmentKey {
-    static let defaultValue = Themes()
-}
-
-extension EnvironmentValues {
-    /// What `Themed` chooses from, set once outside of it.
-    var themes: Themes {
-        get { self[ThemesKey.self] }
-        set { self[ThemesKey.self] = newValue }
-    }
-}
-
-/// Gives its content the theme of the appearance it is shown in. The window
-/// has one at its root; so does every sheet, which is a window of its own.
+/// Gives its content the theme of the app. The window has one at its root; so
+/// does every sheet, which is a window of its own.
 struct Themed<Content: View>: View {
     @ViewBuilder let content: Content
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.themes) private var themes
 
     var body: some View {
-        let theme = colorScheme == .dark ? themes.dark : themes.light
+        let theme = Look.shared.theme
         content
             .environment(\.theme, theme)
             // A terminal theme may be dark on a light system.
@@ -336,6 +312,8 @@ enum Radius {
     static let small: CGFloat = 4
     /// Rows, tabs, buttons, fields, wells of code.
     static let row: CGFloat = 8
+    /// What stands in a card: the row the keyboard is on, a theme's tile.
+    static let field: CGFloat = 12
     /// Panels, cards, sheets, your message.
     static let panel: CGFloat = 16
 }

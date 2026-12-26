@@ -1,10 +1,12 @@
 import Foundation
 import HubSession
 
-/// The Mac's part of every hub session: logins live in the keychain.
+/// The Mac's part of every hub session: where logins are kept.
 struct MacSession: HubSessionDelegate {
     func keep(_ login: String, for machine: UUID) {
-        try? SecretStore.logins.save(login, for: machine)
+        // The same device has it, only the way to the machine is another.
+        let key = SecretStore.own.access(to: machine)?.key
+        try? SecretStore.own.save(.init(login: login, key: key), for: machine)
     }
 
     var notPaired: String {

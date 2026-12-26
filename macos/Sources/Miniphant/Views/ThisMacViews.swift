@@ -4,298 +4,141 @@ import HubSession
 import MphantFFI
 import SwiftUI
 
-// MARK: - First run
-
-/// What an empty window shows while there is no machine: the offer to run a hub
-/// on this Mac, said in one sentence.
-struct FirstRunView: View {
-    @Environment(\.appLanguage) private var lang
+/// The page of the first start, in place of the windows: nothing on it has to
+/// be done, and all of it counts at once.
+struct WelcomeView: View {
     let model: AppModel
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.theme) private var theme
+
+    private static let width: CGFloat = 640
+
+    var body: some View {
+        let ready = model.machines.contains { $0.state == .connected && $0.control }
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: Space.x12) {
+                    Icon(.miniphant, size: 32)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(lang.t("Welcome to Miniphant", "Miniphantへようこそ"))
+                            .text(.title, .semibold)
+                            .accessibilityAddTraits(.isHeader)
+                        DetailText(
+                            lang.t(
+                                "Nothing here is required. All of it is in Settings, too.",
+                                "どれも任意です。あとから「設定」で変更できます。"))
+                    }
+                }
+                .padding(.top, Space.x24)
+                .padding(.bottom, Space.x4)
+                RowPageView(
+                    page: model.welcomeRows,
+                    active: model.settings == nil && model.desk.shown.picker == nil
+                        && !model.desk.shown.sidebar.focused)
+            }
+            .frame(maxWidth: Self.width)
+            .padding(.horizontal, Space.x24)
+            Line()
+            HStack {
+                DetailText(
+                    ready
+                        ? ""
+                        : lang.t(
+                            "Run agents on this Mac, or add a machine, to start.",
+                            "このMacでエージェントを動かすか、マシンを追加すると始められます。"))
+                Spacer()
+                Button {
+                    model.desk.run("agent.new")
+                } label: {
+                    HStack(spacing: Space.x8) {
+                        Text(lang.t("Start", "はじめる"))
+                        if let keys = model.desk.keys(of: "agent.new") { KeyText(keys: keys) }
+                    }
+                }
+                .buttonStyle(.pill(ready ? .primary : .normal))
+                .focusable(false)
+                .disabled(!ready)
+            }
+            .frame(maxWidth: Self.width)
+            .frame(height: 56)
+            .padding(.horizontal, Space.x24)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .task { await watch() }
+        .onReceive(
+            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+        ) { _ in
+            Task { await model.refreshNotificationPermission() }
+        }
+    }
+
+    private func watch() async {
+        await model.refreshNotificationPermission()
+        while !Task.isCancelled {
+            await model.localHub.poll()
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+}
+
+/// The vendor's own command that signs in to an agent or installs it, in its
+/// terminal over whatever asked for it.
+struct SetUpView: View {
+    let model: AppModel
+    let setUp: Agents.SetUp
+    @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
 
     var body: some View {
-        let hub = model.localHub
-        VStack(spacing: Space.x16) {
-            VStack(spacing: Space.x4) {
-                Text(title)
-                    .text(.header, .semibold)
-                    .accessibilityAddTraits(.isHeader)
-                Text(sentence)
-                    .text(.body)
-                    .foregroundStyle(theme.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+        let title =
+            setUp.step == .install
+            ? lang.t("Install \(setUp.title)", "\(setUp.title)をインストール")
+            : lang.t("Sign in to \(setUp.title)", "\(setUp.title)にサインイン")
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: Space.x6) {
+                AgentMark(icon: agentIcon(harness: setUp.harness) ?? "", size: Size.smallIcon)
+                Text(title).font(TextStyle.detail.font(.semibold))
+                Spacer()
+                Button {
+                    model.closeSetUp()
+                } label: {
+                    KeyLabel(keys: "⌃W C")
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .accessibilityLabel(lang.t("Close", "閉じる"))
             }
-            HStack(spacing: Space.x8) {
-                Button(lang.t("Add another machine", "別のマシンを追加")) { model.desk.run("machine.add") }
-                    .buttonStyle(.pill)
-                Button(action) { model.setUpThisMac() }
-                    .buttonStyle(.pill(.primary))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(hub.busy)
-            }
-            // A line's room is kept, so what is said in it moves nothing.
+            .foregroundStyle(theme.secondary)
+            .frame(height: Size.row)
             Group {
-                if hub.busy {
-                    LoadingLine(text: lang.t("Starting the hub", "ハブを起動中"))
-                } else if let failure = hub.failure {
-                    ErrorLine(message: failure)
-                        .multilineTextAlignment(.center)
+                if let problem = setUp.problem ?? setUp.terminal?.problem {
+                    ErrorLine(message: problem)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                } else if let terminal = setUp.terminal {
+                    TerminalView(terminal: terminal, part: .rows(from: 0), room: Agents.room)
+                } else {
+                    LoadingLine(text: lang.t("Starting", "起動中"))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .frame(minHeight: TextStyle.body.lineHeight)
+            .frame(width: Agents.room.width, height: Agents.room.height)
+            .padding(.bottom, Space.x12)
         }
-        .frame(maxWidth: Size.sheet)
-        .padding(Space.x24)
+        .padding(.horizontal, Space.x12)
+        .fixedSize()
+        .panel(floats: true, ground: theme.background)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task { await hub.poll() }
-    }
-
-    private var title: String {
-        switch model.localHub.state {
-        case .absent: lang.t("Run Miniphant on this Mac", "このMacでMiniphantを実行")
-        case .foreign: lang.t("A hub runs on this Mac", "このMacでハブが動作しています")
-        case .stopped, .starting, .running:
-            lang.t("A hub is set up on this Mac", "このMacにはハブが設定されています")
-        }
-    }
-
-    private var sentence: String {
-        switch model.localHub.state {
-        case .absent:
-            lang.t(
-                "Your sessions live in a hub: a small program that keeps running in the background on this Mac and starts when you log in.",
-                "セッションはハブで管理されます。ハブはログイン時に起動し、このMacのバックグラウンドで動作します。")
-        case .foreign:
-            lang.t(
-                "It was started outside Miniphant. The app connects to it and leaves it as it is.",
-                "Miniphantの外で起動されています。アプリは設定を変更せずに接続します。")
-        case .stopped, .starting, .running:
-            lang.t(
-                "The app connects to it, and starts it if it is stopped.",
-                "アプリがハブに接続し、停止中なら起動します。")
-        }
-    }
-
-    private var action: String {
-        model.localHub.state == .absent
-            ? lang.t("Run the hub", "ハブを起動") : lang.t("Connect", "接続")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(.isModal)
     }
 }
 
-// MARK: - Settings › Machines
-
-/// This Mac: whether others nearby find it, whether its hub runs and starts at
-/// login, and the way to take that off again.
-struct ThisMacSection: View {
-    @Environment(\.appLanguage) private var lang
-    @Bindable var model: AppModel
-
-    var body: some View {
-        let hub = model.localHub
-        VStack(alignment: .leading, spacing: Space.x8) {
-            SettingsSection(label: lang.t("This Mac", "このMac")) {
-                if model.localConnection != nil {
-                    SettingsRow(
-                        icon: .radio, label: lang.t("Visible nearby", "近くのパソコンに表示"),
-                        detail: lang.t(
-                            "Computers on the same network find it while Miniphant is open, and may ask to connect",
-                            "Miniphantを開いているあいだ、同じネットワークのパソコンから見つけて接続を求められます")
-                    ) {
-                        Switch(
-                            label: lang.t("Visible nearby", "近くのパソコンに表示"),
-                            isOn: $model.visibleNearby)
-                    }
-                }
-                switch hub.state {
-                case .absent:
-                    SettingsRow(
-                        icon: .server,
-                        label: lang.t("Hub", "ハブ"),
-                        detail: lang.t(
-                            "Not set up. It keeps your sessions, in the background",
-                            "未設定です。バックグラウンドでセッションを管理します")
-                    ) {
-                        HubButton(title: lang.t("Set up", "設定する"), hub: hub) {
-                            model.setUpThisMac()
-                        }
-                    }
-                case .foreign:
-                    SettingsRow(
-                        icon: .server,
-                        label: lang.t("Hub", "ハブ"),
-                        detail: lang.t(
-                            "Running, started outside Miniphant", "実行中（Miniphantの外で起動）")
-                    ) {
-                        if model.localConnection == nil {
-                            HubButton(title: lang.t("Connect", "接続"), hub: hub) {
-                                model.setUpThisMac()
-                            }
-                        }
-                    }
-                case .stopped, .starting, .running:
-                    SettingsRow(icon: .server, label: lang.t("Hub", "ハブ"), detail: status) {
-                        if hub.state == .stopped {
-                            HubButton(title: lang.t("Start", "起動"), hub: hub) { model.startHub() }
-                        } else {
-                            HubButton(title: lang.t("Stop", "停止"), hub: hub) { model.stopHub() }
-                        }
-                    }
-                    SettingsRow(
-                        icon: .power,
-                        label: lang.t("Start at login", "ログイン時に起動"),
-                        detail: lang.t(
-                            "Other devices then reach this Mac's sessions without the app",
-                            "アプリを開かなくても、ほかのデバイスからこのMacのセッションに接続できます")
-                    ) {
-                        Switch(
-                            label: lang.t("Start at login", "ログイン時に起動"),
-                            isOn: Binding(
-                                get: { hub.startsAtLogin },
-                                set: { model.setHubStartsAtLogin($0) }))
-                    }
-                    SettingsRow(
-                        icon: .trash,
-                        label: lang.t("Uninstall hub", "ハブをアンインストール"),
-                        detail: lang.t(
-                            "What is in \(hub.homeName) stays",
-                            "\(hub.homeName) の内容は残ります")
-                    ) {
-                        Button(lang.t("Uninstall", "アンインストール")) { model.uninstallingHub = true }
-                            .buttonStyle(.pill)
-                    }
-                }
-                SettingsRow(
-                    icon: .squareTerminal, label: lang.t("Command line", "コマンドライン"),
-                    detail: commandLineDetail
-                ) {
-                    if hub.commandLine == nil {
-                        Button(lang.t("Install", "インストール")) { model.installCommandLine() }
-                            .buttonStyle(.pill)
-                    } else {
-                        Button(lang.t("Remove", "削除")) { model.removeCommandLine() }
-                            .buttonStyle(.pill)
-                    }
-                }
-            }
-            .disabled(hub.busy)
-            if let failure = hub.failure {
-                ErrorLine(message: failure)
-                    .padding(.horizontal, Space.x4)
-            }
-        }
-        // What launchd and the network say changes without the app.
-        .task {
-            while !Task.isCancelled {
-                await hub.poll()
-                try? await Task.sleep(for: .seconds(2))
-            }
-        }
-    }
-
-    private var status: String {
-        let hub = model.localHub
-        switch hub.state {
-        case .running: return lang.t("Running", "実行中")
-        case .stopped: return lang.t("Stopped", "停止中")
-        case .starting:
-            return hub.busy
-                ? lang.t("Starting", "起動中")
-                : lang.t(
-                    "Started, and not answering. Its log is \(hub.logName)",
-                    "起動しましたが応答がありません。ログは \(hub.logName) にあります")
-        case .absent, .foreign: return ""
-        }
-    }
-
-    private var commandLineDetail: String {
-        let hub = model.localHub
-        guard let directory = hub.commandLineName else {
-            return lang.t("mph and mphd, for the terminal", "ターミナル用のmphとmphd")
-        }
-        return hub.commandLineOnPath
-            ? lang.t("mph and mphd are in \(directory)", "mphとmphdは\(directory)にあります")
-            : lang.t(
-                "mph and mphd are in \(directory), which your shell does not search yet",
-                "mphとmphdは\(directory)にあります。シェルの検索パスに追加してください")
-    }
-}
-
-/// The button of the hub's row, with the spinner of what it started in a
-/// slot of its own beside it.
-private struct HubButton: View {
-    let title: String
-    let hub: LocalHub
-    let action: () -> Void
-
-    var body: some View {
-        HStack(spacing: Space.x8) {
-            Spinner()
-                .opacity(hub.busy ? 1 : 0)
-                .accessibilityHidden(!hub.busy)
-            Button(title, action: action)
-                .buttonStyle(.pill)
-        }
-    }
-}
-
-/// Whether a newer version has been released, and whether the app asks.
-struct UpdatesSection: View {
-    @Environment(\.appLanguage) private var lang
-    @Bindable var updates: Updates
-
-    var body: some View {
-        SettingsSection(label: lang.t("Updates", "アップデート")) {
-            SettingsRow(icon: .download, label: "Miniphant \(updates.version)", detail: status) {
-                HStack(spacing: Space.x8) {
-                    Spinner()
-                        .opacity(updates.state == .checking ? 1 : 0)
-                        .accessibilityHidden(updates.state != .checking)
-                    if case .available = updates.state {
-                        Button(lang.t("Download", "ダウンロード")) { updates.open() }
-                            .buttonStyle(.pill)
-                    } else {
-                        Button(lang.t("Check now", "今すぐ確認")) {
-                            Task { await updates.check() }
-                        }
-                        .buttonStyle(.pill)
-                        .disabled(updates.state == .checking)
-                    }
-                }
-            }
-            SettingsRow(
-                icon: .clock,
-                label: lang.t("Check automatically", "自動で確認"),
-                detail: lang.t(
-                    "Asks GitHub for the newest release once a day",
-                    "最新リリースを毎日GitHubで確認します")
-            ) {
-                Switch(label: lang.t("Check automatically", "自動で確認"), isOn: $updates.automatic)
-            }
-        }
-    }
-
-    private var status: String {
-        switch updates.state {
-        case .unknown: lang.t("Not checked yet", "未確認")
-        case .checking: lang.t("Asking GitHub", "GitHubに問い合わせ中")
-        case .current: lang.t("This is the newest version", "最新バージョンです")
-        case .available(let version, _):
-            lang.t(
-                "Version \(version) is out, on its page at GitHub",
-                "GitHubでバージョン\(version)が公開されました")
-        case .failed: lang.t("GitHub could not be asked", "GitHubに接続できませんでした")
-        }
-    }
-}
-
-// MARK: - Settings › Devices
-
-/// Gives a device another name on every machine it may reach. It stays
-/// connected; the name is what the machines and the list call it.
-struct RenameDeviceSheet: View {
+/// Gives a device another name, here and on every machine it may use.
+struct RenameSheet: View {
     let model: AppModel
-    let device: PairedDevice
+    let what: AppModel.Renaming
 
     @Environment(\.appLanguage) private var lang
     @Environment(\.dismiss) private var dismiss
@@ -303,20 +146,16 @@ struct RenameDeviceSheet: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let problem = deviceNameProblem(newName, taken: taken, japanese: lang == .ja)
+        let problem = problem
         SheetFrame(
-            title: lang.t("Rename “\(device.name)”", "「\(device.name)」の名前を変更"),
-            message:
-                lang.t(
-                    "The device stays connected; only what your machines call it changes.",
-                    "接続はそのままで、マシンでの名前だけが変わります。"),
-            width: Size.dialog
+            title: lang.t("Rename “\(before)”", "「\(before)」の名前を変更"),
+            message: message, width: Size.dialog
         ) {
             Field(label: lang.t("Name", "名前")) {
                 TextBox(label: lang.t("Name", "名前"), text: $name)
                     .focused($focused)
             }
-            if let problem, newName != device.name, !newName.isEmpty {
+            if let problem, newName != before, !newName.isEmpty {
                 ErrorLine(message: problem)
             }
         } actions: {
@@ -324,35 +163,66 @@ struct RenameDeviceSheet: View {
                 .buttonStyle(.pill)
                 .keyboardShortcut(.cancelAction)
             Button(lang.t("Rename", "名前を変更")) {
-                model.rename(device, to: newName)
+                switch what {
+                case .device(let device): model.rename(device, to: newName)
+                case .machine(let machine): model.rename(machine, to: newName)
+                }
                 dismiss()
             }
             .buttonStyle(.pill(.primary))
             .keyboardShortcut(.defaultAction)
-            .disabled(problem != nil || newName == device.name)
+            .disabled(problem != nil || newName == before)
         }
         .onAppear {
-            name = device.name
+            name = before
             focused = true
         }
+    }
+
+    private var before: String {
+        switch what {
+        case .device(let device): device.name
+        case .machine(let machine): machine.name
+        }
+    }
+
+    /// Whether it has a name of its own to go back to, without one of the user's.
+    private var isMachine: Bool {
+        switch what {
+        case .device(let device): device.machine != nil
+        case .machine: true
+        }
+    }
+
+    private var message: String {
+        isMachine
+            ? lang.t(
+                "The device stays connected. Leave the name empty to use its own.",
+                "接続はそのままです。空にすると本来の名前を使います。")
+            : lang.t(
+                "The device stays connected; only what your machines call it changes.",
+                "接続はそのままで、マシンでの名前だけが変わります。")
     }
 
     private var newName: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The names of the other devices.
-    private var taken: Set<String> {
-        let machines = Set(device.machines)
-        return Set(
-            model.pairedDevices
-                .filter { $0.id != device.id && !machines.isDisjoint(with: $0.machines) }
-                .map(\.name))
+    private var problem: String? {
+        if newName.isEmpty, isMachine { return nil }
+        guard case .device(let device) = what else { return nil }
+        // The names of the others on the same machines.
+        let machines = Set(device.uses.map(\.machine.id))
+        let taken = Set(
+            model.devices.filter { $0.id != device.id }.flatMap(\.uses)
+                .filter { machines.contains($0.machine.id) }.map(\.name))
+        return deviceNameProblem(newName, taken: taken, japanese: lang == .ja)
     }
 }
 
-/// Takes the hub off this Mac. Its sessions run in a process of their own and
-/// would go on without it, so the sheet says how many there are.
+/// Stops running agents on this Mac: takes its hub off again. Its sessions run
+/// in a process of their own and would go on without it, so the sheet says how
+/// many there are.
 struct UninstallSheet: View {
     let model: AppModel
     @Environment(\.appLanguage) private var lang
@@ -361,10 +231,11 @@ struct UninstallSheet: View {
     var body: some View {
         let running = model.localConnection?.sessions.count ?? 0
         SheetFrame(
-            title: lang.t("Uninstall the hub?", "ハブをアンインストールしますか？"),
+            title: lang.t(
+                "Stop running agents on this Mac?", "このMacでエージェントを動かすのをやめますか？"),
             message: lang.t(
-                "The hub is stopped and taken off this Mac, with the mph and mphd commands if you installed them. What is in \(model.localHub.homeName) stays.",
-                "ハブを停止してこのMacから削除します。インストールしたmphとmphdコマンドも削除されます。\(model.localHub.homeName) の内容は残ります。"
+                "The hub is taken off this Mac, with the mph and mphd commands if you installed them. What is in \(model.localHub.homeName) stays, so turning it on again brings your devices back.",
+                "ハブをこのMacから削除します。インストールしたmphとmphdコマンドも削除されます。\(model.localHub.homeName) の内容は残るため、オンに戻せば登録済みのデバイスも使えます。"
             ), width: Size.dialog
         ) {
             if running > 0 {
@@ -390,8 +261,8 @@ struct UninstallSheet: View {
             }
             Button(
                 running > 0
-                    ? lang.t("End sessions", "終了して削除")
-                    : lang.t("Uninstall", "アンインストール")
+                    ? lang.t("End sessions", "終了して停止")
+                    : lang.t("Stop", "停止")
             ) {
                 uninstall(ending: running > 0)
             }

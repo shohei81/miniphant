@@ -27,13 +27,14 @@ struct DeskHintsView: View {
     /// `iconed`: some hint has an icon, so every one keeps the place of it.
     private func item(_ hint: DeskHint, iconed: Bool) -> some View {
         HStack(spacing: Space.x10) {
-            KeyLabel(keys: hint.shown, sought: true)
+            KeyText(keys: hint.shown)
+                .foregroundStyle(theme.accent)
                 .frame(minWidth: 22, alignment: .leading)
             if iconed { Icon(hint.icon ?? "").foregroundStyle(theme.secondary) }
             // A group leads on to more keys.
             Text(hint.group ? "\(hint.text)…" : hint.text)
                 .font(TextStyle.body.font())
-                .foregroundStyle(hint.group ? theme.ink : theme.secondary)
+                .foregroundStyle(hint.group ? theme.magenta : theme.ink)
                 .lineLimit(1)
         }
         .frame(height: Space.x24)
@@ -54,7 +55,7 @@ struct KeyLabel: View {
 
     var body: some View {
         KeyText(keys: keys)
-            .foregroundStyle(sought ? theme.secondary : theme.tertiary)
+            .foregroundStyle(sought || raised ? theme.secondary : theme.tertiary)
             .padding(.horizontal, Self.side)
             .frame(minWidth: Space.x18)
             .frame(height: Space.x18)
@@ -91,9 +92,13 @@ struct KeyText: View {
         }
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            keys.replacingOccurrences(
-                of: String(Self.space), with: lang.t("Space ", "スペース ")))
+        .accessibilityLabel(Self.words(keys, lang))
+    }
+
+    /// Without the sign for Space.
+    static func words(_ keys: String, _ lang: AppLanguage.ResolvedLanguage) -> String {
+        keys.replacingOccurrences(of: String(space), with: lang.t("Space ", "スペース "))
+            .trimmingCharacters(in: .whitespaces)
     }
 
     /// The text between Spaces, and none for each Space.

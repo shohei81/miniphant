@@ -65,14 +65,22 @@ final class UserNotifier: NSObject {
         await center?.notificationSettings().authorizationStatus
     }
 
-    /// Replaces any earlier notification with its id. `sound` is the file the
-    /// user chose for it; the system's sound without one.
-    func post(_ note: PlannedNotification, sound: URL?) {
+    /// Miniphant's own page of the system's settings.
+    static var systemSettings: URL {
+        let page = "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+        guard let id = Bundle.main.bundleIdentifier else { return URL(string: page)! }
+        return URL(string: "\(page)?id=\(id)")!
+    }
+
+    /// Replaces any earlier notification with its id; without `shown` only its
+    /// sound plays. `sound` is the file the user chose for it; the system's
+    /// sound without one.
+    func post(_ note: PlannedNotification, shown: Bool, sound: URL?) {
         let played = !note.quiet && sound.map(play) == true
         log.info(
             "post \(note.id, privacy: .public) kind=\(note.kind.rawValue, privacy: .public) actions=\(String(describing: note.actions), privacy: .public) quiet=\(note.quiet, privacy: .public) title=\(note.title, privacy: .private) subtitle=\(note.subtitle, privacy: .private) body=\(note.body, privacy: .private)"
         )
-        guard let center else { return }
+        guard shown, let center else { return }
         let content = UNMutableNotificationContent()
         content.title = note.title
         content.subtitle = note.subtitle

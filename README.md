@@ -43,12 +43,12 @@ Space is the leader. Press it and wait, and a panel shows what can follow.
 
 **Start.** `Space a n` asks for a folder. Type a few letters of its name
 (folders you used last come first, and those `zoxide` and `ghq` know are there
-too) or a path, completed with `Tab`. `Enter` starts the agent you used last;
-begin with `cl ` for Claude Code or `cod ` for Codex. `Ctrl-v` starts it beside
-the current window, `Ctrl-x` below.
+too) or a path, completed with `Tab`. `Enter` starts what that folder ran last;
+`Ctrl-a` chooses another agent, `Ctrl-o` its model, `Ctrl-e` the effort.
+`Ctrl-v` starts it beside the current window, `Ctrl-x` below.
 
-A session is a conversation with a text field below it. While the agent works,
-what it writes in its terminal shows live above the field.
+A session is a conversation with a text field below it. What the agent writes
+appears in it as it is written.
 
 <p align="center">
 <picture>
@@ -116,7 +116,7 @@ curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh
 It checks every download against the release's checksums and installs, for
 your user, `mphd` (the hub) and `mph` (the command line) and, on a desktop,
 the app: Miniphant.app on a Mac, a Flatpak on Linux. Then open Miniphant: on a
-Mac choose **Run the hub**, on Linux **Use this computer**.
+Mac turn on **Run agents on this Mac**, on Linux **Run agents on this computer**.
 
 **Homebrew:**
 
@@ -265,6 +265,8 @@ be answered from the notification too.
 mph login                             # once: the hub on this machine
 mph login <link>                      # or another one, with a link from `mphd pair`
 mph new claude ~/src/api --text "Fix the failing test"
+mph agents                            # which agents there are, with their models
+mph new codex . --model gpt-6-luna --effort high         # for this session only
 mph sessions --watch
 mph attach 3                          # its terminal, here; Ctrl-\ Ctrl-n leaves it
 mph inbox                             # what waits for an answer
@@ -276,8 +278,8 @@ mph diff 3                            # what it changed, as a patch
 mph notify "Build" "It is done"       # on every device
 ```
 
-`mph --help` has the rest. `status`, `sessions`, `inbox`, `read`, `commands`,
-`files`, `diff`, `notify`, `notices` and `usage` take `--json`; the shapes are
+`mph --help` has the rest. `status`, `sessions`, `agents`, `inbox`, `read`,
+`commands`, `files`, `diff`, `notify`, `notices` and `usage` take `--json`; the shapes are
 in the help. `mph` exits 0 when it did what was asked, 1 when it could not, and
 2 for a command it does not take, with the reason on standard error.
 
@@ -302,9 +304,9 @@ way, and `terminals stop`, which ends every session.
   allow, no more are heard for a while. Both ways takes a yes on both computers.
 - **What is open, and when.** The hub listens on its own machine only. It can be
   reached from outside, and is on a relay, only while a device of another
-  machine is paired, a code is open, or the app is open and the machine visible
-  nearby (Settings › Machines turns that off). Outside a code and visibility
-  only the keys of paired devices get an answer.
+  machine is paired, a code is open, or the app is open and Settings ›
+  Permissions › *Find devices nearby* is on, which it is not at first. Without a
+  code and that switch only the keys of paired devices get an answer.
 - **Removing a device** in Settings › Devices, or with `mphd revoke <name>`,
   closes its connections at once. One let in to watch only can read but not type,
   start or end anything. It sees all that your terminals show, but no file that
@@ -320,8 +322,8 @@ way, and `terminals stop`, which ends every session.
   the phone's passcode; notifications then have no answers on them, and a tap
   opens the app behind its lock. They can also leave out what an agent asks.
 - **Files.** `~/.mphant` and the socket of the terminals are readable by you
-  only. The apps keep logins in the Keychain, the Android Keystore or the
-  desktop's keyring. A session's files are shown from its working folder only.
+  only. The desktop apps keep logins the same way, in files only you can read;
+  the phones in the Keychain and the Android Keystore. A session's files are shown from its working folder only.
 - **Agents** run with your rights and their own permission settings.
   Miniphant changes none of them, and approves nothing by itself.
 

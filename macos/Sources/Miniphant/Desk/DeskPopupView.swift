@@ -60,27 +60,6 @@ struct DeskPopupView<Terminal: View>: View {
     }
 }
 
-/// What the agent writes right now: the rows of its terminal over its own
-/// field, as they are.
-struct DeskLiveCard<Terminal: View>: View {
-    let rows: DeskRows
-    let rowHeight: CGFloat
-    /// As in the popup.
-    @ViewBuilder let terminal: Terminal
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        terminal
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .frame(height: CGFloat(rows.count) * rowHeight, alignment: .topLeading)
-            .clipped()
-            .padding(Space.x12)
-            .overlay(
-                RoundedRectangle(cornerRadius: Radius.panel)
-                    .strokeBorder(theme.line, lineWidth: Size.line))
-    }
-}
-
 /// What the agent says it does, while it does it.
 struct DeskActivityLine: View {
     let text: String

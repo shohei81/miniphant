@@ -1,91 +1,131 @@
+import Darwin
 import Foundation
-import MphantFFI
 import Security
 
 /// What gives access to a machine: the logins there, equivalent to a shell on
-/// it, and the key machines know this Mac by. The login keychain is the only
-/// place they are kept.
-struct SecretStore {
-    /// Named after the bundle, so a copy of the app with another identifier
-    /// keeps secrets of its own.
-    private let service: String
-    /// What Keychain Access shows as the item's name.
-    private let label: String
+/// it, and the key machines know this Mac by. Files only the user can read, in
+/// the app's own folder, as SSH and the hub keep theirs.
+struct SecretStore: Sendable {
+    /// How the app comes to one machine.
+    struct Access: Codable, Equatable {
+        var login: String
+        /// The key the login belongs to when it is not the app's own: the one
+        /// earlier versions kept in the Keychain, brought over with it.
+        var key: Data?
+    }
 
-    /// By the machine's id. The service has the name it had when the logins
-    /// were pairing links: those of the hub on this Mac still lead there.
-    static let logins = SecretStore(
-        service: "\(HubInstall.appID).pairing-link", label: "Miniphant login")
-    private static let device = SecretStore(
-        service: "\(HubInstall.appID).device-key", label: "Miniphant device key")
-    /// The only one there.
-    private static let deviceKeyID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
+    /// The only ones of this copy of the app.
+    static let own = SecretStore(folder: HubInstall.support.appending(path: "access"))
 
-    /// The key of this Mac, made the first time. Throws when the keychain
-    /// does not say whether there is one: a new one would cut this Mac off
-    /// from every machine that knows it.
-    static func deviceKey() throws -> Data {
-        if let key = try device.find(deviceKeyID) { return key }
-        let key = generateDeviceKey()
-        try device.save(key, for: deviceKeyID)
+    let folder: URL
+
+    /// The key of this Mac, made the first time. Throws when there is one that
+    /// cannot be read: a new one would cut this Mac off from every machine
+    /// that knows it.
+    func deviceKey(orMake make: () -> Data) throws -> Data {
+        let file = folder.appending(path: "device-key")
+        if let key = try read(file) { return key }
+        let key = make()
+        try write(key, to: file)
         return key
     }
 
+    func access(to machine: UUID) -> Access? {
+        (try? read(file(of: machine))).flatMap { try? JSONDecoder().decode(Access.self, from: $0) }
+    }
+
+    func save(_ access: Access, for machine: UUID) throws {
+        try write(JSONEncoder().encode(access), to: file(of: machine))
+    }
+
+    func remove(_ machine: UUID) {
+        try? FileManager.default.removeItem(at: file(of: machine))
+    }
+
+    private func file(of machine: UUID) -> URL {
+        folder.appending(path: "\(machine.uuidString).json")
+    }
+
+    /// `nil` when there is none.
+    private func read(_ file: URL) throws -> Data? {
+        do {
+            return try Data(contentsOf: file)
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    /// Whole or not at all, and never readable by anybody else on the way.
+    private func write(_ secret: Data, to file: URL) throws {
+        let files = FileManager.default
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        let fresh = folder.appending(path: ".\(file.lastPathComponent).new")
+        try? files.removeItem(at: fresh)
+        let descriptor = open(fresh.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard descriptor >= 0 else { throw Self.failure(at: fresh) }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        try handle.write(contentsOf: secret)
+        try handle.synchronize()
+        try handle.close()
+        guard rename(fresh.path, file.path) == 0 else { throw Self.failure(at: file) }
+    }
+
+    private static func failure(at file: URL) -> any Error {
+        CocoaError(
+            .fileWriteUnknown,
+            userInfo: [
+                NSFilePathErrorKey: file.path,
+                NSUnderlyingErrorKey: POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO),
+            ])
+    }
+}
+
+/// Where versions up to 0.1.7 kept the same. macOS asks for a password when
+/// another build than the one that wrote an item reads it, so nothing does
+/// before the user wants a login from there.
+enum EarlierKeychain {
     struct Failure: LocalizedError {
         let status: OSStatus
 
+        var isMissing: Bool { status == errSecItemNotFound }
+
         var errorDescription: String? {
+            guard !isMissing else {
+                return L10n.now.t(
+                    "The Keychain has no login for this machine. Connect to it again.",
+                    "キーチェーンにこのマシンのログイン情報がありません。もう一度接続してください。")
+            }
             let reason =
-                SecCopyErrorMessageString(status, nil) as String?
-                ?? "OSStatus \(status)"
+                SecCopyErrorMessageString(status, nil) as String? ?? "OSStatus \(status)"
             return L10n.now.t(
                 "The Keychain could not be used: \(reason)",
                 "キーチェーンを使えませんでした: \(reason)")
         }
     }
 
-    func save(_ login: String, for machine: UUID) throws {
-        try save(Data(login.utf8), for: machine)
+    static func login(of machine: UUID) async throws -> String {
+        try await String(decoding: find("pairing-link", account: machine.uuidString), as: UTF8.self)
     }
 
-    func text(_ machine: UUID) -> String? {
-        (try? find(machine)).flatMap { String(data: $0, encoding: .utf8) }
+    static func deviceKey() async throws -> Data {
+        try await find("device-key", account: "00000000-0000-0000-0000-000000000001")
     }
 
-    func remove(_ machine: UUID) {
-        SecItemDelete(query(machine) as CFDictionary)
-    }
-
-    private func save(_ secret: Data, for id: UUID) throws {
-        var status = SecItemUpdate(
-            query(id) as CFDictionary, [kSecValueData: secret] as CFDictionary)
-        if status == errSecItemNotFound {
-            var item = query(id)
-            item[kSecValueData] = secret
-            item[kSecAttrLabel] = label
-            status = SecItemAdd(item as CFDictionary, nil)
-        }
-        guard status == errSecSuccess else { throw Failure(status: status) }
-    }
-
-    /// `nil` when there is none.
-    private func find(_ id: UUID) throws -> Data? {
-        var request = query(id)
-        request[kSecReturnData] = true
-        request[kSecMatchLimit] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        switch SecItemCopyMatching(request as CFDictionary, &result) {
-        case errSecSuccess: return result as? Data
-        case errSecItemNotFound: return nil
-        case let status: throw Failure(status: status)
-        }
-    }
-
-    private func query(_ id: UUID) -> [CFString: Any] {
-        [
+    /// Not on the main actor: it returns once the system's question is answered.
+    private static func find(_ item: String, account: String) async throws -> Data {
+        let request: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrAccount: id.uuidString,
+            kSecAttrService: "\(HubInstall.appID).\(item)",
+            kSecAttrAccount: account,
+            kSecReturnData: true,
+            kSecMatchLimit: kSecMatchLimitOne,
         ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        guard status == errSecSuccess, let secret = result as? Data else {
+            throw Failure(status: status)
+        }
+        return secret
     }
 }

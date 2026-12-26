@@ -124,12 +124,16 @@ notarized path has not been tried, for want of a Developer ID.
 
 ### The hub the app runs
 
-With no machine paired, the app offers to run a hub on this Mac. It copies
+The switch **Run agents on this Mac**, on the first start and in Settings ›
+Devices, has the app run a hub. It copies
 `mphd` and `mph` to `~/Library/Application Support/<bundle id>/bin` and
 installs a launch agent `<bundle id>.hub` in `~/Library/LaunchAgents`
 (`dev.miniphant.app.hub` for the released app) that starts at login and
 restarts the hub if it fails. Then it gets a login of its own from the bundled
-`mphd join` and puts it straight into the Keychain.
+`mphd join`, as a file of `~/Library/Application Support/<bundle id>/access`,
+which only the user can read. It does not use the Keychain: that asks about
+every item again when the app's signature is another one, as after each update of
+an ad-hoc signed build.
 
 - **Why not `SMAppService`.** It works for an ad-hoc signed app: tried on
   macOS 27 with a test bundle, its agent registered without a prompt, kept
@@ -145,7 +149,7 @@ restarts the hub if it fails. Then it gets a login of its own from the bundled
 - **A hub the user runs.** If no agent is installed but the hub's
   directory says a hub listens and something answers there, the app connects
   to that hub and leaves it alone: it does not start a second one.
-- **Uninstall** (Settings › Machines) says how many sessions still run and offers to end
+- **Turning the switch off** says how many sessions still run and offers to end
   them, stops the hub and removes the agent, the copies, the hub's log and
   the command line links. `~/.mphant` stays.
 - **The command line**, on request, is two symbolic links in
@@ -160,7 +164,7 @@ not.
 ### Updates
 
 The app asks GitHub for the project's releases once a day (and when asked
-in Settings › General) and, when one is newer, offers to open its page. It
+in Settings › About) and, when one is newer, offers to open its page. It
 downloads and installs nothing itself. Someone running a pre-release is
 offered newer pre-releases as well as releases; someone running a release
 only releases. The app runs a pre-release when its version has a suffix
@@ -238,9 +242,9 @@ machine and stays up without the app, which a sandboxed program cannot do;
 | `--talk-name=org.freedesktop.Flatpak` | Running `mphd` (pairing with the hub here, its devices) and your editor on the host, through `flatpak-spawn --host`. This is the same as running any program as the user. |
 | `--socket=wayland`, `--socket=fallback-x11`, `--device=dri`, `--share=ipc` | The window. |
 
-Pairing links go to the keyring through the secret portal and
-notifications through the notification portal, neither of which needs a
-permission. The app finds `mphd` on the host's `PATH`, then in
+Notifications go through the notification portal, which needs no
+permission. Logins are files in the app's own data folder
+(`~/.var/app/dev.miniphant.Miniphant/data`). The app finds `mphd` on the host's `PATH`, then in
 `~/.local/bin`, `~/.cargo/bin` and `/usr/local/bin`, as it does outside a
 sandbox. The terminals need no program on the host: they arrive over the
 app's connection to the hub.

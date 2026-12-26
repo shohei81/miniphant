@@ -42,6 +42,7 @@ struct Menus: Commands {
         CommandGroup(before: .sidebar) {
             Item(model: model, name: "sidebar.toggle", key: "s", [.command, .control])
             Item(model: model, name: "sidebar.focus")
+            Item(model: model, name: "sidebar.side")
             Divider()
             Item(model: model, name: "agent.chat", key: "e")
             Item(model: model, name: "agent.steps")
@@ -83,6 +84,8 @@ struct Menus: Commands {
         CommandGroup(replacing: .help) {
             Item(model: model, name: "help.keys")
             Item(model: model, name: "help.commands", key: "p", [.command, .shift])
+            Divider()
+            Item(model: model, name: "app.welcome")
         }
     }
 

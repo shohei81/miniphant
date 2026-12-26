@@ -14,7 +14,8 @@ final class GhosttySurfaceView: NSView {
     var onMouseDown: (() -> Void)?
 
     private let runtime: GhosttyRuntime
-    private let command: String
+    /// For a view of the size it is given.
+    private let command: (CGSize) -> String
     /// Freed in `deinit`, which is why it is readable off the main actor.
     private nonisolated(unsafe) var surface: ghostty_surface_t?
     private var exited = false
@@ -30,7 +31,7 @@ final class GhosttySurfaceView: NSView {
     private var pointer = NSCursor.iBeam
     private var windowObservers: [NSObjectProtocol] = []
 
-    init(runtime: GhosttyRuntime, command: String) {
+    init(runtime: GhosttyRuntime, command: @escaping (CGSize) -> String) {
         self.runtime = runtime
         self.command = command
         super.init(frame: .zero)
@@ -79,7 +80,7 @@ final class GhosttySurfaceView: NSView {
         config.scale_factor = window.backingScaleFactor
         // The last output stays on screen until another `mph` draws it anew.
         config.wait_after_command = true
-        surface = command.withCString { command in
+        surface = command(bounds.size).withCString { command in
             config.command = command
             return ghostty_surface_new(app, &config)
         }

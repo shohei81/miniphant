@@ -116,6 +116,11 @@ struct ConversationView: View {
         return .handled
     }
 
+    /// A file of a message, beside the conversation.
+    private func show(_ file: TileFile) {
+        model.desk.click(.attachment(window: window.id, path: file.path))
+    }
+
     private func column(
         _ entries: [Entry], sent: [DeskModel.SentMessage], turns: [UInt64: Turn]
     ) -> some View {
@@ -134,7 +139,9 @@ struct ConversationView: View {
                                 }
                                 row(entry)
                             }
-                            ForEach(sent, id: \.at) { UserMessage(text: $0.text) }
+                            ForEach(sent, id: \.at) { message in
+                                UserMessage(text: message.text, files: message.files, open: show)
+                            }
                         }
                         .readingColumn()
                         .padding(.top, execution ? Space.x20 : Space.x14)
@@ -318,7 +325,8 @@ struct Entry: Identifiable {
         block = DeskBlock(
             seq: message.seq, user: message.role == .user, text: message.text, steps: [],
             folds: false, tookMs: nil,
-            code: message.role == .agent ? Markdown.code(in: message.text) : [])
+            code: message.role == .agent ? Markdown.code(in: message.text) : [],
+            files: message.files.map(\.path))
     }
 
     private init(steps: ArraySlice<ChatMessage>, tookMs: UInt64?, running: Bool) {
@@ -327,7 +335,7 @@ struct Entry: Identifiable {
             seq: steps.first!.seq, user: false, text: "",
             steps: steps.map { DeskStep($0, running: running) },
             // While their turn runs all of them are on show.
-            folds: tookMs != nil, tookMs: tookMs, code: [])
+            folds: tookMs != nil, tookMs: tookMs, code: [], files: [])
     }
 
     /// `running`: the conversation's last turn still runs.
@@ -373,19 +381,20 @@ private struct EntryView: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        // The cursor is on it, and not on one of its steps.
+        // The user went to it, or copied it, and not one of its steps.
         let here =
-            window.focused && window.part == .reading && window.block == entry.id
-            && window.step == nil
+            window.marked && window.focused && window.part == .reading
+            && window.block == entry.id && window.step == nil
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .leading) {
-                // Beside the text and not around it, so nothing moves with it.
-                RoundedRectangle(cornerRadius: Space.x2)
-                    .fill(theme.accent)
-                    .frame(width: Space.x2)
-                    .offset(x: -Space.x12)
-                    .opacity(here ? 1 : 0)
+            .background {
+                if here {
+                    // Around the text and beyond the column, so nothing moves.
+                    RoundedRectangle(cornerRadius: Radius.field)
+                        .fill(theme.fill)
+                        .padding(.horizontal, -Space.x12)
+                        .padding(.vertical, -Space.x8)
+                }
             }
             .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().onEnded { click(fold: false) })
@@ -422,7 +431,8 @@ private struct EntryView: View {
     private var steps: some View {
         DeskStepsView(
             steps: entry.block.steps, unbroken: execution,
-            here: window.focused && window.part == .reading ? window.step : nil,
+            here: window.marked && window.focused && window.part == .reading
+                ? window.step : nil,
             opened: window.opened,
             onClick: { seq, open in
                 model.desk.click(.step(window: window.id, seq: seq, open: open))
@@ -440,7 +450,9 @@ private struct EntryView: View {
     private func said(_ message: ChatMessage) -> some View {
         switch message.role {
         case .user:
-            UserMessage(text: message.text)
+            UserMessage(text: message.text, files: message.files.map(TileFile.init)) { file in
+                model.desk.click(.attachment(window: window.id, path: file.path))
+            }
         case .agent:
             if message.text.isEmpty, !message.done {
                 Spinner()
@@ -546,18 +558,25 @@ private struct TurnHead: View {
 /// What the user said.
 private struct UserMessage: View {
     let text: String
+    let files: [TileFile]
+    let open: (TileFile) -> Void
     @Environment(\.readingColumn) private var column
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Text(text)
-            .text(.chat)
-            .textSelection(.enabled)
-            .padding(.horizontal, Space.x14)
-            .padding(.vertical, Space.x8)
-            .background(theme.bubble, in: RoundedRectangle(cornerRadius: Radius.panel))
-            .frame(maxWidth: column * Size.bubbleShare, alignment: .trailing)
-            .frame(maxWidth: .infinity, alignment: .trailing)
+        VStack(alignment: .trailing, spacing: Space.x6) {
+            if !files.isEmpty { FileTiles(files: files, trailing: true, onOpen: open) }
+            if !text.isEmpty {
+                Text(text)
+                    .text(.chat)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, Space.x14)
+                    .padding(.vertical, Space.x8)
+                    .background(theme.bubble, in: RoundedRectangle(cornerRadius: Radius.panel))
+                    .frame(maxWidth: column * Size.bubbleShare, alignment: .trailing)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }
 

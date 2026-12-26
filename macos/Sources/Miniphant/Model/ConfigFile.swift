@@ -25,11 +25,10 @@ final class ConfigFile {
         url = folder.appending(path: "miniphant/config.toml")
     }
 
-    /// Reads the file, and again after each change. An editor may replace
-    /// it, and it may be a link into a folder of dotfiles, so the folders
-    /// are watched and not the file.
-    func start() {
-        read()
+    /// Runs `onChange` after each change. An editor may replace the file, and it
+    /// may be a link into a folder of dotfiles, so the folders are watched and
+    /// not the file.
+    func watch() {
         guard stream == nil else { return }
         let folders = Set([
             url.deletingLastPathComponent().path,
@@ -44,7 +43,7 @@ final class ConfigFile {
                 guard let info else { return }
                 nonisolated(unsafe) let file = info
                 MainActor.assumeIsolated {
-                    Unmanaged<ConfigFile>.fromOpaque(file).takeUnretainedValue().read()
+                    Unmanaged<ConfigFile>.fromOpaque(file).takeUnretainedValue().changed()
                 }
             }, &context, Array(folders) as CFArray,
             FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.2,
@@ -54,20 +53,34 @@ final class ConfigFile {
         FSEventStreamStart(stream)
     }
 
-    private func read() {
+    private func changed() {
+        let known = text
+        let now = read()
+        if now != known { onChange?(now) }
+    }
+
+    /// What it says now, empty when there is none.
+    func read() -> String {
         let now = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-        guard now != text else { return }
         text = now
-        onChange?(now)
+        return now
+    }
+
+    /// Writes what the desk made of it: in the place a link leads to, whole or
+    /// not at all.
+    func write(_ text: String) throws {
+        let place = url.resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(
+            at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: place, atomically: true, encoding: .utf8)
+        self.text = text
     }
 
     /// Opens the file in the user's editor, written out with every setting
     /// as a comment when there was none yet.
     func open() throws {
         if !FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try configTemplate().write(to: url, atomically: true, encoding: .utf8)
+            try write(configTemplate())
         }
         let workspace = NSWorkspace.shared
         guard

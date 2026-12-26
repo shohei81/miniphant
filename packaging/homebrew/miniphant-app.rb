@@ -34,7 +34,8 @@ cask "miniphant-app" do
     Miniphant in System Settings › Privacy & Security, and confirm.
 
     Sessions go on in the background when the app is removed. End them
-    first, with Uninstall in the app's Settings or, in a terminal:
+    first, by turning off Run agents on this Mac in the app's Settings ›
+    Devices or, in a terminal:
       ~/Library/Application\\ Support/dev.miniphant.app/bin/mphd terminals stop
     What the hub keeps, in ~/.mphant, stays, even with --zap.
   EOS

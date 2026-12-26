@@ -41,18 +41,14 @@ private struct RootView: View {
         Themed {
             Shell(model: model)
         }
-        .sheet(item: $model.renaming) { machine in
-            RenameSheet(model: model, machine: machine)
-        }
-        .sheet(item: $model.removing) { machine in
+        .sheet(item: $model.renaming) { RenameSheet(model: model, what: $0) }
+        .sheet(item: $model.removing) { device in
             ConfirmSheet(
-                title: lang.t("Remove “\(machine.name)”?", "「\(machine.name)」を削除しますか？"),
-                message: lang.t(
-                    "Its sessions go on. Only this Mac forgets it; there, this Mac stays among the devices until it is removed.",
-                    "セッションは続きます。このMacの登録だけが消えます。接続先のデバイス一覧からは、別途削除してください。"),
+                title: lang.t("Remove “\(device.name)”?", "「\(device.name)」を削除しますか？"),
+                message: device.removal(shows: model.shows(device), japanese: lang == .ja),
                 confirm: lang.t("Remove", "削除"), destructive: true
             ) {
-                model.remove(machine)
+                model.remove(device)
             }
         }
         .sheet(isPresented: $model.uninstallingHub) {
@@ -62,21 +58,17 @@ private struct RootView: View {
             CheckSheet(model: model, machine: machine)
         }
         .sheet(item: $model.revoking) { revocation in
-            let name = revocation.device.name
-            let machines = revocation.machines.map(\.name).joined(separator: ", ")
+            let (name, machine) = (revocation.device.name, revocation.use.machine.name)
             ConfirmSheet(
                 title: lang.t(
-                    "Remove “\(name)” from \(machines)?", "\(machines)から「\(name)」を削除しますか？"),
+                    "Take \(machine) away from “\(name)”?", "「\(name)」が\(machine)を使えないようにしますか？"),
                 message: lang.t(
                     "It can no longer reach the sessions there, and what it has open is closed.",
                     "このデバイスからセッションに接続できなくなり、開いている接続も閉じられます。"),
-                confirm: lang.t("Remove", "削除"), destructive: true
+                confirm: lang.t("Take away", "許可を取り消す"), destructive: true
             ) {
                 model.revoke(revocation)
             }
-        }
-        .sheet(item: $model.renamingDevice) { device in
-            RenameDeviceSheet(model: model, device: device)
         }
         .sheet(item: $model.failure) { failure in
             FailureSheet(failure: failure)
@@ -85,7 +77,7 @@ private struct RootView: View {
             \.openURL, OpenURLAction { WebLink.allows($0) ? .systemAction : .discarded }
         )
         .environment(\.appLanguage, lang)
-        .environment(\.themes, Look.shared.themes)
+        .environment(\.appModel, model)
         .task { await model.start() }
         .onOpenURL { model.open($0) }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) {
@@ -123,23 +115,36 @@ private struct Shell: View {
         let desk = model.desk
         let sheet = desk.shown.sheet
         let request = desk.shown.request
-        let covered = model.settings != nil || sheet != nil || request != nil
-        let sidebar = model.desk.shown.sidebar.visible
+        let setUp = model.agents.setUp
+        let covered = model.settings != nil || sheet != nil || request != nil || setUp != nil
+        let sidebar = desk.shown.sidebar
+        let atLeft = sidebar.visible && !sidebar.right
         HStack(spacing: 0) {
-            if sidebar {
+            if atLeft {
                 SidebarView(model: model)
                     .frame(width: sidebarWidth)
-                Line(vertical: true)
-                    .ignoresSafeArea()
-                    .overlay { grip }
+                edge
             }
-            // Beside the sidebar the windows reach to the top: the window is
-            // moved by the strip over the sidebar. Without it they leave the
-            // title bar to the window's own buttons.
+            // Right of the sidebar the windows reach to the top: the window is
+            // moved by the strip over the sidebar. Without it there they leave
+            // the title bar to the window's own buttons.
             WindowsView(model: model)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.top, sidebar ? 0 : Size.strip - Size.titleBar)
-                .ignoresSafeArea(edges: sidebar ? .top : [])
+                .padding(.top, atLeft ? 0 : Size.strip - Size.titleBar)
+                .ignoresSafeArea(edges: atLeft ? .top : [])
+            if sidebar.visible, sidebar.right {
+                edge
+                SidebarView(model: model)
+                    .frame(width: sidebarWidth)
+            }
+        }
+        .overlay(alignment: sidebar.right ? .topTrailing : .topLeading) {
+            if !sidebar.visible {
+                ShowSidebarButton(model: model, right: sidebar.right)
+                    .padding(sidebar.right ? .trailing : .leading, sidebar.right ? Space.x8 : 84)
+                    .frame(height: Size.strip)
+                    .ignoresSafeArea()
+            }
         }
         .overlay {
             if let picker = desk.shown.picker {
@@ -147,7 +152,12 @@ private struct Shell: View {
                     picker: picker, onType: desk.typed,
                     onPick: { desk.click(.pick(index: UInt32($0))) },
                     onAway: { desk.click(.away) },
-                    onConnect: { desk.click(.connect(answer: $0)) }
+                    onConnect: { desk.click(.connect(answer: $0)) },
+                    onStrip: { desk.click(.strip(part: $0)) }, looks: model.findsNearby,
+                    onLook: {
+                        desk.click(.away)
+                        model.settings = .permissions
+                    }
                 )
                 .ignoresSafeArea()
             }
@@ -173,8 +183,15 @@ private struct Shell: View {
         .overlay {
             if model.settings != nil {
                 SettingsView(model: model)
+                    .disabled(request != nil || setUp != nil)
+                    .accessibilityHidden(request != nil || setUp != nil)
+                    .ignoresSafeArea()
+            }
+        }
+        .overlay {
+            if let setUp {
+                SetUpView(model: model, setUp: setUp)
                     .disabled(request != nil)
-                    .accessibilityHidden(request != nil)
                     .ignoresSafeArea()
             }
         }
@@ -196,6 +213,13 @@ private struct Shell: View {
                 background: theme.background, dark: theme.isDark, ground: Look.shared.ground))
     }
 
+    /// Between the sidebar and the windows.
+    private var edge: some View {
+        Line(vertical: true)
+            .ignoresSafeArea()
+            .overlay { grip }
+    }
+
     /// The sidebar's hairline, grabbed across a few points.
     private var grip: some View {
         Color.clear
@@ -209,11 +233,54 @@ private struct Shell: View {
                     .onChanged { drag in
                         let start = dragStart ?? sidebarWidth
                         dragStart = start
-                        sidebarWidth = LayoutRules.Layout.sidebar(start + drag.translation.width)
+                        let wider = drag.translation.width
+                        sidebarWidth = LayoutRules.Layout.sidebar(
+                            start + (model.desk.shown.sidebar.right ? -wider : wider))
                     }
                     .onEnded { _ in dragStart = nil }
             )
             .accessibilityHidden(true)
+    }
+}
+
+/// Brings the hidden sidebar back, from the corner of the window it stands in,
+/// and says that a session waits in it.
+private struct ShowSidebarButton: View {
+    let model: AppModel
+    let right: Bool
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let waiting = model.waiting
+        let words =
+            waiting == 0
+            ? lang.t("Show sidebar", "サイドバーを表示")
+            : lang.t("Show sidebar", "サイドバーを表示") + " · "
+                + lang.t(
+                    waiting == 1
+                        ? "1 session waits for you" : "\(waiting) sessions wait for you",
+                    "\(waiting)セッションが回答待ちです")
+        Button {
+            model.desk.run("sidebar.toggle")
+        } label: {
+            Icon(right ? .sidebarRight : .sidebar)
+        }
+        .buttonStyle(IconButtonStyle(on: false))
+        .focusable(false)
+        .overlay(alignment: .topTrailing) {
+            if waiting > 0 {
+                Circle()
+                    .fill(theme.attention)
+                    .frame(width: Size.mark, height: Size.mark)
+                    .padding(Space.x2)
+                    .background(theme.background, in: Circle())
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .help([words, model.desk.keys(of: "sidebar.toggle")].compactMap { $0 }.joined(separator: "  "))
+        .accessibilityLabel(words)
     }
 }
 
@@ -239,7 +306,7 @@ struct WindowLook: NSViewRepresentable {
     /// Menus, scrollers and carets go with the colours, whatever appearance
     /// the system has.
     let dark: Bool
-    let ground: GhosttyRuntime.Ground
+    let ground: Look.Ground
 
     func makeNSView(context: Context) -> Probe {
         Probe()
@@ -253,21 +320,32 @@ struct WindowLook: NSViewRepresentable {
         var look: WindowLook? {
             didSet { if oldValue != look { apply() } }
         }
+        /// What is behind the window was blurred, which has to be undone.
+        private var blurred = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             apply()
             NotificationCenter.default.removeObserver(self)
             guard let window else { return }
+            placeButtons()
             // The system puts its buttons back whenever it lays out the frame.
-            for name in [
+            var watched: [(NSNotification.Name, Any)] = [
                 NSWindow.didResizeNotification, NSWindow.didBecomeKeyNotification,
                 NSWindow.didResignKeyNotification, NSWindow.didExitFullScreenNotification,
-            ] {
-                NotificationCenter.default.addObserver(
-                    self, selector: #selector(placeButtons), name: name, object: window)
+            ].map { ($0, window) }
+            if let close = window.standardWindowButton(.closeButton),
+                let bar = close.superview?.superview
+            {
+                for view in [close, bar] {
+                    view.postsFrameChangedNotifications = true
+                    watched.append((NSView.frameDidChangeNotification, view))
+                }
             }
-            placeButtons()
+            for (name, object) in watched {
+                NotificationCenter.default.addObserver(
+                    self, selector: #selector(placeButtons), name: name, object: object)
+            }
         }
 
         /// Close, minimize and zoom stand in the middle of the strip over the
@@ -277,17 +355,18 @@ struct WindowLook: NSViewRepresentable {
                 let close = window.standardWindowButton(.closeButton),
                 let bar = close.superview?.superview
             else { return }
-            bar.frame = NSRect(
+            let strip = NSRect(
                 x: bar.frame.minX, y: window.frame.height - Size.strip, width: bar.frame.width,
                 height: Size.strip)
+            if bar.frame != strip { bar.frame = strip }
             for (index, kind) in [
                 NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton,
             ].enumerated() {
                 guard let button = window.standardWindowButton(kind) else { continue }
-                button.setFrameOrigin(
-                    NSPoint(
-                        x: Space.x18 + CGFloat(index) * Space.x20,
-                        y: (Size.strip - button.frame.height) / 2))
+                let origin = NSPoint(
+                    x: Space.x18 + CGFloat(index) * Space.x20,
+                    y: (Size.strip - button.frame.height) / 2)
+                if button.frame.origin != origin { button.setFrameOrigin(origin) }
             }
         }
 
@@ -299,8 +378,9 @@ struct WindowLook: NSViewRepresentable {
             window.isOpaque = look.ground.opacity >= 1
             window.backgroundColor = NSColor(look.background)
                 .withAlphaComponent(look.ground.opacity)
-            if look.ground.blurred, look.ground.opacity < 1 {
+            if look.ground.blur > 0 || blurred, look.ground.opacity < 1 {
                 GhosttyRuntime.shared?.blur(behind: window)
+                blurred = look.ground.blur > 0
             }
             placeButtons()
         }

@@ -69,7 +69,8 @@ final class TextCanvas: NSView {
     private struct Colors {
         let background, ink, secondary, quiet, fill, line, selected, found, added,
             addedLine: CGColor
-        let removed, removedLine: CGColor
+        let removed, removedLine, accent, magenta: CGColor
+        let normal, insert, visual, program: CGColor
 
         init(_ theme: Theme) {
             background = NSColor(theme.background).cgColor
@@ -85,6 +86,25 @@ final class TextCanvas: NSView {
             addedLine = NSColor(theme.addedLine).cgColor
             removed = NSColor(theme.removed).cgColor
             removedLine = NSColor(theme.removedLine).cgColor
+            accent = NSColor(theme.accent).cgColor
+            magenta = NSColor(theme.magenta).cgColor
+            normal = NSColor(theme.modeNormal.ground).cgColor
+            insert = NSColor(theme.modeInsert.ground).cgColor
+            visual = NSColor(theme.modeVisual.ground).cgColor
+            program = NSColor(theme.modeProgram.ground).cgColor
+        }
+
+        func paint(_ paint: DeskPaint) -> CGColor {
+            switch paint {
+            case .heading: ink
+            case .key: accent
+            case .group: magenta
+            case .command: quiet
+            case .modeNormal: normal
+            case .modeInsert: insert
+            case .modeVisual: visual
+            case .modeProgram: program
+            }
         }
     }
 
@@ -221,7 +241,10 @@ final class TextCanvas: NSView {
         let kept = grids
         grids = [:]
         rows = lines(visible).map { line in
-            let text = grid(line.text, heavy: line.kind == .heading, kept: kept)
+            let text = grid(
+                line.text,
+                heavy: line.kind == .heading || line.spans.contains { $0.paint == .heading },
+                kept: kept)
             let gutter = grid(line.gutter, heavy: false, kept: kept)
             widest = max(widest, gutter.width)
             return Row(line: line, text: text, gutter: gutter)
@@ -392,7 +415,12 @@ final class TextCanvas: NSView {
             let to = cut.right ? geometry.x(of: last) : geometry.size.width
             context.clip(to: CGRect(x: from, y: y, width: max(0, to - from), height: height))
         }
-        drawText(row.text, cells: shown, x: geometry.x(of: 0), y: y, color: ink, in: context)
+        for (cells, color) in painted(row, in: ink) {
+            context.saveGState()
+            if let cells { context.clip(to: frame(of: cells, y: y, in: geometry)) }
+            drawText(row.text, cells: shown, x: geometry.x(of: 0), y: y, color: color, in: context)
+            context.restoreGState()
+        }
         context.restoreGState()
         for (dotted, cell) in [(cut.left, shift), (cut.right, last)] where dotted {
             drawText(
@@ -412,6 +440,24 @@ final class TextCanvas: NSView {
                 context.stroke(box.insetBy(dx: 0.5, dy: 0.5))
             }
         }
+    }
+
+    /// The pieces of a line with the colour each has; no cells for all of it.
+    private func painted(_ row: Row, in ink: CGColor) -> [(cells: Range<Int>?, color: CGColor)] {
+        guard !row.line.spans.isEmpty else { return [(nil, ink)] }
+        var pieces: [(cells: Range<Int>?, color: CGColor)] = []
+        var column = 0
+        func add(to end: Int, _ color: CGColor) {
+            guard end > column else { return }
+            pieces.append((row.text.cells(from: column, to: end), color))
+            column = end
+        }
+        for span in row.line.spans {
+            add(to: Int(span.start), ink)
+            add(to: Int(span.end), colors.paint(span.paint))
+        }
+        add(to: row.text.count, ink)
+        return pieces
     }
 
     private func drawTrailing(_ row: Row, y: CGFloat, in context: CGContext) {

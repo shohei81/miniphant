@@ -9,18 +9,35 @@ struct WindowsView: View {
     let model: AppModel
 
     var body: some View {
-        Group {
-            if model.machines.isEmpty {
-                NoMachineView(model: model)
-            } else {
-                desk
-            }
-        }
+        desk
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(KeyboardHolderView(holder: model.desk.keyboard))
     }
 
     @ViewBuilder private var desk: some View {
+        let desk = model.desk
+        let shown = desk.shown
+        let setsUp = model.agents.setUp != nil
+        VStack(spacing: 0) {
+            if model.welcoming {
+                WelcomeView(model: model)
+            } else {
+                windows
+            }
+            DeskStatusView(
+                status: shown.status, mode: setsUp ? .program : shown.mode,
+                words: setsUp ? "PROGRAM" : shown.status.mode, prompt: shown.prompt,
+                detailIcon: shown.windows.first(where: \.focused)?.view.icon,
+                onType: desk.typed, onWaiting: { desk.run("agent.waiting") })
+        }
+        .overlay(alignment: .bottom) {
+            if !shown.hints.isEmpty {
+                DeskHintsView(hints: shown.hints).padding(.bottom, DeskStatusView.height)
+            }
+        }
+    }
+
+    @ViewBuilder private var windows: some View {
         let desk = model.desk
         let shown = desk.shown
         VStack(spacing: 0) {
@@ -66,13 +83,6 @@ struct WindowsView: View {
                 .coordinateSpace(.named(DividerView.space))
                 .onChange(of: area.size, initial: true) { desk.setArea(area.size) }
             }
-            .overlay(alignment: .bottom) {
-                if !shown.hints.isEmpty { DeskHintsView(hints: shown.hints) }
-            }
-            DeskStatusView(
-                status: shown.status, mode: shown.mode, prompt: shown.prompt,
-                detailIcon: shown.windows.first(where: \.focused)?.view.icon,
-                onType: desk.typed, onWaiting: { desk.run("agent.waiting") })
         }
     }
 }
@@ -144,16 +154,15 @@ private struct WindowView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if window.starting, window.composer != nil {
-            // What to do can be written while the agent is on its way.
-            StartingWindow(model: model, window: window)
+        if isConversation {
+            ConversationWindow(model: model, window: window)
         } else if window.starting || window.problem != nil {
             empty
         } else {
             switch window.view {
             case .empty:
                 empty
-            case .session(let session, let chat):
+            case .session(let session, _):
                 if window.frozen {
                     text(
                         lang.t("The terminal's text", "ターミナルのテキスト"),
@@ -161,16 +170,35 @@ private struct WindowView: View {
                             model.desk.terminal(of: window.id, session: $0)?.face
                         })
                 } else {
-                    SessionWindow(model: model, window: window, session: session, chat: chat)
+                    TerminalWindow(model: model, window: window, session: session)
                 }
             case .files: text(lang.t("Files", "ファイル"))
-            case .file(_, let path): text(path)
+            case .file(let session, let path):
+                if PictureWindow.shows(path),
+                    let pictures = SessionRef(session).flatMap(model.pictures)
+                {
+                    PictureWindow(path: path, pictures: pictures)
+                        .contentShape(Rectangle())
+                        .simultaneousGesture(
+                            TapGesture().onEnded {
+                                model.desk.click(.window(window: window.id, part: .reading))
+                            })
+                } else {
+                    text(path)
+                }
             case .diff: text(lang.t("Changes", "差分"))
             case .execution(let session):
                 ExecutionWindow(model: model, window: window, session: session)
             case .help: text(lang.t("Commands and keys", "コマンドとキー"))
             }
         }
+    }
+
+    /// Also while its agent is on its way: what it is to do can be written.
+    private var isConversation: Bool {
+        if window.starting { return window.composer != nil }
+        if case .session(_, true) = window.view { return !window.frozen && window.problem == nil }
+        return false
     }
 
     private func text(_ label: String, face: TerminalFace? = nil) -> some View {
@@ -210,23 +238,6 @@ private struct WindowView: View {
         .contentShape(Rectangle())
         .simultaneousGesture(
             TapGesture().onEnded { desk.click(.window(window: window.id, part: .reading)) })
-    }
-}
-
-/// Before there is any machine: the hub on this Mac, or another machine.
-private struct NoMachineView: View {
-    let model: AppModel
-    @Environment(\.appLanguage) private var lang
-
-    var body: some View {
-        if model.localHub.available {
-            FirstRunView(model: model)
-        } else {
-            EmptyNote(text: lang.t("No machines yet", "マシンがありません")) {
-                Button(lang.t("Add a machine", "マシンを追加")) { model.desk.run("machine.add") }
-                    .buttonStyle(.pill)
-            }
-        }
     }
 }
 
@@ -306,6 +317,16 @@ struct MachineRemedy: View {
     var body: some View {
         Group {
             switch machine.state {
+            case .loginMissing where model.mayBringOver(machine):
+                Button(lang.t("Bring its login over", "接続情報を引き継ぐ")) {
+                    model.bringOver(machine)
+                }
+                .help(
+                    lang.t(
+                        "macOS may ask for your password once",
+                        "macOSがパスワードを一度確認することがあります")
+                )
+                .disabled(model.bringingOver.contains(machine.id))
             case .rejected, .loginMissing, .loginOutdated:
                 Button(lang.t("Connect again", "もう一度接続")) { model.connectAgain(machine) }
             case .needsPerson(let command):

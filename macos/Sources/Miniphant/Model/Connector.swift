@@ -87,8 +87,11 @@ final class Connector {
     // MARK: - Finding machines
 
     func findMachines() {
-        // One that cannot look finds nothing.
-        nearby = nearby ?? (try? Nearby.look(listener: Found { [weak self] in self?.found($0) }))
+        if app.findsNearby {
+            // One that cannot look finds nothing.
+            nearby =
+                nearby ?? (try? Nearby.look(listener: Found { [weak self] in self?.found($0) }))
+        }
         showFound()
         Task {
             let hosts = await Task.detached { sshHosts() }.value
@@ -114,7 +117,9 @@ final class Connector {
     private func showFound() {
         let known = Set(
             app.machines.compactMap(\.visibleAs)
-                + app.machines.compactMap { SecretStore.logins.text($0.id).flatMap(loginPeer) })
+                + app.machines.compactMap {
+                    SecretStore.own.access(to: $0.id).flatMap { loginPeer(login: $0.login) }
+                })
         desk.setNearby(nearby: found.filter { !known.contains($0.peer) })
     }
 

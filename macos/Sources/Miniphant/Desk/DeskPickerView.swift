@@ -10,11 +10,18 @@ struct DeskPickerView: View {
     let onPick: (Int) -> Void
     let onAway: () -> Void
     let onConnect: (DeskConnectAnswer) -> Void
+    let onStrip: (DeskStripPart) -> Void
+    /// Machines nearby are looked for at all; if not, what leads to the switch.
+    let looks: Bool
+    let onLook: () -> Void
     @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
 
     private static let width: CGFloat = 640
     private static let rows = 12
+    /// The list of a new session keeps this room, so that what stands under it
+    /// does not move.
+    private static let held: CGFloat = 8 * Size.row + 2 * Space.x6
 
     var body: some View {
         GeometryReader { area in
@@ -68,29 +75,56 @@ struct DeskPickerView: View {
                     .foregroundStyle(theme.secondary)
                     .padding(.horizontal, Space.x16)
                     .frame(height: Size.query)
+                    .frame(height: picker.strip.isEmpty ? nil : Self.held, alignment: .top)
+            } else if !picker.strip.isEmpty {
+                Line()
+                Color.clear.frame(height: Self.held)
+            }
+            if !picker.strip.isEmpty {
+                Line()
+                strip
             }
         }
     }
 
+    /// What will be started, each with its key.
+    private var strip: some View {
+        HStack(spacing: Space.x4) {
+            ForEach(picker.strip, id: \.part) { item in
+                Button {
+                    onStrip(item.part)
+                } label: {
+                    HStack(spacing: Space.x6) {
+                        KeyLabel(keys: item.key, raised: item.open)
+                        if let icon = item.icon {
+                            AgentMark(icon: icon, size: Size.smallIcon)
+                                .foregroundStyle(theme.secondary)
+                        }
+                        Text(item.text)
+                            .font(TextStyle.body.font())
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, Space.x8)
+                    .frame(height: Size.row)
+                    .background(
+                        item.open ? theme.fill : .clear,
+                        in: RoundedRectangle(cornerRadius: Radius.row)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .accessibilityAddTraits(item.open ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Space.x8)
+        .frame(height: 44)
+    }
+
     private var query: some View {
         HStack(spacing: Space.x8) {
-            if picker.lead.isEmpty {
-                Icon(.search).foregroundStyle(theme.tertiary)
-            } else {
-                HStack(spacing: Space.x6) {
-                    if let icon = picker.leadIcon { AgentMark(icon: icon, size: Size.smallIcon) }
-                    Text(picker.lead)
-                        .font(TextStyle.body.font(.medium))
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-                .foregroundStyle(theme.ink)
-                .padding(.horizontal, Space.x8)
-                .frame(height: Size.tab - Space.x4)
-                .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.row))
-                // The chip stands around the rail of the title.
-                .padding(.leading, -Space.x4)
-            }
+            Icon(.search).foregroundStyle(theme.tertiary)
             DeskField(
                 text: picker.query, ghost: picker.ghost, placeholder: picker.placeholder,
                 label: picker.title, onType: onType)
@@ -102,13 +136,14 @@ struct DeskPickerView: View {
 
     private func list(height: CGFloat) -> some View {
         let marked = picker.rows.contains { $0.status != nil }
+        let ticked = picker.rows.contains { $0.current || $0.action != nil }
         let connecting = picker.connect?.state == .connecting
         let whole = contentHeight
         return ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let looking = picker.looking {
-                        LookingRow(row: looking)
+                        LookingRow(row: looking, looks: looks, onLook: onLook)
                     }
                     ForEach(picker.rows.indices, id: \.self) { index in
                         let row = picker.rows[index]
@@ -117,7 +152,7 @@ struct DeskPickerView: View {
                             GroupName(name: group, first: index == 0 && picker.looking == nil)
                         }
                         PickerRowView(
-                            row: row, chosen: chosen, marked: marked,
+                            row: row, chosen: chosen, marked: marked, ticked: ticked,
                             connecting: chosen && connecting
                         ) {
                             onPick(index)
@@ -129,10 +164,10 @@ struct DeskPickerView: View {
             }
             .scrollIndicators(.never)
             .frame(
-                height: min(
+                height: picker.strip.isEmpty ? min(
                     whole, CGFloat(Self.rows) * Size.row + Space.x6 * 2,
                     // Room for the panel's head and the space around it.
-                    max(3 * Size.row, height * 0.86 - 150))
+                    max(3 * Size.row, height * 0.86 - 150)) : Self.held
             )
             .onAppear { scroll.scrollTo(Int(picker.chosen)) }
             .onChange(of: picker.chosen) { _, chosen in scroll.scrollTo(Int(chosen)) }
@@ -184,6 +219,8 @@ private struct LookingRow: View {
     static let height = GroupName.firstHeight + 2 * Size.row
 
     let row: DeskPickerRow
+    let looks: Bool
+    let onLook: () -> Void
     @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
     @ViewState private var long = false
@@ -195,15 +232,31 @@ private struct LookingRow: View {
         VStack(alignment: .leading, spacing: 0) {
             GroupName(name: row.group, first: true)
             HStack(spacing: Space.x8) {
-                Spinner().frame(width: Size.icon)
-                Text(row.text)
-                    .text(.name)
-                    .foregroundStyle(theme.secondary)
+                if looks {
+                    Spinner().frame(width: Size.icon)
+                } else {
+                    Icon(.radio).foregroundStyle(theme.tertiary)
+                }
+                Text(
+                    looks
+                        ? row.text
+                        : lang.t("Find devices nearby is off", "「近くのデバイスを探す」はオフです")
+                )
+                .text(.name)
+                .foregroundStyle(theme.secondary)
             }
             .padding(.horizontal, Space.x16)
             .frame(height: Size.row)
             Group {
-                if long {
+                if !looks {
+                    Button(action: onLook) {
+                        Text(lang.t("Settings › Permissions", "「設定」›「権限」"))
+                            .text(.detail)
+                            .foregroundStyle(theme.accent)
+                    }
+                    .buttonStyle(.plain)
+                    .focusable(false)
+                } else if long {
                     Button {
                         NSWorkspace.shared.open(Self.settings)
                     } label: {
@@ -240,6 +293,9 @@ private struct PickerRowView: View, Equatable {
     let chosen: Bool
     /// Some row has a status: every row keeps the place of its mark.
     let marked: Bool
+    /// Some row is the one in force, or needs something first: every row keeps
+    /// the place of its tick.
+    let ticked: Bool
     /// This machine is being added.
     let connecting: Bool
     let pick: () -> Void
@@ -248,7 +304,7 @@ private struct PickerRowView: View, Equatable {
     @ViewState private var hovered = false
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.row == b.row && a.chosen == b.chosen && a.marked == b.marked
+        a.row == b.row && a.chosen == b.chosen && a.marked == b.marked && a.ticked == b.ticked
             && a.connecting == b.connecting
     }
 
@@ -259,25 +315,53 @@ private struct PickerRowView: View, Equatable {
                     Spinner().frame(width: Size.icon)
                 } else if let icon = row.icon {
                     AgentMark(icon: icon)
-                        .foregroundStyle(chosen ? theme.ink : theme.secondary)
+                        .foregroundStyle(
+                            chosen ? theme.ink : row.quiet ? theme.tertiary : theme.secondary)
                 }
-                Text(row.shown(ink: theme.ink, quiet: theme.secondary))
+                HStack(spacing: Space.x8) {
+                    Text(
+                        row.shown(
+                            ink: row.quiet && !chosen ? theme.tertiary : theme.ink,
+                            quiet: theme.secondary)
+                    )
                     .font(TextStyle.name.font())
                     .monospacedDigit()
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if !row.detail.isEmpty {
-                    AtMost(width: 260) {
+                    // Why it cannot be used yet stands beside its name.
+                    if row.action != nil {
                         Text(row.detail)
                             .font(TextStyle.detail.font())
-                            .foregroundStyle(theme.tertiary)
+                            .foregroundStyle(chosen ? theme.secondary : theme.tertiary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                let aside = row.action ?? row.detail
+                if !aside.isEmpty {
+                    AtMost(width: 260) {
+                        Text(aside)
+                            .font(TextStyle.detail.font())
+                            .foregroundStyle(chosen ? theme.secondary : theme.tertiary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
                     .layoutPriority(1)
                 }
                 if marked { MarkView(mark: Mark(row.status)) }
+                if ticked {
+                    Group {
+                        if row.action != nil, chosen {
+                            KeyLabel(keys: "⏎", raised: true)
+                        } else if row.current {
+                            Icon(.check).foregroundStyle(theme.secondary)
+                                .accessibilityLabel(lang.t("Chosen", "選択中"))
+                        } else {
+                            Color.clear
+                        }
+                    }
+                    .frame(width: Space.x24, alignment: .trailing)
+                }
             }
             .frame(height: Size.row)
             .rowFace(selected: hovered, chosen: chosen)

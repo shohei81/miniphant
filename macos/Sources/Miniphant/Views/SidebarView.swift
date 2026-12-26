@@ -12,6 +12,7 @@ struct SidebarView: View {
     @Environment(\.appLanguage) private var lang
 
     var body: some View {
+        let right = model.desk.shown.sidebar.right
         VStack(spacing: Space.x10) {
             CommandRow(
                 model: model, icon: .plus, title: lang.t("New session", "新規セッション"),
@@ -36,12 +37,27 @@ struct SidebarView: View {
         .padding(.bottom, Space.x10)
         .contentShape(Rectangle())
         .onTapGesture { model.desk.click(.sidebar) }
-        .overlay(alignment: .topTrailing) {
-            IconButton(icon: .sidebar, label: lang.t("Hide the sidebar", "サイドバーを隠す")) {
+        .contextMenu {
+            MenuButton(.sidebar, lang.t("Hide sidebar", "サイドバーを隠す")) {
+                model.desk.run("sidebar.toggle")
+            }
+            MenuButton(
+                right ? .sidebar : .sidebarRight,
+                right
+                    ? lang.t("Move the sidebar to the left", "サイドバーを左に移す")
+                    : lang.t("Move the sidebar to the right", "サイドバーを右に移す")
+            ) { model.desk.run("sidebar.side") }
+        }
+        // At the end that is nearer to the windows.
+        .overlay(alignment: right ? .topLeading : .topTrailing) {
+            IconButton(
+                icon: right ? .sidebarRight : .sidebar,
+                label: lang.t("Hide sidebar", "サイドバーを隠す")
+            ) {
                 model.desk.run("sidebar.toggle")
             }
             .focusable(false)
-            .padding(.trailing, Space.x12)
+            .padding(.horizontal, Space.x12)
             .frame(height: Size.strip)
             .offset(y: -Size.titleBar)
         }
@@ -218,9 +234,14 @@ struct MachineActions: View {
         MenuButton(.activity, lang.t("Check Connection…", "接続を確認…")) {
             model.checking = machine
         }
-        MenuButton(.pencil, lang.t("Rename…", "名前を変更…")) { model.renaming = machine }
-        Divider()
-        MenuButton(.trash, lang.t("Remove…", "削除…")) { model.removing = machine }
+        let device = model.device(of: machine)
+        MenuButton(.pencil, lang.t("Rename…", "名前を変更…")) {
+            model.renaming = device.map { .device($0) } ?? .machine(machine)
+        }
+        if let device {
+            Divider()
+            MenuButton(.trash, lang.t("Remove…", "削除…")) { model.removing = device }
+        }
     }
 }
 
@@ -356,9 +377,11 @@ extension AppModel {
         case .rejected:
             lang.t("\(name) no longer knows this Mac", "\(name)にこのMacが登録されていません")
         case .loginMissing:
-            lang.t(
-                "The login for \(name) is missing from the Keychain",
-                "キーチェーンに\(name)のログイン情報がありません")
+            mayBringOver(machine)
+                ? lang.t(
+                    "The login for \(name) is still in the Keychain, which Miniphant no longer uses",
+                    "\(name)のログイン情報が、Miniphantが使わなくなったキーチェーンに残っています")
+                : lang.t("There is no login for \(name)", "\(name)のログイン情報がありません")
         case .loginOutdated:
             lang.t(
                 "Connect to \(name) once more: machines now find each other by themselves",

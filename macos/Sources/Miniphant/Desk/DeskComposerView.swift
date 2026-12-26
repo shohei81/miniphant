@@ -19,6 +19,8 @@ struct ComposerActions {
     /// Nil where words are all that can be sent.
     let attach: (() -> Void)?
     let detach: (Int) -> Void
+    /// Shows one of the files beside the conversation.
+    let open: (TileFile) -> Void
     /// Files and pictures were pasted or dropped.
     let drop: ([ComposerDrop]) -> Void
 }
@@ -49,6 +51,8 @@ enum ComposerDrop: Equatable, Sendable {
 /// files that go along, the text, and what the agent says of itself.
 struct DeskComposerView: View {
     let composer: DeskComposer
+    /// The session it writes to; none while that is on its way.
+    let session: DeskSessionRef?
     /// The mark of the agent.
     let icon: String?
     /// It has the keyboard.
@@ -64,9 +68,15 @@ struct DeskComposerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.x6) {
-            if !composer.attachments.isEmpty { chips.padding(.bottom, Space.x4) }
+            if !composer.attachments.isEmpty {
+                FileTiles(
+                    files: composer.attachments.map(TileFile.init), onOpen: actions.open,
+                    onRemove: actions.detach
+                )
+                .padding(.bottom, Space.x4)
+            }
             ComposerField(
-                composer: composer, focused: focused,
+                composer: composer, session: session, focused: focused,
                 limit: max(
                     TextStyle.chat.lineHeight * 2,
                     limit - Space.x14 * 2 - Space.x6 - Self.quietRow
@@ -97,39 +107,6 @@ struct DeskComposerView: View {
                     // Its foot stands over the composer; it grows upwards.
                     .frame(height: 0, alignment: .bottom)
                     .offset(y: -Space.x6)
-            }
-        }
-    }
-
-    private var chips: some View {
-        ChipFlow {
-            ForEach(composer.attachments.indices, id: \.self) { index in
-                HStack(spacing: Space.x6) {
-                    Icon(fileIcon(path: composer.attachments[index]))
-                        .foregroundStyle(theme.secondary)
-                    Text(composer.attachments[index])
-                        .font(TextStyle.body.font())
-                        .foregroundStyle(theme.ink)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Button {
-                        actions.detach(index)
-                    } label: {
-                        Icon(.x, size: Size.smallIcon)
-                            .foregroundStyle(theme.secondary)
-                            .frame(width: Space.x20, height: Space.x20)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(
-                        lang.t(
-                            "Remove \(composer.attachments[index])",
-                            "\(composer.attachments[index])を外す"))
-                }
-                .padding(.leading, Space.x8)
-                .padding(.trailing, Space.x4)
-                .frame(height: Size.tab)
-                .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.row))
             }
         }
     }
@@ -167,17 +144,26 @@ struct DeskComposerView: View {
     private var sendButton: some View {
         let empty = composer.text.isEmpty && composer.attachments.isEmpty
         let stops = empty && composer.working
+        let works = stops || !empty
         let words = stops ? lang.t("Stop", "停止") : lang.t("Send", "送信")
-        return Button(action: actions.send) {
-            Icon(stops ? .stop : .arrowUp, size: Size.largeIcon)
-                .foregroundStyle(empty ? (stops ? theme.ink : theme.tertiary) : theme.onAccent)
-                .frame(width: Size.tab, height: Size.tab)
-                .background(
-                    empty ? theme.fill : theme.accent,
-                    in: RoundedRectangle(cornerRadius: Radius.row))
+        return Button {
+            (NSApp.keyWindow?.firstResponder as? ComposerText)?.finishComposing()
+            actions.send()
+        } label: {
+            Group {
+                if stops {
+                    RoundedRectangle(cornerRadius: 3).frame(width: 10, height: 10)
+                } else {
+                    Icon(.arrowUp, size: Size.largeIcon)
+                }
+            }
+            .foregroundStyle(works ? theme.onAccent : theme.tertiary)
+            .frame(width: Size.tab, height: Size.tab)
+            .background(
+                works ? theme.accent : theme.fill, in: RoundedRectangle(cornerRadius: Radius.row))
         }
         .buttonStyle(.plain)
-        .disabled(empty && !stops)
+        .disabled(!works)
         .help(words)
         .accessibilityLabel(words)
     }
@@ -283,38 +269,5 @@ private struct OfferRow: View {
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .accessibilityAddTraits(chosen ? .isSelected : [])
-    }
-}
-
-/// Chips beside each other, going on in the next line when one is full.
-private struct ChipFlow: Layout {
-    private func places(_ subviews: Subviews, width: CGFloat) -> (points: [CGPoint], size: CGSize) {
-        var points: [CGPoint] = []
-        var at = CGPoint.zero
-        var bottom: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.init(width: min(260, width), height: nil))
-            if at.x > 0, at.x + size.width > width {
-                at = CGPoint(x: 0, y: bottom + Space.x6)
-            }
-            points.append(at)
-            at.x += size.width + Space.x6
-            bottom = max(bottom, at.y + size.height)
-        }
-        return (points, CGSize(width: width, height: bottom))
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        places(subviews, width: proposal.width ?? 600).size
-    }
-
-    func placeSubviews(
-        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
-    ) {
-        for (subview, point) in zip(subviews, places(subviews, width: bounds.width).points) {
-            subview.place(
-                at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y),
-                proposal: .init(width: min(260, bounds.width), height: nil))
-        }
     }
 }

@@ -15,8 +15,8 @@ final class DeskModel {
     private(set) var revision = 0
     private(set) var commands: [DeskCommand]
     private(set) var options: DeskOptions
-    /// What is wrong with the configuration file, a sentence each.
-    private(set) var configProblems: [String] = []
+    /// The settings the configuration file has, as the desk tells them.
+    private(set) var settings: DeskSettings
     /// The latest place each conversation was asked to go to.
     private(set) var moves: [UInt32: ConversationMove] = [:]
 
@@ -26,6 +26,7 @@ final class DeskModel {
 
     struct SentMessage: Equatable {
         let text: String
+        var files: [TileFile] = []
         /// The user's last message before it.
         let after: UInt64
         var at = Date()
@@ -58,12 +59,15 @@ final class DeskModel {
     /// The live terminals, by the window that shows them. Observed, as a
     /// window draws the one it finds here.
     private var terminals: [TerminalKey: SessionTerminal] = [:]
+    /// Sessions started here that their machine has not listed yet.
+    private var arriving: Set<SessionRef> = []
     @ObservationIgnored private var followed: Set<SessionRef> = []
     @ObservationIgnored private var machines: [DeskMachine] = []
     @ObservationIgnored private var connected: Set<UUID> = []
     @ObservationIgnored private var saved = ""
     @ObservationIgnored private var area = CGSize.zero
-    @ObservationIgnored private var cell = CGSize(width: 8, height: 17)
+    /// How large a character of the terminals is, as they last drew it.
+    @ObservationIgnored private var cell: CGSize?
 
     // The keyboard.
     @ObservationIgnored private var monitor: Any?
@@ -71,6 +75,8 @@ final class DeskModel {
     @ObservationIgnored private var lastEvent: UInt64 = 0
     /// Key presses to be taken as if they came now.
     @ObservationIgnored private var retyped: [NSEvent] = []
+    /// `<C-w>` was typed in the terminal that sets an agent up.
+    @ObservationIgnored private var leaving = false
     /// Keys whose press stayed here, so their release does too.
     @ObservationIgnored private var keptDown: Set<UInt16> = []
     @ObservationIgnored private var wait: Task<Void, Never>?
@@ -83,15 +89,30 @@ final class DeskModel {
     }
 
     private static let layoutKey = "desk"
+    private static let cellKey = "terminalCell"
 
     init(app: AppModel) {
         self.app = app
         saved = UserDefaults.standard.string(forKey: Self.layoutKey) ?? ""
+        if let size = UserDefaults.standard.array(forKey: Self.cellKey) as? [Double],
+            size.count == 2, size.allSatisfy({ $0 > 0 })
+        {
+            cell = CGSize(width: size[0], height: size[1])
+        }
         desk = Desk(saved: saved.isEmpty ? nil : saved)
         desk.setSymbols(mac: true)
         shown = desk.shown()
         commands = desk.commands()
         options = desk.options()
+        settings = desk.settings()
+        // Before anything is drawn, so that it is in the user's colours at once.
+        desk.setJapanese(japanese: app.language.resolved == .ja)
+        configure(config.read())
+        app.agents.onOptions = { [weak self] id, options in
+            self?.desk.setStartOptions(machine: id.uuidString, options: options)
+            self?.refresh()
+        }
+        app.agents.cell = { [weak self] in self?.cell }
     }
 
     @ObservationIgnored private lazy var connector = Connector(app: app, desk: desk) {
@@ -108,28 +129,24 @@ final class DeskModel {
         NotificationCenter.default.addObserver(
             forName: GhosttyRuntime.configDidChange, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.takeSplitKeys() }
+            MainActor.assumeIsolated {
+                self?.takeSplitKeys()
+                self?.dress()
+            }
         }
         NotificationCenter.default.addObserver(
             forName: GhosttyRuntime.appearanceDidChange, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.dress()
                 self?.terminals.values.forEach { $0.setDark(Self.dark) }
             }
         }
         config.onChange = { [weak self] text in
-            guard let self else { return }
-            self.configProblems = self.desk.configure(toml: text)
-            if let first = self.configProblems.first {
-                self.desk.say(text: "\(self.config.name): \(first)", error: true)
-            }
-            self.options = self.desk.options()
-            self.app.applyTheme()
-            GhosttyRuntime.shared?.takesTheme = self.options.terminalColors
-            self.commands = self.desk.commands()
-            self.refresh()
+            self?.configure(text)
+            self?.refresh()
         }
-        config.start()
+        config.watch()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) {
             [weak self] event in
             nonisolated(unsafe) let event = event
@@ -143,6 +160,74 @@ final class DeskModel {
     func setLanguage() {
         desk.setJapanese(japanese: app.language.resolved == .ja)
         commands = desk.commands()
+        settings = desk.settings()
+        refresh()
+    }
+
+    // MARK: - Settings and look
+
+    private func configure(_ text: String) {
+        let problems = desk.configure(toml: text)
+        if let first = problems.first {
+            desk.say(text: "\(config.name): \(first)", error: true)
+        }
+        optionsChanged()
+        commands = desk.commands()
+        settings = desk.settings()
+    }
+
+    private func optionsChanged() {
+        options = desk.options()
+        let theme: ThemeChoice =
+            switch options.theme {
+            case .system: .system
+            case .light: .light
+            case .dark: .dark
+            }
+        theme.apply()
+        dress()
+    }
+
+    /// Gives the window and its terminals the look the settings and the user's
+    /// own terminal make together.
+    private func dress() {
+        let runtime = GhosttyRuntime.shared
+        if var users = runtime?.users {
+            users.font = Look.shared.terminalFont
+            desk.setTerminalLook(terminal: users)
+        }
+        let look = desk.look(dark: Self.dark)
+        Look.shared.show(look)
+        let theirs = Self.dark ? runtime?.users.dark : runtime?.users.light
+        runtime?.put(
+            on: .init(
+                // A theme has more than the colours the desk knows.
+                colors: look.colors == theirs ? nil : look.colors, font: options.font,
+                fontSize: options.fontSize, blur: look.blur))
+    }
+
+    /// Writes one setting into the configuration file.
+    func set(_ key: String, _ value: DeskSettingValue) {
+        change { $0.setSetting(key: key, value: value) }
+    }
+
+    func resetSetting(_ key: String) { change { $0.resetSetting(key: key) } }
+
+    private func change(_ change: (Desk) -> DeskResponse) {
+        // It may have been changed since the last look at it.
+        configure(config.read())
+        let response = change(desk)
+        optionsChanged()
+        commands = desk.commands()
+        settings = desk.settings()
+        carryOut(response)
+    }
+
+    /// Shows how a setting would be, until it is set or, with `nil`, is as it
+    /// was again.
+    func preview(_ key: String, _ value: DeskSettingValue?) {
+        if let value { desk.previewSetting(key: key, value: value) } else { desk.endPreview() }
+        optionsChanged()
         refresh()
     }
 
@@ -152,7 +237,8 @@ final class DeskModel {
     }
 
     static var dark: Bool {
-        NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        // Asked for before `NSApp` is set, too.
+        NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     }
 
     // MARK: - What the app knows
@@ -167,8 +253,16 @@ final class DeskModel {
         } else if asked {
             refresh()
         }
+        if !arriving.isEmpty {
+            arriving = arriving.filter {
+                app.machine(id: $0.machine).map { $0.state == .connected } == true
+                    && app.machine(id: $0.machine)?.session(id: $0.session) == nil
+            }
+        }
         let reached = Set(app.machines.filter { $0.state == .connected }.map(\.id))
-        for id in reached.subtracting(connected) { loadStartOptions(of: id) }
+        for id in reached.subtracting(connected) {
+            app.machine(id: id).map(app.agents.load)
+        }
         connected = reached
     }
 
@@ -198,24 +292,6 @@ final class DeskModel {
             })
     }
 
-    private func loadStartOptions(of id: UUID) {
-        guard let machine = app.machine(id: id), machine.state == .connected else { return }
-        Task {
-            guard let options = try? await machine.startOptions() else { return }
-            desk.setStartOptions(
-                machine: id.uuidString,
-                options: DeskStartOptions(
-                    home: options.home,
-                    harnesses: options.harnesses.filter(\.installed).map {
-                        DeskHarness(name: $0.name, title: $0.title)
-                    },
-                    folders: options.folders.map {
-                        DeskFolder(path: $0.path, usedAt: $0.usedAt)
-                    }))
-            refresh()
-        }
-    }
-
     /// The conversation of a session as its window shows it.
     func setBlocks(_ blocks: [DeskBlock], of ref: SessionRef) {
         carryOut(desk.setBlocks(session: ref.desk, blocks: blocks))
@@ -242,11 +318,16 @@ final class DeskModel {
     private func setCell(_ size: CGSize) {
         guard size != cell, size.width > 0, size.height > 0 else { return }
         cell = size
+        UserDefaults.standard.set([size.width, size.height], forKey: Self.cellKey)
         layOut()
     }
 
+    /// A guess, before the first terminal of all was drawn.
+    private var character: CGSize { cell ?? CGSize(width: 8, height: 17) }
+
     private func layOut() {
         guard area.width > 0 else { return }
+        let cell = character
         desk.setArea(
             width: area.width, height: area.height, cellWidth: cell.width, cellHeight: cell.height)
         refresh()
@@ -256,6 +337,11 @@ final class DeskModel {
     func setView(_ window: UInt32, top: Int, rows: Int) {
         desk.setView(window: window, top: UInt32(clamping: top), rows: UInt32(clamping: rows))
         refresh()
+    }
+
+    /// The first keys of a command, in symbols.
+    func keys(of command: String) -> String? {
+        commands.first { $0.name == command }?.shown.first
     }
 
     func lines(_ window: UInt32, _ range: Range<Int>) -> [DeskLine] {
@@ -279,8 +365,9 @@ final class DeskModel {
                 height: max(0, frame.height - 2 * SessionTerminal.margin))
         }
         let column = CGFloat(Layout.column(centre: Double(frame.width)))
-        let rows = max(1, (frame.height * 0.75 / cell.height).rounded(.down))
-        return CGSize(width: max(0, column - 2 * Space.x12), height: rows * cell.height)
+        let height = character.height
+        let rows = max(1, (frame.height * 0.75 / height).rounded(.down))
+        return CGSize(width: max(0, column - 2 * Space.x12), height: rows * height)
     }
 
     // MARK: - What the user does
@@ -291,9 +378,15 @@ final class DeskModel {
     }
 
     func run(_ command: String) { carryOut(desk.run(command: command)) }
-    func click(_ click: DeskClick) { carryOut(desk.click(click: click)) }
+    func click(_ click: DeskClick) {
+        if case .session = click { app.welcoming = false }
+        carryOut(desk.click(click: click))
+    }
     func typed(_ text: String) { carryOut(desk.typed(text: text)) }
-    func open(_ ref: SessionRef) { carryOut(desk.open(session: ref.desk)) }
+    func open(_ ref: SessionRef) {
+        app.welcoming = false
+        carryOut(desk.open(session: ref.desk))
+    }
 
     /// Opens the picker with a link to a machine in it; the user takes it.
     func addMachine(link: String) {
@@ -316,16 +409,17 @@ final class DeskModel {
     /// further.
     private func keeps(_ event: NSEvent) -> Bool {
         guard let window = MiniphantApp.window, event.window === window,
-            window.attachedSheet == nil,
-            // Another machine that asks stands over the settings, too.
-            app.settings == nil || shown.request != nil
+            window.attachedSheet == nil
         else { return false }
-        // Before the first machine there are only buttons to reach.
-        guard !app.machines.isEmpty || shown.picker != nil else { return false }
         if event.type == .keyUp { return keptDown.remove(event.keyCode) != nil }
         // The keys of a word that is being composed are the input method's.
         if DeskField.isComposing(in: window) { return false }
         guard let key = LatinKeys.shared.key(event) else { return false }
+        // Another machine that asks stands over everything else.
+        if shown.request == nil, let kept = keptOver(key, in: window) {
+            if kept { keptDown.insert(event.keyCode) }
+            return kept
+        }
 
         lastEvent += 1
         events.append((lastEvent, event))
@@ -358,9 +452,52 @@ final class DeskModel {
         }
     }
 
+    /// What stands over the windows, or in their place, has the key first.
+    /// Whether that kept it; `nil` when the desk is to have it.
+    private func keptOver(_ key: DeskKey, in window: NSWindow) -> Bool? {
+        if app.agents.setUp != nil {
+            // As in a window: `<C-w>c` closes it, `<C-w><C-w>` types one.
+            if leaving {
+                leaving = false
+                if key.code == .char("w"), key.ctrl { return false }
+                if key.code == .char("c") || key.code == .char("q") { app.closeSetUp() }
+                return true
+            }
+            leaving = key.code == .char("w") && key.ctrl
+            // Without a program there is only why it did not start.
+            if app.agents.setUp?.problem != nil, key.code == .esc { app.closeSetUp() }
+            return leaving || app.agents.setUp?.terminal == nil
+        }
+        if app.settings != nil {
+            // A field of the page takes its keys itself.
+            if window.firstResponder is NSTextView {
+                guard key.code == .esc else { return false }
+                window.makeFirstResponder(keyboard)
+                return true
+            }
+            if key.cmd { return false }
+            app.settingsKey(key)
+            return true
+        }
+        if app.welcoming, shown.picker == nil, shown.sheet == nil, shown.prompt == nil,
+            !shown.sidebar.focused, shown.status.pending.isEmpty
+        {
+            if app.welcomeRows.press(key) { return true }
+            if key.code == .esc, !app.machines.isEmpty {
+                app.welcoming = false
+                return true
+            }
+            // The windows behind it are not worked meanwhile, the app is.
+            return key.ctrl || key.cmd || key.alt || key.code == .char(":")
+                || FileRows(model: app).setting("leader")?.value == .text(writtenKey(key: key))
+                ? nil : true
+        }
+        return nil
+    }
+
     /// The focused window, while it has the keyboard.
     private var focusedWindow: DeskWindow? {
-        guard !shown.sidebar.focused, shown.mode != .prompt, shown.mode != .pick else {
+        guard !shown.sidebar.focused, !app.welcoming, shown.mode != .prompt, shown.mode != .pick else {
             return nil
         }
         return shown.windows.first(where: \.focused)
@@ -439,8 +576,12 @@ final class DeskModel {
             retyped += take(numbers)
         case .drop(let numbers):
             _ = take(numbers)
-        case .start(let window, let machine, let cwd, let harness, let vim):
-            start(window: window, machine: machine, cwd: cwd, harness: harness, vim: vim)
+        case .start(let window, let machine, let cwd, let harness, let vim, let model, let effort):
+            start(
+                window: window, machine: machine, cwd: cwd, harness: harness, model: model,
+                effort: effort, vim: vim)
+        case .setUpAgent(let window, let machine, let harness, let step):
+            setUp(harness, step, window: window, on: machine)
         case .close(let session):
             command(on: session) { try await $0.close(session: session.session) }
         case .rename(let session, let name):
@@ -483,9 +624,23 @@ final class DeskModel {
             NSPasteboard.general.setString(text, forType: .string)
         case .openConfig:
             openConfig()
+        case .writeConfig(let text):
+            do {
+                try config.write(text)
+            } catch {
+                say(error.userMessage, error: true)
+                configure(config.read())
+            }
         case .settings:
-            // From the sheet with the code, for how it is reached from afar.
-            app.settings = shown.sheet == nil ? app.lastSettingsPage : .relay
+            if shown.sheet == nil {
+                app.settings = app.lastSettingsPage
+            } else {
+                // From the sheet with the code, for how it is reached from afar.
+                app.showSettings(detail: .relay)
+            }
+        case .welcome:
+            app.settings = nil
+            app.welcoming = true
         case .invite(let ask, let machine, let control):
             connector.invite(ask, to: machine, control: control)
         case .closeInvite(let machine, let ticket):
@@ -527,21 +682,48 @@ final class DeskModel {
     }
 
     private func start(
-        window: UInt32, machine id: String, cwd: String, harness: String?, vim: Bool
+        window: UInt32, machine id: String, cwd: String, harness: String?, model: String?,
+        effort: String?, vim: Bool
     ) {
+        open(window, on: id) { [self] machine in
+            let opened = try await machine.newSession(
+                in: cwd, harness: harness, model: model, effort: effort, text: nil,
+                viewport: viewport(of: window, chat: harness != nil && options.chat), vim: vim)
+            // Folders and choices are proposed as they were last.
+            app.agents.load(of: machine)
+            return opened
+        }
+    }
+
+    private func setUp(
+        _ harness: String, _ step: DeskSetUpStep, window: UInt32, on machine: String
+    ) {
+        open(window, on: machine) { [self] machine in
+            let opened = try await machine.setUpAgent(
+                harness, step: step == .install ? .install : .signIn,
+                viewport: viewport(of: window, chat: false))
+            app.agents.watch(SessionRef(machine: machine.id, session: opened.session))
+            return opened
+        }
+    }
+
+    /// Opens a session in a window.
+    private func open(
+        _ window: UInt32, on id: String,
+        _ start: @escaping (HubSession) async throws -> OpenedSession
+    ) {
+        app.welcoming = false
         guard let machine = app.machine(id: id) else {
             desk.failed(window: window, problem: notReached)
             return
         }
         Task {
             do {
-                let opened = try await machine.newSession(
-                    in: cwd, harness: harness, text: nil,
-                    viewport: viewport(of: window, chat: harness != nil && options.chat), vim: vim)
-                desk.opened(
-                    window: window, session: DeskSessionRef(machine: id, session: opened.session))
+                let ref = SessionRef(
+                    machine: machine.id, session: try await start(machine).session)
+                if machine.session(id: ref.session) == nil { arriving.insert(ref) }
+                desk.opened(window: window, session: ref.desk)
                 machinesChanged()
-                loadStartOptions(of: machine.id)
             } catch {
                 desk.failed(window: window, problem: error.userMessage)
             }
@@ -553,6 +735,7 @@ final class DeskModel {
     private func viewport(of window: UInt32, chat: Bool) -> Viewport? {
         guard let frame = shown.windows.first(where: { $0.id == window })?.frame else { return nil }
         let room = room(in: CGSize(width: frame.width, height: frame.height), chat: chat)
+        let cell = character
         return Viewport(
             cols: UInt16(clamping: max(2, Int(room.width / cell.width))),
             rows: UInt16(clamping: max(2, Int(room.height / cell.height))), dark: Self.dark)
@@ -586,8 +769,16 @@ final class DeskModel {
         let ref = SessionRef(machine: machine.id, session: session.session)
         // Commands never show up among the messages.
         let before = machine.sessionChat(for: ref.session).messages.last { $0.role == .user }
+        // The desk writes the paths of the files over the text.
+        let files = (shown.windows.first { $0.view.session == session && $0.composer != nil }?
+            .composer?.attachments ?? []).map(TileFile.init)
+        var words = text[...]
+        for file in files where words.hasPrefix(file.path) {
+            words = words.dropFirst(file.path.count).drop(while: \.isNewline)
+        }
         let message = SentMessage(
-            text: text, after: max(before?.seq ?? 0, sent[ref]?.last?.after ?? 0))
+            text: String(words), files: files,
+            after: max(before?.seq ?? 0, sent[ref]?.last?.after ?? 0))
         if !text.hasPrefix("/"), !text.hasPrefix("!") {
             sent[ref, default: []].append(message)
         }
@@ -658,8 +849,10 @@ final class DeskModel {
                     say(L10n.now.t("Uploading “\(name)”…", "「\(name)」をアップロード中…"))
                 }
                 do {
-                    let path = try await machine.upload(name: name, data: try await file.data())
-                    desk.attached(window: window, name: name, path: path)
+                    let data = try await file.data()
+                    let path = try await machine.upload(name: name, data: data)
+                    await Pictures.keep(data, machine: machine.id.uuidString, path: path)
+                    desk.attached(window: window, name: name, path: path, size: UInt64(data.count))
                 } catch {
                     desk.say(text: "\(name): \(error.userMessage)", error: true)
                 }
@@ -683,6 +876,11 @@ final class DeskModel {
                         try await machine.folder(path, session: session.session), in: lang)
                 case .file(let session, let path):
                     guard let machine = app.machine(id: session.machine) else { return }
+                    if PictureWindow.shows(path) {
+                        // The window reads it itself; the desk moves in no text.
+                        desk.setText(window: window, text: DeskTexts.plain([""], line: 0))
+                        return refresh()
+                    }
                     text = DeskTexts.file(
                         try await machine.file(path, session: session.session), in: lang)
                 case .diff(let session, let turn):
@@ -768,7 +966,7 @@ final class DeskModel {
         revision += 1
         if before.picker == nil, now.picker != nil {
             // Folders are proposed as the hub knows them now.
-            app.machines.forEach { loadStartOptions(of: $0.id) }
+            app.machines.forEach(app.agents.load)
         } else if before.picker != nil, now.picker == nil {
             connector.stopLooking()
         }
@@ -802,7 +1000,7 @@ final class DeskModel {
     }
 
     private func attach(_ key: TerminalKey, on machine: HubSession) -> SessionTerminal {
-        let terminal = SessionTerminal(control: machine.control) { listener in
+        let terminal = SessionTerminal(control: machine.control, cell: cell) { listener in
             try machine.terminalPipe(
                 session: key.session.session, dark: Self.dark, listener: listener)
         }
@@ -810,15 +1008,27 @@ final class DeskModel {
             guard let self else { return }
             self.carryOut(self.desk.setTerminal(session: key.session.desk, info: state))
         }
-        terminal.onCell = { [weak self] cell in
+        terminal.onCell = { [weak self] cell, font in
             // Out of the layout it is found in, which it changes.
-            DispatchQueue.main.async { self?.setCell(cell) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.setCell(cell)
+                // One chosen in the settings is not the terminal's own.
+                if self.options.font == nil, let font, Look.shared.learn(font: font) {
+                    self.dress()
+                    self.settings = self.desk.settings()
+                }
+            }
         }
         terminal.onClick = { [weak self] in
             self?.click(.window(window: key.window, part: .terminal))
         }
         terminal.stage.onWindow = { [weak self] in self?.placeKeyboard() }
         return terminal
+    }
+
+    func arrives(_ session: DeskSessionRef?) -> Bool {
+        session.flatMap(SessionRef.init).map(arriving.contains) ?? false
     }
 
     func terminal(of window: UInt32, session: SessionRef) -> SessionTerminal? {
@@ -865,12 +1075,12 @@ final class DeskModel {
     /// Gives the keyboard to what the desk says has it. The picker, the
     /// prompt and the composer take it themselves.
     func placeKeyboard() {
-        guard let window = MiniphantApp.window, app.settings == nil,
+        guard let window = MiniphantApp.window, app.settings == nil, app.agents.setUp == nil,
             window.attachedSheet == nil, shown.mode != .prompt, shown.mode != .pick, !composing
         else { return }
         if let terminal = focusedTerminal {
             terminal.focus()
-        } else if keyboard.window === window, !app.machines.isEmpty,
+        } else if keyboard.window === window,
             // A selection in a conversation keeps it, to be copied.
             window.firstResponder is GhosttySurfaceView || window.firstResponder is NSWindow
         {

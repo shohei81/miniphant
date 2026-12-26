@@ -33,7 +33,8 @@ It can also refuse, delay or drop.
 
 ## The three choices
 
-In the apps under Settings › Relay, or on the hub's machine:
+In the apps under Settings › Devices › How it is reached, or on the hub's
+machine:
 
 | | |
 | --- | --- |

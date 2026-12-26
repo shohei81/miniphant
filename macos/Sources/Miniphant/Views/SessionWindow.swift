@@ -3,56 +3,28 @@ import LayoutRules
 import MphantFFI
 import SwiftUI
 
-/// A session in a window: its live terminal or, of an agent, the
-/// conversation with the app's own composer.
-struct SessionWindow: View {
+/// A session in a window as its live terminal.
+struct TerminalWindow: View {
     let model: AppModel
     let window: DeskWindow
     let session: DeskSessionRef
-    let chat: Bool
     @Environment(\.appLanguage) private var lang
 
     var body: some View {
-        if let ref = SessionRef(session), let machine = model.machine(id: ref.machine) {
-            if let terminal = model.desk.terminal(of: window.id, session: ref) {
-                shown(terminal, ref: ref, machine: machine)
-            } else if machine.isStopped {
-                StoppedMachineView(model: model, machine: machine)
-            } else if machine.state == .connected {
-                EmptyNote(lang.t("This session has ended", "このセッションは終了しました"))
-            } else {
-                ConnectingView(model: model, machine: machine)
+        let ref = SessionRef(session)
+        let machine = model.machine(id: session.machine)
+        if let machine, let ref, let terminal = model.desk.terminal(of: window.id, session: ref) {
+            TerminalView(
+                terminal: terminal, room: model.desk.room(in: window.size, chat: false)
+            )
+            .overlay(alignment: .top) {
+                TerminalNote(
+                    model.problem(with: terminal, on: machine, in: lang)
+                        ?? size(of: terminal, on: machine))
             }
         } else {
-            EmptyNote(lang.t("This machine was removed", "このマシンは削除されました"))
+            NoTerminalView(model: model, window: window, machine: machine)
         }
-    }
-
-    @ViewBuilder
-    private func shown(_ terminal: SessionTerminal, ref: SessionRef, machine: HubSession)
-        -> some View
-    {
-        let room = model.desk.room(in: window.size, chat: chat)
-        if chat {
-            WithComposer(model: model, window: window, terminal: terminal, room: room) {
-                ConversationView(model: model, machine: machine, window: window, ref: ref)
-            }
-            .overlay(alignment: .top) { note(problem(with: terminal, on: machine)) }
-        } else {
-            TerminalView(terminal: terminal, room: room)
-                .overlay(alignment: .top) {
-                    note(problem(with: terminal, on: machine) ?? size(of: terminal, on: machine))
-                }
-        }
-    }
-
-    @ViewBuilder private func note(_ text: String?) -> some View {
-        if let text { TerminalNote(text) }
-    }
-
-    /// Why what is on show may be old, or cannot be shown.
-    private func problem(with terminal: SessionTerminal, on machine: HubSession) -> String? {
-        model.trouble(of: machine, in: lang) ?? terminal.problem
     }
 
     /// That the terminal has the size of another device.
@@ -65,6 +37,80 @@ struct SessionWindow: View {
         return lang.t(
             "Shown at the size of another device, \(size). Press a key or click to take it back.",
             "別のデバイスのサイズ（\(size)）で表示しています。キーを押すかクリックすると戻ります。")
+    }
+}
+
+/// A session of an agent in a window: the conversation with the app's own
+/// composer. The same view from the moment the agent is on its way, so that
+/// what is being written then goes on, half a word of an input method too.
+struct ConversationWindow: View {
+    let model: AppModel
+    let window: DeskWindow
+    @Environment(\.appLanguage) private var lang
+
+    var body: some View {
+        let ref = window.view.session.flatMap(SessionRef.init)
+        let machine = ref.flatMap { model.machine(id: $0.machine) }
+        let terminal = ref.flatMap { model.desk.terminal(of: window.id, session: $0) }
+        WithComposer(
+            model: model, window: window, terminal: terminal,
+            room: model.desk.room(in: window.size, chat: true)
+        ) {
+            if let ref, let machine, terminal != nil {
+                ConversationView(model: model, machine: machine, window: window, ref: ref)
+            } else {
+                NoTerminalView(model: model, window: window, machine: machine)
+            }
+        }
+        .environment(\.pictures, ref.flatMap(model.pictures))
+        .overlay(alignment: .top) {
+            if let machine, let terminal {
+                TerminalNote(model.problem(with: terminal, on: machine, in: lang))
+            }
+        }
+    }
+}
+
+extension AppModel {
+    /// The pictures of a session, read on its machine.
+    func pictures(of session: SessionRef) -> Pictures? {
+        guard let machine = machine(id: session.machine) else { return nil }
+        return Pictures(machine: machine.id.uuidString) { [weak machine] path in
+            try? await machine?.download(session: session.session, path: path)
+        }
+    }
+
+    /// Why what is on show of a session may be old, or cannot be shown.
+    fileprivate func problem(
+        with terminal: SessionTerminal, on machine: HubSession,
+        in lang: AppLanguage.ResolvedLanguage
+    ) -> String? {
+        trouble(of: machine, in: lang) ?? terminal.problem
+    }
+}
+
+/// Why nothing of a session is on show: it is on its way, or its machine is.
+private struct NoTerminalView: View {
+    let model: AppModel
+    let window: DeskWindow
+    let machine: HubSession?
+    @Environment(\.appLanguage) private var lang
+
+    var body: some View {
+        if window.starting || model.desk.arrives(window.view.session) {
+            LoadingLine(text: lang.t("Starting", "起動中"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let machine {
+            if machine.isStopped {
+                StoppedMachineView(model: model, machine: machine)
+            } else if machine.state == .connected {
+                EmptyNote(lang.t("This session has ended", "このセッションは終了しました"))
+            } else {
+                ConnectingView(model: model, machine: machine)
+            }
+        } else {
+            EmptyNote(lang.t("This machine was removed", "このマシンは削除されました"))
+        }
     }
 }
 
@@ -91,24 +137,10 @@ struct ExecutionWindow: View {
     }
 }
 
-/// An agent that is on its way, with its composer.
-struct StartingWindow: View {
-    let model: AppModel
-    let window: DeskWindow
-    @Environment(\.appLanguage) private var lang
-
-    var body: some View {
-        WithComposer(model: model, window: window, terminal: nil, room: .zero) {
-            LoadingLine(text: lang.t("Starting", "起動中"))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-}
-
 /// Messages with everything that stands under them in the same column: what
-/// the agent does and the end of its terminal while it works, and the
-/// composer or what the agent asks. What it opens itself lies over all that.
-/// The one terminal is in the live card, in the popup, or out of sight.
+/// the agent does while it works, and the composer or what the agent asks.
+/// What it opens itself lies over all that. The one terminal is in the popup,
+/// or out of sight.
 private struct WithComposer<Messages: View>: View {
     let model: AppModel
     let window: DeskWindow
@@ -122,12 +154,6 @@ private struct WithComposer<Messages: View>: View {
             messages
             VStack(alignment: .leading, spacing: Space.x12) {
                 if let activity = window.activity { DeskActivityLine(text: activity) }
-                if let live = window.live, window.popup == nil, let terminal {
-                    DeskLiveCard(rows: live, rowHeight: terminal.grid.cell.height) {
-                        TerminalView(
-                            terminal: terminal, part: .rows(from: Int(live.top)), room: room)
-                    }
-                }
                 field
             }
             .frame(width: column)
@@ -137,7 +163,7 @@ private struct WithComposer<Messages: View>: View {
             .zIndex(1)
         }
         .background {
-            if let terminal, window.live == nil, window.popup == nil {
+            if let terminal, window.popup == nil {
                 TerminalView(terminal: terminal, part: .none, room: room)
                     .frame(width: 0, height: 0)
             }
@@ -183,7 +209,8 @@ private struct WithComposer<Messages: View>: View {
         let id = window.id
         if let composer = window.composer {
             DeskComposerView(
-                composer: composer, icon: icon, focused: window.focused && window.part == .composer,
+                composer: composer, session: window.view.session, icon: icon,
+                focused: window.focused && window.part == .composer,
                 limit: window.frame.height * 0.4,
                 actions: ComposerActions(
                     written: { desk.written(id, $0, cursor: $1) },
@@ -196,6 +223,7 @@ private struct WithComposer<Messages: View>: View {
                     send: { desk.click(.send(window: id)) },
                     attach: window.question == nil ? { desk.click(.attach(window: id)) } : nil,
                     detach: { desk.click(.detach(window: id, index: UInt32($0))) },
+                    open: { desk.click(.attachment(window: id, path: $0.path)) },
                     drop: { desk.attach($0, to: id) }))
         }
     }
@@ -205,21 +233,22 @@ extension DeskWindow {
     var size: CGSize { CGSize(width: frame.width, height: frame.height) }
 }
 
-/// One sentence over the top of a terminal.
+/// One sentence over the top of a terminal, when there is something to say.
 private struct TerminalNote: View {
-    let text: String
-    @Environment(\.theme) private var theme
+    let text: String?
 
-    init(_ text: String) { self.text = text }
+    init(_ text: String?) { self.text = text }
 
     var body: some View {
-        Text(text)
-            .text(.detail)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, Space.x12)
-            .padding(.vertical, Space.x6)
-            .panel(floats: true)
-            .padding(Space.x10)
-            .allowsHitTesting(false)
+        if let text {
+            Text(text)
+                .text(.detail)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, Space.x12)
+                .padding(.vertical, Space.x6)
+                .panel(floats: true)
+                .padding(Space.x10)
+                .allowsHitTesting(false)
+        }
     }
 }

@@ -13,29 +13,25 @@ final class GhosttyRuntime {
     /// Posted when the app switches between its light and dark appearance.
     static let appearanceDidChange = Notification.Name("GhosttyRuntime.appearance")
 
-    /// Posted when what the configuration says changed: its keys, its
-    /// colours, how much of the desktop shows through.
+    /// Posted when the user's own configuration was read anew: its keys, and
+    /// how it has terminals look.
     static let configDidChange = Notification.Name("GhosttyRuntime.config")
 
     private(set) var app: ghostty_app_t?
     private var config: ghostty_config_t
-    /// The terminals' colours as they are now.
-    private(set) var colors: TerminalColors
-    /// How the user's configuration has the ground of a window.
-    private(set) var ground: Ground
-    /// Whether the colours are those of the user's own theme.
-    private(set) var themed: Bool
-    /// Whether the user's theme counts, or Miniphant's own.
-    var takesTheme = true {
-        didSet { if oldValue != takesTheme { reloadConfig(soft: false) } }
+    /// How the user's configuration has terminals look, apart from the font,
+    /// which it does not tell.
+    private(set) var users: DeskTerminalLook
+
+    /// What terminals wear instead of what the user's configuration says.
+    struct Wear: Equatable {
+        var colors: TerminalColors?
+        var font: String?
+        var fontSize: Double?
+        var blur: UInt32 = 0
     }
 
-    /// The ground of a window: how opaque it is, from 0 to 1, and whether
-    /// the desktop behind it is blurred.
-    struct Ground: Equatable {
-        var opacity = 1.0
-        var blurred = false
-    }
+    private var wear = Wear()
 
     /// The configuration's keys for splits.
     var splitKeys: [DeskBinding] { SplitKeys.all(in: config) }
@@ -44,14 +40,11 @@ final class GhosttyRuntime {
 
     private init?() {
         Self.exportResourcesDirectory()
-        guard ghostty_init(0, nil) == GHOSTTY_SUCCESS,
-            let loaded = Self.load(theme: true, dark: Self.dark)
+        guard ghostty_init(0, nil) == GHOSTTY_SUCCESS, let users = Self.usersLook(),
+            let config = Self.load(Wear())
         else { return nil }
-        let config = loaded.config
+        self.users = users
         self.config = config
-        colors = loaded.colors
-        ground = loaded.ground
-        themed = loaded.themed
 
         // The callbacks find this object through `userdata`, never through
         // `shared`: libghostty may call back while `shared` is still being set.
@@ -84,7 +77,8 @@ final class GhosttyRuntime {
         NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     }
 
-    /// Blurs what shows through the ground of a window, as Ghostty does.
+    /// Blurs what shows through the ground of a window, as Ghostty does, by as
+    /// much as terminals wear.
     func blur(behind window: NSWindow) {
         guard let app else { return }
         ghostty_set_window_background_blur(app, Unmanaged.passUnretained(window).toOpaque())
@@ -109,15 +103,6 @@ final class GhosttyRuntime {
         case GHOSTTY_ACTION_RELOAD_CONFIG:
             reloadConfig(soft: action.action.reload_config.soft)
             return true
-        case GHOSTTY_ACTION_CONFIG_CHANGE:
-            // With the half of a `light:…,dark:…` theme that is on now.
-            guard themed, target.tag == GHOSTTY_TARGET_APP,
-                let config = action.action.config_change.config, let now = Self.colors(of: config),
-                now != colors
-            else { return true }
-            colors = now
-            NotificationCenter.default.post(name: Self.configDidChange, object: nil)
-            return true
         default:
             return false
         }
@@ -131,16 +116,24 @@ final class GhosttyRuntime {
             ghostty_app_update_config(app, config)
             return
         }
-        guard let fresh = Self.load(theme: takesTheme, dark: Self.dark) else { return }
-        // It tells of the colours at once, by the action above.
+        if let users = Self.usersLook() { self.users = users }
+        putOn()
+        NotificationCenter.default.post(name: Self.configDidChange, object: nil)
+    }
+
+    /// Dresses every terminal, those that run too.
+    func put(on wear: Wear) {
+        guard wear != self.wear else { return }
+        self.wear = wear
+        putOn()
+    }
+
+    private func putOn() {
+        guard let app, let fresh = Self.load(wear) else { return }
         let old = config
-        config = fresh.config
-        colors = fresh.colors
-        ground = fresh.ground
-        themed = fresh.themed
+        config = fresh
         ghostty_app_update_config(app, config)
         ghostty_config_free(old)
-        NotificationCenter.default.post(name: Self.configDidChange, object: nil)
     }
 
     /// The runtime lives as long as the process, so these stay registered.
@@ -155,7 +148,6 @@ final class GhosttyRuntime {
         systemAppearance = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             MainActor.assumeIsolated {
                 guard let self, let app = self.app else { return }
-                if !self.themed { self.reloadConfig(soft: false) }
                 ghostty_app_set_color_scheme(app, self.colorScheme)
                 NotificationCenter.default.post(name: Self.appearanceDidChange, object: nil)
             }
@@ -173,46 +165,41 @@ final class GhosttyRuntime {
         }
     }
 
-    private struct Loaded {
-        let config: ghostty_config_t
-        let colors: TerminalColors
-        let ground: Ground
-        let themed: Bool
-    }
-
     /// The user's Ghostty configuration (font, theme, keybinds) with the few
-    /// settings that cannot apply inside this window overridden, and with
-    /// Miniphant's own colours unless the user chose some and they count.
-    private static func load(theme: Bool, dark: Bool) -> Loaded? {
-        guard let plain = ghostty_config_new(), let users = ghostty_config_new(),
-            let config = ghostty_config_new()
-        else { return nil }
-        defer {
-            ghostty_config_free(plain)
-            ghostty_config_free(users)
-        }
-        ghostty_config_finalize(plain)
-        for config in [users, config] {
-            ghostty_config_load_default_files(config)
-            ghostty_config_load_recursive_files(config)
-        }
-        ghostty_config_finalize(users)
-        let chosen = colors(of: users)
-        let themed = theme && chosen != nil && chosen != colors(of: plain)
-        let own = ownColors(dark: dark)
-        if let overrides = overridesFile(colors: themed ? nil : own) {
+    /// settings that cannot apply inside this window overridden, and with what
+    /// terminals wear instead.
+    private static func load(_ wear: Wear) -> ghostty_config_t? {
+        guard let config = usersConfig() else { return nil }
+        if let overrides = overridesFile(wear) {
             ghostty_config_load_file(config, overrides.path)
         }
         ghostty_config_finalize(config)
-        return Loaded(
-            config: config, colors: themed ? chosen ?? own : own,
-            // How much shows through was chosen for the user's colours.
-            ground: theme
-                ? Ground(
-                    opacity: value("background-opacity", in: users, 1.0) ?? 1,
-                    blurred: (value("background-blur", in: users, Int16(0)) ?? 0) != 0)
-                : Ground(),
-            themed: themed)
+        return config
+    }
+
+    private static func usersConfig() -> ghostty_config_t? {
+        guard let config = ghostty_config_new() else { return nil }
+        ghostty_config_load_default_files(config)
+        ghostty_config_load_recursive_files(config)
+        return config
+    }
+
+    /// Colours count as the user's when they are not Ghostty's own.
+    private static func usersLook() -> DeskTerminalLook? {
+        guard let plain = ghostty_config_new(), let users = usersConfig() else { return nil }
+        ghostty_config_finalize(plain)
+        ghostty_config_finalize(users)
+        defer { ghostty_config_free(plain) }
+        let themed = colors(of: users) != colors(of: plain)
+        let blur = value("background-blur", in: users, Int16(0)) ?? 0
+        let opacity = value("background-opacity", in: users, 1.0)
+        let size = value("font-size", in: users, Float(0))
+        // Frees the configuration when it is done.
+        let halves = ThemeHalves(of: users)
+        return DeskTerminalLook(
+            light: themed ? halves.light : nil, dark: themed ? halves.dark : nil, opacity: opacity,
+            // Below 0 are the kinds of glass of a system this window is not made of.
+            blur: blur < 0 ? 20 : UInt32(blur), font: nil, fontSize: size.map(Double.init))
     }
 
     /// A value of the configuration, by its name there and of the C type it
@@ -224,7 +211,7 @@ final class GhosttyRuntime {
         return ghostty_config_get(config, &value, key, UInt(key.utf8.count)) ? value : nil
     }
 
-    private static func colors(of config: ghostty_config_t) -> TerminalColors? {
+    fileprivate static func colors(of config: ghostty_config_t) -> TerminalColors? {
         func color(_ key: String) -> UInt32? {
             value(key, in: config, ghostty_config_color_s()).map(rgb)
         }
@@ -244,14 +231,19 @@ final class GhosttyRuntime {
     }
 
     /// libghostty only takes overrides as a file loaded after the user's own.
-    private static func overridesFile(colors: TerminalColors?) -> URL? {
+    private static func overridesFile(_ wear: Wear) -> URL? {
         // The window itself has the ground, evenly behind everything, and the
         // room around the characters.
         var lines = [
             "background-opacity = 0", "window-padding-x = 0", "window-padding-y = 0",
-            "window-padding-balance = false",
+            "window-padding-balance = false", "background-blur = \(wear.blur)",
         ]
-        if let colors {
+        if let font = wear.font {
+            // The first line empties the list, which others would go on.
+            lines += ["font-family = \"\"", "font-family = \"\(font)\""]
+        }
+        if let size = wear.fontSize { lines.append("font-size = \(size)") }
+        if let colors = wear.colors {
             func hex(_ color: UInt32) -> String { String(format: "#%06x", color) }
             lines += [
                 "background = \(hex(colors.background))", "foreground = \(hex(colors.foreground))",
@@ -289,6 +281,60 @@ final class GhosttyRuntime {
                 return
             }
         }
+    }
+}
+
+/// Both halves of a `light:…,dark:…` theme, which libghostty only tells an app
+/// that changes between the two. This one has no terminals. Takes the
+/// configuration over.
+private final class ThemeHalves {
+    private(set) var light: TerminalColors?
+    private(set) var dark: TerminalColors?
+    private var told: TerminalColors?
+    private let config: ghostty_config_t
+
+    @MainActor
+    init(of config: ghostty_config_t) {
+        self.config = config
+        var runtime = ghostty_runtime_config_s(
+            userdata: Unmanaged.passUnretained(self).toOpaque(),
+            supports_selection_clipboard: false,
+            wakeup_cb: { _ in },
+            action_cb: { app, _, action in
+                guard let app, let userdata = ghostty_app_userdata(app) else { return false }
+                nonisolated(unsafe) let pointer = userdata
+                nonisolated(unsafe) let place = app
+                nonisolated(unsafe) let action = action
+                return MainActor.assumeIsolated {
+                    Unmanaged<ThemeHalves>.fromOpaque(pointer).takeUnretainedValue()
+                        .perform(action, in: place)
+                }
+            },
+            read_clipboard_cb: { _, _, _, _, _, _ in GHOSTTY_CLIPBOARD_READ_UNSUPPORTED },
+            confirm_read_clipboard_cb: { _, _, _, _ in },
+            write_clipboard_cb: { _, _, _, _, _ in },
+            close_surface_cb: { _, _ in }
+        )
+        guard let app = ghostty_app_new(&runtime, config) else { return }
+        defer { ghostty_app_free(app) }
+        // An app begins with the light one, and tells of a change alone.
+        ghostty_app_set_color_scheme(app, GHOSTTY_COLOR_SCHEME_DARK)
+        dark = told
+        ghostty_app_set_color_scheme(app, GHOSTTY_COLOR_SCHEME_LIGHT)
+        light = told
+    }
+
+    deinit { ghostty_config_free(config) }
+
+    @MainActor
+    private func perform(_ action: ghostty_action_s, in app: ghostty_app_t) -> Bool {
+        switch action.tag {
+        case GHOSTTY_ACTION_RELOAD_CONFIG: ghostty_app_update_config(app, config)
+        case GHOSTTY_ACTION_CONFIG_CHANGE:
+            told = action.action.config_change.config.flatMap(GhosttyRuntime.colors)
+        default: return false
+        }
+        return true
     }
 }
 

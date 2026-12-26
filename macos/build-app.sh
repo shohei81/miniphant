@@ -11,9 +11,9 @@
 #   MPH_KEYCHAIN       a keychain to find that identity in, besides the
 #                      user's own, e.g. one a CI job made for it.
 #   MPH_BUNDLE_ID      the bundle identifier. Default dev.miniphant.app. A copy
-#                      with another identifier has its own settings, Keychain
-#                      items, launch agent and hub files, so it can run beside
-#                      the installed app.
+#                      with another identifier has its own settings, logins,
+#                      launch agent and hub files, so it can run beside the
+#                      installed app.
 #   MPH_APP            where the bundle is written. Default build/Miniphant.app.
 #   MPH_VERSION        the app's version, e.g. from a release tag (v1.2.3).
 #                      Default: the version in Cargo.toml.
@@ -91,8 +91,8 @@ assemble_app() {
     cp -R "$vendor/Resources/ghostty/terminfo" "$app/Contents/Resources/"
     cp -R "$vendor/Resources/ghostty/themes" "$app/Contents/Resources/ghostty/"
     # Inside out: a bundle's signature seals the signatures of the code in
-    # it. The helpers keep fixed identifiers of their own, so the Keychain
-    # knows the hub as the same program whichever copy of the app carries it.
+    # it. The helpers keep fixed identifiers of their own, so macOS knows
+    # the hub as the same program whichever copy of the app carries it.
     # Nothing here needs an entitlement.
     sign --identifier dev.miniphant.mphd "$app/Contents/Helpers/mphd"
     sign --identifier dev.miniphant.mph "$app/Contents/Helpers/mph"

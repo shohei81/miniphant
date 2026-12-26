@@ -232,10 +232,9 @@ users are asked once more.
    the first paragraph of the cask's caveats
    (`packaging/homebrew/miniphant-app.rb`; `verify-release.sh` fails until
    it is gone), the Gatekeeper steps in `docs/install.md`, the ad-hoc notes
-   in `README.md`'s Status and in [packaging.md](packaging.md). Users of an
-   ad-hoc build get the Keychain's question once more after updating to the
-   signed one, since the Keychain knew the old build by its ad-hoc
-   signature; after that, signed updates no longer ask.
+   in `README.md`'s Status and in [packaging.md](packaging.md). macOS asks
+   users of an ad-hoc build once more for the permissions it had after they
+   update to the signed one; after that, signed updates no longer ask.
 
 The app, the hub, `mph`, libghostty and the Rust client core need no
 entitlement and nothing beyond the hardened runtime's defaults:

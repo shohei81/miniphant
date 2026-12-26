@@ -233,8 +233,8 @@ turned off.
 A computer can be let in without a code when both are on one network
 (`crates/mphant-protocol/src/ask.rs`).
 
-1. **Being seen.** While the app on a machine is open, and its user did not
-   turn that off, the hub announces itself with DNS-SD as `_miniphant._udp`:
+1. **Being seen.** While the app on a machine is open, and its user turned
+   that on, the hub announces itself with DNS-SD as `_miniphant._udp`:
    its peer key, the machine's name and Miniphant's version, and where it is
    reached. Phones neither look nor are seen.
 2. **Asking.** The other machine connects to that key and opens a TLS session

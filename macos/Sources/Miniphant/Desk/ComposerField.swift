@@ -7,6 +7,8 @@ import SwiftUI
 /// in the others the desk does, and it draws the desk's cursor and selection.
 struct ComposerField: NSViewRepresentable {
     let composer: DeskComposer
+    /// The session it writes to; none while that is on its way.
+    let session: DeskSessionRef?
     /// It has the keyboard: it is the first responder, also in Normal mode,
     /// so that pasting works, but takes keys only in Insert mode.
     let focused: Bool
@@ -20,7 +22,7 @@ struct ComposerField: NSViewRepresentable {
     func updateNSView(_ view: ComposerScroll, context: Context) {
         view.text.actions = actions
         view.text.setAccessibilityLabel(label)
-        view.text.show(composer, focused: focused, theme: theme)
+        view.text.show(composer, of: session, focused: focused, theme: theme)
     }
 
     func sizeThatFits(
@@ -59,6 +61,7 @@ final class ComposerText: NSTextView, NSTextViewDelegate {
 
     var actions: ComposerActions?
     private var composer: DeskComposer?
+    private var session: DeskSessionRef?
     private var theme: Theme?
     private(set) var focused = false
     /// The desk's text is being put in: that is nothing the user wrote.
@@ -106,9 +109,14 @@ final class ComposerText: NSTextView, NSTextViewDelegate {
 
     // MARK: - What the desk says
 
-    func show(_ next: DeskComposer, focused: Bool, theme: Theme) {
+    func show(
+        _ next: DeskComposer, of session: DeskSessionRef?, focused: Bool, theme: Theme
+    ) {
         let earlier = composer
         let wasEditing = editing
+        // The one that was on its way is there now: the same message goes on.
+        let another = self.session != nil && self.session != session
+        self.session = session
         composer = next
         self.focused = focused
         if self.theme != theme {
@@ -118,8 +126,12 @@ final class ComposerText: NSTextView, NSTextViewDelegate {
         isEditable = editing
         isSelectable = editing
         // In Insert mode the field knows best until the desk itself changed
-        // something; an input method would lose the word it composes.
-        if earlier?.revision != next.revision || (!editing && string != next.text) {
+        // something, and also then while an input method composes: it would lose
+        // the word, and the desk hears of the whole text with it.
+        let composing = editing && hasMarkedText()
+        let changed =
+            earlier?.revision != next.revision || (!editing && string != next.text)
+        if another || (changed && !composing) {
             set(next.text, cursor: Int(next.cursor))
         } else if editing, !wasEditing {
             select(Int(next.cursor))
@@ -225,6 +237,14 @@ final class ComposerText: NSTextView, NSTextViewDelegate {
     }
 
     // MARK: - What the user writes
+
+    /// Takes what an input method composes as it stands: the message goes now.
+    func finishComposing() {
+        guard hasMarkedText() else { return }
+        inputContext?.discardMarkedText()
+        unmarkText()
+        tell()
+    }
 
     private func tell() {
         guard !setting, editing, !hasMarkedText() else { return }

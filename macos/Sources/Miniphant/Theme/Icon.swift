@@ -6,11 +6,13 @@ import SwiftUI
 /// `design/icons/build.py` writes.
 enum Glyph: String, CaseIterable {
     case activity
+    case appWindow = "app-window"
     case arrowUp = "arrow-up"
     case bell
     case bellOff = "bell-off"
     case bellRing = "bell-ring"
     case check
+    case chevronLeft = "chevron-left"
     case chevronDown = "chevron-down"
     case chevronRight = "chevron-right"
     case chevronsUpDown = "chevrons-up-down"
@@ -34,14 +36,20 @@ enum Glyph: String, CaseIterable {
     case languages
     case laptop
     case link
+    case listFilter = "list-filter"
+    case lock
+    case message = "message-square"
     case miniphant
+    case minus
     case palette
     case paperclip
     case pencil
+    case play
     case plus
     case power
     case question = "message-circle-question"
     case refresh = "refresh-cw"
+    case reset = "rotate-ccw"
     case rows = "rows-2"
     case scale
     case search
@@ -51,6 +59,7 @@ enum Glyph: String, CaseIterable {
     case smartphone
     case squareTerminal = "square-terminal"
     case sidebar = "panel-left"
+    case sidebarRight = "panel-right"
     case stop = "circle-stop"
     case tablet
     case terminal

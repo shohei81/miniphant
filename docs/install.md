@@ -42,9 +42,20 @@ curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh
 
 It puts Miniphant.app in `/Applications` (in `~/Applications` if you
 cannot write to `/Applications`) and `mphd` and `mph` in `~/.local/bin`.
-Then open Miniphant and choose **Run the hub**. Press Space, `a`, `n`, type a
-folder's name, and press Enter: an agent starts there. The app starts the hub
-at every login from then on.
+Then open Miniphant. Its first page has all there is to choose, and nothing on
+it is required:
+
+- **Run agents on this Mac**: `Enter` turns it on. The app starts the hub at
+  every login from then on. Leave it off on a Mac you only look from.
+- **Agents**: which are installed, and whether you are signed in. **Install**
+  and **Sign in** run the agent's own command in a terminal over the page.
+- **Appearance** and **Keys**: the colours, the Vim keys, the leader. As long as
+  you choose none, the colours and the font are those of your Ghostty.
+- **Permissions**: notifications, and finding devices nearby. macOS asks about
+  each only when you turn it on.
+
+Then press Space, `a`, `n`, type a folder's name, and press Enter: an agent
+starts there. The page opens again from Settings › About › First start.
 
 An app installed this way opens with a double click: macOS asks about
 unsigned apps only when they come from a browser download.
@@ -84,10 +95,14 @@ Once per installation:
 - **macOS 14:** Control-click (or right-click) Miniphant in Applications,
   choose **Open**, and choose Open again.
 
-After each update the Keychain asks once for your login password for every
-item the app keeps there ("Miniphant wants to use your confidential
-information"); **Always Allow** answers it until the next update.
-[packaging.md](packaging.md) explains why.
+The app does not use the Keychain. Its logins are files that only you can read,
+in `~/Library/Application Support/dev.miniphant.app/access`.
+
+**If you had 0.1.7 or earlier**, whose logins were in the Keychain: this Mac
+connects by itself, as a new device. For each other machine choose **Bring its
+login over** on its page in Settings › Devices; macOS then asks whether Miniphant
+may read it. Or connect to the machine again. After that you may delete the items
+"Miniphant login" and "Miniphant device key" in Keychain Access.
 
 ## On Linux
 
@@ -97,8 +112,9 @@ curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh
 
 It puts `mphd` and `mph` in `~/.local/bin` and runs the hub as a systemd
 user service. On a desktop with `flatpak` it also installs the app, whose
-GNOME runtime comes from Flathub. Then open Miniphant and choose **Use this
-computer**.
+GNOME runtime comes from Flathub. Then open Miniphant and turn on **Run agents
+on this computer**. The same page shows which agents are installed and signed
+in, and installs one or signs in to it.
 
 What it cannot do, it says:
 
@@ -145,8 +161,8 @@ it before you pipe it into a shell if you like.
 
 ## Connecting
 
-The app on a hub's own machine connects to it by itself, when you choose **Run
-the hub** on a Mac or **Use this computer** on Linux; for `mph` it takes
+The app on a hub's own machine connects to it by itself, when you turn on **Run
+agents on this Mac** or **Run agents on this computer** on Linux; for `mph` it takes
 `mph login`. Every other device is let in once. There is no address to type, no
 port to open and no VPN to set up.
 
@@ -200,7 +216,8 @@ Press Space, `m`, `a` on the computer you sit at. The list has
   both screens show six digits. If they are the same, choose **Allow** on the
   other one, then **Connect** here. For both to reach each other, both have to
   say so: **Allow both ways** there, then **Connect both ways** here. A machine
-  that should not be found this way: Settings › Machines › Visible nearby;
+  finds others and is found only while Settings › Permissions › **Find devices
+  nearby** is on; it is off at first;
 - **hosts of `~/.ssh/config`**: signed in to with the `ssh` of your system. When
   it wants a password, or Miniphant is not there yet, a terminal opens for it;
 - **Paste a link**: the one that *Copy link for a computer* or `mphd pair` gives.
@@ -209,8 +226,9 @@ For `mph` alone, run `mph login <link>`.
 
 ### The devices you let in
 
-Settings › Devices lists them for all your machines, and removes them from one
-or from all. On the machine itself, `mphd devices` lists them and when each was
+Settings › Devices lists them with the machines whose sessions you see. Each has
+a page of its own, where you rename it, take away its access to one machine, or
+remove it. On the machine itself, `mphd devices` lists them and when each was
 last connected, `mphd rename <name> <new-name>` renames one and `mphd revoke
 <name>` removes it. Its connections end at once.
 
@@ -228,14 +246,15 @@ last connected, `mphd rename <name> <new-name>` renames one and `mphd revoke
   them for a while. Wait up to ten minutes, or use a code, which still works.
 - **"This device has too many connections"**: a device can have 24 to one hub at
   a time. That is many `mph` commands at once; end some.
-- **macOS also asks** whether Miniphant may find devices on the local network.
-  Without that it sees no machines nearby; codes and SSH still work.
+- **macOS also asks**, once you turn on **Find devices nearby**, whether
+  Miniphant may find devices on the local network. Without that it sees no
+  machines nearby; codes and SSH still work.
 
 ### The relay
 
 Devices connect directly where they can. To find each other from different
 networks, and where no direct way exists, they use a relay, which cannot read
-what it passes on. Settings › Relay has three choices for the hub of this
+what it passes on. Settings › Devices › How it is reached has three choices for the hub of this
 computer; on a server it is a command:
 
 | | |
@@ -334,15 +353,18 @@ mphd terminals stop
 says how many there are, asks, and ends them all (`--yes` does not ask).
 Then:
 
-- **Mac app:** Settings › Machines › Uninstall offers the same, stops its hub
-  and removes the launch agent; then move Miniphant to the Bin.
+- **Mac app:** turning off **Run agents on this Mac** in Settings › Devices
+  offers the same, stops the hub and removes its launch agent and programs; then
+  move Miniphant to the Bin. Its logins and settings are in
+  `~/Library/Application Support/dev.miniphant.app`.
 - **Installer's hub on a Mac:**
   `launchctl bootout gui/$(id -u)/dev.miniphant.hub`, then delete
   `~/Library/LaunchAgents/dev.miniphant.hub.plist` and `~/.local/bin/mphd`
   and `mph`.
 - **Homebrew:** `brew services stop miniphant` and `brew uninstall miniphant`.
 - **Linux:** `systemctl --user disable --now mphd.service`, delete the unit
-  and the two programs, and `flatpak uninstall --user dev.miniphant.Miniphant`.
+  and the two programs, and `flatpak uninstall --user --delete-data
+  dev.miniphant.Miniphant`, which takes the app's logins along.
 
 `~/.mphant` (the hub's identity and your paired devices) and
 `~/.config/miniphant` stay until you delete them. The agents' own
