@@ -97,8 +97,8 @@ curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh
 
 It puts `mphd` and `mph` in `~/.local/bin` and runs the hub as a systemd
 user service. On a desktop with `flatpak` it also installs the app, whose
-GNOME runtime comes from Flathub. Then open Miniphant and choose **Use the
-hub on this computer**.
+GNOME runtime comes from Flathub. Then open Miniphant and choose **Use this
+computer**.
 
 What it cannot do, it says:
 
@@ -146,9 +146,9 @@ it before you pipe it into a shell if you like.
 ## Connecting
 
 The app on a hub's own machine connects to it by itself, when you choose **Run
-the hub** on a Mac or **Use the hub on this computer** on Linux; for `mph` it
-takes `mph login`. Every other device is let in once. There is no address to
-type, no port to open and no VPN to set up.
+the hub** on a Mac or **Use this computer** on Linux; for `mph` it takes
+`mph login`. Every other device is let in once. There is no address to type, no
+port to open and no VPN to set up.
 
 ### A phone
 

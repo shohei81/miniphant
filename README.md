@@ -116,7 +116,7 @@ curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh
 It checks every download against the release's checksums and installs, for
 your user, `mphd` (the hub) and `mph` (the command line) and, on a desktop,
 the app: Miniphant.app on a Mac, a Flatpak on Linux. Then open Miniphant: on a
-Mac choose **Run the hub**, on Linux **Use the hub on this computer**.
+Mac choose **Run the hub**, on Linux **Use this computer**.
 
 **Homebrew:**
 
