@@ -46,8 +46,12 @@ of its own, so such an APK never installs over the one before it.
    a version not bumped, an existing tag, missing tools), runs `just check`,
    makes the cheap files in `dist/<version>` and checks them. `just check`
    covers the workspace and all four apps, and stops at the first
-   that fails; [Tools](#tools) says what it needs.
-4. **Build.** With the signing variables of [the Mac](#the-mac-developer-id)
+   that fails; [Tools](#tools) says what it needs. On GitHub,
+   `gh workflow run release.yml -f version=<version>` builds and checks every
+   file of what is pushed to `main`, in about 15 minutes, without a tag or a
+   release. Its files are there to try: `gh run download <run>`.
+4. **Build.** On GitHub, by pushing the tag: go on at 6. Or here, with the
+   signing variables of [the Mac](#the-mac-developer-id)
    in the environment and the [Android key](#the-android-release-key) in
    `~/.gradle/gradle.properties`:
 
@@ -83,9 +87,17 @@ of its own, so such an APK never installs over the one before it.
    ```
 
    A version with a suffix (`1.2.0-rc.1`) gets `--prerelease`; add it by
-   hand to keep a plain version a pre-release, as 0.1.x were. Once Actions
-   runs, pushing the tag is enough: the workflow builds the same files and
-   leaves a draft to publish instead of the last command.
+   hand to keep a plain version a pre-release, as 0.1.x were.
+
+   With the workflow, stop after pushing the tag: it builds the files and
+   leaves a draft, which the notes and the last step turn into a release:
+
+   ```sh
+   gh run watch                    # a job without a free runner is cancelled:
+   gh run rerun <run> --failed     # this starts it again, and only it
+   gh release edit v<version> --notes-file <notes> --prerelease --draft=false
+   gh release download v<version> --dir dist/<version>     # for the tap, below
+   ```
 7. **The tap.** Copy the filled-in formula and cask into
    `shohei81/homebrew-tap` in a commit named `miniphant <version>`:
 
@@ -264,8 +276,11 @@ hub archive that `verify-release.sh` passed; `release.sh` refusing an
 identity not in the keychain and notarization without an identity; the
 APK debug-signed without a key, and release-signed with a throwaway key
 given as Gradle properties (`apksigner` showed its certificate, the
-version had no suffix); `release-all.sh --dry-run`, `just check` included;
-`actionlint` on the workflows. Not yet run: a Developer ID signature and
-notarization, `release-all.sh` without `--dry-run` (this Mac lacks
-`cargo-zigbuild` and `zig`), `packaging/linux/flatpak-arm64.sh`, and the
-workflow on GitHub.
+version had no suffix); `release-all.sh --dry-run`, `just check` included.
+The workflow on GitHub built 0.1.7, the first release it finished. Of its
+files, the arm64 Flatpak and hub ran together in a Debian 13 container, and
+the APK in an emulator, paired with a hub through a public relay.
+
+Not yet run: a Developer ID signature and notarization, `release-all.sh`
+without `--dry-run` (this Mac lacks `cargo-zigbuild` and `zig`),
+`packaging/linux/flatpak-arm64.sh`, and the x86_64 Flatpak of the workflow.
