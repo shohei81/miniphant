@@ -70,7 +70,7 @@ impl Pty {
                 &mut slave,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                &mut size,
+                &raw mut size,
             );
             assert_eq!(opened, 0);
             // `mph` must hold the terminal's own end only.

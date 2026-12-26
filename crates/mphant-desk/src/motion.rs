@@ -556,10 +556,11 @@ pub(crate) trait Lines {
             escaped = !escaped && *character == "\\";
         }
         let column = at.column as usize;
-        let (open, close) = signs
-            .chunks_exact(2)
-            .map(|pair| (pair[0], pair[1]))
-            .find(|(_, close)| column <= *close)?;
+        let &[open, close] = signs
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .find(|[_, close]| column <= *close)?;
         let (mut from, mut to) = (open + 1, close);
         if around {
             (from, to) = (open, close + 1);

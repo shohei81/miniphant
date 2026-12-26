@@ -600,12 +600,12 @@ impl Desk {
             pane.under.take_if(|session| gone(session));
             if let Some(before) = &mut pane.before {
                 before.under.take_if(|session| gone(session));
-                if before.content.session().is_some_and(&gone) {
+                if before.content.session().is_some_and(gone) {
                     pane.before = None;
                 }
             }
             // A text that was read before its session ended stays.
-            if pane.content.session().is_some_and(&gone) && (pane.text.is_none() || pane.frozen) {
+            if pane.content.session().is_some_and(gone) && (pane.text.is_none() || pane.frozen) {
                 ended.push(*window);
             }
         }
