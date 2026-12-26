@@ -3,7 +3,6 @@ package dev.miniphant.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -45,6 +44,7 @@ import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
 import dev.miniphant.app.Questions
 import dev.miniphant.app.R
+import dev.miniphant.app.SentFiles
 import dev.miniphant.app.SessionKey
 import dev.miniphant.app.defaultQuickPrompts
 import dev.miniphant.app.describeStatus
@@ -58,6 +58,7 @@ import uniffi.mphant_ffi.ChatMessage
 import uniffi.mphant_ffi.ChatRole
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.InputArea
+import uniffi.mphant_ffi.NewSession
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.SessionStatus
 
@@ -111,6 +112,7 @@ fun SessionScreen(
     questions: Questions,
     habits: Habits,
     drafts: Drafts,
+    sent: SentFiles,
     machine: MachineState?,
     key: SessionKey,
     ways: SessionWays,
@@ -134,7 +136,7 @@ fun SessionScreen(
         ) { SessionMenu(hubs, session, commands, ways, steps = null, conversation = false) }
         return
     }
-    ConversationScreen(hubs, questions, habits, drafts, session, commands, ways)
+    ConversationScreen(hubs, questions, habits, drafts, sent, session, commands, ways)
 }
 
 /** The rest of what can be done with a session. A [conversation] can be searched, and has its terminal and steps behind it. */
@@ -184,7 +186,7 @@ private fun SessionMenu(
                 stringResource(R.string.new_shell_here),
                 then {
                     val cwd = current?.cwd ?: return@then
-                    commands.send { ways.open(SessionKey(key.machineId, hubs.newSession(key.machineId, cwd, harness = null, viewport = null, vim = false))) }
+                    commands.send { ways.open(SessionKey(key.machineId, hubs.newSession(key.machineId, NewSession(cwd)))) }
                 },
                 icon = R.drawable.ic_plus,
                 enabled = session.usable && current?.cwd != null,
@@ -317,9 +319,9 @@ private const val TERMINAL_SHARE = 0.75f
 
 /**
  * A session's conversation as its harness wrote it down. While the agent
- * works, what it says it does and the end of its terminal stand under the
- * messages. Below is the field to talk to it, or in its place what it asks,
- * with its answers; and over that, as a sheet, what the agent opens itself.
+ * works, what it says it does stands under the messages. Below is the field
+ * to talk to it, or in its place what it asks, with its answers; and over
+ * that, as a sheet, what the agent opens itself.
  */
 @Composable
 private fun ConversationScreen(
@@ -327,6 +329,7 @@ private fun ConversationScreen(
     questions: Questions,
     habits: Habits,
     drafts: Drafts,
+    sent: SentFiles,
     session: SessionOf,
     commands: Commands,
     ways: SessionWays,
@@ -335,7 +338,7 @@ private fun ConversationScreen(
     val key = session.key
     val live = session.current != null
     val resources = LocalResources.current
-    // Both the live card and the agent's dialogs draw from it, so it is attached for the whole screen.
+    // What the agent does and its dialogs come from it, so it is attached for the whole screen.
     val terminal = rememberTerminal(hubs, key, live)
     val (messages, failed) = rememberChat(hubs, key, live && machine.connected && session.known?.chat == true)
     val search = rememberSearch()
@@ -372,7 +375,6 @@ private fun ConversationScreen(
     val prompts by habits.quickPrompts.flow.collectAsStateWithLifecycle()
     val returnSends by habits.returnSends.flow.collectAsStateWithLifecycle()
     val stepsOpen by habits.stepsOpen.flow.collectAsStateWithLifecycle()
-    val liveOutput by habits.liveOutput.flow.collectAsStateWithLifecycle()
     val steps = remember(messages) { messages.orEmpty().count { it.role == ChatRole.ACTION } }
     val list = rememberLazyListState()
     val focus = remember { FocusRequester() }
@@ -410,7 +412,8 @@ private fun ConversationScreen(
             keyboard?.show()
         }
         val files = remember(key) { SessionFiles(hubs, key) }
-        CompositionLocalProvider(LocalFiles provides files) {
+        val sentFiles = remember(key) { FilesOf(sent, key) }
+        CompositionLocalProvider(LocalFiles provides files, LocalFilesOf provides sentFiles) {
             Page(
                 top = {
                     if (search.open) {
@@ -453,14 +456,12 @@ private fun ConversationScreen(
                             newest = {
                                 if (!working) return@Conversation
                                 item(key = "working") {
-                                    Column(Modifier.padding(top = Theme.space.x14), verticalArrangement = Arrangement.spacedBy(Theme.space.x10)) {
-                                        Loading(
-                                            terminal?.state?.agent?.activity ?: stringResource(R.string.session_working, agentTitle),
-                                            rail = Theme.size.none,
-                                            tight = true,
-                                        )
-                                        if (terminal != null && liveOutput) LiveCard(terminal)
-                                    }
+                                    Loading(
+                                        terminal?.state?.agent?.activity ?: stringResource(R.string.session_working, agentTitle),
+                                        Modifier.padding(top = Theme.space.x14),
+                                        rail = Theme.size.none,
+                                        tight = true,
+                                    )
                                 }
                             },
                         )

@@ -16,7 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,61 +32,22 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.Habits
-import dev.miniphant.app.HubRepository
-import dev.miniphant.app.MachineState
 import dev.miniphant.app.QuickPrompt
 import dev.miniphant.app.R
-import dev.miniphant.app.agentName
 import dev.miniphant.app.defaultQuickPrompts
 import dev.miniphant.app.terminal.RowKey
 import dev.miniphant.app.terminalPoints
 import dev.miniphant.app.typedPath
-import uniffi.mphant_ffi.HubException
 
-/** The agents to choose the default from before any machine said which it has. */
-private val knownAgents = listOf("claude", "codex", "omp", "opencode", "gemini", "grok")
-
-/** What a new session begins with, Vim mode, and the prompts at hand. */
+/** Where a new session begins, Vim mode, and the prompts at hand. */
 @Composable
-fun AgentsPage(habits: Habits, hubs: HubRepository, machines: List<MachineState>, onPage: (SettingsPage) -> Unit, onBack: () -> Unit) {
-    val agent by habits.agent.flow.collectAsStateWithLifecycle()
+fun AgentsPage(habits: Habits, onPage: (SettingsPage) -> Unit, onBack: () -> Unit) {
     val folder by habits.folder.flow.collectAsStateWithLifecycle()
     val vim by habits.vim.flow.collectAsStateWithLifecycle()
     val prompts by habits.quickPrompts.flow.collectAsStateWithLifecycle()
-    val connected = machines.filter { it.controllable }.map { it.id }
-    val installed by produceState(emptyList<String>(), connected) {
-        value = connected.flatMap { id ->
-            try {
-                hubs.startOptions(id).harnesses.filter { it.installed }.map { it.name }
-            } catch (_: HubException) {
-                emptyList()
-            }
-        }.distinct()
-    }
     Page(top = { DetailBar(stringResource(R.string.settings_agents), onBack) }) { padding ->
         Form(padding) {
             SettingsGroup(stringResource(R.string.new_begins)) {
-                row {
-                    val chosen = agent
-                    val last = stringResource(R.string.default_last)
-                    val shell = stringResource(R.string.shell)
-                    fun name(of: String) = if (of.isEmpty()) shell else agentName(of)
-                    SelectRow(
-                        stringResource(R.string.default_agent),
-                        chosen?.let(::name) ?: last,
-                        R.drawable.ic_bot,
-                        mark = chosen?.let { { AgentMark(it.ifEmpty { null }) } },
-                    ) { close ->
-                        val pick = { of: String? ->
-                            close()
-                            habits.agent.value = of
-                        }
-                        MenuItem(last, onClick = { pick(null) }, chosen = chosen == null)
-                        for (of in (installed.ifEmpty { knownAgents } + listOfNotNull(chosen) + "").distinct().sortedBy { it.isEmpty() }) {
-                            MenuItem(name(of), onClick = { pick(of) }, chosen = of == chosen)
-                        }
-                    }
-                }
                 row {
                     SettingsRow(
                         stringResource(R.string.default_folder),
@@ -235,7 +195,6 @@ fun QuickPromptsPage(habits: Habits, onBack: () -> Unit) {
 @Composable
 fun ConversationPage(habits: Habits, onBack: () -> Unit) {
     val open by habits.stepsOpen.flow.collectAsStateWithLifecycle()
-    val live by habits.liveOutput.flow.collectAsStateWithLifecycle()
     val sends by habits.returnSends.flow.collectAsStateWithLifecycle()
     Page(top = { DetailBar(stringResource(R.string.settings_conversation), onBack) }) { padding ->
         Form(padding) {
@@ -243,11 +202,6 @@ fun ConversationPage(habits: Habits, onBack: () -> Unit) {
                 SectionHeader(stringResource(R.string.steps_setting))
                 Segments(listOf(false, true), open, { habits.stepsOpen.value = it }) { stringResource(if (it) R.string.steps_unfolded else R.string.steps_folded) }
                 FormText(stringResource(R.string.steps_setting_note), Modifier.padding(top = Theme.space.x8))
-            }
-            SettingsGroup(stringResource(R.string.while_works)) {
-                row {
-                    SwitchRow(stringResource(R.string.live_output), live, { habits.liveOutput.value = it }, icon = R.drawable.ic_scroll_text, second = stringResource(R.string.live_output_hint))
-                }
             }
             SettingsGroup(stringResource(R.string.keyboard)) {
                 row {

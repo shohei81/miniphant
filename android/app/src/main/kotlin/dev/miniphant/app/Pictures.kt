@@ -2,6 +2,10 @@ package dev.miniphant.app
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.os.Build
+import java.io.IOException
+import java.nio.ByteBuffer
 
 /** The longest side a picture is shown with, in pixels. */
 private const val SHOWN_PX = 2000
@@ -20,6 +24,17 @@ fun pictureSampleSize(width: Int, height: Int, max: Int): Int {
 
 /** A picture's bytes as a bitmap of a size fit to show; null when they are no picture Android reads. */
 fun decodePicture(bytes: ByteArray, max: Int = SHOWN_PX): Bitmap? {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        return try {
+            // It turns a photo the way it was taken, too.
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+                decoder.setTargetSampleSize(pictureSampleSize(info.size.width, info.size.height, max))
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        } catch (_: IOException) {
+            null
+        }
+    }
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     val sample = pictureSampleSize(bounds.outWidth, bounds.outHeight, max)

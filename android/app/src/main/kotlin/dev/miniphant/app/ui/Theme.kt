@@ -29,17 +29,14 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import dev.miniphant.app.Ground
 import dev.miniphant.app.ThemeChoice
 import uniffi.mphant_ffi.ColorPalette
 import uniffi.mphant_ffi.TerminalColors
 import uniffi.mphant_ffi.colorPalette
-import uniffi.mphant_ffi.ownColors
 
 /**
  * The colours of the app, as `docs/visual-design.md` lists them. The client
- * core mixes them from the ground the user chose and Miniphant's own terminal
- * theme, so that a terminal stands on the same ground as everything else. All
+ * core mixes them from the terminal theme the user chose, so that a terminal stands on the same ground as everything else. All
  * are opaque and work on [background] and on [raised] alike.
  */
 @Immutable
@@ -101,12 +98,6 @@ class Palette(
 }
 
 private val UInt.opaque: Color get() = Color(toInt() or (0xFF shl 24))
-
-/** The colours on [ground]. */
-fun paletteOn(ground: Ground): Palette {
-    val terminal = ownColors(ground.dark).copy(background = ground.background, foreground = ground.foreground)
-    return Palette(terminal, colorPalette(terminal))
-}
 
 /**
  * A style of [size] on lines of [line], both in sp. The line keeps its full
@@ -255,7 +246,13 @@ object Sizes {
     val switchIcon = 44.dp
     val switchPart = 32.dp
     val send = 36.dp
-    val attachment = 40.dp
+
+    /** A file sent along: how tall its tile is, how wide a picture may be, how wide a name, and what takes the finger to leave it out. */
+    val file = 56.dp
+    val fileLeast = 40.dp
+    val fileMost = 96.dp
+    val fileNamed = 220.dp
+    val removeArea = 32.dp
 
     /** Four rows of offers and a half, so that it shows there are more. */
     val offers = 234.dp
@@ -276,6 +273,9 @@ object Sizes {
     val knob = 20.dp
     val knobOff = 14.dp
     val menu = 248.dp
+
+    /** A menu whose items say something at their right, too. */
+    val menuWide = 300.dp
     val menuItem = 48.dp
     val menuShadow = 6.dp
 
@@ -303,8 +303,9 @@ object Sizes {
     /** The app's own mark on a page of its own. */
     val brand = 72.dp
 
-    /** A tile that shows a theme. */
+    /** A tile that shows a theme, and how tall it is in a list. */
     val theme = 64.dp
+    val themeRow = 28.dp
 
     /** The tile over what a page or a sheet is about, and its icon; the large one is as [brand]. */
     val badge = 56.dp
@@ -368,15 +369,15 @@ fun ThemeChoice.isDark(): Boolean =
     }
 
 /**
- * The app's colours and type on [ground]. Material stays underneath for how
+ * The app's type, and its colours beside a terminal of [colors]. Material stays underneath for how
  * things behave; what it would draw is mapped to the palette, so that no
  * surface is tinted or raised, and a press shows as the ink at a low
  * opacity.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MiniphantTheme(ground: Ground, content: @Composable () -> Unit) {
-    val palette = remember(ground) { paletteOn(ground) }
+fun MiniphantTheme(colors: TerminalColors, content: @Composable () -> Unit) {
+    val palette = remember(colors) { Palette(colors, colorPalette(colors)) }
     val type = Theme.type
     MaterialTheme(
         colorScheme = palette.scheme(),

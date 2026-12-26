@@ -2,6 +2,10 @@ package dev.miniphant.app
 
 import android.content.Context
 import androidx.annotation.StringRes
+import uniffi.mphant_ffi.TerminalColors
+import uniffi.mphant_ffi.ThemeFamily
+import uniffi.mphant_ffi.ownColors
+import uniffi.mphant_ffi.themeFamilies
 
 /** Which theme the app shows. [key] is how the choice is written down. */
 enum class ThemeChoice(val key: String, @param:StringRes val label: Int) {
@@ -25,6 +29,15 @@ enum class Ground(
     Black("black", R.string.ground_black, true, 0x000000u, 0xF5F7FAu),
 }
 
+/** The colours of the app and its terminals on this ground. */
+val Ground.colors: TerminalColors get() = ownColors(dark).copy(background = background, foreground = foreground)
+
+/** The themes that ship with the app. */
+val themes: List<ThemeFamily> by lazy { themeFamilies() }
+
+/** The colours for a light or a [dark] phone, or the only ones there are. */
+fun ThemeFamily.colors(dark: Boolean): TerminalColors = checkNotNull(if (dark) this.dark ?: light else light ?: this.dark)
+
 /** The size of messages in points, over what Android's own text size makes of it. */
 val textPoints = 13..22
 const val USUAL_TEXT = 16
@@ -43,6 +56,9 @@ class Appearance(context: Context) {
     val theme = stored.oneOf("theme", ThemeChoice.entries, ThemeChoice.System, ThemeChoice::key)
     val light = stored.oneOf("light", Ground.entries.filter { !it.dark }, Ground.White, Ground::key)
     val dark = stored.oneOf("dark", Ground.entries.filter { it.dark }, Ground.Graphite, Ground::key)
+
+    /** The family of [themes], by its name, the colours are from; null for Miniphant's own, on [light] and [dark]. */
+    val colors = stored.text("colors")
     val textSize = stored.number("text-points", USUAL_TEXT)
     val language = stored.oneOf("language", LanguageChoice.entries, LanguageChoice.System, LanguageChoice::key)
 }

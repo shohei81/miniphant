@@ -10,6 +10,9 @@ fun shortPath(path: String, home: String): String = when {
     else -> path
 }
 
+/** [path] in full, where it is written below [home] with `~`. */
+fun longPath(path: String, home: String): String = if (path == "~" || path.startsWith("~/")) home + path.drop(1) else path
+
 /** The path typed into a folder search, if it is one: it starts with `/` or `~`. */
 fun typedPath(query: String): String? {
     val typed = query.trim()

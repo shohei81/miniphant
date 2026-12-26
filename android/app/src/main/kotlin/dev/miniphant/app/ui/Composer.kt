@@ -8,21 +8,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -49,8 +44,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -58,7 +51,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.compose.ui.unit.DpOffset
@@ -192,24 +184,19 @@ fun Composer(
     Box(modifier.padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x8)) {
         Panel(Modifier.alpha(if (enabled) 1f else Theme.DIMMED)) {
             if (draft.attachments.isNotEmpty()) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(start = Theme.space.x12, end = Theme.space.x12, top = Theme.space.x12),
-                    horizontalArrangement = Arrangement.spacedBy(Theme.space.x8),
-                ) {
-                    for (attachment in draft.attachments) {
-                        AttachmentChip(attachment, onRemove = { onRemove(attachment) }, onRetry = { onRetry(attachment) })
-                    }
-                }
+                AttachedTiles(
+                    draft.attachments,
+                    onRemove,
+                    onRetry,
+                    Modifier.fillMaxWidth().padding(start = Theme.space.x16, end = Theme.space.x16, top = Theme.space.x14),
+                )
             }
             BasicTextField(
                 state = state,
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focus)
-                    .padding(start = Theme.space.x16, end = Theme.space.x16, top = Theme.space.x14, bottom = Theme.space.x8)
+                    .padding(start = Theme.space.x16, end = Theme.space.x16, top = if (draft.attachments.isEmpty()) Theme.space.x14 else Theme.space.x8, bottom = Theme.space.x8)
                     .semantics { contentDescription = placeholder },
                 enabled = enabled,
                 textStyle = Theme.type.body.copy(color = colors.ink),
@@ -300,53 +287,5 @@ fun Composer(
         }
         // Over the whole of it, so that what is written stays in view.
         Menu(open, onDismiss = { open = false }, offset = DpOffset(Theme.size.none, -Theme.space.x8)) { menu { open = false } }
-    }
-}
-
-/** A file on its way: what it looks like or is called, whether it arrived, and the way to leave it out. */
-@Composable
-private fun AttachmentChip(attachment: Attachment, onRemove: () -> Unit, onRetry: () -> Unit) {
-    val failed = attachment.state == Attachment.State.Failed
-    val spoken = when (attachment.state) {
-        Attachment.State.Sending -> stringResource(R.string.attach_uploading, attachment.name)
-        Attachment.State.Failed -> stringResource(R.string.attach_failed, attachment.name)
-        is Attachment.State.There -> attachment.name
-    }
-    Row(
-        Modifier
-            .height(Theme.size.attachment)
-            .clip(FieldShape)
-            .background(Theme.colors.fill)
-            .clickable(enabled = failed, onClick = onRetry)
-            .semantics { contentDescription = spoken },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        attachment.preview?.let {
-            Image(it.asImageBitmap(), null, Modifier.size(Theme.size.attachment), contentScale = ContentScale.Crop)
-        }
-        if (attachment.preview == null || failed) {
-            Text(
-                attachment.name,
-                Modifier.padding(start = Theme.space.x12).widthIn(max = 160.dp),
-                style = Theme.type.second,
-                color = if (failed) Theme.colors.danger else Theme.colors.ink,
-                maxLines = 1,
-                overflow = TextOverflow.MiddleEllipsis,
-            )
-        }
-        if (attachment.state == Attachment.State.Sending) Spinner(Modifier.padding(start = Theme.space.x8))
-        Box(
-            Modifier
-                .size(Theme.size.attachment)
-                .clickable(role = Role.Button, onClick = onRemove),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painterResource(R.drawable.ic_x),
-                stringResource(R.string.attach_remove, attachment.name),
-                Modifier.size(Theme.size.smallIcon),
-                tint = Theme.colors.secondary,
-            )
-        }
     }
 }

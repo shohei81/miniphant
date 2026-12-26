@@ -25,6 +25,7 @@ import dev.miniphant.app.folderName
 import dev.miniphant.app.shortPath
 import dev.miniphant.app.state
 import uniffi.mphant_ffi.HubException
+import uniffi.mphant_ffi.NewSession
 import uniffi.mphant_ffi.StartOptions
 import uniffi.mphant_ffi.Route
 import uniffi.mphant_ffi.Status
@@ -86,7 +87,7 @@ fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays
                         enabled = machine.controllable && !commands.busy,
                         onClick = {
                             commands.send {
-                                val shell = hubs.newSession(machine.id, "~", harness = null, viewport = null, vim = false)
+                                val shell = hubs.newSession(machine.id, NewSession("~"))
                                 ways.opened(SessionKey(machine.id, shell))
                             }
                         },

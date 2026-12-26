@@ -1,58 +1,61 @@
 package dev.miniphant.app.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.miniphant.app.Habits
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.MachineState
+import dev.miniphant.app.Picked
 import dev.miniphant.app.R
 import dev.miniphant.app.SessionKey
+import dev.miniphant.app.Start
+import dev.miniphant.app.Starts
 import dev.miniphant.app.folderName
 import dev.miniphant.app.foldersFor
+import dev.miniphant.app.lacks
+import dev.miniphant.app.longPath
+import dev.miniphant.app.modelsFor
+import dev.miniphant.app.ownEffort
 import dev.miniphant.app.parentFolder
+import dev.miniphant.app.ready
+import dev.miniphant.app.runs
 import dev.miniphant.app.shortPath
 import dev.miniphant.app.terminal.TerminalView
 import dev.miniphant.app.typedPath
+import kotlinx.coroutines.delay
 import uniffi.mphant_ffi.Folders
+import uniffi.mphant_ffi.Harness
 import uniffi.mphant_ffi.HubException
+import uniffi.mphant_ffi.NewSession
+import uniffi.mphant_ffi.SetUpStep
 import uniffi.mphant_ffi.StartOptions
 import uniffi.mphant_ffi.Viewport
+import uniffi.mphant_ffi.effortTitle
 
 /** How many of the machine's folders are listed before anything is looked for. */
 private const val FOLDERS_SHOWN = 6
@@ -63,10 +66,14 @@ private const val TERMINAL_SHARE = 0.75f
 /** How many folders a search lists. */
 private const val FOLDERS_FOUND = 50
 
-/** More machines than this are chosen from a menu. */
-private const val MACHINES_BESIDE = 3
+/** More models than this are looked through in a sheet, and how much of the height it takes. */
+private const val MODELS_IN_MENU = 12
+private const val MODELS_SHARE = 0.7f
 
-/** Starts a session: on which machine, what runs in it, and in which folder; at first on [on] and in [at], where the user came from one. */
+/** How long to wait before the machine is asked again for what it is still finding out. */
+private const val MORE_MILLIS = 1_000L
+
+/** Starts a session: in which folder, which agent, model and effort, and on which machine; at first on [on] and in [at], where the user came from one. */
 @Composable
 fun NewSessionScreen(
     hubs: HubRepository,
@@ -75,6 +82,8 @@ fun NewSessionScreen(
     on: String?,
     at: String?,
     onOpened: (SessionKey) -> Unit,
+    /** An agent is installed or signed in to in this session, which ends with that. */
+    onSetUp: (SessionKey) -> Unit,
     onBack: () -> Unit,
 ) {
     val able = machines.filter { it.controllable }
@@ -87,23 +96,25 @@ fun NewSessionScreen(
     LaunchedEffect(machine?.id) {
         if (machine == null) return@LaunchedEffect
         try {
-            options = hubs.startOptions(machine.id)
+            while (true) {
+                val known = hubs.startOptions(machine.id)
+                options = known
+                if (!known.more) break
+                delay(MORE_MILLIS)
+            }
         } catch (e: HubException) {
             problem = e.message
         }
     }
     val known = options
-    val harnesses = known?.harnesses.orEmpty().filter { it.installed }
-    // Empty is a shell; null until chosen, when it is the default or what was started last.
-    var chosenAgent by rememberSaveable { mutableStateOf<String?>(null) }
-    val agent = (chosenAgent ?: habits.agent.value ?: habits.lastAgent.value)?.takeIf { it.isEmpty() || harnesses.any { h -> h.name == it } }
-        ?: harnesses.firstOrNull()?.name.orEmpty()
     var chosenFolder by rememberSaveable(machine?.id) { mutableStateOf(at.takeIf { machine?.id == on }) }
     val folder = chosenFolder
-        ?: habits.folder.value?.let { if (known != null && it.startsWith("~")) known.home + it.drop(1) else it }
+        ?: habits.folder.value?.let { if (known != null) longPath(it, known.home) else it }
         ?: known?.folders?.firstOrNull { it.usedAt != null }?.path
     var query by rememberSaveable { mutableStateOf("") }
     var browsing by rememberSaveable { mutableStateOf<String?>(null) }
+    var picked by rememberSaveable(stateSaver = pickedSaver) { mutableStateOf(Picked()) }
+    var lacking by remember { mutableStateOf<Harness?>(null) }
 
     val from = browsing
     if (machine != null && from != null) {
@@ -125,16 +136,25 @@ fun NewSessionScreen(
 
     val typed = typedPath(query)
     val cwd = typed ?: folder
+    val place = if (machine != null && known != null && cwd != null) Starts.placeOf(machine.id, longPath(cwd, known.home)) else null
+    val starts by habits.starts.flow.collectAsStateWithLifecycle()
+    val start = remember(starts, picked, place, known) { starts.next(picked, place, known?.harnesses.orEmpty()) }
     val context = LocalContext.current
     val window = LocalWindowInfo.current.containerSize
     val dark = Theme.colors.dark
+    fun viewport(): Viewport {
+        val size = TerminalView.sizeIn(context, window.width, (window.height * TERMINAL_SHARE).toInt(), null)
+        return Viewport(size.cols, size.rows, dark)
+    }
     fun start() {
         val where = cwd ?: return
         val id = machine?.id ?: return
         commands.send {
-            val size = TerminalView.sizeIn(context, window.width, (window.height * TERMINAL_SHARE).toInt(), null)
-            val opened = hubs.newSession(id, where, agent.ifEmpty { null }, Viewport(size.cols, size.rows, dark), habits.vim.value)
-            habits.lastAgent.value = agent
+            val opened = hubs.newSession(
+                id,
+                NewSession(where, start.agent.ifEmpty { null }, start.model, start.effort, viewport = viewport(), vim = habits.vim.value),
+            )
+            if (place != null) habits.starts.value = habits.starts.value.after(place, start)
             onOpened(SessionKey(id, opened))
         }
     }
@@ -151,40 +171,28 @@ fun NewSessionScreen(
         Column(Modifier.fillMaxSize().padding(padding)) {
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Theme.space.x16, vertical = Theme.space.x8),
-                verticalArrangement = Arrangement.spacedBy(Theme.space.x18),
+                verticalArrangement = Arrangement.spacedBy(Theme.space.x16),
             ) {
-                if (able.size in 2..MACHINES_BESIDE) {
-                    Segments(able, machine, { chosenMachine = it.id }) { it.name }
-                } else if (able.size > MACHINES_BESIDE) {
-                    CardOf {
-                        SelectRow(stringResource(R.string.machine), machine.name, machine.icon) { close ->
-                            for (other in able) {
-                                MenuItem(
-                                    other.name,
-                                    onClick = {
-                                        close()
-                                        chosenMachine = other.id
-                                    },
-                                    icon = other.icon,
-                                    chosen = other.id == machine.id,
-                                )
-                            }
-                        }
-                    }
-                }
                 if (known == null) {
                     problem?.let { Problem(it) } ?: Loading(stringResource(R.string.new_session_reading))
                     return@Column
                 }
                 Column {
-                    SectionHeader(stringResource(R.string.new_session_agent))
-                    AgentCards(harnesses.map { it.name to it.title } + ("" to stringResource(R.string.shell)), agent) { chosenAgent = it }
-                }
-                Column {
-                    SectionHeader(stringResource(R.string.new_session_folder))
                     SearchField(query, { query = it }, stringResource(R.string.new_session_search))
                     FolderCard(machine, known, query, typed, folder, onChoose = { chosenFolder = it }, onBrowse = { browsing = it })
                 }
+                StartCard(
+                    known,
+                    start,
+                    able,
+                    machine,
+                    onAgent = { if (it != start.agent) picked = Picked(it) },
+                    onSetUp = { lacking = it },
+                    // What is picked here holds whatever folder is chosen afterwards.
+                    onModel = { picked = Picked(start.agent, it, start.effort.orEmpty()) },
+                    onEffort = { picked = Picked(start.agent, start.model.orEmpty(), it) },
+                    onMachine = { chosenMachine = it },
+                )
             }
             if (commands.busy) {
                 Box(Modifier.heightIn(min = Theme.size.topBar + Theme.space.x8), contentAlignment = Alignment.CenterStart) {
@@ -199,7 +207,36 @@ fun NewSessionScreen(
             }
         }
     }
+
+    val harness = lacking ?: return
+    val step = harness.lacks ?: return
+    val id = machine?.id ?: return
+    val signs = step == SetUpStep.SIGN_IN
+    Sheet(
+        title = stringResource(if (signs) R.string.agent_sign_in_to else R.string.agent_install_named, harness.title),
+        text = stringResource(R.string.agent_set_up_how, machine.name),
+        onDismiss = { lacking = null },
+        buttons = {
+            PillButton(stringResource(R.string.cancel), onClick = { lacking = null }, Modifier.weight(1f))
+            PillButton(
+                stringResource(if (signs) R.string.agent_sign_in else R.string.agent_install),
+                onClick = {
+                    lacking = null
+                    commands.send {
+                        val opened = hubs.setUpAgent(id, harness.name, step, viewport())
+                        // It is what the user is after once it can be used.
+                        picked = Picked(harness.name)
+                        onSetUp(SessionKey(id, opened))
+                    }
+                },
+                Modifier.weight(1f),
+                kind = ButtonKind.Primary,
+            )
+        },
+    )
 }
+
+private val pickedSaver = listSaver<Picked, String?>(save = { listOf(it.agent, it.model, it.effort) }, restore = { Picked(it[0], it[1], it[2]) })
 
 /** The folders [query] finds, or those used last, with the one chosen among them; at the end the way to all others. */
 @Composable
@@ -240,47 +277,153 @@ private fun FolderCard(
     }
 }
 
-/** What can run in a session, two cards a row; exactly one is chosen. */
+/** Which agent runs, with which model and effort, and on which of the [able] machines: a row each, with a menu. */
 @Composable
-private fun AgentCards(agents: List<Pair<String, String>>, chosen: String, onChoose: (String) -> Unit) {
-    val haptics = LocalHapticFeedback.current
-    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
-        for (pair in agents.chunked(2)) {
-            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
-                for ((name, title) in pair) {
-                    val selected = name == chosen
-                    Row(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .heightIn(min = Theme.size.row)
-                            .clip(FieldShape)
-                            .background(Theme.colors.card)
-                            .border(
-                                if (selected) Theme.size.chosenLine else Theme.size.line,
-                                if (selected) Theme.colors.accent else Theme.colors.line,
-                                FieldShape,
-                            )
-                            .selectable(selected, role = Role.RadioButton) {
-                                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                onChoose(name)
-                            }
-                            .padding(horizontal = Theme.space.x14, vertical = Theme.space.x8),
-                        horizontalArrangement = Arrangement.spacedBy(Theme.space.x10),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val tint = if (selected) Theme.colors.ink else Theme.colors.secondary
-                        AgentMark(name.ifEmpty { null }, size = Theme.size.rowIcon, tint = tint)
-                        Text(
-                            title,
-                            style = if (selected) Theme.type.step.copy(fontWeight = FontWeight.Medium) else Theme.type.step,
-                            color = tint,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+private fun StartCard(
+    options: StartOptions,
+    start: Start,
+    able: List<MachineState>,
+    machine: MachineState,
+    onAgent: (String) -> Unit,
+    onSetUp: (Harness) -> Unit,
+    /** Empty for the agent's own. */
+    onModel: (String) -> Unit,
+    onEffort: (String) -> Unit,
+    onMachine: (String) -> Unit,
+) {
+    val harness = options.harnesses.find { it.name == start.agent }
+    val shell = stringResource(R.string.shell)
+    val default = stringResource(R.string.default_choice)
+    SettingsGroup(label = null) {
+        row {
+            SelectRow(
+                stringResource(R.string.new_session_agent),
+                harness?.title ?: shell,
+                R.drawable.ic_bot,
+                mark = { AgentMark(harness?.name) },
+                wide = true,
+            ) { close ->
+                for (other in options.harnesses) {
+                    val lacks = other.lacks
+                    MenuItem(
+                        other.title,
+                        onClick = {
+                            close()
+                            if (lacks == null) onAgent(other.name) else onSetUp(other)
+                        },
+                        enabled = other.ready || lacks != null,
+                        chosen = other.name == start.agent,
+                        quiet = !other.ready,
+                        note = if (other.ready) null else stringResource(if (other.installed) R.string.agent_signed_out else R.string.agent_not_installed),
+                        leading = { AgentMark(other.name, size = Theme.size.rowIcon, tint = if (other.ready) Theme.colors.secondary else Theme.colors.tertiary) },
+                    )
+                }
+                MenuItem(
+                    shell,
+                    onClick = {
+                        close()
+                        onAgent("")
+                    },
+                    chosen = start.agent.isEmpty(),
+                    leading = { AgentMark(null, size = Theme.size.rowIcon) },
+                )
+            }
+        }
+        if (harness != null) {
+            val own = harness.defaultModel?.let { id -> harness.models.find { it.id == id }?.title ?: id }
+            val label = @Composable { stringResource(R.string.new_session_model) }
+            when {
+                harness.models.isNotEmpty() -> row {
+                    ModelRow(label(), harness, start.model, own, onModel)
+                }
+                options.more -> row { SettingsRow(label(), icon = R.drawable.ic_sliders_horizontal, second = stringResource(R.string.new_session_models_reading)) { Spinner() } }
+                harness.detail != null -> row { SettingsRow(label(), icon = R.drawable.ic_sliders_horizontal, second = harness.detail) }
+            }
+            val model = harness.runs(start.model)
+            if (model != null && model.efforts.isNotEmpty()) {
+                row {
+                    val ownEffort = harness.ownEffort(model)
+                    SelectRow(
+                        stringResource(R.string.new_session_effort),
+                        (start.effort ?: ownEffort)?.let(::effortTitle) ?: default,
+                        R.drawable.ic_gauge,
+                        wide = true,
+                    ) { close ->
+                        val pick = { effort: String ->
+                            close()
+                            onEffort(effort)
+                        }
+                        MenuItem(default, onClick = { pick("") }, chosen = start.effort == null, note = ownEffort?.let(::effortTitle))
+                        for (effort in model.efforts) MenuItem(effortTitle(effort), onClick = { pick(effort) }, chosen = effort == start.effort)
+                    }
+                }
+            }
+        }
+        if (able.size > 1) {
+            row {
+                SelectRow(stringResource(R.string.machine), machine.name, R.drawable.ic_server, wide = true) { close ->
+                    for (other in able) {
+                        MenuItem(
+                            other.name,
+                            onClick = {
+                                close()
+                                onMachine(other.id)
+                            },
+                            icon = other.icon,
+                            chosen = other.id == machine.id,
                         )
                     }
                 }
-                if (pair.size == 1) Box(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** The model [chosen], null for the agent's [own]. More than a menu holds are looked through in a sheet. */
+@Composable
+private fun ModelRow(label: String, harness: Harness, chosen: String?, own: String?, onModel: (String) -> Unit) {
+    val default = stringResource(R.string.default_choice)
+    val value = chosen?.let { id -> harness.models.find { it.id == id }?.title } ?: own ?: default
+    if (harness.models.size <= MODELS_IN_MENU) {
+        SelectRow(label, value, R.drawable.ic_sliders_horizontal, wide = true) { close ->
+            val pick = { model: String ->
+                close()
+                onModel(model)
+            }
+            MenuItem(default, onClick = { pick("") }, chosen = chosen == null, note = own)
+            for (model in harness.models) MenuItem(model.title, onClick = { pick(model.id) }, second = model.detail, chosen = model.id == chosen)
+        }
+        return
+    }
+    var open by remember { mutableStateOf(false) }
+    SettingsRow(label, icon = R.drawable.ic_sliders_horizontal, onClick = { open = true }) { Selected(value) }
+    if (!open) return
+    var query by remember { mutableStateOf("") }
+    val found = remember(query, harness.models) { modelsFor(query, harness.models) }
+    val pick = { model: String ->
+        open = false
+        onModel(model)
+    }
+    LowerSheet(onDismiss = { open = false }) {
+        SheetTitle(label)
+        SearchField(query, { query = it }, stringResource(R.string.search), Modifier.padding(horizontal = Theme.space.x16, vertical = Theme.space.x8))
+        // As tall with a few as with all, so that the field stays where it is.
+        Box(Modifier.fillMaxHeight(MODELS_SHARE).padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x16)) {
+            val whole = query.isBlank()
+            if (whole || found.isNotEmpty()) {
+                CardOf {
+                    LazyColumn {
+                        if (whole) item { ChoiceRow(default, chosen == null, { pick("") }, second = own) }
+                        itemsIndexed(found, key = { _, model -> model.id }) { index, model ->
+                            Column {
+                                if (whole || index > 0) Line(Modifier.padding(start = Theme.space.x16))
+                                ChoiceRow(model.title, model.id == chosen, { pick(model.id) }, second = model.detail)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Note(stringResource(R.string.search_files_none), rail = Theme.size.none)
             }
         }
     }

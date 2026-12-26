@@ -4,6 +4,7 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -37,15 +38,17 @@ import uniffi.mphant_ffi.LinkException
 import uniffi.mphant_ffi.LiveScreen
 import uniffi.mphant_ffi.LiveScreenListener
 import uniffi.mphant_ffi.Machine
+import uniffi.mphant_ffi.NewSession
 import uniffi.mphant_ffi.Notice
 import uniffi.mphant_ffi.Question
 import uniffi.mphant_ffi.Route
 import uniffi.mphant_ffi.ScreenSize
 import uniffi.mphant_ffi.Session
 import uniffi.mphant_ffi.SessionChatListener
-import uniffi.mphant_ffi.StartOptions
+import uniffi.mphant_ffi.SetUpStep
 import uniffi.mphant_ffi.SshException
 import uniffi.mphant_ffi.SshJoined
+import uniffi.mphant_ffi.StartOptions
 import uniffi.mphant_ffi.Status
 import uniffi.mphant_ffi.StepDetail
 import uniffi.mphant_ffi.TerminalColors
@@ -112,6 +115,9 @@ data class Came(val hub: String, val name: String, val id: String?, val coming: 
 
 /** How many messages of a conversation are loaded and kept; the hub sends fewer when they would not fit one message. */
 const val CHAT_LIMIT = 1000
+
+/** How long the messages of a conversation that was started over have to arrive before it is shown. */
+private const val ANEW_MILLIS = 150L
 
 /** How many files or lines a search in a session's folder lists. */
 private const val FOUND_LIMIT = 200u
@@ -361,7 +367,7 @@ class HubRepository(
     suspend fun prompt(session: SessionKey, text: String) =
         hub(session.machineId).prompt(session.sessionId, text)
 
-    /** The agents installed on the machine and the folders it proposes for a new session. */
+    /** What sessions can be started with on the machine, and the folders it proposes. While that says there is `more`, it is worth asking again. */
     @Throws(HubException::class)
     suspend fun startOptions(machineId: String): StartOptions = hub(machineId).startOptions()
 
@@ -369,10 +375,14 @@ class HubRepository(
     @Throws(HubException::class)
     suspend fun folders(machineId: String, path: String): Folders = hub(machineId).folders(path)
 
-    /** Opens a session in [cwd], running [harness] or the user's shell when null, at the size of [viewport], and returns its id. */
+    /** Opens a session, of the user's shell when [new] has no harness, and returns its id. */
     @Throws(HubException::class)
-    suspend fun newSession(machineId: String, cwd: String, harness: String?, viewport: Viewport?, vim: Boolean): String =
-        hub(machineId).newSession(cwd, harness, null, viewport, vim).session
+    suspend fun newSession(machineId: String, new: NewSession): String = hub(machineId).newSession(new).session
+
+    /** Opens a session in which [harness] is installed or the user signed in to it, and returns its id. It ends when that is done. */
+    @Throws(HubException::class)
+    suspend fun setUpAgent(machineId: String, harness: String, step: SetUpStep, viewport: Viewport): String =
+        hub(machineId).setUpAgent(harness, step, viewport).session
 
     /** Ends [session]: its terminal and every program in it. */
     @Throws(HubException::class)
@@ -602,12 +612,18 @@ class HubRepository(
         /** The conversation was started over before the history arrived, so the history is out of date. */
         var clearedEarly = false
 
+        /** What arrived since the conversation was started over and is not shown yet; null while nothing was. Guarded by [lock]. */
+        var anew: List<ChatMessage>? = null
+
         override fun message(message: ChatMessage) {
             synchronized(lock) {
                 if (followers[session] !== this) return
                 val waiting = early
+                val fresh = anew
                 if (waiting != null) {
                     waiting += message
+                } else if (fresh != null) {
+                    anew = fresh.with(message)
                 } else {
                     conversations.value += session to conversations.value[session].orEmpty().with(message)
                 }
@@ -621,8 +637,19 @@ class HubRepository(
                 if (waiting != null) {
                     waiting.clear()
                     clearedEarly = true
-                } else {
-                    conversations.value += session to emptyList()
+                    return
+                }
+                val alone = anew == null
+                anew = emptyList()
+                if (!alone) return
+            }
+            // The messages that hold now follow one by one: they take the place of the old ones together.
+            scope.launch {
+                delay(ANEW_MILLIS)
+                synchronized(lock) {
+                    val fresh = anew ?: return@launch
+                    anew = null
+                    if (followers[session] === this@SessionFollower) conversations.value += session to fresh
                 }
             }
         }

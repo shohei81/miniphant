@@ -11,12 +11,12 @@ import dev.miniphant.app.Appearance
 import dev.miniphant.app.Habits
 import dev.miniphant.app.R
 import dev.miniphant.app.SshKeys
-import dev.miniphant.app.agentName
 import kotlin.math.roundToInt
 
 /** The pages behind Settings; [key] is how the back stack writes them down. */
 enum class SettingsPage(val key: String) {
     Look("look"),
+    Colours("colours"),
     Agents("agents"),
     Folder("folder"),
     QuickPrompts("quick-prompts"),
@@ -83,30 +83,21 @@ private fun lookNow(appearance: Appearance): String {
     val theme by appearance.theme.flow.collectAsStateWithLifecycle()
     val light by appearance.light.flow.collectAsStateWithLifecycle()
     val dark by appearance.dark.flow.collectAsStateWithLifecycle()
+    val family by appearance.colors.flow.collectAsStateWithLifecycle()
+    family?.let { return joined(stringResource(theme.label), it) }
     return stringResource(R.string.look_sum, stringResource(theme.label), stringResource(light.label), stringResource(dark.label))
 }
 
 @Composable
 private fun agentsNow(habits: Habits): String {
-    val agent by habits.agent.flow.collectAsStateWithLifecycle()
     val folder by habits.folder.flow.collectAsStateWithLifecycle()
-    val chosen = agent
-    val name = when {
-        chosen == null -> return stringResource(R.string.default_last)
-        chosen.isEmpty() -> stringResource(R.string.shell)
-        else -> agentName(chosen)
-    }
-    return folder?.let { stringResource(R.string.agents_sum, name, it) } ?: name
+    return folder?.let { stringResource(R.string.agents_sum, it) } ?: stringResource(R.string.agents_sum_last)
 }
 
 @Composable
 private fun conversationNow(habits: Habits): String {
     val open by habits.stepsOpen.flow.collectAsStateWithLifecycle()
-    val live by habits.liveOutput.flow.collectAsStateWithLifecycle()
-    return joined(
-        stringResource(if (open) R.string.steps_open_sum else R.string.steps_folded_sum),
-        stringResource(if (live) R.string.live_on_sum else R.string.live_off_sum),
-    )
+    return stringResource(if (open) R.string.steps_open_sum else R.string.steps_folded_sum)
 }
 
 @Composable

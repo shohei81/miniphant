@@ -777,7 +777,7 @@ fun Menu(
     )
 }
 
-/** What a menu offers, led by its icon; [danger] is for what ends something. */
+/** What a menu offers, led by its icon or [leading]; [danger] is for what ends something, [quiet] for what cannot be had as it is. [note] stands at the right. */
 @Composable
 fun MenuItem(
     text: String,
@@ -787,6 +787,9 @@ fun MenuItem(
     @DrawableRes icon: Int? = null,
     danger: Boolean = false,
     chosen: Boolean = false,
+    quiet: Boolean = false,
+    note: String? = null,
+    leading: (@Composable () -> Unit)? = null,
     value: (@Composable () -> Unit)? = null,
 ) {
     DropdownMenuItem(
@@ -796,18 +799,23 @@ fun MenuItem(
                 if (second != null) Text(second, style = Theme.type.label, color = Theme.colors.secondary)
             }
         },
-        leadingIcon = icon?.let { { Icon(painterResource(it), null, Modifier.size(Theme.size.rowIcon)) } },
-        trailingIcon = if (chosen) {
-            { Icon(painterResource(R.drawable.ic_check), stringResource(R.string.chosen), Modifier.size(Theme.size.rowIcon)) }
+        leadingIcon = leading ?: icon?.let { { Icon(painterResource(it), null, Modifier.size(Theme.size.rowIcon)) } },
+        trailingIcon = if (chosen || note != null) {
+            {
+                Row(horizontalArrangement = Arrangement.spacedBy(Theme.space.x8), verticalAlignment = Alignment.CenterVertically) {
+                    if (note != null) Text(note, Modifier.widthIn(max = Theme.size.value), style = Theme.type.second, color = Theme.colors.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (chosen) Icon(painterResource(R.drawable.ic_check), stringResource(R.string.chosen), Modifier.size(Theme.size.rowIcon))
+                }
+            }
         } else {
             value
         },
         onClick = onClick,
         modifier = Modifier.heightIn(min = Theme.size.menuItem),
         enabled = enabled,
-        contentPadding = PaddingValues(horizontal = Theme.space.x18),
+        contentPadding = PaddingValues(horizontal = Theme.space.x18, vertical = Theme.space.x6),
         colors = MenuDefaults.itemColors(
-            textColor = if (danger) Theme.colors.danger else Theme.colors.ink,
+            textColor = if (danger) Theme.colors.danger else if (quiet) Theme.colors.tertiary else Theme.colors.ink,
             leadingIconColor = if (danger) Theme.colors.danger else Theme.colors.secondary,
             trailingIconColor = Theme.colors.ink,
             disabledTextColor = Theme.colors.tertiary,
@@ -827,7 +835,7 @@ fun MenuLabel(text: String) {
     )
 }
 
-/** A row of a card that opens a menu to choose from; it shows what is chosen. */
+/** A row of a card that opens a [wide] or a usual menu to choose from; it shows what is chosen. */
 @Composable
 fun SelectRow(
     label: String,
@@ -835,18 +843,25 @@ fun SelectRow(
     @DrawableRes icon: Int,
     second: String? = null,
     mark: (@Composable () -> Unit)? = null,
+    wide: Boolean = false,
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     SettingsRow(label, icon = icon, second = second, onClick = { open = true }) {
         Box {
-            Row(horizontalArrangement = Arrangement.spacedBy(Theme.space.x6), verticalAlignment = Alignment.CenterVertically) {
-                mark?.invoke()
-                Text(value, Modifier.widthIn(max = Theme.size.value), style = Theme.type.step, color = Theme.colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Icon(painterResource(R.drawable.ic_chevrons_up_down), null, Modifier.size(Theme.size.smallIcon), tint = Theme.colors.tertiary)
-            }
-            Menu(open, onDismiss = { open = false }) { content { open = false } }
+            Selected(value, mark)
+            Menu(open, onDismiss = { open = false }, if (wide) Modifier.width(Theme.size.menuWide) else Modifier) { content { open = false } }
         }
+    }
+}
+
+/** What is chosen in a row that offers others. */
+@Composable
+fun Selected(value: String, mark: (@Composable () -> Unit)? = null) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Theme.space.x6), verticalAlignment = Alignment.CenterVertically) {
+        mark?.invoke()
+        Text(value, Modifier.widthIn(max = Theme.size.value), style = Theme.type.step, color = Theme.colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(painterResource(R.drawable.ic_chevrons_up_down), null, Modifier.size(Theme.size.smallIcon), tint = Theme.colors.tertiary)
     }
 }
 

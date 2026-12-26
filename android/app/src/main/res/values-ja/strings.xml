@@ -25,7 +25,7 @@
 
 
     <string name="session_ended">このセッションは終了しました。</string>
-    <string name="prompt_hint">%1$sにメッセージ</string>
+    <string name="prompt_hint">%1$sへのメッセージ</string>
     <string name="session_chat_loading">会話を読み込んでいます…</string>
     <string name="session_chat_empty">このセッションではまだ何も話されていません</string>
     <string name="session_working">%1$sが作業中</string>
@@ -40,6 +40,7 @@
     <string name="more_files">ここに表示できる以上のファイルがあります</string>
     <string name="file_too_large">このファイルは大きすぎて表示できません (%1$s)</string>
     <string name="file_not_text">このファイルはテキストではありません</string>
+    <string name="file_gone">ファイルがマシンに残っていないか、マシンにつながりません。</string>
     <string name="working_tree">作業ツリー</string>
     <string name="working_tree_files">作業ツリー · %1$s</string>
     <string name="turn_files">ターン%1$d · %2$s</string>
@@ -157,9 +158,19 @@
     <string name="new_session">新しいセッション</string>
     <string name="machine">マシン</string>
     <string name="new_session_agent">エージェント</string>
-    <string name="new_session_folder">フォルダ</string>
+    <string name="new_session_model">モデル</string>
+    <string name="new_session_effort">エフォート</string>
+    <string name="new_session_models_reading">モデルを読み込み中…</string>
+    <string name="default_choice">デフォルト</string>
+    <string name="agent_signed_out">未サインイン</string>
+    <string name="agent_not_installed">未インストール</string>
+    <string name="agent_sign_in">サインイン</string>
+    <string name="agent_install">インストール</string>
+    <string name="agent_sign_in_to">%1$sにサインイン</string>
+    <string name="agent_install_named">%1$sをインストール</string>
+    <string name="agent_set_up_how">%1$sのターミナルで、エージェント公式のコマンドを実行します。</string>
     <string name="new_session_search">検索、またはパスを入力</string>
-    <string name="new_session_browse">フォルダを一覧から選ぶ</string>
+    <string name="new_session_browse">フォルダを選ぶ</string>
     <string name="new_session_browse_this">%1$sの中を見る</string>
     <string name="new_session_no_folder">一致するフォルダはありません。一覧から選ぶか、/ または ~ で始まるパスを入力してください。</string>
     <string name="new_session_choose">フォルダを選んでください</string>
@@ -324,11 +335,8 @@
     <string name="settings_look">外観</string>
     <string name="text_size">文字の大きさ</string>
     <string name="settings_agents">エージェント</string>
-    <string name="default_agent">エージェント</string>
     <string name="default_folder">フォルダ</string>
     <string name="settings_conversation">会話</string>
-    <string name="live_output">ライブ出力</string>
-    <string name="live_output_hint">エージェントの画面の末尾を、入力欄の上に表示します</string>
     <string name="return_sends">改行キーで送信</string>
     <string name="return_sends_hint">オフのときは改行します</string>
     <string name="settings_terminal">ターミナル</string>
@@ -355,6 +363,9 @@
     <string name="licences">ライセンス</string>
     <string name="source_code">ソースコード</string>
     <string name="connection_log">接続ログ</string>
+    <string name="colours">配色</string>
+    <string name="theme_dark_only">ダークのみ</string>
+    <string name="theme_light_only">ライトのみ</string>
     <string name="ground_light">明るいときの背景</string>
     <string name="ground_white">ホワイト</string>
     <string name="ground_paper">ペーパー</string>
@@ -407,7 +418,7 @@
     <string name="ssh_refused_password">%1$sがパスワードを受け付けませんでした。</string>
     <string name="ssh_forwarding_off">%1$sはSSHの転送を許可していない（AllowTcpForwarding）ため、ハブに届きません。</string>
     <string name="ssh_signed_in">%1$sとしてサインイン済み</string>
-    <string name="start_in">%1$sで始める</string>
+    <string name="start_in">%1$sで開始</string>
     <string name="step_began">%1$s開始</string>
     <string name="share">共有</string>
     <string name="reading_step">手順を読み込んでいます…</string>
@@ -427,11 +438,10 @@
     <string name="terminal_ended">接続が終了しました。</string>
     <string name="terminal_open_again">もう一度開く</string>
     <string name="look_sum">%1$s、%2$sと%3$s</string>
-    <string name="agents_sum">%2$sで%1$s</string>
+    <string name="agents_sum">新しいセッションは %1$s</string>
+    <string name="agents_sum_last">新しいセッションは前回のフォルダ</string>
     <string name="steps_folded_sum">手順は折りたたみ</string>
     <string name="steps_open_sum">手順は展開</string>
-    <string name="live_on_sum">ライブ出力オン</string>
-    <string name="live_off_sum">ライブ出力オフ</string>
     <string name="terminal_sum">%1$dポイント、キー%2$d個</string>
     <string name="notifications_both">待ちと完了のとき</string>
     <string name="notifications_waiting">待ちのとき</string>
@@ -459,7 +469,6 @@
     <string name="steps_folded">折りたたむ</string>
     <string name="steps_unfolded">展開する</string>
     <string name="steps_setting_note">折りたたむと、何をしたかを1行で示します。タップで開きます。</string>
-    <string name="while_works">作業中</string>
     <string name="keyboard">キーボード</string>
     <string name="typing">入力</string>
     <string name="keys_sum">%1$sほか%2$d個</string>

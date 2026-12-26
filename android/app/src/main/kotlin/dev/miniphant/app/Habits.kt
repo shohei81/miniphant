@@ -14,14 +14,11 @@ class Habits(context: Context) {
 
     // ---- agents
 
-    /** What a new session runs: an agent, empty for a shell; null for what was started last. */
-    val agent = stored.text("default-agent")
-
     /** Where a new session starts; null for where the last one did. */
     val folder = stored.text("default-folder")
 
-    /** What the last session started here ran, as [agent]. */
-    val lastAgent = stored.text("agent")
+    /** What was started before, for the next session to begin with. */
+    val starts = Setting(stored, { getString(STARTS, null)?.let(Starts::decode) ?: Starts() }, { putString(STARTS, it.encode()) })
 
     /** Whether agents started here open their text field in Vim mode. */
     val vim = stored.flag("vim", true)
@@ -37,9 +34,6 @@ class Habits(context: Context) {
 
     /** Whether the steps of a finished turn stand open instead of folded into one line. */
     val stepsOpen = stored.flag("steps-open", false)
-
-    /** Whether the end of a working agent's terminal shows under the conversation. */
-    val liveOutput = stored.flag("live-output", true)
 
     /** Whether Return on the keyboard sends instead of starting a line. */
     val returnSends = stored.flag("return-sends", false)
@@ -89,6 +83,7 @@ class Habits(context: Context) {
 
     private companion object {
         const val MARK = "device"
+        const val STARTS = "starts"
         const val PROMPTS = "quick-prompts"
         const val TEXT = "terminal-points"
         const val KEYS = "row-keys"

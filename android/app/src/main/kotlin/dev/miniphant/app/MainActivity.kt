@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
             val language by app.appearance.language.flow.collectAsStateWithLifecycle()
             val lightGround by app.appearance.light.flow.collectAsStateWithLifecycle()
             val darkGround by app.appearance.dark.flow.collectAsStateWithLifecycle()
+            val family by app.appearance.colors.flow.collectAsStateWithLifecycle()
             val points by app.appearance.textSize.flow.collectAsStateWithLifecycle()
             val locked by app.lock.locked.collectAsStateWithLifecycle()
             val dark = theme.isDark()
@@ -94,6 +95,9 @@ class MainActivity : ComponentActivity() {
                     ContextThemeWrapper(base, R.style.Theme_Miniphant).apply { applyOverrideConfiguration(config) }
                 }
             }
+            val colors = remember(family, dark, lightGround, darkGround) {
+                themes.find { it.name == family }?.colors(dark) ?: (if (dark) darkGround else lightGround).colors
+            }
             val density = LocalDensity.current
             CompositionLocalProvider(
                 LocalDensity provides Density(density.density, density.fontScale * points / USUAL_TEXT),
@@ -101,9 +105,10 @@ class MainActivity : ComponentActivity() {
                 LocalConfiguration provides localized.resources.configuration,
                 LocalResources provides localized.resources,
             ) {
-                MiniphantTheme(if (dark) darkGround else lightGround) {
+                MiniphantTheme(colors) {
                     val background = Theme.colors.background
-                    LaunchedEffect(dark, background) { dress(dark, background.toArgb()) }
+                    val shownDark = Theme.colors.dark
+                    LaunchedEffect(shownDark, background) { dress(shownDark, background.toArgb()) }
                     CompositionLocalProvider(LocalLocked provides locked) {
                         App(app, requested, onRequestShown = { requested = null })
                     }

@@ -2,7 +2,6 @@ package dev.miniphant.app
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.runtime.Stable
@@ -24,7 +23,7 @@ import uniffi.mphant_ffi.HubException
 /** The largest file a hub takes, as the protocol has it. */
 private const val MAX_BYTES = 32 * 1024 * 1024
 
-private const val PREVIEW_PX = 200
+private const val PREVIEW_PX = 384
 
 /** A file of this phone on its way to a machine, for an agent to read there. */
 @Stable
@@ -41,6 +40,9 @@ class Attachment(val id: Long, val uri: Uri, val name: String) {
 
     var state by mutableStateOf<State>(State.Sending)
     var preview by mutableStateOf<Bitmap?>(null)
+
+    /** In bytes, once it was read. */
+    var size by mutableStateOf<Long?>(null)
     internal var job: Job? = null
 }
 
@@ -74,6 +76,7 @@ fun promptOf(paths: List<String>, text: String): String =
 class Drafts(
     private val context: Context,
     private val hubs: HubRepository,
+    private val sent: SentFiles,
     private val scope: CoroutineScope,
 ) {
     private val drafts = HashMap<SessionKey, Draft>()
@@ -106,8 +109,8 @@ class Drafts(
     @Throws(HubException::class, IOException::class)
     suspend fun upload(machineId: String, uri: Uri): String {
         val name = nameOf(uri)
-        val (sent, bytes) = withContext(Dispatchers.IO) { read(uri, name) }
-        return hubs.upload(machineId, sent, bytes)
+        val (called, bytes) = withContext(Dispatchers.IO) { read(uri, name) }
+        return hubs.upload(machineId, called, bytes)
     }
 
     private fun send(attachment: Attachment, machineId: String, refused: (String) -> Unit) {
@@ -115,8 +118,12 @@ class Drafts(
         attachment.job = scope.launch(Dispatchers.Main) {
             try {
                 val (name, bytes) = withContext(Dispatchers.IO) { read(attachment.uri, attachment.name) }
-                attachment.preview = withContext(Dispatchers.Default) { decodePicture(bytes, PREVIEW_PX) }
-                attachment.state = Attachment.State.There(hubs.upload(machineId, name, bytes))
+                attachment.size = bytes.size.toLong()
+                attachment.preview = withContext(Dispatchers.Default) { if (isPicture(name)) decodePicture(bytes, PREVIEW_PX) else null }
+                val path = hubs.upload(machineId, name, bytes)
+                // The message it goes with shows it, too.
+                withContext(Dispatchers.IO) { sent.keep(machineId, path, name, bytes) }
+                attachment.state = Attachment.State.There(path)
             } catch (_: HubException) {
                 attachment.state = Attachment.State.Failed
             } catch (e: IOException) {
@@ -149,7 +156,7 @@ class Drafts(
         } ?: throw IOException(context.getString(R.string.attach_unreadable, name))
         val type = context.contentResolver.getType(uri).orEmpty()
         if (type != "image/heic" && type != "image/heif") return name to bytes
-        val picture = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return name to bytes
+        val picture = decodePicture(bytes, Int.MAX_VALUE) ?: return name to bytes
         val out = ByteArrayOutputStream()
         picture.compress(Bitmap.CompressFormat.JPEG, 90, out)
         return "${name.substringBeforeLast('.')}.jpg" to out.toByteArray()

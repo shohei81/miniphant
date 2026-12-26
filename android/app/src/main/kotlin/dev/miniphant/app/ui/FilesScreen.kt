@@ -301,7 +301,7 @@ private fun FoundLines(hubs: HubRepository, key: SessionKey, query: String, conn
     }
 }
 
-/** One file. A Markdown one is laid out unless a [line] of it was looked for. */
+/** One file, at the [line] of it that was looked for. */
 @Composable
 private fun FileView(hubs: HubRepository, key: SessionKey, path: String, line: Int?, connected: Boolean, refreshTick: Int) {
     if (isPicture(path)) {
@@ -316,17 +316,23 @@ private fun FileView(hubs: HubRepository, key: SessionKey, path: String, line: I
         } else {
             Loading(stringResource(R.string.reading_file), rail = Theme.space.x16)
         }
-        is FileBody.Text -> if (line == null && path.substringAfterLast('.', "").lowercase() in setOf("md", "markdown")) {
-            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Theme.space.x16)) {
-                Selectable { MarkdownText(body.text) }
-            }
-        } else {
-            SourceLines(body.text, line)
-        }
+        is FileBody.Text -> TextOf(path, body.text, line)
         is FileBody.TooLarge -> EmptyState(
             stringResource(R.string.file_too_large, Formatter.formatShortFileSize(LocalContext.current, file.size.toLong())),
         )
         else -> EmptyState(stringResource(R.string.file_not_text))
+    }
+}
+
+/** The text of the file at [path]: Markdown laid out unless a [line] of it was looked for, everything else as it is written. */
+@Composable
+fun TextOf(path: String, text: String, line: Int?) {
+    if (line == null && path.substringAfterLast('.', "").lowercase() in setOf("md", "markdown")) {
+        Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Theme.space.x16)) {
+            Selectable { MarkdownText(text) }
+        }
+    } else {
+        SourceLines(text, line)
     }
 }
 

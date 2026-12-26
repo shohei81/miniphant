@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- Only the folder photos to attach are taken into. -->
+    <!-- Only the folder photos to attach are taken into, and what goes with messages, to share it. -->
     <cache-path
         name="photos"
         path="photos/" />
+    <cache-path
+        name="sent"
+        path="sent/" />
 </paths>

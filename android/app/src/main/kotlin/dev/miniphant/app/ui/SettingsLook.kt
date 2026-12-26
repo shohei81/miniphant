@@ -44,30 +44,49 @@ import dev.miniphant.app.Ground
 import dev.miniphant.app.LanguageChoice
 import dev.miniphant.app.R
 import dev.miniphant.app.ThemeChoice
+import dev.miniphant.app.colors
 import dev.miniphant.app.textPoints
+import dev.miniphant.app.themes
 import kotlin.math.roundToInt
+import uniffi.mphant_ffi.TerminalColors
 
-/** Light or dark, on what, how large the text is and in which language. */
+/** Light or dark, in which colours, how large the text is and in which language. */
 @Composable
-fun LookPage(appearance: Appearance, onBack: () -> Unit) {
+fun LookPage(appearance: Appearance, onPage: (SettingsPage) -> Unit, onBack: () -> Unit) {
     val theme by appearance.theme.flow.collectAsStateWithLifecycle()
     val light by appearance.light.flow.collectAsStateWithLifecycle()
     val dark by appearance.dark.flow.collectAsStateWithLifecycle()
     val points by appearance.textSize.flow.collectAsStateWithLifecycle()
+    val chosen by appearance.colors.flow.collectAsStateWithLifecycle()
+    val family = themes.find { it.name == chosen }
     val language by appearance.language.flow.collectAsStateWithLifecycle()
     Page(top = { DetailBar(stringResource(R.string.settings_look), onBack) }) { padding ->
         Form(padding) {
             Tiles(stringResource(R.string.theme), ThemeChoice.entries, theme, { appearance.theme.value = it }, { stringResource(it.label) }) {
+                val lights = family?.colors(dark = false) ?: light.colors
+                val darks = family?.colors(dark = true) ?: dark.colors
                 when (it) {
-                    ThemeChoice.System -> Sample(light.background.opaque, dark.background.opaque, Theme.colors.accent)
-                    ThemeChoice.Light -> Sample(light)
-                    ThemeChoice.Dark -> Sample(dark)
+                    ThemeChoice.System -> Sample(lights.background.opaque, darks.background.opaque, Theme.colors.accent)
+                    ThemeChoice.Light -> Sample(lights)
+                    ThemeChoice.Dark -> Sample(darks)
                 }
             }
-            Tiles(stringResource(R.string.ground_light), Ground.entries.filter { !it.dark }, light, { appearance.light.value = it }, { stringResource(it.label) }) { Sample(it) }
-            Column {
-                Tiles(stringResource(R.string.ground_dark), Ground.entries.filter { it.dark }, dark, { appearance.dark.value = it }, { stringResource(it.label) }) { Sample(it) }
-                FormText(stringResource(R.string.ground_note), Modifier.padding(top = Theme.space.x10))
+            SettingsGroup(label = null) {
+                row {
+                    SettingsRow(
+                        stringResource(R.string.colours),
+                        icon = R.drawable.ic_palette,
+                        value = family?.name ?: stringResource(R.string.app_name),
+                        onClick = { onPage(SettingsPage.Colours) },
+                    )
+                }
+            }
+            if (family == null) {
+                Tiles(stringResource(R.string.ground_light), Ground.entries.filter { !it.dark }, light, { appearance.light.value = it }, { stringResource(it.label) }) { Sample(it.colors) }
+                Column {
+                    Tiles(stringResource(R.string.ground_dark), Ground.entries.filter { it.dark }, dark, { appearance.dark.value = it }, { stringResource(it.label) }) { Sample(it.colors) }
+                    FormText(stringResource(R.string.ground_note), Modifier.padding(top = Theme.space.x10))
+                }
             }
             SettingsGroup(stringResource(R.string.reading)) {
                 row {
@@ -92,10 +111,64 @@ fun LookPage(appearance: Appearance, onBack: () -> Unit) {
     }
 }
 
+/** Miniphant's own colours and the themes that ship with it; a tap paints the whole app in them. */
+@Composable
+fun ColoursPage(appearance: Appearance, onBack: () -> Unit) {
+    val theme by appearance.theme.flow.collectAsStateWithLifecycle()
+    val light by appearance.light.flow.collectAsStateWithLifecycle()
+    val dark by appearance.dark.flow.collectAsStateWithLifecycle()
+    val chosen by appearance.colors.flow.collectAsStateWithLifecycle()
+    val isDark = theme.isDark()
+    Page(top = { DetailBar(stringResource(R.string.colours), onBack) }) { padding ->
+        Form(padding) {
+            // The lines begin at the names.
+            SettingsGroup(label = null, Modifier.selectableGroup(), inset = Theme.space.x16 + Theme.size.theme + Theme.space.x14) {
+                row {
+                    ChoiceRow(stringResource(R.string.app_name), themes.none { it.name == chosen }, { appearance.colors.value = null }) {
+                        Dots((if (isDark) dark else light).colors)
+                    }
+                }
+                for (family in themes) {
+                    row {
+                        ChoiceRow(
+                            family.name,
+                            family.name == chosen,
+                            { appearance.colors.value = family.name },
+                            second = when {
+                                family.light == null -> stringResource(R.string.theme_dark_only)
+                                family.dark == null -> stringResource(R.string.theme_light_only)
+                                else -> null
+                            },
+                        ) { Dots(family.colors(isDark)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Red, yellow, green, cyan, blue and magenta of a terminal. */
+private val hues = listOf(1, 3, 2, 6, 4, 5)
+
+/** A theme in small: its ground with a few of its colours on it. */
+@Composable
+private fun Dots(colors: TerminalColors) {
+    Row(
+        Modifier
+            .size(Theme.size.theme, Theme.size.themeRow)
+            .clip(Control)
+            .background(colors.background.opaque)
+            .border(Theme.size.line, Theme.colors.line, Control)
+            .padding(horizontal = Theme.space.x6),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) { for (hue in hues) Dot(colors.ansi[hue].opaque, size = Theme.space.x6) }
+}
+
 private val UInt.opaque: Color get() = Color(toInt() or (0xFF shl 24))
 
 @Composable
-private fun Sample(ground: Ground) = Sample(ground.background.opaque, ground.background.opaque, ground.foreground.opaque)
+private fun Sample(colors: TerminalColors) = Sample(colors.background.opaque, colors.background.opaque, colors.foreground.opaque)
 
 /** `Aa` in [ink] on [left] and [right], with a slanted edge between the two. */
 @Composable

@@ -43,6 +43,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -56,6 +57,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -77,6 +79,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import androidx.core.net.toUri
 import dev.miniphant.app.HubRepository
 import dev.miniphant.app.Markdown
@@ -503,6 +507,9 @@ private fun SvgBlock(source: String) {
     }
 }
 
+/** What became of the drawing [key]; none when it could not be drawn. */
+private class Made(val key: String, val drawing: Drawing?)
+
 /** What [draw] makes for the width there is, off the main thread; [failed] when it makes nothing. A tap shows it large. */
 @Composable
 private fun Drawn(
@@ -516,14 +523,15 @@ private fun Drawn(
     val scale = LocalDensity.current.density
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val width = maxWidth.value
-        var drawing by remember(key, width, palette) { mutableStateOf<Drawing?>(null) }
-        var over by remember(key, width, palette) { mutableStateOf(false) }
+        // A drawing that is still being written keeps its last one that could be drawn until there is another.
+        var made by remember(width, palette) { mutableStateOf<Made?>(null) }
         var large by remember { mutableStateOf(false) }
         LaunchedEffect(key, width, palette) {
-            drawing = withContext(Dispatchers.Default) { draw(width, scale, palette) }
-            over = drawing == null
+            val drawing = withContext(Dispatchers.Default) { draw(width, scale, palette) }
+            made = Made(key, drawing ?: made?.takeIf { key.startsWith(it.key) }?.drawing)
         }
-        val shown = drawing
+        val now = made?.takeIf { key.startsWith(it.key) }
+        val shown = now?.drawing
         when {
             shown != null -> {
                 Image(
@@ -535,9 +543,9 @@ private fun Drawn(
                         .clip(RoundedCornerShape(Theme.radius.control))
                         .clickable(role = Role.Image) { large = true },
                 )
-                if (large) Viewer(shown, description, onDismiss = { large = false })
+                if (large) FullScreen(onDismiss = { large = false }) { Zoomed(shown.image, description, onDismiss = { large = false }) }
             }
-            over -> failed()
+            now != null -> failed()
             else -> Loading(stringResource(R.string.image_loading), rail = Theme.size.none)
         }
     }
@@ -624,50 +632,64 @@ private fun InputStream.readUpTo(max: Int): ByteArray? {
     }
 }
 
-/** A picture over the whole screen: a pinch or a double tap brings it closer, a tap closes it. */
+/** A page over the whole screen, for a look at one thing. */
 @Composable
-private fun Viewer(drawing: Drawing, description: String?, onDismiss: () -> Unit) {
+fun FullScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     if (LocalLocked.current) return
-    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
-        var zoom by remember { mutableFloatStateOf(1f) }
-        var offset by remember { mutableStateOf(Offset.Zero) }
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Theme.colors.background)
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onDoubleTap = {
-                            zoom = if (zoom > 1f) 1f else 2.5f
-                            offset = Offset.Zero
-                        },
-                        onTap = { onDismiss() },
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val view = LocalView.current
+        val dark = Theme.colors.dark
+        LaunchedEffect(view, dark) {
+            val window = (view.parent as? DialogWindowProvider)?.window ?: return@LaunchedEffect
+            val bars = WindowCompat.getInsetsController(window, view)
+            bars.isAppearanceLightStatusBars = !dark
+            bars.isAppearanceLightNavigationBars = !dark
+        }
+        Box(Modifier.fillMaxSize().background(Theme.colors.background)) { content() }
+    }
+}
+
+/** A picture as large as there is room: a pinch or a double tap brings it closer, a tap closes it. */
+@Composable
+fun Zoomed(image: ImageBitmap, description: String?, onDismiss: () -> Unit) {
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        zoom = if (zoom > 1f) 1f else 2.5f
+                        offset = Offset.Zero
+                    },
+                    onTap = { onDismiss() },
+                )
+            }
+            .pointerInput(Unit) {
+                detectTransformGestures { _, pan, change, _ ->
+                    zoom = (zoom * change).coerceIn(1f, 8f)
+                    val reach = Offset(size.width * (zoom - 1) / 2, size.height * (zoom - 1) / 2)
+                    offset = Offset(
+                        (offset.x + pan.x).coerceIn(-reach.x, reach.x),
+                        (offset.y + pan.y).coerceIn(-reach.y, reach.y),
                     )
                 }
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, change, _ ->
-                        zoom = (zoom * change).coerceIn(1f, 8f)
-                        val reach = Offset(size.width * (zoom - 1) / 2, size.height * (zoom - 1) / 2)
-                        offset = Offset(
-                            (offset.x + pan.x).coerceIn(-reach.x, reach.x),
-                            (offset.y + pan.y).coerceIn(-reach.y, reach.y),
-                        )
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(
-                drawing.image,
-                description,
-                Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = zoom
-                    scaleY = zoom
-                    translationX = offset.x
-                    translationY = offset.y
-                },
-                contentScale = ContentScale.Fit,
-            )
-        }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            image,
+            description,
+            Modifier.fillMaxSize().graphicsLayer {
+                scaleX = zoom
+                scaleY = zoom
+                translationX = offset.x
+                translationY = offset.y
+            },
+            contentScale = ContentScale.Fit,
+        )
     }
 }
 

@@ -94,9 +94,6 @@ class TerminalView(context: Context) : View(context) {
             measureCells()
         }
 
-    /** Whether it answers to touch; one that only shows something leaves a drag to what it is in. */
-    var touchable = true
-
     /** Whether typing reaches the session; a read-only phone only looks. */
     var writable = false
 
@@ -568,7 +565,6 @@ class TerminalView(context: Context) : View(context) {
 
     @SuppressLint("ClickableViewAccessibility") // A tap is handled by [gestures]; performClick stands for it.
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!touchable) return false
         if (event.actionMasked == MotionEvent.ACTION_DOWN) parent.requestDisallowInterceptTouchEvent(layout != Layout.Part)
         pinches.onTouchEvent(event)
         if (!pinches.isInProgress) gestures.onTouchEvent(event)

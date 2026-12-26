@@ -84,7 +84,6 @@ private fun Lines(
     view: Ref<TerminalView>,
     modifier: Modifier = Modifier,
     part: IntRange = IntRange.EMPTY,
-    touchable: Boolean = true,
     onTouch: () -> Unit = {},
     textSize: Float? = null,
     onTextSize: (Float) -> Unit = {},
@@ -98,7 +97,6 @@ private fun Lines(
             it.colors = colors
             it.layout = layout
             it.part = part
-            it.touchable = touchable
             it.onTouch = onTouch
             it.textSize = textSize
             it.onTextSize = onTextSize
@@ -279,33 +277,6 @@ fun DialogSheet(
 /** How much of the window an agent's dialog may take, and how far a pull hides it. */
 private const val SHEET_SHARE = 0.6f
 private val HIDE_PULL = 48.dp
-
-/** The most rows of a working agent's terminal the conversation shows, its last ones. */
-private const val LIVE_ROWS = 10
-
-/** What a working agent has written since the last prompt, as its terminal shows it, to read while it is written; nothing before it wrote. */
-@Composable
-fun LiveCard(terminal: Terminal, modifier: Modifier = Modifier) {
-    val state = terminal.state ?: return
-    val writing = state.agent?.writing ?: return
-    // Read so that the rows move with what the terminal shows.
-    terminal.revision
-    val top = maxOf(0, terminal.total - state.rows.toInt())
-    val last = top + writing.bottom.toInt()
-    val shown = maxOf(top + writing.top.toInt(), last - LIVE_ROWS + 1)..last
-    val view = remember { Ref<TerminalView>() }
-    Panel(modifier, color = Theme.colors.background) {
-        Lines(
-            terminal,
-            Layout.Part,
-            writable = false,
-            view,
-            Modifier.fillMaxWidth().padding(Theme.space.x12),
-            part = shown,
-            touchable = false,
-        )
-    }
-}
 
 /** The row of keys over the keyboard, as wide as the screen while they fit; more than fit are scrolled to. */
 @Composable

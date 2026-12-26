@@ -37,8 +37,10 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.node.Ref
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -47,7 +49,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import dev.miniphant.app.Answer
 import dev.miniphant.app.R
-import dev.miniphant.app.isPicture
 import kotlin.math.abs
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -99,7 +100,8 @@ fun Conversation(
     }
     val query = search.looking
     LaunchedEffect(messages.lastOrNull(), below, moved) {
-        if (following && query == null) list.scrollToItem(0)
+        // A finger on it may be leading away from the end.
+        if (following && query == null && !list.isScrollInProgress) list.scrollToItem(0)
     }
     // The message arrives here only after it was sent, so the list has to follow from then on.
     val sentBefore = remember { sent }
@@ -129,7 +131,13 @@ fun Conversation(
     }
     // Steps of a finished turn fold into one line; those turned the other way than [stepsOpen], by their first step.
     val japanese = isJapanese()
-    val folds = remember(messages, running, japanese) { folds(messages, running, japanese) }
+    val folded = remember(running, japanese) { Ref<Pair<List<ChatMessage>, Map<Int, Fold>>>() }
+    val folds = remember(messages, folded) {
+        // An answer grows several times a second, and says nothing new about the steps.
+        val folds = folded.value?.takeIf { (before, _) -> onlyWordsGrew(before, messages) }?.second ?: folds(messages, running, japanese)
+        folded.value = messages to folds
+        folds
+    }
     val answers = remember(messages, answered, folds) { answersAfter(messages, answered, folds) }
     val opened = rememberSaveable(stepsOpen, saver = openedSaver) { mutableStateMapOf() }
     val scope = rememberCoroutineScope()
@@ -181,7 +189,8 @@ fun Conversation(
                 Highlight(it, if (at == holder) current - before else -1)
             }
             val fold = folds[at]
-            Column(Modifier.padding(top = gap)) {
+            val grows = remember { message.role == ChatRole.AGENT && !message.done }
+            Column((if (grows) Modifier.clipToBounds().then(GrowsDown(list, below + index)) else Modifier).padding(top = gap)) {
                 if (fold == null) {
                     Message(message, highlight = highlight)
                 } else {
@@ -195,6 +204,14 @@ fun Conversation(
         }
     }
 }
+
+/** Whether [now] differs from [before] only in the words of messages. */
+private fun onlyWordsGrew(before: List<ChatMessage>, now: List<ChatMessage>): Boolean =
+    before.size == now.size && before.indices.all { index ->
+        val one = before[index]
+        val other = now[index]
+        one === other || (!one.isStep && one.role == other.role && one.seq == other.seq && one.done == other.done && one.failed == other.failed && one.at == other.at)
+    }
 
 /** Where the lines of what was answered stand: after the last message that was there by then, or after the steps it is among. */
 private fun answersAfter(messages: List<ChatMessage>, answered: List<Answer>, folds: Map<Int, Fold>): Map<Int, List<Answer>> =
@@ -268,7 +285,7 @@ private fun ChatMessage.matches(query: String): Int =
 @Composable
 private fun Message(message: ChatMessage, modifier: Modifier = Modifier, highlight: Highlight? = null) {
     when (message.role) {
-        ChatRole.USER -> Said(message.text, modifier, highlight)
+        ChatRole.USER -> Said(message, modifier, highlight)
 
         // A long press offers Copy: an answer is often something to copy.
         ChatRole.AGENT -> Reply(message.text, modifier, highlight)
@@ -330,17 +347,16 @@ private fun Reply(text: String, modifier: Modifier, highlight: Highlight?) {
     }
 }
 
-/** Something the user said; pictures they attached show in place of the paths that stand for them. */
+/** Something the user said, under what they sent along with it. */
 @Composable
-private fun Said(text: String, modifier: Modifier = Modifier, highlight: Highlight? = null) {
-    val (pictures, words) = remember(text) { attachedPictures(text) }
+private fun Said(message: ChatMessage, modifier: Modifier = Modifier, highlight: Highlight? = null) {
     Column(
         modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(Theme.space.x6),
         horizontalAlignment = Alignment.End,
     ) {
-        for (path in pictures) Picture(path, "", Modifier.fillMaxWidth(PICTURE_SHARE))
-        if (words.isEmpty()) return@Column
+        if (message.files.isNotEmpty()) SentTiles(message.files, Modifier.fillMaxWidth())
+        if (message.text.isEmpty()) return@Column
         Box(
             Modifier
                 .fillMaxWidth(Theme.BUBBLE_SHARE)
@@ -349,18 +365,7 @@ private fun Said(text: String, modifier: Modifier = Modifier, highlight: Highlig
                 .background(Theme.colors.bubble)
                 .padding(horizontal = Theme.space.x14, vertical = Theme.space.x10),
         ) {
-            SelectionContainer { Text(highlighted(AnnotatedString(words), highlight), style = Theme.type.body) }
+            SelectionContainer { Text(highlighted(AnnotatedString(message.text), highlight), style = Theme.type.body) }
         }
     }
-}
-
-/** How much of the width a picture the user attached may take. */
-private const val PICTURE_SHARE = 0.6f
-
-/** The pictures at the start of a prompt, a path a line as the composer puts them, and what was said about them. */
-internal fun attachedPictures(text: String): Pair<List<String>, String> {
-    val lines = text.trimStart().lines()
-    val pictures = lines.takeWhile { it.startsWith('/') && isPicture(it.trim()) }
-    if (pictures.isEmpty()) return emptyList<String>() to text
-    return pictures.map(String::trim) to lines.drop(pictures.size).joinToString("\n").trim()
 }

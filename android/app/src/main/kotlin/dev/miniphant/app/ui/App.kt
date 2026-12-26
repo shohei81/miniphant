@@ -36,6 +36,9 @@ private sealed interface Screen {
 
     data class SessionPart(val part: Part, val key: SessionKey) : Screen
 
+    /** An agent is installed or signed in to in it; gone when that is over. */
+    data class SetUp(val key: SessionKey) : Screen
+
     data class Machine(val id: String) : Screen
 
     /** With the code a machine shows, or its link; [again] is the machine the user means to connect anew, if any. */
@@ -63,6 +66,7 @@ private sealed interface Screen {
             is OverSsh -> "over-ssh|${machine.orEmpty()}"
             is Connected -> "connected|$machine|${other.orEmpty()}"
             is Session -> "session|${key.machineId}|${key.sessionId}"
+            is SetUp -> "set-up|${key.machineId}|${key.sessionId}"
             is SessionPart -> "${part.key}|${key.machineId}|${key.sessionId}"
         }
 
@@ -80,6 +84,7 @@ private sealed interface Screen {
                 "over-ssh" -> OverSsh(parts[1].ifEmpty { null })
                 "connected" -> Connected(parts[1], parts.getOrNull(2)?.ifEmpty { null })
                 "session" -> Session(key())
+                "set-up" -> SetUp(key())
                 // Also a screen an earlier version had.
                 else -> Home
             }
@@ -172,6 +177,7 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
             when (screen) {
                 Screen.Home -> Visible.Sessions.takeIf { page == HomePage.Sessions }
                 is Screen.Session -> Visible.Detail(screen.key)
+                is Screen.SetUp -> Visible.Detail(screen.key)
                 is Screen.SessionPart -> Visible.Detail(screen.key).takeIf { screen.part == Part.Terminal }
                 else -> null
             },
@@ -209,14 +215,18 @@ fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
                 on = screen.machine,
                 at = screen.folder,
                 onOpened = ::show,
+                onSetUp = { open(Screen.SetUp(it)) },
                 onBack = { leave() },
             )
+
+            is Screen.SetUp -> SetUpScreen(app, machines, screen.key, onBack = { leave() })
 
             is Screen.Session -> SessionScreen(
                 hubs,
                 app.questions,
                 habits,
                 app.drafts,
+                app.sent,
                 machines.find { it.id == screen.key.machineId },
                 screen.key,
                 SessionWays(
@@ -299,12 +309,25 @@ private fun SessionPart(app: MiniphantApp, machines: List<MachineState>, screen:
     }
 }
 
+/** The terminal in which an agent is installed or signed in to. It leaves when that has ended. */
+@Composable
+private fun SetUpScreen(app: MiniphantApp, machines: List<MachineState>, key: SessionKey, onBack: () -> Unit) {
+    val session = rememberSession(app.hubs, machines.find { it.id == key.machineId }, key, onBack) ?: return
+    var began by rememberSaveable { mutableStateOf(false) }
+    val runs = session.current != null
+    LaunchedEffect(runs, session.machine.connected) {
+        if (runs) began = true else if (began && session.machine.connected) onBack()
+    }
+    TerminalScreen(app.hubs, app.habits, app.drafts, session.machine, key, session.current, session.name, session.agent, rememberCommands(), onBack)
+}
+
 @Composable
 private fun SettingPage(app: MiniphantApp, machines: List<MachineState>, page: SettingsPage, onPage: (SettingsPage) -> Unit, onBack: () -> Unit) {
     val habits = app.habits
     when (page) {
-        SettingsPage.Look -> LookPage(app.appearance, onBack)
-        SettingsPage.Agents -> AgentsPage(habits, app.hubs, machines, onPage, onBack)
+        SettingsPage.Look -> LookPage(app.appearance, onPage, onBack)
+        SettingsPage.Colours -> ColoursPage(app.appearance, onBack)
+        SettingsPage.Agents -> AgentsPage(habits, onPage, onBack)
         SettingsPage.Folder -> FolderPage(habits, onBack)
         SettingsPage.QuickPrompts -> QuickPromptsPage(habits, onBack)
         SettingsPage.Conversation -> ConversationPage(habits, onBack)

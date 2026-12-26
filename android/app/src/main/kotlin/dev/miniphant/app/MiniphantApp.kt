@@ -28,6 +28,8 @@ class MiniphantApp : Application() {
         private set
     lateinit var habits: Habits
         private set
+    lateinit var sent: SentFiles
+        private set
     lateinit var drafts: Drafts
         private set
     lateinit var questions: Questions
@@ -46,7 +48,8 @@ class MiniphantApp : Application() {
         sshKeys = SshKeys(this)
         phone = ThisPhone(this, habits.mark)
         hubs = HubRepository(MachineStore(this), phone, sshKeys, scope, log) { it.describeStatus(resources) }
-        drafts = Drafts(this, hubs, scope)
+        sent = SentFiles(this, hubs)
+        drafts = Drafts(this, hubs, sent, scope)
         questions = Questions(hubs, scope)
         notifier = Notifier(this, hubs, habits, scope)
         scope.launch {
