@@ -283,11 +283,8 @@ How that was done, for another Mac or another key:
    `keytool -list -v -keystore ~/Keys/miniphant-release.jks | grep SHA256`.
    Losing it means every user uninstalls the app, and its pairings, to get
    the next version.
-4. The first release-signed APK cannot replace a debug-signed one either.
-   0.1.7 was the last of those. The release after it says in its notes that the
-   app is uninstalled once more, and is named `Miniphant-<version>.apk` in the
-   links of the checklist's step 1; with it goes what `README.md` (Status),
-   `docs/install.md` and `site/index.html` say of the debug key.
+4. No release-signed APK can replace a debug-signed one. 0.1.7 was the last of
+   those.
 
 ### GitHub secrets
 
