@@ -108,6 +108,17 @@ impl Node {
         }
     }
 
+    fn renumber(&mut self, window: WindowId, new: WindowId) {
+        match self {
+            Self::Window(id) if *id == window => *id = new,
+            Self::Window(_) => {}
+            Self::Split { parts, .. } => {
+                let nodes = parts.iter_mut().map(|part| &mut part.node);
+                nodes.for_each(|node| node.renumber(window, new));
+            }
+        }
+    }
+
     /// How many windows stand beside each other in it, or one below the
     /// other.
     fn span(&self, across: bool) -> usize {
@@ -704,6 +715,20 @@ impl Layout {
         let closes = self.tabs.len() > 1;
         self.close_tab(tab);
         closes
+    }
+
+    /// Gives a window another number, and leaves it where it stands.
+    pub fn renumber(&mut self, window: WindowId) -> WindowId {
+        let new = self.id();
+        if let Some(tab) = self.tab_of(window) {
+            let tab = &mut self.tabs[tab];
+            tab.root.renumber(window, new);
+            let mut recent = tab.recent.iter_mut();
+            if let Some(id) = recent.find(|id| **id == window) {
+                *id = new;
+            }
+        }
+        new
     }
 
     /// Moves the focused window along the whole of an edge.

@@ -231,8 +231,11 @@ impl TabBar {
         let weak = Rc::downgrade(self);
         let button = self.ends[end].button.upcast_ref();
         list::open(button, &items, nearest, 304, move |chose| {
-            if let (Some(bar), list::Chose::Took(at)) = (weak.upgrade(), chose) {
-                bar.go(indices[at]);
+            let Some(bar) = weak.upgrade() else { return };
+            match chose {
+                list::Chose::Moved(_) => {}
+                list::Chose::Took(at) => bar.go(indices[at]),
+                list::Chose::Left => widgets::give_keyboard_back(&bar.root),
             }
         });
     }

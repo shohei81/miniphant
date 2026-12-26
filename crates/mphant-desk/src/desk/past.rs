@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 
 use super::compose::{Draft, SavedDraft};
 use super::run::{New, Where};
-use super::{Content, Desk, Over, label};
+use super::{Desk, Over, label};
 use crate::picker::{Go, Kind, Picker, Row, Run, age, now, short};
 use crate::{
-    Conversation, Effect, Harness, HarnessState, Machine, PickerRow, SessionRef, fuzzy, icon,
+    Conversation, Effect, Harness, HarnessState, Machine, PickerRow, SessionInfo, SessionRef,
+    WindowId, fuzzy, icon,
 };
 
 /// How many sessions that ended are remembered.
@@ -29,10 +30,49 @@ pub(super) struct Ended {
     /// A [`Conversation::id`] of that harness.
     conversation: Option<String>,
     /// What was written to the agent and not sent.
-    draft: Option<SavedDraft>,
+    pub draft: Option<SavedDraft>,
+}
+
+impl Ended {
+    fn of(session: SessionRef, info: &SessionInfo) -> Self {
+        Self {
+            session,
+            cwd: info.cwd.clone(),
+            run: info.agent.clone().map(|harness| Run {
+                harness,
+                model: info.model.clone(),
+                effort: info.effort.clone(),
+            }),
+            conversation: info.conversation.clone(),
+            draft: None,
+        }
+    }
 }
 
 impl Desk {
+    /// The agents with a window or a draft, and those not heard of since the
+    /// app was opened: they may end while it is closed.
+    pub(super) fn known(&self) -> Vec<Ended> {
+        let shown = self.panes.values().filter_map(|pane| {
+            let content = pane.content.session();
+            content.or(pane.under.as_ref())
+        });
+        let mut all: Vec<&SessionRef> = shown.chain(self.drafts.keys()).collect();
+        all.sort_unstable_by_key(|session| (&session.machine, &session.session));
+        all.dedup();
+        let now = all.into_iter().filter_map(|session| {
+            let info = self.info(session).filter(|info| info.agent.is_some())?;
+            Some(Ended::of(session.clone(), info))
+        });
+        let mut known: Vec<Ended> = now.collect();
+        for one in &self.known {
+            if known.iter().all(|now| now.session != one.session) {
+                known.push(one.clone());
+            }
+        }
+        known
+    }
+
     /// Keeps what ended since the machines were as `before`: every agent, also
     /// one that left its shell behind, and the shells the user ended here.
     pub(super) fn remember_ended(&mut self, before: &[Machine]) {
@@ -62,24 +102,29 @@ impl Desk {
             let agents = known
                 .and_then(|at| self.ended.remove(at))
                 .filter(|known| old.agent.is_none() && known.run.is_some());
-            self.ended.push_front(agents.unwrap_or_else(|| Ended {
-                cwd: old.cwd.clone(),
-                run: old.agent.clone().map(|harness| Run {
-                    harness,
-                    model: old.model.clone(),
-                    effort: old.effort.clone(),
-                }),
-                conversation: old.conversation.clone(),
-                draft: self.drafts.get(&session).and_then(Draft::saved),
-                session,
-            }));
+            let ended = agents.unwrap_or_else(|| Ended::of(session.clone(), old));
+            self.push_ended(ended);
             if by_user {
-                said = Some(label(old));
+                said = Some((session, label(old)));
             }
         }
+        for known in std::mem::take(&mut self.known) {
+            let machine = self.machine(&known.session.machine);
+            if machine.is_none_or(|machine| !machine.connected) {
+                self.known.push(known);
+            } else if self
+                .info(&known.session)
+                .is_none_or(|info| info.agent.is_none())
+            {
+                self.push_ended(known);
+            }
+        }
+        self.drop_open();
         self.ended.truncate(ENDED);
-        if let Some(name) = said {
-            let text = match (self.keys_of("session.reopen"), self.japanese) {
+        if let Some((session, name)) = said {
+            let keys = self.keys_of("session.reopen");
+            let keys = keys.filter(|_| self.may_reopen(&session));
+            let text = match (keys, self.japanese) {
                 (Some(keys), false) => format!("{name} has ended. {keys} opens it again"),
                 (Some(keys), true) => format!("{name}を終了しました。{keys} で開き直せます"),
                 (None, false) => format!("{name} has ended"),
@@ -89,38 +134,100 @@ impl Desk {
         }
     }
 
+    /// With what is written to the agent now.
+    fn push_ended(&mut self, mut ended: Ended) {
+        let draft = self.drafts.get(&ended.session);
+        let draft = draft.filter(|_| ended.run.is_some());
+        ended.draft = draft.and_then(Draft::saved).or(ended.draft);
+        self.ended.push_front(ended);
+    }
+
+    /// What a session has open again, by whatever way, is not to be opened once
+    /// more. What was not sent goes there.
+    fn drop_open(&mut self) {
+        let mut at = 0;
+        while let Some(ended) = self.ended.get(at) {
+            let machine = self.machine(&ended.session.machine);
+            let run = ended.run.as_ref().zip(ended.conversation.as_deref());
+            let open = machine
+                .zip(run)
+                .and_then(|(machine, (run, id))| open_in(machine, &run.harness, id));
+            let Some(info) = open else {
+                at += 1;
+                continue;
+            };
+            let session = SessionRef {
+                machine: ended.session.machine.clone(),
+                session: info.id.clone(),
+            };
+            let draft = self.ended.remove(at).and_then(|ended| ended.draft);
+            if let Some(draft) = draft
+                && self.drafts.get(&session).is_none_or(Draft::is_empty)
+            {
+                self.drafts.insert(session, draft.into());
+            }
+        }
+    }
+
     pub(super) fn may_reopen(&self, session: &SessionRef) -> bool {
         self.ended.iter().any(|ended| ended.session == *session)
     }
 
-    /// Opens what ended last again, in an empty window or a tab of its own.
+    /// Opens what ended in this window again, else what ended last, in an empty
+    /// window or a tab of its own.
     pub(super) fn reopen(&mut self, out: &mut Vec<Effect>) {
         let may_start = |ended: &Ended| {
             let mut machines = self.start_machines();
             machines.any(|machine| machine.id == ended.session.machine)
         };
-        let Some(at) = self.ended.iter().position(may_start) else {
+        let was = self.pane().was.as_ref().filter(|_| !self.sidebar.focused);
+        let mut here = self.ended.iter();
+        let here = here.position(|ended| Some(&ended.session) == was && may_start(ended));
+        let Some(at) = here.or_else(|| self.ended.iter().position(may_start)) else {
             let text = self.tr("Nothing has ended here", "終了したセッションはありません");
             return self.say(text, false);
         };
-        let pane = self.pane();
-        let is_free = pane.content == Content::Empty && !pane.starting;
-        let place = if is_free { Where::Here } else { Where::Tab };
-        let Some(window) = self.window_for(place) else {
-            return;
+        let place = if self.is_free() {
+            Where::Here
+        } else {
+            Where::Tab
         };
-        let Some(ended) = self.ended.remove(at) else {
-            return;
-        };
-        self.spare = ended.draft.map(Into::into).or(self.spare.take());
-        let machine = ended.session.machine;
-        let cwd = ended.cwd.unwrap_or_else(|| self.home(&machine).into());
+        if let Some(window) = self.window_for(place)
+            && let Some(ended) = self.ended.remove(at)
+        {
+            self.open_again(window, ended, out);
+        }
+    }
+
+    fn open_again(&mut self, window: WindowId, ended: Ended, out: &mut Vec<Effect>) {
+        let machine = ended.session.machine.clone();
+        let resume = ended.conversation.clone();
+        let run = ended.run.clone().map(|run| {
+            let harness = self.harness_of(&machine, &run.harness);
+            match harness {
+                Some(harness) => harness.offered(run, resume.is_some()),
+                // It has not said what can be asked for.
+                None => Run {
+                    harness: run.harness,
+                    ..Run::default()
+                },
+            }
+        });
+        // It leaves the shell the agent may have left behind.
+        let info = self.info(&ended.session);
+        let is_left = info.is_none_or(|info| info.agent.is_none());
+        let left = is_left.then(|| self.drafts.remove(&ended.session));
+        let draft = left.flatten().filter(|draft| !draft.is_empty());
+        let draft = draft.or_else(|| ended.draft.clone().map(Into::into));
+        let cwd = ended.cwd.clone();
         let new = New {
+            cwd: cwd.unwrap_or_else(|| self.home(&machine).into()),
             machine,
-            cwd,
-            run: ended.run,
-            resume: ended.conversation,
+            draft: draft.filter(|_| run.is_some()),
+            run,
+            resume,
             parent: None,
+            ended: Some(ended),
         };
         self.start(window, new, out);
     }
@@ -151,10 +258,7 @@ impl Desk {
             let home = self.home(&machine.id);
             let kept = self.conversations.get(&machine.id);
             for one in kept.into_iter().flatten() {
-                let info = one.session.as_ref().and_then(|session| {
-                    let mut sessions = machine.sessions.iter();
-                    sessions.find(|info| info.id == *session)
-                });
+                let info = open_in(machine, &one.agent, &one.id);
                 if beside_sessions && info.is_some() {
                     continue;
                 }
@@ -205,38 +309,41 @@ impl Desk {
         place: Where,
         out: &mut Vec<Effect>,
     ) {
-        let Conversation {
-            agent,
-            id,
-            cwd,
-            session,
-            ..
-        } = conversation;
-        let session = session.map(|session| SessionRef {
-            machine: machine.clone(),
-            session,
-        });
-        if let Some(session) = session.filter(|session| self.info(session).is_some()) {
-            return self.go_to_session(session, place);
+        let Conversation { agent, id, cwd, .. } = conversation;
+        let open = self.machine(&machine);
+        if let Some(info) = open.and_then(|open| open_in(open, &agent, &id)) {
+            let session = info.id.clone();
+            return self.go_to_session(SessionRef { machine, session }, place);
         }
         let harness = self.harness_of(&machine, &agent);
         if let Some(harness) = harness.filter(|one| one.state != HarnessState::Ready) {
             let harness = harness.clone();
             return self.set_up(picker, machine, harness, out);
         }
-        if let Some(window) = self.window_for(place) {
-            let new = New {
-                machine,
-                cwd,
-                run: Some(Run {
-                    harness: agent,
-                    ..Run::default()
-                }),
-                resume: Some(id),
-                parent: None,
-            };
-            self.start(window, new, out);
+        let Some(window) = self.window_for(place) else {
+            return;
+        };
+        let mut ended = self.ended.iter();
+        let ended = ended.position(|ended| {
+            let run = ended.run.as_ref();
+            ended.session.machine == machine
+                && ended.conversation.as_ref() == Some(&id)
+                && run.is_some_and(|run| run.harness == agent)
+        });
+        if let Some(ended) = ended.and_then(|at| self.ended.remove(at)) {
+            return self.open_again(window, ended, out);
         }
+        let new = New {
+            machine,
+            cwd,
+            run: Some(Run {
+                harness: agent,
+                ..Run::default()
+            }),
+            resume: Some(id),
+            ..New::default()
+        };
+        self.start(window, new, out);
     }
 
     pub(super) fn harness_of(&self, machine: &str, name: &str) -> Option<&Harness> {
@@ -255,4 +362,11 @@ impl Desk {
             self.end(session.clone(), out);
         }
     }
+}
+
+/// The session that has a conversation of an agent open.
+fn open_in<'a>(machine: &'a Machine, agent: &str, id: &str) -> Option<&'a SessionInfo> {
+    machine.sessions.iter().find(|info| {
+        info.agent.as_deref() == Some(agent) && info.conversation.as_deref() == Some(id)
+    })
 }

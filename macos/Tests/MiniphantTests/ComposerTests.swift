@@ -32,7 +32,7 @@ private final class Bench {
     ) {
         view.show(
             DeskComposer(
-                text: text, revision: revision, cursor: cursor, selected: selected,
+                draft: 1, text: text, revision: revision, cursor: cursor, selected: selected,
                 insert: insert, placeholder: "", attachments: [], strip: [], about: [],
                 working: false,
                 offers: nil),
@@ -232,6 +232,7 @@ private final class Foot {
                 Color.clear
                 DeskComposerView(
                     composer: DeskComposer(
+                        draft: 1,
                         text: said.text, revision: 1, cursor: said.cursor, selected: nil,
                         insert: true, placeholder: "", attachments: [], strip: [], about: ["omp"],
                         working: false, offers: nil),

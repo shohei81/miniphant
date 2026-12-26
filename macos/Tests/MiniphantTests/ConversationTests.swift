@@ -13,6 +13,7 @@ private final class Talk {
         var move: DeskModel.ConversationMove?
         var cursor = ConversationCursor()
         var composer: CGFloat = 60
+        var session = SessionRef(machine: UUID(), session: "one")
     }
 
     private struct Shown: View {
@@ -26,7 +27,7 @@ private final class Talk {
                     actions: ConversationActions(
                         click: { _ in }, scrolled: scrolled, detail: { _ in nil })
                 )
-                .equatable()
+                .of(said.session)
                 Color.clear.frame(height: said.composer)
             }
             .environment(\.theme, .light)
@@ -38,7 +39,12 @@ private final class Talk {
     private(set) var middle: UInt64?
     private var messages: [ChatMessage] = []
     private let window: NSWindow
-    private(set) var view = NSScrollView()
+    var view: NSScrollView {
+        func find(in view: NSView) -> NSScrollView? {
+            view as? NSScrollView ?? view.subviews.lazy.compactMap(find).first
+        }
+        return window.contentView.flatMap(find) ?? NSScrollView()
+    }
 
     init(_ count: Int) async throws {
         window = NSWindow(
@@ -49,17 +55,21 @@ private final class Talk {
             rootView: Shown(said: said) { [weak self] in self?.middle = $0 })
         window.contentView = host
         try await rest()
-        func find(in view: NSView) -> NSScrollView? {
-            view as? NSScrollView ?? view.subviews.lazy.compactMap(find).first
-        }
-        view = try #require(find(in: host))
     }
 
-    /// More is said: a turn of texts and steps, that still runs.
-    func add(_ count: Int) {
+    /// Another session, that said this much.
+    func open(_ count: Int) {
+        messages = []
+        said.session = SessionRef(machine: said.session.machine, session: "another")
+        add(count)
+    }
+
+    /// More is said: a turn of texts and steps, that still runs. `text`: every
+    /// so many of them, there is a text.
+    func add(_ count: Int, text: UInt64 = 23) {
         for _ in 0..<count {
             let seq = UInt64(messages.count)
-            let isStep = seq % 23 != 0 && seq > 0
+            let isStep = seq % text != 0 && seq > 0
             messages.append(
                 ChatMessage(
                     seq: seq, at: Int64(seq), role: seq == 0 ? .user : isStep ? .action : .agent,
@@ -72,6 +82,35 @@ private final class Talk {
                         : nil, files: []))
         }
         said.entries = Entry.grouping(messages, running: true)
+    }
+
+    /// One of its messages gets longer, as with a picture that was read.
+    func lengthen(_ seq: UInt64) {
+        let old = messages[Int(seq)]
+        messages[Int(seq)] = ChatMessage(
+            seq: seq, at: old.at, role: old.role, text: old.text * 20, done: true, failed: false,
+            step: nil, files: [])
+        said.entries = Entry.grouping(messages, running: true)
+    }
+
+    /// The turn is over: its steps are one line.
+    func end() { said.entries = Entry.grouping(messages, running: false) }
+
+    /// A click on what a step went by: shows it, or hides it again.
+    func turn(_ step: UInt64) {
+        said.cursor.step = step
+        if said.cursor.opened.contains(step) {
+            said.cursor.opened = []
+        } else {
+            said.cursor.opened = [step]
+        }
+    }
+
+    /// Everything on show, as it is drawn.
+    func picture() throws -> Data {
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        return try #require(bitmap.tiffRepresentation)
     }
 
     /// Until SwiftUI has laid out what changed, and what that led to.
@@ -88,7 +127,6 @@ private final class Talk {
 
     func scroll(to y: CGFloat) {
         view.contentView.scroll(to: CGPoint(x: 0, y: y))
-        view.reflectScrolledClipView(view.contentView)
         NotificationCenter.default.post(
             name: NSScrollView.didLiveScrollNotification, object: view)
     }
@@ -134,15 +172,19 @@ extension String {
     try await talk.rest()
     #expect(talk.offset == offset && talk.height > height)
 
-    // Close to the beginning of what is drawn there comes more, above.
-    for _ in 0..<3 {
-        let (middle, below, height) = (talk.middle, talk.below, talk.height)
-        talk.scroll(to: 200)
-        let under = talk.height - 200
+    // So it does when something above it gets longer, however one came there.
+    for step in 0..<2 {
+        let (middle, picture, height) = (try #require(talk.middle), try talk.picture(), talk.height)
+        talk.lengthen(middle / 23 * 23 - 23)
         try await talk.rest()
         #expect(talk.height > height)
-        #expect(abs(talk.height - talk.offset - under) < 1)
-        #expect(talk.middle != nil && talk.middle != middle && below > 0)
+        #expect(try talk.picture() == picture)
+        if step == 0 {
+            talk.scroll(to: talk.offset - 700)
+            try await talk.rest()
+            // A selection that is drawn out of the window scrolls in silence.
+            talk.view.contentView.scroll(to: CGPoint(x: 0, y: talk.offset + 30))
+        }
     }
 
     talk.said.move = .init(goal: .by(.bottom), count: 1)
@@ -162,14 +204,126 @@ extension String {
     talk.said.move = .init(goal: .by(.top), count: 2)
     try await talk.rest()
     #expect(talk.offset <= 0)
-    // Further down there comes more, until the end.
-    for _ in 0..<40 where talk.below > 1 {
+    // Further down there comes more, row by row, until the end.
+    var last: UInt64 = 0
+    for _ in 0..<60 where last < 980 {
         talk.scroll(to: talk.height - talk.view.contentView.bounds.height)
+        let middle = try #require(talk.middle)
+        // Nothing is left out: a window and what was drawn below it at most.
+        #expect(middle > last && middle - last < 130, "\(last) to \(middle)")
+        last = middle
         try await talk.rest()
     }
+    #expect(last >= 980 && abs(talk.below) < 1, "\(last), \(talk.below) below")
     talk.add(5)
     try await talk.rest()
     #expect(abs(talk.below) < 1)
+}
+
+@MainActor
+@Test func anotherSessionIsShownFromItsEnd() async throws {
+    let talk = try await Talk(1000)
+    talk.scroll(to: 300)
+    try await talk.rest()
+    talk.open(300)
+    try await talk.rest()
+    #expect(talk.height > 2000 && abs(talk.below) < 1, "\(talk.height), \(talk.below) below")
+    talk.add(5)
+    try await talk.rest()
+    #expect(abs(talk.below) < 1)
+}
+
+/// `count`: more than a window shows, and less.
+@MainActor
+@Test(arguments: [300, 8])
+func afterALookIntoAStepTheEndIsFollowedAgain(count: Int) async throws {
+    let talk = try await Talk(count)
+    talk.turn(UInt64(count) - 2)
+    try await talk.rest()
+    talk.turn(UInt64(count) - 2)
+    try await talk.rest()
+    for _ in 0..<10 {
+        talk.add(5)
+        try await talk.rest()
+        #expect(abs(talk.below) < 1)
+    }
+}
+
+/// `texts`: what is said after the steps; without, all of it fits the window.
+@MainActor
+@Test(arguments: [0, 60])
+func theStepsOfATurnThatEndsStayOnShowAsOneLine(texts: Int) async throws {
+    func said() async throws -> Talk {
+        let talk = try await Talk(0)
+        talk.add(400, text: 1000)
+        talk.add(texts, text: 1)
+        try await talk.rest()
+        return talk
+    }
+    let talk = try await said()
+    talk.said.move = .init(goal: .reveal(200), count: 1)
+    try await talk.rest()
+    talk.scroll(to: talk.offset + 1)
+    talk.end()
+    try await talk.rest()
+
+    // One comes to the beginning from there as in one that was never read.
+    let other = try await said()
+    other.end()
+    try await other.rest()
+    for talk in [talk, other] {
+        for _ in 0..<20 where talk.offset > 0 {
+            talk.scroll(to: max(0, talk.offset - 500))
+            try await talk.rest()
+        }
+    }
+    #expect(talk.height == other.height)
+    #expect(try talk.picture() == other.picture())
+}
+
+@MainActor
+@Test func manyPagesAtOnceGoAsFarAsOneByOne() async throws {
+    let talk = try await Talk(1000)
+    var count = 0
+    func go(_ goal: DeskModel.ConversationMove.Goal) async throws {
+        count += 1
+        talk.said.move = .init(goal: goal, count: count)
+        try await talk.rest()
+        try await talk.rest()
+    }
+    var pictures: [Data] = []
+    for (times, pages) in [(10, Int32(2)), (1, 20)] {
+        try await go(.by(.top))
+        for _ in 0..<times { try await go(.by(.halfPages(pages))) }
+        pictures.append(try talk.picture())
+    }
+    #expect(pictures[0] == pictures[1] && talk.middle != nil)
+}
+
+@MainActor
+@Test func whatIsDrawnOfALongConversationIsBoundAndNothingMovesForIt() async throws {
+    let talk = try await Talk(700)
+    var highest: CGFloat = 0
+    func read(to y: CGFloat) async throws {
+        // Short of the edge, where the line along the steps ends for now.
+        talk.scroll(to: min(y, talk.offset + talk.below - 20))
+        let picture = try talk.picture()
+        for step in 0..<4 {
+            try await talk.rest()
+            #expect(try talk.picture() == picture, "at \(y), \(step)")
+        }
+        highest = max(highest, talk.height)
+    }
+    // Up to the beginning, and down again while more is said.
+    for _ in 0..<60 where talk.offset > 0 {
+        try await read(to: max(0, talk.offset - 1000))
+    }
+    try await read(to: talk.offset + 1300)
+    for _ in 0..<15 {
+        talk.add(20)
+        try await read(to: talk.offset + 1000)
+    }
+    #expect(highest < 12_000, "\(highest)")
 }
 
 @Test func onlyAPartOfALongConversationIsDrawn() {
@@ -185,12 +339,16 @@ extension String {
 
     // A number between two rows is in the one before it, which is folded.
     let around = DrawnPart.around(801, in: rows)
-    #expect(around.has(800) && around.from == 720 && around.to == 880)
-    #expect(around.earlier(in: rows)?.from == 560)
-    #expect(around.later(in: rows)?.to == 1040)
+    #expect(around.has(800) && around.from == 640 && around.to == 960)
+    #expect(DrawnPart.around(1998, in: rows) == DrawnPart(from: 1838))
+    let start = DrawnPart.start(of: rows)
+    #expect(start.has(0) && !start.has(1000))
 
-    var part = DrawnPart.start(of: rows)
-    #expect(part.earlier(in: rows) == nil && part.has(0) && !part.has(1000))
-    while let next = part.later(in: rows) { part = next }
-    #expect(part == DrawnPart(from: 0))
+    // Steps in it are folded into the row that begins with the first of them.
+    #expect(around.suits(rows))
+    let folded = [0, 600] + rows.filter { $0 > 900 }
+    #expect(around.moved(to: folded) == DrawnPart(from: 600, to: 960))
+    #expect(!around.moved(to: folded).suits(folded))
+    // More and more is said while one reads at its first row.
+    #expect(!DrawnPart(from: 0).suits(rows) && DrawnPart(from: 0).suits(Array(rows.prefix(3))))
 }

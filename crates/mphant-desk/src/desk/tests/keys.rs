@@ -489,6 +489,44 @@ fn a_shell_is_live_again_when_another_window_gets_the_keyboard() {
 }
 
 #[test]
+fn text_for_a_terminal_that_takes_none_now_goes_nowhere_else() {
+    let mut app = App::on(lab("7"), Typing::Insert);
+    app.runs("tab.new");
+    app.desk.open(mac("2"));
+    app.says(&mac("2"), Typing::Shell);
+    app.runs("tab.previous");
+    let mut away = machines();
+    away[1].connected = false;
+    app.machines(away);
+    app.keys("LANG=C");
+    assert_eq!(app.got(), "");
+    assert_eq!(app.views(), ["7*"]);
+    app.keys("<C-w>gt");
+    assert_eq!(app.views(), ["2*"], "the app's own keys work");
+
+    // A shell on its way.
+    app.runs("tab.new");
+    app.runs("terminal.new");
+    app.keys("LANG=C");
+    assert_eq!(app.got(), "");
+    assert_eq!(app.views(), ["starting*"]);
+}
+
+#[test]
+fn a_key_the_user_gave_a_meaning_keeps_it() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.desk
+        .configure("[keys.normal]\n\"H\" = \"window.vsplit\"\n\"x\" = \"window.split\"\n");
+    app.runs("file.tree");
+    app.desk.set_text(app.focus(), text(&["docs/"]));
+    app.keys("H");
+    assert_eq!(app.views().len(), 2);
+    app.runs("sidebar.focus");
+    assert_eq!(app.keys("x"), [], "it ends nothing");
+    assert_eq!(app.views().len(), 3);
+}
+
+#[test]
 fn control_and_the_bracket_are_escape_everywhere() {
     let mut app = App::on(mac("1"), Typing::Insert);
     app.press(Key::ctrl('['));

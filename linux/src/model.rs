@@ -1,7 +1,7 @@
 //! The app's state, apart from any widget: the paired machines as far as
 //! their hubs have told this device.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use mphant_client::entry::free_name;
@@ -266,6 +266,10 @@ pub struct Machine {
     pub usage: Vec<EngineUsage>,
     /// The conversations windows show, by session id.
     pub chats: HashMap<String, ChatLog>,
+    /// The sessions whose conversation the hub was asked for on this
+    /// connection, ended ones too: it counts them until it is told to leave
+    /// them, and refuses more than 32.
+    followed: HashSet<String>,
     /// Statuses in the last update; `None` until the first.
     known: Option<HashMap<String, SessionStatus>>,
 }
@@ -292,6 +296,7 @@ impl Machine {
             agents: None,
             usage: Vec::new(),
             chats: HashMap::new(),
+            followed: HashSet::new(),
             known: None,
         }
     }
@@ -377,6 +382,7 @@ impl Machine {
         self.route = None;
         self.state = ConnState::Connecting;
         self.sessions.clear();
+        self.followed.clear();
         self.known = None;
     }
 
@@ -386,6 +392,7 @@ impl Machine {
         self.state = state;
         self.client = None;
         self.chats.clear();
+        self.followed.clear();
         self.known = None;
         std::mem::take(&mut self.sessions)
     }
@@ -432,6 +439,40 @@ impl Machine {
         changes
     }
 
+    /// The hub answers, for the first time or again. What was refused on the
+    /// connection before may be asked for once more.
+    pub fn reached(&mut self) {
+        self.state = ConnState::Connected;
+        self.chats.retain(|_, log| log.failure.is_none());
+    }
+
+    /// Whether the hub is to be asked for a session's conversation now, which
+    /// is loading from here on: once on each connection, whatever it answers.
+    /// The client follows it from then on.
+    pub fn follow(&mut self, session: &str) -> bool {
+        let is_known = |log: &ChatLog| log.generation == self.generation;
+        if !self.connected() || self.chats.get(session).is_some_and(is_known) {
+            return false;
+        }
+        let log = ChatLog::loading(self.generation);
+        self.chats.insert(session.to_owned(), log);
+        self.followed.insert(session.to_owned());
+        true
+    }
+
+    /// Forgets the conversations that are not `kept`, and answers with those
+    /// the hub is to leave.
+    pub fn leave_others(&mut self, kept: &[&SessionRef]) -> Vec<String> {
+        let id = &self.id;
+        let is_kept = |session: &String| {
+            let mut kept = kept.iter();
+            kept.any(|at| at.session == *session && at.machine == *id)
+        };
+        self.chats.retain(|session, _| is_kept(session));
+        let left = self.followed.extract_if(|session| !is_kept(session));
+        left.collect()
+    }
+
     /// The machine as the desk knows it.
     pub fn for_desk(&self) -> mphant_desk::Machine {
         mphant_desk::Machine {
@@ -474,6 +515,17 @@ impl Machine {
             session: session.to_owned(),
         }
     }
+}
+
+/// Whether the desk still has what it was told of a session's conversation
+/// once it was given these machines: it forgets that with the session, whose
+/// end only a machine that is there can tell.
+pub fn remembers(machines: &[mphant_desk::Machine], session: &SessionRef) -> bool {
+    let machine = machines.iter().find(|m| m.id == session.machine);
+    machine.is_some_and(|machine| {
+        let mut sessions = machine.sessions.iter();
+        !machine.connected || sessions.any(|known| known.id == session.session)
+    })
 }
 
 #[cfg(test)]
@@ -540,6 +592,66 @@ mod tests {
         assert!(next.settled.is_empty());
         let next = m.apply(update(vec![session("3", None, Done)]));
         assert_eq!(next.settled, ["2"]);
+    }
+
+    #[test]
+    fn a_conversation_is_asked_for_once_on_each_connection() {
+        let mut m = Machine::new("m".into(), None);
+        assert!(!m.follow("1"), "there is no connection");
+        m.reached();
+        assert!(m.follow("1"));
+        assert!(!m.follow("1"), "it is on its way");
+        let log = m.chats.get_mut("1").unwrap();
+        log.fail_loading("No.".into());
+        assert!(!m.follow("1"), "it was refused, and why is on show");
+        assert_eq!(m.chats["1"].failure.as_deref(), Some("No."));
+        m.state = ConnState::Retrying;
+        m.reached();
+        assert!(m.follow("1"));
+    }
+
+    #[test]
+    fn the_hub_leaves_the_conversations_nobody_goes_back_to() {
+        let mut m = Machine::new("m".into(), None);
+        m.reached();
+        for id in ["1", "2", "3"] {
+            assert!(m.follow(id));
+        }
+        // It ended, and counts all the same.
+        m.apply(update(vec![
+            session("1", Some("omp"), SessionStatus::Idle),
+            session("3", Some("omp"), SessionStatus::Idle),
+        ]));
+        let kept = m.session_ref("3");
+        let elsewhere = SessionRef {
+            machine: "other".into(),
+            session: "1".into(),
+        };
+        let mut left = m.leave_others(&[&kept, &elsewhere]);
+        left.sort();
+        assert_eq!(left, ["1", "2"]);
+        assert!(m.leave_others(&[&kept]).is_empty(), "it is told once");
+        assert!(!m.follow("3"));
+        assert!(
+            m.follow("1"),
+            "it is read anew when a window shows it again"
+        );
+    }
+
+    #[test]
+    fn the_desk_remembers_a_conversation_while_its_machine_is_away() {
+        let mut m = Machine::new("m".into(), None);
+        let of = m.session_ref("1");
+        let idle = |id| session(id, Some("omp"), SessionStatus::Idle);
+        m.reached();
+        m.apply(update(vec![idle("1")]));
+        assert!(remembers(&[m.for_desk()], &of));
+        m.state = ConnState::Retrying;
+        assert!(remembers(&[m.for_desk()], &of));
+        m.reached();
+        m.apply(update(vec![idle("2")]));
+        assert!(!remembers(&[m.for_desk()], &of), "it ended meanwhile");
+        assert!(!remembers(&[], &of), "its machine was removed");
     }
 
     #[test]

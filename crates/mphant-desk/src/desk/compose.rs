@@ -1,10 +1,12 @@
 //! The app's own field under a conversation, the question card in its place,
 //! and the agent's terminal over it.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use super::past::Ended;
 use super::talk::running;
 use super::{Content, Desk, Pane};
 use crate::editor::{Did, Editor};
@@ -12,8 +14,8 @@ use crate::key::{Code, Key, symbols};
 use crate::keymap::Scope;
 use crate::{
     AgentCommand, Attachment, CardChoice, Choice, Composer, Effect, Found, Mode, Offers, PickerRow,
-    Popup, Question, QuestionCard, QuestionKind, Response, Rows, SessionRef, Status, StripPart,
-    WindowId, fuzzy, icon,
+    Popup, Question, QuestionCard, QuestionKind, Response, Rows, SessionInfo, SessionRef, Status,
+    StripPart, WindowId, fuzzy, icon,
 };
 
 /// How many messages are remembered for each session.
@@ -24,6 +26,8 @@ const TYPING: Duration = Duration::from_millis(500);
 /// What is written to an agent.
 #[derive(Debug, Clone)]
 pub(super) struct Draft {
+    /// [`Composer::draft`]. It stays the same wherever the draft goes.
+    pub number: u64,
     pub editor: Editor,
     /// They go along.
     files: Vec<Attachment>,
@@ -36,7 +40,7 @@ pub(super) struct Draft {
     /// The word whose offers the user closed.
     declined: Option<String>,
     /// To be sent as soon as the agent is there.
-    waits: bool,
+    pub waits: bool,
     /// Text and cursor as the native field has them.
     native: (String, u32),
     revision: u32,
@@ -50,9 +54,16 @@ struct Offering {
     chosen: usize,
 }
 
+/// None is given twice.
+fn number() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 impl Default for Draft {
     fn default() -> Self {
         Self {
+            number: number(),
             editor: Editor::new(""),
             files: Vec::new(),
             sent: Vec::new(),
@@ -68,6 +79,9 @@ impl Default for Draft {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct SavedDraft {
+    /// For as long as the app runs.
+    #[serde(skip, default = "number")]
+    number: u64,
     text: String,
     files: Vec<SavedFile>,
     sent: Vec<String>,
@@ -101,9 +115,16 @@ impl Attachment {
     }
 }
 
+impl From<&Attachment> for SavedFile {
+    fn from(file: &Attachment) -> Self {
+        Self::Sized(file.name.clone(), file.path.clone(), file.size)
+    }
+}
+
 impl From<SavedDraft> for Draft {
     fn from(saved: SavedDraft) -> Self {
         Self {
+            number: saved.number,
             editor: Editor::new(&saved.text),
             files: saved.files.into_iter().map(Into::into).collect(),
             sent: saved.sent,
@@ -113,6 +134,13 @@ impl From<SavedDraft> for Draft {
 }
 
 impl Draft {
+    pub fn of(text: &str) -> Self {
+        Self {
+            editor: Editor::new(text),
+            ..Self::default()
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.editor.is_empty() && self.files.is_empty()
     }
@@ -121,12 +149,9 @@ impl Draft {
     pub fn saved(&self) -> Option<SavedDraft> {
         let keeps = !self.is_empty() || !self.sent.is_empty();
         keeps.then(|| SavedDraft {
+            number: self.number,
             text: self.editor.whole(),
-            files: self
-                .files
-                .iter()
-                .map(|file| SavedFile::Sized(file.name.clone(), file.path.clone(), file.size))
-                .collect(),
+            files: self.files.iter().map(Into::into).collect(),
             sent: self.sent.clone(),
         })
     }
@@ -158,30 +183,52 @@ impl Desk {
     }
 
     /// A file the user pasted, dropped or chose is on the hub's machine, at
-    /// `path` and `size` bytes long.
-    pub fn attached(&mut self, window: WindowId, name: &str, path: &str, size: u64) {
-        self.attach_file(
-            window,
-            Attachment::new(name.into(), path.into(), Some(size)),
-        );
+    /// `path` and `size` bytes long. `draft` is the [`Composer::draft`] of the
+    /// window when it was: the file goes along with that message, wherever it
+    /// is now.
+    pub fn attached(&mut self, draft: u64, name: &str, path: &str, size: u64) {
+        self.attach_file(draft, Attachment::new(name.into(), path.into(), Some(size)));
     }
 
     /// Answers [`crate::Effect::TakeAlong`] with where the conversation is.
-    pub fn took_along(&mut self, window: WindowId, path: &str) {
+    pub fn took_along(&mut self, draft: u64, path: &str) {
         let name = "conversation.md".into();
-        self.attach_file(window, Attachment::new(name, path.into(), None));
+        self.attach_file(draft, Attachment::new(name, path.into(), None));
     }
 
-    fn attach_file(&mut self, window: WindowId, file: Attachment) {
-        let is_own = self.panes.get(&window).is_some_and(|p| self.writes_own(p));
-        if let Some(draft) = self.draft_mut(window) {
-            if is_own {
-                draft.editor.write(&format!("{} ", file.path));
-            } else {
-                draft.files.push(file);
-            }
+    fn attach_file(&mut self, number: u64, file: Attachment) {
+        let own = self.terminals.values_mut();
+        let mut own = own.filter_map(|terminal| terminal.own.as_deref_mut());
+        let ahead = self.starts.iter_mut();
+        let mut drafts = ahead
+            .filter_map(|start| start.draft.as_mut())
+            .chain(self.drafts.values_mut())
+            .chain(&mut self.spare);
+        let ended = self.ended.iter_mut();
+        let mut ended = ended.filter_map(|ended| ended.draft.as_mut());
+        if let Some(own) = own.find(|draft| draft.number == number) {
+            own.editor.write(&format!("{} ", file.path));
+        } else if let Some(draft) = drafts.find(|draft| draft.number == number) {
+            draft.files.push(file);
+        } else if let Some(saved) = ended.find(|saved| saved.number == number) {
+            saved.files.push((&file).into());
         }
         self.tidy();
+    }
+
+    /// What was written for a session that did not start: it goes back to the
+    /// one that ended, or waits for the next one, which gets it only when the
+    /// user sends it.
+    pub(super) fn keep_unsent(&mut self, draft: Option<Draft>, ended: Option<Ended>) {
+        if let Some(mut ended) = ended {
+            ended.draft = draft.and_then(|draft| draft.saved());
+            self.ended.push_front(ended);
+        } else if let Some(draft) = draft.filter(|draft| !draft.is_empty()) {
+            self.spare.push(Draft {
+                waits: false,
+                ..draft
+            });
+        }
     }
 
     /// An [`crate::Effect::Send`] failed: the text comes back into the
@@ -347,11 +394,19 @@ impl Desk {
     /// The agent is there and asks nothing. One whose field cannot be found
     /// gets the message all the same: its hub tells when it cannot take it.
     fn is_ready(&self, session: &SessionRef) -> bool {
-        self.terminals.get(session).is_some_and(|terminal| {
-            let info = &terminal.info;
-            let asks = info.input.is_some_and(|input| input.dialog);
-            info.rows > 0 && !info.starting && !asks
-        })
+        let terminal = self.terminals.get(session);
+        if let Some(info) = terminal.map(|terminal| &terminal.info)
+            && info.rows > 0
+            && self.is_heard(session)
+        {
+            return !info.starting && !info.input.is_some_and(|input| input.dialog);
+        }
+        // Without its terminal here nobody says when it takes input. Its hub
+        // waits for that itself.
+        let is_there = |info: &SessionInfo| info.agent.is_some() && info.status != Status::Blocked;
+        !self.is_on_show(session)
+            && self.machine(&session.machine).is_some_and(|m| m.connected)
+            && self.info(session).is_some_and(is_there)
     }
 
     fn is_starting(&self, session: &SessionRef) -> bool {
@@ -418,7 +473,14 @@ impl Desk {
                     .session()
                     .is_some_and(|session| self.may_write(session))
         };
-        pane.draft.is_some() || of_session()
+        self.draft_ahead(pane).is_some() || of_session()
+    }
+
+    /// What is written to an agent on its way.
+    pub(super) fn draft_ahead(&self, pane: &Pane) -> Option<&Draft> {
+        let window = pane.starting?;
+        let start = self.starts.iter().find(|start| start.window == window);
+        start?.draft.as_ref()
     }
 
     /// The composer has the keyboard, or the question in its place.
@@ -449,8 +511,8 @@ impl Desk {
     }
 
     fn draft_of<'a>(&'a self, pane: &'a Pane) -> Option<&'a Draft> {
-        if pane.draft.is_some() {
-            return pane.draft.as_deref();
+        if let Some(draft) = self.draft_ahead(pane) {
+            return Some(draft);
         }
         if !self.has_composer(pane) {
             return None;
@@ -472,7 +534,11 @@ impl Desk {
         }
         match session {
             Some(session) => Some(self.drafts.entry(session).or_default()),
-            None => self.panes.get_mut(&window)?.draft.as_deref_mut(),
+            None => {
+                let mut starts = self.starts.iter_mut();
+                let start = starts.find(|start| start.window == window);
+                start?.draft.as_mut()
+            }
         }
     }
 
@@ -600,8 +666,7 @@ impl Desk {
                 draft.declined = draft.offering.take().map(|offering| offering.word);
             } else if !self.stop(out) {
                 // As in a shell: the app's keys work there.
-                let pane = self.pane_mut();
-                pane.reading = pane.draft.is_none();
+                self.pane_mut().reading = self.draft_ahead(self.pane()).is_none();
             }
         } else if key == Key::ctrl('w') {
             draft.editor.delete_word();
@@ -791,7 +856,8 @@ impl Desk {
             return;
         };
         let session = session.clone();
-        if (pane.fresh || self.is_starting(&session)) && !self.is_ready(&session) {
+        let is_coming = self.fresh.contains(&session) || self.is_starting(&session);
+        if is_coming && !self.is_ready(&session) {
             if let Some(draft) = self.draft_here() {
                 draft.waits = true;
             }
@@ -830,15 +896,6 @@ impl Desk {
             session: session.clone(),
             text,
         });
-    }
-
-    /// Writes a message for the agent that starts in a window, for the user to
-    /// send, also where agents show their terminals else.
-    pub(super) fn write_for(&mut self, window: WindowId, text: &str) {
-        if let Some(pane) = self.panes.get_mut(&window) {
-            let draft = pane.draft.get_or_insert_default();
-            draft.editor.set(text);
-        }
     }
 
     /// Adds to what is written to an agent, on lines of its own.
@@ -1375,8 +1432,9 @@ impl Desk {
         })
     }
 
-    /// What a waiting session asks, or what a working one does, in a line.
-    pub(super) fn note(&self, session: &SessionRef) -> Option<String> {
+    /// What a waiting session asks, or what a working one does, in a line. Of
+    /// one the app does not hear of now it is not known what it does.
+    pub(super) fn note(&self, session: &SessionRef, is_heard: bool) -> Option<String> {
         let info = self.info(session)?;
         info.agent.as_ref()?;
         let terminal = self.terminals.get(session);
@@ -1397,10 +1455,12 @@ impl Desk {
                 }
             }
             Status::Working => {
+                let terminal = terminal.filter(|_| is_heard);
                 let agent = terminal.and_then(|terminal| terminal.info.agent.as_ref());
                 let activity = agent.and_then(|agent| line(agent.activity.as_deref()?));
                 activity.or_else(|| {
-                    let step = running(self.blocks.get(session)?)?;
+                    let blocks = self.blocks.get(session).filter(|_| is_heard)?;
+                    let step = running(blocks)?;
                     let target = step.target.as_deref().unwrap_or_default();
                     Some(format!("{} {target}", step.title).trim_end().into())
                 })
@@ -1430,6 +1490,7 @@ impl Desk {
         let draft = self.draft_of(pane)?;
         if self.writes_own(pane) {
             return Some(Composer {
+                draft: draft.number,
                 text: draft.native.0.clone(),
                 revision: draft.revision,
                 cursor: draft.native.1,
@@ -1467,6 +1528,7 @@ impl Desk {
             (strip, about)
         };
         Some(Composer {
+            draft: draft.number,
             text: draft.native.0.clone(),
             revision: draft.revision,
             cursor: draft.native.1,

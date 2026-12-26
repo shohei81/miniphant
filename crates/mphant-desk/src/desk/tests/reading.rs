@@ -406,6 +406,37 @@ fn a_text_that_cannot_be_loaded_says_why() {
 }
 
 #[test]
+fn a_text_that_comes_late_leaves_what_was_opened_since() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    let loads = |app: &App| match &app.effects[..] {
+        [Effect::Load { window, .. }] => *window,
+        other => panic!("nothing is loaded: {other:?}"),
+    };
+    app.runs("diff.show");
+    let diff = loads(&app);
+    app.runs("file.tree");
+    let tree = loads(&app);
+    app.desk.set_text(diff, text(&["diff"]));
+    assert_eq!(app.window().lines, 0);
+    app.desk.set_text(tree, text(&["a", "b"]));
+    assert_eq!(app.window().lines, 2);
+    // One that was asked for again as well, and one that cannot be loaded.
+    app.keys("r");
+    let again = loads(&app);
+    app.runs("diff.show");
+    let diff = loads(&app);
+    app.desk.set_text(diff, text(&["diff"]));
+    app.desk.set_text(again, text(&["a", "b"]));
+    assert_eq!(app.window().lines, 1);
+    app.runs("file.tree");
+    let tree = loads(&app);
+    app.runs("diff.show");
+    app.desk.failed(tree, "the hub is gone");
+    assert_eq!(app.window().problem, None);
+    assert_eq!(app.message(), "the hub is gone");
+}
+
+#[test]
 fn a_shells_text_starts_as_the_terminal_shows_it() {
     let mut app = App::on(mac("2"), Typing::Shell);
     app.desk.set_view(1, 0, 10);
@@ -951,6 +982,21 @@ fn everything_the_agent_did_is_a_view_of_its_own() {
 }
 
 #[test]
+fn both_halves_of_split_steps_are_held() {
+    let mut app = talking();
+    app.keys("<Space>ax<C-w>v");
+    assert_eq!(app.views(), ["steps", "steps*"]);
+    let held = |app: &App| -> Vec<WindowId> {
+        let held = app.shown().tabs.remove(0).held.into_iter();
+        held.map(|held| held.window).collect()
+    };
+    let windows = app.shown().windows.into_iter().map(|window| window.id);
+    assert_eq!(held(&app), windows.collect::<Vec<_>>());
+    app.keys("q");
+    assert_eq!(app.views(), ["steps*"], "the half goes, no session comes");
+}
+
+#[test]
 fn files_have_icons_and_a_heading_its_counts() {
     let mut app = App::on(mac("1"), Typing::Normal);
     let target = |path: &str| {
@@ -1144,6 +1190,44 @@ fn a_change_is_commented_on_line_by_line_before_anything_is_sent() {
 }
 
 #[test]
+fn a_comment_is_there_when_one_goes_back_to_the_agent() {
+    let comments = |app: &mut App| {
+        app.runs("diff.show");
+        let mut diff = text(&["fn a() {"]);
+        diff.lines[0].target = Some(Target::File {
+            path: "a.rs".into(),
+            line: Some(1),
+        });
+        app.desk.set_text(app.focus(), diff);
+        app.keys("c");
+        app.types("what for?");
+    };
+    let mut app = App::on(mac("1"), Typing::Normal);
+    comments(&mut app);
+    app.keys("<CR>q");
+    assert_eq!(app.views(), ["1 chat*"], "it showed its terminal before");
+    assert!(app.written().0.ends_with("what for?"));
+
+    // One without a conversation has no place for it.
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.session(&mac("1"), |info| {
+        info.chat = false;
+        true
+    });
+    comments(&mut app);
+    assert_eq!(app.shown().prompt, None);
+    assert_eq!(app.message(), "This session has no conversation to show");
+
+    // One that ended meanwhile gets none, and the words are not lost.
+    let mut app = App::on(mac("1"), Typing::Normal);
+    comments(&mut app);
+    app.session(&mac("1"), |_| false);
+    app.keys("<CR>");
+    assert_eq!(app.shown().prompt.unwrap().text, "what for?");
+    assert_eq!(app.message(), "The session this is for has ended");
+}
+
+#[test]
 fn a_file_a_folder_a_message_and_a_shell_are_quoted() {
     let quote = |app: &mut App| {
         app.keys("c<CR>");
@@ -1168,6 +1252,25 @@ fn a_file_a_folder_a_message_and_a_shell_are_quoted() {
     app.desk.set_text(app.focus(), text(&["line"; 80]));
     app.keys("ggVG");
     assert_eq!(quote(&mut app), "`docs/a.md:1-80`\n");
+    let view = View::File {
+        session: mac("1"),
+        path: "Makefile".into(),
+    };
+    app.desk.open_view(view, None, Where::Here, &mut Vec::new());
+    app.desk.set_text(app.focus(), text(&["line"; 80]));
+    app.keys("ggVG");
+    assert_eq!(quote(&mut app), "`Makefile:1-80`\n");
+    app.runs("diff.show");
+    let mut diff = text(&["line"; 80]);
+    for (line, number) in diff.lines.iter_mut().zip(1..) {
+        line.target = Some(Target::File {
+            path: "a.rs".into(),
+            line: Some(number),
+        });
+    }
+    app.desk.set_text(app.focus(), diff);
+    app.keys("ggVG");
+    assert_eq!(quote(&mut app), "`a.rs:1-80`\n");
 
     app.runs("file.tree");
     let mut list = text(&["docs/"]);

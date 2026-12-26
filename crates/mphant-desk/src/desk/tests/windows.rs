@@ -339,13 +339,32 @@ fn a_start_that_fails_gives_the_window_back() {
 
 #[test]
 fn the_session_started_last_gets_the_window() {
-    let mut app = App::new();
-    app.keys("<Space>an<CR>");
-    app.runs("agent.new");
-    app.keys("<CR>");
+    let twice = || {
+        let mut app = App::new();
+        app.keys("<Space>an<CR>");
+        app.runs("agent.new");
+        app.keys("<CR>");
+        app.writes("for the second");
+        let second = app.focus();
+        (app, second)
+    };
+    let (mut app, second) = twice();
     app.desk.opened(1, mac("8"));
     assert_eq!(app.views(), ["starting*"]);
-    app.desk.opened(1, mac("9"));
+    app.desk.opened(second, mac("9"));
+    assert_eq!(app.views(), ["9 chat*"]);
+    assert_eq!(app.written().0, "for the second");
+    // Whichever is there first.
+    let (mut app, second) = twice();
+    app.desk.opened(second, mac("9"));
+    app.desk.opened(1, mac("8"));
+    assert_eq!(app.views(), ["9 chat*"]);
+    assert_eq!(app.written().0, "for the second");
+    // When the first one fails, the second is on its way all the same.
+    let (mut app, second) = twice();
+    app.desk.failed(1, "no omp");
+    assert_eq!(app.views(), ["starting*"]);
+    app.desk.opened(second, mac("9"));
     assert_eq!(app.views(), ["9 chat*"]);
 }
 
@@ -607,7 +626,10 @@ fn sessions_that_are_gone_when_the_app_opens_leave_no_dead_windows() {
         problems,
         [
             (session(mac("1")), None),
-            (View::Empty, Some("claude  site has ended".into())),
+            (
+                View::Empty,
+                Some("claude  site has ended. ␣au opens it again".into())
+            ),
             (session(lab("7")), None),
         ]
     );
@@ -840,8 +862,14 @@ fn the_sidebar_tells_what_matters_now() {
         }),
         ..TerminalInfo::default()
     };
+    app.desk.open(mac("3"));
     app.desk.set_terminal(&mac("3"), info);
     assert_eq!(note(&app, 2).as_deref(), Some("Catapulting… 2s"));
+    // Nobody tells what it does once its terminal was let go.
+    for _ in 0..8 {
+        app.runs("tab.new");
+    }
+    assert_eq!(note(&app, 2), None);
     assert_eq!(app.shown().sidebar.listed[1].icon, "agent-shell");
 }
 

@@ -844,6 +844,14 @@ impl App {
             })
     }
 
+    /// Whether a menu or a list is open, which has the keyboard until it
+    /// closes. GTK may leave it in one that is not on show any more.
+    fn in_menu(&self) -> bool {
+        let on = gtk::prelude::GtkWindowExt::focus(&self.window);
+        on.and_then(|on| on.ancestor(gtk::Popover::static_type()))
+            .is_some_and(|menu| menu.is_visible())
+    }
+
     /// Gives the keyboard to what the desk says has it.
     fn focus(self: &Rc<Self>) {
         let ui = self.ui();
@@ -851,6 +859,10 @@ impl App {
         let Some(shown) = shown.as_ref() else { return };
         let terminal = self.typing_into(shown);
         let input = self.input.get().expect("built");
+        if self.in_menu() {
+            input.attend(None);
+            return;
+        }
         if let Some(setup) = &*self.setup.borrow() {
             let terminal = setup.terminal();
             input.attend(Some(terminal));
@@ -1161,7 +1173,10 @@ impl App {
     /// Puts the colours and the font on that count now.
     fn dress(self: &Rc<Self>) {
         let look = adw::StyleManager::default();
-        look.set_color_scheme(match self.desk.borrow().options().theme {
+        let theme = self.desk.borrow().options().theme;
+        // With nothing borrowed: it says at once that the colours are others,
+        // and all of this runs once more in the middle of it.
+        look.set_color_scheme(match theme {
             mphant_desk::config::Theme::System => adw::ColorScheme::Default,
             mphant_desk::config::Theme::Light => adw::ColorScheme::ForceLight,
             mphant_desk::config::Theme::Dark => adw::ColorScheme::ForceDark,

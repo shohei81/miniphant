@@ -196,13 +196,19 @@ pub fn agents(app: &App) -> Vec<Section> {
 /// The agents of this computer.
 pub fn agents_here(app: &App) -> Vec<Row> {
     let state = app.state.borrow();
-    if let Some(here) = state.machines.iter().find(|m| m.is_local()) {
-        let agents = app.harnesses(&here.id);
-        if !agents.is_empty() {
-            return agents.iter().map(|one| agent(&here.id, one)).collect();
-        }
+    match state.machines.iter().find(|m| m.is_local()) {
+        Some(here) => within_reach(&here.id, &app.harnesses(&here.id)),
+        None => usual_agents(),
     }
-    usual_agents()
+}
+
+/// The agents of a machine that can be used, or be made so from here.
+fn within_reach(machine: &str, agents: &[HarnessRow]) -> Vec<Row> {
+    if agents.is_empty() {
+        return usual_agents();
+    }
+    let agents = agents.iter().filter(|a| a.ready || a.set_up.is_some());
+    agents.map(|one| agent(machine, one)).collect()
 }
 
 /// What stands there until a hub has told of its agents, without a word of
@@ -646,4 +652,31 @@ fn add(app: &Rc<App>, form: &Rc<Form>) {
             app.run(commands[at]);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use mphant_desk::SetUpStep;
+
+    use super::*;
+
+    #[test]
+    fn the_first_start_lists_what_can_be_used_or_set_up() {
+        let row = |name: &str, ready, set_up| HarnessRow {
+            name: name.into(),
+            ready,
+            set_up,
+            ..HarnessRow::default()
+        };
+        let agents = [
+            row("claude", true, None),
+            row("codex", false, Some(SetUpStep::Install)),
+            row("gemini", false, None),
+        ];
+        let ids = |rows: Vec<Row>| rows.into_iter().map(|row| row.id).collect::<Vec<_>>();
+        let listed = ids(within_reach("m", &agents));
+        assert_eq!(listed, ["agent:m:claude", "agent:m:codex"]);
+        // The hub has not said yet.
+        assert_eq!(ids(within_reach("m", &[])), ids(usual_agents()));
+    }
 }

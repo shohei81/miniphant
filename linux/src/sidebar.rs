@@ -70,7 +70,7 @@ fn slot(icon: &Icon) -> gtk::Box {
     slot
 }
 
-/// A line of the list, as it is drawn.
+/// What a line of the list says.
 #[derive(Debug, Clone, PartialEq)]
 enum Item {
     Header {
@@ -92,6 +92,31 @@ enum Item {
     Session(Box<Session>),
 }
 
+impl Item {
+    /// Whether the widget that draws this one can draw `now`.
+    fn goes_on_as(&self, now: &Self) -> bool {
+        match (self, now) {
+            (Self::Session(old), Self::Session(new)) => {
+                old.session == new.session && old.control == new.control
+            }
+            _ => self == now,
+        }
+    }
+}
+
+/// For each of the lines there are `now`, which of those `before` goes on as
+/// it: a session's does whatever it says, and wherever it stands.
+fn kept(before: &[&Item], now: &[Item]) -> Vec<Option<usize>> {
+    let mut free: Vec<usize> = (0..before.len()).collect();
+    now.iter()
+        .map(|item| {
+            let mut old = free.iter();
+            let at = old.position(|at| before[*at].goes_on_as(item))?;
+            Some(free.remove(at))
+        })
+        .collect()
+}
+
 /// A session's row: its agent's mark, its name, after its number where
 /// another is just like it, its title, and one trailing slot for what it is
 /// doing, or else its age. Below, what matters now.
@@ -107,56 +132,34 @@ struct Session {
     status: Status,
     age: Option<String>,
     offline: bool,
-    /// It can be ended from here.
-    ends: bool,
+    /// This computer may rename and end it.
+    control: bool,
 }
 
-impl Session {
-    /// The row with the button that ends the session over its end, there
-    /// while the pointer is on it, and a menu.
-    fn with_ways(&self, app: &Rc<App>, row: &gtk::Button) -> gtk::Box {
-        let whole = widgets::hbox(0);
-        whole.add_css_class("session-row");
-        let over = gtk::Overlay::new();
-        over.set_hexpand(true);
-        over.set_child(Some(row));
-        whole.append(&over);
-        let mut menu = Vec::new();
-        if self.ends {
-            let title = tr("End session", "セッションを終了");
-            whole.add_css_class("ends");
-            let end = icon::button("x", 14, title);
-            for class in ["icon", "small", "end"] {
-                end.add_css_class(class);
-            }
-            end.set_focusable(false);
-            end.set_halign(gtk::Align::End);
-            end.set_valign(gtk::Align::Start);
-            let (weak, session) = (Rc::downgrade(app), self.session.clone());
-            end.connect_clicked(move |_| {
-                // The row goes with it: not while the button is at work.
-                let (weak, session) = (weak.clone(), session.clone());
-                gtk::glib::idle_add_local_once(move || {
-                    if let Some(app) = weak.upgrade() {
-                        app.click(mphant_desk::Click::End { session });
-                    }
-                });
-            });
-            over.add_overlay(&end);
-            let target = Target::Session(self.session.clone()).encode();
-            menu.push(MenuItem::new("x", title, "win.end-session", target).danger());
-        }
-        menu.push(MenuItem::new(
-            "undo-2",
-            tr("Open what ended last again", "最後に終了したものを開き直す"),
-            "win.run",
-            "session.reopen",
-        ));
-        widgets::context_menu(&whole, menu);
-        whole
-    }
+/// What draws a session, for as long as it is listed: its menu hangs from it,
+/// and its button may be held down while what it says changes.
+struct Row {
+    session: SessionRef,
+    /// The row, and over its end the button that ends the session.
+    whole: gtk::Box,
+    button: gtk::Button,
+    content: gtk::Box,
+    icon: Icon,
+    number: gtk::Label,
+    name: gtk::Label,
+    title: gtk::Label,
+    spinner: Icon,
+    dot: gtk::Box,
+    age: gtk::Label,
+    note: gtk::Label,
+    end: gtk::Button,
+    /// It can be ended now.
+    ends: Cell<bool>,
+    pointer: gtk::EventControllerMotion,
+}
 
-    fn row(&self) -> gtk::Button {
+impl Row {
+    fn new(app: &Rc<App>, item: &Session) -> Rc<Self> {
         let button = gtk::Button::new();
         button.add_css_class("row");
         button.add_css_class("session");
@@ -164,58 +167,167 @@ impl Session {
         let content = widgets::vbox(0);
         content.set_valign(gtk::Align::Center);
         let first = widgets::hbox(8);
-        first.append(&slot(&Icon::new(&self.icon, icon::SMALL)));
-        if let Some(number) = &self.number {
-            first.append(&widgets::label(number, &["quiet"]));
-        }
-        let name = widgets::label(&self.name, &["name"]);
+        let icon = Icon::new(&item.icon, icon::SMALL);
+        first.append(&slot(&icon));
+        let number = widgets::label("", &["quiet"]);
+        first.append(&number);
+        let name = widgets::label("", &["name"]);
         name.set_ellipsize(gtk::pango::EllipsizeMode::End);
         first.append(&name);
-        let title = widgets::label(&self.title, &["quiet"]);
+        let title = widgets::label("", &["quiet"]);
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
         title.set_hexpand(true);
         first.append(&title);
         let trailing = widgets::hbox(0);
         trailing.add_css_class("slot");
         trailing.set_valign(gtk::Align::Center);
-        let (mark, says): (Option<gtk::Widget>, _) = match self.status {
-            Status::Working => (Some(Icon::spinner().upcast()), tr("working", "作業中")),
-            Status::Blocked => (
-                Some(widgets::dot().upcast()),
-                tr("waits for you", "あなたを待っています"),
-            ),
-            Status::Done => {
-                let dot = widgets::dot();
-                dot.add_css_class("unseen");
-                (Some(dot.upcast()), tr("finished", "完了"))
-            }
-            Status::Idle | Status::Unknown => (None, self.age.as_deref().unwrap_or_default()),
-        };
         // What it holds stands at its end; the slot itself never grows.
         trailing.append(&widgets::spacer());
-        trailing.append(&mark.unwrap_or_else(|| widgets::label(says, &["quiet"]).upcast()));
+        let spinner = Icon::spinner();
+        trailing.append(&spinner);
+        let dot = widgets::dot();
+        trailing.append(&dot);
+        let age = widgets::label("", &["quiet"]);
+        trailing.append(&age);
         first.append(&trailing);
         content.append(&first);
-        if let Some(note) = &self.note {
-            let line = widgets::label(note, &["now"]);
-            line.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            line.set_single_line_mode(true);
-            content.append(&line);
-            button.add_css_class("two");
-        }
-        set_class(&content, "dimmed", self.offline);
+        let note = widgets::label("", &["now"]);
+        note.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        note.set_single_line_mode(true);
+        content.append(&note);
         button.set_child(Some(&content));
-        button.set_tooltip_text(Some(&self.detail));
-        let parts = [
-            self.name.as_str(),
-            icon::meaning(&self.icon),
-            says,
-            self.note.as_deref().unwrap_or_default(),
-        ];
-        let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-        widgets::name(&button, &parts.join(", "));
-        button
+
+        let whole = widgets::hbox(0);
+        whole.add_css_class("session-row");
+        let over = gtk::Overlay::new();
+        over.set_hexpand(true);
+        over.set_child(Some(&button));
+        whole.append(&over);
+        let end = icon::button("x", 14, tr("End session", "セッションを終了"));
+        for class in ["icon", "small", "end"] {
+            end.add_css_class(class);
+        }
+        end.set_focusable(false);
+        end.set_halign(gtk::Align::End);
+        end.set_valign(gtk::Align::Start);
+        let (weak, session) = (Rc::downgrade(app), item.session.clone());
+        end.connect_clicked(move |_| {
+            // The row goes with it: not while the button is at work.
+            let (weak, session) = (weak.clone(), session.clone());
+            gtk::glib::idle_add_local_once(move || {
+                if let Some(app) = weak.upgrade() {
+                    app.click(mphant_desk::Click::End { session });
+                }
+            });
+        });
+        over.add_overlay(&end);
+        widgets::context_menu(&whole, session_menu(&item.session, item.control));
+
+        let pointer = gtk::EventControllerMotion::new();
+        whole.add_controller(pointer.clone());
+        let row = Rc::new(Self {
+            session: item.session.clone(),
+            whole,
+            button,
+            content,
+            icon,
+            number,
+            name,
+            title,
+            spinner,
+            dot,
+            age,
+            note,
+            end,
+            ends: Cell::new(false),
+            pointer,
+        });
+        let weak = Rc::downgrade(&row);
+        row.pointer.connect_contains_pointer_notify(move |_| {
+            if let Some(row) = weak.upgrade() {
+                row.show_end();
+            }
+        });
+        row.show(item);
+        row
     }
+
+    fn show(&self, item: &Session) {
+        self.icon.set(&item.icon);
+        let number = item.number.as_deref().unwrap_or_default();
+        desk::set_or_hide(&self.number, number);
+        self.name.set_text(&item.name);
+        self.title.set_text(&item.title);
+        let age = item.age.as_deref().unwrap_or_default();
+        let (says, age) = match item.status {
+            Status::Working => (tr("working", "作業中"), ""),
+            Status::Blocked => (tr("waits for you", "あなたを待っています"), ""),
+            Status::Done => (tr("finished", "完了"), ""),
+            Status::Idle | Status::Unknown => (age, age),
+        };
+        self.spinner.set_visible(item.status == Status::Working);
+        let has_dot = matches!(item.status, Status::Blocked | Status::Done);
+        self.dot.set_visible(has_dot);
+        set_class(&self.dot, "unseen", item.status == Status::Done);
+        desk::set_or_hide(&self.age, age);
+        let note = item.note.as_deref().unwrap_or_default();
+        desk::set_or_hide(&self.note, note);
+        set_class(&self.button, "two", !note.is_empty());
+        set_class(&self.content, "dimmed", item.offline);
+        if self.button.tooltip_text().as_deref() != Some(&item.detail) {
+            self.button.set_tooltip_text(Some(&item.detail));
+        }
+        let parts = [&item.name, icon::meaning(&item.icon), says, note];
+        let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+        widgets::name(&self.button, &parts.join(", "));
+        self.ends.set(item.control && !item.offline);
+        set_class(&self.whole, "ends", self.ends.get());
+        self.show_end();
+    }
+
+    /// The button that ends the session is there only under the pointer: a
+    /// finger on the row's end means the row.
+    fn show_end(&self) {
+        let on_it = self.pointer.contains_pointer();
+        self.end.set_visible(self.ends.get() && on_it);
+    }
+}
+
+/// What there is to do with a session.
+fn session_menu(session: &SessionRef, control: bool) -> Vec<MenuItem> {
+    let target = Target::Session(session.clone()).encode();
+    let mut items = vec![MenuItem::new(
+        "columns-2",
+        tr("Open beside", "横に開く"),
+        "win.open-beside",
+        &target,
+    )];
+    if control {
+        let rename = tr("Rename…", "名前を変更…");
+        items.push(MenuItem::new(
+            "pencil",
+            rename,
+            "win.rename-session",
+            &target,
+        ));
+        let end = tr("End session", "セッションを終了");
+        items.push(MenuItem::new("x", end, "win.end-session", &target).danger());
+    }
+    items.push(MenuItem::new(
+        "undo-2",
+        tr("Open what ended last again", "最後に終了したものを開き直す"),
+        "win.run",
+        "session.reopen",
+    ));
+    items
+}
+
+/// A line of the list with what draws it.
+struct Line {
+    item: Item,
+    widget: gtk::Widget,
+    /// Of a session.
+    row: Option<Rc<Row>>,
 }
 
 pub struct Sidebar {
@@ -228,8 +340,7 @@ pub struct Sidebar {
     right: Cell<bool>,
     list: gtk::Box,
     scroller: gtk::ScrolledWindow,
-    drawn: RefCell<Vec<Item>>,
-    rows: RefCell<Vec<(SessionRef, gtk::Button)>>,
+    lines: RefCell<Vec<Line>>,
     /// How much of the agents' limits is used, on one machine.
     usage: gtk::Grid,
     used: RefCell<Vec<EngineUsage>>,
@@ -329,8 +440,7 @@ impl Sidebar {
             right: Cell::new(false),
             list,
             scroller,
-            drawn: RefCell::default(),
-            rows: RefCell::default(),
+            lines: RefCell::default(),
             usage,
             used: RefCell::default(),
             commands: [new, past, phone, settings],
@@ -373,16 +483,25 @@ impl Sidebar {
         current: Option<&SessionRef>,
     ) {
         let items = items(&app.state.borrow().machines, shown);
-        if *self.drawn.borrow() != items {
-            self.draw(app, &items);
-            self.drawn.replace(items);
+        let is_drawn = {
+            let lines = self.lines.borrow();
+            lines.iter().map(|line| &line.item).eq(&items)
+        };
+        if !is_drawn {
+            self.draw(app, items);
         }
-        for (session, row) in self.rows.borrow().iter() {
-            let on = Some(session) == current;
-            let cursor = shown.focused && Some(session) == shown.cursor.as_ref();
-            set_class(row, "selected", on);
-            set_class(row, "cursor", cursor);
-            row.update_state(&[gtk::accessible::State::Selected(Some(on))]);
+        for row in self
+            .lines
+            .borrow()
+            .iter()
+            .filter_map(|line| line.row.as_ref())
+        {
+            let on = Some(&row.session) == current;
+            let cursor = shown.focused && Some(&row.session) == shown.cursor.as_ref();
+            set_class(&row.button, "selected", on);
+            set_class(&row.button, "cursor", cursor);
+            row.button
+                .update_state(&[gtk::accessible::State::Selected(Some(on))]);
         }
         self.show_usage(app, current);
         self.commands[2].button.set_visible(shown.add_phone);
@@ -456,74 +575,105 @@ impl Sidebar {
                 return;
             };
             let wanted = sidebar.revealed.borrow().clone();
-            let rows = sidebar.rows.borrow();
-            let row = rows
-                .iter()
-                .find(|(session, _)| Some(session) == wanted.as_ref());
-            let Some(bounds) = row.and_then(|(_, row)| row.compute_bounds(&sidebar.list)) else {
-                return;
+            let bounds = {
+                let lines = sidebar.lines.borrow();
+                let mut rows = lines.iter().filter_map(|line| line.row.as_ref());
+                let row = rows.find(|row| Some(&row.session) == wanted.as_ref());
+                row.and_then(|row| row.button.compute_bounds(&sidebar.list))
             };
+            let Some(bounds) = bounds else { return };
             let place = sidebar.scroller.vadjustment();
             let top = f64::from(bounds.y());
             place.clamp_page(top, top + f64::from(bounds.height()));
         });
     }
 
-    fn draw(self: &Rc<Self>, app: &Rc<App>, items: &[Item]) {
-        widgets::clear(&self.list);
-        let mut rows = Vec::new();
-        for item in items {
-            let widget: gtk::Widget = match item {
-                Item::Header {
-                    machine,
-                    title,
-                    detail,
-                    local,
-                    away,
-                } => header(machine, title, detail, *local, *away).upcast(),
-                Item::Note { text, failed } => {
-                    let line = widgets::text(text, &[if *failed { "error" } else { "detail" }]);
-                    line.add_css_class("list-note");
-                    line.set_lines(4);
-                    line.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                    line.upcast()
+    fn draw(self: &Rc<Self>, app: &Rc<App>, items: Vec<Item>) {
+        let before = self.lines.take();
+        let kept = kept(
+            &before.iter().map(|line| &line.item).collect::<Vec<_>>(),
+            &items,
+        );
+        let mut before: Vec<Option<Line>> = before.into_iter().map(Some).collect();
+        let lines: Vec<Line> = items
+            .into_iter()
+            .zip(kept)
+            .map(|(item, kept)| {
+                let Some(line) = kept.and_then(|at| before[at].take()) else {
+                    return self.line(app, item);
+                };
+                if let (Item::Session(now), Some(row)) = (&item, &line.row)
+                    && line.item != item
+                {
+                    row.show(now);
                 }
-                Item::Connecting => {
-                    let line = widgets::loading_line(tr("Connecting", "接続しています"));
-                    line.add_css_class("list-note");
-                    line.upcast()
-                }
-                Item::ConnectAgain(machine) => {
-                    let title = tr("Connect it again", "もう一度接続");
-                    let button = widgets::small_pill(title, Pill::Normal);
-                    button.set_focusable(false);
-                    button.set_action_name(Some("win.connect-again"));
-                    button.set_action_target_value(Some(&machine.to_variant()));
-                    button.set_halign(gtk::Align::Start);
-                    button.set_margin_start(38);
-                    button.set_margin_top(6);
-                    button.set_margin_bottom(6);
-                    button.upcast()
-                }
-                Item::AddAgain => {
-                    let button = widgets::small_pill(tr("Add again", "もう一度追加"), Pill::Normal);
-                    runs(app, &button, "machine.add");
-                    button.set_halign(gtk::Align::Start);
-                    button.set_margin_start(38);
-                    button.set_margin_bottom(6);
-                    button.upcast()
-                }
-                Item::Session(item) => {
-                    let row = item.row();
-                    self.listen(app, &row, &item.session);
-                    let whole = item.with_ways(app, &row);
-                    rows.push((item.session.clone(), row));
-                    whole.upcast()
-                }
-            };
-            self.list.append(&widget);
+                Line { item, ..line }
+            })
+            .collect();
+        for gone in before.into_iter().flatten() {
+            self.list.remove(&gone.widget);
         }
-        self.rows.replace(rows);
+        let mut above: Option<gtk::Widget> = None;
+        for Line { widget, .. } in &lines {
+            if widget.parent().is_none() {
+                self.list.insert_child_after(widget, above.as_ref());
+            } else if widget.prev_sibling() != above {
+                self.list.reorder_child_after(widget, above.as_ref());
+            }
+            above = Some(widget.clone());
+        }
+        self.lines.replace(lines);
+    }
+
+    fn line(self: &Rc<Self>, app: &Rc<App>, item: Item) -> Line {
+        let mut row = None;
+        let widget: gtk::Widget = match &item {
+            Item::Header {
+                machine,
+                title,
+                detail,
+                local,
+                away,
+            } => header(machine, title, detail, *local, *away).upcast(),
+            Item::Note { text, failed } => {
+                let line = widgets::text(text, &[if *failed { "error" } else { "detail" }]);
+                line.add_css_class("list-note");
+                line.set_lines(4);
+                line.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                line.upcast()
+            }
+            Item::Connecting => {
+                let line = widgets::loading_line(tr("Connecting", "接続しています"));
+                line.add_css_class("list-note");
+                line.upcast()
+            }
+            Item::ConnectAgain(machine) => {
+                let title = tr("Connect it again", "もう一度接続");
+                let button = widgets::small_pill(title, Pill::Normal);
+                button.set_focusable(false);
+                button.set_action_name(Some("win.connect-again"));
+                button.set_action_target_value(Some(&machine.to_variant()));
+                button.set_halign(gtk::Align::Start);
+                button.set_margin_start(38);
+                button.set_margin_top(6);
+                button.set_margin_bottom(6);
+                button.upcast()
+            }
+            Item::AddAgain => {
+                let button = widgets::small_pill(tr("Add again", "もう一度追加"), Pill::Normal);
+                runs(app, &button, "machine.add");
+                button.set_halign(gtk::Align::Start);
+                button.set_margin_start(38);
+                button.set_margin_bottom(6);
+                button.upcast()
+            }
+            Item::Session(item) => {
+                let new = Row::new(app, item);
+                self.listen(app, &new.button, &item.session);
+                row.insert(new).whole.clone().upcast()
+            }
+        };
+        Line { item, widget, row }
     }
 
     /// A click opens a session where the keyboard is; with Ctrl, beside it.
@@ -736,9 +886,55 @@ fn items(machines: &[Machine], shown: &mphant_desk::Sidebar) -> Vec<Item> {
                 status: model::status(session.status),
                 age: session.active_at.map(model::age_of),
                 offline: !machine.connected(),
-                ends: machine.connected() && machine.control,
+                control: machine.control,
             }))
         }));
     }
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(id: &str, note: &str) -> Session {
+        Session {
+            session: SessionRef {
+                machine: "m".into(),
+                session: id.into(),
+            },
+            icon: "agent-claude".into(),
+            number: None,
+            name: "src".into(),
+            title: String::new(),
+            note: Some(note.into()),
+            detail: String::new(),
+            status: Status::Working,
+            age: None,
+            offline: false,
+            control: true,
+        }
+    }
+
+    #[test]
+    fn a_sessions_row_stays_while_what_it_says_changes() {
+        let row = |id, note| Item::Session(Box::new(session(id, note)));
+        let none = || Item::Note {
+            text: "No sessions".into(),
+            failed: false,
+        };
+        let before = [none(), row("1", "3 s"), row("2", "8 s"), none()];
+        let before: Vec<&Item> = before.iter().collect();
+        let same = [none(), row("1", "4 s"), row("2", "9 s"), none()];
+        assert_eq!(kept(&before, &same), [Some(0), Some(1), Some(2), Some(3)]);
+        // Others come, go and move around it.
+        let moved = [row("3", ""), row("2", "9 s"), Item::Connecting, none()];
+        assert_eq!(kept(&before, &moved), [None, Some(2), None, Some(0)]);
+        // Its menu has other lines then.
+        let watched = Item::Session(Box::new(Session {
+            control: false,
+            ..session("1", "4 s")
+        }));
+        assert_eq!(kept(&before, &[watched]), [None]);
+    }
 }

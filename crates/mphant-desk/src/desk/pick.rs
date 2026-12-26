@@ -250,6 +250,15 @@ impl Desk {
                     name: (!name.is_empty()).then(|| name.into()),
                 });
             }
+            Asks::Comment { ref to, .. } if self.info(to).is_none() => {
+                // What is written stays, to be taken elsewhere.
+                self.over = Some(Over::Prompt(prompt));
+                let text = self.tr(
+                    "The session this is for has ended",
+                    "送り先のセッションは終了しました",
+                );
+                self.say(text, true);
+            }
             Asks::Comment { to, quote } => self.add_quote(to, quote, prompt.text.trim()),
         }
     }
@@ -396,12 +405,16 @@ impl Desk {
                 return;
             }
         };
-        let chosen = (picker.chosen > 0)
-            .then(|| picker.rows.get(picker.chosen).map(|row| row.go.clone()))
-            .flatten();
+        // `<C-d>` ends the chosen session, so no other one takes its place by
+        // itself. After that one is gone the next is chosen.
+        let ends = matches!(picker.kind, Kind::Sessions);
+        let place = picker.chosen;
+        let chosen = picker.rows.get(place).filter(|_| ends || place > 0);
+        let chosen = chosen.map(|row| row.go.clone());
         self.list(&mut picker, None);
         let at = chosen.and_then(|go| picker.rows.iter().position(|row| row.go == go));
-        picker.chosen = at.unwrap_or(0);
+        let last = picker.rows.len().saturating_sub(1);
+        picker.chosen = at.unwrap_or(if ends { place.min(last) } else { 0 });
         self.complete_quietly(&mut picker);
         self.over = Some(Over::Picker(picker));
     }

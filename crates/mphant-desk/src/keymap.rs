@@ -79,7 +79,10 @@ impl Keymap {
             keys.iter().filter_map(|(keys, command)| {
                 let keys = key::read(keys, Some(config.leader));
                 debug_assert!(keys.is_ok(), "{keys:?}");
-                Some((keys.ok()?, *command))
+                let keys = keys.ok()?;
+                // What the user bound beside an agent holds here too.
+                let is_free = config.normal.iter().all(|(taken, _)| *taken != keys);
+                is_free.then_some((keys, *command))
             })
         };
         reading.extend(more(command::READING));

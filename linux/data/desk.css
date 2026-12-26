@@ -447,7 +447,7 @@ button.desk-answer.danger .desk-row-text {
 }
 
 button.desk-run {
-  min-height: 24px;
+  min-height: 28px;
   min-width: 0;
   padding: 0 6px;
   border-radius: 8px;

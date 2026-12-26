@@ -60,7 +60,7 @@ impl Desk {
                     view: self.view(pane),
                     focused: id == focus,
                     part: self.part(pane),
-                    starting: pane.starting,
+                    starting: pane.starting.is_some(),
                     problem: pane.problem.clone(),
                     block,
                     step,
@@ -87,6 +87,7 @@ impl Desk {
         };
         let (before, after) = tabs.split_at(self.first_tab.min(tabs.len()));
         let alike = self.alike();
+        let heard: Vec<_> = self.heard().collect();
         Shown {
             mode,
             tabs_before: count(before),
@@ -113,7 +114,7 @@ impl Desk {
                                 .zip(machine)
                                 .and_then(|(info, of)| alike.mark(of, info)),
                             icon: icon::agent(info.and_then(|info| info.agent.as_deref())),
-                            note: self.note(&session),
+                            note: self.note(&session, heard.contains(&&session)),
                             added,
                             removed,
                             session,
@@ -162,7 +163,7 @@ impl Desk {
     }
 
     fn part(&self, pane: &Pane) -> Part {
-        if self.is_chat(pane) || pane.draft.is_some() {
+        if self.is_chat(pane) || self.draft_ahead(pane).is_some() {
             return if self.popup(pane).is_some() {
                 Part::Terminal
             } else if pane.reading || !self.has_composer(pane) {
@@ -236,6 +237,25 @@ impl Desk {
         used
     }
 
+    /// The sessions whose terminals the app keeps, if they were on show yet:
+    /// it tells what changes in them.
+    fn heard(&self) -> impl Iterator<Item = &SessionRef> {
+        let tabs = self.tabs_used().into_iter();
+        let windows = tabs.flat_map(|tab| self.layout.windows_of(tab));
+        windows.filter_map(|window| self.panes[&window].terminal())
+    }
+
+    pub(super) fn is_heard(&self, session: &SessionRef) -> bool {
+        self.heard().any(|heard| heard == session)
+    }
+
+    /// The session itself is on the screen.
+    pub(super) fn is_on_show(&self, session: &SessionRef) -> bool {
+        let (windows, _) = self.layout.shown();
+        let mut contents = windows.iter().map(|(id, _)| &self.panes[id].content);
+        contents.any(|content| matches!(content, Content::Session(shown) if shown == session))
+    }
+
     fn tabs(&self) -> Vec<Tab> {
         let used = self.tabs_used();
         let room = self.tabs_room.unwrap_or(usize::MAX);
@@ -247,10 +267,9 @@ impl Desk {
                     .into_iter()
                     .filter_map(|window| {
                         let pane = &self.panes[&window];
-                        let session = match &pane.content {
-                            Content::Session(session) => session,
-                            _ => pane.under.as_ref()?,
-                        };
+                        // Steps stand over no session where their window was
+                        // split.
+                        let session = pane.terminal().or(pane.content.steps_of())?;
                         Some(Held {
                             window,
                             session: session.clone(),
@@ -297,7 +316,7 @@ impl Desk {
             ..Head::default()
         };
         let detail = match &pane.content {
-            Content::Empty if pane.starting => {
+            Content::Empty if pane.starting.is_some() => {
                 return Head {
                     detail: self.tr("starting…", "開始しています…").into(),
                     ..named(
@@ -359,7 +378,7 @@ impl Desk {
                 name: self.tr("Sessions", "セッション").into(),
                 ..Head::default()
             }
-        } else if pane.content == Content::Empty && !pane.starting {
+        } else if self.is_free() {
             Head::default()
         } else {
             self.head(pane)

@@ -134,7 +134,7 @@ fn branch() -> (gtk::Box, gtk::Label) {
 }
 
 /// Sets a label's text and hides it while there is none.
-fn set_or_hide(label: &gtk::Label, text: &str) {
+pub fn set_or_hide(label: &gtk::Label, text: &str) {
     if label.text() != text {
         label.set_text(text);
     }

@@ -13,8 +13,9 @@ use super::{Callback, label};
 use crate::l10n::tr;
 
 /// What there is to do in an empty window, the likeliest first.
-const COMMANDS: [&str; 6] = [
+const COMMANDS: [&str; 7] = [
     "agent.new",
+    "session.resume",
     "terminal.new",
     "session.find",
     "agent.waiting",

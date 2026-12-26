@@ -64,7 +64,7 @@ final class DeskModel {
     @ObservationIgnored private var followed: Set<SessionRef> = []
     @ObservationIgnored private var machines: [DeskMachine] = []
     @ObservationIgnored private var connected: Set<UUID> = []
-    /// The conversations as the desk has them.
+    /// The conversations on show, as the desk has them.
     @ObservationIgnored private var handed: [SessionRef: [DeskBlock]] = [:]
     @ObservationIgnored private var saved = ""
     @ObservationIgnored private var saving: Task<Void, Never>?
@@ -304,9 +304,11 @@ final class DeskModel {
     /// The conversation of a session as its window shows it. Of a long one only
     /// what changed goes to the desk.
     func setBlocks(_ blocks: [DeskBlock], of ref: SessionRef) {
-        let before = handed[ref] ?? []
-        let same = zip(before, blocks).prefix { $0 == $1 }.count
-        guard same < max(before.count, blocks.count) else { return }
+        let before = handed[ref]
+        let same = zip(before ?? [], blocks).prefix { $0 == $1 }.count
+        // The first time also that there are none: the desk may have some from
+        // when it was on show before.
+        guard same < max(before?.count ?? 1, blocks.count) else { return }
         handed[ref] = blocks
         carryOut(
             desk.setBlocks(
@@ -615,10 +617,10 @@ final class DeskModel {
             command(on: session) {
                 try await $0.setModel(session: session.session, model: model, effort: effort)
             }
-        case .takeAlong(let window, let session):
+        case .takeAlong(let draft, let session):
             command(on: session) { [weak self] machine in
                 let path = try await machine.writeConversation(session: session.session)
-                self?.desk.tookAlong(window: window, path: path)
+                self?.desk.tookAlong(draft: draft, path: path)
                 self?.refresh()
             }
         case .listConversations(let machine):
@@ -867,23 +869,35 @@ final class DeskModel {
     }
 
     private func chooseFiles(for window: UInt32) {
-        guard let main = MiniphantApp.window else { return }
+        // The window may show another message by the time they are chosen.
+        guard let main = MiniphantApp.window, let message = message(in: window) else { return }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.prompt = L10n.now.t("Attach", "添付")
         panel.beginSheetModal(for: main) { [weak self] response in
             guard response == .OK else { return }
-            self?.attach(panel.urls.map(ComposerDrop.file), to: window)
+            self?.attach(panel.urls.map(ComposerDrop.file), to: message)
         }
     }
 
-    /// Brings files to the machine of the window's session, for the message
-    /// that is being written.
+    /// Files that were dropped on a window's composer.
     func attach(_ files: [ComposerDrop], to window: UInt32) {
-        guard case .session(let session, _) = shown.windows.first(where: { $0.id == window })?.view,
+        if let message = message(in: window) { attach(files, to: message) }
+    }
+
+    /// The message that is being written in a window, and where it goes.
+    private func message(in window: UInt32) -> (draft: UInt64, machine: HubSession)? {
+        guard let window = shown.windows.first(where: { $0.id == window }),
+            case .session(let session, _) = window.view, let composer = window.composer,
             let machine = app.machine(id: session.machine)
-        else { return }
+        else { return nil }
+        return (composer.draft, machine)
+    }
+
+    /// Brings files to the machine a message goes to, and attaches them to it.
+    private func attach(_ files: [ComposerDrop], to message: (draft: UInt64, machine: HubSession)) {
+        let (draft, machine) = message
         Task {
             for file in files {
                 let name = file.name
@@ -897,7 +911,7 @@ final class DeskModel {
                     let path = try await machine.upload(name: name, data: data)
                     await Pictures.keep(data, machine: machine.id.uuidString, path: path)
                     desk.attached(
-                        window: window, name: name, path: path, size: UInt64(data.count))
+                        draft: draft, name: name, path: path, size: UInt64(data.count))
                 } catch {
                     desk.say(text: "\(name): \(error.userMessage)", error: true)
                 }
@@ -1101,6 +1115,7 @@ final class DeskModel {
             })
         guard wanted != followed else { return }
         for ref in followed.subtracting(wanted) {
+            handed[ref] = nil
             // Kept while the connection is away: it is followed again then.
             guard let machine = app.machine(id: ref.machine), machine.state == .connected else {
                 continue

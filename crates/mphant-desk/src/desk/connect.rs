@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::run::Where;
-use super::{Content, Desk, Over};
+use super::{Desk, Over};
 use crate::key::{Code, Key};
 use crate::picker::{Candidate, Go, Kind, Picker, Row};
 use crate::{
@@ -725,15 +725,17 @@ impl Desk {
             }
             return;
         };
-        let pane = self.pane();
-        let is_free = pane.content == Content::Empty && !pane.starting;
-        let place = if is_free { Where::Here } else { Where::Below };
+        let place = if self.is_free() {
+            Where::Here
+        } else {
+            Where::Below
+        };
         self.over = None;
         let Some(window) = self.window_for(place) else {
             self.adding = None;
             return;
         };
-        self.occupy(window, None, None);
+        let window = self.occupy(window, None, None).window;
         if let Some(adding) = &mut self.adding {
             adding.in_terminal = true;
             out.push(Effect::RunInTerminal {

@@ -14,11 +14,15 @@ let conversationDocument = "conversation"
 /// changes its height because it scrolled, may never come to rest.
 @MainActor
 final class ConversationScroll {
-    /// A row to bring on show, as soon as it is drawn.
-    struct Goal {
+    struct Row {
         let seq: UInt64
         /// A step, and not the block that begins with it.
         var step = false
+    }
+
+    /// A row to bring on show, as soon as it is drawn.
+    struct Goal {
+        let row: Row
         /// From its first line on, else in the middle; nowhere when all of it
         /// is on show already.
         var top = false
@@ -34,9 +38,18 @@ final class ConversationScroll {
     private var blocks: [UInt64: CGRect] = [:]
     private var steps: [UInt64: CGRect] = [:]
     fileprivate weak var view: NSScrollView? { didSet { laidOut() } }
-    /// How high the document was when more was to be drawn above.
-    private var before: CGFloat?
     private var goal: Goal?
+    /// What was last given to be drawn.
+    private var drawing = DrawnRows()
+    /// The row that stays where it is, whatever is drawn or grows above it,
+    /// and how far it is from the top of what is on show.
+    private var held: (row: Row, down: CGFloat)?
+    /// Other rows are drawn, and where they are is not known yet.
+    private var settles = false
+    /// It scrolls to stay where it is.
+    private var holds = false
+    /// How much further a key scrolls once more is drawn there.
+    private var rest: CGFloat = 0
 
     // MARK: - Where it is
 
@@ -58,6 +71,26 @@ final class ConversationScroll {
         return nearest(steps, within: 0) ?? nearest(blocks, within: .infinity)
     }
 
+    /// What is read: the last row that begins above the middle.
+    private var reading: Row? {
+        let middle = shown.midY
+        func last(_ frames: [UInt64: CGRect]) -> (seq: UInt64, top: CGFloat)? {
+            frames.lazy.filter { $0.value.minY <= middle }.max { $0.value.minY < $1.value.minY }
+                .map { ($0.key, $0.value.minY) }
+        }
+        let block = last(blocks)
+        // A block of steps begins where its first one does.
+        if let step = last(steps), step.top >= block?.top ?? step.top {
+            return Row(seq: step.seq, step: true)
+        }
+        return block.map { Row(seq: $0.seq) }
+    }
+
+    /// What is drawn is to be around this row.
+    var centre: UInt64? { (held?.row ?? reading)?.seq }
+
+    private func frame(of row: Row) -> CGRect? { (row.step ? steps : blocks)[row.seq] }
+
     /// A row was laid out there; nowhere once it is gone.
     func put(block seq: UInt64, at frame: CGRect?) {
         blocks[seq] = frame
@@ -70,7 +103,8 @@ final class ConversationScroll {
     }
 
     private func arrived(_ seq: UInt64) {
-        guard goal?.seq == seq else { return }
+        if held?.row.seq == seq { hold() }
+        guard goal?.row.seq == seq else { return }
         // The rows around it are laid out in the same pass.
         DispatchQueue.main.async { [weak self] in self?.settle() }
     }
@@ -78,17 +112,19 @@ final class ConversationScroll {
     // MARK: - Going somewhere
 
     func toEnd() {
-        (atEnd, goal, before) = (true, nil, nil)
+        (atEnd, goal, rest) = (true, nil, 0)
         move(to: .infinity)
     }
 
     func toTop() {
-        (atEnd, goal, before) = (false, nil, nil)
+        (atEnd, goal, rest) = (false, nil, 0)
         move(to: -.infinity)
+        // Whatever is drawn there now, the top is on show.
+        held = nil
     }
 
     func reveal(_ goal: Goal) {
-        atEnd = false
+        (atEnd, held, rest) = (false, nil, 0)
         self.goal = goal
         settle()
     }
@@ -96,36 +132,84 @@ final class ConversationScroll {
     /// Whether that moved anything: not where nothing is left to scroll.
     func scroll(by distance: CGFloat) -> Bool {
         // A rest of a point or two shows nothing new.
-        guard move(to: shown.minY + distance, least: Space.x4) else { return false }
+        let start = shown.minY
+        guard move(to: start + distance, least: Space.x4) else { return false }
+        let part = drawing.part
+        let left = start + distance - shown.minY
         userScrolled()
+        if left > 0 ? part.to != nil : part.from != drawing.rows.first { rest = left }
         return true
     }
 
-    /// More is about to be drawn above what is on show, which stays in place.
-    func holdPlace() { before = height }
-
     private func settle() {
-        guard let goal, let frame = (goal.step ? steps : blocks)[goal.seq] else { return }
+        guard let goal, let frame = frame(of: goal.row) else { return }
         self.goal = nil
-        if frame.minY >= shown.minY, frame.maxY <= shown.maxY { return }
-        let isTall = frame.height > shown.height
-        move(to: goal.top || isTall ? frame.minY : frame.midY - shown.height / 2)
+        if frame.minY < shown.minY || frame.maxY > shown.maxY {
+            let isTall = frame.height > shown.height
+            move(to: goal.top || isTall ? frame.minY : frame.midY - shown.height / 2)
+        }
+        keep(goal.row)
+    }
+
+    // MARK: - Staying where it is
+
+    /// This is about to be laid out; what is on show is still from before.
+    /// `chosen`: the row the cursor is on, `row`: the one a row is in now.
+    fileprivate func draws(_ now: DrawnRows, chosen: Row?, row: (Row) -> Row) {
+        guard now != drawing else { return }
+        if now.open != drawing.open {
+            // What the user opens or closes begins where it did.
+            if let chosen { keep(chosen) }
+        } else {
+            noticeEnd()
+        }
+        drawing = now
+        held = held.map { (row($0.row), $0.down) }
+        settles = true
+        // By then all of it is laid out.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            settles = false
+            noticeEnd()
+            if rest != 0 { _ = scroll(by: rest) }
+        }
+    }
+
+    /// From now on this row stays where it is.
+    private func keep(_ row: Row?) {
+        guard let row, let frame = frame(of: row) else { return }
+        held = (row, frame.minY - shown.minY)
+    }
+
+    private func hold() {
+        guard !atEnd, let held, let frame = frame(of: held.row) else { return }
+        holds = true
+        move(to: frame.minY - held.down, least: 0)
+        holds = false
+    }
+
+    /// Something scrolled it: a key, the wheel, or a selection that is drawn
+    /// out of the window.
+    fileprivate func moved() {
+        if !holds, !settles { keep(reading) }
+    }
+
+    /// The end is followed once it is on show, whatever brought it there.
+    private func noticeEnd() {
+        if !settles, goal == nil, drawing.part.to == nil, below <= 0 { atEnd = true }
     }
 
     /// The document or the view around it has another size.
     fileprivate func laidOut() {
-        if let before, height != before {
-            self.before = nil
-            move(to: shown.minY + height - before)
-        } else if atEnd {
-            move(to: .infinity)
-        }
+        noticeEnd()
+        if atEnd { move(to: .infinity) } else { hold() }
     }
 
     fileprivate func userScrolled() {
-        goal = nil
+        (goal, rest) = (nil, 0)
+        keep(reading)
         // Within a line or two counts as at the end.
-        atEnd = below <= Space.x48
+        atEnd = drawing.part.to == nil && below <= Space.x48
         onScroll?()
     }
 
@@ -148,10 +232,18 @@ final class ConversationScroll {
 /// `ConversationScroll` and tells it of every change.
 struct ConversationScrollProbe: NSViewRepresentable {
     let scroll: ConversationScroll
+    let drawing: DrawnRows
+    /// The row the cursor is on.
+    let chosen: ConversationScroll.Row?
+    /// The row that one is in now.
+    let row: (ConversationScroll.Row) -> ConversationScroll.Row
     let onScroll: () -> Void
 
     func makeNSView(context: Context) -> Probe { Probe(scroll) }
-    func updateNSView(_ probe: Probe, context: Context) { scroll.onScroll = onScroll }
+    func updateNSView(_ probe: Probe, context: Context) {
+        scroll.onScroll = onScroll
+        scroll.draws(drawing, chosen: chosen, row: row)
+    }
 
     final class Probe: NSView {
         private let scroll: ConversationScroll
@@ -175,6 +267,10 @@ struct ConversationScrollProbe: NSViewRepresentable {
                     self, selector: #selector(laidOut), name: NSView.frameDidChangeNotification,
                     object: resized)
             }
+            view.contentView.postsBoundsChangedNotifications = true
+            center.addObserver(
+                self, selector: #selector(moved), name: NSView.boundsDidChangeNotification,
+                object: view.contentView)
             center.addObserver(
                 self, selector: #selector(scrolled), name: NSScrollView.didLiveScrollNotification,
                 object: view)
@@ -182,20 +278,29 @@ struct ConversationScrollProbe: NSViewRepresentable {
         }
 
         @objc private func laidOut() { scroll.laidOut() }
+        @objc private func moved() { scroll.moved() }
         @objc private func scrolled() { scroll.userScrolled() }
     }
 }
 
+/// The rows of a conversation, by their numbers, and which are drawn.
+struct DrawnRows: Equatable {
+    var rows: [UInt64] = []
+    var part = DrawnPart(from: 0)
+    /// The blocks and steps the user opened.
+    var open: [UInt64] = []
+}
+
 /// The part of a long conversation that is drawn, by the numbers of its first
-/// and last message: what is on show and some pages around it. The rest is
-/// drawn as one comes near it. Rows are never guessed at, so nothing moves
-/// while one reads.
+/// and last row: what is on show and a page around it, which moves along as
+/// one comes near its edge. Rows are never guessed at, so nothing moves while
+/// one reads.
 struct DrawnPart: Equatable {
     var from: UInt64
     /// None for up to the end, also as that moves on.
     var to: UInt64?
 
-    /// How many rows are drawn at first, and added at an edge one comes near:
+    /// How many rows are drawn at first, and to each side of what is read:
     /// more than a window shows.
     static let page = 80
 
@@ -214,24 +319,25 @@ struct DrawnPart: Equatable {
     /// The row of this number, or the folded one it is in, and a page around.
     static func around(_ seq: UInt64, in rows: [UInt64]) -> Self {
         let at = Self.index(of: seq, in: rows)
-        let last = at + page / 2
+        let last = at + page
         return Self(
-            from: rows.isEmpty ? 0 : rows[max(0, at - page / 2)],
-            to: last < rows.count ? rows[last] : nil)
+            from: rows.isEmpty ? 0 : rows[max(0, at - page)],
+            to: last < rows.count - 1 ? rows[last] : nil)
     }
 
     func has(_ seq: UInt64) -> Bool { seq >= from && seq <= to ?? .max }
 
-    /// With a page more above; none when there is nothing.
-    func earlier(in rows: [UInt64]) -> Self? {
-        let at = Self.index(of: from, in: rows)
-        return at > 0 ? Self(from: rows[max(0, at - Self.page)], to: to) : nil
+    /// From the row its first one is in now: steps fold into one.
+    func moved(to rows: [UInt64]) -> Self {
+        rows.isEmpty ? self : Self(from: rows[Self.index(of: from, in: rows)], to: to)
     }
 
-    func later(in rows: [UInt64]) -> Self? {
-        guard let to else { return nil }
-        let last = Self.index(of: to, in: rows) + Self.page
-        return Self(from: from, to: last < rows.count ? rows[last] : nil)
+    /// As long as it is neither too few of these rows for a window nor many
+    /// more than one needs.
+    func suits(_ rows: [UInt64]) -> Bool {
+        let last = to.map { Self.index(of: $0, in: rows) } ?? rows.count - 1
+        let count = last - Self.index(of: from, in: rows) + 1
+        return count <= 3 * Self.page && count >= min(rows.count, Self.page)
     }
 
     private static func index(of seq: UInt64, in rows: [UInt64]) -> Int {

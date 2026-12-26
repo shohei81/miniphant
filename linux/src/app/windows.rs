@@ -15,7 +15,7 @@ use mphant_desk::{
 use mphant_protocol::{Command, ServerMessage, Session, SessionStatus};
 
 use super::App;
-use crate::conversation::{Act, ChatLog, Conversation, Images, file_link};
+use crate::conversation::{Act, Conversation, Images, file_link};
 use crate::desk::empty::EmptyWindow;
 use crate::desk::head::{self, WindowHead};
 use crate::desk::icon::{self, Icon};
@@ -180,6 +180,8 @@ impl App {
                 .iter()
                 .any(|w| w.id == *id && session_of(w).is_none())
         });
+        // Before those on show are asked for: the hub has room for so many.
+        self.leave_conversations(shown);
         for window in &shown.windows {
             match &window.view {
                 View::Session { session, chat } => {
@@ -220,6 +222,28 @@ impl App {
                 heads.len() - 1
             });
             heads[at].1.show(window, head);
+        }
+    }
+
+    /// Has the hubs send no more of the conversations that are neither on show
+    /// nor of a tab the user was in lately.
+    fn leave_conversations(self: &Rc<Self>, shown: &Shown) {
+        let held = shown.tabs.iter().flat_map(|tab| &tab.held);
+        let on_show = shown.windows.iter().filter_map(|w| match &w.view {
+            View::Session { session, .. } | View::Execution { session } => Some(session),
+            _ => None,
+        });
+        let kept: Vec<&SessionRef> = held.map(|held| &held.session).chain(on_show).collect();
+        let mut left = Vec::new();
+        for machine in &mut self.state.borrow_mut().machines {
+            // One that is away hears of it once it is back.
+            if machine.connected() {
+                let sessions = machine.leave_others(&kept).into_iter();
+                left.extend(sessions.map(|session| (machine.id.clone(), session)));
+            }
+        }
+        for (machine, session) in left {
+            self.call(&machine, Command::LeaveSessionChat { session }, |_, _| {});
         }
     }
 
@@ -872,26 +896,17 @@ impl App {
         })
     }
 
-    /// Reads a session's conversation, once on each of the machine's
-    /// connections: the client follows it from then on.
+    /// Reads a session's conversation, unless it is there or on its way.
     fn follow(self: &Rc<Self>, session: &SessionRef) {
         let generation = {
             let mut state = self.state.borrow_mut();
             let Some(machine) = state.machine_mut(&session.machine) else {
                 return;
             };
-            let generation = machine.generation;
-            let known = machine
-                .chats
-                .get(&session.session)
-                .is_some_and(|log| log.generation == generation && log.failure.is_none());
-            if known || !machine.connected() {
+            if !machine.follow(&session.session) {
                 return;
             }
-            machine
-                .chats
-                .insert(session.session.clone(), ChatLog::loading(generation));
-            generation
+            machine.generation
         };
         let command = Command::SessionChat {
             session: session.session.clone(),

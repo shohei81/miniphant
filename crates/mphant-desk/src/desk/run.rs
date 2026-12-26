@@ -2,6 +2,8 @@
 
 use std::time::Instant;
 
+use super::compose::Draft;
+use super::past::Ended;
 use super::{Content, Desk, Land, Pane, Start, label};
 use crate::layout::Side;
 use crate::picker::Run;
@@ -31,6 +33,10 @@ pub(super) struct New {
     pub resume: Option<String>,
     /// The session whose shell it will be.
     pub parent: Option<SessionRef>,
+    /// Written for it already.
+    pub draft: Option<Draft>,
+    /// What it opens again.
+    pub ended: Option<Ended>,
 }
 
 /// How much of a session's window its shell gets.
@@ -497,14 +503,6 @@ impl Desk {
     /// Closes a window; what it shows goes on. The last one of all stays,
     /// empty.
     pub(super) fn close_window(&mut self, window: WindowId) {
-        if let Some(draft) = self
-            .panes
-            .get_mut(&window)
-            .and_then(|pane| pane.draft.take())
-            && !draft.is_empty()
-        {
-            self.spare = Some(*draft);
-        }
         if self.layout.close(window) {
             self.panes.remove(&window);
         } else {
@@ -513,12 +511,29 @@ impl Desk {
     }
 
     fn clear(&mut self, window: WindowId) {
-        let rows = self.panes.get(&window).and_then(|pane| pane.rows);
-        let pane = Pane {
-            rows,
+        let pane = self.panes.entry(window).or_default();
+        *pane = Pane {
+            rows: pane.rows,
+            awaits: pane.awaits,
             ..Pane::default()
         };
-        self.panes.insert(window, pane);
+    }
+
+    /// The window, under another number while something that was asked for
+    /// under this one is on its way: it must not end up in what comes there
+    /// now.
+    fn renewed(&mut self, window: WindowId) -> WindowId {
+        let awaits = self.panes.get(&window).is_some_and(|pane| pane.awaits)
+            || self.starts.iter().any(|start| start.window == window);
+        if !awaits {
+            return window;
+        }
+        let new = self.layout.renumber(window);
+        if let Some(pane) = self.panes.remove(&window) {
+            let awaits = false;
+            self.panes.insert(new, Pane { awaits, ..pane });
+        }
+        new
     }
 
     fn select_tab(&mut self, tab: usize) {
@@ -535,12 +550,18 @@ impl Desk {
         }
     }
 
-    /// Shows something else in a window.
-    pub(super) fn show(&mut self, window: WindowId, content: Content) {
+    /// Shows something else in a window, and returns its number from now on.
+    pub(super) fn show(&mut self, window: WindowId, content: Content) -> WindowId {
+        // A session takes no text, and its terminal belongs to the number.
+        let window = match content {
+            Content::Text(_) => self.renewed(window),
+            _ => window,
+        };
         self.clear(window);
         if let Some(pane) = self.panes.get_mut(&window) {
             pane.content = content;
         }
+        window
     }
 
     // ── Texts ──────────────────────────────────────────────────────────
@@ -562,7 +583,7 @@ impl Desk {
             Content::Text(_) => pane.under.clone(),
             Content::Empty => None,
         };
-        self.show(window, Content::Text(view.clone()));
+        let window = self.show(window, Content::Text(view.clone()));
         let pane = self.pane_mut();
         pane.under = under;
         pane.land = land;
@@ -696,11 +717,16 @@ impl Desk {
             run,
             resume,
             parent,
+            draft,
+            ended,
         } = new;
         let title = run
             .as_ref()
             .map(|run| self.harness_title(&machine, &run.harness));
-        self.occupy(window, title, parent);
+        let start = self.occupy(window, title, draft);
+        start.parent = parent;
+        start.ended = ended;
+        let window = start.window;
         let vim = run.is_some() && self.config.options.vim;
         let (harness, model, effort) = run.map_or((None, None, None), |run| {
             (Some(run.harness), run.model, run.effort)
@@ -717,36 +743,48 @@ impl Desk {
         });
     }
 
-    /// A session is on its way to a window: an agent of this title, or a
-    /// terminal.
+    /// A session is on its way to a window: an agent of this title, with what
+    /// is written to it already, or a terminal.
     pub(super) fn occupy(
         &mut self,
         window: WindowId,
         title: Option<String>,
-        parent: Option<SessionRef>,
-    ) {
-        let pane = self.panes.entry(window).or_default();
-        let mut old = std::mem::take(pane);
-        pane.rows = old.rows;
-        pane.starting = true;
-        let old_draft = if old.starting { old.draft.take() } else { None };
-        pane.before = if old.starting {
-            old.before
-        } else {
-            (old.content != Content::Empty).then(|| Box::new(old))
+        mut draft: Option<Draft>,
+    ) -> &mut Start {
+        let window = self.renewed(window);
+        let old = self.panes.remove(&window).unwrap_or_default();
+        if title.is_some() && draft.is_none() {
+            // What is written to another one on its way here is for this one
+            // now, unless it was sent.
+            let mut starts = self.starts.iter_mut();
+            let other = starts.find(|start| Some(start.window) == old.starting);
+            draft = other.and_then(|other| other.draft.take_if(|draft| !draft.waits));
+            if draft.is_none() && self.config.options.chat {
+                draft = Some(self.spare.pop().unwrap_or_default());
+            }
+        }
+        if let Some(draft) = &mut draft {
+            draft.editor.insert_near();
+        }
+        let pane = Pane {
+            starting: Some(window),
+            rows: old.rows,
+            harness: title,
+            before: if old.starting.is_some() {
+                old.before
+            } else {
+                (old.content != Content::Empty).then(|| Box::new(old))
+            },
+            ..Pane::default()
         };
-        let draft = old_draft.or_else(|| {
-            let shows = title.is_some() && self.config.options.chat;
-            shows.then(|| {
-                let mut draft = self.spare.take().unwrap_or_default();
-                draft.editor.insert_near();
-                Box::new(draft)
-            })
+        self.panes.insert(window, pane);
+        self.starts.push(Start {
+            window,
+            parent: None,
+            draft,
+            ended: None,
         });
-        let pane = self.panes.entry(window).or_default();
-        pane.draft = draft;
-        pane.harness = title;
-        self.starts.push(Start { window, parent });
+        self.starts.last_mut().expect("one was put there")
     }
 
     pub(super) fn no_conversation(&mut self) {
@@ -777,6 +815,9 @@ impl Desk {
 
     /// Ends a session. Asks once more while it works.
     pub(super) fn end(&mut self, session: SessionRef, out: &mut Vec<Effect>) {
+        if self.machine_problem(&session) {
+            return;
+        }
         let info = self.info(&session);
         let works = info
             .filter(|info| info.status == Status::Working)
@@ -809,9 +850,11 @@ impl Desk {
             return;
         };
         let cwd = self.folder_of(here.as_ref(), &machine);
-        let pane = self.pane();
-        let is_free = pane.content == Content::Empty && !pane.starting;
-        let place = if is_free { Where::Here } else { Where::Below };
+        let place = if self.is_free() {
+            Where::Here
+        } else {
+            Where::Below
+        };
         if let Some(window) = self.window_for(place) {
             let new = New {
                 machine,
@@ -820,6 +863,12 @@ impl Desk {
             };
             self.start(window, new, out);
         }
+    }
+
+    /// Nothing is in the window with the keyboard, nor on its way there.
+    pub(super) fn is_free(&self) -> bool {
+        let pane = self.pane();
+        pane.content == Content::Empty && pane.starting.is_none()
     }
 
     pub(super) fn folder_of(&self, session: Option<&SessionRef>, machine: &str) -> String {
@@ -833,9 +882,10 @@ impl Desk {
     fn toggle_terminal(&mut self, out: &mut Vec<Effect>) {
         let focus = self.layout.focus();
         // It is still on its way.
-        let starts_here = self.starts.iter().any(|start| {
-            start.window == focus && start.parent.is_some() && self.panes[&focus].starting
-        });
+        let starting = self.pane().starting;
+        let mut starts = self.starts.iter();
+        let starts_here =
+            starts.any(|start| Some(start.window) == starting && start.parent.is_some());
         if starts_here {
             return self.close_window(focus);
         }
@@ -859,7 +909,9 @@ impl Desk {
                     self.close_window(focus);
                     self.focus(window);
                 }
-                None => self.show(focus, Content::Session(parent)),
+                None => {
+                    self.show(focus, Content::Session(parent));
+                }
             }
             return;
         }

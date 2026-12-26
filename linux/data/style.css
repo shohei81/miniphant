@@ -357,18 +357,14 @@ button.row.cursor {
 }
 
 /* Under the pointer the button that ends a session is in the place of its
-   mark. It lies over the row, which does not see the pointer there. */
+   mark; without one it is not there at all (src/sidebar.rs). It lies over the
+   row, which does not see the pointer there. */
 .session-row:hover button.row:not(.cursor) {
   background: var(--fill);
 }
 
 .session-row button.end {
-  opacity: 0;
   margin: 4px 5px 0 0;
-}
-
-.session-row:hover button.end {
-  opacity: 1;
 }
 
 .session-row button.end:hover {

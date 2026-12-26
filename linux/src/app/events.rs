@@ -2,18 +2,25 @@
 //! brings.
 
 use std::rc::Rc;
+use std::time::Duration;
 
+use gtk::glib;
 use mphant_client::hosts::HostError;
 use mphant_client::{Error, Notice, Status};
 use mphant_desk::SessionRef;
 use mphant_protocol::Session;
 
 use super::App;
+use crate::conversation::ChatLog;
 use crate::hub::{self, Envelope, Event};
 use crate::l10n::tr;
 use crate::model::{self, Changes, ConnState};
 use crate::notify::{self, Target};
 use crate::sound;
+
+/// A conversation that is sent again is all there once nothing more of it has
+/// come for this long.
+const SETTLED: Duration = Duration::from_millis(60);
 
 impl App {
     pub(super) fn handle(self: &Rc<Self>, (id, generation, event): Envelope) {
@@ -39,7 +46,7 @@ impl App {
                 self.machines_changed();
             }
             Event::Status(Status::Connected) => {
-                machine.state = ConnState::Connected;
+                machine.reached();
                 let control = machine.control;
                 drop(state);
                 if control {
@@ -110,19 +117,20 @@ impl App {
             }
             Event::Chat(session, message) => {
                 let of = machine.session_ref(&session);
-                if let Some(log) = machine.chats.get_mut(&session) {
-                    log.apply(message);
-                }
+                let log = machine.chats.get_mut(&session);
+                let is_shown = log.is_some_and(|log| log.apply(message));
                 drop(state);
-                self.chat_changed(&of);
+                if is_shown {
+                    self.chat_changed(&of);
+                }
             }
             Event::ChatCleared(session) => {
                 let of = machine.session_ref(&session);
-                if let Some(log) = machine.chats.get_mut(&session) {
-                    log.clear();
-                }
+                let begins = machine.chats.get_mut(&session).is_some_and(ChatLog::clear);
                 drop(state);
-                self.chat_changed(&of);
+                if begins {
+                    self.settle_soon(of);
+                }
             }
             Event::NoticesSeen(notices) => {
                 drop(state);
@@ -170,6 +178,27 @@ impl App {
         }
     }
 
+    /// Shows a conversation that is sent again once it is all there.
+    fn settle_soon(self: &Rc<Self>, session: SessionRef) {
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local(SETTLED, move || {
+            let Some(app) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let is_there = app
+                .state
+                .borrow_mut()
+                .machine_mut(&session.machine)
+                .and_then(|machine| machine.chats.get_mut(&session.session))
+                .is_none_or(ChatLog::settle);
+            if !is_there {
+                return glib::ControlFlow::Continue;
+            }
+            app.chat_changed(&session);
+            glib::ControlFlow::Break
+        });
+    }
+
     /// Tells the desk what the machines are now.
     pub(super) fn machines_changed(self: &Rc<Self>) {
         let machines: Vec<mphant_desk::Machine> = self
@@ -180,14 +209,9 @@ impl App {
             .filter(|machine| machine.shown)
             .map(crate::model::Machine::for_desk)
             .collect();
-        // The desk forgets what was said in the others.
-        self.handed.borrow_mut().retain(|session, _| {
-            let mut machines = machines.iter().filter(|machine| machine.connected);
-            machines.any(|machine| {
-                let mut sessions = machine.sessions.iter();
-                machine.id == session.machine && sessions.any(|known| known.id == session.session)
-            })
-        });
+        self.handed
+            .borrow_mut()
+            .retain(|session, _| model::remembers(&machines, session));
         let response = self.desk.borrow_mut().set_machines(machines);
         self.respond(response);
         self.changed();

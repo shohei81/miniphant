@@ -43,7 +43,12 @@ sleep 0.5
 key j l
 sleep 0.5
 shot light 1
-key h
+# The one the desktop does not have, too.
+key l
+sleep 0.5
+shot dark 1
+holds "the app wears the other theme" "$config" '^theme = "dark"'
+key h h
 sleep 0.5
 holds "the theme is as it was" "$config" '^theme = "system"'
 key j h

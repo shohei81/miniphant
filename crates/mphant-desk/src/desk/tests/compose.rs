@@ -411,8 +411,9 @@ fn files_go_along_with_the_message() {
         app.clicks(Click::Attach { window: 1 }),
         [Effect::Attach { window: 1 }]
     );
-    app.desk.attached(1, "a.png", "/tmp/up/a.png", 2048);
-    app.desk.attached(1, "b.png", "/tmp/up/b.png", 10);
+    app.desk
+        .attached(app.draft(), "a.png", "/tmp/up/a.png", 2048);
+    app.desk.attached(app.draft(), "b.png", "/tmp/up/b.png", 10);
     let first = Attachment {
         name: "a.png".into(),
         path: "/tmp/up/a.png".into(),
@@ -434,8 +435,8 @@ fn files_go_along_with_the_message() {
 #[test]
 fn backspace_in_the_empty_field_takes_the_last_file_back() {
     let mut app = App::writing();
-    app.desk.attached(1, "a.png", "/tmp/up/a.png", 1);
-    app.desk.attached(1, "b.pdf", "/tmp/up/b.pdf", 1);
+    app.desk.attached(app.draft(), "a.png", "/tmp/up/a.png", 1);
+    app.desk.attached(app.draft(), "b.pdf", "/tmp/up/b.pdf", 1);
     app.writes("x");
     app.got();
     app.keys("<BS>");
@@ -454,6 +455,56 @@ fn backspace_in_the_empty_field_takes_the_last_file_back() {
 }
 
 #[test]
+fn a_file_belongs_to_the_message_it_was_added_to() {
+    let mut app = App::writing();
+    app.desk.chats.insert(mac("3"), true);
+    app.writes("what is this?");
+    let first = app.draft();
+    // The user goes on in the same window before it is brought there.
+    app.desk.open(mac("3"));
+    assert_ne!(app.draft(), first);
+    app.desk.attached(first, "a.png", "/up/a.png", 1);
+    assert_eq!(app.written().1, [""; 0]);
+    app.desk.open(mac("1"));
+    assert_eq!(app.written().1, ["/up/a.png"]);
+
+    // One for an agent on its way goes along with it, also when that fails.
+    app.keys("<Esc><Space>an<CR>");
+    let window = app.focus();
+    let next = app.draft();
+    app.desk.attached(next, "b.png", "/up/b.png", 1);
+    app.desk.failed(window, "no omp");
+    app.desk.attached(next, "c.png", "/up/c.png", 1);
+    assert_eq!(app.written().1, ["/up/a.png"]);
+    app.keys("<Space>an<CR>");
+    assert_eq!(app.written().1, ["/up/b.png", "/up/c.png"]);
+    app.desk.opened(app.focus(), mac("9"));
+    app.desk.attached(next, "d.png", "/up/d.png", 1);
+    assert_eq!(app.written().1, ["/up/b.png", "/up/c.png", "/up/d.png"]);
+
+    // A session that ended has its message too.
+    app.ends(mac("1"));
+    app.desk.attached(first, "e.png", "/up/e.png", 1);
+    app.runs("session.reopen");
+    assert_eq!(app.written().1, ["/up/a.png", "/up/e.png"]);
+}
+
+#[test]
+fn a_file_for_an_answer_is_written_into_it_while_there_is_one() {
+    let mut app = asking();
+    let mut asked = question("q1");
+    asked.choices[1].writes = true;
+    app.desk.set_question(&mac("1"), Some(asked));
+    app.keys("2");
+    let answer = app.draft();
+    app.desk.attached(answer, "a.png", "/up/a.png", 1);
+    assert_eq!(app.field(), "/up/a.png ");
+    app.terminal(&mac("1"), info(input(26, 28, false)));
+    app.desk.attached(answer, "b.png", "/up/b.png", 1);
+    assert_eq!(app.written(), (String::new(), Vec::new()));
+}
+
+#[test]
 fn a_file_opens_beside_the_conversation() {
     let mut app = App::writing();
     let open = |path: &str| Click::Attachment {
@@ -469,7 +520,7 @@ fn a_file_opens_beside_the_conversation() {
 #[test]
 fn drafts_with_files_come_back_those_of_older_versions_too() {
     let mut app = App::writing();
-    app.desk.attached(1, "a.png", "/tmp/up/a.png", 7);
+    app.desk.attached(app.draft(), "a.png", "/tmp/up/a.png", 7);
     let saved = app.desk.save();
     let size = |saved: &str| {
         let desk = Desk::new(Some(saved));
@@ -591,6 +642,130 @@ fn an_agent_can_be_written_to_while_it_starts() {
         app.terminal(&mac("9"), info(None)),
         [Effect::Send { .. }]
     ));
+}
+
+/// `fix the tests` waits for an agent that starts in window 1.
+fn waiting() -> App {
+    let mut app = App::new();
+    app.keys("<Space>an<CR>");
+    app.writes("fix the tests");
+    assert_eq!(app.keys("<CR>"), []);
+    app
+}
+
+#[test]
+fn a_message_reaches_its_agent_wherever_the_user_has_gone() {
+    let sent = |app: &App| match &app.effects[..] {
+        [Effect::Send { session, text }] => *session == mac("9") && text == "fix the tests",
+        [] => false,
+        other => panic!("{other:?}"),
+    };
+    let mut app = waiting();
+    app.clicks(Click::Session {
+        session: mac("2"),
+        split: false,
+    });
+    app.desk.opened(1, mac("9"));
+    assert_eq!(app.views(), ["2*"]);
+    // Its machine does not list it yet.
+    app.machines(machines());
+    assert!(!sent(&app));
+    app.lists("9");
+    assert!(sent(&app), "its hub waits until it is there");
+    app.lists("10");
+    assert!(!sent(&app), "once");
+
+    // Listed first, and in a window that was closed.
+    let mut app = waiting();
+    app.runs("tab.new");
+    app.clicks(Click::CloseWindow { window: 1 });
+    app.lists("9");
+    app.desk.opened(1, mac("9"));
+    app.keys("j");
+    assert!(sent(&app));
+
+    // Its terminal is let go before it is there.
+    let mut app = waiting();
+    app.desk.opened(1, mac("9"));
+    app.lists("9");
+    let starting = TerminalInfo {
+        starting: true,
+        ..info(None)
+    };
+    app.terminal(&mac("9"), starting);
+    for _ in 0..7 {
+        app.runs("tab.new");
+        assert!(!sent(&app));
+    }
+    app.runs("tab.new");
+    assert!(sent(&app));
+}
+
+#[test]
+fn a_message_waits_while_an_agent_out_of_sight_asks_something() {
+    let mut app = waiting();
+    app.desk.open(mac("2"));
+    app.desk.opened(1, mac("9"));
+    let mut machines = machines();
+    let mut info = machines[0].sessions[0].clone();
+    info.id = "9".into();
+    info.status = Status::Blocked;
+    machines[0].sessions.push(info);
+    app.machines(machines);
+    assert_eq!(app.effects, [Effect::AskQuestion(mac("9"))]);
+    app.status_of(&mac("9"), Status::Idle);
+    assert!(matches!(&app.effects[..], [Effect::Send { .. }]));
+}
+
+#[test]
+fn what_is_written_and_not_sent_stays_with_its_agent() {
+    let mut app = App::new();
+    app.keys("<Space>an<CR>");
+    app.writes("half a thought");
+    app.desk.open(mac("2"));
+    app.desk.opened(1, mac("9"));
+    app.lists("9");
+    assert_eq!(app.effects, []);
+    app.desk.open(mac("9"));
+    assert_eq!(app.field(), "half a thought");
+}
+
+#[test]
+fn a_message_goes_to_another_agent_only_when_the_user_sends_it() {
+    let mut app = waiting();
+    app.desk.failed(1, "no omp");
+    app.keys("<Space>an<CR>");
+    app.desk.opened(1, mac("9"));
+    assert_eq!(app.terminal(&mac("9"), info(input(26, 28, false))), []);
+    assert_eq!(app.field(), "fix the tests");
+
+    // One that was sent goes to its own agent, not to the next one here.
+    let mut app = waiting();
+    app.keys("<Esc><Space>an<CR>");
+    assert_eq!(app.field(), "");
+    app.desk.opened(1, mac("9"));
+    app.lists("9");
+    assert!(matches!(
+        &app.effects[..],
+        [Effect::Send { session, .. }] if *session == mac("9")
+    ));
+}
+
+#[test]
+fn what_was_written_for_several_that_failed_is_all_there() {
+    let mut app = App::new();
+    app.keys("<Space>an<CR>");
+    app.writes("first");
+    let first = app.focus();
+    app.keys("<Esc><Space><Tab><Tab><Space>an<CR>");
+    app.writes("second");
+    let second = app.focus();
+    app.desk.failed(first, "no omp");
+    app.desk.failed(second, "no omp");
+    app.keys("<Space>an<CR>");
+    assert_eq!(app.field(), "second");
+    app.keys("<Esc><Space><Tab><Tab><Space>an<CR>");
+    assert_eq!(app.field(), "first");
 }
 
 #[test]

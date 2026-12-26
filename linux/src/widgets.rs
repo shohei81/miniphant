@@ -164,7 +164,15 @@ fn menu(items: Vec<MenuItem>) -> gtk::Popover {
         list.append(&button);
     }
     popover.set_child(Some(&list));
+    popover.connect_closed(give_keyboard_back);
     popover
+}
+
+/// Something that opened over the window, and had the keyboard, has closed:
+/// the next key is for what had it before.
+pub fn give_keyboard_back(from: &impl IsA<gtk::Widget>) {
+    // Only fails in a window that is not the app's.
+    let _ = from.activate_action("win.focus", None);
 }
 
 /// Shows a menu on a right click on a widget.

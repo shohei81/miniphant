@@ -46,7 +46,7 @@ struct ConversationView: View {
                     cursor: ConversationCursor(window), move: model.desk.moves[window.id],
                     execution: execution, actions: actions
                 )
-                .equatable()
+                .of(ref)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -56,7 +56,7 @@ struct ConversationView: View {
                 model.desk.click(.window(window: window.id, part: .reading))
             }
         )
-        .onChange(of: entries.map(\.block), initial: true) { _, blocks in
+        .onChange(of: known.blocks, initial: true) { _, blocks in
             model.desk.setBlocks(blocks, of: ref)
         }
         .onChange(of: [chat.messages.count, running ? 1 : 0]) {
@@ -110,10 +110,13 @@ private final class KnownEntries {
     private var messages: [ChatMessage] = []
     private var running = false
     private var entries: [Entry] = []
+    /// What the desk knows of them.
+    private(set) var blocks: [DeskBlock] = []
 
     func entries(of messages: [ChatMessage], running: Bool) -> [Entry] {
         if messages != self.messages || running != self.running {
             entries = Entry.grouping(messages, running: running, known: entries)
+            blocks = entries.map(\.block)
             (self.messages, self.running) = (messages, running)
         }
         return entries
@@ -173,8 +176,13 @@ struct ConversationColumn: View, Equatable {
             && one.execution == other.execution
     }
 
+    /// Drawn anew only when something of it changed, and for each session from
+    /// its end on: where another one was scrolled to says nothing about it.
+    func of(_ session: SessionRef) -> some View { equatable().id(session) }
+
     var body: some View {
-        let drawn = part ?? .end(of: rows)
+        let rows = rows
+        let drawn = drawn(of: rows)
         GeometryReader { pane in
             ScrollView {
                 VStack(spacing: 0) {
@@ -195,7 +203,7 @@ struct ConversationColumn: View, Equatable {
                             }
                         }
                     }
-                    .readingColumn()
+                    .readingColumn(centre: pane.size.width)
                     .padding(.top, execution ? Space.x20 : Space.x14)
                     .padding(.bottom, execution ? Space.x16 : 0)
                     Color.clear.frame(height: Size.line)
@@ -207,13 +215,20 @@ struct ConversationColumn: View, Equatable {
                 )
                 .coordinateSpace(.named(conversationDocument))
                 .overlayScrollers()
-                .background(ConversationScrollProbe(scroll: scroll, onScroll: scrolled))
+                .background(
+                    ConversationScrollProbe(
+                        scroll: scroll,
+                        drawing: DrawnRows(rows: rows, part: drawn, open: open),
+                        chosen: chosen, row: row(of:), onScroll: scrolled))
             }
             .clipped()
         }
-        .onChange(of: rows) {
+        .onChange(of: DrawnRows(rows: rows, open: open)) { old, now in
             // At the end the rows that went out of sight are let go.
-            if scroll.atEnd { part = nil }
+            guard !scroll.atEnd else { return part = nil }
+            guard !drawn.suits(rows) else { return }
+            let centre = old.open == now.open ? scroll.centre : chosen?.seq
+            part = .around(centre ?? drawn.from, in: rows)
         }
         .onChange(of: sent) { _, now in
             // What was just sent is looked at, wherever one was.
@@ -222,9 +237,9 @@ struct ConversationColumn: View, Equatable {
         .onChange(of: cursor.opened + cursor.whole) {
             // What a step opened to is read from its start.
             guard let step = cursor.step, cursor.opened.contains(step) else { return }
-            keep(drawn)
+            part = drawn
             DispatchQueue.main.async {
-                scroll.reveal(.init(seq: step, step: true, top: true))
+                scroll.reveal(.init(row: .init(seq: step, step: true), top: true))
             }
         }
         .onChange(of: move) { _, move in
@@ -237,6 +252,24 @@ struct ConversationColumn: View, Equatable {
     /// The rows there are, by their numbers: a message, a folded line, a step.
     private var rows: [UInt64] {
         entries.flatMap { isOpen($0) ? $0.block.steps.map(\.seq) : [$0.id] }
+    }
+
+    /// The blocks and steps the user opened.
+    private var open: [UInt64] { cursor.unfolded + cursor.opened + cursor.whole }
+
+    /// The row the cursor is on.
+    private var chosen: ConversationScroll.Row? {
+        cursor.step.map { .init(seq: $0, step: true) } ?? cursor.block.map { .init(seq: $0) }
+    }
+
+    private func drawn(of rows: [UInt64]) -> DrawnPart {
+        part?.moved(to: rows) ?? .end(of: rows)
+    }
+
+    /// The row that one is in now: a step may have been folded since.
+    private func row(of row: ConversationScroll.Row) -> ConversationScroll.Row {
+        guard let entry = entries.last(where: { $0.id <= row.seq }) else { return row }
+        return row.step && isOpen(entry) ? row : .init(seq: entry.id)
     }
 
     /// Its steps are on show.
@@ -278,11 +311,6 @@ struct ConversationColumn: View, Equatable {
 
     // MARK: - Moving through it
 
-    /// The user reads here: what is drawn stays, and grows at the edges.
-    private func keep(_ drawn: DrawnPart) {
-        if part == nil { part = drawn }
-    }
-
     private func toEnd() {
         part = nil
         scroll.toEnd()
@@ -292,12 +320,13 @@ struct ConversationColumn: View, Equatable {
         switch goal {
         case .reveal(let seq):
             if entries.last?.id == seq || entries.last?.lastStep == seq { return toEnd() }
-            let drawn = part ?? .end(of: rows)
+            let rows = rows
+            let drawn = drawn(of: rows)
             part = drawn.has(seq) ? drawn : .around(seq, in: rows)
             // A step is meant only when it is not all of its block.
             let block = entries.last { $0.id <= seq }?.id ?? seq
             let isStep = cursor.step == seq
-            scroll.reveal(.init(seq: isStep ? seq : block, step: isStep))
+            scroll.reveal(.init(row: .init(seq: isStep ? seq : block, step: isStep)))
         case .by(.top):
             part = .start(of: rows)
             scroll.toTop()
@@ -314,17 +343,17 @@ struct ConversationColumn: View, Equatable {
         }
     }
 
-    /// Draws more where one comes near an edge, and tells the desk which block
-    /// is in the middle now.
+    /// Has the drawn part move along where one comes near its edge, and tells
+    /// the desk which block is in the middle now.
     private func scrolled() {
-        let near = scroll.shown.height
-        let drawn = part ?? .end(of: rows)
-        if !scroll.atEnd || drawn.to != nil { keep(drawn) }
-        if scroll.above < near, let more = drawn.earlier(in: rows) {
-            scroll.holdPlace()
-            part = more
-        } else if scroll.below < near, let more = drawn.later(in: rows) {
-            part = more
+        if !scroll.atEnd {
+            let near = scroll.shown.height
+            let rows = rows
+            let drawn = drawn(of: rows)
+            let isNear =
+                scroll.above < near && drawn.from != rows.first
+                || scroll.below < near && drawn.to != nil
+            part = isNear ? .around(scroll.centre ?? drawn.from, in: rows) : drawn
         }
         guard let seq = scroll.middle, seq != cursor.step ?? cursor.block else { return }
         actions.scrolled(seq)
@@ -654,9 +683,14 @@ private struct FoldLine: View {
 }
 
 extension View {
-    /// Centres the view in the reading column, whose width follows the space
-    /// it is offered (`Layout.column`).
-    fileprivate func readingColumn() -> some View { modifier(ReadingColumn()) }
+    /// Centres the view in the reading column of a window this wide.
+    fileprivate func readingColumn(centre: CGFloat) -> some View {
+        let column = CGFloat(LayoutRules.Layout.column(centre: Double(centre)))
+        return frame(maxWidth: column)
+            .environment(\.readingColumn, column)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Space.x24)
+    }
 }
 
 private struct ReadingColumnKey: EnvironmentKey {
@@ -668,23 +702,5 @@ extension EnvironmentValues {
     var readingColumn: CGFloat {
         get { self[ReadingColumnKey.self] }
         set { self[ReadingColumnKey.self] = newValue }
-    }
-}
-
-private struct ReadingColumn: ViewModifier {
-    @ViewState private var centre: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        let column = CGFloat(LayoutRules.Layout.column(centre: Double(centre)))
-        content
-            .frame(maxWidth: column)
-            .environment(\.readingColumn, column)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, Space.x24)
-            .onGeometryChange(for: CGFloat.self) {
-                $0.size.width
-            } action: {
-                centre = $0
-            }
     }
 }

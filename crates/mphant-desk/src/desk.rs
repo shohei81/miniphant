@@ -98,6 +98,11 @@ pub struct Desk {
     conversations: HashMap<String, Vec<Conversation>>,
     /// What ended, the last one first, to open again.
     ended: VecDeque<Ended>,
+    /// The agents there were when the app was closed, until their machine has
+    /// said which are left.
+    known: Vec<Ended>,
+    /// Opened a moment ago; their machine need not list them yet.
+    fresh: HashSet<SessionRef>,
     /// Sessions the user ended here, until their machine lists them no more.
     closing: HashSet<SessionRef>,
     /// The harness started last.
@@ -108,8 +113,9 @@ pub struct Desk {
 
     /// What is written to each agent and not sent.
     drafts: HashMap<SessionRef, Draft>,
-    /// Written for a session that did not start, for the next one.
-    spare: Option<Draft>,
+    /// Written for sessions that did not start, the last one last, for the
+    /// next ones.
+    spare: Vec<Draft>,
     agent_commands: HashMap<SessionRef, Vec<AgentCommand>>,
     /// What can be added, as the app found it.
     nearby: Vec<Nearby>,
@@ -198,11 +204,13 @@ struct Pane {
     /// What the session was called while an agent ran in it, to say what
     /// has ended.
     agent: Option<String>,
-    /// The session was opened a moment ago; its machine need not list it
-    /// yet.
-    fresh: bool,
-    starting: bool,
+    /// A session is on its way here: its [`Start::window`].
+    starting: Option<WindowId>,
+    /// So is a text the app was asked for.
+    awaits: bool,
     problem: Option<String>,
+    /// The session that ended here, which `problem` offers to open again.
+    was: Option<SessionRef>,
     /// What stood here before a session was started, in case it fails.
     before: Option<Box<Pane>>,
     /// The messages of a conversation have the keyboard, not the terminal
@@ -232,8 +240,6 @@ struct Pane {
     rows: Option<u32>,
     /// The title of the agent that was started here.
     harness: Option<String>,
-    /// What is written to it before it is there.
-    draft: Option<Box<Draft>>,
     /// The text in the agent's own field was taken into the composer, or
     /// there was none.
     adopted: bool,
@@ -269,6 +275,14 @@ impl Pane {
         self.block = place.block;
         self.step = place.step;
         self.unfolded = place.unfolded;
+    }
+
+    /// The session whose terminal is here, or below the text.
+    fn terminal(&self) -> Option<&SessionRef> {
+        match &self.content {
+            Content::Session(session) => Some(session),
+            _ => self.under.as_ref(),
+        }
     }
 
     fn showing(content: Content) -> Self {
@@ -315,11 +329,17 @@ struct Terminal {
     own: Option<Box<Draft>>,
 }
 
+/// A session on its way.
 #[derive(Debug)]
 struct Start {
+    /// Where it was started, which no other start has. The window may be gone.
     window: WindowId,
     /// The session whose shell it will be.
     parent: Option<SessionRef>,
+    /// What is written to the agent before it is there.
+    draft: Option<Draft>,
+    /// What it opens again.
+    ended: Option<Ended>,
 }
 
 #[derive(Debug)]
@@ -383,6 +403,8 @@ struct Saved {
     drafts: Vec<(SessionRef, SavedDraft)>,
     #[serde(default)]
     ended: VecDeque<Ended>,
+    #[serde(default)]
+    known: Vec<Ended>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -415,6 +437,7 @@ impl Desk {
                 sidebar: true,
                 drafts: Vec::new(),
                 ended: VecDeque::new(),
+                known: Vec::new(),
             });
         let Saved {
             layout, mut panes, ..
@@ -474,6 +497,8 @@ impl Desk {
             first_tab: 0,
             conversations: HashMap::new(),
             ended: saved.ended,
+            known: saved.known,
+            fresh: HashSet::new(),
             closing: HashSet::new(),
             harness: saved.harness,
             memory: saved.memory,
@@ -482,7 +507,7 @@ impl Desk {
                 .into_iter()
                 .map(|(session, draft)| (session, draft.into()))
                 .collect(),
-            spare: None,
+            spare: Vec::new(),
             agent_commands: HashMap::new(),
             nearby: Vec::new(),
             ssh_hosts: Vec::new(),
@@ -548,6 +573,7 @@ impl Desk {
             sidebar: self.sidebar.visible,
             drafts,
             ended: self.ended.clone(),
+            known: self.known(),
         };
         serde_json::to_string(&saved).expect("the layout is plain data")
     }
@@ -600,34 +626,28 @@ impl Desk {
         let listed = self.listed();
         let before = std::mem::replace(&mut self.machines, machines);
         self.remember_ended(&before);
+        self.fresh
+            .retain(|session| info_in(&self.machines, session).is_none());
         for pane in self.panes.values_mut() {
             let Some(session) = pane.content.session() else {
                 continue;
             };
             let now = info_in(&self.machines, session);
-            pane.fresh &= now.is_none();
             if let Some(info) = now.or_else(|| info_in(&before, session)) {
                 pane.agent = agent_label(info);
             }
         }
-        let gone = |session: &SessionRef, fresh: bool| -> bool {
+        let gone = |session: &SessionRef| -> bool {
             match self.machines.iter().find(|m| m.id == session.machine) {
                 Some(machine) => {
                     machine.connected
-                        && !fresh
+                        && !self.fresh.contains(session)
                         && machine.sessions.iter().all(|s| s.id != session.session)
                 }
                 // It was unpaired, if it was there at all.
                 None => before.iter().any(|m| m.id == session.machine),
             }
         };
-        let fresh: HashSet<SessionRef> = self
-            .panes
-            .values()
-            .filter(|pane| pane.fresh)
-            .filter_map(|pane| pane.content.session().cloned())
-            .collect();
-        let gone = |session: &SessionRef| gone(session, fresh.contains(session));
         self.terminals.retain(|session, _| !gone(session));
         self.blocks.retain(|session, _| !gone(session));
         self.details.retain(|session, _| !gone(session));
@@ -738,8 +758,8 @@ impl Desk {
         }
         let session = self.panes.get(&window);
         let session = session.and_then(|pane| pane.content.session());
-        let is_known = session.is_some_and(|session| self.may_reopen(session));
-        let again = self.keys_of("session.reopen").filter(|_| is_known);
+        let was = session.filter(|session| self.may_reopen(session)).cloned();
+        let again = self.keys_of("session.reopen").filter(|_| was.is_some());
         let Some(pane) = self.panes.get_mut(&window) else {
             return;
         };
@@ -753,7 +773,9 @@ impl Desk {
             };
             *pane = Pane {
                 problem: Some(problem),
+                was,
                 rows: pane.rows,
+                awaits: pane.awaits,
                 ..Pane::default()
             };
         } else {
@@ -815,13 +837,15 @@ impl Desk {
         self.respond(true, out)
     }
 
-    /// Answers [`crate::Effect::Load`] and [`crate::Effect::Freeze`]. Not to
-    /// be called when the window has got another view since.
+    /// Answers [`crate::Effect::Load`] and [`crate::Effect::Freeze`]. A window
+    /// that got another view since has another number too, so that this comes
+    /// to nothing then.
     pub fn set_text(&mut self, window: WindowId, text: Text) {
         let rows = self.rows(window);
         let Some(pane) = self.panes.get_mut(&window) else {
             return;
         };
+        pane.awaits = false;
         match &pane.content {
             Content::Session(_) if pane.frozen => pane.text = Some(Reader::at_end(text, rows)),
             content if content.has_lines() => {
@@ -884,21 +908,26 @@ impl Desk {
         let Some(at) = self.starts.iter().position(|start| start.window == window) else {
             return;
         };
-        if let Some(parent) = self.starts.remove(at).parent {
+        let Start { parent, draft, .. } = self.starts.remove(at);
+        if let Some(parent) = parent {
             self.shells.insert(parent, session.clone());
         }
-        let listed = self.info(&session).is_some();
-        // The user may have started another one here since.
-        let is_last = self.starts.iter().all(|start| start.window != window);
-        if let Some(pane) = self.panes.get_mut(&window)
-            && pane.starting
-            && is_last
-        {
-            if let Some(draft) = pane.draft.take() {
-                self.drafts.insert(session.clone(), *draft);
+        if let Some(draft) = draft {
+            // What is not sent has to be seen, also where agents show their
+            // terminals.
+            if !draft.is_empty() && !self.config.options.chat {
+                self.chats.insert(session.clone(), true);
             }
+            self.drafts.insert(session.clone(), draft);
+        }
+        if self.info(&session).is_none() {
+            self.fresh.insert(session.clone());
+        }
+        // The user may have gone on to something else there.
+        if let Some(pane) = self.panes.get_mut(&window)
+            && pane.starting.is_some()
+        {
             *pane = Pane {
-                fresh: !listed,
                 rows: pane.rows,
                 harness: pane.harness.take(),
                 ..Pane::showing(Content::Session(session))
@@ -910,24 +939,21 @@ impl Desk {
     /// The same when it did not start, and when what
     /// [`crate::Effect::Load`] asked for could not be loaded.
     pub fn failed(&mut self, window: WindowId, problem: &str) {
-        self.starts.retain(|start| start.window != window);
-        let Some(pane) = self.panes.get_mut(&window) else {
-            return self.say(problem, true);
-        };
-        if let Some(draft) = pane.draft.take().filter(|draft| !draft.is_empty()) {
-            self.spare = Some(*draft);
+        if let Some(at) = self.starts.iter().position(|start| start.window == window) {
+            let Start { draft, ended, .. } = self.starts.remove(at);
+            self.keep_unsent(draft, ended);
         }
-        if pane.starting
-            && let Some(before) = pane.before.take()
-        {
-            *pane = *before;
-            self.say(problem, true);
-        } else if pane.starting || pane.text.is_none() && matches!(pane.content, Content::Text(_)) {
-            pane.starting = false;
-            pane.problem = Some(problem.into());
-        } else {
-            self.say(problem, true);
+        if let Some(pane) = self.panes.get_mut(&window) {
+            pane.awaits = false;
+            if let Some(before) = pane.before.take() {
+                *pane = *before;
+            } else if pane.starting.is_some() || pane.text.is_none() && pane.content.has_lines() {
+                pane.starting = None;
+                pane.problem = Some(problem.into());
+                return;
+            }
         }
+        self.say(problem, true);
     }
 
     /// Says something in the status line, e.g. that a command to the hub
@@ -998,7 +1024,7 @@ impl Desk {
         let has_one = match self.info(session) {
             Some(info) => info.chat,
             // Its machine has not listed it yet.
-            None => pane.fresh && pane.harness.is_some(),
+            None => self.fresh.contains(session) && pane.harness.is_some(),
         };
         !pane.frozen
             && has_one
@@ -1031,6 +1057,13 @@ impl Desk {
     fn respond(&mut self, consumed: bool, mut effects: Vec<Effect>) -> Response {
         self.ask_questions(&mut effects);
         self.send_waiting(&mut effects);
+        for effect in &effects {
+            if let Effect::Load { window, .. } | Effect::Freeze { window } = effect
+                && let Some(pane) = self.panes.get_mut(window)
+            {
+                pane.awaits = true;
+            }
+        }
         self.tidy();
         Response {
             consumed,

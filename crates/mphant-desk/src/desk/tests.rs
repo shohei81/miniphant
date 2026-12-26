@@ -14,8 +14,8 @@ mod windows;
 
 use super::*;
 use crate::{
-    Click, Folder, Harness, Held, LineKind, Mode, Part, Picker, PickerRow, Shown, Status, TextLine,
-    Window, key,
+    Click, Folder, Harness, Held, LineKind, Mode, Part, Picker, PickerRow, Shown, Status,
+    StripPart, TextLine, Window, key,
 };
 
 /// The desk with an app around it that does as it is told.
@@ -286,6 +286,43 @@ impl App {
             info.status = status;
             true
         });
+    }
+
+    /// The user ends a session, and its hub does.
+    fn ends(&mut self, session: SessionRef) {
+        self.desk.open(session.clone());
+        self.runs("session.close");
+        self.session(&session, |_| false);
+    }
+
+    /// The agent here hands over to Codex. Where that starts.
+    fn hands_over(&mut self) -> WindowId {
+        let (window, part) = (self.focus(), StripPart::Agent);
+        self.clicks(Click::Run { window, part });
+        self.types("codex");
+        self.keys("<CR>");
+        self.focus()
+    }
+
+    /// `mac` lists another session, which is as `1`.
+    fn lists(&mut self, id: &str) {
+        let mut machines = self.desk.machines.clone();
+        let id = id.into();
+        let info = machines[0].sessions[0].clone();
+        machines[0].sessions.push(SessionInfo { id, ..info });
+        self.machines(machines);
+    }
+
+    /// What is in the composer, and the files that go along.
+    fn written(&self) -> (String, Vec<String>) {
+        let composer = self.window().composer.expect("there is a composer");
+        let files = composer.attachments.into_iter().map(|file| file.path);
+        (composer.text, files.collect())
+    }
+
+    /// The number of the message in the composer.
+    fn draft(&self) -> u64 {
+        self.window().composer.expect("there is a composer").draft
     }
 
     /// All that reached terminals and fields, once.

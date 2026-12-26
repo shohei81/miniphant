@@ -149,10 +149,12 @@ Nothing is lost when you end an agent: it keeps its conversation.
   `Ctrl-d` the one chosen among the sessions, and the button on a row of the
   sidebar that one. Its window goes too; the last one of all shows the session
   you were in before.
-- `<leader>au` opens what ended last again, then the one before it, up to 25. An
-  agent goes on with its conversation, with the model it had and what you had
-  written and not sent; a shell starts anew in its folder. A shell you left with
-  `exit` stays away.
+- `<leader>au` opens what ended last again, then the one before it, up to 25; in
+  a window that says what has ended there, that one. An agent goes on with its
+  conversation, with the model it had, as long as its harness lists it, and what
+  you had written and not sent; a shell starts anew in its folder. A shell you
+  left with `exit` stays away. What ended while the app was closed comes back
+  too.
 - `<leader>fr` lists the earlier conversations of Claude Code, Codex, omp,
   opencode and Grok Build on your machines, also those you had outside of
   Miniphant, the one used last first. Type what it was about, the folder or the
@@ -176,14 +178,16 @@ new ones, as they do when you type `/model` yourself.
 
 Another agent takes the work over: it starts in the same folder, gets the
 conversation so far as a file, and a message to go on with it stands in the
-composer, for you to change and send. The agent that was here stays as it is, in
-the sidebar.
+composer, for you to change and send. Before anything was said it just starts.
+The agent that was here stays as it is, in the sidebar.
 
 ## The composer
 
 The field under a conversation. These keys are not in the configuration file.
 What you write stays with its session until you send it, also when you go
-elsewhere or quit.
+elsewhere or quit. You can write to an agent while it starts: `Enter` then sends
+the message as soon as it is there, wherever you are. When it does not start,
+the message waits in the composer of the next one, for you to send.
 
 **Insert**, where it starts:
 
@@ -278,10 +282,11 @@ They open in the window you are in; `q` goes back to the session.
 **Going through changes.** `c` asks what you have to say to the lines that are
 selected, or to the line the cursor is on, and adds both to your message to the
 agent, with the file and the line numbers. You stay where you are, so one can go
-through a whole diff that way; then `q`, and send the message. It works in files,
-in a folder's list, in the messages and in a shell's text too: from a shell it
-goes to the agent whose shell it is, or to the one in the same folder you were
-with last.
+through a whole diff that way; then `q`, and send the message: an agent that
+showed its terminal shows the conversation then. It works in files, in a
+folder's list, in the messages and in a shell's text too: from a shell it goes
+to the agent whose shell it is, or to the one in the same folder you were with
+last.
 
 Files, changes, a shell's text, the list of keys and conversations are read
 with Vim's motions. Nothing can be edited: ask the agent, or open your editor

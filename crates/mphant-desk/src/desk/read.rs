@@ -94,7 +94,9 @@ impl Desk {
     pub(super) fn close_text(&mut self) {
         let window = self.layout.focus();
         match self.pane_mut().under.take() {
-            Some(session) => self.show(window, Content::Session(session)),
+            Some(session) => {
+                self.show(window, Content::Session(session));
+            }
             None => self.close_window(window),
         }
     }
@@ -260,6 +262,7 @@ impl Desk {
         };
         match self.agent_near() {
             Some(to) if self.machine_problem(&to) => {}
+            Some(to) if !self.info(&to).is_some_and(|info| info.chat) => self.no_conversation(),
             Some(to) => self.prompt(Asks::Comment { to, quote }, String::new()),
             None => {
                 let text = self.tr(
@@ -274,6 +277,8 @@ impl Desk {
     pub(super) fn add_quote(&mut self, to: SessionRef, quote: String, comment: &str) {
         let gap = if comment.is_empty() { "" } else { "\n" };
         self.add_to_draft(to.clone(), &format!("{quote}{gap}{comment}"));
+        // It is seen and sent there.
+        self.chats.insert(to.clone(), true);
         if let Some(text) = &mut self.pane_mut().text {
             text.unselect();
         }
@@ -326,6 +331,9 @@ impl Desk {
             Content::Text(View::File { path, .. }) => {
                 let first = first + 1;
                 let place = place(path, first, first + lines.len() as u32 - 1);
+                if lines.len() > QUOTED {
+                    return Some(place);
+                }
                 let ending = path.rsplit_once('.').map_or("", |(_, ending)| ending);
                 Some(place + &fenced(ending, texts()))
             }
@@ -354,6 +362,9 @@ impl Desk {
                         _ => format!(" {}", line.text),
                     })
                     .collect();
+                if marked.len() > QUOTED {
+                    return Some(place);
+                }
                 Some(place + &fenced("diff", marked.iter().map(String::as_str)))
             }
             Content::Text(View::Files { .. }) => {
@@ -709,9 +720,6 @@ fn place(path: &str, from: u32, to: u32) -> String {
 
 /// Lines as a block of code, whatever they have in them.
 fn fenced<'a>(ending: &str, lines: impl Iterator<Item = &'a str> + Clone) -> String {
-    if lines.clone().nth(QUOTED).is_some() && !ending.is_empty() {
-        return String::new();
-    }
     let ticks = |line: &str| line.len() - line.trim_start_matches('`').len();
     let longest = lines.clone().map(|line| ticks(line.trim_start())).max();
     let fence = "`".repeat(longest.unwrap_or(0).max(2) + 1);

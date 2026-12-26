@@ -31,12 +31,12 @@ tried is at the end.
   with its agent's mark in front, what the agent does or asks on a second
   line, and one sign at the end: the spinner while it works, the orange dot
   while it waits for you, a dot in ink when it finished unseen, and else its
-  age. Under the pointer a button in the place of that sign ends the session,
-  as the row's menu does, which also opens again what ended last. Ctrl and a
-  click open a session beside the window with the keyboard. At the bottom the
-  agents' usage and the settings. It stands at the left or the right; hidden,
-  a button in its corner of the window brings it back, with the orange dot
-  while a session waits.
+  age. Under the pointer a button in the place of that sign ends the session.
+  The row's menu opens the session beside the window with the keyboard, as
+  Ctrl and a click do, renames or ends it, and opens again what ended last. At
+  the bottom the agents' usage and the settings. It stands at the left or the
+  right; hidden, a button in its corner of the window brings it back, with the
+  orange dot while a session waits.
 - **Windows**: a session's terminal, its conversation, its steps alone
   (Execution), a folder, a file, the changes, the keys. Lines between them
   can be dragged. With several windows each has a head that names what it
@@ -45,11 +45,11 @@ tried is at the end.
   Tabs there is no room for are counted at the bar's ends: a click goes to
   the nearest one, a right click lists them.
 - **First start**: one page in place of the empty window, until a machine is
-  there or it was left: agents on this computer, each agent with its account
-  (`Sign in` and `Install` run the vendor's own command in a popup terminal,
-  which `Ctrl-w c` closes), colours, keys, permissions, other devices.
-  Nothing on it is required. The command `app.welcome` and Settings › About
-  show it again.
+  there or it was left: agents on this computer, each agent that can be used or
+  set up here with its account (`Sign in` and `Install` run the vendor's own
+  command in a popup terminal, which `Ctrl-w c` closes), colours, keys,
+  permissions, other devices. Nothing on it is required. The command
+  `app.welcome` and Settings › About show it again.
 - **New session**: a folder is chosen, and under the list stands what will
   run in it: agent, model, effort and, with several, the machine, each with
   its key.

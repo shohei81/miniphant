@@ -60,8 +60,9 @@
 //!   sidebar's cursor while the sidebar has the keyboard.
 //! - `session.close` and `terminal.kill` ask while the session works; the
 //!   same command again within five seconds ends it. What ended comes back with
-//!   `session.reopen`, the last one first: an agent goes on with its
-//!   conversation, a shell starts anew in its folder.
+//!   `session.reopen`, first what the window says has ended there, then the
+//!   last one: an agent goes on with its conversation, a shell starts anew in
+//!   its folder.
 //! - `session.find` lists the sessions there are and below them the earlier
 //!   conversations of all agents, `session.resume` those alone.
 //! - `agent.model` lists the models of the agent here, then the efforts of the

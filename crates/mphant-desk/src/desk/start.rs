@@ -3,8 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::compose::Draft;
 use super::run::{New, Where};
-use super::{Content, Desk, Over, label};
+use super::{Desk, Over, label};
 use crate::key::{Key, symbols};
 use crate::picker::{Choice, Choosing, Go, Kind, Picked, Picker, Row, Run, Start};
 use crate::{
@@ -68,6 +69,25 @@ impl Harness {
     /// The model that runs when `chosen` is, as far as it is known.
     fn runs(&self, chosen: Option<&str>) -> Option<&Model> {
         self.model(chosen.or(self.model.as_deref())?)
+    }
+
+    /// `run` as far as this harness can be started with it: a session tells
+    /// the name of its model also when the harness lists no such one.
+    pub(super) fn offered(&self, run: Run, resumes: bool) -> Run {
+        let model = run.model.as_deref();
+        let is_listed = model.is_none_or(|id| self.model(id).is_some());
+        // Grok Build keeps the effort of a conversation, and refuses to be
+        // told one.
+        let keeps_own = resumes && self.name == "grok";
+        let has = |effort: &String| {
+            let model = self.runs(model);
+            !keeps_own && model.is_some_and(|model| model.efforts.contains(effort))
+        };
+        Run {
+            effort: run.effort.filter(|effort| is_listed && has(effort)),
+            model: run.model.filter(|_| is_listed),
+            harness: run.harness,
+        }
     }
 
     /// The effort that model runs with when none is chosen.
@@ -312,7 +332,9 @@ impl Desk {
             StripPart::Effort | StripPart::Machine => self.tr("Effort of {}", "{}のエフォート"),
         };
         // The effort of a model that was chosen a moment ago.
-        let model = start.picked.model.as_ref().and_then(|model| {
+        let picked = start.picked.model.as_ref();
+        let picked = picked.filter(|_| part == StripPart::Effort);
+        let model = picked.and_then(|model| {
             let harness = self.harness_of(&start.machine, info.agent.as_deref()?)?;
             harness.model(model.as_deref()?)
         });
@@ -340,6 +362,9 @@ impl Desk {
         part: StripPart,
         out: &mut Vec<Effect>,
     ) {
+        if part != StripPart::Agent && self.says_no_switch(picker) {
+            return;
+        }
         if !self.strip(picker).iter().any(|item| item.part == part) {
             if part == StripPart::Model {
                 self.say_no_models(picker);
@@ -365,6 +390,29 @@ impl Desk {
         self.list(picker, Some(out));
         let current = picker.rows.iter().position(|row| row.shown.current);
         picker.chosen = current.unwrap_or(0);
+    }
+
+    /// An agent that runs may change its model only by itself.
+    fn says_no_switch(&mut self, picker: &Picker) -> bool {
+        let Kind::Start(start) = &picker.kind else {
+            return false;
+        };
+        let session = start.running.as_ref();
+        let agent = session.and_then(|session| self.info(session)?.agent.as_deref());
+        let harness = agent.and_then(|agent| self.harness_of(&start.machine, agent));
+        let Some(harness) = harness.filter(|harness| !harness.switches) else {
+            return false;
+        };
+        let text = self.tr(
+            "{} changes this only on its own screen",
+            "{}では、エージェントの画面でのみ変更できます",
+        );
+        let mut text = text.replace("{}", &harness.title);
+        if let Some(keys) = self.keys_of("agent.dialog") {
+            text = format!("{text}: {keys}");
+        }
+        self.say(&text, false);
+        true
     }
 
     fn say_no_models(&mut self, picker: &Picker) {
@@ -393,7 +441,9 @@ impl Desk {
             return false;
         };
         if start.running.is_some() {
-            let is_back = start.picked.model.take().is_some();
+            let choosing = start.choosing.as_ref();
+            let is_effort = choosing.is_some_and(|choosing| choosing.part == StripPart::Effort);
+            let is_back = is_effort && start.picked.model.take().is_some();
             if is_back {
                 self.choose_part(picker, StripPart::Model, out);
             }
@@ -473,23 +523,9 @@ impl Desk {
         if self.machine_problem(&session) {
             return;
         }
-        let info = self.info(&session);
-        let Some(agent) = info.and_then(|info| info.agent.clone()) else {
+        if self.info(&session).is_none_or(|info| info.agent.is_none()) {
             let text = self.tr("There is no agent here", "ここにエージェントはいません");
             return self.say(text, false);
-        };
-        let harness = self.harness_of(&session.machine, &agent);
-        if part != StripPart::Agent && harness.is_some_and(|harness| !harness.switches) {
-            let title = self.harness_title(&session.machine, &agent);
-            let text = self.tr(
-                "{} changes this only on its own screen",
-                "{}では、エージェントの画面でのみ変更できます",
-            );
-            let mut text = text.replace("{}", &title);
-            if let Some(keys) = self.keys_of("agent.dialog") {
-                text = format!("{text}: {keys}");
-            }
-            return self.say(&text, false);
         }
         let start = Start {
             machine: session.machine.clone(),
@@ -587,7 +623,7 @@ impl Desk {
         }
         let machine = session.machine.clone();
         let cwd = self.folder_of(Some(&session), &machine);
-        let has_words = info.chat;
+        let has_words = info.conversation.is_some();
         let start = Start {
             machine: machine.clone(),
             picked: Picked {
@@ -607,21 +643,22 @@ impl Desk {
         let Some(window) = self.window_for(place) else {
             return;
         };
+        let draft = has_words.then(|| {
+            Draft::of(self.tr(
+                "Go on with the work in the attached conversation. Read it first, then tell me in a few lines where things stand.",
+                "添付した会話の作業を引き継いでください。まず会話を読み、現在の状況を数行で教えてください。",
+            ))
+        });
+        let number = draft.as_ref().map(|draft| draft.number);
         let new = New {
             machine,
             cwd,
             run,
+            draft,
             ..New::default()
         };
         self.start(window, new, out);
-        if has_words {
-            let text = self.tr(
-                "Go on with the work in the attached conversation. Read it first, then tell me in a few lines where things stand.",
-                "添付した会話の作業を引き継いでください。まず会話を読み、現在の状況を数行で教えてください。",
-            );
-            self.write_for(window, text);
-            out.push(Effect::TakeAlong { window, session });
-        }
+        out.extend(number.map(|draft| Effect::TakeAlong { draft, session }));
     }
 
     // ── What is missing ────────────────────────────────────────────────
@@ -644,11 +681,13 @@ impl Desk {
             self.over = Some(Over::Picker(picker));
             return;
         };
-        let pane = self.pane();
-        let is_free = pane.content == Content::Empty && !pane.starting;
-        let place = if is_free { Where::Here } else { Where::Below };
+        let place = if self.is_free() {
+            Where::Here
+        } else {
+            Where::Below
+        };
         if let Some(window) = self.window_for(place) {
-            self.occupy(window, None, None);
+            let window = self.occupy(window, None, None).window;
             out.push(Effect::SetUpAgent {
                 window,
                 machine,

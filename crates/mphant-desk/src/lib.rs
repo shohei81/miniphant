@@ -876,11 +876,9 @@ pub enum Effect {
         effort: Option<String>,
     },
     /// Writes the conversation of `session` into a file on its machine, for
-    /// the agent that starts in `window` to read, then [`Desk::took_along`].
-    TakeAlong {
-        window: WindowId,
-        session: SessionRef,
-    },
+    /// another agent to read, then [`Desk::took_along`] with the same
+    /// `draft`.
+    TakeAlong { draft: u64, session: SessionRef },
     /// Lists what the harnesses of a machine kept of earlier conversations,
     /// then [`Desk::set_conversations`].
     ListConversations { machine: String },
@@ -953,7 +951,8 @@ pub enum Effect {
     /// none when there is no question or the hub cannot say.
     AskQuestion(SessionRef),
     /// Lets the user choose files, uploads them to the machine of the
-    /// window's session, then [`Desk::attached`] for each.
+    /// window's session, then [`Desk::attached`] for each, with the
+    /// [`Composer::draft`] the window has now.
     Attach { window: WindowId },
     /// Puts text on the system's clipboard.
     Copy(String),
@@ -1175,6 +1174,10 @@ pub struct Head {
 /// values.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Composer {
+    /// The number of the message that is written here. What is uploaded for
+    /// it takes a while, and finds it by this wherever it is then
+    /// ([`Desk::attached`]).
+    pub draft: u64,
     pub text: String,
     /// Grew when the desk changed text or cursor; only then set the native
     /// field to them.

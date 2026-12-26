@@ -1,9 +1,11 @@
 //! What the desk asks of the app, and commands to the hubs.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
+use mphant_client::Client;
 use mphant_desk::{
     AgentCommand, Choice, ChoiceKind, Conversation, Effect, Folder, Found, Harness, HarnessState,
     Model, Question, QuestionKind, SessionRef, SetUpStep, StartOptions, StepDetail, Text, TextLine,
@@ -20,6 +22,16 @@ use crate::{config, hub, texts};
 const FOUND: u32 = 200;
 /// How many earlier conversations of a machine are listed.
 const CONVERSATIONS: u32 = 300;
+
+/// A message that files are uploaded for: they belong to it wherever it is
+/// once they are there.
+#[derive(Clone)]
+struct Message {
+    /// [`mphant_desk::Composer::draft`].
+    draft: u64,
+    /// Of the machine its agent is on.
+    client: Arc<Client>,
+}
 
 impl App {
     /// Sends a command to a machine's hub; `done` gets the answer, or the
@@ -105,7 +117,7 @@ impl App {
                 };
                 self.report(&session.machine, command);
             }
-            Effect::TakeAlong { window, session } => self.take_along(window, session),
+            Effect::TakeAlong { draft, session } => self.take_along(draft, session),
             Effect::ListConversations { machine } => self.list_conversations(machine),
             Effect::SetUpAgent {
                 window,
@@ -310,16 +322,16 @@ impl App {
         });
     }
 
-    /// Writes a conversation down on its machine, for the agent that starts
-    /// in a window.
-    fn take_along(self: &Rc<Self>, window: WindowId, session: SessionRef) {
+    /// Writes a conversation down on its machine, for the message to the
+    /// agent that starts.
+    fn take_along(self: &Rc<Self>, draft: u64, session: SessionRef) {
         let command = Command::WriteConversation {
             session: session.session,
         };
         self.call(&session.machine, command, move |app, answer| {
             match answer {
                 Ok(ServerMessage::Uploaded { path, .. }) => {
-                    app.desk.borrow_mut().took_along(window, &path);
+                    app.desk.borrow_mut().took_along(draft, &path);
                 }
                 Ok(_) => {}
                 Err(why) => app.desk.borrow_mut().say(&why, true),
@@ -443,7 +455,23 @@ impl App {
         });
     }
 
+    /// The message that is written in a window now.
+    fn message(&self, window: WindowId) -> Option<Message> {
+        let draft = {
+            let shown = self.shown.borrow();
+            let mut windows = shown.iter().flat_map(|shown| &shown.windows);
+            windows.find(|w| w.id == window)?.composer.as_ref()?.draft
+        };
+        let pane = self.session_pane(window)?;
+        let state = self.state.borrow();
+        let client = state.machine(&pane.session.machine)?.client.clone()?;
+        Some(Message { draft, client })
+    }
+
     fn choose_files(self: &Rc<Self>, window: WindowId) {
+        let Some(message) = self.message(window) else {
+            return;
+        };
         let dialog = gtk::FileDialog::builder()
             .title(tr("Attach files", "ファイルを添付"))
             .accept_label(tr("Attach", "添付"))
@@ -451,25 +479,35 @@ impl App {
         let weak = Rc::downgrade(self);
         dialog.open_multiple(Some(&self.window), gio::Cancellable::NONE, move |chosen| {
             if let (Some(app), Ok(files)) = (weak.upgrade(), chosen) {
-                let files = files.iter::<gio::File>().filter_map(Result::ok).collect();
-                app.give_files(window, files);
+                let files = files.iter::<gio::File>().filter_map(Result::ok);
+                app.attach_files(&message, files);
             }
         });
     }
 
     /// Files of this computer for the message in a window.
     pub(super) fn give_files(self: &Rc<Self>, window: WindowId, files: Vec<gio::File>) {
+        if let Some(message) = self.message(window) {
+            self.attach_files(&message, files);
+        }
+    }
+
+    fn attach_files(
+        self: &Rc<Self>,
+        message: &Message,
+        files: impl IntoIterator<Item = gio::File>,
+    ) {
         for file in files {
             let name = file
                 .basename()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let weak = Rc::downgrade(self);
+            let (weak, message) = (Rc::downgrade(self), message.clone());
             glib::spawn_future_local(async move {
                 let read = file.load_contents_future().await;
                 let Some(app) = weak.upgrade() else { return };
                 match read {
-                    Ok((bytes, _)) => app.upload(window, name, bytes.to_vec()),
+                    Ok((bytes, _)) => app.upload(message, name, bytes.to_vec()),
                     Err(e) => app.say(&format!("{name}: {}", e.message()), true),
                 }
             });
@@ -478,18 +516,16 @@ impl App {
 
     /// A picture that is no file, as a screenshot is pasted.
     pub(super) fn give_picture(self: &Rc<Self>, window: WindowId, picture: &gdk::Texture) {
-        let name = tr("picture.png", "画像.png").to_owned();
-        self.upload(window, name, picture.save_to_png_bytes().to_vec());
+        if let Some(message) = self.message(window) {
+            let name = tr("picture.png", "画像.png").to_owned();
+            self.upload(message, name, picture.save_to_png_bytes().to_vec());
+        }
     }
 
-    /// Puts a file on the machine of the window's session, for its agent to
-    /// read.
-    fn upload(self: &Rc<Self>, window: WindowId, name: String, data: Vec<u8>) {
-        let client = self.session_pane(window).and_then(|pane| {
-            let state = self.state.borrow();
-            state.machine(&pane.session.machine)?.client.clone()
-        });
-        let Some(client) = client else { return };
+    /// Puts a file that goes with a message on the machine of its session,
+    /// for the agent to read.
+    fn upload(self: &Rc<Self>, message: Message, name: String, data: Vec<u8>) {
+        let Message { draft, client } = message;
         let size = data.len() as u64;
         let task = self.rt.spawn({
             let name = name.clone();
@@ -506,7 +542,7 @@ impl App {
             match uploaded {
                 Ok(path) => {
                     let mut desk = app.desk.borrow_mut();
-                    desk.attached(window, &name, &path, size);
+                    desk.attached(draft, &name, &path, size);
                 }
                 Err(why) => app.desk.borrow_mut().say(&why, true),
             }

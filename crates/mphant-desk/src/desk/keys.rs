@@ -249,8 +249,12 @@ impl Desk {
             Place::Nobody => {
                 let scope = if self.sidebar.focused {
                     Scope::Sidebar
-                } else {
+                } else if self.is_free() || self.reads_text() || self.talks(self.pane()) {
                     Scope::Reading
+                } else {
+                    // A terminal that is on its way, or whose machine is away:
+                    // letters are text for it.
+                    Scope::Normal
                 };
                 let is_count = key.text().is_some_and(|c| matches!(c, '1'..='9'));
                 if is_count {
@@ -268,7 +272,7 @@ impl Desk {
             return Place::Nobody;
         }
         let pane = self.pane();
-        if pane.draft.is_some() {
+        if self.draft_ahead(pane).is_some() {
             return Place::Composer;
         }
         let Content::Session(session) = &pane.content else {

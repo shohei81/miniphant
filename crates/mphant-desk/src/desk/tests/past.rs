@@ -1,7 +1,7 @@
 //! Ending sessions, opening them again, and earlier conversations.
 
 use super::*;
-use crate::{Conversation, HarnessState, SetUpStep};
+use crate::{Conversation, HarnessState, Model, SetUpStep};
 
 fn kept(agent: &str, id: &str, title: &str, used_at: u64) -> Conversation {
     Conversation {
@@ -17,6 +17,13 @@ fn kept(agent: &str, id: &str, title: &str, used_at: u64) -> Conversation {
 /// Session `1` has a conversation and a model.
 fn at_work() -> App {
     let mut app = App::on(mac("1"), Typing::Normal);
+    let mut options = options();
+    options.harnesses[0].models = vec![Model {
+        id: "kimi".into(),
+        efforts: vec!["high".into()],
+        ..Model::default()
+    }];
+    app.desk.set_start_options("m1", options);
     app.session(&mac("1"), |info| {
         info.conversation = Some("c1".into());
         info.model = Some("kimi".into());
@@ -116,6 +123,212 @@ fn what_was_not_sent_comes_back_too() {
     again.runs("session.reopen");
     assert_eq!(started(&again).3.as_deref(), Some("c1"));
     assert_eq!(again.window().composer.unwrap().text, "half a thought");
+}
+
+#[test]
+fn what_was_not_sent_comes_back_beside_terminals_too() {
+    let mut app = at_work();
+    app.desk.configure("[agents]\nview = \"terminal\"\n");
+    app.runs("agent.chat");
+    app.keys("i");
+    app.writes("half a thought");
+    app.ends(mac("1"));
+    app.runs("session.reopen");
+    app.desk.opened(app.focus(), mac("9"));
+    assert_eq!(app.views(), ["9 chat*"]);
+    assert_eq!(app.written().0, "half a thought");
+}
+
+#[test]
+fn what_was_not_sent_comes_back_once() {
+    let again = || {
+        let mut app = at_work();
+        app.runs("agent.chat");
+        app.keys("i");
+        app.writes("half a thought");
+        // The agent leaves its shell, which goes on.
+        app.session(&mac("1"), |info| {
+            info.agent = None;
+            info.conversation = None;
+            info.chat = false;
+            true
+        });
+        app.runs("session.reopen");
+        assert_eq!(app.written().0, "half a thought");
+        app.desk.opened(app.focus(), mac("9"));
+        app
+    };
+    // Another agent in that shell has nothing written.
+    let mut app = again();
+    app.session(&mac("1"), |info| {
+        info.agent = Some("claude".into());
+        info.chat = true;
+        true
+    });
+    app.desk.open(mac("1"));
+    assert_eq!(app.written().0, "");
+
+    let mut app = again();
+    app.ends(mac("1"));
+    app.runs("session.reopen");
+    assert_eq!(app.window().composer, None, "a shell takes none");
+    app.runs("tab.new");
+    app.keys("<Space>an<CR>");
+    assert_eq!(app.written().0, "");
+}
+
+#[test]
+fn a_session_opens_again_with_what_its_harness_has_to_offer() {
+    // A model of the user's own, which `omp` does not list.
+    let mut app = at_work();
+    app.session(&mac("1"), |info| {
+        info.model = Some("my-own".into());
+        true
+    });
+    app.ends(mac("1"));
+    app.runs("session.reopen");
+    let (_, _, run, resume) = started(&app);
+    assert_eq!(run.as_deref(), Some("omp"));
+    assert_eq!(resume.as_deref(), Some("c1"));
+
+    // Grok Build keeps the effort of the conversation.
+    let mut app = at_work();
+    let mut options = options();
+    options.harnesses[0].name = "grok".into();
+    options.harnesses[0].models = vec![Model {
+        id: "grok-5".into(),
+        efforts: vec!["high".into()],
+        ..Model::default()
+    }];
+    app.desk.set_start_options("m1", options);
+    app.session(&mac("1"), |info| {
+        info.agent = Some("grok".into());
+        info.model = Some("grok-5".into());
+        true
+    });
+    app.ends(mac("1"));
+    app.runs("session.reopen");
+    assert_eq!(started(&app).2.as_deref(), Some("grok grok-5"));
+}
+
+#[test]
+fn what_did_not_open_can_be_opened_again() {
+    let mut app = at_work();
+    app.runs("agent.chat");
+    app.keys("i");
+    app.writes("half a thought");
+    app.ends(mac("1"));
+    app.runs("session.reopen");
+    app.writes(", and more");
+    app.desk.failed(app.focus(), "The hub lost its terminals.");
+    app.runs("session.reopen");
+    assert_eq!(started(&app).3.as_deref(), Some("c1"));
+    assert_eq!(app.written().0, "half a thought, and more");
+}
+
+#[test]
+fn a_window_opens_again_what_it_says() {
+    let mut app = at_work();
+    app.clicks(Click::Session {
+        session: mac("3"),
+        split: true,
+    });
+    // Their machine started anew.
+    let mut machines = machines();
+    machines[0].sessions.clear();
+    app.machines(machines);
+    app.keys("<C-w>h");
+    let says = "omp  miniphant has ended. ␣au opens it again";
+    assert_eq!(app.window().problem.as_deref(), Some(says));
+    app.keys("<Space>au");
+    assert_eq!(started(&app).3.as_deref(), Some("c1"));
+}
+
+#[test]
+fn what_ended_while_the_app_was_closed_opens_again() {
+    let mut app = at_work();
+    app.runs("agent.chat");
+    app.keys("i");
+    app.writes("half a thought");
+    let mut machines = machines();
+    for machine in &mut machines {
+        (machine.connected, machine.sessions) = (false, Vec::new());
+    }
+    // The app was opened twice before the machine answered.
+    let mut desk = Desk::new(Some(&app.desk.save()));
+    desk.set_machines(machines.clone());
+    let mut desk = Desk::new(Some(&desk.save()));
+    desk.set_machines(machines.clone());
+    machines[0].connected = true;
+    desk.set_machines(machines);
+    let shown = desk.shown();
+    assert!(shown.windows[0].problem.is_some());
+    let effects = desk.run("session.reopen").effects;
+    assert!(matches!(
+        &effects[..],
+        [Effect::Start { resume: Some(id), .. }] if id == "c1"
+    ));
+    let composer = desk.shown().windows.remove(0).composer.unwrap();
+    assert_eq!(composer.text, "half a thought");
+}
+
+#[test]
+fn what_is_open_is_not_opened_again() {
+    // `omp --continue` in the shell it left behind.
+    let mut app = at_work();
+    app.session(&mac("1"), |info| {
+        info.agent = None;
+        true
+    });
+    app.session(&mac("1"), |info| {
+        info.agent = Some("omp".into());
+        true
+    });
+    assert_eq!(app.runs("session.reopen"), []);
+
+    // The same in another session, which gets what was not sent.
+    let mut app = at_work();
+    app.runs("agent.chat");
+    app.keys("i");
+    app.writes("half a thought");
+    app.ends(mac("1"));
+    app.session(&mac("3"), |info| {
+        info.agent = Some("omp".into());
+        info.conversation = Some("c1".into());
+        true
+    });
+    assert_eq!(app.runs("session.reopen"), []);
+    app.desk.chats.insert(mac("3"), true);
+    app.desk.open(mac("3"));
+    assert_eq!(app.written().0, "half a thought");
+}
+
+#[test]
+fn the_list_of_conversations_opens_what_ended_with_all_it_had() {
+    let mut app = at_work();
+    let one = kept("omp", "c1", "Fix the popup", 400);
+    app.desk.set_conversations("m1", vec![one]);
+    app.desk.set_conversations("m2", Vec::new());
+    // The list is from before session `1` had it open.
+    app.runs("session.resume");
+    app.keys("<CR>");
+    assert_eq!(
+        (app.views(), &app.effects[..]),
+        (vec!["1*".into()], &[][..])
+    );
+
+    app.runs("agent.chat");
+    app.keys("i");
+    app.writes("half a thought");
+    app.ends(mac("1"));
+    app.runs("session.resume");
+    app.keys("<CR>");
+    let (_, _, run, resume) = started(&app);
+    assert_eq!(run.as_deref(), Some("omp kimi high"));
+    assert_eq!(resume.as_deref(), Some("c1"));
+    assert_eq!(app.written().0, "half a thought");
+    app.desk.opened(app.focus(), mac("9"));
+    assert_eq!(app.runs("session.reopen"), [], "it is open");
 }
 
 #[test]
@@ -266,4 +479,41 @@ fn sessions_are_ended_from_their_lists() {
 
     let end = Click::End { session: mac("3") };
     assert_eq!(app.clicks(end), [Effect::Close(mac("3"))]);
+}
+
+#[test]
+fn only_the_chosen_session_is_ended_from_the_list() {
+    // The list changes between the question and the answer.
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.status_of(&mac("3"), Status::Idle);
+    app.status_of(&mac("1"), Status::Working);
+    app.desk.open(mac("2"));
+    app.runs("session.find");
+    assert_eq!(app.keys("<C-d>"), []);
+    assert!(app.message().starts_with("omp  miniphant is still working"));
+    app.status_of(&mac("3"), Status::Blocked);
+    assert_eq!(app.keys("<C-d>"), [Effect::Close(mac("1"))]);
+
+    // After it is gone the next one is chosen, not the first.
+    let mut app = App::on(mac("2"), Typing::Normal);
+    app.runs("session.find");
+    assert_eq!(app.keys("<C-j><C-d>"), [Effect::Close(mac("1"))]);
+    app.session(&mac("1"), |_| false);
+    assert_ne!(app.keys("<C-d>"), [Effect::Close(mac("3"))]);
+}
+
+#[test]
+fn a_session_whose_machine_is_away_is_not_ended() {
+    let mut app = App::on(lab("7"), Typing::Normal);
+    app.status_of(&lab("7"), Status::Idle);
+    let mut machines = app.desk.machines.clone();
+    machines[1].connected = false;
+    app.machines(machines.clone());
+    assert_eq!(app.runs("session.close"), []);
+    assert_eq!(app.message(), "lab is not connected");
+    machines[1].connected = true;
+    app.machines(machines);
+    // Later it ends by itself, and its window says so.
+    app.session(&lab("7"), |_| false);
+    assert!(app.window().problem.is_some());
 }

@@ -111,11 +111,7 @@ impl App {
             return Stop;
         }
         // A sheet and a menu have the keyboard to themselves.
-        let on = gtk::prelude::GtkWindowExt::focus(&self.window);
-        let in_menu = on
-            .as_ref()
-            .is_some_and(|on| on.ancestor(gtk::Popover::static_type()).is_some());
-        if self.window.visible_dialog().is_some() || in_menu {
+        if self.window.visible_dialog().is_some() || self.in_menu() {
             return Proceed;
         }
         let ui = self.ui();

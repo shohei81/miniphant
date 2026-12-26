@@ -816,12 +816,9 @@ pub enum DeskEffect {
         effort: Option<String>,
     },
     /// Writes the conversation of `session` into a file on its machine, for
-    /// the agent that starts in `window` to read
-    /// ([`crate::Hub::write_conversation`]), then [`Desk::took_along`].
-    TakeAlong {
-        window: u32,
-        session: DeskSessionRef,
-    },
+    /// another agent to read ([`crate::Hub::write_conversation`]), then
+    /// [`Desk::took_along`] with the same `draft`.
+    TakeAlong { draft: u64, session: DeskSessionRef },
     /// Lists what the harnesses of a machine kept of earlier conversations
     /// ([`crate::Hub::conversations`]), then [`Desk::set_conversations`], with
     /// none when it cannot tell.
@@ -899,7 +896,8 @@ pub enum DeskEffect {
     /// none when there is no question or the hub cannot say.
     AskQuestion(DeskSessionRef),
     /// Lets the user choose files, uploads them to the machine of the
-    /// window's session, then [`Desk::attached`] for each.
+    /// window's session, then [`Desk::attached`] for each, with the
+    /// [`DeskComposer::draft`] the window has now.
     Attach { window: u32 },
     /// Puts text on the system's clipboard.
     Copy(String),
@@ -1119,6 +1117,10 @@ pub struct DeskHead {
 /// values.
 #[uniffi::remote(Record)]
 pub struct DeskComposer {
+    /// The number of the message that is written here. What is uploaded for
+    /// it takes a while, and finds it by this wherever it is then
+    /// ([`Desk::attached`]).
+    pub draft: u64,
     pub text: String,
     /// Grew when the desk changed text or cursor; only then set the native
     /// field to them.
@@ -1985,14 +1987,16 @@ impl Desk {
     }
 
     /// A file the user pasted, dropped or chose is on the hub's machine, at
-    /// `path` and `size` bytes long.
-    pub fn attached(&self, window: u32, name: String, path: String, size: u64) {
-        self.desk().attached(window, &name, &path, size);
+    /// `path` and `size` bytes long. `draft` is the
+    /// [`DeskComposer::draft`] of the window when it was: the file goes
+    /// along with that message, wherever it is now.
+    pub fn attached(&self, draft: u64, name: String, path: String, size: u64) {
+        self.desk().attached(draft, &name, &path, size);
     }
 
     /// Answers [`DeskEffect::TakeAlong`] with where the conversation is.
-    pub fn took_along(&self, window: u32, path: String) {
-        self.desk().took_along(window, &path);
+    pub fn took_along(&self, draft: u64, path: String) {
+        self.desk().took_along(draft, &path);
     }
 
     /// An [`DeskEffect::Send`] failed: the text comes back into the
@@ -2001,7 +2005,9 @@ impl Desk {
         self.desk().unsent(&session, &text, &problem);
     }
 
-    /// Answers [`DeskEffect::Load`] and [`DeskEffect::Freeze`].
+    /// Answers [`DeskEffect::Load`] and [`DeskEffect::Freeze`]. A window that
+    /// got another view since has another number too, so that this comes to
+    /// nothing then.
     pub fn set_text(&self, window: u32, text: DeskText) {
         self.desk().set_text(window, text);
     }

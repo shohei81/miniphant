@@ -32,9 +32,19 @@ pub struct ChatLog {
     /// The connection the history was asked for on.
     pub generation: u64,
     arrived_while_loading: Option<Vec<ChatMessage>>,
+    /// What the hub sends again after it had the messages forgotten, until it
+    /// is all here.
+    again: Option<Again>,
     /// Another one with every change, and of no two logs that say something
     /// the same.
     revision: u64,
+}
+
+#[derive(Default)]
+struct Again {
+    messages: Vec<ChatMessage>,
+    /// Something came since [`ChatLog::settle`] looked last.
+    goes_on: bool,
 }
 
 thread_local! {
@@ -57,24 +67,56 @@ impl ChatLog {
         self.revision = REVISIONS.get();
     }
 
-    pub fn apply(&mut self, message: ChatMessage) {
-        self.change();
+    /// A live message: new, or in place of the one with its number. True when
+    /// what is on show is another now.
+    pub fn apply(&mut self, message: ChatMessage) -> bool {
         if let Some(arrived) = &mut self.arrived_while_loading {
             arrived.push(message.clone());
         }
-        self.put(message);
+        if let Some(again) = &mut self.again {
+            again.goes_on = true;
+            put(&mut again.messages, message);
+            return false;
+        }
+        self.change();
+        put(&mut self.messages, message);
+        true
     }
 
-    pub fn clear(&mut self) {
-        self.change();
-        self.messages.clear();
+    /// The messages are to be forgotten. Those that stay in the conversation
+    /// arrive again one by one, so the old ones are on show until they are in.
+    /// True when [`settle`](Self::settle) is to be called from now on.
+    pub fn clear(&mut self) -> bool {
         if let Some(arrived) = &mut self.arrived_while_loading {
             arrived.clear();
         }
+        if let Some(again) = &mut self.again {
+            again.messages.clear();
+            again.goes_on = true;
+            return false;
+        }
+        self.again = Some(Again::default());
+        true
+    }
+
+    /// Shows what came again, unless something has since the last call: then
+    /// it is false, and there may be more.
+    pub fn settle(&mut self) -> bool {
+        if let Some(again) = &mut self.again
+            && std::mem::take(&mut again.goes_on)
+        {
+            return false;
+        }
+        if let Some(again) = self.again.take() {
+            self.change();
+            self.messages = again.messages;
+        }
+        true
     }
 
     pub fn finish_loading(&mut self, history: Vec<ChatMessage>) {
         self.change();
+        self.again = None;
         self.messages = history;
         // A live message may be older than the history that crossed it on
         // the way; it must not take back text the history already has.
@@ -88,7 +130,7 @@ impl ChatLog {
                         || (known.done == message.done && known.text.len() > message.text.len())
                 });
             if !stale {
-                self.put(message);
+                put(&mut self.messages, message);
             }
         }
         self.loaded = true;
@@ -101,21 +143,6 @@ impl ChatLog {
         self.failure = Some(reason);
     }
 
-    fn put(&mut self, message: ChatMessage) {
-        if let Some(known) = self
-            .messages
-            .iter_mut()
-            .rev()
-            .find(|m| m.seq == message.seq)
-        {
-            *known = message;
-        } else if let Some(next) = self.messages.iter().position(|m| m.seq > message.seq) {
-            self.messages.insert(next, message);
-        } else {
-            self.messages.push(message);
-        }
-    }
-
     /// The conversation as the desk's cursor walks through it, where the desk
     /// has `known` of it: how many of those are still right, from the start,
     /// and all that follow them now. `running`: its last turn goes on.
@@ -125,6 +152,24 @@ impl ChatLog {
         let same = both.take_while(|(entry, block)| entry.is(block)).count();
         (same, entries[same..].iter().map(Entry::block).collect())
     }
+}
+
+/// Puts a message in its place, or in that of the one with its number.
+fn put(messages: &mut Vec<ChatMessage>, message: ChatMessage) {
+    if let Some(known) = messages.iter_mut().rev().find(|m| m.seq == message.seq) {
+        *known = message;
+    } else if let Some(next) = messages.iter().position(|m| m.seq > message.seq) {
+        messages.insert(next, message);
+    } else {
+        messages.push(message);
+    }
+}
+
+/// When the user said something last. Its number tells less: a hub that
+/// reads a transcript again may count from elsewhere in it.
+fn last_said(messages: &[ChatMessage]) -> Option<i64> {
+    let said = messages.iter().rfind(|m| m.role == Role::User);
+    said.map(|message| message.at)
 }
 
 /// The file a link in a conversation names, relative to the session's folder
@@ -433,8 +478,8 @@ pub struct Conversation {
     images: Images,
     /// The end is on show, and stays so while the conversation grows.
     following: Cell<bool>,
-    /// The number of what the user said last.
-    said: Cell<Option<u64>>,
+    /// [`last_said`] of what is on show.
+    said: Cell<Option<i64>>,
     /// The scrolling under way is the app's own.
     placing: Cell<bool>,
     /// How long the conversation is and how much of it is on show, once that
@@ -600,8 +645,7 @@ impl Conversation {
         self.cursor.set((window.block, window.step));
         let reveals = self.mark(window, detail);
         let says_more = is_new && {
-            let said = log.messages.iter().rfind(|m| m.role == Role::User);
-            let said = said.map(|message| message.seq);
+            let said = last_said(&log.messages);
             self.said.replace(said) != said
         };
         if says_more {
@@ -1148,8 +1192,49 @@ mod tests {
         let all: Vec<Block> = known[..same].iter().cloned().chain(more).collect();
         assert!(same < known.len());
         assert_eq!(all, blocks(&log, false));
-        log.clear();
+        log.finish_loading(Vec::new());
         assert_eq!(log.blocks_after(&known, false), (0, Vec::new()));
+    }
+
+    #[test]
+    fn what_comes_again_is_shown_once_it_is_all_there() {
+        let mut log = log(vec![
+            message(1, Role::User, "Fix it"),
+            message(2, Role::Agent, "Done"),
+        ]);
+        let texts = |log: &ChatLog| -> Vec<String> {
+            log.messages.iter().map(|m| m.text.clone()).collect()
+        };
+        let (revision, said) = (log.revision, last_said(&log.messages));
+        assert!(log.clear());
+        // The connection was away for a while: the hub counts from elsewhere.
+        let first = ChatMessage {
+            at: said.unwrap(),
+            ..message(7, Role::User, "Fix it")
+        };
+        assert!(!log.apply(first));
+        assert!(!log.settle(), "there may be more");
+        assert!(!log.apply(message(8, Role::Agent, "Done")));
+        assert!(!log.apply(message(9, Role::Agent, "And more")));
+        assert_eq!(texts(&log), ["Fix it", "Done"]);
+        assert_eq!(log.revision, revision, "nothing is drawn again");
+        assert!(!log.settle());
+        assert!(log.settle());
+        assert_eq!(texts(&log), ["Fix it", "Done", "And more"]);
+        assert_eq!(last_said(&log.messages), said, "nobody said anything");
+        // From now on each is shown as it comes.
+        assert!(log.apply(message(10, Role::Agent, "Next")));
+        assert_eq!(log.messages.len(), 4);
+    }
+
+    #[test]
+    fn a_conversation_that_is_begun_anew_is_empty() {
+        let mut log = log(vec![message(1, Role::User, "Fix it")]);
+        assert!(log.clear());
+        assert!(!log.clear(), "one is waited for already");
+        assert!(!log.settle());
+        assert!(log.settle());
+        assert!(log.messages.is_empty());
     }
 
     #[test]
