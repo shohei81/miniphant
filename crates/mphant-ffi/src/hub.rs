@@ -206,9 +206,7 @@ pub fn protocol_version() -> u32 {
 #[uniffi::export(with_foreign)]
 pub trait HubObserver: Send + Sync {
     fn status_changed(&self, status: Status);
-    /// How the hub is reached changed: with a connection, and while there is
-    /// one. A connection through a relay goes over to a direct way as soon as
-    /// there is one.
+    /// How the hub is reached, whenever it was.
     fn route_changed(&self, route: Route);
     fn machine_changed(&self, machine: Machine);
     /// Show it as a notification. It is not repeated to devices that
@@ -217,9 +215,8 @@ pub trait HubObserver: Send + Sync {
     /// These notices ([`Notice::id`]) were seen on some device: clear their
     /// notifications.
     fn notices_seen(&self, notices: Vec<u64>);
-    /// The hub is to be found in another way from now on, through another
-    /// relay or at another address. Store `login` in place of the one the hub
-    /// was connected with.
+    /// The hub is found elsewhere from now on. Store `login` in place of the
+    /// one the hub was connected with.
     fn login_changed(&self, login: String);
     /// Another device was paired with the machine. Only devices with control
     /// hear it.
@@ -240,9 +237,9 @@ pub trait HubObserver: Send + Sync {
     /// it asks no more, was answered on another device, or the connection is
     /// gone. Only devices with control hear it.
     fn asked(&self, ask: Option<WantsIn>);
-    /// After [`Hub::set_visible`]: the key the hub is announced with on the
-    /// local network, none once it is not visible for this app any more. The
-    /// app leaves that machine out of those it finds.
+    /// After [`Hub::set_visible`]: the [`crate::login_machine_id`] the hub is
+    /// announced with on the local network, none once it is not visible for
+    /// this app any more. The app leaves that machine out of those it finds.
     fn visible(&self, peer: Option<String>);
 }
 

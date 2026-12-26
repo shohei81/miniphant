@@ -84,7 +84,7 @@
 //!
 //! - The sheet of `device.add` shows a code: `c` copies its link, `w`
 //!   switches between typing and only watching, `n` makes a new code, `r`
-//!   opens the settings for the relay, `<Esc>` closes it and takes the code
+//!   opens the settings for how this machine is reached, `<Esc>` closes it and takes the code
 //!   back. Once a device has come, the sheet says who, and asks whether it
 //!   gets the other machines too: `<CR>` gives them, `<Esc>` does not.
 //! - The picker of `machine.add` lists machines nearby, hosts of the SSH

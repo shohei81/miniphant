@@ -8,16 +8,6 @@ import uniffi.mphant_ffi.Device
 import uniffi.mphant_ffi.DeviceKind
 import uniffi.mphant_ffi.generateDeviceKey
 
-/** What the client core needs of Android and cannot ask for itself. The core looks the class and the method up by these names. */
-object Native {
-    init {
-        System.loadLibrary("mphant_ffi")
-    }
-
-    /** Lets the core find the name servers of the phone's network. Before anything else of it. */
-    external fun attach(context: Context)
-}
-
 /** This phone as its machines know it. */
 class ThisPhone(context: Context, mark: String) {
     /** Its end of the way to every machine, with the key they know it by: a phone without that key has to be paired anew. */
@@ -40,7 +30,6 @@ class ThisPhone(context: Context, mark: String) {
         if (context.resources.configuration.smallestScreenWidthDp >= TABLET_DP) DeviceKind.TABLET else DeviceKind.PHONE
 
     init {
-        Native.attach(context)
         val file = SealedFile(context, "device")
         val kept = file.read()?.let(Base64.getDecoder()::decode)
         device = Device(kept ?: generateDeviceKey().also { file.write(Base64.getEncoder().encodeToString(it)) })

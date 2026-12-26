@@ -33,7 +33,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ICONS = HERE.parent / "icons"
 
 MAC = (
-    "chat chat-files chat-marked compose compose-files approval question split modes hints keys sidebar-right sidebar-hidden sidebar-hidden-right see-white see-black files changes picker new new-typed new-agent new-model new-effort popup execution empty welcome welcome-agents welcome-sign-in settings settings-file-wrong settings-agents settings-appearance settings-colours settings-keys settings-notifications settings-devices settings-devices-add settings-device settings-relay settings-permissions settings-about "
+    "chat chat-files chat-marked compose compose-files approval question split modes hints keys sidebar-right sidebar-hidden sidebar-hidden-right see-white see-black files changes picker new new-typed new-agent new-model new-effort popup execution empty welcome welcome-agents welcome-sign-in settings settings-file-wrong settings-agents settings-appearance settings-colours settings-keys settings-notifications settings-devices settings-devices-add settings-device settings-reach settings-reach-off settings-permissions settings-about "
     ""
     "connect-sidebar connect-phone connect-phone-asks connect-phone-done connect-phone-old "
     "connect-add connect-reaching connect-number connect-confirm connect-confirm-both connect-terminal connect-install connect-asks"
@@ -49,10 +49,11 @@ TRANSLATED = re.compile(r"mac/(connect-|settings|welcome|new)|phone/(connect-|ne
 
 # What stands in the screens in every language: names, versions, paths, addresses, keys and what a program prints.
 NAMES = re.compile(
-    r"Codex|Grok|Shell|zsh|esc|ChatGPT|Claude Max|High|Medium|Extra high|(Opus|Sonnet|Haiku) .*|For .*|Quickest answers|JetBrains Mono|office"
+    r"Codex|Grok|Shell|zsh|esc|ChatGPT|Claude Max|High|Medium|Extra high|(Opus|Sonnet|Haiku) .*|For .*|Quickest answers|JetBrains Mono|office|Tailscale"
+    r"|(GPT|Gemini|DeepSeek|Qwen|Kimi|Devstral|Grok)[ -].*|anthropic|openai|google|deepseek|mistral|moonshot|qwen|xai|zai"
     r"|Tokyo Night|Catppuccin|Gruvbox|Rosé Pine|Everforest|Solarized|Kanagawa|Nord|Dracula"
     r"|miniphant-site|gemini-tools|administration|phant-site|-tools|stration|kitchen-mini|gpu-0\d|nas|studio, build-01"
-    r"|.*(~|://|@|\.mp3|github\.com|curl |\$ |\d\.\d|(Mac|iP)[a-z]+).*|To sign in, .*|and enter this code:|Waiting for you to sign in…"
+    r"|.*(~|://|@|\.mp3|github\.com|curl |\$ |\d\.\d|\w\.local|(Mac|iP)\w+).*|To sign in, .*|and enter this code:|Waiting for you to sign in…"
 )
 
 # The table of words.md a screen has its words from, by how its name begins.
@@ -287,7 +288,8 @@ def words(screen):
 
 def japanese(source, kind, name):
     # The window behind a sheet speaks for itself; only the screen's own words count.
-    around = re.sub(r"\s+", " ", "".join(file.read_text() for file in (HERE / "parts").glob("*.html")))
+    behind = [*(HERE / "parts").glob("*.html"), HERE / "phone" / "sessions.html"]
+    around = re.sub(r"\s+", " ", html.unescape("".join(file.read_text() for file in behind)))
     table = words(name)
 
     def text(match):

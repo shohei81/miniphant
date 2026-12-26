@@ -7,8 +7,8 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use mphant_client::nearby::Reach;
 use mphant_protocol::DEFAULT_ADDR;
-use mphant_protocol::login::RelayAt;
-use mphantd::{Config, devices, peer, store};
+use mphantd::doctor::Reach as Found;
+use mphantd::{Config, devices, machine_name, store};
 use tokio::net::TcpListener;
 
 const USAGE: &str = "usage: mphd [command]
@@ -17,95 +17,12 @@ const USAGE: &str = "usage: mphd [command]
   revoke <device>                               unpair a device
   rename <device> <new-name>                    give a paired device another name
   devices                                       list paired devices, their access and when each was last connected
-  doctor [--json]                               tell which coding agents the hub finds here, and what is wrong with its terminals, service or relay
+  doctor [--json]                               tell which coding agents the hub finds here, and what is wrong with its terminals or service, and where other machines find this one
   terminals stop [--yes]                        end every session on this machine, with the programs running in them
-  relay public                                  join devices that find no direct way through the public relays of iroh's makers (the default)
-  relay <url> [--token <token> | --token-stdin]
-                                                through a relay of your own, and ask nothing of theirs
-  relay off                                     reach this machine directly or not at all
-  relay status [--json]                         show the choice, and whether the hub is connected to its relay
+  reach [--json]                                show where devices of other machines find this one
 
 Sessions outlive the hub: stopping or updating it leaves their programs
 running, and the next hub shows them again.";
-
-async fn machine_name() -> Result<String> {
-    let output = tokio::process::Command::new("hostname")
-        .arg("-s")
-        .output()
-        .await
-        .context("failed to run `hostname`")?;
-    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
-}
-
-/// `mphd relay status`
-fn relay_status(home: &Path, json: bool) -> Result<()> {
-    let relay = peer::relay(home)?;
-    let state = peer::relay_state(home);
-    let (choice, own) = match &relay {
-        None => ("off", None),
-        Some(RelayAt::Public { .. }) => ("public", None),
-        Some(RelayAt::Own { url, token }) => ("own", Some((url, token.is_some()))),
-    };
-    if json {
-        let near = state.as_ref().and_then(|state| state.url.as_ref());
-        println!(
-            "{}",
-            serde_json::json!({
-                "relay": choice,
-                "url": own.map(|(url, _)| url).or(near),
-                "token": own.is_some_and(|(_, token)| token),
-                "connected": state.as_ref().map(|state| state.connected),
-                "problem": state.as_ref().and_then(|state| state.problem.as_ref()),
-            })
-        );
-        return Ok(());
-    }
-    match own {
-        None => println!("Relay: {choice}"),
-        Some((url, true)) => println!("Relay: {url}, with a token"),
-        Some((url, false)) => println!("Relay: {url}"),
-    }
-    let Some(state) = state else {
-        if relay.is_some() {
-            println!(
-                "Not in use: no device of another machine is paired and no code is open, or the hub does not run."
-            );
-        }
-        return Ok(());
-    };
-    let since = i64::try_from(state.since)
-        .ok()
-        .and_then(|at| Timestamp::from_second(at).ok())
-        .map(|at| {
-            at.to_zoned_datetime(TimeZone::system())
-                .strftime("%Y-%m-%d %H:%M:%S")
-                .to_string()
-        })
-        .context("the hub's last word on the relay has no time")?;
-    match (state.connected, state.url, state.problem) {
-        (true, Some(url), _) => println!("Connected to {url} since {since}."),
-        (true, None, _) => println!("Connected since {since}."),
-        (false, _, None) => println!("Connecting."),
-        (false, _, Some(problem)) => println!("Not connected since {since}: {problem}."),
-    }
-    Ok(())
-}
-
-/// `mphd relay <url> [--token <token> | --token-stdin]`
-fn own_relay(url: &str, options: &[&str]) -> Result<RelayAt> {
-    let token = match options {
-        [] => None,
-        ["--token", token] => Some((*token).to_owned()),
-        // Where other programs do not see it among the arguments.
-        ["--token-stdin"] => {
-            let mut token = String::new();
-            std::io::stdin().read_line(&mut token)?;
-            Some(token.trim().to_owned())
-        }
-        _ => bail!("usage: mphd relay <url> [--token <token> | --token-stdin]"),
-    };
-    peer::own(url, token)
-}
 
 /// `mphd terminals stop`: ends the process that holds the terminals, and
 /// every session with it. `yes` when the user need not be asked.
@@ -174,26 +91,13 @@ async fn main() -> Result<()> {
         ["rename", from, to] => return devices::rename(&home, from, to),
         ["terminals", "stop"] => return stop_terminals(&home, false).await,
         ["terminals", "stop", "--yes"] => return stop_terminals(&home, true).await,
-        ["relay", "status"] => return relay_status(&home, false),
-        ["relay", "status", "--json"] => return relay_status(&home, true),
-        ["relay", choice, ref options @ ..] => {
-            let relay = match (choice, options) {
-                ("off", []) => None,
-                ("public", []) => Some(RelayAt::Public { near: None }),
-                (url, options) => Some(own_relay(url, options)?),
-            };
-            peer::set_relay(&home, relay.as_ref())?;
-            eprintln!(
-                "{}\nThe running hub follows within seconds. Devices that are connected hear of it; one that is\n\
-                 not, and finds no direct way, has to be paired again.",
-                match &relay {
-                    None =>
-                        "No relay is used any more: devices reach this machine where a direct way leads to it.",
-                    Some(RelayAt::Public { .. }) => "The public relays of iroh's makers are used.",
-                    Some(RelayAt::Own { .. }) =>
-                        "Your relay is used, and nothing is asked of iroh's makers.",
-                }
-            );
+        ["reach"] | ["reach", "--json"] => {
+            let reach = Found::of(&home, &machine_name().await?).await;
+            if args.len() > 1 {
+                println!("{}", serde_json::to_string(&reach)?);
+            } else {
+                print!("{}", reach.text());
+            }
             return Ok(());
         }
         ["devices"] => {
@@ -255,7 +159,7 @@ async fn main() -> Result<()> {
     let listen = mphantd::listen(&told)?;
     if told.contains(':') && told != listen.to_string() {
         eprintln!(
-            "mphd: listening on {listen} instead of {told}: other machines come through iroh now"
+            "mphd: listening on {listen} instead of {told}: other machines have a port of their own (mphd reach)"
         );
     }
     let listener = TcpListener::bind(listen)

@@ -298,11 +298,9 @@ mod tests {
 
     fn code(share: Option<Share>) -> Invitation {
         Invitation {
-            peer: [1; 32],
             fingerprint: HUB,
             ticket: [2; 16],
-            relay: None,
-            addrs: Vec::new(),
+            address: Default::default(),
             share,
         }
     }
@@ -375,7 +373,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_list_brings_no_flood_of_machines() {
-        let phone = Device::on_this_machine(crate::DeviceKey::generate());
+        let phone = Device::new(crate::DeviceKey::generate());
         let many = vec![studio().remove(0); 40];
         let came = enroll_with_all(&phone, many, &[], "phone", DeviceKind::Phone).await;
         assert_eq!(came.len(), 32);

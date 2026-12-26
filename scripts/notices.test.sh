@@ -25,7 +25,7 @@ for platform in macos-arm64 linux-x86_64; do
     notices=$tmp/$name/THIRD_PARTY_NOTICES.txt
     # A crate under the Apache License, one under another, and a part of a
     # crate that has terms of its own.
-    for expected in '^alacritty_terminal [0-9]' '^curve25519-dalek [0-9]' '^Copyright (c) 2020 Tailscale Inc'; do
+    for expected in '^alacritty_terminal [0-9]' '^subtle [0-9]' '^Copyright (c) 1998-2011 The OpenSSL Project'; do
         grep -q "$expected" "$notices" || fail "$platform: no line $expected in the notices"
     done
     # Only in the phone apps.
@@ -39,7 +39,7 @@ done
 for expected in '^uniffi [0-9]' '^tiny-skia [0-9]' '^ratex-font [0-9]' '^rusqlite [0-9]'; do
     grep -q "$expected" "$tmp/mac" || fail "mac: no line $expected in the notices"
 done
-for expected in '^gtk4 [0-9]' '^tiny-skia [0-9]' '^iroh [0-9]'; do
+for expected in '^gtk4 [0-9]' '^tiny-skia [0-9]' '^rustls [0-9]'; do
     grep -q "$expected" "$tmp/linux" || fail "linux: no line $expected in the notices"
 done
 ! grep -q '^russh ' "$tmp/mac" "$tmp/linux" || fail "a desktop app's notices name russh"

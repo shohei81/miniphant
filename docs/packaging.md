@@ -156,10 +156,10 @@ an ad-hoc signed build.
   `/usr/local/bin` when that is writable, otherwise in `~/.local/bin`. A file
   that is already there is never replaced.
 
-The hub listens on this Mac only (`127.0.0.1:4747`); other devices come in
-through iroh ([design.md](design.md#connections)). With macOS's firewall on,
-an ad-hoc signed `mphd` is asked about once, and an update at the same path is
-not.
+For this Mac the hub listens at `127.0.0.1:4747`. For other machines it opens
+TCP port 4748 while one is paired, a code is shown or the Mac is seen nearby
+([design.md](design.md#connections)). With macOS's firewall on, an ad-hoc signed
+`mphd` is asked about once, and an update at the same path is not.
 
 ### Updates
 

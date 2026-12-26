@@ -293,11 +293,7 @@ struct MachinePage: View {
                 ) { Leads(value: "SSH") }
             }
         } else if let route = machine.route {
-            CardRow(
-                symbol: .waypoints, title: String(localized: "How it is reached"),
-                detail: route == .peer(relayed: true)
-                    ? String(localized: "From another network, encrypted") : nil
-            ) {
+            CardRow(symbol: .waypoints, title: String(localized: "How it is reached")) {
                 Text(verbatim: route.name).type(.detail).foregroundStyle(Theme.secondary)
                     .fixedSize()
             }

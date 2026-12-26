@@ -6,7 +6,7 @@ first launch of the unsigned Mac app, and connecting phones and other
 computers.
 
 The releases so far are pre-releases: early, and not yet used day to day. If
-you have Miniphant 0.1.6 or earlier, read [upgrading.md](upgrading.md) first.
+you have an earlier version, read [upgrading.md](upgrading.md) first.
 
 ## Which machine gets what
 
@@ -51,8 +51,7 @@ it is required:
   and **Sign in** run the agent's own command in a terminal over the page.
 - **Appearance** and **Keys**: the colours, the Vim keys, the leader. As long as
   you choose none, the colours and the font are those of your Ghostty.
-- **Permissions**: notifications, and finding devices nearby. macOS asks about
-  each only when you turn it on.
+- **Permissions**: notifications, and finding devices nearby.
 
 Then press Space, `a`, `n`, type a folder's name, and press Enter: an agent
 starts there. The page opens again from Settings › About › First start.
@@ -164,14 +163,22 @@ it before you pipe it into a shell if you like.
 
 The app on a hub's own machine connects to it by itself, when you turn on **Run
 agents on this Mac** or **Run agents on this computer** on Linux; for `mph` it takes
-`mph login`. Every other device is let in once. There is no address to type, no
-port to open and no VPN to set up.
+`mph login`. Every other device is let in once, with a code or over SSH.
+
+There is no address to type. On the same network a device connects by itself.
+To use it from anywhere else, install [Tailscale](https://tailscale.com/download)
+on the hub's machine and on the device, sign in to the same account on both and
+turn it on; there is nothing to set in Miniphant. Do that before you pair, or
+connect the device once more on the same network afterwards.
+[reach.md](reach.md) says more.
 
 ### A phone
 
-1. On the computer, press Space, `m`, `d`, or choose **Add a phone** in the
+1. Have the phone on the same network as the computer, or Tailscale on at both.
+2. On the computer, press Space, `m`, `d`, or choose **Add a phone** in the
    sidebar, or Settings › Devices › **Add a phone or computer**. It shows a code.
-2. Point the phone at it, with its camera or in Miniphant with **Scan**.
+3. Point the phone at it, with its camera or in Miniphant with **Scan**. If the
+   phone asks whether Miniphant may use the local network, allow it.
 
 The computer says which device has come. If the app has other machines too, it
 then asks *Give it your other machines too?*, with their names: **Give them**, or
@@ -222,6 +229,7 @@ Press Space, `m`, `a` on the computer you sit at. The list has
 - **hosts of `~/.ssh/config`**: signed in to with the `ssh` of your system. When
   it wants a password, or Miniphant is not there yet, a terminal opens for it;
 - **Paste a link**: the one that *Copy link for a computer* or `mphd pair` gives.
+  Both computers have to be on the same network, or on Tailscale.
 
 For `mph` alone, run `mph login <link>`.
 
@@ -235,43 +243,34 @@ last connected, `mphd rename <name> <new-name>` renames one and `mphd revoke
 
 ### When a device does not get through
 
-- **On another network** the two meet through a [relay](#the-relay). `mphd relay
-  status` says whether the hub is connected to it.
+Run `mphd reach` on the hub's machine, or look at Settings › Devices › How it is
+reached: it says where the machine is found, and warns of what is in the way.
+
+- **On another network** Tailscale has to be on at both ends. `mphd reach` shows
+  the machine's address there, or `off`. If you turned it on after the device was
+  paired, connect the device once on the same network, or pair it again.
+- **On the same network, but one that keeps devices apart**, as guest Wi-Fi often
+  does: use another network, or Tailscale.
 - **macOS with its firewall on** asks once whether `mphd` may accept incoming
-  connections, right after the first device scanned the code. **Allow** is
-  right. After *Deny* devices still come in with the help of a relay, but with
-  the relay off, or without internet, none does. To change the answer: System
-  Settings › Network › Firewall › Options.
+  connections. **Allow** is right. After *Deny* no other machine gets in. To
+  change the answer: System Settings › Network › Firewall › Options.
+- **A firewall on Linux** has to let in the TCP port that `mphd reach` names,
+  4748 as a rule: `sudo ufw allow 4748/tcp`.
+- **The local network is not allowed to the app.** macOS, iOS and newer versions
+  of Android ask whether Miniphant may use it. Without that the app finds no
+  machines nearby and reaches none on its network; Tailscale still works. On a
+  Mac: System Settings › Privacy & Security › Local Network.
 - **"Another machine is asking there, or several did lately"**: after five
   requests within ten minutes that were not allowed, a machine hears no more of
   them for a while. Wait up to ten minutes, or use a code, which still works.
 - **"This device has too many connections"**: a device can have 24 to one hub at
   a time. That is many `mph` commands at once; end some.
-- **macOS also asks**, once you turn on **Find devices nearby**, whether
-  Miniphant may find devices on the local network. Without that it sees no
-  machines nearby; codes and SSH still work.
-
-### The relay
-
-Devices connect directly where they can. To find each other from different
-networks, and where no direct way exists, they use a relay, which cannot read
-what it passes on. Settings › Devices › How it is reached has three choices for the hub of this
-computer; on a server it is a command:
-
-| | |
-| --- | --- |
-| `mphd relay public` | The public relays of iroh's makers. The default: free, for hobby use, without a promise that they are up |
-| `mphd relay <url>` | Your own, with `--token <token>` if it wants one |
-| `mphd relay off` | None: only direct ways, as on the same network or a VPN |
-
-Choose while your devices are connected, so that they hear of it.
-[relay.md](relay.md) says what a relay sees, what it costs and how to run one.
 
 ### Over SSH
 
-SSH needs nobody else: no code and no relay. The device signs in to the machine
-and reaches the hub through that connection. It has to reach the machine's SSH
-by itself.
+SSH needs no code, and no port of the hub. The device signs in to the machine and
+reaches the hub through that connection. It has to reach the machine's SSH by
+itself.
 
 **From a computer** the apps use the `ssh` of your system, with your
 configuration, keys, agent and jump hosts. Choose the host in **Add a machine**.
@@ -332,7 +331,8 @@ what is in the way of the others. It looks at
   `mphd.service`, and the `PATH` it starts the hub with;
 - **`zoxide` and `ghq`**, whose folders are proposed for new sessions;
 - **the process that holds the terminals**;
-- **the relay**: which one the hub uses, and whether it is connected to it.
+- **other machines**: where they find this one, as `mphd reach` says it, and
+  whether the firewall of macOS keeps them out.
 
 Each problem comes with how to fix it. `mphd doctor --json` gives the same as
 JSON. It only looks, and changes nothing.

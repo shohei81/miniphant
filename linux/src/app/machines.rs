@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gtk::glib;
-use mphant_client::check::{Checked, Miss, Unreached};
+use mphant_client::check::{Checked, Hint, Unreached};
 use mphant_client::entry::hub_of;
 use mphant_client::hosts::Host;
 use mphant_client::{Client, Connection, Device, DeviceKey, Error, KeepAlive};
@@ -46,11 +46,7 @@ impl App {
         match self.logins.device_key() {
             Ok(key) => {
                 let _inside = self.rt.enter();
-                let key = DeviceKey::from_bytes(key);
-                let device = match nearby_port() {
-                    Some(_) => Device::on_this_machine(key),
-                    None => Device::new(key),
-                };
+                let device = Device::new(DeviceKey::from_bytes(key));
                 self.device.replace(Some(device));
             }
             // Each machine says it for itself.
@@ -81,7 +77,7 @@ impl App {
         }
         let login = text.parse::<Login>().map_err(|e| match e {
             InvalidLink::Newer => because(hub::sentence(&e.to_string())),
-            // From before machines were reached by their keys.
+            // An earlier version's, which leads nowhere now.
             _ => ConnState::NoLogin(None),
         })?;
         self.connect(id, login).map_err(because)
@@ -160,7 +156,7 @@ impl App {
                 let host = Host::new(host).map_err(|e| hub::sentence(&e.to_string()))?;
                 Client::start_host(login.clone(), Arc::new(host), forward, KeepAlive::default())
             }
-            (None, Reach::Peer { .. }) if device.is_none() => {
+            (None, Reach::Peer(_)) if device.is_none() => {
                 return Err(no_key());
             }
             (None, _) => Client::start(login.clone(), device, forward),
@@ -374,19 +370,19 @@ impl App {
                         route: hub.route(),
                         control: hub.control(),
                     },
-                    Err(Error::Rejected) => unreached(Miss::Revoked, String::new()),
-                    Err(Error::Outdated) => unreached(Miss::Outdated, String::new()),
-                    Err(Error::Untrusted(why)) => unreached(Miss::OtherHub, why),
-                    Err(e) => unreached(Miss::NoHub, e.to_string()),
+                    Err(Error::Rejected) => unreached(Hint::Revoked, String::new()),
+                    Err(Error::Outdated) => unreached(Hint::Outdated, String::new()),
+                    Err(Error::Untrusted(why)) => unreached(Hint::OtherHub, why),
+                    Err(e) => unreached(Hint::HubAwake, e.to_string()),
                 },
-                Some(Err(e)) => unreached(Miss::NoHub, e.to_string()),
+                Some(Err(e)) => unreached(Hint::HubAwake, e.to_string()),
                 None => Connection::check(&login, device.as_ref()).await,
             }
         });
         Some(async move {
             let checked = task
                 .await
-                .unwrap_or_else(|e| unreached(Miss::NoHub, e.to_string()));
+                .unwrap_or_else(|e| unreached(Hint::HubAwake, e.to_string()));
             if matches!(checked, Checked::Reached { .. })
                 && let Some(client) = client
             {
@@ -469,14 +465,10 @@ impl App {
     }
 }
 
-/// `ssh` finds the way: there is no relay to say anything of.
-fn unreached(miss: Miss, detail: String) -> Checked {
-    Checked::Unreached(Unreached {
-        miss,
-        relay: None,
-        local: true,
-        detail,
-    })
+/// `ssh` finds the way: no network has to be the same.
+fn unreached(hint: Hint, detail: String) -> Checked {
+    let hints = vec![hint];
+    Checked::Unreached(Unreached { hints, detail })
 }
 
 pub(super) fn no_key() -> String {

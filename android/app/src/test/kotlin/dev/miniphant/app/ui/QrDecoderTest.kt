@@ -8,9 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class QrDecoderTest {
-    private val fingerprint = "0123456789abcdef".repeat(4)
-    private val secret = "fedcba9876543210".repeat(4)
-    private val link = "mphant://192.168.1.20:4747/mph1.$fingerprint.$secret?relay=relay.example:8443"
+    private val link = "mphant://pair/" + "BAz9_x-K7mQe2Rt".repeat(10)
 
     /** A camera frame of [size] pixels a side with padded rows, showing the code for [text]. */
     private fun frame(text: String, size: Int, stride: Int, inverted: Boolean = false): ByteArray {

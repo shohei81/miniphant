@@ -632,7 +632,6 @@ button.theme-tile:checked .theme-face {
 .settings-row:focus button.pill:not(.primary),
 .settings-row:focus .segments,
 .settings-row:focus .stepper,
-.settings-row:focus entry,
 .settings-row:focus .desk-keys {
   background: var(--raised);
 }
@@ -801,19 +800,6 @@ button.settings-row {
 button.settings-row.act,
 button.settings-row.act desk-icon:not(.leads) {
   color: var(--accent);
-}
-
-.radio {
-  min-width: 14px;
-  min-height: 14px;
-  border: 1px solid var(--tertiary);
-  border-radius: 8px;
-}
-
-.radio.on {
-  min-width: 6px;
-  min-height: 6px;
-  border: 5px solid var(--accent);
 }
 
 button.settings-row:hover:not(:focus)>.settings-inner {

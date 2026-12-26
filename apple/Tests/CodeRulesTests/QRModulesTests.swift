@@ -3,9 +3,9 @@ import Testing
 
 @testable import CodeRules
 
-/// An invitation with a relay and four addresses is about 250 characters
-/// long, one with the user's own relay and a long token up to 600.
-@Test(arguments: [110, 250, 600])
+/// An invitation is about 150 characters long, one with a long name and four
+/// IPv6 addresses 300.
+@Test(arguments: [110, 150, 300])
 func theCodeReadsBackAsTheExactInvitation(length: Int) throws {
     let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
     let held = String((0..<length).map { alphabet[($0 * 37 + $0 / 64) % 64] })
@@ -49,7 +49,7 @@ func theCodeReadsBackAsTheExactInvitation(length: Int) throws {
 // and from version 10 longer length fields.
 @Test(arguments: [1, 17, 60, 120, 154, 180, 400, 900, 1500, 2331])
 func codesOfEverySizeReadBack(length: Int) {
-    let text = String(String(repeating: "mphant://Relay.example:8443/?", count: 81).prefix(length))
+    let text = String(String(repeating: "mphant://Hub.example:8443/?", count: 87).prefix(length))
     let modules = qrModules(of: text)
     #expect(qrText(of: modules) == text, "\(picture(of: modules))")
 }

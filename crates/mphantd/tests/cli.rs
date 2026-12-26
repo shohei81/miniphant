@@ -41,7 +41,7 @@ impl Drop for Home {
 }
 
 /// Every command the usage lists, each as the words that name it: `pair`,
-/// `relay off`, … (`(none)`, running the hub, is the usage itself).
+/// `terminals stop`, … (`(none)`, running the hub, is the usage itself).
 fn commands(usage: &str) -> Vec<Vec<String>> {
     let mut commands = Vec::new();
     for line in usage.lines().skip(1) {
@@ -72,7 +72,7 @@ fn help_after_any_command_shows_the_usage_and_writes_nothing() {
     assert!(usage.status.success());
     let usage = String::from_utf8(usage.stdout).unwrap();
     let commands = commands(&usage);
-    for expected in ["pair", "revoke", "devices", "doctor", "terminals", "relay"] {
+    for expected in ["pair", "revoke", "devices", "doctor", "terminals", "reach"] {
         assert!(commands.iter().any(|c| c[0] == expected), "{commands:?}");
     }
     for command in &commands {
@@ -92,43 +92,21 @@ fn help_after_any_command_shows_the_usage_and_writes_nothing() {
 }
 
 #[test]
-fn the_relay_is_chosen_and_told_as_an_app_reads_it() {
-    let home = Home::new("relay");
-    let status = || {
-        let output = home.run(&["relay", "status", "--json"]);
-        assert!(output.status.success(), "{output:?}");
-        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
-    };
-    let choice = |relay: &str, url: Option<&str>, token: bool| {
-        serde_json::json!({
-            "relay": relay, "url": url, "token": token, "connected": null, "problem": null,
-        })
-    };
-    assert_eq!(status(), choice("public", None, false));
-    for (args, chosen) in [
-        (&["relay", "off"][..], choice("off", None, false)),
-        (
-            &["relay", "relay.example.org", "--token", "s3cret"],
-            choice("own", Some("https://relay.example.org"), true),
-        ),
-        (
-            &["relay", "http://127.0.0.1:3340"],
-            choice("own", Some("http://127.0.0.1:3340"), false),
-        ),
-        (&["relay", "public"], choice("public", None, false)),
-    ] {
-        let output = home.run(args);
-        assert!(output.status.success(), "{args:?}: {output:?}");
-        assert_eq!(status(), chosen, "{args:?}");
-    }
-    for args in [
-        &["relay", "http://relay.example.org"][..],
-        &["relay", "relay.example.org", "--secret", "x"],
-        &["relay", "off", "now"],
-    ] {
-        assert!(!home.run(args).status.success(), "{args:?}");
-    }
-    assert_eq!(status(), choice("public", None, false));
+fn where_this_machine_is_found_is_told_as_an_app_reads_it() {
+    let home = Home::new("reach");
+    std::fs::create_dir_all(home.mphant()).unwrap();
+    std::fs::write(home.mphant().join("peer-port"), "65466").unwrap();
+    let output = home.run(&["reach", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let reach: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reach["port"], 65466);
+    assert!(reach["ips"].is_array(), "{reach}");
+    let said = home.run(&["reach"]);
+    assert!(
+        String::from_utf8_lossy(&said.stdout).contains("65466"),
+        "{said:?}"
+    );
+    assert!(!home.run(&["reach", "--jsn"]).status.success());
 }
 
 #[test]

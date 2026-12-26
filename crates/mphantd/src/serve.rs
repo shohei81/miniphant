@@ -15,14 +15,14 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use futures_util::future::select_all;
 use futures_util::{Sink, SinkExt, StreamExt};
-use mphant_protocol::login::{ENROLL_PATH, Enroll, Enrolling, ticket};
+use mphant_protocol::login::{Address, ENROLL_PATH, Enroll, Enrolling, ticket};
 use mphant_protocol::stream::Frame;
 use mphant_protocol::{
     Command, DeviceKind, MAX_FOUND, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, Request, ServerMessage,
     Session, hex,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Semaphore, broadcast, mpsc, watch};
@@ -46,7 +46,7 @@ use crate::dispatch::{failed, permit, serialize};
 use crate::follow::{Change, Followed, History, SessionEvent};
 use crate::identity::Identity;
 use crate::nearby::{Hold, Wanted};
-use crate::peer::{self, Admitted, Peer, Reached};
+use crate::peer::{self, Admitted, Peer};
 use crate::terminals::{Setup, Shown, Terminals, View};
 use crate::transfer::{self, Download, Upload};
 use crate::worktree::Reader;
@@ -73,15 +73,15 @@ const GOODBYE: Duration = Duration::from_secs(5);
 pub(crate) enum Origin {
     /// This machine: its apps, `mph`, and what comes through SSH.
     Here(SocketAddr),
-    /// Another machine, which proved this key.
-    Peer([u8; 32]),
+    /// Another machine, which proved the key `id`.
+    Peer { id: [u8; 32], from: SocketAddr },
 }
 
 impl fmt::Display for Origin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Here(addr) => addr.fmt(f),
-            Self::Peer(id) => write!(f, "another machine ({})", hex::encode(&id[..5])),
+            Self::Peer { from, .. } => from.fmt(f),
         }
     }
 }
@@ -365,8 +365,8 @@ struct Connection {
     unheard: Unheard,
     /// The search for files and the one for text.
     finding: [Option<Search>; 2],
-    /// How the hub is reached, for a device on another machine.
-    reached: Option<watch::Receiver<Option<Reached>>>,
+    /// Where the hub is found, for a device on another machine.
+    address: Option<watch::Receiver<Option<Address>>>,
     /// Introductions to other machines, and the last this device heard of.
     introduced: watch::Receiver<u64>,
     heard: u64,
@@ -413,14 +413,14 @@ impl Connection {
         });
     }
 
-    fn say_reached(&mut self) {
-        let Some(reached) = &mut self.reached else {
+    fn say_address(&mut self) {
+        let Some(address) = &mut self.address else {
             return;
         };
-        let reached = reached.borrow_and_update().clone();
-        // None as the way there closes, and the connection with it.
-        if let Some(Reached { relay, addrs }) = reached {
-            self.say(&ServerMessage::Reach { relay, addrs });
+        let address = address.borrow_and_update().clone();
+        // None as the port closes: there is no other then.
+        if let Some(address) = address {
+            self.say(&ServerMessage::Reach(address));
         }
     }
 
@@ -612,8 +612,7 @@ impl Connection {
                     truncated,
                 })
             }),
-            // The code is to lead here at once, which may take the relay a
-            // moment.
+            // The port others come to may still have to be opened.
             Command::Invite { control } => {
                 let hub = self.hub.clone();
                 let by = self.device.token_sha256.clone();
@@ -663,7 +662,7 @@ impl Connection {
                     return self.answer(&failed(id, &e));
                 }
                 self.visible = on.then(|| self.hub.wanted.hold(&self.device.token_sha256));
-                let peer = on.then(|| hex::encode(&self.hub.peer.id()));
+                let peer = on.then(|| hex::encode(&self.hub.fingerprint));
                 self.answer(&ServerMessage::Visible { id, peer });
             }
             Command::AnswerAsk { ask, answer } => {
@@ -893,21 +892,16 @@ impl Connection {
 }
 
 impl Hub {
-    /// TLS, then a WebSocket upgrade that only a paired device's secret or an
-    /// invitation completes.
-    async fn handshake<S>(
+    /// A WebSocket upgrade that only a paired device's secret or an invitation
+    /// completes.
+    async fn upgrade<S>(
         &self,
-        stream: S,
+        tls: TlsStream<S>,
         origin: Origin,
     ) -> Result<(WebSocketStream<TlsStream<S>>, Who)>
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
-        let tls = self
-            .acceptor
-            .accept(stream)
-            .await
-            .context("TLS handshake")?;
         let mut who = None;
         let limits = WebSocketConfig::default()
             .max_message_size(Some(MAX_MESSAGE_BYTES))
@@ -961,7 +955,7 @@ impl Hub {
         })?;
         let comes_so = |device: &Device| match origin {
             Origin::Here(_) => true,
-            Origin::Peer(id) => device.keys.contains(&hex::encode(&id)),
+            Origin::Peer { id, .. } => device.keys.contains(&hex::encode(&id)),
         };
         device.filter(comes_so).map(Who::Device).ok_or(unknown)
     }
@@ -972,7 +966,7 @@ impl Hub {
         authorization: &str,
         origin: Origin,
     ) -> Result<Who, (StatusCode, &'static str)> {
-        let Origin::Peer(id) = origin else {
+        let Origin::Peer { id, .. } = origin else {
             // It would have no key to come back with.
             return Err((StatusCode::FORBIDDEN, "only from another machine"));
         };
@@ -1035,25 +1029,41 @@ impl Hub {
         Ok(())
     }
 
-    /// Serves one device on `stream`.
-    pub(crate) async fn serve<S>(self: &Arc<Self>, stream: S, origin: Origin) -> Result<()>
+    /// Serves a device on this machine, which came from `from`.
+    async fn serve(self: &Arc<Self>, stream: TcpStream, from: SocketAddr) -> Result<()> {
+        let accepted = timeout(HANDSHAKE_TIMEOUT, self.acceptor.accept(stream)).await;
+        let stream = accepted
+            .context("handshake timed out")?
+            .context("TLS handshake")?;
+        self.converse(stream, Origin::Here(from), ()).await
+    }
+
+    /// Serves the device at the other end of a TLS session. `arriving` is held
+    /// until it said who it is.
+    pub(crate) async fn converse<S>(
+        self: &Arc<Self>,
+        stream: TlsStream<S>,
+        origin: Origin,
+        arriving: impl Sized,
+    ) -> Result<()>
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
-        let (mut ws, who) = timeout(HANDSHAKE_TIMEOUT, self.handshake(stream, origin))
+        let (mut ws, who) = timeout(HANDSHAKE_TIMEOUT, self.upgrade(stream, origin))
             .await
             .context("handshake timed out")??;
         let device = match who {
             Who::Device(device) => device,
             Who::New(admitted, id) => return self.enroll(ws, admitted, id).await,
         };
+        drop(arriving);
         eprintln!("mphd: {} connected from {origin}", device.name);
         let since = Instant::now();
-        let reached = match &origin {
+        let address = match &origin {
             Origin::Here(_) => None,
-            Origin::Peer(id) => {
+            Origin::Peer { id, .. } => {
                 self.peer.arrived(id);
-                Some(self.peer.reached())
+                Some(self.peer.address())
             }
         };
         let Some(presence) = Presence::new(self, &device) else {
@@ -1093,7 +1103,7 @@ impl Hub {
             following: HashMap::new(),
             unheard: Unheard::default(),
             finding: [None, None],
-            reached,
+            address,
             introduced: self.peer.introduced(),
             heard: 0,
             asks: self.asks.subscribe(),
@@ -1111,7 +1121,7 @@ impl Hub {
             control: connection.device.control,
             protocol: PROTOCOL_VERSION,
         });
-        connection.say_reached();
+        connection.say_address();
         // Then the sessions, and what was seen on other devices before it
         // came.
         connection.say_sessions();
@@ -1180,10 +1190,10 @@ impl Hub {
                     connection.say_sessions();
                 }
                 Some(changed) = async {
-                    Some(connection.reached.as_mut()?.changed().await)
+                    Some(connection.address.as_mut()?.changed().await)
                 }, if idle => {
                     changed?;
-                    connection.say_reached();
+                    connection.say_address();
                 }
                 changed = connection.introduced.changed(), if idle => {
                     changed?;
@@ -1258,7 +1268,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         keys: Vec::new(),
         own_hub: None,
     };
-    let peer = Peer::new(&config.home)?;
+    let peer = Peer::new(TlsAcceptor::from(identity.server_config_for_peers()?));
     let terminals = Terminals::start(Setup {
         home: config.home.clone(),
         transcripts: config.transcripts.clone(),
@@ -1308,10 +1318,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     loop {
         let (stream, peer) = tokio::select! {
             accepted = listener.accept() => accepted?,
-            told = &mut stop => {
-                hub.say_goodbye().await;
-                return told;
-            }
+            told = &mut stop => return told,
         };
         // Keys and what they bring to the screen are small and many.
         let _ = stream.set_nodelay(true);
@@ -1322,7 +1329,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         let hub = hub.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            if let Err(e) = hub.serve(stream, Origin::Here(peer)).await {
+            if let Err(e) = hub.serve(stream, peer).await {
                 eprintln!("mphd: {peer}: {e:#}");
             }
         });

@@ -1196,18 +1196,11 @@ pub enum ServerMessage {
     /// How to reach this hub from another machine from now on. Sent to
     /// devices that come from one, right after the welcome and whenever it
     /// changes, so that they keep up with it in their [`login::Login`].
-    Reach {
-        /// None when the hub uses no relay.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        relay: Option<login::RelayAt>,
-        /// Where it is reachable directly, at most [`login::MAX_ADDRS`].
-        #[serde(default)]
-        addrs: Vec<std::net::SocketAddr>,
-    },
+    Reach(login::Address),
     /// Answers [`Command::Visible`].
     Visible {
         id: u64,
-        /// The peer key the hub is announced with, in hex, for an app that
+        /// The fingerprint the hub is announced with, in hex, for an app that
         /// looks for machines to leave its own out. Absent when this
         /// connection does not want it visible.
         #[serde(default, skip_serializing_if = "Option::is_none")]

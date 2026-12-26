@@ -2,11 +2,11 @@
 //! to carry over.
 //!
 //! A hub that is visible ([`crate::Command::Visible`]) announces itself as
-//! [`SERVICE`]. Whoever wants in connects to the key it announced, with
-//! [`ALPN`], opens a stream, and in it a TLS 1.3 session with the hub's
-//! certificate. Neither the announcement nor the certificate proves anything
-//! yet: anybody on the network could have sent them, and could sit in
-//! between. So both machines show six digits, and a person sees whether they
+//! [`SERVICE`]. Whoever wants in connects there, for [`ALPN`], and opens a
+//! TLS 1.3 session with the certificate it announced, showing its own key.
+//! None of that proves anything yet: anybody on the network could have
+//! announced a certificate of theirs, and could sit in between. So both
+//! machines show six digits, and a person sees whether they
 //! are the same and says so on each: the asked machine's *Allow* gives an
 //! invitation, and the asking one uses it, and gives its own, only after its
 //! user confirmed the digits too. Otherwise anybody could announce themselves
@@ -24,8 +24,8 @@
 //!                               ◄─────────  Taken
 //! ```
 //!
-//! This is Bluetooth's numeric comparison. The [`Ends`] are both machines'
-//! keys and the TLS session itself, so somebody in between, who has a session
+//! This is Bluetooth's numeric comparison. The [`Ends`] are the asking
+//! machine's key, the asked one's certificate and the TLS session itself, so somebody in between, who has a session
 //! with each side, makes each side show digits of its own. The commitment
 //! keeps them from steering those digits: the asked side is bound to its
 //! nonce before it sees the other's, and the asking side gives its own before
@@ -43,19 +43,17 @@ use sha2::{Digest, Sha256};
 use crate::{DeviceKind, Introduced};
 
 /// What a visible hub announces with DNS-SD. The instance is the first half
-/// of its peer key in hex: the whole is one character too long for a name.
-pub const SERVICE: &str = "_miniphant._udp.local.";
-/// The keys of its TXT record: its peer key in hex, the machine's name and
+/// of its certificate's fingerprint in hex: the whole is one character too
+/// long for a name.
+pub const SERVICE: &str = "_miniphant._tcp.local.";
+/// The keys of its TXT record: that fingerprint, the machine's name and
 /// Miniphant's version.
 pub const TXT_KEY: &str = "k";
 pub const TXT_NAME: &str = "n";
 pub const TXT_VERSION: &str = "v";
-/// The port for IPv6, which the endpoint has a socket of its own for; the
-/// service's port is the one for IPv4.
-pub const TXT_PORT6: &str = "p6";
-
-/// Names this conversation to the hub's endpoint, and its version.
-pub const ALPN: &[u8] = b"mphant/ask/1";
+/// Names this conversation on the hub's port for other machines, and its
+/// version.
+pub const ALPN: &[u8] = b"mphant/ask/2";
 
 /// The label the TLS session is exported under for [`Ends::session`].
 pub const SESSION_LABEL: &[u8] = b"EXPORTER-mphant-ask-1";
@@ -120,9 +118,9 @@ pub enum Asked {
 /// differs between two sides that somebody sits between.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ends {
-    /// The asking side's peer key, as the asked side sees it.
+    /// The key the asking side showed.
     pub asking: [u8; 32],
-    /// The key the asking side connected to.
+    /// The fingerprint of the certificate the asked side showed.
     pub asked: [u8; 32],
     /// Keying material exported from the TLS session under
     /// [`SESSION_LABEL`]: the same on both sides of one session, and of no

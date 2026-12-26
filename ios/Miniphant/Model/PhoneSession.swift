@@ -79,8 +79,8 @@ extension HubSession {
 extension MphantFFI.Route {
     var name: String {
         switch self {
-        case .local, .peer(relayed: false): String(localized: "Direct")
-        case .peer(relayed: true): String(localized: "Through a relay")
+        case .local, .peer(tailscale: false): String(localized: "On the same network")
+        case .peer(tailscale: true): String(localized: "Over Tailscale")
         case .ssh: "SSH"
         }
     }

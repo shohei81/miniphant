@@ -680,8 +680,8 @@ final class DeskModel {
             if shown.sheet == nil {
                 app.settings = app.lastSettingsPage
             } else {
-                // From the sheet with the code, for how it is reached from afar.
-                app.showSettings(detail: .relay)
+                // From the sheet with the code.
+                app.showSettings(detail: .reach)
             }
         case .welcome:
             app.settings = nil

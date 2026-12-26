@@ -67,8 +67,6 @@ targets:
     dependencies:
       - target: MphantFFI
       - target: HubSession
-      # The client core watches the network with it.
-      - sdk: Network.framework
       - package: MiniphantShared
         product: NotificationRules
       - package: MiniphantShared
@@ -98,7 +96,7 @@ targets:
         # In Japanese in Miniphant/InfoPlist.xcstrings.
         NSCameraUsageDescription: Miniphant reads the code a machine shows to connect to it, and takes photos you attach to a message.
         NSFaceIDUsageDescription: Miniphant asks for Face ID to open the app when you lock it.
-        NSLocalNetworkUsageDescription: Miniphant connects directly to your machines that are on the same network.
+        NSLocalNetworkUsageDescription: Miniphant connects to your machines on the same network. Without this, it reaches them over Tailscale only.
         # TLS and SSH, with published algorithms. Whether that is exempt has to
         # be settled before the app is uploaded anywhere.
         ITSAppUsesNonExemptEncryption: false

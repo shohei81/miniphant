@@ -344,9 +344,9 @@ last; `q` goes back.
 
 **Letting one in** (`<leader>md`) shows a code. `c` copies its link, `w` changes
 between typing and only watching, `n` makes a new code, `r` opens the settings
-for the relay, and `Esc` closes it and takes the code back. Once a device has
-come, it says which, and asks whether that gets your other machines too: `Enter`
-gives them, `Esc` or `n` does not.
+at how this machine is reached, and `Esc` closes it and takes the code back. Once
+a device has come, it says which, and asks whether that gets your other machines
+too: `Enter` gives them, `Esc` or `n` does not.
 
 **Adding a machine** (`<leader>ma`) lists those nearby, the hosts of
 `~/.ssh/config` and *Paste a link*; a link can be pasted into the line as well.

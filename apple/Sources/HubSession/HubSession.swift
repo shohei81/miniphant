@@ -81,7 +81,7 @@ public final class HubSession: Identifiable {
     public private(set) var devices: [DeviceInfo]?
     /// Another machine that asks to be let in to this one now.
     public private(set) var wantsIn: WantsIn?
-    /// The key the machine's hub is announced with on the local network while
+    /// The machine id the hub is announced with on the local network while
     /// this app has it visible.
     public private(set) var visibleAs: String?
 

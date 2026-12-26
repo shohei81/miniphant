@@ -41,8 +41,8 @@ pub use check::{CheckHint, ConnectionCheck, Route, check_connection};
 pub use desk::Desk;
 pub use device::{
     CameAlong, Device, DeviceKeyError, EnrollError, Enrolled, LinkError, free_machine_name,
-    generate_device_key, invitation_machine_id, login_is_local, login_machine_id, login_peer,
-    relay_url, same_hub, stored_machine_id,
+    generate_device_key, invitation_machine_id, link_on_tailscale, login_is_local,
+    login_machine_id, same_hub, stored_machine_id,
 };
 pub use devices::{DeviceAdded, DeviceInvited};
 pub use files::{

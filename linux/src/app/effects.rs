@@ -227,10 +227,10 @@ impl App {
             }
             Effect::Welcome => self.show_welcome(),
             Effect::Settings => {
-                // From the sheet with the code only the relay leads here.
+                // The sheet with the code leads here only for how it is reached.
                 let shown = self.shown.borrow();
                 let page = match shown.as_ref().and_then(|shown| shown.sheet.as_ref()) {
-                    Some(_) => SettingsPage::Relay,
+                    Some(_) => SettingsPage::Reach,
                     None => SettingsPage::General,
                 };
                 drop(shown);

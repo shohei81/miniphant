@@ -13,20 +13,18 @@ enum class CheckAdvice {
     Outdated,
     OtherHub,
     HubAwake,
-    NoRelay,
-    Offline,
-    RelayReachable,
-    NotAdmitted,
+    TailscaleOn,
+    SameNetwork,
 }
 
 /**
  * The advice for a check that did not reach the machine: [hints] as the check
  * gave them, after the local-network permission if it is not
- * [localNetworkGranted] and [onlyDirect]ly, over the common network, is the
- * one way there now. A revoked phone is told only that.
+ * [localNetworkGranted] and the machine is silent on whatever network it is.
  */
-fun checkAdvice(hints: List<CheckHint>, onlyDirect: Boolean, localNetworkGranted: Boolean): List<CheckAdvice> = buildList {
-    if (CheckHint.REVOKED !in hints && onlyDirect && !localNetworkGranted) add(CheckAdvice.LocalNetwork)
+fun checkAdvice(hints: List<CheckHint>, localNetworkGranted: Boolean): List<CheckAdvice> = buildList {
+    val silent = CheckHint.TAILSCALE_ON in hints || CheckHint.SAME_NETWORK in hints
+    if (silent && !localNetworkGranted) add(CheckAdvice.LocalNetwork)
     for (hint in hints) {
         add(
             when (hint) {
@@ -34,10 +32,8 @@ fun checkAdvice(hints: List<CheckHint>, onlyDirect: Boolean, localNetworkGranted
                 CheckHint.OUTDATED -> CheckAdvice.Outdated
                 CheckHint.OTHER_HUB -> CheckAdvice.OtherHub
                 CheckHint.HUB_AWAKE -> CheckAdvice.HubAwake
-                CheckHint.NO_RELAY -> CheckAdvice.NoRelay
-                CheckHint.OFFLINE -> CheckAdvice.Offline
-                CheckHint.RELAY_REACHABLE -> CheckAdvice.RelayReachable
-                CheckHint.NOT_ADMITTED -> CheckAdvice.NotAdmitted
+                CheckHint.TAILSCALE_ON -> CheckAdvice.TailscaleOn
+                CheckHint.SAME_NETWORK -> CheckAdvice.SameNetwork
             },
         )
     }

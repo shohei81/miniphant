@@ -48,7 +48,7 @@ enum HubInstall {
 }
 
 /// The hub on this Mac, as far as the app looks after it: installing it as
-/// a launch agent, starting and stopping it, its relay. A hub the user runs
+/// a launch agent, starting and stopping it, where it is found. A hub the user runs
 /// themselves is seen and left alone.
 @MainActor
 @Observable
@@ -65,21 +65,24 @@ final class LocalHub {
         case running
     }
 
-    /// What helps devices that cannot reach this Mac directly.
-    struct Relay: Equatable {
-        enum Choice: Equatable {
-            case everyones
-            case own(url: String)
-            case off
+    /// Where devices of other machines find this Mac.
+    struct Reach: Equatable, Decodable {
+        let port: Int
+        /// What this Mac is called on its own network.
+        let name: String?
+        /// Its addresses there.
+        let ips: [String]
+        /// The one it has on Tailscale, where it is reached from anywhere.
+        let tailscale: String?
+        /// With an address, the firewall keeps the others out.
+        let warning: Warning?
+
+        struct Warning: Equatable, Decodable {
+            let problem: String
         }
-        var choice: Choice
-        /// The user's own relay is given a token.
-        var token = false
-        /// Whether the hub is connected to it; `nil` while there is nothing
-        /// to be reached for.
-        var connected: Bool?
-        /// Why not, in the hub's words.
-        var problem: String?
+
+        var isOffline: Bool { ips.isEmpty && tailscale == nil }
+        var isBlocked: Bool { !isOffline && warning != nil }
     }
 
     struct Problem: LocalizedError {
@@ -101,7 +104,7 @@ final class LocalHub {
     /// False when that directory is not on the shell's search path.
     private(set) var commandLineOnPath = true
     /// How devices elsewhere find the hub; `nil` until it was asked for.
-    private(set) var relay: Relay?
+    private(set) var reach: Reach?
     /// True while something the user asked for is under way.
     private(set) var busy = false
     /// Why the last thing the user asked for did not happen.
@@ -327,48 +330,15 @@ final class LocalHub {
         return login
     }
 
-    func loadRelay() async {
-        struct Status: Decodable {
-            let relay: String
-            let url: String?
-            let token: Bool
-            let connected: Bool?
-            let problem: String?
-        }
-        guard canPair, let output = try? await hub(["relay", "status", "--json"]),
-            let status = try? JSONDecoder().decode(Status.self, from: Data(output.utf8))
-        else { return }
-        let choice: Relay.Choice =
-            switch status.relay {
-            case "own": .own(url: status.url ?? "")
-            case "off": .off
-            default: .everyones
-            }
-        relay = Relay(
-            choice: choice, token: status.token, connected: status.connected,
-            problem: status.problem)
-    }
-
-    /// The running hub follows within a second or two, and tells its devices
-    /// first. `token` for a relay of the user's own that wants one.
-    func setRelay(_ choice: Relay.Choice, token: String = "") async throws {
-        switch choice {
-        case .everyones: _ = try await hub(["relay", "public"])
-        case .off: _ = try await hub(["relay", "off"])
-        case .own(let url):
-            // Not among the arguments, which every program here can read.
-            _ =
-                token.isEmpty
-                ? try await hub(["relay", url])
-                : try await hub(["relay", url, "--token-stdin"], input: token + "\n")
-        }
-        await loadRelay()
+    func loadReach() async {
+        guard canPair, let said = try? await hub(["reach", "--json"]) else { return }
+        reach = try? JSONDecoder().decode(Reach.self, from: Data(said.utf8))
     }
 
     /// Runs the hub's program for one of its commands and returns what it
     /// printed.
-    private func hub(_ arguments: [String], input: String? = nil) async throws -> String {
-        let output = try await run(arguments, input: input)
+    private func hub(_ arguments: [String]) async throws -> String {
+        let output = try await run(arguments)
         guard output.succeeded else {
             let complaint = Self.sentence(output.complaint)
             throw Problem(complaint, complaint)
@@ -376,15 +346,14 @@ final class LocalHub {
         return output.stdout
     }
 
-    private func run(_ arguments: [String], input: String? = nil) async throws -> Tool.Output {
+    private func run(_ arguments: [String]) async throws -> Tool.Output {
         guard let bundled = HubInstall.bundled else {
             throw Problem(
                 "This copy of Miniphant does not carry a hub.",
                 "このMiniphantにはハブが含まれていません。")
         }
         return try await Tool.run(
-            bundled.appending(path: "mphd"), arguments, environment: extraEnvironment,
-            input: input)
+            bundled.appending(path: "mphd"), arguments, environment: extraEnvironment)
     }
 
     private static func sentence(_ complaint: String) -> String {

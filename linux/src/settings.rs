@@ -8,7 +8,7 @@
 
 pub mod devices;
 pub mod pages;
-pub mod relay;
+pub mod reach;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -23,10 +23,9 @@ use crate::desk::icon::{self, Icon};
 use crate::desk::set_class;
 use crate::form::{Act, Control, Form, Row, Section};
 use crate::l10n::tr;
-use crate::localhub::Choice;
 use crate::{sheets, widgets};
 
-/// How long until the hub is asked again whether it has reached its relay.
+/// How long until the hub is asked again how it is reached.
 const LOOK_AGAIN: Duration = Duration::from_secs(4);
 
 pub struct Settings {
@@ -40,8 +39,8 @@ pub struct Settings {
     form: Rc<Form>,
     scroller: gtk::ScrolledWindow,
     shown: RefCell<Option<SettingsPage>>,
-    /// A relay that is chosen, but not yet in use: it needs an address first.
-    picked: Cell<Option<Choice>>,
+    /// [`look_again`](Self::look_again) goes on.
+    looking: Cell<bool>,
 }
 
 impl Settings {
@@ -145,7 +144,7 @@ impl Settings {
             form,
             scroller,
             shown: RefCell::new(None),
-            picked: Cell::new(None),
+            looking: Cell::new(false),
         });
         settings.replace(Rc::downgrade(&this));
         this
@@ -178,49 +177,45 @@ impl Settings {
         self.nav.iter().position(|(_, button)| button.has_focus())
     }
 
-    /// Takes a key; false for one that belongs to a field.
-    pub fn key(self: &Rc<Self>, app: &Rc<App>, key: Key) -> bool {
+    /// Takes a key.
+    pub fn key(self: &Rc<Self>, app: &Rc<App>, key: Key) {
         // Space does what Enter does, as everywhere in a form.
-        let key = if key == ' '.into() && !self.form.is_in_field() {
+        let key = if key == ' '.into() {
             Code::Enter.into()
         } else {
             key
         };
         if let Some(at) = self.on_nav() {
             let last = self.nav.len() - 1;
+            let scroll = |halves| {
+                self.form.scroll(halves);
+            };
             let to = match key.code {
-                _ if key.alt || key.cmd => return true,
+                _ if key.alt || key.cmd => return,
                 Code::Char('n' | 'j') if key.ctrl => (at + 1).min(last),
                 Code::Char('p' | 'k') if key.ctrl => at.saturating_sub(1),
-                Code::Char('d') if key.ctrl => return self.form.scroll(1.0),
-                Code::Char('u') if key.ctrl => return self.form.scroll(-1.0),
-                _ if key.ctrl => return true,
+                Code::Char('d') if key.ctrl => return scroll(1.0),
+                Code::Char('u') if key.ctrl => return scroll(-1.0),
+                _ if key.ctrl => return,
                 Code::Char('j') | Code::Down => (at + 1).min(last),
                 Code::Char('k') | Code::Up => at.saturating_sub(1),
                 Code::Char('g') | Code::Home => 0,
                 Code::Char('G') | Code::End => last,
-                Code::PageDown => return self.form.scroll(1.0),
-                Code::PageUp => return self.form.scroll(-1.0),
+                Code::PageDown => return scroll(1.0),
+                Code::PageUp => return scroll(-1.0),
                 Code::Tab | Code::Enter | Code::Right | Code::Char('l') => {
                     self.form.focus();
-                    return true;
+                    return;
                 }
-                Code::Esc | Code::Char('q') => {
-                    app.close_settings();
-                    return true;
-                }
-                _ => return true,
+                Code::Esc | Code::Char('q') => return app.close_settings(),
+                _ => return,
             };
             let (page, button) = &self.nav[to];
             button.grab_focus();
-            app.open_settings(page.clone());
-            return true;
+            return app.open_settings(page.clone());
         }
         if self.form.key(key) {
-            return true;
-        }
-        if self.form.is_in_field() {
-            return false;
+            return;
         }
         let is_below = self
             .shown
@@ -237,7 +232,6 @@ impl Settings {
             Code::Tab | Code::Left | Code::Char('h') => self.focus_nav(),
             _ => {}
         }
-        true
     }
 
     fn focus_nav(&self) {
@@ -263,7 +257,6 @@ impl Settings {
         let before = self.shown.replace(Some(page.clone()));
         let is_new = before.as_ref() != Some(&page);
         if is_new {
-            self.picked.set(None);
             let listed = page.listed();
             for (known, button) in &self.nav {
                 let on = *known == listed;
@@ -286,8 +279,8 @@ impl Settings {
                 Some(SettingsPage::Device(id)) => {
                     self.form.focus_on(&format!("known:{id}"));
                 }
-                Some(SettingsPage::Relay) => {
-                    self.form.focus_on("relay");
+                Some(SettingsPage::Reach) => {
+                    self.form.focus_on("reach");
                 }
                 _ => {
                     self.form.focus();
@@ -308,34 +301,31 @@ impl Settings {
             }
             SettingsPage::Permissions => app.look_here(),
             SettingsPage::Agents => app.load_start_options(),
-            SettingsPage::Relay => {
-                app.load_relay();
+            SettingsPage::Reach => {
+                app.load_reach();
                 self.look_again(app);
             }
             _ => {}
         }
     }
 
-    /// The relay is asked for as long as the page shows that the hub looks
-    /// for it.
+    /// How the hub is reached is asked for as long as the page shows it: this
+    /// computer goes to another network, or Tailscale is turned on.
     fn look_again(self: &Rc<Self>, app: &Rc<App>) {
+        if self.looking.replace(true) {
+            return;
+        }
         let (weak, settings) = (Rc::downgrade(app), Rc::downgrade(self));
         glib::timeout_add_local(LOOK_AGAIN, move || {
             let (Some(app), Some(settings)) = (weak.upgrade(), settings.upgrade()) else {
                 return glib::ControlFlow::Break;
             };
-            let on_show = *settings.shown.borrow() == Some(SettingsPage::Relay);
+            let on_show = *settings.shown.borrow() == Some(SettingsPage::Reach);
             if !on_show || settings.root.parent().is_none() {
+                settings.looking.set(false);
                 return glib::ControlFlow::Break;
             }
-            let looks = {
-                let state = app.state.borrow();
-                let relay = state.here.relay.as_ref();
-                relay.is_some_and(|relay| relay.as_ref().is_ok_and(relay::looks_for_relay))
-            };
-            if looks && settings.picked.get().is_none() {
-                app.load_relay();
-            }
+            app.load_reach();
             glib::ControlFlow::Continue
         });
     }
@@ -400,9 +390,9 @@ impl Settings {
             SettingsPage::Devices => pages::devices(app),
             SettingsPage::Permissions => pages::permissions(app),
             SettingsPage::About => about(),
-            SettingsPage::Relay => {
+            SettingsPage::Reach => {
                 let state = app.state.borrow();
-                let sections = relay::sections(state.here.relay.as_ref(), self.picked.get());
+                let sections = reach::sections(state.here.reach.as_ref());
                 return Some((tr("How it is reached", "接続方法").into(), sections));
             }
             SettingsPage::Device(device) => {
@@ -419,10 +409,10 @@ impl Settings {
     fn introduce(&self, page: &SettingsPage) {
         widgets::clear(&self.intro);
         match page {
-            SettingsPage::Relay => self.intro.append(&widgets::text(
+            SettingsPage::Reach => self.intro.append(&widgets::text(
                 tr(
-                    "Devices connect directly where they can. Where they cannot, from another network for example, a relay passes their data along. It is encrypted: no relay can read it.",
-                    "デバイスは、できるかぎり直接つながります。別のネットワークなどで直接つながらないときは、中継サーバーがデータを受け渡します。暗号化されているため、中継サーバーは中身を読めません。",
+                    "Your devices come to this computer directly, on the network both are on or over Tailscale. Everything is encrypted, and only devices you let in get an answer.",
+                    "デバイスは、同じネットワークかTailscaleで、このパソコンに直接つながります。通信はすべて暗号化され、許可したデバイスだけがつながります。",
                 ),
                 &["body", "secondary"],
             )),
@@ -456,35 +446,8 @@ impl Settings {
 
     fn act(self: &Rc<Self>, app: &Rc<App>, id: &str, act: &Act) {
         let page = self.shown.borrow().clone();
-        match page {
-            Some(SettingsPage::Device(device)) => return act_on_device(app, &device, id, act),
-            Some(SettingsPage::Relay) => {
-                if let Act::Relay(url, token) = act {
-                    return app.set_relay(Choice::Own, url.clone(), token.clone());
-                }
-                let in_use = {
-                    let state = app.state.borrow();
-                    let relay = state.here.relay.as_ref();
-                    relay.and_then(|relay| Some(relay.as_ref().ok()?.choice))
-                };
-                let Some(choice) = relay::choice(id).filter(|_| *act == Act::Go) else {
-                    return;
-                };
-                if self.picked.get().or(in_use) != Some(choice) {
-                    self.picked.set(Some(choice));
-                    if choice != Choice::Own {
-                        self.picked.set(None);
-                        app.set_relay(choice, String::new(), String::new());
-                    }
-                    self.update(app);
-                }
-                // Its address is to be typed, or changed.
-                if choice == Choice::Own {
-                    self.form.edit(id);
-                }
-                return;
-            }
-            _ => {}
+        if let Some(SettingsPage::Device(device)) = page {
+            return act_on_device(app, &device, id, act);
         }
         if id == "source" {
             let window = app.window.upcast_ref();

@@ -86,8 +86,8 @@ fn check_lines(checked: &Checked, name: &str) -> Vec<gtk::Widget> {
         Checked::Reached { route, control } => {
             let route = match route {
                 Route::Local => tr("On this computer", "このパソコンの中"),
-                Route::Peer { relayed: false } => tr("Direct", "直接"),
-                Route::Peer { relayed: true } => tr("Through a relay", "中継経由"),
+                Route::Peer { tailscale: false } => tr("On the same network", "同じネットワーク"),
+                Route::Peer { tailscale: true } => tr("Over Tailscale", "Tailscale経由"),
                 Route::Ssh => "SSH",
             };
             let access = if *control {
@@ -124,7 +124,7 @@ fn check_lines(checked: &Checked, name: &str) -> Vec<gtk::Widget> {
             ]
         }
         Checked::Unreached(unreached) => {
-            let hints = unreached.hints();
+            let hints = &unreached.hints;
             let mut lines = if let [hint @ (Hint::Revoked | Hint::Outdated)] = hints[..] {
                 vec![widgets::error_line(&hint_text(hint, name)).upcast()]
             } else {
@@ -168,21 +168,13 @@ fn hint_text(hint: Hint, name: &str) -> String {
             format!("That {name} is awake and its hub is running."),
             format!("{name}がスリープしておらず、ハブが動いていること。"),
         ),
-        Hint::NoRelay => (
-            format!("The relay of {name}. It uses none, so only its own network leads to it: choose one there in Settings › Devices › How it is reached."),
-            format!("{name}の中継。使わない設定のため、同じネットワークからしかつながりません。そのマシンの設定 › デバイス › 接続方法で選べます。"),
+        Hint::TailscaleOn => (
+            "Away from its network, turn Tailscale on there and here.".to_owned(),
+            "別のネットワークからは、両方でTailscaleをオンにしてください。".to_owned(),
         ),
-        Hint::Offline => (
-            "That this computer is online, on a network that lets it out.".to_owned(),
-            "このパソコンがインターネットにつながっていること。".to_owned(),
-        ),
-        Hint::RelayReachable => (
-            format!("That the relay of {name} is up and reachable from this network."),
-            format!("{name}の中継が動いていて、このネットワークから届くこと。"),
-        ),
-        Hint::NotAdmitted => (
-            format!("The token of the relay. It does not let this computer in: set it on {name} in Settings › Devices › How it is reached."),
-            format!("中継のトークン。中継がこのパソコンを通していません。{name}の設定 › デバイス › 接続方法で設定してください。"),
+        Hint::SameNetwork => (
+            "It is reached on its own network only. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network.".to_owned(),
+            "今は同じネットワークからだけ接続できます。どこからでも使うには、両方でTailscaleをオンにし、同じネットワークで一度つないでください。".to_owned(),
         ),
     };
     tr(english, japanese)
@@ -199,10 +191,8 @@ mod tests {
             Hint::Outdated,
             Hint::OtherHub,
             Hint::HubAwake,
-            Hint::NoRelay,
-            Hint::Offline,
-            Hint::RelayReachable,
-            Hint::NotAdmitted,
+            Hint::TailscaleOn,
+            Hint::SameNetwork,
         ] {
             let text = hint_text(hint, "studio").to_lowercase();
             for advice in ["add it again", "pair", "certificate", "turn off", "disable"] {

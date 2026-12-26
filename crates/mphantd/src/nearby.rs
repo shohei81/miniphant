@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result};
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 use mphant_client::nearby::Reach;
-use mphant_protocol::ask::{SERVICE, TXT_KEY, TXT_NAME, TXT_PORT6, TXT_VERSION, shown_name};
+use mphant_protocol::ask::{SERVICE, TXT_KEY, TXT_NAME, TXT_VERSION, shown_name};
 use mphant_protocol::hex;
 use tokio::sync::watch;
 
@@ -110,21 +110,17 @@ impl Announcement {
     pub(crate) fn start(reach: Reach, machine: &str, at: &Announced) -> Result<Self> {
         let key = hex::encode(&at.id);
         let name = shown_name(machine).unwrap_or_else(|| "?".to_owned());
-        let port = at.v4.or(at.v6).context("no port")?;
-        let mut texts = vec![
+        let texts = [
             (TXT_KEY, key.clone()),
             (TXT_NAME, name),
             (TXT_VERSION, env!("CARGO_PKG_VERSION").to_owned()),
         ];
-        if let Some(port) = at.v6 {
-            texts.push((TXT_PORT6, port.to_string()));
-        }
         // A host name of its own: the machine's belongs to the system's
         // mDNS responder, which would see a rival in this one.
         let instance = &key[..32];
         let host = format!("mphant-{instance}.local.");
         let start = || {
-            let service = ServiceInfo::new(SERVICE, instance, &host, "", port, &texts[..])?
+            let service = ServiceInfo::new(SERVICE, instance, &host, "", at.port, &texts[..])?
                 .enable_addr_auto();
             let daemon = reach.daemon()?;
             daemon.register(service)?;
@@ -160,11 +156,7 @@ mod tests {
     }
 
     fn at(n: u8, port: u16) -> Announced {
-        Announced {
-            id: [n; 32],
-            v4: Some(port),
-            v6: Some(port + 1),
-        }
+        Announced { id: [n; 32], port }
     }
 
     async fn names(seen: &mut watch::Receiver<Vec<Found>>, wanted: &[&str]) {

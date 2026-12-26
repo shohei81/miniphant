@@ -6,8 +6,8 @@ import SwiftUI
 /// that the desk has its keys.
 struct InviteSheetView: View {
     let sheet: DeskInviteSheet
-    /// How devices reach this Mac from afar, when the code leads to it.
-    let relay: LocalHub.Relay?
+    /// The code leads to this Mac.
+    let isThisMac: Bool
     let act: (DeskSheetAction) -> Void
     @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
@@ -81,7 +81,7 @@ struct InviteSheetView: View {
             .padding(.top, Space.x14)
         }
         Spacer(minLength: 0)
-        if case .waiting = sheet.state, relay != nil {
+        if case .waiting = sheet.state, isThisMac {
             // Right after the code was used, and never again.
             DetailText(
                 lang.t(
@@ -94,15 +94,16 @@ struct InviteSheetView: View {
             .padding(.bottom, Space.x4)
         }
         if let about {
-            HStack(spacing: Space.x12) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.x12) {
                 DetailText(about)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.9)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button(lang.t("Change", "変更")) { act(.relay) }
-                    .buttonStyle(.plain)
-                    .font(TextStyle.detail.font())
-                    .foregroundStyle(theme.accent)
+                if isThisMac {
+                    Button(lang.t("How it is reached", "接続方法")) { act(.reach) }
+                        .buttonStyle(.plain)
+                        .font(TextStyle.detail.font())
+                        .foregroundStyle(theme.accent)
+                }
             }
         }
     }
@@ -170,23 +171,16 @@ struct InviteSheetView: View {
         }
     }
 
-    /// What passes between the device and this Mac when they are apart.
+    /// Where the device has to be.
     private var about: String? {
-        switch relay?.choice {
-        case .everyones:
-            lang.t(
-                "Away from home it may pass through a public relay, encrypted.",
-                "外出先では公開の中継を通ることがあります（暗号化済み）")
-        case .own:
-            lang.t(
-                "Away from home it may pass through your relay, encrypted.",
-                "外出先では自分の中継を通ることがあります（暗号化済み）")
-        case .off:
-            lang.t(
-                "Without a relay it may not reach this Mac from elsewhere.",
-                "中継を使わないため、外出先からはつながらないことがあります")
-        case nil: nil
-        }
+        guard case .waiting(let link, _) = sheet.state else { return nil }
+        return linkOnTailscale(link: link)
+            ? lang.t(
+                "On the same network, or from anywhere with Tailscale on",
+                "同じネットワークから。Tailscaleをオンにすれば、どこからでも")
+            : lang.t(
+                "On the same network. From anywhere with Tailscale on at both ends",
+                "同じネットワークから。どこからでも使うには、両方でTailscaleをオンに")
     }
 
     private func row<Control: View>(

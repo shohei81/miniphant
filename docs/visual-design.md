@@ -269,7 +269,7 @@ something, a row that is itself the button.
 | steps | `terminal` runs, `file-text` reads, `file-pen` edits, `search` searches, `globe` web, `bot` another agent, `list-todo` plans, `plug` any other tool, `archive` compaction, `message-circle-question` asks |
 | files | `folder`, `folder-open` the one above, `folder-git-2` a repository, `file`, `file-text`, `file-code`, `file-image`, `file-json`, `file-lock` locks and secrets, `file-archive` |
 | machines and devices | `laptop`, `monitor`, `server`, `smartphone`, `tablet`; `wifi-off` not reachable |
-| connecting | `qr-code` the code, `camera` scan, `link` a link, `clipboard-paste` paste one, `radio` visible nearby, `waypoints` relay and how a machine is reached |
+| connecting | `qr-code` the code, `camera` scan, `link` a link, `clipboard-paste` paste one, `radio` visible nearby, `waypoints` how a machine is reached, and Tailscale, `globe` an address on the network |
 | questions | `shield` an approval, `shield-alert` a host key, `message-circle-question` a question |
 | a session's views | `square-terminal` terminal, `activity` Execution, `folder` files, `file-diff` changes |
 | what one does to a session | `plus` new, `pencil` rename, `circle-stop` stop, `x` close |
@@ -530,7 +530,8 @@ that each of its squares is a whole number of device pixels, on a white tile
 with 20 around it, radius 16: black on white in every theme, since cameras
 want it so. Under it what to do, 14 in the middle, and `Works once, for 10
 minutes`, 12; a card with May type | Only watch; the button that copies the
-link; one quiet line about the relay with *Change*. *Connected*: the device's
+link; one quiet line that says from where the code works, with *How it is
+reached*, which opens that page of the settings. *Connected*: the device's
 icon at 28 in a tile of 56, its name, and a card with the machines it has.
 When there are others, the sheet asks before it gives them: *Give it your
 other machines too?*, 14 semibold, their names under it, *Not now* (`esc`) and
@@ -602,9 +603,11 @@ or computer* asks which way: *It uses this Mac* or *Its sessions show here*. A
 device opens in the page, its name as title behind `chevron-left`: its name, how
 it is reached, whether its sessions show here, the machines it may use, each with
 *Take away*, and *Remove* with a sentence that says what ends; its button asks
-once more, *Remove?*, in the same place. How it is reached opens in the same way:
-a choice of three with a radio mark of 16 and a sentence each; the fields of one's
-own relay stand under it while it is chosen.
+once more, *Remove?*, in the same place. How it is reached opens in the same way
+and has nothing to choose. *On this network*: a row for each address, with the
+machine's name and the port. *Tailscale*: its address, or that it is off here; the
+Mac has *Open Tailscale* beside that. What keeps other machines out stands on the
+removed line's colour, with where to put it right.
 
 **Permissions** has a switch and one line why for each. Where the system has said
 no, the second line says so, and *Open System Settings* takes the switch's place.

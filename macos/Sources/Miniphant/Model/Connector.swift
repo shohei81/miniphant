@@ -118,7 +118,7 @@ final class Connector {
         let known = Set(
             app.machines.compactMap(\.visibleAs)
                 + app.machines.compactMap {
-                    SecretStore.own.access(to: $0.id).flatMap { loginPeer(login: $0.login) }
+                    SecretStore.own.access(to: $0.id).flatMap { storedMachineId(login: $0.login) }
                 })
         desk.setNearby(nearby: found.filter { !known.contains($0.peer) })
     }

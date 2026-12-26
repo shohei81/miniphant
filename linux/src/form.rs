@@ -110,23 +110,12 @@ pub enum Control {
     Keys(String),
     /// The row adds something.
     Add,
-    /// One of several rows of which one counts.
-    Radio(bool),
-    /// As before, with the address and the token of one's own relay under
-    /// its words.
-    Relay {
-        url: String,
-        has_token: bool,
-    },
 }
 
 impl Control {
     /// All of the row is a button.
     fn is_row(&self) -> bool {
-        matches!(
-            self,
-            Self::Leads(_) | Self::Keys(_) | Self::Add | Self::Radio(_)
-        )
+        matches!(self, Self::Leads(_) | Self::Keys(_) | Self::Add)
     }
 }
 
@@ -143,8 +132,6 @@ pub enum Act {
     Choose(String),
     Reset,
     Play,
-    /// One's own relay: the address and the token.
-    Relay(String, String),
 }
 
 type OnAct = Rc<dyn Fn(&str, Act)>;
@@ -272,21 +259,6 @@ impl Form {
         self.last.borrow_mut().clear();
     }
 
-    /// Gives the keyboard to the first field in a row that has fields.
-    pub fn edit(&self, id: &str) {
-        let field = {
-            let rows = self.rows.borrow();
-            let row = rows.iter().find(|row| row.id == id);
-            row.and_then(|row| match &row.parts {
-                Parts::Relay(url) => Some(url.clone()),
-                _ => None,
-            })
-        };
-        if let Some(field) = field {
-            field.grab_focus();
-        }
-    }
-
     /// Moves the page the rows are on by halves of what is on show of it.
     /// Always true: the key is used up, also at an end.
     pub fn scroll(&self, halves: f64) -> bool {
@@ -316,12 +288,6 @@ impl Form {
         })
     }
 
-    /// Whether the keyboard is in a field, which gets every key but `Esc`.
-    pub fn is_in_field(&self) -> bool {
-        let on = self.root.root().and_then(|root| root.focus());
-        on.is_some_and(|on| on.is::<gtk::Text>() && on.is_ancestor(&self.root))
-    }
-
     /// A key while a row, or something in it, has the keyboard. True when it
     /// did something.
     pub fn key(&self, key: Key) -> bool {
@@ -334,12 +300,6 @@ impl Form {
             return moves && !key.alt && !key.cmd && self.focus();
         };
         let row = self.rows.borrow()[at].clone();
-        if self.is_in_field() {
-            if key == Code::Esc.into() {
-                return row.root.grab_focus();
-            }
-            return false;
-        }
         let awaited = matches!(&*row.shown.borrow(), Control::Key { awaited: true, .. });
         if awaited {
             // The next key is the answer, whatever it is.
@@ -420,9 +380,6 @@ enum Parts {
     Menu(gtk::Label),
     Sound(gtk::Button),
     Keys(gtk::Box),
-    Radio(gtk::Box),
-    /// The address of one's own relay.
-    Relay(gtk::Entry),
 }
 
 impl View {
@@ -447,17 +404,13 @@ impl View {
             move || on_act(&id, act.clone())
         };
         let filling = Rc::new(Cell::new(false));
-        let (control, parts) = control(row, on_act, &filling, &lines);
+        let (control, parts) = control(row, on_act, &filling);
 
         let is_tiles = matches!(row.control, Control::Tiles { .. });
-        if matches!(row.control, Control::Radio(_) | Control::Relay { .. }) {
-            content.append(&control);
-        } else if !is_tiles {
-            content.append(&icon);
-        }
         if is_tiles {
             content.append(&control);
         } else {
+            content.append(&icon);
             content.append(&lines);
         }
         if let (Control::Sound(_), Parts::Sound(play)) = (&row.control, &parts) {
@@ -476,14 +429,7 @@ impl View {
         }
 
         let root: gtk::Widget = if row.control.is_row() {
-            let role = match row.control {
-                Control::Radio(_) => gtk::AccessibleRole::Radio,
-                _ => gtk::AccessibleRole::Button,
-            };
-            let button = gtk::Button::builder()
-                .accessible_role(role)
-                .child(&content)
-                .build();
+            let button = gtk::Button::builder().child(&content).build();
             let act = act(Act::Go);
             button.connect_clicked(move |_| act());
             button.upcast()
@@ -535,8 +481,6 @@ impl View {
         self.id == row.id
             && std::mem::discriminant(&*shown) == std::mem::discriminant(&row.control)
             && options(&shown) == options(&row.control)
-            // What was typed into its fields is the user's.
-            && (!matches!(*shown, Control::Relay { .. }) || *shown == row.control)
             && self.reset.is_some() == row.reset.is_some()
     }
 
@@ -552,12 +496,11 @@ impl View {
         )
     }
 
-    /// Whether there is something behind it to go into: a list, a page or
-    /// fields.
+    /// Whether there is something behind it to go into: a list or a page.
     fn opens(&self) -> bool {
         matches!(
             &*self.shown.borrow(),
-            Control::Menu(_) | Control::Leads(_) | Control::Add | Control::Relay { .. }
+            Control::Menu(_) | Control::Leads(_) | Control::Add
         )
     }
 
@@ -632,16 +575,6 @@ impl View {
                 play.set_can_target(*plays);
             }
             (Parts::Keys(cap), Control::Keys(shown)) => crate::desk::set_keys(cap, shown),
-            (Parts::Radio(mark), Control::Radio(on)) => {
-                set_class(mark, "on", *on);
-                let on = if *on {
-                    gtk::AccessibleTristate::True
-                } else {
-                    gtk::AccessibleTristate::False
-                };
-                self.root
-                    .update_state(&[gtk::accessible::State::Checked(on)]);
-            }
             _ => {}
         }
         widgets::name(&self.root, &row.title);
@@ -672,14 +605,8 @@ fn small_button(name: &str, says: &str) -> gtk::Button {
     button
 }
 
-/// The control at the right of a row, and what changes in it. `lines` are the
-/// row's words, where a control stands under them.
-fn control(
-    row: &Row,
-    on_act: &OnAct,
-    filling: &Rc<Cell<bool>>,
-    lines: &gtk::Box,
-) -> (gtk::Widget, Parts) {
+/// The control at the right of a row, and what changes in it.
+fn control(row: &Row, on_act: &OnAct, filling: &Rc<Cell<bool>>) -> (gtk::Widget, Parts) {
     let tell = {
         let (on_act, id, filling) = (on_act.clone(), row.id.clone(), filling.clone());
         Rc::new(move |act: Act| {
@@ -837,15 +764,6 @@ fn control(
             icon.add_css_class("leads");
             (icon.upcast(), Parts::None)
         }
-        Control::Radio(on) => {
-            let mark = radio(*on);
-            (mark.clone().upcast(), Parts::Radio(mark))
-        }
-        Control::Relay { url, has_token } => {
-            let (fields, address) = relay_fields(url, *has_token, &tell);
-            lines.append(&fields);
-            (radio(true).upcast(), Parts::Relay(address))
-        }
     }
 }
 
@@ -865,74 +783,6 @@ fn choice(
         });
     }
     Parts::Choice(buttons)
-}
-
-fn radio(on: bool) -> gtk::Box {
-    let mark = widgets::hbox(0);
-    mark.add_css_class("radio");
-    mark.set_valign(gtk::Align::Center);
-    set_class(&mark, "on", on);
-    mark
-}
-
-/// The address and the token of one's own relay, which are told once both can
-/// be right, and the field of the address. `Tab` goes from it to the token,
-/// `Enter` in either saves.
-fn relay_fields(
-    address: &str,
-    has_token: bool,
-    tell: &Rc<impl Fn(Act) + 'static>,
-) -> (gtk::Box, gtk::Entry) {
-    use mphant_protocol::login;
-    let fields = widgets::vbox(6);
-    fields.set_margin_top(8);
-    let line = widgets::hbox(8);
-    let url = widgets::entry("https://relay.example.net");
-    url.set_text(address);
-    url.set_hexpand(true);
-    widgets::name(&url, tr("Address of the relay", "中継のアドレス"));
-    line.append(&url);
-    let token = widgets::entry(if has_token {
-        tr("Token, as before", "トークン（変更なし）")
-    } else {
-        tr("Token, if it has one", "トークン（あれば）")
-    });
-    token.set_visibility(false);
-    token.set_input_purpose(gtk::InputPurpose::Password);
-    token.set_width_chars(16);
-    widgets::name(&token, tr("Token", "トークン"));
-    line.append(&token);
-    let save = widgets::small_pill(tr("Save", "保存"), Pill::Normal);
-    save.set_focusable(false);
-    line.append(&save);
-    fields.append(&line);
-    let error = widgets::error_line("");
-    error.set_visible(false);
-    fields.append(&error);
-    widgets::submits(&save, &[url.upcast_ref(), token.upcast_ref()]);
-    let tell = tell.clone();
-    let typed = url.clone();
-    save.connect_clicked(move |_| {
-        let secret = token.text();
-        let secret = secret.trim();
-        let wrong = match login::relay_url(&typed.text()) {
-            None => tr(
-                "This is no address of a relay.",
-                "中継のアドレスではありません。",
-            ),
-            Some(_) if !secret.is_empty() && !login::valid_token(secret) => tr(
-                "This is no token.",
-                "トークンとして使えない文字があります。",
-            ),
-            Some(address) => {
-                tell(Act::Relay(address, secret.to_owned()));
-                ""
-            }
-        };
-        error.set_text(wrong);
-        error.set_visible(!wrong.is_empty());
-    });
-    (fields, url)
 }
 
 /// The step of a slider that is nearest to where it was dragged.

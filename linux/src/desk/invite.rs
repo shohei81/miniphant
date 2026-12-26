@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use gtk::prelude::*;
 use mphant_desk::{InviteState, InvitedMachine, InvitedState, Sheet, SheetAction};
-use mphant_protocol::login::{Invitation, RelayAt};
+use mphant_protocol::login::Invitation;
 
 use super::Callback;
 use super::icon::{self, Icon};
@@ -63,7 +63,8 @@ impl InviteSheet {
         *self.on_act.borrow_mut() = Some(Box::new(action));
     }
 
-    pub fn show(&self, sheet: Option<&Sheet>) {
+    /// `is_here`: the code leads to this computer.
+    pub fn show(&self, sheet: Option<&Sheet>, is_here: bool) {
         let sheet = sheet.map(|Sheet::Invite(invite)| invite);
         if self.shown.borrow().as_ref() == sheet {
             return;
@@ -102,7 +103,7 @@ impl InviteSheet {
                     self.done();
                 }
             }
-            _ => self.code(sheet),
+            _ => self.code(sheet, is_here),
         }
     }
 
@@ -120,7 +121,7 @@ impl InviteSheet {
         });
     }
 
-    fn code(&self, sheet: &mphant_desk::InviteSheet) {
+    fn code(&self, sheet: &mphant_desk::InviteSheet, is_here: bool) {
         let (words, small) = match &sheet.state {
             InviteState::OutOfDate => (
                 tr("This code is out of date.", "このコードは期限切れです。").to_owned(),
@@ -223,16 +224,19 @@ impl InviteSheet {
         self.space();
         let foot = widgets::hbox(12);
         foot.add_css_class("invite-foot");
-        let line = widgets::label(&way(&self.last.borrow()), &["detail"]);
+        let elsewhere = Some(sheet.machine.as_str()).filter(|_| !is_here);
+        let line = widgets::label(&way(&self.last.borrow(), elsewhere), &["detail"]);
         line.set_wrap(true);
         line.set_hexpand(true);
         foot.append(&line);
-        let change = gtk::Button::with_label(tr("Change", "変更"));
-        change.add_css_class("link");
-        change.set_valign(gtk::Align::Center);
-        widgets::name(&change, tr("Change the relay", "中継を変更"));
-        self.acts(&change, SheetAction::Relay);
-        foot.append(&change);
+        // The settings tell it of this computer only.
+        if is_here {
+            let more = gtk::Button::with_label(tr("How it is reached", "接続方法"));
+            more.add_css_class("link");
+            more.set_valign(gtk::Align::Center);
+            self.acts(&more, SheetAction::Reach);
+            foot.append(&more);
+        }
         self.body.append(&foot);
     }
 
@@ -347,24 +351,30 @@ impl InviteSheet {
     }
 }
 
-/// How a device that uses the link reaches the machine from elsewhere.
-fn way(link: &str) -> String {
-    let relay = link.parse::<Invitation>().ok().map(|link| link.relay);
-    match relay {
-        Some(None) => tr(
-            "Only direct ways: from some networks the device will not get here.",
-            "直接の接続だけを使います。ネットワークによってはつながりません。",
-        ),
-        Some(Some(RelayAt::Own { .. })) => tr(
-            "Away from home it may pass through your own relay, encrypted.",
-            "外出先では自分の中継を通ることがあります（暗号化済み）",
-        ),
-        Some(Some(RelayAt::Public { .. })) | None => tr(
-            "Away from home it may pass through a public relay, encrypted.",
-            "外出先では公開の中継を通ることがあります（暗号化済み）",
+/// From where a device that uses the link reaches the machine, which is this
+/// computer unless it is named; nothing before there is one.
+fn way(link: &str, elsewhere: Option<&str>) -> String {
+    let Ok(link) = link.parse::<Invitation>() else {
+        return String::new();
+    };
+    match elsewhere {
+        _ if link.address.on_tailscale() => tr(
+            "On the same network, or from anywhere with Tailscale on",
+            "同じネットワークから。Tailscaleをオンにすれば、どこからでも",
+        )
+        .to_owned(),
+        None => tr(
+            "On the same network. To reach this computer from anywhere, turn Tailscale on.",
+            "同じネットワークから。どこからでも使うには、Tailscaleをオンにしてください。",
+        )
+        .to_owned(),
+        Some(name) => tr(
+            format!("On the same network. To reach {name} from anywhere, turn Tailscale on there."),
+            format!(
+                "同じネットワークから。どこからでも使うには、{name}でTailscaleをオンにしてください。"
+            ),
         ),
     }
-    .to_owned()
 }
 
 /// A button with an icon before its words.
@@ -433,6 +443,8 @@ fn module(width: i32, scale: i32) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use mphant_protocol::login::Address;
+
     use super::*;
 
     #[test]
@@ -445,24 +457,25 @@ mod tests {
     }
 
     #[test]
-    fn the_sheet_names_the_relay_the_code_leads_through() {
-        let link = |relay| {
+    fn the_sheet_says_from_where_the_code_leads_here() {
+        let link = |ips: &[&str]| {
             Invitation {
-                peer: [1; 32],
                 fingerprint: [2; 32],
                 ticket: [3; 16],
-                relay,
-                addrs: Vec::new(),
+                address: Address {
+                    port: 4748,
+                    name: None,
+                    ips: ips.iter().map(|ip| ip.parse().unwrap()).collect(),
+                },
                 share: None,
             }
             .to_string()
         };
-        assert!(way(&link(Some(RelayAt::Public { near: None }))).contains("public relay"));
-        assert!(way(&link(None)).starts_with("Only direct"));
-        let own = RelayAt::Own {
-            url: "https://relay.example.org".into(),
-            token: None,
-        };
-        assert!(way(&link(Some(own))).contains("your own relay"));
+        let (home, tailscale) = ("192.168.1.20", "100.101.102.103");
+        assert!(way(&link(&[home]), None).ends_with("turn Tailscale on."));
+        let studio = way(&link(&[home]), Some("studio"));
+        assert!(studio.contains("To reach studio from anywhere"), "{studio}");
+        assert!(way(&link(&[home, tailscale]), None).ends_with("with Tailscale on"));
+        assert_eq!(way("", None), "");
     }
 }

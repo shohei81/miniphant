@@ -2,18 +2,17 @@ import Testing
 
 @testable import ConnectionRules
 
-@Test func localNetworkComesFirstWhenNothingElseLeadsThere() {
+@Test(arguments: [CheckAdvice.sameNetwork, .tailscaleOn])
+func localNetworkComesFirstForASilentMachineElsewhere(where place: CheckAdvice) {
     #expect(
-        CheckAdvice.advice(
-            hints: [.noRelay, .hubAwake], onlyDirect: true, localNetworkAllowed: nil)
-            == [.localNetwork, .noRelay, .hubAwake])
+        CheckAdvice.advice(hints: [.hubAwake, place], localNetworkAllowed: nil)
+            == [.localNetwork, .hubAwake, place])
+    #expect(
+        CheckAdvice.advice(hints: [.hubAwake, place], localNetworkAllowed: true)
+            == [.hubAwake, place])
 }
 
-@Test func anAppThatIsAllowedOrHasARelayIsNotSentToThePermission() {
-    #expect(
-        CheckAdvice.advice(hints: [.hubAwake], onlyDirect: true, localNetworkAllowed: true)
-            == [.hubAwake])
-    #expect(
-        CheckAdvice.advice(hints: [.hubAwake], onlyDirect: false, localNetworkAllowed: nil)
-            == [.hubAwake])
+@Test(arguments: [CheckAdvice.revoked, .outdated, .otherHub, .hubAwake])
+func thePermissionIsNotBlamedForAnythingElse(hint: CheckAdvice) {
+    #expect(CheckAdvice.advice(hints: [hint], localNetworkAllowed: nil) == [hint])
 }

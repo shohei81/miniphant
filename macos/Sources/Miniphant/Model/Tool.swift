@@ -22,17 +22,17 @@ enum Tool {
     }
 
     /// The program runs with the app's environment and `environment` over
-    /// it, and with `input` to read. One that is still running after
-    /// `timeout` seconds is ended.
+    /// it, and with nothing to read. One that is still running after `timeout`
+    /// seconds is ended.
     static func run(
         _ executable: URL, _ arguments: [String], environment: [String: String] = [:],
-        input: String? = nil, timeout: TimeInterval? = nil
+        timeout: TimeInterval? = nil
     ) async throws -> Output {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 continuation.resume(
                     with: Result {
-                        try runBlocking(executable, arguments, environment, input, timeout)
+                        try runBlocking(executable, arguments, environment, timeout)
                     })
             }
         }
@@ -40,21 +40,13 @@ enum Tool {
 
     private static func runBlocking(
         _ executable: URL, _ arguments: [String], _ environment: [String: String],
-        _ input: String?, _ timeout: TimeInterval?
+        _ timeout: TimeInterval?
     ) throws -> Output {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
         process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
-        if let input {
-            // A line fits into the pipe before anybody reads it.
-            let given = Pipe()
-            try given.fileHandleForWriting.write(contentsOf: Data(input.utf8))
-            try given.fileHandleForWriting.close()
-            process.standardInput = given
-        } else {
-            process.standardInput = FileHandle.nullDevice
-        }
+        process.standardInput = FileHandle.nullDevice
         let (out, err) = (Pipe(), Pipe())
         process.standardOutput = out
         process.standardError = err

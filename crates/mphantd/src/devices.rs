@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use mphant_protocol::ask::shown_name;
-use mphant_protocol::login::{Enroll, MAX_KEYS};
+use mphant_protocol::login::Enroll;
 use mphant_protocol::{DeviceInfo, DeviceKind, hex};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -35,8 +35,9 @@ pub struct Device {
     /// Its system, as it said when it was paired.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
-    /// The keys it comes with from other machines, in hex. One without comes
-    /// from this machine only, over SSH or because it is here.
+    /// The keys it comes with from other machines, in hex: one, or up to eight
+    /// of an `mph` that was paired by 0.1.8. One without comes from this
+    /// machine only, over SSH or because it is here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<String>,
     /// The hub on its own computer, as it says: [`DeviceInfo::machine`].
@@ -134,15 +135,6 @@ pub fn enroll(
             (free_name(&devices, name), None)
         }
     };
-    // Its other keys are only its word: one that is another device's stays
-    // that one's.
-    let mut keys = vec![peer];
-    for key in &asks.keys {
-        let taken = |key| keys.contains(key) || devices.iter().any(|d| d.keys.contains(key));
-        if keys.len() < MAX_KEYS && key_of(key).is_some() && !taken(key) {
-            keys.push(key.clone());
-        }
-    }
     let secret = new_secret()?;
     let device = Device {
         name,
@@ -151,7 +143,7 @@ pub fn enroll(
         joined: false,
         kind: asks.kind,
         platform: asks.platform.as_deref().and_then(shown_name),
-        keys,
+        keys: vec![peer],
         own_hub,
     };
     devices.push(device.clone());
@@ -322,7 +314,6 @@ pub fn info(home: &Path, this: &str, connected: impl Fn(&str) -> bool) -> Result
         last_seen: seen.get(&device.token_sha256).copied(),
         connected: connected(&device.token_sha256),
         this: device.token_sha256 == this,
-        // Any of its processes may have come first here.
         id: device.keys.iter().min().map(|key| digest(key)),
         machine: device.own_hub,
         name: device.name,
@@ -357,7 +348,6 @@ mod tests {
             name: name.into(),
             kind: PHONE,
             platform: Some("iOS".into()),
-            keys: Vec::new(),
         }
     }
 
@@ -385,23 +375,6 @@ mod tests {
         assert!(authenticate(&home, &first).unwrap().is_none());
         assert!(!authenticate(&home, &second).unwrap().unwrap().control);
         assert_eq!(list(&home).unwrap().len(), 1);
-        fs::remove_dir_all(&home).unwrap();
-    }
-
-    #[test]
-    fn a_device_brings_its_own_further_keys_and_not_anothers() {
-        let home = home("keys");
-        enroll(&home, [1; 32], &asks("phone"), true).unwrap();
-        let mut mph = asks("mph");
-        mph.keys = [1, 2, 3].map(|n| hex::encode(&[n; 32])).to_vec();
-        mph.keys.push("no key".into());
-        enroll(&home, [2; 32], &mph, true).unwrap();
-        let devices = list(&home).unwrap();
-        assert_eq!(devices[1].keys, [2, 3].map(|n| hex::encode(&[n; 32])));
-        // Another of its processes is the same device.
-        enroll(&home, [3; 32], &mph, true).unwrap();
-        assert_eq!(list(&home).unwrap().len(), 2);
-        assert_eq!(super::paired(&home).unwrap().peers.len(), 3);
         fs::remove_dir_all(&home).unwrap();
     }
 
@@ -482,19 +455,17 @@ mod tests {
     }
 
     #[test]
-    fn a_device_is_the_same_one_on_every_machine_whichever_key_it_came_with() {
+    fn a_device_is_the_same_one_on_every_machine() {
         let ids = ["here", "there"].map(|machine| {
             let home = home(machine);
-            let peer = if machine == "here" { 2 } else { 3 };
-            let mut mph = asks("mph");
-            mph.keys = [2, 3].map(|n| hex::encode(&[n; 32])).to_vec();
-            let (device, _) = enroll(&home, [peer; 32], &mph, true).unwrap();
+            let mph = asks("mph");
+            let (device, _) = enroll(&home, [2; 32], &mph, true).unwrap();
             enroll(&home, [9; 32], &asks("other"), true).unwrap();
             let own = "ab".repeat(32);
             set_own_hub(&home, &device.token_sha256, Some(own.clone())).unwrap();
             assert!(set_own_hub(&home, &device.token_sha256, Some("ab".into())).is_err());
             // Paired anew, it does not have to say it again.
-            enroll(&home, [peer; 32], &mph, true).unwrap();
+            enroll(&home, [2; 32], &mph, true).unwrap();
             let listed = info(&home, "", |_| false).unwrap();
             let (mine, other): (Vec<_>, Vec<_>) = listed.iter().partition(|d| d.name == "mph");
             assert_eq!(mine[0].machine, Some(own));

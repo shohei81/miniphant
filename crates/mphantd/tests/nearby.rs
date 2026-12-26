@@ -134,7 +134,7 @@ impl Network {
             studio,
             _studio_hub: studio_hub,
             studio_home,
-            laptop: Device::on_this_machine(DeviceKey::generate()),
+            laptop: Device::new(DeviceKey::generate()),
             found,
             port,
             _looking: looking,
@@ -176,7 +176,7 @@ async fn a_machine_is_seen_while_an_app_wants_it_and_let_in_one_way() {
     assert_eq!(card.number, asking.digits());
     assert!(!card.both);
     // A second machine has to wait.
-    let other = Device::on_this_machine(DeviceKey::generate());
+    let other = Device::new(DeviceKey::generate());
     let second = ask(&other, &studio, "other".into(), DeviceKind::Computer, false).await;
     assert_eq!(second.err(), Some(AskError::Busy));
 
@@ -243,7 +243,7 @@ async fn both_ways_gives_the_studio_the_laptop_too() {
     assert_eq!(given.machine, "laptop");
     assert!(phone.heard.let_back.borrow().is_none());
     assert!(namesake.heard.let_back.borrow().is_none());
-    let studio_app = Device::on_this_machine(DeviceKey::generate());
+    let studio_app = Device::new(DeviceKey::generate());
     let invitation = given.link.parse().unwrap();
     let back = studio_app
         .enroll(

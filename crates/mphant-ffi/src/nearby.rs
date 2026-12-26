@@ -29,8 +29,9 @@ pub(crate) fn port() -> Option<String> {
 #[uniffi::export(with_foreign)]
 pub trait NearbyListener: Send + Sync {
     /// The machines that are visible now, by name. This one is among them
-    /// when its hub is visible: leave out the key
-    /// [`crate::HubObserver::visible`] named, and the machines the app has.
+    /// when its hub is visible: leave out the one
+    /// [`crate::HubObserver::visible`] named, and the machines the app has
+    /// ([`crate::login_machine_id`]).
     fn changed(&self, machines: Vec<DeskNearby>);
 }
 

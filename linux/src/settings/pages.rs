@@ -391,10 +391,10 @@ pub fn devices(app: &App) -> Vec<Section> {
     let state = app.state.borrow();
     if state.machines.iter().any(Machine::is_local) {
         here.push(Row::new(
-            "relay",
+            "reach",
             "waypoints",
             tr("How it is reached", "接続方法"),
-            &super::relay::detail(state.here.relay.as_ref()),
+            &super::reach::detail(state.here.reach.as_ref()),
             Control::Leads(String::new()),
         ));
     }
@@ -471,7 +471,7 @@ pub fn act(app: &Rc<App>, form: &Rc<Form>, id: &str, act: &Act) {
                 app.set_hidden(!on);
             }
         }
-        "relay" => app.open_settings(SettingsPage::Relay),
+        "reach" => app.open_settings(SettingsPage::Reach),
         "known" => app.open_settings(SettingsPage::Device(rest.to_owned())),
         "add" => add(app, form),
         "run" if *act == Act::Go => {
@@ -523,7 +523,6 @@ fn change(app: &Rc<App>, form: &Rc<Form>, key: &str, act: &Act) {
             SettingKind::Key => app.await_key(key),
             SettingKind::Sound => choose_sound(app, key),
         },
-        Act::Relay(..) => {}
     }
 }
 

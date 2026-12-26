@@ -563,7 +563,7 @@ pub struct DeskFound {
 /// A machine on the same network that can be asked to let this one in.
 #[uniffi::remote(Record)]
 pub struct DeskNearby {
-    /// Its key, which [`DeskEffect::Ask`] names.
+    /// Its [`crate::login_machine_id`], which [`DeskEffect::Ask`] names.
     pub peer: String,
     pub name: String,
     /// Of its Miniphant.
@@ -745,8 +745,8 @@ pub enum DeskSheetAction {
     CopyLink,
     /// `w`: whether the device may type or only watch. Makes a new code.
     Control,
-    /// `r`: opens the settings, for the relay.
-    Relay,
+    /// `r`: opens the settings, for how this machine is reached.
+    Reach,
 }
 
 /// What the user says to a machine that is being added.

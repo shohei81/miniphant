@@ -5,7 +5,7 @@ import Foundation
 @MainActor
 public protocol HubSessionDelegate {
     /// Keeps `login` as the login of the machine `id`, in place of the old
-    /// one: the machine is to be found in another way from now on.
+    /// one: the machine is found elsewhere from now on.
     func keep(_ login: String, for machine: UUID)
     /// Why a command cannot go out: no hub connection is left.
     var notPaired: String { get }

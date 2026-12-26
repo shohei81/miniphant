@@ -450,7 +450,7 @@ async fn checking_an_outdated_hub_says_so() {
     let mphant_client::check::Checked::Unreached(unreached) = checked else {
         panic!("an old hub counts as reached");
     };
-    assert_eq!(unreached.hints(), [mphant_client::check::Hint::Outdated]);
+    assert_eq!(unreached.hints, [mphant_client::check::Hint::Outdated]);
 }
 
 /// A hub that is there and ends each connection soon, as one that a device

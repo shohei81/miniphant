@@ -22,7 +22,7 @@ final class AppModel {
     /// What a page of the settings leads to.
     enum SettingsDetail: Equatable {
         /// How this Mac is reached from afar.
-        case relay
+        case reach
         /// A device, by its id in `devices`.
         case device(String)
     }
@@ -73,8 +73,6 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var settingsRows = RowPage { [unowned self] in
         SettingsRows(self).sections
     }
-    /// The relay of the user's own that is being named.
-    let relayDraft = RelayDraft()
     /// The page of the first start stands in place of the windows.
     var welcoming = false {
         didSet { if oldValue != welcoming { welcomeRows.reset() } }
@@ -91,7 +89,7 @@ final class AppModel {
         if settings != page { settings = page }
         settingsDetail = detail
         switch from {
-        case .relay? where detail == nil: settingsRows.reset(to: SettingsRows.relay)
+        case .reach? where detail == nil: settingsRows.reset(to: SettingsRows.reach)
         case .device(let id)? where detail == nil: settingsRows.reset(to: id)
         default: settingsRows.reset()
         }
@@ -725,12 +723,6 @@ final class AppModel {
 
     func setHubStartsAtLogin(_ atLogin: Bool) {
         changeHub { try await self.localHub.setStartsAtLogin(atLogin) }
-    }
-
-    /// Has the hub on this Mac use another relay, or none. Its devices hear
-    /// of the change and follow.
-    func setHubRelay(_ choice: LocalHub.Relay.Choice, token: String = "") {
-        changeHub { try await self.localHub.setRelay(choice, token: token) }
     }
 
     /// Removes the hub the app set up, and this Mac from the machines. The

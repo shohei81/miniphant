@@ -23,11 +23,10 @@ struct CheckView: View {
                     switch found {
                     case .reached(let route, let control):
                         reached(route: route, control: control)
-                    case .unreached(let hints, let onlyDirect, let detail):
+                    case .unreached(let hints, let detail):
                         unreached(
                             CheckAdvice.advice(
-                                hints: hints.map(Self.advice), onlyDirect: onlyDirect,
-                                localNetworkAllowed: nil),
+                                hints: hints.map(Self.advice), localNetworkAllowed: nil),
                             detail: detail)
                     }
                 } else {
@@ -88,8 +87,6 @@ struct CheckView: View {
 
     private func way(_ route: MphantFFI.Route) -> String {
         switch route {
-        case .peer(relayed: true):
-            "\(route.name)\n" + String(localized: "From another network, encrypted")
         case .ssh: [route.name, model.ssh(of: machine)?.host].compactMap { $0 }.joined(separator: " · ")
         case .local, .peer: route.name
         }
@@ -125,7 +122,7 @@ struct CheckView: View {
         case .localNetwork:
             String(
                 localized:
-                    "That Miniphant may reach the local network: Settings › Privacy & Security › Local Network. Nothing else leads to the machine now."
+                    "That Miniphant may reach the local network: Settings › Privacy & Security › Local Network."
             )
         case .revoked:
             String(
@@ -141,16 +138,13 @@ struct CheckView: View {
                     "What answers there. It is not the machine this phone was connected to, and nothing was sent to it."
             )
         case .hubAwake: String(localized: "That \(name) is awake and its hub is running.")
-        case .noRelay:
+        case .tailscaleOn:
+            String(localized: "Away from its network, turn Tailscale on there and here.")
+        case .sameNetwork:
             String(
                 localized:
-                    "That this phone is on the same network. \(name) uses no relay, so only a direct way leads to it."
+                    "It is reached on its own network only. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network."
             )
-        case .offline: String(localized: "That this phone is online.")
-        case .relayReachable:
-            String(localized: "That your relay is up and this network leads to it.")
-        case .notAdmitted:
-            String(localized: "That \(name) has the token your relay takes now.")
         }
     }
 
@@ -169,10 +163,8 @@ struct CheckView: View {
         case .outdated: .outdated
         case .otherHub: .otherHub
         case .hubAwake: .hubAwake
-        case .noRelay: .noRelay
-        case .offline: .offline
-        case .relayReachable: .relayReachable
-        case .notAdmitted: .notAdmitted
+        case .tailscaleOn: .tailscaleOn
+        case .sameNetwork: .sameNetwork
         }
     }
 }

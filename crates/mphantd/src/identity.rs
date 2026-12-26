@@ -7,9 +7,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use mphant_protocol::hex;
-use rustls::ServerConfig;
-use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+use mphant_protocol::{ask, hex, login};
+use rustls::client::danger::HandshakeSignatureValid;
+use rustls::crypto::{WebPkiSupportedAlgorithms, aws_lc_rs, verify_tls13_signature_with_raw_key};
+use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, SubjectPublicKeyInfoDer, UnixTime};
+use rustls::server::WantsServerCert;
+use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
+use rustls::{
+    CertificateError, ConfigBuilder, DigitallySignedStruct, DistinguishedName, ServerConfig,
+    SignatureScheme, WantsVerifier,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -58,16 +65,84 @@ impl Identity {
         Sha256::digest(&self.certificate).into()
     }
 
-    /// TLS 1.3 only: both ends are Miniphant, so nothing older is needed.
+    /// TLS as devices of this machine have it.
     pub fn server_config(&self) -> Result<Arc<ServerConfig>> {
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let config = ServerConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13])?
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![self.certificate.clone()],
-                self.private_key.clone_key().into(),
-            )?;
+        let config = tls13()?.with_no_client_auth();
+        Ok(Arc::new(self.certified(config)?))
+    }
+
+    /// The same for devices of other machines, which show a key of their own,
+    /// and may instead ask to be let in.
+    pub fn server_config_for_peers(&self) -> Result<Arc<ServerConfig>> {
+        let config = tls13()?.with_client_cert_verifier(Arc::new(AnyKey(
+            aws_lc_rs::default_provider().signature_verification_algorithms,
+        )));
+        let mut config = self.certified(config)?;
+        config.alpn_protocols = vec![login::ALPN.to_vec(), ask::ALPN.to_vec()];
         Ok(Arc::new(config))
+    }
+
+    fn certified(
+        &self,
+        config: ConfigBuilder<ServerConfig, WantsServerCert>,
+    ) -> Result<ServerConfig> {
+        let certificate = vec![self.certificate.clone()];
+        Ok(config.with_single_cert(certificate, self.private_key.clone_key().into())?)
+    }
+}
+
+/// TLS 1.3 only: both ends are Miniphant, so nothing older is needed.
+fn tls13() -> Result<ConfigBuilder<ServerConfig, WantsVerifier>> {
+    let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()));
+    Ok(config.with_protocol_versions(&[&rustls::version::TLS13])?)
+}
+
+/// Has the other end prove that it holds the key it shows, whichever that is:
+/// whose it is, and whether that one may come in, is asked afterwards.
+#[derive(Debug)]
+struct AnyKey(WebPkiSupportedAlgorithms);
+
+impl ClientCertVerifier for AnyKey {
+    fn root_hint_subjects(&self) -> &[DistinguishedName] {
+        &[]
+    }
+
+    fn verify_client_cert(
+        &self,
+        shown: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _now: UnixTime,
+    ) -> Result<ClientCertVerified, rustls::Error> {
+        match login::key_in(shown) {
+            Some(_) => Ok(ClientCertVerified::assertion()),
+            None => Err(CertificateError::BadEncoding.into()),
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _shown: &CertificateDer<'_>,
+        _signed: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Err(rustls::Error::General("TLS 1.3 only".into()))
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        shown: &CertificateDer<'_>,
+        signed: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        let key = SubjectPublicKeyInfoDer::from(shown.as_ref());
+        verify_tls13_signature_with_raw_key(message, &key, signed, &self.0)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        vec![SignatureScheme::ED25519]
+    }
+
+    fn requires_raw_public_keys(&self) -> bool {
+        true
     }
 }

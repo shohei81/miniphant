@@ -23,7 +23,7 @@ From a phone the same sessions can be read, answered and started, by touch.
 | Conversation | How an agent opens. Read from its own transcript, with its questions, commands and state from its screen ([session-view.md](session-view.md)). |
 | Look | One ground and one set of colours, made from the terminal's theme ([visual-design.md](visual-design.md)). |
 | Changes | Read only: diffs against `HEAD` and per turn. Staging and committing are left to the agent or a shell. |
-| Transport | [iroh](https://www.iroh.computer) between machines, which finds the way by itself, directly or through a relay ([relay.md](relay.md)); a loopback socket on the same machine; [SSH](#over-ssh) where the user prefers it. Inside, always the same session: TLS 1.3 pinned to the hub's certificate, then a WebSocket. No certificate authority, no plaintext mode, no address or port to give. |
+| Transport | TCP between machines, on the network both are on or, from anywhere, over the user's own Tailscale ([reach.md](reach.md)); a loopback socket on the same machine; [SSH](#over-ssh) where the user prefers it. Inside, always the same session: TLS 1.3 pinned to the hub's certificate, then a WebSocket. No server of ours, no certificate authority, no plaintext mode, no address or port to type. |
 | Devices | Each is paired once, by a code that lets in one device, or gets its login over SSH. A login is where the hub is, its certificate's fingerprint and a secret; from another machine the device's own key counts with it. The hub stores only the secret's SHA-256. A device has control or is read-only. Removing one closes its connections at once. |
 | Client core | One Rust library for all apps (`crates/mphant-client`), given to Swift and Kotlin through UniFFI (`crates/mphant-ffi`). |
 | License | Apache-2.0. |
@@ -163,50 +163,66 @@ writes down itself, and its terminal is always one key away.
 
 ### Connections
 
-Over iroh (`crates/mphantd/src/peer.rs`, `crates/mphant-client/src/peer.rs`):
+From another machine a device comes over TCP (`crates/mphantd/src/peer.rs`,
+`crates/mphant-client/src/peer.rs`):
 
-- **Keys.** The hub and every device have an Ed25519 key of their own, by which
-  iroh finds and proves them. iroh is trusted with neither content nor access:
-  the pinned TLS session and the device's secret are inside, and a hub's
-  answer counts only from its certificate.
-- **The hub talks to nobody without a reason.** It opens its endpoint when a
-  device of another machine is paired, a code is open, or an app wants the
-  machine seen nearby, and closes it when nothing of that is left. For its own
-  machine it listens on loopback only, whatever `MPHANT_LISTEN` says, which
-  picks the port.
-- **Who gets in.** Only a paired device's key. While a code is open or the
-  machine is visible, strangers may connect, for ten seconds each: eight at a
-  time with a code, and eight others to ask.
-- **Limits.** One address or key has at most eight handshakes under way of 32,
-  eight of which are kept for paired keys that come through a relay. A device
-  has 24 connections, whatever keys it uses, and those that have not signed in
-  yet count too; all from other machines together 48, which leaves this
-  machine's 64 alone. A connection has 32 requests worked on at once. For a
-  device 64 MiB of files are held that it did not take yet, on all its
-  connections together.
-- **What a hub says** of its relay and addresses is checked as a link is: a
-  relay without TLS counts only on the same machine, and an odd one changes
-  nothing.
-- **One connection per device and machine**, a stream in it for each session.
-  A relay delivers to one connection per key, so `mph`, of which several run
-  at once, has a family of eight keys made from one; the hub learns all of them
-  when it is paired.
-- **Keeping up.** The hub tells connected devices when its relay or its
-  addresses change, and they store it with their login. It keeps its UDP port
-  over restarts, so that a device on the same network finds it without asking
-  anybody.
+- **A port of its own.** For other machines the hub has port 4748, or a free
+  one when that is taken. It keeps the one it had, so that devices find it again
+  after a restart. The port is open only with a reason: a device of another
+  machine is paired, a code is open, or an app wants the machine seen nearby.
+  For its own machine the hub listens on loopback only, whatever
+  `MPHANT_LISTEN` says, which picks that port.
+- **Every network, not the internet.** The port listens on all networks of the
+  machine, those of Tailscale and other VPNs among them, for IPv4 and IPv6.
+  A connection is heard only if it comes from one of these networks, or from an
+  address that nobody has on the internet. Any other is closed without a word.
+- **Keys.** TLS 1.3 proves both ends. The hub shows its certificate, and the
+  device accepts the one with the fingerprint it knows and no other. The device
+  shows an Ed25519 key of its own in place of a certificate (a raw public key,
+  RFC 7250) and proves it. Then it gives its secret in the WebSocket's upgrade.
+  The hub lets it in only when secret and key belong to the same device, so a
+  copied login is worth nothing without the key.
+- **Who gets in.** Only a paired device, one with the ticket of an open code,
+  or, while the machine is visible, one that asks: eight of those at a time.
+  Anybody else on the network can go through TLS and is then refused. Each has
+  ten seconds for TLS and ten for the upgrade.
+- **Limits.** One address, of IPv6 one network, has at most eight connections
+  that have not said yet who they are. A device has 24 connections; all from
+  other machines together 48, which leaves this machine's 64 alone. A connection
+  has 32 requests worked on at once. For a device 64 MiB of files are held that
+  it did not take yet, on all its connections together.
+- **Finding it.** A code or a login names the port, up to four addresses, and the
+  machine's name on its network, such as `studio.local`. The likeliest address is
+  first: that of the network the machine is on, then Tailscale's, those of
+  further networks, and one of IPv6; those of containers and virtual machines are
+  left out. The device begins with the address that answered last. It tries the
+  next one 250 ms later beside it, or at once when one fails, the name last,
+  and keeps the first that shows the right certificate. All of it has ten
+  seconds.
+- **Keeping up.** While the port is open the hub looks at its networks every five
+  seconds. When its addresses change it tells the connected devices, which
+  store them with their login. They check them as they check a link: at most four
+  addresses, and no name but one that ends in `.local`. What leads nowhere
+  changes nothing.
+- **One connection for each client.** An app has one to each machine, and every
+  `mph` that runs has its own, all with the same key.
 
-**A code** holds the hub's key, its certificate's fingerprint, a ticket, the
-relay and up to four addresses. The ticket is good for ten minutes and one
-device: it is bound to the first key that comes with it, which may come again
-until the device has used its login, as the answer may have been lost. The user
-is told each time. The ticket ends when it is closed, when the device comes with
-any of its keys, when the device is removed, and when the one that made the code
-is; the hub looks at it once more
-right before it stores the device. `mphd pair` shows no code with control in a
-Miniphant terminal while a device that may only watch is paired, as that one
-would see it. Over SSH it cannot know who watches the terminal, so it says that
-first and waits for Enter.
+**Why not iroh.** It found the way between any two networks by itself, and it was
+slow to notice that a way was gone. After the hub was killed, a device was back
+only after 21 to 32 seconds, and after 15 seconds of silence a direct connection
+went over a relay for up to a minute. Its public relays are for development only
+and come without a promise.
+
+**A code** holds the fingerprint of the hub's certificate, a ticket, and where
+the hub is found. The ticket is good for ten minutes and one device: it is bound
+to the first key that comes with it, which may come again until the device has
+used its login, as the answer may have been lost. The user is told each time. The
+ticket ends when it is closed, when the device comes with its login, when the
+device is removed, and when the one that made the code is; the hub looks at it
+once more right before it stores the device. `mphd pair` shows no code with
+control in a Miniphant terminal while a device that may only watch is paired, as
+that one would see it. Over SSH it cannot know who watches the terminal, so it
+says that first and waits for Enter.
 
 **All machines with one code.** An app that shows a code adds a random key to
 it, which no hub gets to see. Once the user saw which device came and wants it
@@ -219,34 +235,31 @@ the hub in between can neither use these invitations nor add any: only a code
 shown by the user's own app can bring machines. The links of
 `mphd pair` have no such key: they bring one machine.
 
-**When a connection breaks.** iroh notices a silent way within 15 s and takes
-another if there is one; a hub that stops says goodbye, so that devices do not
-wait. The client core also pings the hub after 20 s without a byte from it and
-counts the connection as lost when 10 s more pass without one. It then
-connects again, waiting longer each time up to 30 s, also when connections are
-made but end within 30 s, and attaches every terminal on show anew. A
-connection too slow for what an agent writes hears the latest version of each
-message and skips those before. The hub's log says when and why a device left. A computer that slept looks at its network as it wakes.
-A phone's app says when it goes to the background and when the network
-changes, as the system tells only the app. A refused key or secret and a
-certificate that does not match are final: the device has to be paired again.
-A device that was removed while it was away hears so when it comes back, as
-long as others are paired; without any the hub is not there to say it.
-
-**What iroh brings that is left out**: asking routers to open ports, which
-sends to the whole network, its metrics, and a fast path on Apple systems that
-uses a private interface.
+**When a connection breaks.** When a hub ends, also when it is killed, the system
+of its machine closes its connections, and devices know at once. A way that falls
+silent tells nobody. So the client core pings the hub after 20 s without a word
+from it and counts the connection as lost when 10 s more pass without an answer.
+It then connects again, after a second at first and waiting longer each time, up
+to 10 s, or 30 s over SSH, and attaches every terminal on show anew. The same wait
+grows when connections are made and do not last. Any byte counts as a word: a long
+answer on a slow line is not taken for silence. When the network changes or a
+computer woke from sleep, it pings at once, and a client that waits tries at once.
+The core sees by the clock that a computer slept; a phone's app says when it
+goes to the background and when the network changes, as the system tells only the
+app. A refused key or secret is final: the device has to be paired again. So is a
+certificate that does not match over SSH; on a network it only means that another
+machine has that address now, and the next address is tried. A device that was
+removed while it was away hears so when it comes back, as long as others are
+paired; without any the port is closed. A connection too slow for what an agent
+writes hears the latest version of each message and skips those before. The hub's
+log says when and why a device left.
 
 **The firewall of macOS**, when it is on, asks once whether `mphd` may accept
-incoming connections: at the first packet from another device, so right after
-the code was scanned, not when the endpoint opens. Until it is answered, and
-after *Deny*, it drops what others send first. With a relay that costs
-nothing, not even the direct way on the same network, because the relay
-introduces both ends and the hub sends the first packet. Without a relay, or
-without internet, no device gets in. The answer belongs to the program's path;
-an update there is not asked about again. Tried on macOS 26.7 with a hub that
-was denied. By default the firewall lets signed programs through unasked, so
-this concerns builds without a developer certificate, and Macs where that is
+incoming connections. After *Deny* no other machine gets in, on any network;
+only SSH leads to the hub then. `mphd reach` and `mphd doctor` warn of it while a
+device is paired. The answer belongs to the program's path; an update there is not
+asked about again. By default the firewall lets signed programs through unasked,
+so this concerns builds without a developer certificate, and Macs where that is
 turned off.
 
 ### Machines nearby
@@ -255,12 +268,13 @@ A computer can be let in without a code when both are on one network
 (`crates/mphant-protocol/src/ask.rs`).
 
 1. **Being seen.** While the app on a machine is open, and its user turned
-   that on, the hub announces itself with DNS-SD as `_miniphant._udp`:
-   its peer key, the machine's name and Miniphant's version, and where it is
-   reached. Phones neither look nor are seen.
-2. **Asking.** The other machine connects to that key and opens a TLS session
-   with the hub's certificate, which it does not know yet. Both show six
-   digits made from both keys, that session and a nonce from each side. The
+   that on, the hub announces itself with DNS-SD as `_miniphant._tcp`:
+   the fingerprint of its certificate, the machine's name and Miniphant's
+   version, and where it is reached. Phones neither look nor are seen.
+2. **Asking.** The other machine connects there, opens a TLS session with the
+   certificate that was announced, and shows its own key. None of that proves
+   yet whose they are. Both show six digits made from the asking machine's key,
+   the asked one's certificate, that session and a nonce from each side. The
    asked side commits to its nonce before it sees the other's, as in
    Bluetooth's numeric comparison, so somebody in between cannot make both
    sides show the same digits, but for one chance in a million.
@@ -293,15 +307,14 @@ The announcement is made in the hub and read in the app, by `mdns-sd`: the
 same code on macOS and Linux, and no daemon to depend on. It shares mDNS's
 port with the system's own responder, under a host name of its own; tried
 beside `mDNSResponder` (on loopback) and `avahi-daemon`, each sees what the
-other announces. iroh's own lookup was the other choice; it asks the network
-about once a second for as long as it runs. macOS asks once whether Miniphant
-may use the local network, for the app and its hub together. A refusal looks
-like an empty network.
+other announces. macOS asks once whether Miniphant may use the local network,
+for the app and its hub together. After a refusal the network looks empty, and
+the app reaches no machine on it; one on Tailscale it still does.
 
 ### Over SSH
 
-A phone needs no code for a machine it can sign in to over SSH, and nothing of
-iroh or a relay (`crates/mphant-client/src/ssh.rs`).
+A phone needs no code for a machine it can sign in to over SSH, and the hub
+opens no port for it (`crates/mphant-client/src/ssh.rs`).
 
 1. **The machine's key.** On first contact the app shows the host key's
    fingerprint and asks. Until the user says yes, and whenever a machine later
@@ -394,18 +407,17 @@ the project runs none.
 | | |
 | --- | --- |
 | `identity.json` | the hub's certificate and key |
-| `devices.json` | the paired devices: name, kind, access, the SHA-256 of the secret, the keys it comes with |
-| `peer-key`, `peer-port` | the hub's key in iroh, and the UDP port it had last |
+| `devices.json` | the paired devices: name, kind, access, the SHA-256 of the secret, the key it comes with |
+| `peer-port` | the TCP port for other machines |
 | `hub-login` | what `mphd pair` signs in to the running hub with; good on this machine only and for as long as that hub runs |
 | `terminals/` | the host's socket and log, and the next session's number |
 | `recent.json` | the folders sessions were started in |
-| `relay.toml`, `relay-state` | the choice of relay with its token, and what the running hub last said of it |
 | `login` | the login `mph` uses, from `mph login` |
-| `device-key`, `device-locks/` | the key `mph` has for hubs on other machines, and which of its family are in use |
+| `device-key` | the key `mph` has for hubs on other machines |
 | `hub.log` | what a hub that `mphd join` started without a service has to say |
 
-Directories of Miniphant 0.1.6 and earlier that nothing reads any more stay
-where they are ([upgrading.md](upgrading.md#what-went) says which).
+Files of earlier versions that nothing reads stay where they are and may be
+deleted; [upgrading.md](upgrading.md) says which.
 
 ## Risks
 
@@ -418,5 +430,11 @@ where they are ([upgrading.md](upgrading.md#what-went) says which).
   leaves the terminal.
 - **libghostty's embedding API** is internal to Ghostty and may change. The
   version is pinned.
+- **The port is open to everybody on the same network** while a device is
+  paired. What a stranger can speak to there is TLS and the first request of a
+  WebSocket. Somebody who opens connections from many addresses can keep other
+  devices out for as long as they go on, but not this machine's own.
+- **Away from home everything hangs on Tailscale**, or on SSH. Without either, a
+  device reaches the machine on its own network only.
 - **A device with control is a shell** on the hub's machine. Its login is to
   be kept like an SSH key, and a code while it is open.

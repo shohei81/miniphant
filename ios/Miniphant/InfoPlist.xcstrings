@@ -38,13 +38,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Miniphant connects directly to your machines that are on the same network."
+            "value" : "Miniphant connects to your machines on the same network. Without this, it reaches them over Tailscale only."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "同じネットワークにあるマシンに直接接続するために使います。"
+            "value" : "同じネットワークにあるマシンに接続するために使います。許可しない場合、接続できるのはTailscale経由だけです。"
           }
         }
       }

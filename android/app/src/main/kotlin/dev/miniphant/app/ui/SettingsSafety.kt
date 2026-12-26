@@ -441,7 +441,6 @@ private val works = listOf(
     Work("aws-lc-rs", "Apache-2.0, ISC, OpenSSL", "https://github.com/aws/aws-lc-rs"),
     Work("curve25519-dalek", "BSD-3-Clause", "https://github.com/dalek-cryptography/curve25519-dalek"),
     Work("ed25519-dalek", "BSD-3-Clause", "https://github.com/dalek-cryptography/curve25519-dalek"),
-    Work("iroh", "Apache-2.0, MIT", "https://github.com/n0-computer/iroh"),
     Work("JNA", "Apache-2.0", "https://github.com/java-native-access/jna"),
     Work("KaTeX fonts", "OFL-1.1", "https://github.com/KaTeX/katex-fonts"),
     Work("Octicons", "MIT", "https://github.com/primer/octicons"),
@@ -464,7 +463,7 @@ fun LicencesPage(onBack: () -> Unit) {
         listOf(
             "Lucide" to R.raw.lucide_licence,
             "Octicons" to R.raw.octicons_licence,
-            "curve25519-dalek, ed25519-dalek, iroh" to R.raw.bsd_licence,
+            "curve25519-dalek, ed25519-dalek" to R.raw.bsd_licence,
         ).map { (work, text) -> work to resources.openRawResource(text).bufferedReader().readText().trim() }
     }
     Page(top = { DetailBar(stringResource(R.string.licences), onBack) }) { padding ->

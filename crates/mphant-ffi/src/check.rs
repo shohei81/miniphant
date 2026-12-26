@@ -3,7 +3,7 @@
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use mphant_client::check::{Checked, Hint, Miss};
+use mphant_client::check::{Checked, Hint, Unreached};
 
 use crate::background;
 use crate::device::{Device, login as read};
@@ -14,9 +14,9 @@ use crate::hub::HubError;
 pub enum Route {
     /// It runs on this computer.
     Local,
-    /// From one machine to the other: directly, or through a relay while
-    /// there is no direct way. The relay carries what it cannot read.
-    Peer { relayed: bool },
+    /// It runs on another machine: on the network this one is on, or over
+    /// Tailscale.
+    Peer { tailscale: bool },
     /// Through an SSH connection to the hub's machine.
     Ssh,
 }
@@ -25,7 +25,7 @@ impl From<mphant_client::Route> for Route {
     fn from(route: mphant_client::Route) -> Self {
         match route {
             mphant_client::Route::Local => Self::Local,
-            mphant_client::Route::Peer { relayed } => Self::Peer { relayed },
+            mphant_client::Route::Peer { tailscale } => Self::Peer { tailscale },
             #[cfg(any(feature = "desktop", feature = "mobile"))]
             mphant_client::Route::Ssh => Self::Ssh,
         }
@@ -46,10 +46,6 @@ pub enum ConnectionCheck {
     Unreached {
         /// What to check, most likely first.
         hints: Vec<CheckHint>,
-        /// Nothing but the network both machines are on leads there now, as
-        /// no relay does. On systems that ask the user whether an app may use
-        /// the local network, that may be what is in the way.
-        only_direct: bool,
         /// The error as it was.
         detail: String,
     },
@@ -70,17 +66,15 @@ pub enum CheckHint {
     OtherHub,
     /// The machine may be asleep or off, or its hub not running.
     HubAwake,
-    /// The hub uses no relay, so it is reached only from its own network, or
-    /// wherever a direct way leads to it.
-    NoRelay,
-    /// This device may have no connection to the internet, or a network that
-    /// lets nothing of this kind out.
-    Offline,
-    /// The user's own relay may be down, or this network may not reach it.
-    RelayReachable,
-    /// The user's own relay does not take the token it was given: it was
-    /// changed on the relay, or on the hub's machine.
-    NotAdmitted,
+    /// The machine was on Tailscale when this device last heard from it: away
+    /// from its network, Tailscale has to be on there and here. On systems that
+    /// ask the user whether an app may use the local network, that may be in
+    /// the way at home.
+    TailscaleOn,
+    /// The machine was not on Tailscale when this device last heard from it: it
+    /// is reached on its own network only, which the system may keep the app
+    /// from as above.
+    SameNetwork,
 }
 
 impl From<Hint> for CheckHint {
@@ -90,10 +84,8 @@ impl From<Hint> for CheckHint {
             Hint::Outdated => Self::Outdated,
             Hint::OtherHub => Self::OtherHub,
             Hint::HubAwake => Self::HubAwake,
-            Hint::NoRelay => Self::NoRelay,
-            Hint::Offline => Self::Offline,
-            Hint::RelayReachable => Self::RelayReachable,
-            Hint::NotAdmitted => Self::NotAdmitted,
+            Hint::TailscaleOn => Self::TailscaleOn,
+            Hint::SameNetwork => Self::SameNetwork,
         }
     }
 }
@@ -118,15 +110,9 @@ pub async fn check_connection(
             route: route.into(),
             control,
         },
-        Checked::Unreached(unreached) => ConnectionCheck::Unreached {
-            hints: unreached.hints().into_iter().map(Into::into).collect(),
-            only_direct: !unreached.local
-                && match unreached.miss {
-                    Miss::NoHub => unreached.relay.is_none(),
-                    Miss::NoRelay => true,
-                    _ => false,
-                },
-            detail: unreached.detail,
+        Checked::Unreached(Unreached { hints, detail }) => ConnectionCheck::Unreached {
+            hints: hints.into_iter().map(Into::into).collect(),
+            detail,
         },
     })
 }

@@ -11,8 +11,8 @@ private fun Context.granted(permission: String): Boolean =
 
 /**
  * False when Android keeps the app from connecting to addresses on the local
- * network, which is the direct way to a machine at home. Connections then go
- * through a relay, or time out without any other sign of the cause.
+ * network, where a machine at home is. Connections there then time out without
+ * any other sign of the cause; those over Tailscale do not need it.
  */
 fun Context.hasLocalNetworkAccess(): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN || granted(Manifest.permission.ACCESS_LOCAL_NETWORK)

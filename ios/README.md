@@ -34,7 +34,7 @@ It has the pages, the order and the words of the Android app. One icon family
   terminal or the changes, renames or closes.
 - **Machines**: each with its state, its agents' usage and a switch that
   leaves it out. Its page checks the connection, says how the machine is
-  reached (directly, through a relay, over SSH), opens a shell, begins a
+  reached (on the same network, over Tailscale, over SSH), opens a shell, begins a
   session in a folder used last, renames and removes.
 - **Adding a machine**: one scan, without a name or an address to type.
   - *The code* a computer shows (*Add a phone*, or `mphd pair`), read with the
@@ -107,8 +107,8 @@ It has the pages, the order and the words of the Android app. One icon family
   none to give there. Settings can leave what is asked out of them.
 
 Behind another app the connections stay for as long as iOS lets this one run,
-about half a minute; then every machine is told goodbye, and they are made
-again when the app is back.
+about half a minute; then they are closed, and made again when the app is
+back.
 
 **What is secret** is in the Keychain, this device only, neither synced nor
 restored to another phone: the login on each machine

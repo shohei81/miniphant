@@ -77,11 +77,10 @@
     <string name="check_read_only">読み取り専用: このスマートフォンは閲覧と読み取りができ、入力はできません。</string>
     <string name="check_revoke">このスマートフォンの接続を終わらせるには、%1$sの「設定 › デバイス」で削除してください。</string>
     <string name="check_failed">%1$sに到達できませんでした。確認してください:</string>
-    <string name="check_local_network">Miniphantがローカルネットワークに接続できること（アプリの権限の「近くのデバイス」）。いまは、ほかにマシンへの経路がありません。</string>
+    <string name="check_local_network">Miniphantがローカルネットワークに接続できること（アプリの権限の「近くのデバイス」）。</string>
     <string name="check_hub_awake">%1$sが起動しており、ハブが動いていること。</string>
-    <string name="check_no_relay">このスマートフォンが同じネットワークにあること。%1$sは中継を使わないため、直接の接続しかできません。</string>
-    <string name="check_relay_reachable">自分の中継が動いていて、このネットワークからつながること。</string>
-    <string name="check_not_admitted">%1$sに、自分の中継がいま受け付けるトークンが設定されていること。</string>
+    <string name="check_tailscale_on">別のネットワークからは、両方でTailscaleをオンにしてください。</string>
+    <string name="check_same_network">今は同じネットワークからだけ接続できます。どこからでも使うには、両方でTailscaleをオンにし、同じネットワークで一度つないでください。</string>
     <string name="check_revoked">%1$sはこのスマートフォンを受け付けなくなりました。「設定 › デバイス」で削除されています。</string>
     <string name="check_other_hub">応答している相手。このスマートフォンが接続していたマシンではないため、何も送信していません。</string>
     <string name="check_again">再確認</string>
@@ -503,13 +502,11 @@
     <plurals name="keys_count">
         <item quantity="other">SSH鍵%1$d個</item>
     </plurals>
-    <string name="check_offline">このスマートフォンがインターネットに接続していること。</string>
     <string name="machine_pair_again">接続し直してください</string>
     <string name="machine_pair_again_hint">マシンの見つけ方が変わりました。そのマシンのMiniphantを更新し、新しいコードで接続し直してください。</string>
     <string name="reached_how">接続方法</string>
-    <string name="route_direct">直接</string>
-    <string name="route_relay">中継経由</string>
-    <string name="route_relay_hint">別のネットワークから（暗号化済み）</string>
+    <string name="route_same_network">同じネットワーク</string>
+    <string name="route_tailscale">Tailscale経由</string>
     <string name="scan_title">パソコンのコードを読み取る</string>
     <string name="scan_where">パソコンのMiniphantで「スマートフォンを追加」を選びます。サーバーでは mphd pair を実行します。</string>
     <string name="scan">読み取る</string>
@@ -525,7 +522,7 @@
     <string name="code_used_title">このコードは期限切れです</string>
     <string name="code_used_body">コードは10分間、1回だけ使えます。パソコンで「新しいコード」を選び、もう一度読み取ってください。</string>
     <string name="unreachable_title">マシンにつながりません</string>
-    <string name="unreachable_body">電源とネットワークを確認して、もう一度試してください。</string>
+    <string name="unreachable_body">マシンの電源が入っていて、このスマートフォンと同じネットワークにあるか、両方でTailscaleがオンになっていることを確認して、もう一度試してください。</string>
     <string name="not_let_in">マシンがこのスマートフォンの接続を受け付けませんでした</string>
     <string name="code_old_body">そのマシンで更新してから、もう一度読み取ってください。</string>
     <string name="phone_old_title">このスマートフォンのMiniphantが古すぎます</string>

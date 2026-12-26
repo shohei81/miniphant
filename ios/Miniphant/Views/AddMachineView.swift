@@ -225,7 +225,10 @@ enum Problem: Equatable {
                 localized:
                     "Each one works once, for 10 minutes. Choose New code on the computer and scan again.")
         case .unreachable:
-            String(localized: "Check that it is on and online, then try again.")
+            String(
+                localized:
+                    "Check that it is on, and that it and this phone are on the same network or on Tailscale. Then try again."
+            )
         case .foreign:
             String(localized: "The code of Add a phone or computer, or of mphd pair")
         case .tooOld: String(localized: "Update it there, then scan again.")

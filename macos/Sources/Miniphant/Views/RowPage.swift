@@ -46,8 +46,6 @@ struct PageRow: Identifiable {
     var reset: (() -> Void)?
     /// It can have a reset, and keeps the place of it.
     var mayReset = false
-    /// The fields for a relay of the user's own stand in it.
-    var fields = false
 }
 
 enum RowControl {
@@ -72,8 +70,6 @@ enum RowControl {
     case keys(String, action: () -> Void)
     /// A key that is pressed to choose it.
     case key(String, set: (DeskKey) -> Void)
-    /// One of several that exclude each other.
-    case radio(Bool, choose: () -> Void)
 }
 
 struct RowChoice: Equatable {
@@ -231,7 +227,7 @@ final class RowPage {
         case .list, .leads:
             guard by > 0 else { return false }
             act(row)
-        case .none, .value, .button, .both, .keys, .key, .radio: return false
+        case .none, .value, .button, .both, .keys, .key: return false
         }
         return true
     }
@@ -255,7 +251,6 @@ final class RowPage {
             .keys(_, let action):
             action()
         case .key: awaiting = row.id
-        case .radio(_, let choose): choose()
         case .none, .value, .slider, .stepper: break
         }
     }
@@ -481,7 +476,6 @@ private struct RowView: View {
                     )
                     .fixedSize(horizontal: false, vertical: true)
                 }
-                if row.fields { RelayFields().padding(.top, Space.x10) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Spinner()
@@ -526,30 +520,21 @@ private struct RowView: View {
     /// The whole row does what it is for, not only its button.
     private var acts: Bool {
         switch row.control {
-        case .leads, .keys, .radio: true
+        case .leads, .keys: true
         default: false
         }
     }
 
-    @ViewBuilder private var leading: some View {
-        if case .radio(let on, _) = row.control {
-            Circle()
-                .strokeBorder(on ? theme.accent : theme.tertiary, lineWidth: on ? 5 : 1.5)
-                .frame(width: Size.icon, height: Size.icon)
-                .accessibilityLabel(row.title)
-                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-                .accessibilityAction { act() }
-        } else {
-            AgentMark(icon: row.icon)
-                .foregroundStyle(
-                    row.adds ? theme.accent : row.off ? theme.tertiary : theme.secondary)
-        }
+    private var leading: some View {
+        AgentMark(icon: row.icon)
+            .foregroundStyle(
+                row.adds ? theme.accent : row.off ? theme.tertiary : theme.secondary)
     }
 
     @ViewBuilder private var control: some View {
         Group {
             switch row.control {
-            case .none, .radio, .tiles: EmptyView()
+            case .none, .tiles: EmptyView()
             case .value(let text): quiet(text)
             case .toggle(let on, let set):
                 Switch(label: row.title, isOn: Binding(get: { on }, set: set), raised: here)

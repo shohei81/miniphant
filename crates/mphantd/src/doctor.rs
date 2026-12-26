@@ -1,5 +1,5 @@
 //! `mphd doctor`: which coding agents the hub finds on this machine, and
-//! what keeps its terminals, its service or its relay from working, with a
+//! what keeps its terminals, its service or other machines from working, with a
 //! line on how to fix each. It only looks: it writes nothing, not even the
 //! hub's home, and starts no terminal host. A harness asked for its version
 //! and models may set up its own cache directories, as OpenCode does, and
@@ -11,20 +11,21 @@
 //! user unit it was installed as; that is a warning.
 
 use std::ffi::{OsStr, OsString};
+use std::net::IpAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use mphant_protocol::login::RelayAt;
+use mphant_protocol::login::is_tailscales;
 use mphant_protocol::{AgentAccount, AgentModel};
 use mphant_term::Incompatible;
 use serde::Serialize;
 use tokio::process::Command;
 
 use crate::agents::{self, Asked, Env, KNOWN};
-use crate::peer;
+use crate::{devices, peer};
 
 /// How long the firewall has to say what it blocks.
 const FIREWALL_TIMEOUT: Duration = Duration::from_secs(3);
@@ -201,7 +202,7 @@ struct Report {
     folders: Vec<Source>,
     terminals: Terminals,
     services: Vec<Service>,
-    relay: Relay,
+    reach: Reach,
 }
 
 /// The process that holds the terminals.
@@ -213,19 +214,80 @@ struct Terminals {
     warning: Option<Warning>,
 }
 
-/// The relay, as the files in the hub's home record it.
+/// Where devices of other machines find this one, for people and for the apps.
 #[derive(Debug, Serialize)]
-struct Relay {
-    /// `public`, `off`, or the address of one of the user's own.
-    relay: Option<String>,
-    /// Whether the hub last said it is connected to it; none while it needs
-    /// none, or does not run.
-    connected: Option<bool>,
+pub struct Reach {
+    port: u16,
+    /// What this machine is called on its own network.
+    name: Option<String>,
+    /// Its addresses there.
+    ips: Vec<IpAddr>,
+    /// The one it has on Tailscale, where it is reached from anywhere; none
+    /// while Tailscale is off here.
+    tailscale: Option<IpAddr>,
     warning: Option<Warning>,
 }
 
-/// Whether macOS's firewall is on and told to block this program. With a relay
-/// that costs nothing: there the hub sends the first packet of a direct way.
+impl Reach {
+    /// Only looks at this machine: whether something in between lets nobody
+    /// through, only another one could tell.
+    pub async fn of(home: &Path, machine: &str) -> Self {
+        let ips = peer::Networks::now().ips();
+        let (tailscale, ips): (Vec<_>, Vec<_>) = ips.into_iter().partition(|ip| is_tailscales(*ip));
+        let has_others = devices::paired(home).is_ok_and(|paired| !paired.peers.is_empty());
+        let warning = if ips.is_empty() && tailscale.is_empty() {
+            Some(Warning {
+                problem: "this machine is on no network, so no other reaches it".to_owned(),
+                hint: "connect it to a network, or turn Tailscale on".to_owned(),
+            })
+        } else if has_others && firewalled().await {
+            Some(Warning {
+                problem: "the firewall of macOS keeps other machines from mphd".to_owned(),
+                hint: "allow incoming connections for mphd in System Settings › Network › Firewall › Options"
+                    .to_owned(),
+            })
+        } else {
+            None
+        };
+        Self {
+            port: peer::port(home),
+            name: peer::local_name(machine).await,
+            ips,
+            tailscale: tailscale.first().copied(),
+            warning,
+        }
+    }
+
+    pub fn text(&self) -> String {
+        use std::fmt::Write;
+
+        let mut out = String::new();
+        let ips: Vec<_> = self.ips.iter().map(IpAddr::to_string).collect();
+        let ips = if ips.is_empty() {
+            "none".to_owned()
+        } else {
+            ips.join(", ")
+        };
+        let _ = writeln!(out, "  {:<11} {ips}", "network");
+        if let Some(name) = &self.name {
+            let _ = writeln!(out, "  {:<11} {name}", "name");
+        }
+        let tailscale = self.tailscale.map(|ip| ip.to_string());
+        let tailscale = tailscale.unwrap_or_else(|| "off".to_owned());
+        let _ = writeln!(out, "  {:<11} {tailscale}", "Tailscale");
+        let _ = writeln!(
+            out,
+            "  {:<11} {}, open while a device of another machine is paired or a code is shown",
+            "port", self.port
+        );
+        if let Some(warning) = &self.warning {
+            warned(&mut out, warning);
+        }
+        out
+    }
+}
+
+/// Whether macOS's firewall is on and told to block this program.
 async fn firewalled() -> bool {
     let Ok(program) = std::env::current_exe().and_then(std::fs::canonicalize) else {
         return false;
@@ -293,21 +355,12 @@ pub async fn run(args: &[&str]) -> Result<()> {
         limit: None,
         services,
     };
-    let mut relay = relay(&home);
-    if relay.relay.as_deref() == Some("off") && firewalled().await {
-        relay.warning = Some(Warning {
-            problem: "the firewall of macOS drops what other machines send mphd, and without a relay they have no other way in"
-                .to_owned(),
-            hint: "allow incoming connections for mphd in System Settings › Network › Firewall › Options, or choose a relay with `mphd relay public`"
-                .to_owned(),
-        });
-    }
     let report = Report {
         harnesses: check(&machine).await,
         folders: sources(machine.path.as_deref()),
         terminals: terminals(&home).await,
         services: machine.services,
-        relay,
+        reach: Reach::of(&home, &crate::machine_name().await?).await,
         home,
     };
     if json {
@@ -411,47 +464,6 @@ async fn terminals(home: &Path) -> Terminals {
             hint: hint.to_owned(),
         }),
         ..Terminals::default()
-    }
-}
-
-/// What the hub's home says about its relay, with a warning when it keeps
-/// devices from getting through. Only reads files; the relay is not asked.
-fn relay(home: &Path) -> Relay {
-    let (relay, own) = match peer::relay(home) {
-        Ok(None) => ("off".to_owned(), false),
-        Ok(Some(RelayAt::Public { .. })) => ("public".to_owned(), false),
-        Ok(Some(RelayAt::Own { url, .. })) => (url, true),
-        Err(error) => {
-            return Relay {
-                relay: None,
-                connected: None,
-                warning: Some(Warning {
-                    problem: format!("{error:#}"),
-                    hint: "choose again with `mphd relay public`, `mphd relay <url>` or `mphd relay off`"
-                        .to_owned(),
-                }),
-            };
-        }
-    };
-    let state = peer::relay_state(home);
-    let warning = state
-        .as_ref()
-        .and_then(|state| state.problem.as_ref())
-        .map(|problem| Warning {
-            problem: format!(
-                "{problem}; devices of other machines reach this one only where a direct way leads to it"
-            ),
-            hint: if own {
-                "the relay must be up, reachable from here and take the token given with `mphd relay <url> --token <token>`"
-            } else {
-                "this machine may be offline, or its network keep it from the relays (docs/relay.md)"
-            }
-            .to_owned(),
-        });
-    Relay {
-        relay: Some(relay),
-        connected: state.map(|state| state.connected),
-        warning,
     }
 }
 
@@ -895,22 +907,8 @@ fn text(report: &Report) -> String {
         };
         let _ = writeln!(out, "  {:<8} {detail}", "");
     }
-    out.push_str("\nRelay\n");
-    let relay = &report.relay;
-    let connected = match relay.connected {
-        None => "",
-        Some(true) => ": connected",
-        Some(false) if relay.warning.is_none() => ": connecting",
-        Some(false) => ": not connected",
-    };
-    let _ = writeln!(
-        out,
-        "  {}{connected}",
-        relay.relay.as_deref().unwrap_or("unknown")
-    );
-    if let Some(warning) = &relay.warning {
-        warned(&mut out, warning);
-    }
+    out.push_str("\nOther machines\n");
+    out.push_str(&report.reach.text());
     out
 }
 
@@ -1142,7 +1140,13 @@ mod tests {
             folders: sources(machine.path.as_deref()),
             terminals: Terminals::default(),
             services: machine.services,
-            relay: relay(&home),
+            reach: Reach {
+                port: 4748,
+                name: Some("studio.local".into()),
+                ips: vec!["192.168.1.20".parse().unwrap()],
+                tailscale: None,
+                warning: None,
+            },
         };
         let value: serde_json::Value = serde_json::to_value(&report).unwrap();
         assert_eq!(value["services"][0]["manager"], "launchd");
@@ -1151,6 +1155,8 @@ mod tests {
         assert_eq!(value["services"][2]["manager"], "systemd");
         let text = text(&report);
         assert!(text.contains("Hub services"), "{text}");
+        let reach = "Other machines\n  network     192.168.1.20\n  name        studio.local\n  Tailscale   off\n";
+        assert!(text.contains(reach), "{text}");
         assert!(text.contains("sets no PATH: runs with /usr/bin:/bin:/usr/sbin:/sbin"));
         for dir in [shell, service_bin, home] {
             std::fs::remove_dir_all(dir).unwrap();
@@ -1232,41 +1238,5 @@ mod tests {
             assert_eq!(check.problem.as_deref(), Some(problem.as_str()));
             assert!(!check.ok && check.hint.is_some(), "{check:?}");
         }
-    }
-
-    #[test]
-    fn a_relay_that_keeps_devices_out_is_read_from_the_home() {
-        let home = temp("relay");
-        let quiet = relay(&home);
-        assert_eq!(
-            (quiet.relay.as_deref(), quiet.connected),
-            (Some("public"), None)
-        );
-        assert!(quiet.warning.is_none());
-
-        peer::set_relay(&home, Some(&peer::own("relay.example", None).unwrap())).unwrap();
-        let state = home.join("relay-state");
-        write(
-            &state,
-            r#"{"connected":false,"problem":"the relay does not answer","since":100}"#,
-        );
-        let down = relay(&home);
-        assert_eq!(down.relay.as_deref(), Some("https://relay.example"));
-        assert_eq!(down.connected, Some(false));
-        let warning = down.warning.unwrap();
-        assert!(warning.problem.starts_with("the relay does not answer"));
-        assert!(warning.hint.contains("--token"));
-
-        write(
-            &state,
-            r#"{"url":"https://relay.example","connected":true,"problem":null,"since":100}"#,
-        );
-        let up = relay(&home);
-        assert!(up.connected == Some(true) && up.warning.is_none());
-
-        write(&home.join("relay.toml"), "use = 3\n");
-        let broken = relay(&home).warning.unwrap();
-        assert!(broken.problem.contains("relay.toml"), "{broken:?}");
-        std::fs::remove_dir_all(home).unwrap();
     }
 }

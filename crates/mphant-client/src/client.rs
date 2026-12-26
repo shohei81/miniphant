@@ -29,6 +29,9 @@ use crate::{Connection, Error, Received, Result, Route, Sink, introduce, moved};
 
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const SLOWEST_RETRY: Duration = Duration::from_secs(30);
+/// The same for a machine on a network both are on, which an attempt costs
+/// little: it may just have woken, and is to be back soon after.
+const SLOWEST_TO_PEER: Duration = Duration::from_secs(10);
 /// A connection that ends sooner is one of those that do not last: the wait
 /// after it grows with each in a row.
 const STEADY: Duration = Duration::from_secs(30);
@@ -140,13 +143,11 @@ pub trait Observer: Send + Sync + 'static {
     fn session_chat_cleared(&self, session: String);
     /// These notices were seen on some device: clear their notifications.
     fn notices_seen(&self, notices: Vec<u64>);
-    /// How the client reaches the hub, as it connects and whenever that
-    /// changes while it is connected.
+    /// How the client reaches the hub, whenever it connected.
     fn route_changed(&self, route: Route);
-    /// The hub is reached another way from now on: over another relay, or
-    /// none, or at other addresses. Store `login` in place of the one the
-    /// client was started with. The client uses it itself from its next
-    /// connection on.
+    /// The hub is found elsewhere from now on. Store `login` in place of the
+    /// one the client was started with. The client uses it itself from its
+    /// next connection on.
     fn login_changed(&self, login: Login);
     /// A device was paired with the hub. Only devices with control hear it.
     fn device_added(&self, device: DeviceAdded);
@@ -161,7 +162,7 @@ pub trait Observer: Send + Sync + 'static {
     /// with: both users said yes. It comes only from the hub on this
     /// computer that the app wants visible; another's is dropped.
     fn let_back(&self, back: Introduced);
-    /// The peer key the hub is announced with on the local network, in hex,
+    /// The fingerprint the hub is announced with on the local network, in hex,
     /// after [`Client::set_visible`] and on each connection from then on:
     /// the app leaves that machine out of those it finds. None once it is
     /// no longer visible because of this device.
@@ -472,6 +473,10 @@ async fn run(
     let mut retry = FIRST_RETRY;
     // The wait after a connection that does not last.
     let mut unsteady = FIRST_RETRY;
+    let slowest = match lasting.login.reach {
+        Reach::Peer(_) => SLOWEST_TO_PEER,
+        Reach::Local(_) => SLOWEST_RETRY,
+    };
     let mut pulse = lasting.way.pulse(&lasting.login);
     // Commands asked for while a connection was being made: it answers them.
     let mut early = VecDeque::new();
@@ -523,7 +528,7 @@ async fn run(
                     unsteady = FIRST_RETRY;
                 }
                 retry = unsteady;
-                unsteady = (unsteady * 2).min(SLOWEST_RETRY);
+                unsteady = (unsteady * 2).min(slowest);
                 lasting.terminals.disconnected();
                 if std::mem::take(&mut lasting.asked) {
                     observer.asked(None);
@@ -535,7 +540,7 @@ async fn run(
         };
         let fatal = error.is_final();
         if error.is_lasting() {
-            retry = SLOWEST_RETRY;
+            retry = slowest;
         }
         let on_request = error.needs_person();
         if fatal {
@@ -569,7 +574,7 @@ async fn run(
             unsteady = FIRST_RETRY;
             FIRST_RETRY
         } else {
-            (retry * 2).min(SLOWEST_RETRY)
+            (retry * 2).min(slowest)
         };
     }
 }
@@ -692,20 +697,10 @@ async fn pump(
         #[cfg(any(feature = "ssh", all(unix, feature = "openssh")))]
         _ => None,
     };
-    let say_route = |route| {
-        *shared.route.lock().expect("route lock") = Some(route);
-        observer.route_changed(route);
-    };
     if *login != hub.login {
         *login = hub.login;
         observer.login_changed(login.clone());
     }
-    let link = hub.link;
-    let mut relayed = link.as_ref().map(|link| {
-        let mut relayed = link.relayed.clone();
-        relayed.mark_unchanged();
-        relayed
-    });
     let mut incoming = hub.incoming;
     let mut out = Outbox::new(hub.sink, hub.next_id);
     // An older hub would take it for a broken connection.
@@ -753,16 +748,10 @@ async fn pump(
     let check = sleep(keep_alive.after);
     tokio::pin!(check);
     let mut pinged: Option<Instant> = None;
-    // What the machine said as it closed the way here tells more than that
-    // the way is gone.
-    let lost = |error: Error| {
-        let said = link.as_ref().and_then(|link| link.verdict());
-        said.unwrap_or(error)
-    };
     loop {
         let sent = out.next_id();
         tokio::select! {
-            error = out.drive() => return lost(error),
+            error = out.drive() => return error,
             () = &mut check => {
                 let heard = incoming.heard.last();
                 // Anything at all from the hub since the ping answers it.
@@ -771,10 +760,7 @@ async fn pump(
                 }
                 let now = Instant::now();
                 if pinged.is_some() {
-                    if let Some(link) = &link {
-                        link.give_up();
-                    }
-                    return lost(Error::Unreachable("the hub stopped answering".into()));
+                    return Error::Unreachable("the hub stopped answering".into());
                 } else if now >= heard + keep_alive.after {
                     out.ping();
                     pinged = Some(now);
@@ -800,11 +786,6 @@ async fn pump(
                     check.as_mut().reset(now + keep_alive.within);
                 }
             }
-            Some(relayed) = async {
-                let relayed = relayed.as_mut()?;
-                relayed.changed().await.ok()?;
-                Some(*relayed.borrow_and_update())
-            } => say_route(Route::Peer { relayed }),
             Some(hub) = async {
                 let own_hub = own_hub.as_mut()?;
                 own_hub.changed().await.ok()?;
@@ -813,7 +794,7 @@ async fn pump(
                 out.request(Command::OwnHub { hub });
             }
             received = incoming.next(sent) => match received {
-                Err(e) => return lost(e),
+                Err(e) => return e,
                 Ok(Received::Data { channel, bytes }) => {
                     if downloads.0.contains_key(&channel) {
                         downloads.arrived(channel, &bytes, &mut out);
@@ -843,8 +824,8 @@ async fn pump(
                         observer.notice(Notice { id, session, title, body });
                     }
                     ServerMessage::NoticesSeen { notices } => observer.notices_seen(notices),
-                    ServerMessage::Reach { relay, addrs } => {
-                        if moved(login, relay, addrs) {
+                    ServerMessage::Reach(address) => {
+                        if moved(login, address) {
                             observer.login_changed(login.clone());
                         }
                     }

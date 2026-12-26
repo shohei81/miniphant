@@ -777,6 +777,16 @@
         }
       }
     },
+    "Away from its network, turn Tailscale on there and here." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のネットワークからは、両方でTailscaleをオンにしてください。"
+          }
+        }
+      }
+    },
     "Back" : {
       "localizations" : {
         "ja" : {
@@ -907,12 +917,12 @@
         }
       }
     },
-    "Check that it is on and online, then try again." : {
+    "Check that it is on, and that it and this phone are on the same network or on Tailscale. Then try again." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "電源とネットワークを確認して、もう一度試してください。"
+            "value" : "マシンの電源が入っていて、このスマートフォンと同じネットワークにあるか、両方でTailscaleがオンになっていることを確認して、もう一度試してください。"
           }
         }
       }
@@ -1347,16 +1357,6 @@
         }
       }
     },
-    "Direct" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "直接"
-          }
-        }
-      }
-    },
     "Down" : {
       "localizations" : {
         "ja" : {
@@ -1533,16 +1533,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "対象のマシン"
-          }
-        }
-      }
-    },
-    "From another network, encrypted" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "別のネットワークから（暗号化済み）"
           }
         }
       }
@@ -1763,6 +1753,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "別のことを尋ねています。何も押されませんでした"
+          }
+        }
+      }
+    },
+    "It is reached on its own network only. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今は同じネットワークからだけ接続できます。どこからでも使うには、両方でTailscaleをオンにし、同じネットワークで一度つないでください。"
           }
         }
       }
@@ -2687,6 +2687,16 @@
         }
       }
     },
+    "On the same network" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同じネットワーク"
+          }
+        }
+      }
+    },
     "Only on this phone. Leave empty to use the machine’s own name." : {
       "localizations" : {
         "ja" : {
@@ -2883,6 +2893,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "出力"
+          }
+        }
+      }
+    },
+    "Over Tailscale" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tailscale経由"
           }
         }
       }
@@ -3907,16 +3927,6 @@
         }
       }
     },
-    "That %@ has the token your relay takes now." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@に、自分の中継がいま受け付けるトークンが設定されていること。"
-          }
-        }
-      }
-    },
     "That %@ is awake and its hub is running." : {
       "localizations" : {
         "ja" : {
@@ -3927,12 +3937,12 @@
         }
       }
     },
-    "That Miniphant may reach the local network: Settings › Privacy & Security › Local Network. Nothing else leads to the machine now." : {
+    "That Miniphant may reach the local network: Settings › Privacy & Security › Local Network." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Miniphantがローカルネットワークに接続できること（「設定 › プライバシーとセキュリティ › ローカルネットワーク」）。いまは、ほかにマシンへの経路がありません。"
+            "value" : "Miniphantがローカルネットワークに接続できること（「設定 › プライバシーとセキュリティ › ローカルネットワーク」）。"
           }
         }
       }
@@ -3943,36 +3953,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "秘密鍵ではありません。"
-          }
-        }
-      }
-    },
-    "That this phone is on the same network. %@ uses no relay, so only a direct way leads to it." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンが同じネットワークにあること。%1$@は中継を使わないため、直接の接続しかできません。"
-          }
-        }
-      }
-    },
-    "That this phone is online." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスマートフォンがインターネットに接続していること。"
-          }
-        }
-      }
-    },
-    "That your relay is up and this network leads to it." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "自分の中継が動いていて、このネットワークからつながること。"
           }
         }
       }
@@ -4353,16 +4333,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このターンでは何も変更されませんでした"
-          }
-        }
-      }
-    },
-    "Through a relay" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中継経由"
           }
         }
       }

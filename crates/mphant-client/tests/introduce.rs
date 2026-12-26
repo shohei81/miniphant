@@ -10,7 +10,7 @@ use mphant_client::introduce::introduce;
 use mphant_client::{
     Client, Device, DeviceAdded, DeviceKey, Machine, Notice, Observer, Route, Status, WantsIn,
 };
-use mphant_protocol::login::{Invitation, Login};
+use mphant_protocol::login::{Address, Invitation, Login};
 use mphant_protocol::{ChatMessage, Command, DeviceKind, Introduced, ServerMessage};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
@@ -40,11 +40,13 @@ impl Played {
 /// own choosing in it, which it would like to be used.
 fn link(fingerprint: [u8; 32]) -> Invitation {
     Invitation {
-        peer: [1; 32],
         fingerprint,
         ticket: [2; 16],
-        relay: None,
-        addrs: Vec::new(),
+        address: Address {
+            port: 4748,
+            name: None,
+            ips: vec!["192.168.1.20".parse().unwrap()],
+        },
         share: Some([66; 32]),
     }
 }
@@ -188,7 +190,7 @@ impl Observer for Ears {
 async fn the_app_hears_nothing_of_introductions_a_hub_made_up() {
     let hub = Hub::start().await;
     let (heard, mut events) = mpsc::unbounded_channel();
-    let device = Device::on_this_machine(DeviceKey::generate());
+    let device = Device::new(DeviceKey::generate());
     let _client = Client::start(hub.login.clone(), Some(device), Arc::new(Ears(heard)));
     let mut ws = hub.accept().await;
     let sealed = "bWFkZSB1cCBieSB0aGUgaHViLCB3aXRoIG5vIGtleSBhdCBhbGw=".into();

@@ -77,11 +77,10 @@
     <string name="check_read_only">Read-only: this phone can watch and read, not type.</string>
     <string name="check_revoke">To end this phone’s access, remove it on %1$s in Settings › Devices.</string>
     <string name="check_failed">Could not reach %1$s. Check:</string>
-    <string name="check_local_network">That Miniphant may reach the local network: \"Nearby devices\" in the app’s permissions. Nothing else leads to the machine now.</string>
+    <string name="check_local_network">That Miniphant may reach the local network: \"Nearby devices\" in the app’s permissions.</string>
     <string name="check_hub_awake">That %1$s is awake and its hub is running.</string>
-    <string name="check_no_relay">That this phone is on the same network. %1$s uses no relay, so only a direct way leads to it.</string>
-    <string name="check_relay_reachable">That your relay is up and this network leads to it.</string>
-    <string name="check_not_admitted">That %1$s has the token your relay takes now.</string>
+    <string name="check_tailscale_on">Away from its network, turn Tailscale on there and here.</string>
+    <string name="check_same_network">It is reached on its own network only. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network.</string>
     <string name="check_revoked">%1$s no longer lets this phone in: it was removed there in Settings › Devices.</string>
     <string name="check_other_hub">What answers there. It is not the machine this phone was connected to, and nothing was sent to it.</string>
     <string name="check_again">Check again</string>
@@ -512,13 +511,11 @@
         <item quantity="one">%1$d SSH key</item>
         <item quantity="other">%1$d SSH keys</item>
     </plurals>
-    <string name="check_offline">That this phone is online.</string>
     <string name="machine_pair_again">Connect it again</string>
     <string name="machine_pair_again_hint">Machines are found in a new way now. Update Miniphant there, then connect it again with a new code.</string>
     <string name="reached_how">How it is reached</string>
-    <string name="route_direct">Direct</string>
-    <string name="route_relay">Through a relay</string>
-    <string name="route_relay_hint">From another network, encrypted</string>
+    <string name="route_same_network">On the same network</string>
+    <string name="route_tailscale">Over Tailscale</string>
     <string name="scan_title">Scan the code on the computer</string>
     <string name="scan_where">Open Miniphant there and choose Add a phone. On a server, run mphd pair.</string>
     <string name="scan">Scan</string>
@@ -534,7 +531,7 @@
     <string name="code_used_title">This code is out of date</string>
     <string name="code_used_body">Each one works once, for 10 minutes. Choose New code on the computer and scan again.</string>
     <string name="unreachable_title">The machine cannot be reached</string>
-    <string name="unreachable_body">Check that it is on and online, then try again.</string>
+    <string name="unreachable_body">Check that it is on, and that it and this phone are on the same network or on Tailscale. Then try again.</string>
     <string name="not_let_in">The machine did not let this phone in</string>
     <string name="code_old_body">Update it there, then scan again.</string>
     <string name="phone_old_title">Miniphant on this phone is too old</string>

@@ -29,8 +29,6 @@ impl Home {
         let _ = fs::remove_dir_all(&user);
         fs::create_dir_all(&dir).unwrap();
         fs::create_dir_all(user.join("bin")).unwrap();
-        // Whatever is paired here, nobody outside this machine hears of it.
-        fs::write(dir.join("relay.toml"), "use = \"off\"\n").unwrap();
         fs::write(
             user.join(".bash_profile"),
             "PATH=\"$HOME/bin:$PATH\"\nPS1='$ '\nexport BASH_SILENCE_DEPRECATION_WARNING=1\n",

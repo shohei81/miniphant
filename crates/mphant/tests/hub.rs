@@ -95,7 +95,6 @@ struct Hub {
 impl Hub {
     async fn start(home: &Home) -> Self {
         let hub = home.0.join("hub");
-        std::fs::write(hub.join("relay.toml"), "use = \"off\"\n").unwrap();
         let command = again("as_the_hub");
         std::fs::write(home.0.join(".bash_profile"), "PS1='$ '\n").unwrap();
         let log = std::fs::File::create(home.0.join("hub.log")).unwrap();

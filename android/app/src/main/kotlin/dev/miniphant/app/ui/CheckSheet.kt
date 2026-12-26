@@ -70,7 +70,7 @@ fun CheckSheet(machine: MachineState, hubs: HubRepository, onAnswered: (Long) ->
                 when (val check = hubs.checkConnection(machine.id)) {
                     is ConnectionCheck.Reached -> Found.Reached(check.route, check.control)
                     is ConnectionCheck.Unreached -> Found.Unreached(
-                        checkAdvice(check.hints, check.onlyDirect, context.hasLocalNetworkAccess()),
+                        checkAdvice(check.hints, context.hasLocalNetworkAccess()),
                         check.detail,
                     )
                 }
@@ -146,10 +146,8 @@ private fun Unreached(machine: MachineState, advice: List<CheckAdvice>, detail: 
                     CheckAdvice.Outdated -> stringResource(R.string.machine_outdated)
                     CheckAdvice.OtherHub -> stringResource(R.string.check_other_hub)
                     CheckAdvice.HubAwake -> stringResource(R.string.check_hub_awake, machine.name)
-                    CheckAdvice.NoRelay -> stringResource(R.string.check_no_relay, machine.name)
-                    CheckAdvice.Offline -> stringResource(R.string.check_offline)
-                    CheckAdvice.RelayReachable -> stringResource(R.string.check_relay_reachable)
-                    CheckAdvice.NotAdmitted -> stringResource(R.string.check_not_admitted, machine.name)
+                    CheckAdvice.TailscaleOn -> stringResource(R.string.check_tailscale_on)
+                    CheckAdvice.SameNetwork -> stringResource(R.string.check_same_network)
                 },
                 style = Theme.type.step,
                 color = Theme.colors.ink,

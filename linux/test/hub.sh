@@ -47,7 +47,6 @@ cat <<INSTALL
 sleep 2
 mkdir -p "$HOME/.local/bin"
 ln -sf "$bin/mphd" "$HOME/.local/bin/mphd"
-"$bin/mphd" relay off >/dev/null
 echo enabled >"$HOME/.mphd-service"
 mkdir -p "$XDG_CONFIG_HOME/systemd/user"
 printf '[Service]\nExecStart=$bin/mphd\n' >"$XDG_CONFIG_HOME/systemd/user/mphd.service"
@@ -83,8 +82,6 @@ if [ "${1:-}" = later ]; then
     rm -f "$HOME/.local/bin/mphd"
 elif ! pgrep -x mphd >/dev/null; then
     ln -sf "$bin/mphd" "$HOME/.local/bin/mphd"
-    # Nothing here talks to a relay.
-    "$bin/mphd" relay off >/dev/null
     setsid "$bin/mphd" >/tmp/hub.log 2>&1 </dev/null &
     until [ -s "$MPHANT_HOME/listen" ]; do sleep 0.2; done
 fi
@@ -100,7 +97,6 @@ other() { # its name, its port
     printf 'PATH="$HOME/bin:$PATH"\n' >"/tmp/$1/.profile"
     export MPHANT_HOME="/tmp/$1/.mphant" MPHANT_LISTEN="127.0.0.1:$2"
     [ -s "$MPHANT_HOME/listen" ] && return
-    "$bin/mphd" relay off >/dev/null
     PATH="/tmp/$1/bin:$PATH" setsid "$bin/mphd" >"/tmp/$1/hub.log" 2>&1 </dev/null &
     echo $! >"/tmp/$1/pid"
     until [ -s "$MPHANT_HOME/listen" ]; do sleep 0.2; done

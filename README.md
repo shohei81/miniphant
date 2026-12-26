@@ -171,11 +171,12 @@ the installer's options, connecting, updating and removing.
    it there if they are the same.
 3. Done: its sessions stand in the same sidebar.
 
-Neither needs an address, an open port or a VPN. Devices connect directly where
-they can, and through a **relay** where they cannot. The public ones, of
-[iroh](https://www.iroh.computer)'s makers, see the addresses of your devices,
-when they talk and how much, but never what. They are free for hobby use and come
-without a promise; you can run [your own](docs/relay.md#your-own), or use none.
+On one network there is nothing to set up and no address to type. To reach your
+machines **from anywhere else**, install [Tailscale](https://tailscale.com) on
+them and on your phone and turn it on: the same code covers that, too, and
+Miniphant needs no setting for it. Miniphant itself has no server and no
+account. [docs/reach.md](docs/reach.md) says more, also what others on your
+network can see.
 
 **SSH** needs nobody else at all. A machine you can sign in to is reached through
 that connection, from a computer with your own `ssh` and from the phone with
@@ -299,29 +300,32 @@ mph notify "Build" "It is done"       # on every device
 standard error.
 
 `mphd` is for the hub's own machine: `pair`, `devices`, `rename` and `revoke`,
-`relay`, `doctor`, which says which agents it can start and what is in the
-way, and `terminals stop`, which ends every session.
+`reach`, which says where other machines find this one, `doctor`, which says
+which agents it can start and what is in the way, and `terminals stop`, which
+ends every session.
 
 ## Security
 
-- **iroh finds the way and is trusted with nothing else.** Inside its connection
-  runs our own: TLS 1.3 to the one certificate the device learned when it was
-  let in, then the device's secret, of which the hub keeps only the SHA-256.
-  There is no certificate authority to trust or to compromise.
+- **Both ends prove who they are.** Every connection is TLS 1.3 to the one
+  certificate the device learned when it was let in. In it the device proves a
+  key of its own and gives its secret, of which the hub keeps only the SHA-256. A
+  copied login is worth nothing without that key. There is no certificate
+  authority to trust or to compromise, and Tailscale, where you use it, carries
+  what it cannot read.
 - **A code** lets in one device and is good for ten minutes. Until it is used,
   whoever has it can use it.
 - **Your other machines** are given to a device only after you saw who came and
   said yes. What it gets for them is sealed with a key from the code, which no
   hub sees, so a hub can neither use it nor add a machine to your devices.
 - **A computer nearby** is let in when you allow it. The six digits on both
-  screens come from both keys and the connection itself, so they differ if
+  screens come from both machines' keys and the connection itself, so they differ if
   somebody stands in between. After five requests in ten minutes that you did not
   allow, no more are heard for a while. Both ways takes a yes on both computers.
-- **What is open, and when.** The hub listens on its own machine only. It can be
-  reached from outside, and is on a relay, only while a device of another
-  machine is paired, a code is open, or the app is open and Settings ›
-  Permissions › *Find devices nearby* is on, which it is not at first. Without a
-  code and that switch only the keys of paired devices get an answer.
+- **What is open, and when.** For other machines the hub has one TCP port, 4748.
+  It is open only while a device of another machine is paired, a code is open,
+  or the app is open and Settings › Permissions › *Find devices nearby* is on,
+  which it is not at first. It answers on the networks your machine is on, not to
+  the internet, and lets in only paired devices and whoever has a code.
 - **Removing a device** in Settings › Devices, or with `mphd revoke <name>`,
   closes its connections at once. One let in to watch only can read but not type,
   start or end anything. It sees all that your terminals show, but no file that
@@ -354,7 +358,6 @@ flowchart LR
     phone["Android and iOS apps"]
     cli["mph"]
   end
-  relay["A relay, where no direct way exists"]
   subgraph machine["Each of your machines"]
     hub["mphd, the hub"]
     host["terminal host"]
@@ -363,8 +366,6 @@ flowchart LR
   desktop -- "TLS 1.3, pinned" --> hub
   phone -- "TLS 1.3, pinned" --> hub
   cli -- "TLS 1.3, pinned" --> hub
-  devices -.->|"the same TLS, unreadable"| relay
-  relay -.-> hub
   hub --> host
   host --> agents
 ```
@@ -377,9 +378,9 @@ flowchart LR
 | [session-view.md](docs/session-view.md) | How a session becomes a conversation |
 | [design.md](docs/design.md) | The decisions, the parts, the protocol |
 | [visual-design.md](docs/visual-design.md) | How the apps look |
-| [relay.md](docs/relay.md) | What a relay sees and costs, and running your own |
+| [reach.md](docs/reach.md) | How other machines reach a hub: the same network, Tailscale, SSH, firewalls |
 | [packaging.md](docs/packaging.md), [releasing.md](docs/releasing.md) | How releases are built and published |
-| [upgrading.md](docs/upgrading.md) | Coming from 0.1.6 or earlier |
+| [upgrading.md](docs/upgrading.md) | Coming from an earlier version |
 
 ## Status
 

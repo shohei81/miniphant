@@ -12,7 +12,7 @@ use mphant_client::WantsIn;
 use mphant_ffi::{
     Device, DeviceAdded, Hub, HubObserver, Machine, Notice, Route, Status, generate_device_key,
 };
-use mphant_protocol::login::Invitation;
+use mphant_protocol::login::{Address, Invitation};
 use mphant_protocol::{Command, DeviceKind, Introduced, ServerMessage};
 
 /// Hears when the machine's name is known.
@@ -47,11 +47,13 @@ async fn machine(name: &str) -> (Arc<Hub>, Ws, Invitation) {
     send(&mut ws, &sessions).await;
     heard.recv_timeout(WAIT).unwrap();
     let link = Invitation {
-        peer: [1; 32],
         fingerprint: played.login.fingerprint,
         ticket: [2; 16],
-        relay: None,
-        addrs: Vec::new(),
+        address: Address {
+            port: 4748,
+            name: None,
+            ips: vec!["192.168.1.20".parse().unwrap()],
+        },
         share: None,
     };
     (hub, ws, link)

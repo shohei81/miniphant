@@ -134,7 +134,7 @@ struct SettingsView: View {
 
     private func heading(_ page: AppModel.SettingsPage) -> String {
         switch model.settingsDetail {
-        case .relay?: lang.t("How it is reached", "接続方法")
+        case .reach?: lang.t("How it is reached", "接続方法")
         case .device(let id)?: model.devices.first { $0.id == id }?.name ?? ""
         case nil: title(page)
         }
@@ -215,7 +215,7 @@ extension AppModel {
         while !Task.isCancelled {
             await localHub.poll()
             if page == .devices {
-                await localHub.loadRelay()
+                await localHub.loadReach()
                 if rounds % 10 == 0 { await refreshDevices() }
             }
             rounds += 1
@@ -307,95 +307,5 @@ private struct ThemeTile: View {
                 }
             }
         }
-    }
-}
-
-/// The address of a relay of the user's own, and its token.
-struct RelayFields: View {
-    @Environment(\.appModel) private var model
-    @Environment(\.appLanguage) private var lang
-    @FocusState private var typing: Bool
-
-    var body: some View {
-        if let model, let relay = model.localHub.relay { fields(model, relay) }
-    }
-
-    private func fields(_ model: AppModel, _ relay: LocalHub.Relay) -> some View {
-        @Bindable var draft = model.relayDraft
-        let typed = relayUrl(text: draft.url)
-        let known: String? = if case .own(let url) = relay.choice { url } else { nil }
-        return VStack(alignment: .leading, spacing: Space.x8) {
-            HStack(spacing: Space.x8) {
-                TextBox(
-                    label: lang.t("Address of the relay", "中継のアドレス"),
-                    prompt: "https://relay.example.net", text: $draft.url
-                )
-                .focused($typing)
-                TextBox(
-                    label: lang.t("Token, if it has one", "トークン（あれば）"),
-                    prompt: relay.token && draft.url == known
-                        ? "••••••••" : lang.t("Token, if it has one", "トークン（あれば）"),
-                    text: $draft.token, secure: true
-                )
-                .frame(width: 150)
-                Button(lang.t("Use", "使用")) { use(typed, in: model) }
-                    .buttonStyle(.pill)
-                    .disabled(typed == nil || typed == known && draft.token.isEmpty)
-            }
-            .onSubmit { use(typed, in: model) }
-            if !draft.url.isEmpty, typed == nil {
-                ErrorLine(
-                    message: lang.t("This is no address of a relay", "中継のアドレスではありません"),
-                    style: .detail)
-            } else if !draft.naming, let state = state(of: relay) {
-                DetailText(state).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .onAppear {
-            if let known { draft.url = known }
-            typing = draft.naming
-        }
-        .onChange(of: draft.focus) { typing = true }
-    }
-
-    private func use(_ url: String?, in model: AppModel) {
-        guard let url else { return }
-        let draft = model.relayDraft
-        model.setHubRelay(.own(url: url), token: draft.token)
-        draft.url = url
-        draft.token = ""
-        draft.naming = false
-        MiniphantApp.window?.makeFirstResponder(model.desk.keyboard)
-    }
-
-    /// Whether the hub is there; with the relay's own words when it does not
-    /// let the hub in.
-    private func state(of relay: LocalHub.Relay) -> String? {
-        if let problem = relay.problem {
-            let refused = "the relay does not let this machine in: "
-            guard problem.hasPrefix(refused) else {
-                return lang.t("The relay does not answer.", "中継が応答しません。")
-            }
-            let why = problem.dropFirst(refused.count)
-            return lang.t(
-                "The relay does not let this Mac in: \(why)", "中継がこのMacの接続を拒否しました: \(why)")
-        }
-        return switch relay.connected {
-        case true?: lang.t("Connected", "接続中")
-        case false?: lang.t("Connecting…", "接続中…")
-        case nil: nil
-        }
-    }
-}
-
-private struct AppModelKey: EnvironmentKey {
-    nonisolated(unsafe) static let defaultValue: AppModel? = nil
-}
-
-extension EnvironmentValues {
-    /// For fields deep in a page whose rows are data.
-    var appModel: AppModel? {
-        get { self[AppModelKey.self] }
-        set { self[AppModelKey.self] = newValue }
     }
 }

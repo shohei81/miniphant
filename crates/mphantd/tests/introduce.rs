@@ -98,7 +98,7 @@ async fn one_code_brings_every_machine_with_the_same_access() {
     let studio = App::open(pair(&studio_home.0, "laptop", true), None).await;
 
     let code = laptop.client.invite(false).await.unwrap().unwrap();
-    let phone = Device::on_this_machine(DeviceKey::generate());
+    let phone = Device::new(DeviceKey::generate());
     let enrolled = phone
         .enroll(
             &code.link.parse().unwrap(),
@@ -150,7 +150,7 @@ async fn a_code_without_the_apps_key_brings_one_machine() {
     // As `mphd pair` prints it: the key is only in what the app shows.
     let mut link: Invitation = code.link.parse().unwrap();
     link.share = None;
-    let phone = Device::on_this_machine(DeviceKey::generate());
+    let phone = Device::new(DeviceKey::generate());
     let enrolled = phone
         .enroll(&link, LinkFrom::User, "phone", DeviceKind::Phone)
         .await
@@ -234,7 +234,7 @@ async fn hand_over(app: &App, ticket: u64, sealed: String) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_machine_that_lets_this_one_back_in_cannot_bring_others() {
     let studio = Dishonest::new("introduce-back").await;
-    let phone = Device::on_this_machine(DeviceKey::generate());
+    let phone = Device::new(DeviceKey::generate());
     let back = vec![studio.link.clone()];
     studio.gets_no_further(&phone, back).await;
 }
@@ -247,7 +247,7 @@ async fn a_machine_that_came_along_cannot_bring_others() {
     let laptop = App::open(pair(&home.0, "laptop", true), None).await;
     let code = laptop.client.invite(true).await.unwrap().unwrap();
     let link: Invitation = code.link.parse().unwrap();
-    let phone = Device::on_this_machine(DeviceKey::generate());
+    let phone = Device::new(DeviceKey::generate());
     let enrolled = phone
         .enroll(&link, LinkFrom::User, "phone", DeviceKind::Phone)
         .await

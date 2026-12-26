@@ -27,7 +27,6 @@ import dev.miniphant.app.state
 import uniffi.mphant_ffi.HubException
 import uniffi.mphant_ffi.NewSession
 import uniffi.mphant_ffi.StartOptions
-import uniffi.mphant_ffi.Route
 import uniffi.mphant_ffi.Status
 
 /** How many of the folders used last a machine's page lists. */
@@ -148,11 +147,7 @@ private fun ReachedRow(machine: MachineState, reached: String, ssh: SshSignIn?, 
         stringResource(R.string.reached_how),
         icon = R.drawable.ic_waypoints,
         value = reached,
-        second = when {
-            ssh != null -> stringResource(R.string.ssh_where, ssh.user, ssh.host, ssh.port)
-            (machine.route as? Route.Peer)?.relayed == true -> stringResource(R.string.route_relay_hint)
-            else -> null
-        },
+        second = ssh?.let { stringResource(R.string.ssh_where, it.user, it.host, it.port) },
         onClick = if (ssh != null) onSsh else null,
     )
 }

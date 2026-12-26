@@ -545,29 +545,21 @@ private struct FieldBox: ViewModifier {
     }
 }
 
-/// A text field in a hairline box, its prompt in tertiary. `secure` hides
-/// what is typed.
+/// A text field in a hairline box, its prompt in tertiary.
 struct TextBox: View {
     /// What the field is for, to VoiceOver; the visible label sits above it.
     let label: String
     var prompt = ""
     @Binding var text: String
-    var secure = false
     @Environment(\.theme) private var theme
 
     var body: some View {
         // An empty prompt keeps the label from standing in as one.
         let prompt = Text(prompt).foregroundStyle(theme.tertiary)
-        Group {
-            if secure {
-                SecureField(label, text: $text, prompt: prompt)
-            } else {
-                TextField(label, text: $text, prompt: prompt)
-            }
-        }
-        .labelsHidden()
-        .accessibilityLabel(label)
-        .fieldBox()
+        TextField(label, text: $text, prompt: prompt)
+            .labelsHidden()
+            .accessibilityLabel(label)
+            .fieldBox()
     }
 }
 

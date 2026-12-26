@@ -157,7 +157,7 @@ final class AppModel {
     }
 
     /// Behind another app the connections stay for as long as iOS lets this
-    /// one run; then every machine is told goodbye.
+    /// one run; then they are closed.
     func wentAway() {
         guard leaving == .invalid else { return }
         leaving = UIApplication.shared.beginBackgroundTask(withName: "connections") { [weak self] in

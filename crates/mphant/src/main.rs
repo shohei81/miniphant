@@ -403,7 +403,6 @@ async fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let done = dispatch(&args).await;
-    login::leave().await;
     match done {
         Ok(Some(())) => ExitCode::SUCCESS,
         Ok(None) => {

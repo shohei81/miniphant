@@ -4,9 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- To hear that the network is back and reconnect at once. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- From Android 17 on, reaching a machine directly on the same Wi-Fi or
-         Ethernet network needs the user's consent; the way through a relay
-         does not. -->
+    <!-- From Android 17 on, reaching a machine on the same Wi-Fi or Ethernet
+         network needs the user's consent; over Tailscale it does not. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />

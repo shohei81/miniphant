@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use common::{Hub, WAIT, Ws, request, send};
 use mphant_client::{Client, DeviceAdded, Machine, Notice, Observer, Route, Status, WantsIn};
-use mphant_protocol::login::{Invitation, Login};
+use mphant_protocol::login::{Address, Invitation, Login};
 use mphant_protocol::{ChatMessage, Command, Introduced, ServerMessage};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
@@ -44,11 +44,13 @@ impl Observer for App {
 
 fn link(share: Option<[u8; 32]>) -> String {
     let invitation = Invitation {
-        peer: [1; 32],
         fingerprint: [2; 32],
         ticket: [3; 16],
-        relay: None,
-        addrs: Vec::new(),
+        address: Address {
+            port: 4748,
+            name: None,
+            ips: vec!["192.168.1.20".parse().unwrap()],
+        },
         share,
     };
     invitation.to_string()

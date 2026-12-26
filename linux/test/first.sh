@@ -121,11 +121,8 @@ key Tab j Tab
 shot settings-devices 1.2
 until_row "$(either "How it is reached" 接続方法)"
 key Return
-shot settings-relay 1.5
-key j Return
-shot settings-relay-own 1
-key Escape
-sleep 0.5
+shot settings-reach 1.5
+shows "it says where other machines find this one" "$(either "On this network" このネットワーク)"
 key Tab j Tab
 shot settings-permissions 0.8
 key Tab j Tab

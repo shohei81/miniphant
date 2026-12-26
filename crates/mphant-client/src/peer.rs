@@ -1,100 +1,85 @@
-//! The way to other machines. [iroh](https://iroh.computer) finds it from
-//! this device's key to a hub's: straight, through whatever routers are in
-//! between, or through a relay. It is trusted with nothing else; what runs
-//! inside is the session every way has (see [`crate::Connection`]).
+//! The way to other machines: TCP, on a network both are on. That is the one
+//! at home, or one that Tailscale or another VPN makes between them. What
+//! runs inside is the session every way has (see [`crate::Connection`]), and
+//! in its TLS the device proves its own key.
 //!
 //! A process has one [`Device`]. It opens nothing before there is something
-//! to reach, makes one iroh connection to each machine, whatever number of
-//! our connections run in it, and closes again when nobody uses it. It talks
-//! to the relays of the machines it reaches and to no other.
+//! to reach.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
-use std::pin::{Pin, pin};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
-use std::task::{Context, Poll};
+use std::net::SocketAddr;
+use std::pin::pin;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use aws_lc_rs::rand;
+use futures_util::stream::FuturesUnordered;
 use futures_util::{SinkExt, StreamExt};
-use iroh::address_lookup::{AddressLookupBuilder, DnsAddressLookup, PkarrResolver};
-use iroh::endpoint::{
-    Connection, ConnectionError, QuicTransportConfig, RecvStream, SendStream, VarInt, presets,
-};
-use iroh::{
-    Endpoint, EndpointAddr, EndpointId, RelayConfig, RelayMap, RelayMode, RelayUrl, SecretKey,
-    TransportAddr, Watcher,
-};
 use mphant_protocol::login::{
-    ALPN, ENROLL_PATH, Enroll, Enrolling, Invitation, Login, MAX_KEYS, Reach, RelayAt, close,
+    ALPN, Address, ENROLL_PATH, Enroll, Enrolling, Invitation, Login, Reach, key_in,
 };
 use mphant_protocol::{DeviceKind, OLDEST_HUB, hex};
-use sha2::{Digest, Sha256};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use rustls::ClientConfig;
+use rustls::client::AlwaysResolvesClientRawPublicKeys;
+use rustls::crypto::aws_lc_rs::sign::any_eddsa_type;
+use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+use rustls::sign::CertifiedKey;
+use tokio::net::TcpStream;
 use tokio::sync::watch;
+use tokio::task::AbortHandle;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+use zeroize::Zeroizing;
 
-use crate::{Error, Io, Result, introduce, session};
+use crate::{Error, Result, Secured, introduce, pinned, secured, upgraded};
 
-/// The time a machine has to answer from anywhere: looking up its relay,
-/// reaching that, and the first words.
-pub(crate) const DIAL: Duration = Duration::from_secs(20);
-/// The time it has on a connection that was there before. One that does not
-/// answer in that time is taken for dead, and another made.
-pub(crate) const ANSWER: Duration = Duration::from_secs(5);
-/// How long the endpoint stays after its last use: the next one is often
-/// close behind.
-const LINGER: Duration = Duration::from_secs(30);
-/// How long saying goodbye may take.
-const GOODBYE: Duration = Duration::from_secs(1);
+/// The time a machine has to answer, at whichever of its addresses, up to the
+/// hub's first words.
+pub(crate) const DIAL: Duration = Duration::from_secs(10);
+/// How long an address is tried alone before the next is tried beside it: on
+/// another network nothing ever answers at some of them.
+const HEAD_START: Duration = Duration::from_millis(250);
 /// How often to look whether the machine slept.
 const LOOK: Duration = Duration::from_secs(5);
 /// The time enrolling has, with every attempt.
 const ENROLL: Duration = Duration::from_secs(45);
+/// The least time that is left for another attempt at it.
+const ANOTHER: Duration = Duration::from_secs(5);
 
-/// What this device is known by to hubs' machines. The app keeps it where it
-/// keeps its logins, which are worth nothing without it. Wiped from memory
-/// when dropped.
+/// What stands before the secret of an Ed25519 key in PKCS #8 (RFC 8410).
+const PKCS8: [u8; 16] = [
+    0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+];
+
+/// What this device is known by to the hubs of other machines: an Ed25519 key.
+/// The app keeps it where it keeps its logins, which are worth nothing without
+/// it. Wiped from memory when dropped.
 #[derive(Clone)]
-pub struct DeviceKey(SecretKey);
+pub struct DeviceKey(Zeroizing<[u8; 32]>);
 
 impl DeviceKey {
     pub fn generate() -> Self {
-        Self(SecretKey::generate())
+        let mut key = Zeroizing::new([0; 32]);
+        rand::fill(&mut key[..]).expect("the system has random numbers");
+        Self(key)
     }
 
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Self(SecretKey::from_bytes(&bytes))
+        Self(Zeroizing::new(bytes))
     }
 
     pub fn to_bytes(&self) -> [u8; 32] {
-        self.0.to_bytes()
+        *self.0
     }
 
-    /// The `n`th of a family of keys, the first of which is this one.
-    fn nth(&self, n: usize) -> Self {
-        if n == 0 {
-            return self.clone();
-        }
-        let mut hash = Sha256::new();
-        hash.update(b"mphant-device-key-v1\0");
-        hash.update(self.0.to_bytes());
-        hash.update([n as u8]);
-        Self::from_bytes(hash.finalize().into())
-    }
-
-    /// What a hub knows the others of the `n`th one's family by, in hex.
-    fn family(&self, n: usize) -> Vec<String> {
-        let others = (0..MAX_KEYS).filter(|&other| other != n);
-        others
-            .map(|other| hex::encode(&self.nth(other).id()))
-            .collect()
-    }
-
-    fn id(&self) -> [u8; 32] {
-        *self.0.public().as_bytes()
+    /// What proves it in TLS, where the key itself stands in place of a
+    /// certificate.
+    fn credential(&self) -> CertifiedKey {
+        let key = PrivatePkcs8KeyDer::from([&PKCS8[..], &self.0[..]].concat());
+        let key = any_eddsa_type(&key).expect("any 32 bytes are such a key");
+        let public = key.public_key().expect("such a key has one");
+        CertifiedKey::new(vec![CertificateDer::from(public.to_vec())], key)
     }
 }
 
@@ -106,152 +91,24 @@ pub(crate) struct Pulse {
     beat: u64,
 }
 
-/// This process's end of every connection to another machine.
+/// This process as a device of other machines.
 pub struct Device {
-    key: DeviceKey,
-    /// The other keys of its family, hex.
-    family: Vec<String>,
-    /// Whether it tries ways other than through a relay.
-    ways: Ways,
-    up: tokio::sync::Mutex<Option<Up>>,
-    holds: Arc<Holds>,
-    links: Mutex<HashMap<EndpointId, Arc<tokio::sync::Mutex<Weak<Link>>>>>,
+    credential: Arc<CertifiedKey>,
     pulse: watch::Sender<Pulse>,
+    /// Where each hub answered last, by its certificate.
+    answered: Mutex<HashMap<[u8; 32], SocketAddr>>,
+    /// Looks whether this machine slept, from the first time it reaches for
+    /// another.
+    looking: OnceLock<AbortHandle>,
     /// What the codes it was paired with seal other machines with.
     pub(crate) shares: introduce::Shares,
     /// The hub on this computer, or that there is none, once the app said it.
     pub(crate) own_hub: watch::Sender<Option<Option<String>>>,
 }
 
-/// Where an endpoint sends and hears.
-#[derive(Clone, Copy)]
-enum Ways {
-    All,
-    Relay,
-    ThisMachine,
-}
-
-/// The endpoint while there is one, with what it was told of relays.
-struct Up {
-    endpoint: Endpoint,
-    relays: BTreeMap<RelayUrl, Arc<RelayConfig>>,
-    /// It asks n0 where machines are.
-    lookup: bool,
-}
-
-/// What uses the endpoint, with the relay it needs.
-struct Holds {
-    held: Mutex<HashMap<u64, Option<RelayAt>>>,
-    next: AtomicU64,
-    count: watch::Sender<usize>,
-}
-
-struct Hold {
-    holds: Arc<Holds>,
-    number: u64,
-}
-
-impl Holds {
-    fn hold(self: &Arc<Self>, relay: Option<RelayAt>) -> Hold {
-        let number = self.next.fetch_add(1, Ordering::Relaxed);
-        self.change(|held| {
-            held.insert(number, relay);
-        });
-        Hold {
-            holds: self.clone(),
-            number,
-        }
-    }
-
-    fn change(&self, change: impl FnOnce(&mut HashMap<u64, Option<RelayAt>>)) {
-        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        change(&mut held);
-        self.count.send_replace(held.len());
-    }
-
-    /// The relays that are needed now, and whether n0's lookup is.
-    fn relays(&self) -> (BTreeMap<RelayUrl, Arc<RelayConfig>>, bool) {
-        let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        let (mut relays, mut public) = (BTreeMap::new(), false);
-        for relay in held.values().flatten() {
-            match relay {
-                RelayAt::Public { .. } => public = true,
-                RelayAt::Own { url, token } => {
-                    let Some(relay) = own_relay(url, token.as_deref()) else {
-                        continue;
-                    };
-                    relays.insert(relay.url.clone(), Arc::new(relay));
-                }
-            }
-        }
-        if public {
-            for relay in RelayMode::Default.relay_map().relays::<Vec<_>>() {
-                relays.insert(relay.url.clone(), relay);
-            }
-        }
-        (relays, public)
-    }
-}
-
-impl Drop for Hold {
-    fn drop(&mut self) {
-        self.holds.change(|held| {
-            held.remove(&self.number);
-        });
-    }
-}
-
-/// A relay of the user's as iroh takes it.
-pub fn own_relay(url: &str, token: Option<&str>) -> Option<RelayConfig> {
-    let url: RelayUrl = url.parse().ok()?;
-    // One without TLS is on this machine, for trying it, and tells nobody
-    // their address.
-    let mut relay = match url.scheme() {
-        "http" => RelayConfig::new(url, None),
-        _ => RelayConfig::from(url),
-    };
-    if let Some(token) = token {
-        relay = relay.with_auth_token(token);
-    }
-    Some(relay)
-}
-
-/// What kept a relay from being of use.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RelayTrouble {
-    /// It does not let this machine in, in its words: it wants a token, or
-    /// another one.
-    Refused(String),
-    /// It could not be reached.
-    Unreachable,
-}
-
-impl RelayTrouble {
-    /// What is wrong with the relays `endpoint` uses, unless one of them
-    /// works.
-    pub fn of(endpoint: &Endpoint) -> Option<Self> {
-        let relays = endpoint.home_relay_status().get();
-        if relays.iter().any(|relay| relay.is_connected()) {
-            return None;
-        }
-        let refused = relays.iter().find_map(|relay| relay.auth_denied_reason());
-        Some(refused.map_or(Self::Unreachable, |why| Self::Refused(why.to_owned())))
-    }
-}
-
-/// How iroh's connections are to behave, at both ends: only streams the
-/// device opens, `streams` of them at once.
-pub fn transport(streams: u32) -> QuicTransportConfig {
-    QuicTransportConfig::builder()
-        .max_concurrent_bidi_streams(streams.into())
-        .max_concurrent_uni_streams(0u32.into())
-        .datagram_receive_buffer_size(None)
-        .build()
-}
-
 /// Comes back once this machine slept: time went on while processes did not.
 /// Their connections may be long gone then, and nobody says so.
-pub async fn slept() {
+async fn slept() {
     let mut last = (Instant::now(), SystemTime::now());
     loop {
         sleep(LOOK).await;
@@ -275,54 +132,49 @@ pub enum LinkFrom {
     Machine,
 }
 
+/// Where to look for a hub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Place {
+    At(SocketAddr),
+    /// By what its machine is called on this network.
+    Named(String, u16),
+}
+
+impl Place {
+    /// All that `address` names, the name last: asking for it takes longer
+    /// than any address does.
+    fn all(address: &Address) -> Vec<Self> {
+        let ips = address.ips.iter();
+        let ips = ips.map(|ip| Self::At(SocketAddr::new(*ip, address.port)));
+        let name = address.name.clone();
+        let name = name.map(|name| Self::Named(name, address.port));
+        ips.chain(name).collect()
+    }
+
+    async fn connect(&self) -> io::Result<TcpStream> {
+        match self {
+            Self::At(addr) => TcpStream::connect(addr).await,
+            Self::Named(name, port) => TcpStream::connect((&**name, *port)).await,
+        }
+    }
+}
+
+/// A session with a hub on another machine, and where it answered.
+pub(crate) struct Reached {
+    pub session: Secured,
+    pub at: SocketAddr,
+}
+
 impl Device {
     pub fn new(key: DeviceKey) -> Arc<Self> {
-        Self::with(key, Vec::new(), Ways::All)
-    }
-
-    /// One of several processes that share a key and run at the same time,
-    /// such as `mph` in two terminals: the `n`th below [`MAX_KEYS`]. A relay
-    /// delivers to one connection per key, so each needs its own; the hub
-    /// learns all of them when one enrolls.
-    pub fn nth(key: &DeviceKey, n: usize) -> Arc<Self> {
-        Self::with(key.nth(n), key.family(n), Ways::All)
-    }
-
-    /// [`nth`](Self::nth) [`on_this_machine`](Self::on_this_machine).
-    #[doc(hidden)]
-    pub fn nth_on_this_machine(key: &DeviceKey, n: usize) -> Arc<Self> {
-        Self::with(key.nth(n), key.family(n), Ways::ThisMachine)
-    }
-
-    /// As on a network that lets nothing directly through, for tests.
-    #[doc(hidden)]
-    pub fn behind_a_wall(key: DeviceKey) -> Arc<Self> {
-        Self::with(key, Vec::new(), Ways::Relay)
-    }
-
-    /// Which reaches and is reached by this machine only, for tests: a
-    /// firewall would ask its user about every other program.
-    #[doc(hidden)]
-    pub fn on_this_machine(key: DeviceKey) -> Arc<Self> {
-        Self::with(key, Vec::new(), Ways::ThisMachine)
-    }
-
-    fn with(key: DeviceKey, family: Vec<String>, ways: Ways) -> Arc<Self> {
         Arc::new(Self {
-            key,
-            family,
-            ways,
-            up: tokio::sync::Mutex::new(None),
-            holds: Arc::new(Holds {
-                held: Mutex::default(),
-                next: AtomicU64::new(0),
-                count: watch::Sender::new(0),
-            }),
-            links: Mutex::default(),
+            credential: Arc::new(key.credential()),
             pulse: watch::Sender::new(Pulse {
                 asleep: false,
                 beat: 0,
             }),
+            answered: Mutex::default(),
+            looking: OnceLock::new(),
             shares: Default::default(),
             own_hub: watch::Sender::new(None),
         })
@@ -342,12 +194,12 @@ impl Device {
 
     /// What a hub knows this device by.
     pub fn id(&self) -> [u8; 32] {
-        self.key.id()
+        let shown = &self.credential.cert[0];
+        key_in(shown).expect("it is what a device shows")
     }
 
-    /// Says goodbye to every machine and closes everything, e.g. as a phone
-    /// puts the app to sleep. Clients wait, without trying, until
-    /// [`wake`](Self::wake).
+    /// Closes every connection, e.g. as a phone puts the app to sleep. Clients
+    /// wait, without trying, until [`wake`](Self::wake).
     pub fn sleep(&self) {
         self.pulse.send_if_modified(|pulse| {
             let awake = !pulse.asleep;
@@ -364,10 +216,9 @@ impl Device {
         });
     }
 
-    /// Something happened to the device's network, or may have: looks at it
-    /// anew, checks every connection, and has clients that wait for their
-    /// next attempt make it now. Where the system tells programs of such
-    /// changes, which Android and iOS do not, this happens by itself.
+    /// Something happened to the device's network, or may have: checks every
+    /// connection, and has clients that wait for their next attempt make it
+    /// now.
     pub fn network_changed(&self) {
         self.pulse.send_modify(|pulse| pulse.beat += 1);
     }
@@ -376,165 +227,96 @@ impl Device {
         self.pulse.subscribe()
     }
 
-    /// Says goodbye before the process ends, which would leave machines
-    /// waiting for a word from it.
-    pub async fn close(&self) {
-        self.sleep();
-        let up = self.up.lock().await.take();
-        if let Some(up) = up {
-            let _ = timeout(GOODBYE, up.endpoint.close()).await;
-        }
+    /// Has [`network_changed`](Self::network_changed) called when this machine
+    /// slept.
+    fn look_after(self: &Arc<Self>) {
+        self.looking.get_or_init(|| {
+            let device = Arc::downgrade(self);
+            let looking = tokio::spawn(async move {
+                loop {
+                    slept().await;
+                    let Some(device) = device.upgrade() else {
+                        return;
+                    };
+                    device.network_changed();
+                }
+            });
+            looking.abort_handle()
+        });
     }
 
-    /// The endpoint, started if there is none, held up and ready for `relay`
-    /// as long as the hold lasts.
-    async fn hold(self: &Arc<Self>, relay: Option<&RelayAt>) -> Result<(Endpoint, Hold)> {
-        let mut up = self.up.lock().await;
+    /// A TLS session for `alpn` with the hub that has the certificate `hub`,
+    /// at whichever of `places` it answers first.
+    pub(crate) async fn reach(
+        self: &Arc<Self>,
+        hub: [u8; 32],
+        mut places: Vec<Place>,
+        alpn: &[u8],
+    ) -> Result<Reached> {
         if self.pulse.borrow().asleep {
             return Err(Error::Closed("this device sleeps".into()));
         }
-        let hold = self.holds.hold(relay.cloned());
-        if up.as_ref().is_none_or(|up| up.endpoint.is_closed()) {
-            let endpoint = self
-                .bind()
-                .await
-                .map_err(|e| Error::Unreachable(format!("cannot open a socket: {e}")))?;
-            tokio::spawn(keep(
-                Arc::downgrade(self),
-                endpoint.clone(),
-                self.pulse.subscribe(),
-                self.holds.count.subscribe(),
-            ));
-            *up = Some(Up {
-                endpoint,
-                relays: BTreeMap::new(),
-                lookup: false,
-            });
+        self.look_after();
+        let answered = || self.answered.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(last) = answered().get(&hub) {
+            let last = Place::At(*last);
+            places.retain(|place| *place != last);
+            places.insert(0, last);
         }
-        let up = up.as_mut().expect("just made");
-        up.follow(self.holds.relays()).await;
-        Ok((up.endpoint.clone(), hold))
-    }
-
-    async fn bind(&self) -> Result<Endpoint, iroh::endpoint::BindError> {
-        // It is told which relays to use as they are needed.
-        let mut builder = Endpoint::builder(presets::Minimal)
-            .secret_key(self.key.0.clone())
-            .transport_config(transport(0))
-            .relay_mode(RelayMode::Custom(RelayMap::empty()));
-        match self.ways {
-            Ways::All => {}
-            Ways::Relay => builder = builder.clear_ip_transports(),
-            Ways::ThisMachine => {
-                builder = builder
-                    .clear_ip_transports()
-                    .bind_addr((Ipv4Addr::LOCALHOST, 0))
-                    .expect("a loopback address is valid");
-            }
-        }
-        builder.bind().await
-    }
-
-    /// What is wrong with the relays of this device now, if anything.
-    pub(crate) async fn relay_trouble(&self) -> Option<RelayTrouble> {
-        let up = self.up.lock().await;
-        up.as_ref().and_then(|up| RelayTrouble::of(&up.endpoint))
-    }
-
-    /// The connection to the machine `id`, or a new one; true when it was
-    /// made for this call. Whoever asks while one is being made waits for
-    /// that one.
-    pub(crate) async fn link(
-        self: &Arc<Self>,
-        id: [u8; 32],
-        relay: Option<&RelayAt>,
-        addrs: &[SocketAddr],
-    ) -> Result<(Arc<Link>, bool)> {
-        let id = machine(id)?;
-        let slot = {
-            let mut links = self.links.lock().unwrap_or_else(PoisonError::into_inner);
-            links.entry(id).or_default().clone()
-        };
-        let mut slot = slot.lock().await;
-        if let Some(link) = slot.upgrade()
-            && link.lives()
-        {
-            return Ok((link, false));
-        }
-        let link = Arc::new(self.dial(id, relay, addrs, ALPN).await?);
-        *slot = Arc::downgrade(&link);
-        Ok((link, true))
-    }
-
-    async fn dial(
-        self: &Arc<Self>,
-        id: EndpointId,
-        relay: Option<&RelayAt>,
-        addrs: &[SocketAddr],
-        alpn: &[u8],
-    ) -> Result<Link> {
-        let deadline = Instant::now() + DIAL;
-        let (endpoint, hold) = self.hold(relay).await?;
-        let near = match relay {
-            None => None,
-            Some(RelayAt::Public { near }) => near.as_deref(),
-            Some(RelayAt::Own { url, .. }) => Some(url.as_str()),
-        };
-        let to = EndpointAddr::from_parts(
-            id,
-            addrs.iter().copied().map(TransportAddr::Ip).chain(
-                near.and_then(|url| url.parse().ok())
-                    .map(TransportAddr::Relay),
-            ),
-        );
-        let connection = match timeout_at(deadline, endpoint.connect(to, alpn)).await {
-            Ok(Ok(connection)) => connection,
-            failed => {
-                let trouble = relay.and_then(|_| RelayTrouble::of(&endpoint));
-                return Err(Error::Unreachable(match (trouble, failed) {
-                    (Some(RelayTrouble::Refused(why)), _) => {
-                        format!("the relay does not let this device in: {why}")
+        let tls = Arc::new(self.tls(&hub, alpn));
+        let mut places = places.into_iter();
+        let mut trying = FuturesUnordered::new();
+        let mut why = "it has no address".to_owned();
+        let mut next = pin!(sleep(Duration::ZERO));
+        loop {
+            tokio::select! {
+                () = &mut next, if places.len() > 0 => {
+                    let place = places.next().expect("there is one");
+                    let tls = tls.clone();
+                    trying.push(async move {
+                        let tcp = place.connect().await.map_err(|e| e.to_string())?;
+                        let at = tcp.peer_addr().map_err(|e| e.to_string())?;
+                        // Keys and what they bring to the screen are small
+                        // and many.
+                        let _ = tcp.set_nodelay(true);
+                        match secured(Box::new(tcp), tls).await {
+                            Ok(session) => Ok(Reached { session, at }),
+                            // After a network gave that address away again.
+                            Err(Error::Untrusted(_)) => Err(format!("another machine is at {}", at.ip())),
+                            Err(e) => Err(e.to_string()),
+                        }
+                    });
+                    next.as_mut().reset(Instant::now() + HEAD_START);
+                }
+                Some(tried) = trying.next() => match tried {
+                    Ok(reached) => {
+                        answered().insert(hub, reached.at);
+                        return Ok(reached);
                     }
-                    (Some(RelayTrouble::Unreachable), _) => {
-                        "neither the machine nor the relay answers".into()
+                    Err(e) => {
+                        why = e;
+                        next.as_mut().reset(Instant::now());
                     }
-                    (None, Ok(Err(e))) => format!("the machine does not answer: {e}"),
-                    (None, _) => "the machine does not answer".into(),
-                }));
+                },
+                else => return Err(Error::Unreachable(why)),
             }
-        };
-        let relayed = watch::Sender::new(relayed(&connection));
-        let route = relayed.subscribe();
-        // Told whenever the way changes, until the connection ends. It does
-        // not keep it open.
-        let mut events = connection.path_events();
-        let weak = connection.weak_handle();
-        tokio::spawn(async move {
-            while events.next().await.is_some()
-                && let Some(connection) = weak.upgrade()
-            {
-                let now = self::relayed(&connection);
-                relayed.send_if_modified(|was| std::mem::replace(was, now) != now);
-            }
-        });
-        Ok(Link {
-            connection,
-            relayed: route,
-            given_up: AtomicBool::new(false),
-            _hold: hold,
-        })
+        }
     }
 
-    /// Opens a stream to the machine `id` at `addrs`, on the local network,
-    /// on a connection of its own, for a conversation other than a session.
-    pub async fn connect(
+    fn tls(&self, hub: &[u8; 32], alpn: &[u8]) -> ClientConfig {
+        let key = AlwaysResolvesClientRawPublicKeys::new(self.credential.clone());
+        let mut tls = pinned(hub).with_client_cert_resolver(Arc::new(key));
+        tls.alpn_protocols = vec![alpn.to_vec()];
+        tls
+    }
+
+    /// The hub with the certificate `hub`, found at `address`.
+    pub(crate) async fn reach_hub(
         self: &Arc<Self>,
-        id: [u8; 32],
-        addrs: &[SocketAddr],
-        alpn: &[u8],
-    ) -> Result<Stream> {
-        let link = self.dial(machine(id)?, None, addrs, alpn).await?;
-        Arc::new(link).open().await
+        hub: [u8; 32],
+        address: &Address,
+    ) -> Result<Reached> {
+        self.reach(hub, Place::all(address), ALPN).await
     }
 
     /// Pairs this device with the machine that gave `invitation`, as `name`.
@@ -550,7 +332,6 @@ impl Device {
             name: name.to_owned(),
             kind,
             platform: platform(),
-            keys: self.family.clone(),
         };
         let enroll = serde_json::to_string(&enroll).expect("it is JSON");
         let deadline = Instant::now() + ENROLL;
@@ -559,7 +340,7 @@ impl Device {
             let asked = timeout_at(deadline, self.ask_in(invitation, &enroll)).await;
             match asked {
                 Ok(Err(Error::Closed(_) | Error::Unreachable(_)))
-                    if deadline > Instant::now() + ANSWER =>
+                    if deadline > Instant::now() + ANOTHER =>
                 {
                     sleep(Duration::from_millis(500)).await;
                 }
@@ -576,22 +357,14 @@ impl Device {
 
     async fn ask_in(self: &Arc<Self>, invitation: &Invitation, enroll: &str) -> Result<Enrolled> {
         let Invitation {
-            peer,
             fingerprint,
-            relay,
-            addrs,
+            address,
             ..
         } = invitation;
-        let (link, _) = self.link(*peer, relay.as_ref(), addrs).await?;
         let asked = async {
-            let stream = Box::new(link.clone().open().await?) as Box<dyn Io>;
-            let mut hub = session(
-                stream,
-                fingerprint,
-                ENROLL_PATH,
-                &invitation.authorization(),
-            )
-            .await?;
+            let reached = self.reach_hub(*fingerprint, address).await?;
+            let stream = reached.session.stream;
+            let mut hub = upgraded(stream, ENROLL_PATH, &invitation.authorization()).await?;
             let gone = |e: WsError| Error::Closed(e.to_string());
             hub.send(Message::text(enroll)).await.map_err(gone)?;
             loop {
@@ -605,22 +378,9 @@ impl Device {
                 }
             }
         };
-        let answer = match timeout(DIAL, asked).await {
-            Ok(Ok(answer)) => answer,
-            failed => {
-                // The next attempt gets a connection of its own.
-                link.give_up();
-                let failed = match failed {
-                    Ok(failed) => failed.map(drop).unwrap_err(),
-                    Err(_) => Error::Unreachable("timed out".into()),
-                };
-                return Err(match link.verdict().unwrap_or(failed) {
-                    // Nobody is let in who has no invitation that counts.
-                    Error::Rejected => Error::Used,
-                    e => e,
-                });
-            }
-        };
+        let answer = timeout(DIAL, asked)
+            .await
+            .map_err(|_| Error::Unreachable("timed out".into()))??;
         match serde_json::from_str(&answer).map_err(|e| Error::Protocol(e.to_string()))? {
             Enrolling::Enrolled { protocol, .. } if protocol < OLDEST_HUB => Err(Error::Outdated),
             Enrolling::Enrolled {
@@ -635,11 +395,7 @@ impl Device {
                     .ok_or_else(|| Error::Protocol("the hub gave no secret".into()))?;
                 Ok(Enrolled {
                     login: Login {
-                        reach: Reach::Peer {
-                            id: *peer,
-                            relay: relay.clone(),
-                            addrs: addrs.clone(),
-                        },
+                        reach: Reach::Peer(address.clone()),
                         fingerprint: *fingerprint,
                         secret,
                     },
@@ -649,6 +405,14 @@ impl Device {
                 })
             }
             Enrolling::Refused { message } => Err(Error::Protocol(message)),
+        }
+    }
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        if let Some(looking) = self.looking.get() {
+            looking.abort();
         }
     }
 }
@@ -667,10 +431,6 @@ pub struct Enrolled {
     pub control: bool,
 }
 
-fn machine(id: [u8; 32]) -> Result<EndpointId> {
-    EndpointId::from_bytes(&id).map_err(|_| Error::Protocol("that is no machine's key".into()))
-}
-
 /// This system, for the list of devices at the hub.
 fn platform() -> Option<String> {
     let name = match std::env::consts::OS {
@@ -683,211 +443,38 @@ fn platform() -> Option<String> {
     Some(name.to_owned())
 }
 
-impl Up {
-    /// Has the endpoint use `relays` and no other, and ask n0 for machines'
-    /// relays when `lookup` says so.
-    async fn follow(&mut self, (relays, lookup): (BTreeMap<RelayUrl, Arc<RelayConfig>>, bool)) {
-        for (url, relay) in &relays {
-            if self.relays.get(url) != Some(relay) {
-                self.endpoint.insert_relay(url.clone(), relay.clone()).await;
-            }
-        }
-        for url in self.relays.keys() {
-            if !relays.contains_key(url) {
-                self.endpoint.remove_relay(url).await;
-            }
-        }
-        self.relays = relays;
-        let Ok(lookups) = self.endpoint.address_lookup() else {
-            return;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The public half of iroh's keys is the same: a device that was paired
+    /// over it is known by its key still (RFC 8032, 7.1, test 1).
+    #[test]
+    fn a_device_is_known_by_the_ed25519_key_of_its_secret() {
+        let secret = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+        let public = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+        let secret = hex::decode(secret).unwrap().try_into().unwrap();
+        let device = Device::new(DeviceKey::from_bytes(secret));
+        assert_eq!(hex::encode(&device.id()), public);
+    }
+
+    #[test]
+    fn a_hub_is_looked_for_at_its_addresses_before_its_name() {
+        let address = Address {
+            port: 4748,
+            name: Some("studio.local".into()),
+            ips: ["192.168.1.20", "fd7a:115c:a1e0::7"]
+                .map(|ip| ip.parse().unwrap())
+                .to_vec(),
         };
-        if lookup && !self.lookup {
-            if let Ok(lookup) = PkarrResolver::n0_dns().into_address_lookup(&self.endpoint) {
-                lookups.add(lookup);
-            }
-            if let Ok(lookup) = DnsAddressLookup::n0_dns().into_address_lookup(&self.endpoint) {
-                lookups.add(lookup);
-            }
-        } else if !lookup && self.lookup {
-            lookups.clear();
-        }
-        self.lookup = lookup;
+        let at = |text: &str| Place::At(text.parse().unwrap());
+        assert_eq!(
+            Place::all(&address),
+            [
+                at("192.168.1.20:4748"),
+                at("[fd7a:115c:a1e0::7]:4748"),
+                Place::Named("studio.local".into(), 4748)
+            ]
+        );
     }
-}
-
-/// Looks after an endpoint: tells it when something happened to the network,
-/// and closes it once it is not used any more or the device goes to sleep.
-async fn keep(
-    device: Weak<Device>,
-    endpoint: Endpoint,
-    mut pulse: watch::Receiver<Pulse>,
-    mut uses: watch::Receiver<usize>,
-) {
-    let mut asleep = pin!(slept());
-    loop {
-        let idle = *uses.borrow_and_update() == 0;
-        let over = tokio::select! {
-            changed = pulse.changed() => {
-                if changed.is_ok() && !pulse.borrow_and_update().asleep {
-                    endpoint.network_change().await;
-                    continue;
-                }
-                true
-            }
-            () = &mut asleep => {
-                asleep.set(slept());
-                if let Some(device) = device.upgrade() {
-                    device.network_changed();
-                }
-                continue;
-            }
-            changed = uses.changed() => changed.is_err(),
-            () = sleep(LINGER), if idle => true,
-        };
-        if !over {
-            continue;
-        }
-        let Some(device) = device.upgrade() else {
-            break;
-        };
-        let mut up = device.up.lock().await;
-        // Unless somebody began to use it just now.
-        if *uses.borrow() == 0 || pulse.borrow().asleep {
-            if up
-                .as_ref()
-                .is_some_and(|up| up.endpoint.id() == endpoint.id())
-            {
-                *up = None;
-            }
-            break;
-        }
-    }
-    let _ = timeout(GOODBYE, endpoint.close()).await;
-}
-
-/// Whether what is sent now goes through a relay.
-fn relayed(connection: &Connection) -> bool {
-    let paths = connection.paths();
-    match paths.iter().find(|path| path.is_selected()) {
-        Some(path) => path.is_relay(),
-        None => !paths.iter().any(|path| path.is_ip()),
-    }
-}
-
-/// An iroh connection to a machine, closed when nothing uses it any more.
-pub(crate) struct Link {
-    connection: Connection,
-    /// Whether it goes through a relay, as that changes.
-    pub relayed: watch::Receiver<bool>,
-    /// It did not answer: the next one to ask gets another.
-    given_up: AtomicBool,
-    _hold: Hold,
-}
-
-impl Link {
-    fn lives(&self) -> bool {
-        !self.given_up.load(Ordering::Relaxed) && self.connection.close_reason().is_none()
-    }
-
-    pub fn give_up(&self) {
-        self.given_up.store(true, Ordering::Relaxed);
-    }
-
-    pub async fn open(self: Arc<Self>) -> Result<Stream> {
-        match self.connection.open_bi().await {
-            Ok((send, receive)) => Ok(Stream {
-                send,
-                receive,
-                _link: self,
-            }),
-            Err(e) => Err(self
-                .verdict()
-                .unwrap_or_else(|| Error::Unreachable(e.to_string()))),
-        }
-    }
-
-    /// What the machine said as it closed the connection, if that was more
-    /// than goodbye.
-    pub fn verdict(&self) -> Option<Error> {
-        let Some(ConnectionError::ApplicationClosed(said)) = self.connection.close_reason() else {
-            return None;
-        };
-        match said.error_code.into_inner() {
-            code if code == u64::from(close::UNKNOWN) => Some(Error::Rejected),
-            code if code == u64::from(close::BUSY) => {
-                Some(Error::Unreachable("the machine is busy; try again".into()))
-            }
-            _ => None,
-        }
-    }
-}
-
-impl Drop for Link {
-    fn drop(&mut self) {
-        self.connection.close(VarInt::from_u32(close::DONE), b"");
-    }
-}
-
-/// A stream of bytes to another machine, which keeps the connection to it.
-pub struct Stream {
-    send: SendStream,
-    receive: RecvStream,
-    _link: Arc<Link>,
-}
-
-impl AsyncRead for Stream {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        AsyncRead::poll_read(Pin::new(&mut self.receive), cx, buf)
-    }
-}
-
-impl AsyncWrite for Stream {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        AsyncWrite::poll_write(Pin::new(&mut self.send), cx, buf)
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        AsyncWrite::poll_flush(Pin::new(&mut self.send), cx)
-    }
-
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        AsyncWrite::poll_shutdown(Pin::new(&mut self.send), cx)
-    }
-}
-
-/// The class `dev.miniphant.app.Native` declares
-/// `external fun attach(context: Context)` and calls it once with the
-/// application's context, before anything else of this library. Android tells
-/// which name servers to ask only through Java; without this, public ones are
-/// asked instead of the network's own.
-#[cfg(target_os = "android")]
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_miniphant_app_Native_attach(
-    env: *mut jni_sys::JNIEnv,
-    _class: jni_sys::jclass,
-    context: jni_sys::jobject,
-) {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        let mut vm = std::ptr::null_mut();
-        // SAFETY: the JVM calls this with its own environment and a live
-        // reference; the global one made of it is never given back, so both
-        // stay valid until the process ends.
-        unsafe {
-            let jni = &(**env).v1_2;
-            if (jni.GetJavaVM)(env, &mut vm) != jni_sys::JNI_OK {
-                return;
-            }
-            let context = (jni.NewGlobalRef)(env, context);
-            iroh::dns::install_android_jni_context(vm.cast(), context.cast());
-        }
-    });
 }

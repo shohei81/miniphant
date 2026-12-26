@@ -378,7 +378,7 @@ pub fn sessions(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use mphant_protocol::hex;
-    use mphant_protocol::login::{Login, Reach};
+    use mphant_protocol::login::{Address, Login, Reach};
 
     use super::*;
 
@@ -400,11 +400,7 @@ mod tests {
     fn machine(id: &str, hub: u8, here: bool, devices: Vec<DeviceInfo>) -> Machine {
         let mut machine = Machine::new(id.into(), Some(id.to_uppercase()));
         let addr = "127.0.0.1:4747".parse().unwrap();
-        let peer = Reach::Peer {
-            id: [hub; 32],
-            relay: None,
-            addrs: Vec::new(),
-        };
+        let peer = Reach::Peer(Address::default());
         machine.login = Some(Login {
             reach: if here { Reach::Local(addr) } else { peer },
             fingerprint: [hub; 32],

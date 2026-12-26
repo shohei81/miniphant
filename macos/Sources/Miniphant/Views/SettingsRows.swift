@@ -146,23 +146,11 @@ private enum MonoFonts {
     }()
 }
 
-/// What is typed of a relay of the user's own before it is used.
-@MainActor
-@Observable
-final class RelayDraft {
-    /// It was chosen and has no address yet.
-    var naming = false
-    var url = ""
-    var token = ""
-    /// Counts up when the field is to have the keyboard.
-    var focus = 0
-}
-
 /// The rows of the settings page on show.
 @MainActor
 struct SettingsRows {
     /// The row that leads to how this Mac is reached.
-    static let relay = "relay"
+    static let reach = "reach"
 
     private let model: AppModel
     private var desk: DeskModel { model.desk }
@@ -173,7 +161,7 @@ struct SettingsRows {
 
     var sections: [RowSection] {
         switch model.settingsDetail {
-        case .relay?: return relay
+        case .reach?: return reach
         case .device(let id)?:
             // It may be gone since.
             return model.devices.first { $0.id == id }.map(device) ?? []
@@ -356,9 +344,9 @@ struct SettingsRows {
         if hub.canPair {
             here.append(
                 PageRow(
-                    id: Self.relay, icon: "waypoints", title: lang.t("How it is reached", "接続方法"),
+                    id: Self.reach, icon: "waypoints", title: lang.t("How it is reached", "接続方法"),
                     detail: reached,
-                    control: .leads(nil) { model.showSettings(detail: .relay) }))
+                    control: .leads(nil) { model.showSettings(detail: .reach) }))
         }
         let now = Date()
         var known = model.devices.map { device in
@@ -405,13 +393,11 @@ struct SettingsRows {
     }
 
     private var reached: String? {
-        switch model.localHub.relay?.choice {
-        case .everyones?:
-            lang.t("Directly, else through the public relay", "直接、または公開の中継経由")
-        case .own?: lang.t("Directly, else through your own relay", "直接、または自分の中継経由")
-        case .off?: lang.t("Only directly", "直接のみ")
-        case nil: nil
-        }
+        guard let reach = model.localHub.reach else { return nil }
+        if reach.isOffline { return lang.t("On no network now", "ネットワークに接続していません") }
+        return reach.tailscale == nil
+            ? lang.t("On the same network", "同じネットワークから")
+            : lang.t("From anywhere, over Tailscale", "どこからでも（Tailscale経由）")
     }
 
     private func icon(of device: KnownDevice) -> String {
@@ -535,51 +521,63 @@ struct SettingsRows {
         }
     }
 
-    // MARK: - Relay
+    // MARK: - How this Mac is reached
 
-    private var relay: [RowSection] {
-        let hub = model.localHub
-        let draft = model.relayDraft
+    private var reach: [RowSection] {
         let intro = lang.t(
-            "Devices connect directly where they can. Where they cannot, from another network for example, a relay passes their data along. It is encrypted: no relay can read it.",
-            "デバイスは、できるかぎり直接つながります。別のネットワークなどで直接つながらないときは、中継サーバーがデータを受け渡します。暗号化されているため、中継サーバーは中身を読めません。"
+            "Your devices come to this Mac directly, on the network both are on or over Tailscale. Everything is encrypted, and only devices you let in get an answer.",
+            "デバイスは、同じネットワークかTailscaleで、このMacに直接つながります。通信はすべて暗号化され、許可したデバイスだけがつながります。"
         )
-        guard let relay = hub.relay else { return [RowSection(id: "relay", intro: intro, rows: [])] }
-        var isOwn = draft.naming
-        if case .own = relay.choice { isOwn = true }
-        func choose(_ choice: LocalHub.Relay.Choice) {
-            draft.naming = false
-            model.setHubRelay(choice)
+        guard let reach = model.localHub.reach else {
+            return [RowSection(id: "network", intro: intro, rows: [])]
         }
+        var network = reach.ips.map { ip in
+            PageRow(
+                id: "ip." + ip, icon: "globe", title: ip,
+                detail: ip == reach.ips.first ? reach.name : nil,
+                control: .value(lang.t("Port \(reach.port)", "ポート \(reach.port)")))
+        }
+        if network.isEmpty {
+            network.append(
+                PageRow(
+                    id: "offline", icon: "wifi-off",
+                    title: lang.t("On no network now", "ネットワークに接続していません"), off: true))
+        }
+        let tailscale =
+            reach.tailscale.map { ip in
+                PageRow(
+                    id: "tailscale", icon: "waypoints", title: ip,
+                    detail: lang.t(
+                        "Reached from anywhere, by devices with Tailscale on",
+                        "Tailscaleがオンのデバイスから、どこからでもつながります"),
+                    control: .value(lang.t("Port \(reach.port)", "ポート \(reach.port)")))
+            }
+            ?? PageRow(
+                id: "tailscale", icon: "waypoints", title: lang.t("Off on this Mac", "このMacではオフ"),
+                detail: lang.t(
+                    "Turn it on here and on your devices to reach this Mac from anywhere",
+                    "このMacと使うデバイスの両方でオンにすると、どこからでもつながります"),
+                control: .button(lang.t("Open Tailscale", "Tailscaleを開く"), action: openTailscale))
         return [
             RowSection(
-                id: "relay", title: lang.t("Relay", "中継"), intro: intro,
-                rows: [
-                    PageRow(
-                        id: "relay.public", icon: "", title: lang.t("Public relay", "公開の中継"),
-                        detail: lang.t(
-                            "Free, run by n0. It sees the addresses of your devices, when they talk and how much, never what.",
-                            "無料。n0が運営しています。デバイスのアドレスと、通信の時刻と量は見えますが、中身は見えません。"),
-                        control: .radio(relay.choice == .everyones && !draft.naming) {
-                            choose(.everyones)
-                        }),
-                    PageRow(
-                        id: "relay.own", icon: "", title: lang.t("My own relay", "自分の中継"),
-                        detail: lang.t(
-                            "Only this one is used, and no public service is asked for the way",
-                            "この中継だけを使い、公開サービスには問い合わせません"),
-                        control: .radio(isOwn) {
-                            draft.naming = !isOwn || draft.naming
-                            draft.focus += 1
-                        }, fields: isOwn),
-                    PageRow(
-                        id: "relay.off", icon: "", title: lang.t("No relay", "中継を使わない"),
-                        detail: lang.t(
-                            "Only direct ways. From some networks your devices will not reach this Mac.",
-                            "直接の接続だけを使います。ネットワークによっては、このMacにつながりません。"),
-                        control: .radio(relay.choice == .off && !draft.naming) { choose(.off) }),
-                ], problem: hub.failure)
+                id: "network", title: lang.t("On this network", "このネットワーク"), intro: intro,
+                rows: network,
+                problem: reach.isBlocked
+                    ? lang.t(
+                        "The firewall of this Mac keeps other machines out. Allow incoming connections for mphd in System Settings › Network › Firewall › Options.",
+                        "このMacのファイアウォールが、ほかのマシンからの接続を拒否しています。「システム設定」›「ネットワーク」›「ファイアウォール」›「オプション」で、mphdへの接続を許可してください。"
+                    ) : nil),
+            RowSection(id: "tailscale", title: "Tailscale", rows: [tailscale]),
         ]
+    }
+
+    /// The app, by either way it is installed, or where it is to be had.
+    private func openTailscale() {
+        let apps = ["io.tailscale.ipn.macsys", "io.tailscale.ipn.macos"]
+        let app = apps.lazy.compactMap {
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)
+        }.first
+        NSWorkspace.shared.open(app ?? URL(string: "https://tailscale.com/download")!)
     }
 
     // MARK: - About
@@ -894,8 +892,10 @@ extension Route {
     func name(in lang: AppLanguage.ResolvedLanguage) -> String {
         switch self {
         case .local: lang.t("This Mac", "このMac")
-        case .peer(let relayed):
-            relayed ? lang.t("Through a relay", "中継経由") : lang.t("Direct", "直接")
+        case .peer(let tailscale):
+            tailscale
+                ? lang.t("Over Tailscale", "Tailscale経由")
+                : lang.t("On the same network", "同じネットワーク")
         case .ssh: "SSH"
         }
     }

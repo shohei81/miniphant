@@ -10,24 +10,20 @@ use std::time::Duration;
 
 use mdns_sd::{IfKind, Receiver, ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent};
 use mphant_protocol::ask::{
-    self, Asked, Ends, MAX_MESSAGE, SERVICE, SESSION_LABEL, TXT_KEY, TXT_NAME, TXT_PORT6,
-    TXT_VERSION, shown_name,
+    self, Asked, Ends, MAX_MESSAGE, SERVICE, SESSION_LABEL, TXT_KEY, TXT_NAME, TXT_VERSION,
+    shown_name,
 };
 use mphant_protocol::login::Invitation;
 use mphant_protocol::{DeviceKind, Introduced, hex};
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::timeout;
-use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
 use crate::introduce::from_a_machine;
-use crate::peer::Stream;
-use crate::{Client, Device, Enrolled, Error, LinkFrom, Pinned};
+use crate::peer::Place;
+use crate::{Client, Device, Enrolled, Error, Io, LinkFrom};
 
 /// How long the other machine may take for everything that needs no person.
 const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -41,8 +37,8 @@ const GRACE: Duration = Duration::from_secs(5);
 /// A visible machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
-    /// Its peer key: what tells it from others, also from one of the same
-    /// name.
+    /// The fingerprint of its hub's certificate: what tells it from others,
+    /// also from one of the same name.
     pub id: [u8; 32],
     /// What it calls itself, on one line. Nothing proves it.
     pub name: String,
@@ -55,7 +51,7 @@ pub struct Found {
 /// Called from a background task; implementations must not block.
 pub trait NearbyListener: Send + Sync + 'static {
     /// The machines that are visible now, by name: this one too, when its
-    /// hub is visible ([`crate::Observer::visible`] says its key).
+    /// hub is visible ([`crate::Observer::visible`] says which it is).
     fn changed(&self, machines: Vec<Found>);
 }
 
@@ -150,7 +146,6 @@ async fn listen(events: Receiver<ServiceEvent>, listener: Arc<dyn NearbyListener
 /// What a machine announced, unless it is not one of ours.
 fn read(service: &ResolvedService) -> Option<Found> {
     let text = |key| service.get_property_val_str(key);
-    let port6 = text(TXT_PORT6).and_then(|port| port.parse().ok());
     let mut addrs: Vec<SocketAddr> = service
         .addresses
         .iter()
@@ -158,7 +153,7 @@ fn read(service: &ResolvedService) -> Option<Found> {
             ScopedIp::V4(ip) => Some(SocketAddr::new(IpAddr::V4(*ip.addr()), service.port)),
             ScopedIp::V6(ip) => {
                 let scope = ip.scope_id().index;
-                let mut addr = std::net::SocketAddrV6::new(*ip.addr(), port6?, 0, 0);
+                let mut addr = std::net::SocketAddrV6::new(*ip.addr(), service.port, 0, 0);
                 if ip.addr().is_unicast_link_local() {
                     addr.set_scope_id(scope);
                 }
@@ -231,11 +226,12 @@ pub async fn ask(
     kind: DeviceKind,
     both: bool,
 ) -> Result<Asking, AskError> {
-    let connect = device.connect(machine.id, &machine.addrs, ask::ALPN);
-    let stream = timeout(HANDSHAKE, connect)
+    let places = machine.addrs.iter().copied().map(Place::At).collect();
+    let reached = timeout(HANDSHAKE, device.reach(machine.id, places, ask::ALPN))
         .await
         .map_err(|_| silent())?
         .map_err(unreached)?;
+    let stream = reached.session.stream;
     let talk = Talk::start(stream, device.id(), machine.id, name.clone(), kind, both).await?;
     Ok(Asking {
         talk,
@@ -260,7 +256,7 @@ fn unreached(error: Error) -> AskError {
 
 /// A request to be let in, under way. Dropped, it is withdrawn.
 pub struct Asking {
-    talk: Talk<Stream>,
+    talk: Talk<Box<dyn Io>>,
     allowed: Option<Allowed>,
     device: Arc<Device>,
     machine: [u8; 32],
@@ -353,18 +349,18 @@ impl Allowed {
     /// The invitation, which has to be one of the machine that was asked.
     fn invitation(&self, asked: [u8; 32]) -> Result<Invitation, AskError> {
         from_a_machine(&self.link)
-            .filter(|invitation| invitation.peer == asked)
+            .filter(|invitation| invitation.fingerprint == asked)
             .ok_or(AskError::Untrusted)
     }
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Talk<S> {
-    /// Asks over `stream`, a stream with [`ask::ALPN`] to the machine with
-    /// the key `asked` from the endpoint with the key `asking`. `both` says
-    /// that this machine has a hub, which can let the other one in. Comes
-    /// back once the other machine shows the digits.
+    /// Asks over `stream`, a session for [`ask::ALPN`] with the machine that
+    /// has the certificate `asked`, in which this one showed the key `asking`.
+    /// `both` says that this machine has a hub, which can let the other one
+    /// in. Comes back once the other machine shows the digits.
     pub async fn start(
-        stream: S,
+        mut stream: TlsStream<S>,
         asking: [u8; 32],
         asked: [u8; 32],
         name: String,
@@ -372,20 +368,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Talk<S> {
         both: bool,
     ) -> Result<Self, AskError> {
         let handshake = async {
-            let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-            let tls = ClientConfig::builder_with_provider(provider.clone())
-                .with_protocol_versions(&[&rustls::version::TLS13])
-                .map_err(io::Error::other)?
-                .dangerous()
-                .with_custom_certificate_verifier(Arc::new(Unproven(Pinned {
-                    fingerprint: [0; 32],
-                    provider,
-                })))
-                .with_no_client_auth();
-            let host = ServerName::try_from("mphantd").expect("static name is valid");
-            let mut stream = TlsConnector::from(Arc::new(tls))
-                .connect(host, stream)
-                .await?;
             let session = stream
                 .get_ref()
                 .1
@@ -482,59 +464,22 @@ pub async fn receive<T: DeserializeOwned>(stream: &mut (impl AsyncRead + Unpin))
     serde_json::from_slice(&json).map_err(|_| io::ErrorKind::InvalidData.into())
 }
 
-/// Takes any certificate, as nothing is known yet to compare it with: the
-/// digits stand for the session it is used in. The signature is checked, so
-/// the other end holds the certificate's key.
-#[derive(Debug)]
-struct Unproven(Pinned);
-
-impl ServerCertVerifier for Unproven {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        Ok(ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        self.0.verify_tls12_signature(message, cert, dss)
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        self.0.verify_tls13_signature(message, cert, dss)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.supported_verify_schemes()
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use mphant_protocol::login::Address;
+
     use super::*;
 
     #[test]
     fn a_machine_that_allows_this_one_leads_to_itself_and_brings_no_others() {
         let written = Invitation {
-            peer: [1; 32],
-            fingerprint: [2; 32],
+            fingerprint: [1; 32],
             ticket: [3; 16],
-            relay: None,
-            addrs: Vec::new(),
+            address: Address {
+                port: 4748,
+                name: None,
+                ips: vec!["192.168.1.20".parse().unwrap()],
+            },
             share: Some([4; 32]),
         };
         let allowed = Allowed {

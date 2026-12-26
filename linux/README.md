@@ -21,8 +21,8 @@ tried is at the end.
 | Notifications | `GNotification` through `GApplication`: GIO sends it through the notification portal in a Flatpak, and to the desktop's notification server otherwise. | One API for both. What is on screen in the focused window is not announced. |
 | Sounds | `GtkMediaFile`, for the files the configuration names. | GTK plays them through GStreamer, which the GNOME runtime and every distribution's GTK have; no sound library of our own. |
 | Logins | The logins of the machines and the key this computer is known by are files that only the user can read, in `~/.local/share/miniphant/logins` (`src/store.rs`). The list of machines and the state of the window are `app.json` beside the configuration file. | As SSH's keys and the hub's own files are. A keyring asks for its password at a moment when nobody expects it, is missing on small desktops, and any program of the user may read it once it is open. |
-| Other machines | `mphant-client` finds the way to them (`docs/relay.md`), looks for those nearby and runs the system's `ssh`; `src/app/adding.rs` carries out what the desk asks for on the way. What `ssh` needs a person for runs in a shell on this computer that ends once it is through. | No address, port or firewall rule to type, and the user's own SSH configuration, keys and agent. mDNS is spoken by the app itself, so neither Avahi nor a permission is needed. |
-| Packaging | A Flatpak (`dev.miniphant.Miniphant.yml`, GNOME 51 runtime, VTE built in the manifest), without the hub, which `packaging/install.sh` installs. `mphd` of this computer runs on the host through `flatpak-spawn --host` (`src/host.rs`), to be let in and to choose its relay. | An AppImage would have to carry GTK, libadwaita and VTE and still depend on the host's GLib. |
+| Other machines | `mphant-client` connects to them (`docs/reach.md`), looks for those nearby and runs the system's `ssh`; `src/app/adding.rs` carries out what the desk asks for on the way. What `ssh` needs a person for runs in a shell on this computer that ends once it is through. | No address or port to type, and the user's own SSH configuration, keys and agent. mDNS is spoken by the app itself, so neither Avahi nor a permission is needed. |
+| Packaging | A Flatpak (`dev.miniphant.Miniphant.yml`, GNOME 51 runtime, VTE built in the manifest), without the hub, which `packaging/install.sh` installs. `mphd` of this computer runs on the host through `flatpak-spawn --host` (`src/host.rs`), to be let in and to say how it is reached. | An AppImage would have to carry GTK, libadwaita and VTE and still depend on the host's GLib. |
 
 ## The window
 
@@ -73,7 +73,7 @@ tried is at the end.
   file sets. Going through the colours paints the whole app, Return keeps
   them, Esc does not. While the file has an error nothing is written, and the
   page says so.
-- **Devices**: this computer first (its hub, start at login, its relay), then
+- **Devices**: this computer first (its hub, start at login, how it is reached), then
   one row for each phone and computer, whichever way it is connected. Its own
   page has its name, whether its sessions show here, which machines it may
   use, and Remove, which ends all of it.

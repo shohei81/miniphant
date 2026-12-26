@@ -25,7 +25,7 @@ use mphant_client::nearby::{Found, Nearby};
 use mphant_desk::palette::{self, TerminalColors};
 use mphant_desk::{
     Block, Click, CommandInfo, ConnectState, Desk, HarnessRow, Mode, Part, Response, SessionRef,
-    Setting, SettingValue, Shown, View, WindowId,
+    Setting, SettingValue, Sheet, Shown, View, WindowId,
 };
 use mphant_protocol::hex;
 
@@ -69,7 +69,7 @@ pub enum SettingsPage {
     Permissions,
     About,
     /// Below Devices: how this computer is reached.
-    Relay,
+    Reach,
     /// Below Devices: one of them, by its `Known::id`.
     Device(String),
 }
@@ -98,7 +98,7 @@ impl SettingsPage {
             Self::Appearance => "appearance",
             Self::Keys => "keys",
             Self::Notifications => "notifications",
-            Self::Devices | Self::Relay | Self::Device(_) => "devices",
+            Self::Devices | Self::Reach | Self::Device(_) => "devices",
             Self::Permissions => "permissions",
             Self::About => "about",
         }
@@ -106,7 +106,7 @@ impl SettingsPage {
 
     /// Whether another page leads there.
     pub fn is_below(&self) -> bool {
-        matches!(self, Self::Relay | Self::Device(_))
+        matches!(self, Self::Reach | Self::Device(_))
     }
 
     /// The page the list has for it.
@@ -818,7 +818,12 @@ impl App {
         }
         ui.picker.show(shown.picker.as_ref());
         ui.hints.show(&shown.hints);
-        ui.invite.show(shown.sheet.as_ref());
+        let is_here = shown.sheet.as_ref().is_some_and(|Sheet::Invite(sheet)| {
+            let state = self.state.borrow();
+            let mut machines = state.machines.iter();
+            machines.any(|m| m.is_local() && m.name() == sheet.machine)
+        });
+        ui.invite.show(shown.sheet.as_ref(), is_here);
         ui.request.show(shown.request.as_ref());
         if shown.picker.is_none() {
             self.stop_finding();

@@ -727,7 +727,7 @@ class HubRepository(
             synchronized(lock) { if (active) update(id) { it.copy(route = route) } }
         }
 
-        /** The machine is found in another way from now on. */
+        /** The machine is found elsewhere from now on. */
         override fun loginChanged(login: String) {
             synchronized(lock) {
                 if (!active) return

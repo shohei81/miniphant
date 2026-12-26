@@ -324,7 +324,7 @@ impl Desk {
                 Some('n') => Some(SheetAction::NewCode),
                 Some('c' | 'y') => Some(SheetAction::CopyLink),
                 Some('w') => Some(SheetAction::Control),
-                Some('r') => Some(SheetAction::Relay),
+                Some('r') => Some(SheetAction::Reach),
                 _ => None,
             },
         };
@@ -359,7 +359,7 @@ impl Desk {
         };
         match action {
             SheetAction::Close => return self.close_invite(&invite, out),
-            SheetAction::Relay => {
+            SheetAction::Reach => {
                 self.close_invite(&invite, out);
                 return out.push(Effect::Settings);
             }

@@ -19,7 +19,7 @@ use mphant_client::{Client, Device, Enrolled, Error, LinkFrom};
 use mphant_desk::{
     ConnectState, DeviceKind, JoinAnswer, JoinRequest, SessionRef, SshHost, WindowId,
 };
-use mphant_protocol::login::{self, InvalidLink, Invitation};
+use mphant_protocol::login::{InvalidLink, Invitation};
 use mphant_protocol::{AskAnswer, Command, Introduced, NewSession, ServerMessage, hex};
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
@@ -293,12 +293,10 @@ impl App {
         let nearby = {
             let state = self.state.borrow();
             let own = self.own_peer.borrow();
+            // One without a login is to be found: it is added once more.
             let has = |id: &[u8; 32]| {
-                state.machines.iter().any(|m| {
-                    m.login.as_ref().is_some_and(
-                        |has| matches!(&has.reach, login::Reach::Peer { id: known, .. } if known == id),
-                    )
-                })
+                let mut logins = state.machines.iter().filter_map(|m| m.login.as_ref());
+                logins.any(|login| login.fingerprint == *id)
             };
             let found = self.found.borrow();
             let others = found.iter().filter(|machine| {
@@ -705,8 +703,8 @@ fn enrolling(error: &Error) -> String {
         )
         .to_owned(),
         Error::Unreachable(_) => tr(
-            "The machine cannot be reached. Check that it is on and online, then try again.",
-            "マシンにつながりません。電源とネットワークを確認して、もう一度試してください。",
+            "The machine cannot be reached. Check that it is on, and that both are on the same network or on Tailscale.",
+            "マシンにつながりません。電源が入っていることと、両方が同じネットワークかTailscaleにあることを確認してください。",
         )
         .to_owned(),
         e => hub::message(e),

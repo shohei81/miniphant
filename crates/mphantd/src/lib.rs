@@ -143,6 +143,16 @@ impl Hub {
     }
 }
 
+/// What this machine is called.
+pub async fn machine_name() -> Result<String> {
+    let output = tokio::process::Command::new("hostname")
+        .arg("-s")
+        .output()
+        .await
+        .context("failed to run `hostname`")?;
+    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
 /// SHA-256 of the hub's TLS certificate, creating the identity if needed.
 pub fn fingerprint(home: &Path) -> Result<[u8; 32]> {
     Ok(Identity::load_or_create(home)?.fingerprint())
@@ -150,7 +160,7 @@ pub fn fingerprint(home: &Path) -> Result<[u8; 32]> {
 
 /// Where the hub listens for this machine: `MPHANT_LISTEN`, a port or an
 /// address with one. Only a loopback address is listened at, whatever it
-/// says: other machines come through [`peer`].
+/// says: other machines have a port of their own ([`peer`]).
 pub fn listen(text: &str) -> Result<SocketAddr> {
     let port = text.rsplit_once(':').map_or(text, |(_, port)| port);
     let port: u16 = port

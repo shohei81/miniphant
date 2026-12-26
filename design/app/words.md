@@ -19,8 +19,10 @@ table: the one of the screen counts.
 | Only watch | 表示のみ |
 | Copy link for a computer | パソコン用のリンクをコピー |
 | Link copied | リンクをコピーしました |
-| Away from home it may pass through a public relay, encrypted. | 外出先では公開の中継を通ることがあります（暗号化済み） |
-| Change | 変更 |
+| On the same network, or from anywhere with Tailscale on | 同じネットワークから。Tailscaleをオンにすれば、どこからでも |
+| On the same network. From anywhere with Tailscale on at both ends | 同じネットワークから。どこからでも使うには、両方でTailscaleをオンに |
+| How it is reached | 接続方法 |
+| macOS may ask about incoming connections for mphd. Allow is right. | macOSがmphdへの接続について尋ねたら、「許可」を選んでください。 |
 | This code is out of date. | このコードは期限切れです。 |
 | Each one works once, for 10 minutes | コードは10分間、1回だけ使えます |
 | New code | 新しいコード |
@@ -224,17 +226,16 @@ table: the one of the screen counts.
 | Start at login | ログイン時に起動 |
 | The sessions are there again after a restart | 再起動後もセッションが戻ります |
 | How it is reached | 接続方法 |
-| Directly, else through the public relay | 直接、または公開の中継経由 |
-| Directly, else through your own relay | 直接、または自分の中継経由 |
-| Only directly | 直接のみ |
+| From anywhere, over Tailscale | どこからでも（Tailscale経由） |
+| On no network now | ネットワークに接続していません |
 | Your devices | 登録したデバイス |
 | Its sessions show here | セッションをここに表示 |
 | May use this Mac | このMacを操作可能 |
 | May only watch this Mac | このMacを表示のみ可能 |
 | Its sessions show here · May use this Mac | セッションをここに表示 · このMacを操作可能 |
 | Its sessions show here · May only watch this Mac | セッションをここに表示 · このMacを表示のみ可能 |
-| Direct | 直接 |
-| Through a relay | 中継経由 |
+| On the same network | 同じネットワーク |
+| Over Tailscale | Tailscale経由 |
 | Not reachable | つながりません |
 | Yesterday | 昨日 |
 | 3 weeks ago | 3週間前 |
@@ -255,15 +256,14 @@ table: the one of the screen counts.
 | It can no longer use {machines}. | {machines}を使えなくなります。 |
 | Its sessions no longer show here. What runs on it goes on. | セッションはここに表示されなくなります。実行中のセッションは続きます。 |
 | Removed here. {name} could not be reached; it still lists this Mac. | ここからは削除しました。{name}につながらないため、相手側にはこのMacの登録が残っています。 |
-| Relay | 中継 |
-| Devices connect directly where they can. Where they cannot, from another network for example, a relay passes their data along. It is encrypted: no relay can read it. | デバイスは、できるかぎり直接つながります。別のネットワークなどで直接つながらないときは、中継サーバーがデータを受け渡します。暗号化されているため、中継サーバーは中身を読めません。 |
-| Free, run by n0. It sees the addresses of your devices, when they talk and how much, never what. | 無料。n0が運営しています。デバイスのアドレスと、通信の時刻と量は見えますが、中身は見えません。 |
-| Only this one is used, and no public service is asked for the way | この中継だけを使い、公開サービスには問い合わせません |
-| Token, if it has one | トークン（あれば） |
-| Only direct ways. From some networks your devices will not reach this Mac. | 直接の接続だけを使います。ネットワークによっては、このMacにつながりません。 |
-| Public relay | 公開の中継 |
-| My own relay | 自分の中継 |
-| No relay | 中継を使わない |
+| Your devices come to this Mac directly, on the network both are on or over Tailscale. Everything is encrypted, and only devices you let in get an answer. | デバイスは、同じネットワークかTailscaleで、このMacに直接つながります。通信はすべて暗号化され、許可したデバイスだけがつながります。 |
+| On this network | このネットワーク |
+| Port {n} | ポート {n} |
+| Reached from anywhere, by devices with Tailscale on | Tailscaleがオンのデバイスから、どこからでもつながります |
+| Off on this Mac | このMacではオフ |
+| Turn it on here and on your devices to reach this Mac from anywhere | このMacと使うデバイスの両方でオンにすると、どこからでもつながります |
+| Open Tailscale | Tailscaleを開く |
+| The firewall of this Mac keeps other machines out. Allow incoming connections for mphd in System Settings › Network › Firewall › Options. | このMacのファイアウォールが、ほかのマシンからの接続を拒否しています。「システム設定」›「ネットワーク」›「ファイアウォール」›「オプション」で、mphdへの接続を許可してください。 |
 | macOS asks you only when you turn one of these on. | macOSの確認は、オンにしたときだけ表示されます。 |
 | macOS does not let Miniphant notify you | macOSで通知が許可されていません |
 | Open System Settings | システム設定を開く |
@@ -304,7 +304,7 @@ table: the one of the screen counts.
 | Each one works once, for 10 minutes. Choose New code on the computer and scan again. | コードは10分間、1回だけ使えます。パソコンで「新しいコード」を選び、もう一度読み取ってください。 |
 | Scan again | もう一度読み取る |
 | The machine cannot be reached | マシンにつながりません |
-| Check that it is on and online, then try again. | 電源とネットワークを確認して、もう一度試してください。 |
+| Check that it is on, and that it and this phone are on the same network or on Tailscale. Then try again. | マシンの電源が入っていて、このスマートフォンと同じネットワークにあるか、両方でTailscaleがオンになっていることを確認して、もう一度試してください。 |
 | This is not a code of Miniphant | Miniphantのコードではありません |
 | Miniphant on {name} is too old | {name}のMiniphantが古すぎます |
 | Update it there, then scan again. | そのマシンで更新してから、もう一度読み取ってください。 |
@@ -316,7 +316,11 @@ table: the one of the screen counts.
 | Check the connection | 接続を確認 |
 | Answered in {n} ms | 応答{n}ミリ秒 |
 | How it is reached | 接続方法 |
-| From another network, encrypted | 別のネットワークから（暗号化済み） |
+| Connected | 接続済み |
+| On the same network | 同じネットワーク |
+| Over Tailscale | Tailscale経由 |
+| Away from its network, turn Tailscale on there and here. | 別のネットワークからは、両方でTailscaleをオンにしてください。 |
+| It is reached on its own network only. To reach it from anywhere, turn Tailscale on there and here, then connect once on that network. | 今は同じネットワークからだけ接続できます。どこからでも使うには、両方でTailscaleをオンにし、同じネットワークで一度つないでください。 |
 | Open a shell | シェルを開く |
 | Folders used last | 最近使ったフォルダ |
 | This machine | このマシン |

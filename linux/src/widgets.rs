@@ -413,7 +413,7 @@ mod tests {
             &open,
             gtk::AccessibleRelation::LabelledBy
         ));
-        name(&open, "Open the relay of studio");
+        name(&open, "Open the settings of studio");
         assert!(!gtk::test_accessible_has_relation(
             &open,
             gtk::AccessibleRelation::LabelledBy

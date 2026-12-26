@@ -11,24 +11,20 @@ public enum CheckAdvice: Equatable, Sendable {
     case outdated
     case otherHub
     case hubAwake
-    /// The machine uses no relay: only a direct way leads to it.
-    case noRelay
-    /// This device may have no connection to the internet.
-    case offline
-    /// The user's own relay may be down or out of reach.
-    case relayReachable
-    /// The user's own relay does not take its token.
-    case notAdmitted
+    /// The machine is on Tailscale: away from its network, Tailscale has to be
+    /// on there and here.
+    case tailscaleOn
+    /// The machine is not on Tailscale: only its own network leads to it.
+    case sameNetwork
 
     /// The advice for a check that did not reach the machine: `hints`, the
     /// check's own, mapped one to one; first the local-network permission when
-    /// nothing but that network leads there now (`onlyDirect`) and the app is
-    /// not known to be allowed there (`localNetworkAllowed`; the system cannot
-    /// say, so `nil`).
-    public static func advice(
-        hints: [CheckAdvice], onlyDirect: Bool, localNetworkAllowed: Bool?
-    ) -> [CheckAdvice] {
-        (onlyDirect && localNetworkAllowed != true ? [.localNetwork] : []) + hints
+    /// the machine is silent on whatever network it is (`tailscaleOn` or
+    /// `sameNetwork` is among them) and the app is not known to be allowed on
+    /// the local one (`localNetworkAllowed`; the system cannot say, so `nil`).
+    public static func advice(hints: [CheckAdvice], localNetworkAllowed: Bool?) -> [CheckAdvice] {
+        let overNetwork = hints.contains(.tailscaleOn) || hints.contains(.sameNetwork)
+        return (overNetwork && localNetworkAllowed != true ? [.localNetwork] : []) + hints
     }
 
     /// The machine itself said why: there is nothing to look for.

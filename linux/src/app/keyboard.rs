@@ -138,8 +138,11 @@ impl App {
         {
             let press = Press::new(event);
             return match press.and_then(|press| press.key) {
-                Some(key) if settings.key(self, key) => Stop,
-                _ => Proceed,
+                Some(key) => {
+                    settings.key(self, key);
+                    Stop
+                }
+                None => Proceed,
             };
         }
         // While an input method composes, its keys are its own, also those it

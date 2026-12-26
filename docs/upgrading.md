@@ -1,10 +1,45 @@
-# Coming from 0.1.6 or earlier
+# Coming from an earlier version
+
+## From 0.1.7 or 0.1.8
+
+Machines and devices now connect over TCP: on the same network by themselves,
+from anywhere else with Tailscale on at both ends ([reach.md](reach.md)). In
+0.1.7 and 0.1.8 they went through iroh and its relays.
+
+### What to do then
+
+1. **Update both ends**: the hub on every machine, and every app. An old one and
+   a new one do not find each other. On the machine itself, and over SSH, they do.
+2. **Install Tailscale** where you connect from another network, on the hub's
+   machine and on the device, before the next step.
+3. **Connect each device once on the same network.** There it learns the
+   machine's name and its address on Tailscale.
+
+**Who stays paired**: a device that reaches the machine at an address it already
+knows. That is most of them, once they are on the same network. Its key, its
+secret and the machine's port stay the same.
+
+**Who has to pair again**, with a new code: a device that knows no address of the
+machine, or whose machine got another one meanwhile. Codes and links that 0.1.7
+or 0.1.8 made do not work. An Android phone with 0.1.7 has to be paired again in
+any case, as that app has to be uninstalled first
+([install.md](install.md#on-android)).
+
+### What is gone
+
+- `mphd relay` and the choice of a relay in the settings. `mphd reach` shows where
+  the machine is found. If you ran a relay of your own, you can switch it off.
+- In `~/.mphant`: `peer-key`, `relay.toml`, `relay-state` and `device-locks`.
+  Nothing reads them, and you may delete them. Keep `peer-port` and
+  `device-key`.
+
+## From 0.1.6 or earlier
 
 Up to 0.1.6, Miniphant was a home for bots, with coding sessions from herdr
 beside them. Since 0.1.7 it is an environment for coding agents, worked from
 the keyboard, that keeps its own terminals.
 
-## What to do
+### What to do
 
 1. **Update everything together**: the hub on every machine, and every app.
    They speak protocol 17 and nothing older. An app that meets an older hub
@@ -14,8 +49,8 @@ the keyboard, that keeps its own terminals.
    Space, `m`, `d` on the computer, or run `mphd pair` on a server, and scan it
    ([install.md](install.md#connecting)). Machines find each other in a new way,
    and a login from before says so. The app and `mph` on the hub's own machine
-   stay connected. Tailscale, an open port or an address for the hub is not
-   needed any more; the hub now listens on its own machine only.
+   stay connected. You give the hub no address any more: it finds its own, that
+   on Tailscale too, and has a port for other machines ([reach.md](reach.md)).
 3. **Start your agents in Miniphant.** Sessions that run in herdr are not
    shown any more. They are not touched either: herdr goes on, and you can
    finish work there. An agent's own resume command (`claude --resume`,
@@ -27,13 +62,12 @@ the keyboard, that keeps its own terminals.
 5. **Scripts**: sessions are numbers now (`3`, not `w1:p2`), and the JSON of
    `mph` has changed with them; `mph --help` has the shapes.
    `mphd pair` takes no name and no `--addr`, and waits until a device joined;
-   `mphd relay id` is gone. `install.sh` has no `--vault` and no `--listen` any
+   `mphd relay` is gone. `install.sh` has no `--vault` and no `--listen` any
    more and stops when given one.
 6. **If you deployed a relay**, delete the Worker at Cloudflare: nothing uses
-   it. A hub that had one now uses the public relays of iroh's makers. To use
-   one of your own, or none, see [relay.md](relay.md).
+   it.
 
-## What is new
+### What is new
 
 - **Agents open as conversations** with one text field for all of them, with
   Vim's modes, the agent's own commands after `/` and files after `@`. The real
@@ -53,7 +87,7 @@ the keyboard, that keeps its own terminals.
 - **The phone apps can be locked** with a face, a fingerprint or the passcode,
   and can keep what agents ask out of notifications.
 
-## What went
+### What went
 
 Conversations with bots and everything made for them: engines and model
 providers, roles, routines, connectors and their sign-ins, approvals, the

@@ -69,8 +69,4 @@ cargo ndk $ndk_targets --platform "$min_sdk" \
     build --manifest-path "$repo/Cargo.toml" --package mphant-ffi \
     --no-default-features --features mobile --release
 
-# iroh also builds as a library of its own, twice, which is copied along; the
-# client core holds what it needs of them.
-find "$jni_libs" -name '*.so' ! -name libmphant_ffi.so -delete
-
 "$android/build-bindings.sh"

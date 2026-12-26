@@ -1,5 +1,5 @@
 //! This computer's own hub, as far as the user turns it on and off here: set
-//! up, let in, started at login, and the relay it uses.
+//! up, let in, started at login; and where other machines find it.
 
 use std::rc::Rc;
 
@@ -7,7 +7,7 @@ use gtk::glib;
 
 use super::App;
 use super::machines::{New, own_name};
-use crate::localhub::{self, Choice, Relay};
+use crate::localhub::{self, Reach};
 use crate::model::Machine;
 
 /// What is known of it beside its connection.
@@ -18,7 +18,7 @@ pub struct Here {
     pub problem: Option<String>,
     /// Whether it starts at login; none when nobody looks after that here.
     pub at_login: Option<bool>,
-    pub relay: Option<Result<Relay, String>>,
+    pub reach: Option<Result<Reach, String>>,
 }
 
 impl App {
@@ -109,23 +109,13 @@ impl App {
             app.state.borrow_mut().here.at_login = at_login;
         });
         if self.state.borrow().machines.iter().any(Machine::is_local) {
-            self.load_relay();
+            self.load_reach();
         }
     }
 
-    pub fn load_relay(self: &Rc<Self>) {
-        self.with_hub(localhub::relay, |app, relay| {
-            app.state.borrow_mut().here.relay = Some(relay);
+    pub fn load_reach(self: &Rc<Self>) {
+        self.with_hub(localhub::reach, |app, reach| {
+            app.state.borrow_mut().here.reach = Some(reach);
         });
-    }
-
-    pub fn set_relay(self: &Rc<Self>, choice: Choice, url: String, token: String) {
-        self.with_hub(
-            move || {
-                localhub::set_relay(choice, &url, &token)?;
-                localhub::relay()
-            },
-            |app, relay| app.state.borrow_mut().here.relay = Some(relay),
-        );
     }
 }

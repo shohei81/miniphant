@@ -138,7 +138,6 @@ async fn joining_starts_the_hub_and_gives_a_login_in_place_of_the_last() {
         name: "laptop".into(),
         kind: DeviceKind::Computer,
         platform: None,
-        keys: Vec::new(),
     };
     let (_, secret) = devices::enroll(&remote.home.0, [7; 32], &asks, true).unwrap();
     let laptop = Login {

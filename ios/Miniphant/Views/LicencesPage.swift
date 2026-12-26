@@ -25,9 +25,6 @@ struct LicencesPage: View {
         Work(
             name: "ed25519-dalek", terms: "BSD-3-Clause",
             source: "https://github.com/dalek-cryptography/curve25519-dalek"),
-        Work(
-            name: "iroh", terms: "Apache-2.0, MIT, BSD-3-Clause",
-            source: "https://github.com/n0-computer/iroh"),
         Work(name: "KaTeX fonts", terms: "OFL-1.1", source: "https://github.com/KaTeX/katex-fonts"),
         Work(name: "Octicons", terms: "MIT", source: "https://github.com/primer/octicons"),
         Work(name: "RaTeX", terms: "MIT", source: "https://github.com/erweixin/RaTeX"),
@@ -70,7 +67,7 @@ struct LicencesPage: View {
     /// The notices whose terms ask for them to come along.
     private static let notices = [
         (of: "Lucide", text: lucide), (of: "Octicons", text: octicons),
-        (of: "curve25519-dalek, ed25519-dalek, iroh", text: bsd),
+        (of: "curve25519-dalek, ed25519-dalek", text: bsd),
     ]
 
     private static let lucide = """
@@ -138,8 +135,6 @@ struct LicencesPage: View {
         Copyright (c) 2025-2026 The Beneficial AI Foundation. All rights reserved.
 
         Copyright (c) 2017-2019 isis agora lovecruft. All rights reserved.
-
-        Copyright (c) 2020 Tailscale Inc & AUTHORS.
 
         Redistribution and use in source and binary forms, with or without modification, are \
         permitted provided that the following conditions are met:

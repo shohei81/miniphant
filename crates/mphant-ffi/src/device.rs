@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use mphant_client::introduce::{self, Came};
 use mphant_client::{DeviceKey, Error, LinkFrom, entry};
-use mphant_protocol::login::{InvalidLink, Invitation, Login, Reach};
+use mphant_protocol::login::{Address, InvalidLink, Invitation, Login, Reach};
 use mphant_protocol::{DeviceKind, Introduced, hex};
 
 use crate::background;
@@ -40,9 +40,8 @@ pub enum DeviceKind {
 pub enum LinkError {
     /// No link of Miniphant's.
     Unknown,
-    /// One from before machines found each other by themselves. It leads
-    /// nowhere now: pair again, with a code the other machine shows after it
-    /// was updated.
+    /// One of an earlier version, which leads nowhere now: pair again, with a
+    /// code the other machine shows after it was updated.
     Old,
     /// One of a later version: Miniphant has to be updated here.
     Newer,
@@ -89,8 +88,8 @@ pub fn invitation_machine_id(link: String) -> Result<String, LinkError> {
 }
 
 /// What tells the machine of a stored login from every other, however it is
-/// reached. A login from before machines found each other by themselves is
-/// [`LinkError::Old`], unless its hub runs on this very computer.
+/// reached, on the local network too (`DeskNearby.peer` on computers). A login
+/// of an earlier version that leads nowhere now is [`LinkError::Old`].
 #[uniffi::export]
 pub fn login_machine_id(login: String) -> Result<String, LinkError> {
     let login: Login = login.parse().map_err(LinkError::from)?;
@@ -129,22 +128,19 @@ pub fn login_is_local(login: String) -> bool {
         .is_ok_and(|login: Login| matches!(login.reach, Reach::Local(_)))
 }
 
-/// The key the machine of a login is known by on the local network
-/// (`DeskNearby.peer` on computers), to leave out of the machines nearby those
-/// the app has. None for a hub on this computer or reached over SSH.
+/// Whether an invitation or a login names an address on Tailscale: then the
+/// machine is reached from anywhere, with Tailscale on here and there. Else it
+/// is on its own network only.
 #[uniffi::export]
-pub fn login_peer(login: String) -> Option<String> {
-    match login.parse::<Login>().ok()?.reach {
-        Reach::Peer { id, .. } => Some(hex::encode(&id)),
+pub fn link_on_tailscale(link: String) -> bool {
+    let address = |login: Login| match login.reach {
+        Reach::Peer(address) => Some(address),
         Reach::Local(_) => None,
-    }
-}
-
-/// A relay's address as a person typed it, as the URL `mphd relay` takes, or
-/// none when it is no such address.
-#[uniffi::export]
-pub fn relay_url(text: String) -> Option<String> {
-    mphant_protocol::login::relay_url(&text)
+    };
+    let invitation = link.parse::<Invitation>().map(|link| link.address).ok();
+    invitation
+        .or_else(|| address(link.parse().ok()?))
+        .is_some_and(|address: Address| address.on_tailscale())
 }
 
 /// Makes the key of this device, once in its life. A secret.
@@ -271,25 +267,18 @@ impl Device {
     #[uniffi::constructor]
     pub fn new(key: Vec<u8>) -> Result<Arc<Self>, DeviceKeyError> {
         let key = <[u8; 32]>::try_from(key).map_err(|_| DeviceKeyError::NotAKey)?;
-        let _runtime = crate::RUNTIME.enter();
         let key = DeviceKey::from_bytes(key);
-        #[cfg(feature = "desktop")]
-        if crate::nearby::port().is_some() {
-            return Ok(Arc::new(Self(mphant_client::Device::on_this_machine(key))));
-        }
         Ok(Arc::new(Self(mphant_client::Device::new(key))))
     }
 
-    /// Says goodbye to every machine and closes everything. Connections wait,
-    /// without trying, until [`wake`](Self::wake).
+    /// Closes every connection. They wait, without trying, until
+    /// [`wake`](Self::wake).
     pub fn sleep(&self) {
-        let _runtime = crate::RUNTIME.enter();
         self.0.sleep();
     }
 
     /// Has every connection made again at once.
     pub fn wake(&self) {
-        let _runtime = crate::RUNTIME.enter();
         self.0.wake();
     }
 
@@ -297,7 +286,6 @@ impl Device {
     /// connections are looked after at once instead of when they are found
     /// dead. Calling it once too often does no harm.
     pub fn network_changed(&self) {
-        let _runtime = crate::RUNTIME.enter();
         self.0.network_changed();
     }
 
@@ -376,19 +364,23 @@ impl Device {
 
 #[cfg(test)]
 mod tests {
-    use mphant_protocol::login::RelayAt;
-
     use super::*;
+
+    fn at(ips: &[&str]) -> Address {
+        Address {
+            port: 4748,
+            name: None,
+            ips: ips.iter().map(|ip| ip.parse().unwrap()).collect(),
+        }
+    }
 
     #[test]
     fn a_machine_is_the_same_one_however_it_is_reached() {
         let fingerprint = [7; 32];
         let invitation = Invitation {
-            peer: [1; 32],
             fingerprint,
             ticket: [2; 16],
-            relay: Some(RelayAt::Public { near: None }),
-            addrs: Vec::new(),
+            address: at(&["192.168.1.20", "100.101.102.103"]),
             share: None,
         };
         let login = |reach| Login {
@@ -396,17 +388,15 @@ mod tests {
             fingerprint,
             secret: [3; 32],
         };
-        let far = login(Reach::Peer {
-            id: [1; 32],
-            relay: None,
-            addrs: Vec::new(),
-        });
+        let far = login(Reach::Peer(at(&["192.168.1.20"])));
         let near = login(Reach::Local("127.0.0.1:4747".parse().unwrap()));
         let id = invitation_machine_id(invitation.to_string()).unwrap();
         assert_eq!(login_machine_id(far.to_string()), Ok(id.clone()));
         assert_eq!(login_machine_id(near.to_string()), Ok(id));
-        assert_eq!(login_peer(far.to_string()), Some("01".repeat(32)));
-        assert_eq!(login_peer(near.to_string()), None);
+        assert!(link_on_tailscale(invitation.to_string()));
+        for elsewhere in [far.to_string(), near.to_string(), String::new()] {
+            assert!(!link_on_tailscale(elsewhere));
+        }
     }
 
     #[test]

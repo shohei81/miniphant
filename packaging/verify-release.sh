@@ -143,8 +143,8 @@ hub() {
     [ "$entries" = "$name $name/LICENSE $name/README.md $name/THIRD_PARTY_NOTICES.txt $name/mph $name/mphd " ] &&
         ok "holds mphd, mph, LICENSE, README.md, THIRD_PARTY_NOTICES.txt" || bad "holds $entries"
     tar -xzf "$dir/$name.tar.gz" -C "$work"
-    grep -q '^iroh [0-9]' "$work/$name/THIRD_PARTY_NOTICES.txt" 2>/dev/null && ok "notices of the crates" ||
-        bad "the notices do not name iroh"
+    grep -q '^rustls [0-9]' "$work/$name/THIRD_PARTY_NOTICES.txt" 2>/dev/null && ok "notices of the crates" ||
+        bad "the notices do not name rustls"
     for b in mphd mph; do
         file "$work/$name/$b" | grep -q "$2" && ok "$b is $2" || bad "$b: $(file -b "$work/$name/$b")"
     done

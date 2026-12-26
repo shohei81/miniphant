@@ -171,8 +171,8 @@ fun MachineState.reached(resources: Resources): String? {
 fun reachedBy(route: Route, resources: Resources): String = resources.getString(
     when (route) {
         Route.Ssh -> R.string.route_ssh
-        Route.Local -> R.string.route_direct
-        is Route.Peer -> if (route.relayed) R.string.route_relay else R.string.route_direct
+        Route.Local -> R.string.route_same_network
+        is Route.Peer -> if (route.tailscale) R.string.route_tailscale else R.string.route_same_network
     },
 )
 

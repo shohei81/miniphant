@@ -85,10 +85,9 @@ struct CheckSheet: View {
                 )
                 .text(.body)
             }
-        case .unreached(let hints, let onlyDirect, let detail):
+        case .unreached(let hints, let detail):
             let advice = CheckAdvice.advice(
-                hints: hints.map(CheckAdvice.init), onlyDirect: onlyDirect,
-                localNetworkAllowed: nil)
+                hints: hints.map(CheckAdvice.init), localNetworkAllowed: nil)
             if let said = advice.first, said.isFinal {
                 ErrorLine(message: text(of: said))
             } else {
@@ -113,8 +112,8 @@ struct CheckSheet: View {
         return switch advice {
         case .localNetwork:
             lang.t(
-                "That Miniphant may reach the local network: System Settings › Privacy & Security › Local Network. Nothing else leads to the machine now.",
-                "ローカルネットワークへのアクセスが許可されていること（「システム設定」›「プライバシーとセキュリティ」›「ローカルネットワーク」）。現在はほかに接続方法がありません。"
+                "That Miniphant may reach the local network: System Settings › Privacy & Security › Local Network.",
+                "ローカルネットワークへのアクセスが許可されていること（「システム設定」›「プライバシーとセキュリティ」›「ローカルネットワーク」）。"
             )
         case .revoked:
             lang.t(
@@ -132,20 +131,15 @@ struct CheckSheet: View {
             lang.t(
                 "That “\(name)” is awake and Miniphant is running there.",
                 "「\(name)」がスリープしておらず、Miniphantが動作していること。")
-        case .noRelay:
+        case .tailscaleOn:
             lang.t(
-                "That this Mac is on the same network. “\(name)” uses no relay, so only a direct way leads to it.",
-                "このMacが同じネットワークにあること。「\(name)」は中継を使わないため、直接の接続しかできません。")
-        case .offline:
-            lang.t("That this Mac is online.", "このMacがインターネットに接続していること。")
-        case .relayReachable:
+                "Away from its network, that Tailscale is on there and here.",
+                "別のネットワークからは、両方でTailscaleがオンになっていること。")
+        case .sameNetwork:
             lang.t(
-                "That your relay is up and this network leads to it.",
-                "自分の中継が動作していて、このネットワークから接続できること。")
-        case .notAdmitted:
-            lang.t(
-                "That “\(name)” has the token your relay takes now.",
-                "「\(name)」に設定したトークンが、中継の現在のトークンと同じであること。")
+                "That this Mac is on the same network. To reach “\(name)” from anywhere, turn Tailscale on there and here, then connect once on that network.",
+                "このMacが同じネットワークにあること。「\(name)」にどこからでもつなぐには、両方でTailscaleをオンにし、同じネットワークで一度つないでください。"
+            )
         }
     }
 }
@@ -158,10 +152,8 @@ extension CheckAdvice {
             case .outdated: .outdated
             case .otherHub: .otherHub
             case .hubAwake: .hubAwake
-            case .noRelay: .noRelay
-            case .offline: .offline
-            case .relayReachable: .relayReachable
-            case .notAdmitted: .notAdmitted
+            case .tailscaleOn: .tailscaleOn
+            case .sameNetwork: .sameNetwork
             }
     }
 }

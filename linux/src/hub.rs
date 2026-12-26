@@ -27,7 +27,7 @@ pub enum Event {
     LetBack(Introduced),
     /// The machine that wants in there, or none any more.
     Asked(Option<WantsIn>),
-    /// The key the hub is seen by nearby, while it is.
+    /// The fingerprint the hub is seen by nearby, while it is.
     Visible(Option<String>),
 }
 

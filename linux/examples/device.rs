@@ -1,5 +1,4 @@
-//! Another device, for test/scene.sh, on the same machine and without a
-//! relay:
+//! Another device, for test/scene.sh, on the same machine:
 //!
 //!   device enroll <link> <name>          a phone that reads the code, and
 //!                                        gets the machines that come along
@@ -68,7 +67,7 @@ impl Observer for Tell<News> {
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let device = Device::on_this_machine(DeviceKey::generate());
+    let device = Device::new(DeviceKey::generate());
     match args[..] {
         ["enroll", link, name] => {
             let link: Invitation = link.parse().expect("an invitation");
@@ -151,5 +150,4 @@ async fn main() {
         }
         _ => panic!("see the top of the file"),
     }
-    device.close().await;
 }

@@ -1,5 +1,5 @@
-//! Devices on other machines: the real hub and the real connections to it, and
-//! a relay in the test where there is one. All of it stays on this machine.
+//! Devices on other machines: the real hub and the real connections to it. All
+//! of it stays on this machine.
 
 mod common;
 #[path = "../../mphant/tests/common/pty.rs"]
@@ -7,22 +7,22 @@ mod common;
 mod pty;
 
 use std::io::{BufRead, BufReader, Read};
-use std::net::SocketAddr;
+use std::net::Ipv6Addr;
 use std::process::{Command as Program, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use iroh_relay::server::{Access, AccessControl, ClientRequest, RelayConfig, Server, ServerConfig};
-use mphant_client::check::{Checked, Hint, Miss, Unreached};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use mphant_client::check::{Checked, Hint};
 use mphant_client::replies::Invited;
 use mphant_client::{
     Client, Connection, Device, DeviceAdded, DeviceKey, Enrolled, Error, Machine, Notice, Observer,
     Route, Status, WantsIn,
 };
-use mphant_protocol::login::{ALPN, Invitation, Login, Reach, RelayAt};
+use mphant_protocol::login::{Address, Invitation, Login, Reach};
 use mphant_protocol::{ChatMessage, Command, DeviceKind, Introduced, ServerMessage};
-use mphantd::peer;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
@@ -31,75 +31,6 @@ use common::{Home, Hub, WAIT, pair};
 /// Longer than a connection takes to notice that the other end is gone
 /// without a word.
 const SILENCE: Duration = Duration::from_secs(60);
-
-/// A relay on this machine, for whoever has its token.
-struct Relay {
-    server: Server,
-    addr: SocketAddr,
-    token: Option<&'static str>,
-    admitted: Arc<AtomicUsize>,
-}
-
-#[derive(Debug)]
-struct Door {
-    token: Option<&'static str>,
-    admitted: Arc<AtomicUsize>,
-}
-
-impl AccessControl for Door {
-    async fn on_connect(&self, request: &ClientRequest) -> Access {
-        if self.token.is_some() && request.auth_token().as_deref() != self.token {
-            return Access::Deny {
-                reason: Some("another token".into()),
-            };
-        }
-        self.admitted.fetch_add(1, Ordering::Relaxed);
-        Access::Allow
-    }
-}
-
-impl Relay {
-    async fn start(token: Option<&'static str>) -> Self {
-        Self::at("127.0.0.1:0".parse().unwrap(), token).await
-    }
-
-    async fn at(addr: SocketAddr, token: Option<&'static str>) -> Self {
-        let admitted = Arc::new(AtomicUsize::new(0));
-        let mut relay = RelayConfig::new(addr);
-        relay.access = Arc::new(Door {
-            token,
-            admitted: admitted.clone(),
-        });
-        let mut config = ServerConfig::default();
-        config.relay = Some(relay);
-        let server = Server::spawn(config).await.unwrap();
-        Self {
-            addr: server.http_addr().unwrap(),
-            server,
-            token,
-            admitted,
-        }
-    }
-
-    fn told(&self) -> RelayAt {
-        peer::own(
-            &format!("http://{}", self.addr),
-            self.token.map(str::to_owned),
-        )
-        .unwrap()
-    }
-
-    /// How many connections it let in.
-    fn admitted(&self) -> usize {
-        self.admitted.load(Ordering::Relaxed)
-    }
-
-    async fn restart(self) -> Self {
-        let (addr, token) = (self.addr, self.token);
-        self.server.shutdown().await.unwrap();
-        Self::at(addr, token).await
-    }
-}
 
 /// What an app heard last.
 struct Heard {
@@ -217,9 +148,8 @@ struct Studio {
 }
 
 impl Studio {
-    async fn new(test: &str, relay: Option<&Relay>) -> Self {
+    async fn new(test: &str) -> Self {
         let home = Home::new(&format!("peer-{test}"));
-        peer::set_relay(&home.0, relay.map(Relay::told).as_ref()).unwrap();
         let port = free_port();
         let hub = Hub::nearby(&home, port).await;
         let app = App::open(pair(&home.0, "desktop", true), None).await;
@@ -250,17 +180,20 @@ async fn enroll(device: &Arc<Device>, invited: &Invited, name: &str) -> Result<E
 }
 
 fn phone() -> Arc<Device> {
-    Device::on_this_machine(DeviceKey::generate())
+    Device::new(DeviceKey::generate())
 }
 
-/// One whose network lets nothing directly through.
-fn walled() -> Arc<Device> {
-    Device::behind_a_wall(DeviceKey::generate())
+/// Where a login leads.
+fn address(login: &Login) -> &Address {
+    match &login.reach {
+        Reach::Peer(address) => address,
+        Reach::Local(_) => panic!("it is on this machine"),
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_code_pairs_a_phone_that_then_reaches_the_hub_directly() {
-    let studio = Studio::new("direct", None).await;
+async fn a_code_pairs_a_phone_that_then_reaches_the_hub() {
+    let studio = Studio::new("direct").await;
     let invited = studio.app.invite(false).await;
     let phone = phone();
     let enrolled = enroll(&phone, &invited, "Pixel").await.unwrap();
@@ -275,7 +208,7 @@ async fn a_code_pairs_a_phone_that_then_reaches_the_hub_directly() {
     .await;
 
     let app = App::open(enrolled.login, Some(phone)).await;
-    assert_eq!(app.client.route(), Some(Route::Peer { relayed: false }));
+    assert_eq!(app.client.route(), Some(Route::Peer { tailscale: false }));
     assert_eq!(studio.app.devices().await, ["desktop", "Pixel"]);
     let refused = app.client.revoke_device("desktop".into()).await.unwrap();
     assert!(refused.is_err(), "it may only watch");
@@ -283,8 +216,8 @@ async fn a_code_pairs_a_phone_that_then_reaches_the_hub_directly() {
 
 #[tokio::test]
 async fn a_computer_says_which_hub_is_on_it_now_and_when_that_changes() {
-    let studio = Studio::new("own-hub", None).await;
-    let laptop = Device::on_this_machine(DeviceKey::generate());
+    let studio = Studio::new("own-hub").await;
+    let laptop = phone();
     let own = "ab".repeat(32);
     // Before there is a connection.
     laptop.set_machine(Some(own.clone()));
@@ -310,27 +243,69 @@ async fn a_computer_says_which_hub_is_on_it_now_and_when_that_changes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_relay_carries_what_finds_no_direct_way() {
-    let relay = Relay::start(Some("s3cret")).await;
-    let studio = Studio::new("relayed", Some(&relay)).await;
-    let phone = walled();
-    let enrolled = studio.pair(&phone, "Pixel").await;
-    let app = App::open(enrolled.login.clone(), Some(phone.clone())).await;
-    assert_eq!(app.client.route(), Some(Route::Peer { relayed: true }));
-    assert_eq!(studio.app.devices().await, ["desktop", "Pixel"]);
-    assert_eq!(
-        Connection::check(&enrolled.login, Some(&phone)).await,
-        Checked::Reached {
-            route: Route::Peer { relayed: true },
-            control: true
-        }
-    );
-    assert_eq!(relay.admitted(), 2, "the hub, and the phone once");
+async fn a_hub_is_found_past_an_address_that_leads_elsewhere() {
+    let studio = Studio::new("elsewhere").await;
+    let phone = phone();
+    let mut login = studio.pair(&phone, "Pixel").await.login;
+    let now = address(&login).clone();
+    // Another machine has what was its address, and says nothing there.
+    let _silent = TcpListener::bind((Ipv6Addr::LOCALHOST, now.port))
+        .await
+        .unwrap();
+    login.reach = Reach::Peer(Address {
+        ips: vec![Ipv6Addr::LOCALHOST.into(), now.ips[0]],
+        ..now.clone()
+    });
+    let app = App::start(login, Some(phone.clone()));
+    timeout(Duration::from_secs(3), app.connected())
+        .await
+        .expect("it waited for the one that says nothing");
+    // The hub says where it is found now, for the app to store.
+    until(&app.heard.login, |login| {
+        login.as_ref().is_some_and(|login| *address(login) == now)
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_hub_at_the_address_is_not_taken_for_it_and_ends_nothing() {
+    let studio = Studio::new("mine").await;
+    let attic = Studio::new("other").await;
+    let key = DeviceKey::generate();
+    let mut login = studio.pair(&Device::new(key.clone()), "Pixel").await.login;
+    let other = attic.pair(&phone(), "tablet").await.login;
+    login.reach = other.reach;
+    // Started anew, it does not know where the hub answered last.
+    let app = App::start(login, Some(Device::new(key)));
+    // It may be back: a network gives addresses away and back again.
+    until(&app.heard.status, |status| match status {
+        Status::Retrying(Error::Unreachable(why)) => why.contains("another machine is at"),
+        _ => false,
+    })
+    .await;
+}
+
+/// What an app stored that was paired over iroh, by 0.1.7 or 0.1.8.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_was_paired_over_iroh_stays_paired() {
+    let studio = Studio::new("over-iroh").await;
+    let phone = phone();
+    let login = studio.pair(&phone, "Pixel").await.login;
+    let mut bytes = vec![1];
+    bytes.extend([7; 32]);
+    bytes.extend(login.fingerprint);
+    bytes.extend(login.secret);
+    // Without a relay, at one address.
+    bytes.extend([0, 1, 4, 127, 0, 0, 1]);
+    bytes.extend(address(&login).port.to_be_bytes());
+    let old = format!("mphant://login/{}", URL_SAFE_NO_PAD.encode(bytes));
+    let app = App::open(old.parse().unwrap(), Some(phone)).await;
+    assert_eq!(app.devices().await, ["desktop", "Pixel"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_that_sleeps_lets_go_and_comes_back_as_it_wakes() {
-    let studio = Studio::new("sleep", None).await;
+    let studio = Studio::new("sleep").await;
     let phone = phone();
     let enrolled = studio.pair(&phone, "Pixel").await;
     let app = App::open(enrolled.login, Some(phone.clone())).await;
@@ -361,7 +336,7 @@ async fn a_phone_that_sleeps_lets_go_and_comes_back_as_it_wakes() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_code_lets_one_device_in() {
-    let studio = Studio::new("ticket", None).await;
+    let studio = Studio::new("ticket").await;
     let invited = studio.app.invite(true).await;
     let (one, two) = (phone(), phone());
     let (first, second) =
@@ -401,7 +376,7 @@ async fn a_code_lets_one_device_in() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removed_device_does_not_come_back_with_its_old_code() {
-    let studio = Studio::new("code-dies", None).await;
+    let studio = Studio::new("code-dies").await;
     // For which the hub stays where others reach it.
     studio.pair(&phone(), "tablet").await;
     let invited = studio.app.invite(true).await;
@@ -426,7 +401,7 @@ async fn a_removed_device_does_not_come_back_with_its_old_code() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn what_is_sealed_goes_to_the_device_of_the_code_whatever_it_is_called() {
-    let studio = Studio::new("sealed", None).await;
+    let studio = Studio::new("sealed").await;
     let invited = studio.app.invite(true).await;
     let (right, wrong) = (phone(), phone());
     let its = enroll(&right, &invited, "Pixel").await.unwrap().login;
@@ -461,7 +436,7 @@ async fn what_is_sealed_goes_to_the_device_of_the_code_whatever_it_is_called() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_code_ends_with_the_device_that_showed_it() {
-    let studio = Studio::new("maker", None).await;
+    let studio = Studio::new("maker").await;
     let stolen = phone();
     let login = studio.pair(&stolen, "Pixel").await.login;
     // For which the hub stays where others reach it.
@@ -474,67 +449,20 @@ async fn a_code_ends_with_the_device_that_showed_it() {
     assert!(matches!(back, Err(Error::Used)), "{back:?}");
 }
 
-/// Streams that say nothing, on several connections with different keys.
 #[tokio::test(flavor = "multi_thread")]
-async fn one_device_cannot_keep_the_others_out_with_silent_streams() {
-    let studio = Studio::new("silent", None).await;
-    let bind = async || {
-        iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-            .relay_mode(iroh::RelayMode::Disabled)
-            .clear_ip_transports()
-            .bind_addr("127.0.0.1:0")
-            .unwrap()
-            .bind()
-            .await
-            .unwrap()
-    };
-    let (first, second) = (bind().await, bind().await);
-    // As `mph` names its further keys.
-    let invited = studio.app.invite(true).await;
-    let invitation: Invitation = invited.link.parse().unwrap();
-    let key = DeviceKey::from_bytes(first.secret_key().to_bytes());
-    let greedy = Device::on_this_machine(key);
-    greedy
-        .enroll(
-            &invitation,
-            mphant_client::LinkFrom::User,
-            "greedy",
-            DeviceKind::Computer,
-        )
-        .await
-        .unwrap();
-    greedy.close().await;
-    let list = studio.home.0.join("devices.json");
-    let mut devices: Vec<mphantd::devices::Device> =
-        serde_json::from_slice(&std::fs::read(&list).unwrap()).unwrap();
-    let entry = devices.iter_mut().find(|one| one.name == "greedy").unwrap();
-    entry.keys.push(second.id().to_string());
-    std::fs::write(&list, serde_json::to_vec(&devices).unwrap()).unwrap();
-    // The hub looks at it every second.
-    tokio::time::sleep(Duration::from_secs(2)).await;
-
-    let hub = iroh::EndpointAddr::from_parts(
-        iroh::EndpointId::from_bytes(&invitation.peer).unwrap(),
-        invitation
-            .addrs
-            .iter()
-            .copied()
-            .map(iroh::TransportAddr::Ip),
-    );
+async fn those_that_say_nothing_do_not_keep_the_others_out() {
+    let studio = Studio::new("silent").await;
+    let greedy = phone();
+    let login = studio.pair(&greedy, "greedy").await.login;
+    let hub = (address(&login).ips[0], address(&login).port);
     let mut silent = Vec::new();
-    for endpoint in [&first, &second, &first] {
-        let connection = endpoint.connect(hub.clone(), ALPN).await.unwrap();
-        for _ in 0..24 {
-            let opened = timeout(Duration::from_millis(300), connection.open_bi()).await;
-            let Ok(Ok((mut send, receive))) = opened else {
-                break;
-            };
-            // The hub hears of a stream with its first byte.
-            let _ = send.write_all(&[22]).await;
-            silent.push((send, receive));
-        }
-        silent.push(connection.open_bi().await.unwrap());
-        std::mem::forget(connection);
+    for _ in 0..7 {
+        silent.push(TcpStream::connect(hub).await.unwrap());
+    }
+    // One that said who it is does not count among them.
+    let mut open = Vec::new();
+    for _ in 0..12 {
+        open.push(Connection::open(&login, Some(&greedy)).await.unwrap());
     }
     let other = phone();
     let enrolled = timeout(Duration::from_secs(5), studio.pair(&other, "Pixel")).await;
@@ -546,7 +474,7 @@ async fn one_device_cannot_keep_the_others_out_with_silent_streams() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn over_ssh_a_code_is_shown_only_after_a_word_on_who_may_see_it() {
-    let studio = Studio::new("over-ssh", None).await;
+    let studio = Studio::new("over-ssh").await;
     let start = |args: &[&str]| {
         let mut mphd = studio.home.mphd();
         mphd.arg("pair")
@@ -582,7 +510,7 @@ async fn over_ssh_a_code_is_shown_only_after_a_word_on_who_may_see_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_code_is_not_drawn_where_a_device_that_may_only_watch_reads_it() {
-    let studio = Studio::new("watched", None).await;
+    let studio = Studio::new("watched").await;
     pair(&studio.home.0, "tablet", false);
     let mut shown = studio.home.mphd();
     let shown = shown
@@ -598,7 +526,7 @@ async fn a_code_is_not_drawn_where_a_device_that_may_only_watch_reads_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_login_is_worth_nothing_with_another_key() {
-    let studio = Studio::new("stolen", None).await;
+    let studio = Studio::new("stolen").await;
     let enrolled = studio.pair(&phone(), "Pixel").await;
     let thief = Connection::open(&enrolled.login, Some(&phone())).await;
     assert!(matches!(thief, Err(Error::Rejected)), "{:?}", thief.err());
@@ -610,7 +538,7 @@ async fn a_login_is_worth_nothing_with_another_key() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removed_device_is_cut_off_and_told_so() {
-    let studio = Studio::new("removed", None).await;
+    let studio = Studio::new("removed").await;
     // For which the hub stays where others reach it.
     studio.pair(&self::phone(), "tablet").await;
     let phone = phone();
@@ -626,12 +554,12 @@ async fn a_removed_device_is_cut_off_and_told_so() {
     else {
         panic!("it is let in still");
     };
-    assert_eq!(unreached.hints(), [Hint::Revoked]);
+    assert_eq!(unreached.hints, [Hint::Revoked]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_comes_back_when_the_hub_does() {
-    let studio = Studio::new("restart", None).await;
+    let studio = Studio::new("restart").await;
     let phone = phone();
     let enrolled = studio.pair(&phone, "Pixel").await;
     let app = App::open(enrolled.login, Some(phone)).await;
@@ -640,7 +568,7 @@ async fn a_device_comes_back_when_the_hub_does() {
         home, hub, port, ..
     } = studio;
     hub.stop();
-    // The hub said goodbye, so nobody waits for its silence to tell.
+    // Nobody waits for its silence to tell.
     timeout(Duration::from_secs(5), app.cut()).await.unwrap();
     let hub = Hub::nearby(&home, port).await;
     app.connected().await;
@@ -650,103 +578,6 @@ async fn a_device_comes_back_when_the_hub_does() {
     drop(hub);
     let _hub = Hub::nearby(&home, port).await;
     app.works().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_device_comes_back_when_the_relay_does() {
-    let relay = Relay::start(None).await;
-    let studio = Studio::new("relay-restart", Some(&relay)).await;
-    let phone = walled();
-    let enrolled = studio.pair(&phone, "Pixel").await;
-    let app = App::open(enrolled.login, Some(phone)).await;
-    let relay = relay.restart().await;
-    app.works().await;
-    assert!(relay.admitted() >= 2, "both ends are on it again");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_connected_device_follows_the_hub_to_another_relay() {
-    let (old, new) = (Relay::start(None).await, Relay::start(Some("t0ken")).await);
-    let studio = Studio::new("move", Some(&old)).await;
-    let phone = walled();
-    let enrolled = studio.pair(&phone, "Pixel").await;
-    let app = App::open(enrolled.login, Some(phone.clone())).await;
-
-    peer::set_relay(&studio.home.0, Some(&new.told())).unwrap();
-    let there = |login: &Option<Login>| match login.as_ref().map(|login| &login.reach) {
-        Some(Reach::Peer { relay, .. }) => *relay == Some(new.told()),
-        _ => false,
-    };
-    until(&app.heard.login, there).await;
-    old.server.shutdown().await.unwrap();
-    app.works().await;
-    // And what it was told to store leads there from nothing.
-    let stored = app.heard.login.borrow().clone().unwrap();
-    drop(app);
-    let app = App::open(stored, Some(phone)).await;
-    assert_eq!(app.client.route(), Some(Route::Peer { relayed: true }));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn without_a_relay_only_a_direct_way_leads_to_the_hub() {
-    let studio = Studio::new("off", None).await;
-    let key = DeviceKey::generate();
-    let home = Device::on_this_machine(key.clone());
-    let enrolled = studio.pair(&home, "Pixel").await;
-    home.close().await;
-    let away = Device::behind_a_wall(key);
-    let checked = Connection::check(&enrolled.login, Some(&away)).await;
-    let Checked::Unreached(unreached) = checked else {
-        panic!("{checked:?}");
-    };
-    assert_eq!((unreached.miss, &unreached.relay), (Miss::NoHub, &None));
-    assert_eq!(unreached.hints(), [Hint::HubAwake, Hint::NoRelay]);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_relay_that_wants_another_token_is_named_at_both_ends() {
-    let relay = Relay::start(Some("s3cret")).await;
-    let studio = Studio::new("token", Some(&relay)).await;
-    let phone = walled();
-    let enrolled = studio.pair(&phone, "Pixel").await;
-    phone.close().await;
-
-    let RelayAt::Own { url, .. } = relay.told() else {
-        panic!("it is one of ours");
-    };
-    let wrong = RelayAt::Own {
-        url,
-        token: Some("old".into()),
-    };
-    let mut login = enrolled.login;
-    if let Reach::Peer { relay, .. } = &mut login.reach {
-        *relay = Some(wrong.clone());
-    }
-    let checked = Connection::check(&login, Some(&walled())).await;
-    assert!(
-        matches!(
-            checked,
-            Checked::Unreached(Unreached {
-                miss: Miss::RelayRefused,
-                ..
-            })
-        ),
-        "{checked:?}"
-    );
-
-    peer::set_relay(&studio.home.0, Some(&wrong)).unwrap();
-    let said = async {
-        loop {
-            let problem = peer::relay_state(&studio.home.0).and_then(|state| state.problem);
-            if let Some(problem) = problem.filter(|problem| problem.contains("let this machine in"))
-            {
-                return problem;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    };
-    let problem = timeout(WAIT, said).await.expect("the hub says nothing");
-    assert!(problem.contains("another token"), "{problem}");
 }
 
 /// The network sockets of a process, as `lsof` lists them.
@@ -763,7 +594,6 @@ fn sockets(pid: u32) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hub_that_nobody_comes_to_from_elsewhere_opens_nothing_but_loopback() {
     let home = Home::new("peer-quiet");
-    peer::set_relay(&home.0, None).unwrap();
     // As its user runs it: on every network, once there is a reason.
     let hub = Hub::start(&home).await;
     // The app on this machine is no reason, nor is a phone that comes over
@@ -775,25 +605,24 @@ async fn a_hub_that_nobody_comes_to_from_elsewhere_opens_nothing_but_loopback() 
         !open.is_empty() && open.iter().all(|socket| socket.starts_with("127.0.0.1:")),
         "{open:?}"
     );
-    assert!(peer::relay_state(&home.0).is_none());
     assert_eq!(app.devices().await, ["desktop"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_hub_leaves_the_network_when_a_code_is_closed_unused() {
-    let studio = Studio::new("leave", None).await;
-    let udp = || {
+    let studio = Studio::new("leave").await;
+    let ports = || {
         let open = sockets(studio.hub.pid());
         let listening = |socket: &&String| !socket.contains("->") && **socket != studio.hub.addr;
         open.iter().filter(listening).count()
     };
-    assert_eq!(udp(), 0);
+    assert_eq!(ports(), 0);
     let invited = studio.app.invite(true).await;
-    assert_eq!(udp(), 1);
+    assert_eq!(ports(), 1);
     let closed = studio.app.client.close_invite(invited.ticket).await;
     closed.unwrap().unwrap();
     let gone = async {
-        while udp() > 0 {
+        while ports() > 0 {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
@@ -802,7 +631,7 @@ async fn the_hub_leaves_the_network_when_a_code_is_closed_unused() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_terminal_shows_a_code_until_a_device_used_it() {
-    let studio = Studio::new("terminal", None).await;
+    let studio = Studio::new("terminal").await;
     let show = || {
         let mut showing = studio
             .home

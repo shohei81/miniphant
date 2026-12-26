@@ -1,8 +1,8 @@
 //! The hub on this computer, as far as the app deals with it other than over
-//! its connection: being let in, and the relay it uses, through its own `mphd`
-//! command; inside a Flatpak, the host's.
+//! its connection: being let in, and where other machines find it, through its
+//! own `mphd` command; inside a Flatpak, the host's.
 
-use std::io::Write;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
@@ -12,27 +12,24 @@ use serde::Deserialize;
 use crate::l10n::tr;
 use crate::{host, hub};
 
-/// Which relay a hub uses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Choice {
-    Public,
-    Own,
-    Off,
+/// Where devices of other machines find the hub.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Reach {
+    pub port: u16,
+    /// What this computer is called on its own network.
+    pub name: Option<String>,
+    /// Its addresses there.
+    pub ips: Vec<IpAddr>,
+    /// The one it has on Tailscale; none while that is off here.
+    pub tailscale: Option<IpAddr>,
+    pub warning: Option<Warning>,
 }
 
+/// What keeps others from it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Relay {
-    #[serde(rename = "relay")]
-    pub choice: Choice,
-    /// Of one's own.
-    pub url: Option<String>,
-    /// It has a token.
-    #[serde(default)]
-    pub token: bool,
-    /// None while there is nothing to reach the hub for.
-    pub connected: Option<bool>,
-    pub problem: Option<String>,
+pub struct Warning {
+    pub problem: String,
+    pub hint: String,
 }
 
 /// What `mphd join` answers.
@@ -49,33 +46,24 @@ pub fn mphd() -> Option<PathBuf> {
     host::find("mphd")
 }
 
-/// Runs `mphd`, with `input` on its standard input. Its answer, and whether it
-/// did what it was asked to.
-fn run(args: &[&str], input: &str) -> Result<(String, Result<(), String>), String> {
-    let failed = |e: std::io::Error| {
-        tr(
-            format!("Cannot run mphd: {e}"),
-            format!("mphdを実行できません: {e}"),
-        )
-    };
+/// Runs `mphd`. Its answer, and whether it did what it was asked to.
+fn run(args: &[&str]) -> Result<(String, Result<(), String>), String> {
     let mphd = mphd().ok_or_else(|| {
         tr(
             "mphd is not installed on this computer.",
             "このパソコンにmphdがインストールされていません。",
         )
     })?;
-    let mut child = host::command(&mphd)
+    let output = host::command(&mphd)
         .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(failed)?;
-    if let Some(mut stdin) = child.stdin.take() {
-        // One that does not read it says why itself.
-        let _ = stdin.write_all(input.as_bytes());
-    }
-    let output = child.wait_with_output().map_err(failed)?;
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| {
+            tr(
+                format!("Cannot run mphd: {e}"),
+                format!("mphdを実行できません: {e}"),
+            )
+        })?;
     let said = String::from_utf8_lossy(&output.stderr);
     let done = output
         .status
@@ -102,7 +90,7 @@ fn unknown() -> String {
 /// Has the hub here let this app in as `name`; starts it if need be. The
 /// login, and what the hub calls the machine.
 pub fn join(name: &str) -> Result<(Login, String), String> {
-    let (printed, done) = run(&["join", "--name", name, "--kind", "computer"], "")?;
+    let (printed, done) = run(&["join", "--name", name, "--kind", "computer"])?;
     let Some(joined) = answer::<Joined>(&printed) else {
         return Err(done.err().unwrap_or_else(unknown));
     };
@@ -190,22 +178,11 @@ fn told(output: Option<Output>) -> Result<(), String> {
     }
 }
 
-pub fn relay() -> Result<Relay, String> {
-    let (printed, done) = run(&["relay", "status", "--json"], "")?;
-    done?;
+pub fn reach() -> Result<Reach, String> {
+    // One of an earlier version knows no such command, and only says how it
+    // is used.
+    let (printed, _) = run(&["reach", "--json"])?;
     answer(&printed).ok_or_else(unknown)
-}
-
-/// Has the hub use the relay at `url`, one's own, or what `choice` says.
-pub fn set_relay(choice: Choice, url: &str, token: &str) -> Result<(), String> {
-    let done = match choice {
-        Choice::Public => run(&["relay", "public"], ""),
-        Choice::Off => run(&["relay", "off"], ""),
-        Choice::Own if token.is_empty() => run(&["relay", url], ""),
-        // Not among the arguments, which every user of the machine can see.
-        Choice::Own => run(&["relay", url, "--token-stdin"], &format!("{token}\n")),
-    };
-    done?.1
 }
 
 #[cfg(test)]
@@ -215,11 +192,11 @@ mod tests {
     #[test]
     fn an_answer_is_found_among_other_words() {
         let printed = r#"Welcome
-{"relay":"own","url":"https://relay.example.org","token":true,"connected":null,"problem":null}
+{"port":4748,"name":"studio.local","ips":["192.168.1.20"],"tailscale":"100.101.102.103","warning":null}
 "#;
-        let relay: Relay = answer(printed).unwrap();
-        assert_eq!(relay.choice, Choice::Own);
-        assert!(relay.token && relay.connected.is_none());
-        assert!(answer::<Relay>("No relay.").is_none());
+        let reach: Reach = answer(printed).unwrap();
+        assert_eq!((reach.port, reach.ips.len()), (4748, 1));
+        assert!(reach.tailscale.is_some() && reach.warning.is_none());
+        assert!(answer::<Reach>("usage: mphd [command]").is_none());
     }
 }

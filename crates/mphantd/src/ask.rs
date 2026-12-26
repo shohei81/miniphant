@@ -1,18 +1,17 @@
 //! Machines nearby that ask to be let in: one at a time, with six digits a
 //! person compares ([`mphant_protocol::ask`]).
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use iroh::endpoint::Connection;
 use mphant_client::nearby::{receive, send};
 use mphant_protocol::ask::{Asked, Asking, Ends, PATIENCE, SESSION_LABEL, shown_name};
 use mphant_protocol::{AskAnswer, Introduced, ServerMessage};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{oneshot, watch};
-use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
-use tokio_rustls::TlsAcceptor;
+use tokio::time::{Instant, sleep, sleep_until, timeout};
+use tokio_rustls::server::TlsStream;
 
 use crate::{HANDSHAKE_TIMEOUT, Hub};
 
@@ -119,26 +118,19 @@ impl Asks {
         Ok(Turn { asks: self, key })
     }
 
-    /// Hears a machine out: `asking` is its peer key and `asked` the one it
-    /// reached this hub by. When the user allows it, `invite` makes the
+    /// Hears a machine out: `asking` is the key it showed and `asked` the
+    /// fingerprint of the certificate it was shown. When the user allows it, `invite` makes the
     /// invitation it gets, for the device it was allowed on; when they allow both ways, `introduce` gets the
     /// one it gives, with the digest of the device it was allowed on.
     pub(crate) async fn hear<S: AsyncRead + AsyncWrite + Unpin>(
         &self,
-        stream: S,
-        acceptor: &TlsAcceptor,
+        mut stream: TlsStream<S>,
         asking: [u8; 32],
         asked: [u8; 32],
         invite: impl AsyncFnOnce(&str) -> Result<String>,
         introduce: impl FnOnce(&str, Introduced) -> Result<()>,
     ) -> Result<()> {
-        let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
-        let begin = async {
-            let mut stream = acceptor.accept(stream).await.context("TLS handshake")?;
-            let hello: Asking = receive(&mut stream).await?;
-            Ok::<_, anyhow::Error>((stream, hello))
-        };
-        let (mut stream, hello) = timeout_at(deadline, begin).await??;
+        let hello: Asking = timeout(HANDSHAKE_TIMEOUT, receive(&mut stream)).await??;
         let Asking::Hello { name, kind, both } = hello else {
             bail!("it did not say who it is");
         };
@@ -215,32 +207,25 @@ impl Asks {
 }
 
 impl Hub {
-    /// Hears a machine nearby that connected to ask to be let in.
-    pub(crate) async fn asked(self: Arc<Self>, connection: Connection) {
-        let asking = *connection.remote_id().as_bytes();
-        let hear = async {
-            let (send, receive) = timeout(HANDSHAKE_TIMEOUT, connection.accept_bi()).await??;
-            let invite = async |device: &str| Ok(self.invite(true, device).await?.link);
-            // To this machine's own app, wherever its user answered.
-            let introduce = |device: &str, back| {
-                let app = self.wanted.app(device).context("this machine's app left")?;
-                self.let_back.send((app, back))?;
-                Ok(())
-            };
-            self.asks
-                .hear(
-                    tokio::io::join(receive, send),
-                    &self.acceptor,
-                    asking,
-                    self.peer.id(),
-                    invite,
-                    introduce,
-                )
-                .await
+    /// Hears the machine nearby with the key `asking`, which connected to ask
+    /// to be let in.
+    pub(crate) async fn asked<S: AsyncRead + AsyncWrite + Unpin>(
+        &self,
+        stream: TlsStream<S>,
+        asking: [u8; 32],
+    ) -> Result<()> {
+        let invite = async |device: &str| Ok(self.invite(true, device).await?.link);
+        // To this machine's own app, wherever its user answered.
+        let introduce = |device: &str, back| {
+            let app = self.wanted.app(device).context("this machine's app left")?;
+            self.let_back.send((app, back))?;
+            Ok(())
         };
-        if let Err(e) = hear.await {
-            eprintln!("mphd: a machine nearby that asked: {e:#}");
-        }
+        let asked = self.fingerprint;
+        self.asks
+            .hear(stream, asking, asked, invite, introduce)
+            .await
+            .context("it asked to be let in")
     }
 }
 
@@ -322,13 +307,15 @@ impl Drop for Turn<'_> {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::Arc;
 
     use mphant_client::nearby::{AskError, Talk as Asker};
     use mphant_protocol::{DeviceKind, hex};
     use rustls::{ClientConfig, RootCertStore};
     use tokio::io::{DuplexStream, duplex};
     use tokio::task::JoinHandle;
-    use tokio_rustls::TlsConnector;
+    use tokio_rustls::client::TlsStream as Near;
+    use tokio_rustls::{TlsAcceptor, TlsConnector};
 
     use super::*;
     use crate::identity::Identity;
@@ -370,19 +357,20 @@ mod tests {
             let (asks, acceptor) = (self.asks.clone(), self.acceptor.clone());
             let given = self.given.clone();
             let served = tokio::spawn(async move {
+                let far = timeout(HANDSHAKE_TIMEOUT, acceptor.accept(far)).await??;
                 let invite = async |_: &str| Ok(INVITATION.to_owned());
                 let introduce = |device: &str, back: Introduced| {
                     given.lock().unwrap().push((device.to_owned(), back));
                     Ok(())
                 };
-                asks.hear(far, &acceptor, asking, STUDIO, invite, introduce)
-                    .await
+                asks.hear(far, asking, STUDIO, invite, introduce).await
             });
             (near, served)
         }
 
-        /// For one that does not go on as [`Asker`] does.
-        fn connector(&self) -> TlsConnector {
+        /// The session of whoever reached it by `stream`. That each side has
+        /// the other's right key is the port's to see to ([`crate::peer`]).
+        async fn session(&self, stream: DuplexStream) -> Near<DuplexStream> {
             let stored = std::fs::read(self.home.join("identity.json")).unwrap();
             let stored: serde_json::Value = serde_json::from_slice(&stored).unwrap();
             let certificate = hex::decode(stored["certificate"].as_str().unwrap()).unwrap();
@@ -395,11 +383,14 @@ mod tests {
                 .with_root_certificates(roots)
                 .with_no_client_auth();
             TlsConnector::from(Arc::new(config))
+                .connect("mphantd".try_into().unwrap(), stream)
+                .await
+                .unwrap()
         }
 
         async fn asked_by(&self, key: [u8; 32]) -> Result<Asker<DuplexStream>, AskError> {
             let (stream, _) = self.reached(key);
-            ask(stream, key, STUDIO).await
+            ask(self.session(stream).await, key, STUDIO).await
         }
 
         /// The number on the card, and its id.
@@ -426,7 +417,7 @@ mod tests {
     }
 
     async fn ask(
-        stream: DuplexStream,
+        stream: Near<DuplexStream>,
         key: [u8; 32],
         to: [u8; 32],
     ) -> Result<Asker<DuplexStream>, AskError> {
@@ -487,6 +478,7 @@ mod tests {
     async fn a_machine_without_a_hub_cannot_be_allowed_both_ways() {
         let studio = Studio::new("no-hub");
         let (stream, _) = studio.reached(LAPTOP);
+        let stream = studio.session(stream).await;
         let name = "laptop".to_owned();
         let mut laptop = Asker::start(stream, LAPTOP, STUDIO, name, DeviceKind::Computer, false)
             .await
@@ -618,13 +610,9 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_turn_is_neither_free_nor_long() {
         let studio = Studio::new("stalling");
-        let connector = studio.connector();
         for n in 0..MOST_TRIES as u8 {
             let (near, served) = studio.reached([100 + n; 32]);
-            let mut stream = connector
-                .connect("mphantd".try_into().unwrap(), near)
-                .await
-                .unwrap();
+            let mut stream = studio.session(near).await;
             let hello = Asking::Hello {
                 name: "laptop".into(),
                 kind: DeviceKind::Computer,
@@ -681,8 +669,8 @@ mod tests {
         assert!(same < 2);
     }
 
-    /// With the machines' keys passed off as right, as if iroh had been
-    /// broken, two TLS sessions still are not one.
+    /// With the machines' keys passed off as right, two TLS sessions still are
+    /// not one.
     #[tokio::test]
     async fn the_digits_stand_for_the_session_and_not_only_for_the_keys() {
         let studio = Studio::new("session");
@@ -716,7 +704,8 @@ mod tests {
                 .await
                 .unwrap();
         };
-        let (asked, ()) = tokio::join!(ask(near, LAPTOP, STUDIO), cheat);
+        let asking = async { ask(studio.session(near).await, LAPTOP, STUDIO).await };
+        let (asked, ()) = tokio::join!(asking, cheat);
         assert_eq!(asked.err(), Some(AskError::Untrusted));
     }
 }

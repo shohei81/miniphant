@@ -1,7 +1,7 @@
 //! Which hub `mph` speaks to, and as which device: what `mph login` keeps in
 //! `~/.mphant`.
 
-use std::fs::{self, File, TryLockError};
+use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -10,12 +10,11 @@ use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, bail};
 use mphant_client::{Connection, Device, DeviceKey};
-use mphant_protocol::login::{Invitation, Login, MAX_KEYS, Reach};
+use mphant_protocol::login::{Invitation, Login, Reach};
 use mphant_protocol::{DeviceKind, hex};
 
-/// This process as a device, once it spoke to another machine, and the lock
-/// that keeps its key from other processes.
-static DEVICE: OnceLock<(Arc<Device>, File)> = OnceLock::new();
+/// This process as a device, once it spoke to another machine.
+static DEVICE: OnceLock<Arc<Device>> = OnceLock::new();
 
 fn dir() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("MPHANT_HOME") {
@@ -59,43 +58,13 @@ pub fn stored() -> Result<Login> {
     })
 }
 
-/// This process as a device of its own among up to [`MAX_KEYS`] that run at
-/// once, with the keys the hub learned when `mph login` paired them.
+/// This process as the device `mph login` paired.
 fn device() -> Result<Arc<Device>> {
-    if let Some((device, _)) = DEVICE.get() {
+    if let Some(device) = DEVICE.get() {
         return Ok(device.clone());
     }
-    let dir = dir()?;
-    let key = key(&dir.join("device-key"))?;
-    let locks = dir.join("device-locks");
-    create(&locks)?;
-    for n in 0..MAX_KEYS {
-        let path = locks.join(n.to_string());
-        let lock = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(&path)
-            .with_context(|| format!("cannot open {}", path.display()))?;
-        match lock.try_lock() {
-            Ok(()) => {
-                // For the tests, as for `mphd`: this machine only.
-                let device = if std::env::var_os("MPHANT_NEARBY_PORT").is_some() {
-                    Device::nth_on_this_machine(&key, n)
-                } else {
-                    Device::nth(&key, n)
-                };
-                let _ = DEVICE.set((device.clone(), lock));
-                return Ok(device);
-            }
-            Err(TryLockError::WouldBlock) => {}
-            Err(TryLockError::Error(e)) => {
-                return Err(e).with_context(|| format!("cannot lock {}", path.display()));
-            }
-        }
-    }
-    bail!("{MAX_KEYS} `mph` commands speak to other machines already; end one of them")
+    let device = Device::new(key(&dir()?.join("device-key"))?);
+    Ok(DEVICE.get_or_init(|| device).clone())
 }
 
 /// This device's key, made the first time it is needed.
@@ -134,7 +103,7 @@ pub fn login() -> Result<(Login, Option<Arc<Device>>)> {
     let login = stored()?;
     let device = match login.reach {
         Reach::Local(_) => None,
-        Reach::Peer { .. } => Some(device()?),
+        Reach::Peer(_) => Some(device()?),
     };
     Ok((login, device))
 }
@@ -155,14 +124,7 @@ pub async fn connect() -> Result<Connection> {
 pub fn place(login: &Login) -> &'static str {
     match login.reach {
         Reach::Local(_) => "the hub on this machine",
-        Reach::Peer { .. } => "the hub on another machine",
-    }
-}
-
-/// Says goodbye to the hub, if it is on another machine.
-pub async fn leave() {
-    if let Some((device, _)) = DEVICE.get() {
-        device.close().await;
+        Reach::Peer(_) => "the hub on another machine",
     }
 }
 

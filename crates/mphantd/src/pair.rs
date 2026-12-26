@@ -14,7 +14,7 @@ use qrcode::{EcLevel, QrCode};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::timeout;
 
-use crate::{devices, fingerprint, join, peer, store};
+use crate::{devices, fingerprint, join, store};
 
 /// `mphd pair [--read-only]`: shows a code, waits until a device used it, and
 /// says which. Ends the code when interrupted.
@@ -58,17 +58,14 @@ pub async fn run(args: &[&str]) -> Result<()> {
     eprintln!(
         "Open Miniphant or the camera on the phone and point it at the code, or paste the link in\n\
          Miniphant on another computer, or run there: mph login <link>\n\
-         It pairs one device{} and is valid for 10 minutes. Waiting; Ctrl-C ends it.",
+         It has to be on the same network, or on Tailscale as this machine is. The code pairs one\n\
+         device{} and is valid for 10 minutes. Waiting; Ctrl-C ends it.",
         if control {
             ""
         } else {
             ", which may only watch,"
         }
     );
-    if let Some(problem) = peer::relay_state(&home).and_then(|state| state.problem) {
-        eprintln!("Only a device on this network can use it now: {problem}.");
-    }
-
     let left = UNIX_EPOCH + Duration::from_secs(invited.until);
     let left = left.duration_since(SystemTime::now()).unwrap_or_default();
     tokio::select! {

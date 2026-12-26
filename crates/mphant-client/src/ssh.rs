@@ -1,5 +1,5 @@
-//! Reaching a machine over SSH: its hub, without pairing, an address of its
-//! own or a relay, and a shell on it when it has no hub.
+//! Reaching a machine over SSH: its hub, without pairing and without a port of
+//! its own, and a shell on it when it has no hub.
 //!
 //! One SSH connection to a machine carries all of it. The hub is reached at
 //! its loopback address through a forwarded channel (`direct-tcpip`), and the

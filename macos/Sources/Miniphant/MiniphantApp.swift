@@ -77,7 +77,6 @@ private struct RootView: View {
             \.openURL, OpenURLAction { WebLink.allows($0) ? .systemAction : .discarded }
         )
         .environment(\.appLanguage, lang)
-        .environment(\.appModel, model)
         .task { await model.start() }
         .onOpenURL { model.open($0) }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) {
@@ -172,10 +171,8 @@ private struct Shell: View {
                 Scrim { desk.click(.away) }
                 InviteSheetView(
                     sheet: invite,
-                    relay: invite.machine == model.localConnection?.name
-                        ? model.localHub.relay : nil
+                    isThisMac: invite.machine == model.localConnection?.name
                 ) { desk.click(.sheet(action: $0)) }
-                .task { await model.localHub.loadRelay() }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea()
             }

@@ -343,8 +343,8 @@ impl Machine {
             return "SSH";
         }
         match self.route.filter(|_| self.connected()) {
-            Some(Route::Peer { relayed: false }) => tr("Direct", "直接"),
-            Some(Route::Peer { relayed: true }) => tr("Through a relay", "中継経由"),
+            Some(Route::Peer { tailscale: false }) => tr("On the same network", "同じネットワーク"),
+            Some(Route::Peer { tailscale: true }) => tr("Over Tailscale", "Tailscale経由"),
             _ => "",
         }
     }

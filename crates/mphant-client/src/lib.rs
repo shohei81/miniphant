@@ -33,7 +33,6 @@ pub use replies::{
 };
 pub use terminals::{Terminal, TerminalSink};
 
-use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -43,17 +42,20 @@ use std::{fmt, io};
 
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use mphant_protocol::login::{Login, MAX_ADDRS, Reach, RelayAt};
+use mphant_protocol::login::{Address, Login, Reach, is_tailscales};
 use mphant_protocol::stream::Frame;
 use mphant_protocol::{Command, MAX_MESSAGE_BYTES, OLDEST_HUB, ServerMessage};
+use rustls::client::WantsClientCert;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, SignatureScheme};
+use rustls::{
+    CertificateError, ClientConfig, ConfigBuilder, DigitallySignedStruct, SignatureScheme,
+};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, timeout_at};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::WebSocketStream;
@@ -62,7 +64,7 @@ use tokio_tungstenite::tungstenite::http::{StatusCode, header::AUTHORIZATION};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
-use crate::peer::{ANSWER, DIAL, Link};
+use crate::peer::DIAL;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -123,12 +125,6 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl Error {
-    /// Whether the hub itself turned the device away: another connection
-    /// leads to the same answer.
-    fn said_by_hub(&self) -> bool {
-        matches!(self, Self::Rejected | Self::Used | Self::Outdated)
-    }
-
     /// Whether trying again cannot help: the device has to be paired anew,
     /// or over SSH, its user has to look into it.
     fn is_final(&self) -> bool {
@@ -309,9 +305,9 @@ impl AsyncWrite for Listening {
 pub enum Route {
     /// The hub is on this machine.
     Local,
-    /// To another machine: straight, or `relayed`, which can change while
-    /// the connection goes on.
-    Peer { relayed: bool },
+    /// The hub is on another machine: on the network this one is on, or over
+    /// Tailscale.
+    Peer { tailscale: bool },
     /// Through an SSH connection to the hub's machine.
     #[cfg(any(feature = "ssh", feature = "openssh"))]
     Ssh,
@@ -388,32 +384,27 @@ pub struct Connection {
     control: bool,
     protocol: u32,
     route: Route,
-    /// The way to another machine, when the hub is on one.
-    link: Option<Arc<Link>>,
     login: Login,
 }
 
 /// Takes over what a hub says of where it is found from now on, as a link
-/// would be taken: with a relay nobody can have chosen, it is found as
-/// before. True when the login is another now.
-fn moved(login: &mut Login, now: Option<RelayAt>, mut found: Vec<SocketAddr>) -> bool {
-    let Reach::Peer { relay, addrs, .. } = &mut login.reach else {
-        return false;
-    };
-    if !now.as_ref().is_none_or(RelayAt::valid) {
-        return false;
+/// would be taken: what leads nowhere changes nothing. True when the login is
+/// another now.
+fn moved(login: &mut Login, now: Address) -> bool {
+    match &mut login.reach {
+        Reach::Peer(address) if now.valid() && *address != now => {
+            *address = now;
+            true
+        }
+        _ => false,
     }
-    found.truncate(MAX_ADDRS);
-    let changed = (&*relay, &*addrs) != (&now, &found);
-    (*relay, *addrs) = (now, found);
-    changed
 }
 
 impl Connection {
     /// Connects to the hub of `login`. One on another machine is reached with
     /// the key of `device`, which it was paired with.
     pub async fn open(login: &Login, device: Option<&Arc<Device>>) -> Result<Self> {
-        let (id, relay, addrs) = match &login.reach {
+        match &login.reach {
             Reach::Local(addr) => {
                 let stream = async {
                     let tcp = TcpStream::connect(addr)
@@ -423,29 +414,20 @@ impl Connection {
                     Ok(Box::new(tcp) as Box<dyn Io>)
                 };
                 let deadline = Instant::now() + CONNECT_TIMEOUT;
-                return Self::through(stream, login, Route::Local, deadline).await;
+                Self::through(stream, login, Route::Local, deadline).await
             }
-            Reach::Peer { id, relay, addrs } => (*id, relay.as_ref(), addrs),
-        };
-        let device = device.ok_or_else(|| {
-            Error::Unreachable("it is on another machine, and this device has no key".into())
-        })?;
-        loop {
-            let (link, made) = device.link(id, relay, addrs).await?;
-            let stream = async { Ok(Box::new(link.clone().open().await?) as Box<dyn Io>) };
-            let deadline = Instant::now() + if made { DIAL } else { ANSWER };
-            let route = Route::Peer { relayed: false };
-            let error = match Self::through(stream, login, route, deadline).await {
-                Ok(mut hub) => {
-                    hub.link = Some(link);
-                    return Ok(hub);
-                }
-                Err(e) => link.verdict().unwrap_or(e),
-            };
-            link.give_up();
-            // One that was there before may just have been dead.
-            if made || error.said_by_hub() {
-                return Err(error);
+            Reach::Peer(address) => {
+                let device = device.ok_or_else(|| {
+                    Error::Unreachable(
+                        "it is on another machine, and this device has no key".into(),
+                    )
+                })?;
+                let session = async {
+                    let reached = device.reach_hub(login.fingerprint, address).await?;
+                    let tailscale = is_tailscales(reached.at.ip());
+                    Ok((reached.session, Route::Peer { tailscale }))
+                };
+                Self::welcomed(session, login, Instant::now() + DIAL).await
             }
         }
     }
@@ -455,25 +437,11 @@ impl Connection {
     /// granted, or what was in the way. The connection is closed again.
     pub async fn check(login: &Login, device: Option<&Arc<Device>>) -> check::Checked {
         match Self::open(login, device).await {
-            Ok(hub) => {
-                // It begins through the relay, and finds a straighter way
-                // within a moment if there is one.
-                if let Some(link) = &hub.link {
-                    let mut relayed = link.relayed.clone();
-                    let _ = timeout(check::SETTLE, relayed.wait_for(|relayed| !relayed)).await;
-                }
-                check::Checked::Reached {
-                    route: hub.route(),
-                    control: hub.control,
-                }
-            }
-            Err(error) => {
-                let trouble = match device {
-                    Some(device) => device.relay_trouble().await,
-                    None => None,
-                };
-                check::Checked::Unreached(check::Unreached::new(login, &error, trouble))
-            }
+            Ok(hub) => check::Checked::Reached {
+                route: hub.route,
+                control: hub.control,
+            },
+            Err(error) => check::Checked::Unreached(check::Unreached::new(login, &error)),
         }
     }
 
@@ -509,16 +477,23 @@ impl Connection {
         route: Route,
         deadline: Instant,
     ) -> Result<Self> {
+        let session = async {
+            let tls = pinned(&login.fingerprint).with_no_client_auth();
+            Ok((secured(stream.await?, Arc::new(tls)).await?, route))
+        };
+        Self::welcomed(session, login, deadline).await
+    }
+
+    /// The hub that `session` leads to, once it welcomed this device, all by
+    /// `deadline`.
+    async fn welcomed(
+        session: impl Future<Output = Result<(Secured, Route)>>,
+        login: &Login,
+        deadline: Instant,
+    ) -> Result<Self> {
         let opened = async {
-            let heard = Arc::new(Heard {
-                since: Instant::now(),
-                last: AtomicU64::new(0),
-            });
-            let stream = Box::new(Listening {
-                io: stream.await?,
-                heard: heard.clone(),
-            });
-            let socket = session(stream, &login.fingerprint, "/", &login.authorization()).await?;
+            let (Secured { stream, heard }, route) = session.await?;
+            let socket = upgraded(stream, "/", &login.authorization()).await?;
             let (sink, source) = socket.split();
             let mut hub = Self {
                 sink,
@@ -527,7 +502,6 @@ impl Connection {
                 control: false,
                 protocol: 0,
                 route,
-                link: None,
                 login: login.clone(),
             };
             let ServerMessage::Welcome {
@@ -543,12 +517,12 @@ impl Connection {
             hub.protocol = protocol;
             // From another machine, how it is reached comes next.
             if matches!(route, Route::Peer { .. }) {
-                let ServerMessage::Reach { relay, addrs } = hub.incoming.message(1).await? else {
+                let ServerMessage::Reach(address) = hub.incoming.message(1).await? else {
                     return Err(Error::Protocol(
                         "the hub did not say how it is reached".into(),
                     ));
                 };
-                moved(&mut hub.login, relay, addrs);
+                moved(&mut hub.login, address);
             }
             Ok(hub)
         };
@@ -557,14 +531,9 @@ impl Connection {
             .map_err(|_| Error::Unreachable("timed out".into()))?
     }
 
-    /// How this connection reaches the hub now.
+    /// How this connection reaches the hub.
     pub fn route(&self) -> Route {
-        match &self.link {
-            Some(link) => Route::Peer {
-                relayed: *link.relayed.borrow(),
-            },
-            None => self.route,
-        }
+        self.route
     }
 
     /// The login to come again with: the hub may be reached another way by
@@ -636,32 +605,43 @@ impl Connection {
 fn far_side(login: &Login) -> Result<String> {
     match login.reach {
         Reach::Local(addr) => Ok(addr.to_string()),
-        Reach::Peer { .. } => Err(Error::Protocol("this login is not for SSH".into())),
+        Reach::Peer(_) => Err(Error::Protocol("this login is not for SSH".into())),
     }
 }
 
-/// TLS over `stream`, pinned to the certificate with `fingerprint`, then the
-/// WebSocket at `path`.
-async fn session(
-    stream: Box<dyn Io>,
-    fingerprint: &[u8; 32],
-    path: &str,
-    authorization: &str,
-) -> Result<Socket> {
+/// TLS that trusts the certificate with `fingerprint` and no other. What the
+/// device shows of itself is still to be said.
+fn pinned(fingerprint: &[u8; 32]) -> ConfigBuilder<ClientConfig, WantsClientCert> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let tls = ClientConfig::builder_with_provider(provider.clone())
+    ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(|e| Error::Protocol(e.to_string()))?
+        .expect("the provider has TLS 1.3")
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(Pinned {
             fingerprint: *fingerprint,
             provider,
         }))
-        .with_no_client_auth();
+}
+
+/// A TLS session with a hub, and when something last came of it.
+struct Secured {
+    stream: TlsStream<Box<dyn Io>>,
+    heard: Arc<Heard>,
+}
+
+async fn secured(io: Box<dyn Io>, tls: Arc<ClientConfig>) -> Result<Secured> {
+    let heard = Arc::new(Heard {
+        since: Instant::now(),
+        last: AtomicU64::new(0),
+    });
+    let io = Box::new(Listening {
+        io,
+        heard: heard.clone(),
+    });
     // The name is not checked; the verifier pins the certificate.
     let name = ServerName::try_from("mphantd").expect("static name is valid");
-    let tls = TlsConnector::from(Arc::new(tls))
-        .connect(name, stream)
+    let stream = TlsConnector::from(tls)
+        .connect(name, io as Box<dyn Io>)
         .await
         .map_err(|e| {
             // Only TLS itself says the certificate is not the pinned one; a
@@ -672,6 +652,15 @@ async fn session(
                 Error::Unreachable(e.to_string())
             }
         })?;
+    Ok(Secured { stream, heard })
+}
+
+/// The WebSocket at `path` of a hub.
+async fn upgraded(
+    stream: TlsStream<Box<dyn Io>>,
+    path: &str,
+    authorization: &str,
+) -> Result<Socket> {
     let mut upgrade = format!("wss://mphantd{path}")
         .into_client_request()
         .map_err(|e| Error::Protocol(e.to_string()))?;
@@ -682,7 +671,7 @@ async fn session(
     let limits = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_MESSAGE_BYTES));
-    let (socket, _) = tokio_tungstenite::client_async_with_config(upgrade, tls, Some(limits))
+    let (socket, _) = tokio_tungstenite::client_async_with_config(upgrade, stream, Some(limits))
         .await
         .map_err(|e| match e {
             WsError::Http(r) if r.status() == StatusCode::UNAUTHORIZED => Error::Rejected,
@@ -698,40 +687,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_hub_moves_a_device_only_to_a_relay_a_person_could_have_chosen() {
-        let own = |url: &str, token: Option<&str>| {
-            Some(RelayAt::Own {
-                url: url.into(),
-                token: token.map(Into::into),
-            })
+    fn a_hub_moves_a_device_only_to_where_a_link_could_lead() {
+        let at = |name: Option<&str>, ips: &[&str]| Address {
+            port: 4748,
+            name: name.map(Into::into),
+            ips: ips.iter().map(|ip| ip.parse().unwrap()).collect(),
         };
         let mut login = Login {
-            reach: Reach::Peer {
-                id: [1; 32],
-                relay: own("https://relay.example.org", None),
-                addrs: Vec::new(),
-            },
+            reach: Reach::Peer(at(None, &["192.168.1.20"])),
             fingerprint: [2; 32],
             secret: [3; 32],
         };
         let before = login.clone();
-        let addrs = vec!["192.0.2.1:9".parse().unwrap(); MAX_ADDRS + 1];
-        for relay in [
-            own("http://192.168.1.1", None),
-            own("https://user@relay.example.org/path", None),
-            own("https://relay.example.org", Some("a b\r\n")),
-            Some(RelayAt::Public {
-                near: Some("http://printer.local".into()),
-            }),
+        for odd in [
+            at(None, &[]),
+            at(Some("studio.example"), &["192.168.1.21"]),
+            at(None, &["192.0.2.1"; 5]),
+            Address {
+                port: 0,
+                ..at(None, &["192.168.1.21"])
+            },
         ] {
-            assert!(!moved(&mut login, relay.clone(), addrs.clone()));
-            assert_eq!(login, before, "{relay:?}");
+            assert!(!moved(&mut login, odd.clone()), "{odd:?}");
+            assert_eq!(login, before);
         }
-        assert!(moved(
-            &mut login,
-            own("https://new.example.org", Some("t0ken")),
-            addrs
-        ));
+        assert!(moved(&mut login, at(Some("studio.local"), &["10.0.0.7"])));
         // And what it stores then can be read again.
         assert_eq!(login.to_string().parse(), Ok(login));
     }
