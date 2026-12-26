@@ -46,6 +46,7 @@ impl Desk {
                     problem: pane.problem.clone(),
                     block,
                     step,
+                    marked: pane.marked || self.copied.is_some_and(|(window, _)| window == id),
                     opened: pane.opened.clone(),
                     whole: pane.whole.clone(),
                     unfolded: pane.unfolded.clone(),
@@ -68,6 +69,7 @@ impl Desk {
             dividers,
             sidebar: Sidebar {
                 visible: self.sidebar.visible,
+                right: self.options().sidebar_right,
                 focused: self.sidebar.focused,
                 cursor: self.session_here(),
                 filter: self.sidebar.filter.clone(),
@@ -384,15 +386,16 @@ impl Desk {
                 .map_or_else(String::new, |info| info.name.clone())
         };
         let (title, placeholder) = match &picker.kind {
-            Kind::Start(start) => {
-                let machine = self.machine(&start.machine);
-                let machine = machine.map_or("", |machine| &machine.name);
-                (
-                    self.tr("New session on {}", "{}で新しいセッション")
-                        .replace("{}", machine),
-                    self.tr("Folder or path", "フォルダの名前かパス"),
-                )
-            }
+            Kind::Start(start) => match &start.choosing {
+                Some(choosing) => (
+                    self.part_title(choosing.part).into(),
+                    self.tr("Search", "検索"),
+                ),
+                None => (
+                    self.tr("New session", "新しいセッション").into(),
+                    self.tr("Search, or type a path", "検索、またはパスを入力"),
+                ),
+            },
             Kind::Sessions => (
                 self.tr("Sessions", "セッション").into(),
                 self.tr("Name, agent or title", "名前・エージェント・タイトル"),
@@ -416,18 +419,6 @@ impl Desk {
                 self.tr("Command", "コマンド名"),
             ),
         };
-        let lead = match &picker.kind {
-            Kind::Start(start) => start
-                .harness
-                .as_ref()
-                .map_or_else(String::new, |harness| harness.title.clone()),
-            _ => String::new(),
-        };
-        let lead_icon = match &picker.kind {
-            Kind::Start(start) => start.harness.as_ref(),
-            _ => None,
-        };
-        let lead_icon = lead_icon.map(|harness| icon::agent(Some(&harness.name)));
         let connect = self.connect_shown(&picker.kind);
         let mut rows: Vec<_> = picker.rows.iter().map(|row| row.shown.clone()).collect();
         if let Some(connect) = &connect
@@ -438,8 +429,6 @@ impl Desk {
         }
         Some(Picker {
             title,
-            lead,
-            lead_icon,
             query: picker.query.clone(),
             ghost: picker.ghost.clone(),
             placeholder: placeholder.into(),
@@ -448,6 +437,7 @@ impl Desk {
             busy: picker.busy,
             looking: self.looking(picker),
             connect,
+            strip: self.strip(picker),
         })
     }
 

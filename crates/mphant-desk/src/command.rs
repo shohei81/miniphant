@@ -26,11 +26,11 @@
 //! | `terminal.new` `terminal.toggle` `terminal.kill` | `<leader>tn` `<leader>tt` `<leader>tk` |
 //! | `file.find` `file.grep` `file.tree` | `<leader>ff` `<leader>fg` `<leader>e` |
 //! | `diff.show` | `<leader>gd` |
-//! | `sidebar.toggle` `sidebar.focus` | `<leader>b` `<leader>s` |
+//! | `sidebar.toggle` `sidebar.focus` `sidebar.side` | `<leader>b` `<leader>s` and none |
 //! | `help.commands` `help.keys` | `<leader>fc` `<leader>?` |
 //! | `device.add`: lets a phone or computer in | `<leader>md` |
 //! | `machine.add`: adds one to this app | `<leader>ma` |
-//! | `app.settings` `app.config` `app.quit` | `<leader>,` and none for the rest |
+//! | `app.settings` `app.config` `app.welcome` `app.quit` | `<leader>,` and none for the rest |
 //! | `read.*`: what moves through a text, see [`crate::reader`] | Vim's |
 //!
 //! What the names leave open:
@@ -42,7 +42,7 @@
 //! - `window.split` and `window.vsplit` show the same text once more; beside
 //!   a session they open an empty window.
 //! - `window.left` in the leftmost window goes to the sidebar when it is
-//!   open. In a conversation `window.up` and `window.down` first move
+//!   open, `window.right` in the rightmost one where it stands at the right. In a conversation `window.up` and `window.down` first move
 //!   between the messages and the terminal below them.
 //! - `window.next` with a number goes to the window of that number,
 //!   `tab.next` to the tab.
@@ -122,11 +122,15 @@
 //! takes the last word away, `<Esc>` and `<C-c>` close it. In the one for a
 //! new agent:
 //!
-//! - The beginning of an agent's name and a space (`cl `) choose the agent,
-//!   when only one begins so; else it is the one started last.
-//! - The beginning of a machine's name and a colon (`lab:`) choose the
-//!   machine; else it is that of the focused session.
-//! - `<BS>` in the empty field takes both back.
+//! - `<C-a>` lists the agents, `<C-o>` the models, `<C-e>` the efforts and,
+//!   where there are several, `<C-r>` the machines. The same key again goes
+//!   to the next, `<CR>` takes one, `<Esc>` none; both lead back to the
+//!   folder. What is taken holds for whatever folder is chosen then.
+//! - Else a folder starts with what it ran last, or with what was started
+//!   last; a model and an effort are remembered for each agent. The machine
+//!   is that of the focused session.
+//! - An agent that is not installed or signed in is set up by `<CR>`, in a
+//!   terminal.
 //! - Words are looked for in the folders the machine knows. What has a `/`
 //!   or is `~` is a path, from the session's folder when it does not start
 //!   at `/` or `~`: `<Tab>` completes one folder, `<C-w>` goes one up.
@@ -187,6 +191,8 @@ impl Spec {
             "help.keys" => "keyboard",
             "app.settings" => "settings",
             "app.config" => "file-cog",
+            "app.welcome" => "play",
+            "sidebar.side" => "arrow-left-right",
             "device.add" => "smartphone",
             "machine.add" => "monitor",
             "app.quit" => "log-out",
@@ -205,6 +211,27 @@ impl Spec {
 
 pub(crate) fn find(name: &str) -> Option<&'static Spec> {
     ALL.iter().find(|spec| spec.name == name)
+}
+
+/// What the commands before the dot of their names have in common, for the
+/// list of keys.
+pub(crate) fn family(name: &str, japanese: bool) -> &str {
+    let (english, title) = match name {
+        "agent" => ("agent", "エージェント"),
+        "session" => ("session", "セッション"),
+        "terminal" => ("terminal", "ターミナル"),
+        "file" => ("file", "ファイル"),
+        "diff" => ("changes", "変更"),
+        "window" => ("window", "ウィンドウ"),
+        "tab" => ("tab", "タブ"),
+        "sidebar" => ("sidebar", "サイドバー"),
+        "help" => ("help", "ヘルプ"),
+        "app" => ("app", "アプリ"),
+        "device" => ("device", "デバイス"),
+        "machine" => ("machine", "マシン"),
+        name => (name, name),
+    };
+    if japanese { title } else { english }
 }
 
 /// What the keys that start alike have in common, for the hints.
@@ -306,10 +333,12 @@ pub(crate) const ALL: &[Spec] = &[
     spec("tab.9", &["<leader>9"], "Tab 9", "タブ9"),
     spec("sidebar.toggle", &["<leader>b"], "Show or hide sidebar", "サイドバーを表示・隠す"),
     spec("sidebar.focus", &["<leader>s"], "Go to sidebar", "サイドバーへ"),
+    spec("sidebar.side", &[], "Move the sidebar to the other side", "サイドバーを反対側に移す"),
     spec("help.commands", &["<leader>fc"], "All commands", "すべてのコマンド"),
     spec("help.keys", &["<leader>?"], "Keys", "キーの一覧"),
     spec("app.settings", &["<leader>,"], "Settings", "設定"),
     spec("app.config", &[], "Edit configuration file", "設定ファイルを編集"),
+    spec("app.welcome", &[], "First start", "初期設定"),
     spec("device.add", &["<leader>md"], "Add a phone or computer", "スマートフォンやパソコンを追加"),
     spec("machine.add", &["<leader>ma"], "Add a machine", "マシンを追加"),
     spec("app.quit", &[], "Quit Miniphant", "Miniphantを終了"),

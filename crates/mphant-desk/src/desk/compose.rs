@@ -25,8 +25,8 @@ const TYPING: Duration = Duration::from_millis(500);
 #[derive(Debug, Clone)]
 pub(super) struct Draft {
     pub editor: Editor,
-    /// Names and paths of files that go along.
-    files: Vec<(String, String)>,
+    /// They go along.
+    files: Vec<Attachment>,
     /// What was sent before, the last one last.
     sent: Vec<String>,
     /// Which of the messages before it shows, from the last one, the text of
@@ -69,15 +69,43 @@ impl Default for Draft {
 #[derive(Serialize, Deserialize)]
 pub(super) struct SavedDraft {
     text: String,
-    files: Vec<(String, String)>,
+    files: Vec<SavedFile>,
     sent: Vec<String>,
+}
+
+/// The size came later: versions up to 0.1.7 wrote the name and the path.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum SavedFile {
+    Sized(String, String, Option<u64>),
+    Named(String, String),
+}
+
+impl From<SavedFile> for Attachment {
+    fn from(saved: SavedFile) -> Self {
+        match saved {
+            SavedFile::Sized(name, path, size) => Self::new(name, path, size),
+            SavedFile::Named(name, path) => Self::new(name, path, None),
+        }
+    }
+}
+
+impl Attachment {
+    fn new(name: String, path: String, size: Option<u64>) -> Self {
+        Self {
+            picture: icon::is_picture(&name),
+            name,
+            path,
+            size,
+        }
+    }
 }
 
 impl From<SavedDraft> for Draft {
     fn from(saved: SavedDraft) -> Self {
         Self {
             editor: Editor::new(&saved.text),
-            files: saved.files,
+            files: saved.files.into_iter().map(Into::into).collect(),
             sent: saved.sent,
             ..Self::default()
         }
@@ -94,7 +122,11 @@ impl Draft {
         let keeps = !self.is_empty() || !self.sent.is_empty();
         keeps.then(|| SavedDraft {
             text: self.editor.whole(),
-            files: self.files.clone(),
+            files: self
+                .files
+                .iter()
+                .map(|file| SavedFile::Sized(file.name.clone(), file.path.clone(), file.size))
+                .collect(),
             sent: self.sent.clone(),
         })
     }
@@ -125,14 +157,17 @@ impl Desk {
         self.respond(true, out)
     }
 
-    /// A file the user pasted, dropped or chose is on the hub's machine.
-    pub fn attached(&mut self, window: WindowId, name: &str, path: &str) {
+    /// A file the user pasted, dropped or chose is on the hub's machine, at
+    /// `path` and `size` bytes long.
+    pub fn attached(&mut self, window: WindowId, name: &str, path: &str, size: u64) {
         let is_own = self.panes.get(&window).is_some_and(|p| self.writes_own(p));
         if let Some(draft) = self.draft_mut(window) {
             if is_own {
                 draft.editor.write(&format!("{path} "));
             } else {
-                draft.files.push((name.into(), path.into()));
+                draft
+                    .files
+                    .push(Attachment::new(name.into(), path.into(), Some(size)));
             }
         }
         self.tidy();
@@ -427,7 +462,9 @@ impl Desk {
 
     /// The keyboard goes to the composer, to write.
     pub(super) fn write_here(&mut self) {
-        self.pane_mut().reading = false;
+        let pane = self.pane_mut();
+        pane.reading = false;
+        pane.marked = false;
         if let Some(draft) = self.draft_here() {
             draft.editor.insert_near();
         }
@@ -477,6 +514,9 @@ impl Desk {
         let Some(draft) = self.draft_here() else {
             return true;
         };
+        if key.is(Code::Backspace) && draft.editor.is_empty() && draft.files.pop().is_some() {
+            return true;
+        }
         let is_insert = draft.editor.is_insert();
         let taken = if is_insert {
             self.insert_key(key, out)
@@ -746,7 +786,7 @@ impl Desk {
             return;
         };
         let written = draft.editor.whole().trim().to_string();
-        let files: Vec<String> = draft.files.drain(..).map(|(_, path)| path).collect();
+        let files: Vec<String> = draft.files.drain(..).map(|file| file.path).collect();
         // A command has to stand first to be one.
         let is_command = written.starts_with(['/', '!']);
         let mut parts = files;
@@ -902,12 +942,10 @@ impl Desk {
                 let shift = u32::from(name.starts_with('/'));
                 let order = (name != offering.word, -found.score);
                 let row = PickerRow {
-                    group: String::new(),
                     text: name,
                     detail,
                     matched: found.at.into_iter().map(|at| at + shift).collect(),
-                    status: None,
-                    icon: None,
+                    ..PickerRow::default()
                 };
                 Some((order, row))
             })
@@ -950,14 +988,12 @@ impl Desk {
         offering.rows = found
             .into_iter()
             .map(|Found { path, .. }| PickerRow {
-                group: String::new(),
                 icon: Some(icon::file(&path).into()),
                 matched: fuzzy::find(query, &path)
                     .map(|found| found.at)
                     .unwrap_or_default(),
                 text: path,
-                detail: String::new(),
-                status: None,
+                ..PickerRow::default()
             })
             .collect();
         offering.chosen = 0;
@@ -1371,7 +1407,7 @@ impl Desk {
             selected: draft.editor.selected(),
             insert: draft.editor.is_insert(),
             placeholder,
-            attachments: draft.files.iter().map(|(name, _)| name.clone()).collect(),
+            attachments: draft.files.clone(),
             about,
             working: self.works(pane),
             offers: draft

@@ -1,5 +1,7 @@
 //! The cursor in a conversation, and in the steps of an agent alone.
 
+use std::time::Instant;
+
 use super::run::Where;
 use super::{Desk, Pane};
 use crate::reader::Search;
@@ -113,6 +115,7 @@ impl Desk {
     fn go_to_spot(&mut self, spot: Spot, out: &mut Vec<Effect>) {
         let window = self.layout.focus();
         self.put(window, spot);
+        self.pane_mut().marked = true;
         if let Some(blocks) = self.talk_blocks(self.pane()) {
             let seq = spot.seq(blocks);
             out.push(Effect::Reveal { window, seq });
@@ -130,11 +133,17 @@ impl Desk {
         // The line over the steps and the first of them have one number.
         let to = spots.iter().rfind(|spot| spot.seq(blocks) == seq);
         let Some(&to) = to else { return };
-        let here = self.spot(pane, &spots).map(|at| spots[at].block);
-        if pane.leaving && here == Some(to.block) {
+        let here = self.spot(pane, &spots).map(|at| spots[at]);
+        if pane.leaving && here.is_some_and(|here| here.block == to.block) {
             return;
         }
         self.put(window, to);
+        // Scrolling took the cursor along: that marks nothing.
+        if here != Some(to)
+            && let Some(pane) = self.panes.get_mut(&window)
+        {
+            pane.marked = false;
+        }
     }
 
     // ── What the hub says ──────────────────────────────────────────────
@@ -248,6 +257,7 @@ impl Desk {
             "read.page_up" => out.push(scroll(Scroll::HalfPages(-by * 2))),
             "read.top" => {
                 self.put(window, spots[0]);
+                self.pane_mut().marked = true;
                 out.push(scroll(Scroll::Top));
             }
             "read.bottom" => self.go_to_end(out),
@@ -256,7 +266,10 @@ impl Desk {
                 let mut after = starts.into_iter().filter(|start| *start > at);
                 match after.nth(times as usize - 1) {
                     Some(to) => self.go_to_spot(spots[to], out),
-                    None => self.go_to_end(out),
+                    None => {
+                        self.go_to_end(out);
+                        self.pane_mut().marked = true;
+                    }
                 }
             }
             "read.previous_message" | "read.previous_paragraph" => {
@@ -270,10 +283,15 @@ impl Desk {
             "read.next_match" | "read.previous_match" => self.match_again(command, count, out),
             "read.copy" | "read.copy_line" => {
                 let text = self.text_of(here);
+                self.copied = Some((window, Instant::now()));
                 self.copy(text, out);
             }
             "read.copy_code" => self.copy_code(here, times as usize, out),
-            "read.toggle_fold" | "read.open" => self.fold(None, out),
+            "read.open" => match self.file_of(here, times as usize) {
+                Some(path) => self.open_beside(path, out),
+                None => self.fold(None, out),
+            },
+            "read.toggle_fold" => self.fold(None, out),
             "read.unfold" => self.fold(Some(false), out),
             "read.fold" => self.fold(Some(true), out),
             "read.unfold_all" => {
@@ -300,6 +318,7 @@ impl Desk {
         let pane = self.pane_mut();
         pane.block = None;
         pane.step = None;
+        pane.marked = false;
         out.push(Effect::Scroll {
             window,
             by: Scroll::Bottom,
@@ -397,6 +416,13 @@ impl Desk {
         }
     }
 
+    /// A file sent with a message, by its number.
+    fn file_of(&self, spot: Spot, number: usize) -> Option<String> {
+        let (block, _) = self.block_and_step(spot)?;
+        let last = block.files.len().checked_sub(1)?;
+        Some(block.files[(number - 1).min(last)].clone())
+    }
+
     /// The file a step read or changed.
     fn open_file(&mut self, spot: Spot, place: Where, out: &mut Vec<Effect>) {
         let session = self.pane().content.session().cloned();
@@ -477,13 +503,16 @@ impl Desk {
         pane.reading = true;
         pane.block = Some(seq);
         pane.step = None;
+        pane.marked = false;
         if fold {
             self.fold(None, out);
         }
     }
 
     pub(super) fn click_step(&mut self, seq: u64, open: bool, out: &mut Vec<Effect>) {
-        self.pane_mut().reading = true;
+        let pane = self.pane_mut();
+        pane.reading = true;
+        pane.marked = false;
         let blocks = self.talk_blocks(self.pane()).unwrap_or_default();
         let spots = self.spots(self.pane());
         let spot = spots
@@ -577,6 +606,7 @@ impl Desk {
             self.pane_mut().unfolded.push(seq);
         }
         self.put(self.layout.focus(), to);
+        self.pane_mut().marked = true;
         Some(wrapped)
     }
 }

@@ -1,6 +1,9 @@
 //! Reading: a text, a conversation, a frozen shell and the sidebar's list.
 //! What each command does is told in [`crate::reader`].
 
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
 use super::run::Where;
 use super::{Content, Desk, Land};
 use crate::key::written;
@@ -441,14 +444,16 @@ impl Desk {
             LineKind::Heading,
         )];
         let mut last = "";
-        for spec in command::ALL.iter() {
+        for spec in command::ALL {
             let family = spec.name.split('.').next().unwrap_or_default();
-            if spec.reads() && last != family {
+            if last != family {
                 lines.push(TextLine::default());
-                let title = self.tr("In a text or a conversation", "テキストと会話の中");
-                lines.push(line(title.into(), LineKind::Heading));
-            } else if last != family {
-                lines.push(TextLine::default());
+                if spec.reads() {
+                    lines.push(heading("In a text or a conversation", "テキストと会話の中"));
+                } else {
+                    let name = command::family(family, self.japanese);
+                    lines.push(painted(&[(name, 0, Some(Paint::Group))]));
+                }
             }
             last = family;
             let keys: Vec<String> = self
@@ -457,15 +462,52 @@ impl Desk {
                 .into_iter()
                 .map(written)
                 .collect();
-            let keys = keys.join("  ");
-            let title = spec.title(self.japanese);
-            lines.push(line(
-                format!("{:<26}{keys:<34}{title}", spec.name),
-                LineKind::Plain,
-            ));
+            lines.push(painted(&[
+                (&keys.join("  "), KEYS, Some(Paint::Key)),
+                (spec.title(self.japanese), TITLES, None),
+                (spec.name, 0, Some(Paint::Command)),
+            ]));
+        }
+        // `]]` goes from one part to the next.
+        for line in &mut lines {
+            if line.spans.iter().any(|span| span.paint == Paint::Heading) {
+                line.kind = LineKind::Heading;
+            }
         }
         Text { lines, line: 0 }
     }
+}
+
+/// How many cells the keys and what they do take in the list of keys.
+const KEYS: usize = 28;
+const TITLES: usize = 46;
+
+/// A line of columns: the text of each, how many cells it takes with the
+/// space after it, and what it is painted as.
+fn painted(columns: &[(&str, usize, Option<Paint>)]) -> TextLine {
+    let mut line = TextLine::default();
+    let mut at = 0;
+    for (text, cells, paint) in columns {
+        let end = at + text.graphemes(true).count() as u32;
+        if let Some(paint) = *paint
+            && end > at
+        {
+            line.spans.push(Span {
+                start: at,
+                end,
+                paint,
+            });
+        }
+        // Two columns never touch.
+        let gap = match cells {
+            0 => 0,
+            cells => cells.saturating_sub(text.width()).max(2),
+        };
+        line.text.push_str(text);
+        line.text.extend(std::iter::repeat_n(' ', gap));
+        at = end + gap as u32;
+    }
+    line
 }
 
 /// A place in a text as the status line tells it.

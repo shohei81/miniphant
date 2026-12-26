@@ -383,9 +383,16 @@ fn files_go_along_with_the_message() {
         app.clicks(Click::Attach { window: 1 }),
         [Effect::Attach { window: 1 }]
     );
-    app.desk.attached(1, "a.png", "/tmp/up/a.png");
-    app.desk.attached(1, "b.png", "/tmp/up/b.png");
-    assert_eq!(app.composer().attachments, ["a.png", "b.png"]);
+    app.desk.attached(1, "a.png", "/tmp/up/a.png", 2048);
+    app.desk.attached(1, "b.png", "/tmp/up/b.png", 10);
+    let first = Attachment {
+        name: "a.png".into(),
+        path: "/tmp/up/a.png".into(),
+        picture: true,
+        size: Some(2048),
+    };
+    assert_eq!(app.composer().attachments.len(), 2);
+    assert_eq!(app.composer().attachments[0], first);
     app.clicks(Click::Detach {
         window: 1,
         index: 0,
@@ -393,7 +400,59 @@ fn files_go_along_with_the_message() {
     app.keys("i");
     app.writes("what is this?");
     assert_eq!(app.keys("<CR>"), [send("/tmp/up/b.png\nwhat is this?")]);
-    assert_eq!(app.composer().attachments, Vec::<String>::new());
+    assert_eq!(app.composer().attachments, []);
+}
+
+#[test]
+fn backspace_in_the_empty_field_takes_the_last_file_back() {
+    let mut app = App::writing();
+    app.desk.attached(1, "a.png", "/tmp/up/a.png", 1);
+    app.desk.attached(1, "b.pdf", "/tmp/up/b.pdf", 1);
+    app.writes("x");
+    app.got();
+    app.keys("<BS>");
+    assert_eq!(app.got(), "1: <BS>", "there is text to delete first");
+    app.desk.written(1, "", 0);
+    app.keys("<BS>");
+    let names = |app: &App| -> Vec<String> {
+        let files = app.composer().attachments.into_iter();
+        files.map(|file| file.name).collect()
+    };
+    assert_eq!(names(&app), ["a.png"]);
+    app.keys("<BS>");
+    assert_eq!(names(&app), Vec::<String>::new());
+    app.keys("<BS>");
+    assert_eq!(app.got(), "1: <BS>", "it is the field's again");
+}
+
+#[test]
+fn a_file_opens_beside_the_conversation() {
+    let mut app = App::writing();
+    let open = |path: &str| Click::Attachment {
+        window: 1,
+        path: path.into(),
+    };
+    app.clicks(open("/tmp/up/a.png"));
+    assert_eq!(app.views(), ["1 chat", "file /tmp/up/a.png*"]);
+    app.clicks(open("/tmp/up/b.png"));
+    assert_eq!(app.views(), ["1 chat", "file /tmp/up/b.png*"]);
+}
+
+#[test]
+fn drafts_with_files_come_back_those_of_older_versions_too() {
+    let mut app = App::writing();
+    app.desk.attached(1, "a.png", "/tmp/up/a.png", 7);
+    let saved = app.desk.save();
+    let size = |saved: &str| {
+        let desk = Desk::new(Some(saved));
+        let draft = desk.drafts[&mac("1")].saved();
+        serde_json::to_string(&draft).unwrap()
+    };
+    let now = r#"["a.png","/tmp/up/a.png",7]"#;
+    assert!(size(&saved).contains(now));
+    let older = saved.replace(now, r#"["a.png","/tmp/up/a.png"]"#);
+    assert_ne!(older, saved);
+    assert!(size(&older).contains(r#"["a.png","/tmp/up/a.png",null]"#));
 }
 
 #[test]

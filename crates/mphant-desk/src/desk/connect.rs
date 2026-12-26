@@ -478,8 +478,8 @@ impl Desk {
                 text: text.into(),
                 detail: detail.into(),
                 matched,
-                status: None,
                 icon: Some(icon.into()),
+                ..PickerRow::default()
             },
             go: Go::Add(to),
         };
@@ -542,10 +542,7 @@ impl Desk {
                     "近くのマシンを探しています…",
                 )
                 .into(),
-            detail: String::new(),
-            matched: Vec::new(),
-            status: None,
-            icon: None,
+            ..PickerRow::default()
         })
     }
 

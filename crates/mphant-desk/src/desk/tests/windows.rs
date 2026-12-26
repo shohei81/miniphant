@@ -269,6 +269,8 @@ fn a_shell_starts_in_the_folder_of_the_session() {
         cwd: "/Users/me/repo/miniphant".into(),
         harness: None,
         vim: false,
+        model: None,
+        effort: None,
     };
     assert_eq!(app.effects, [start]);
     assert_eq!(app.views(), ["1", "starting*"]);
@@ -457,6 +459,27 @@ fn the_sidebar_is_left_of_all_windows() {
     app.runs("window.left");
     app.runs("window.left");
     assert!(!app.shown().sidebar.focused, "it is not there");
+}
+
+#[test]
+fn a_sidebar_at_the_right_is_right_of_all_windows() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    let written = match app.runs("sidebar.side") {
+        [Effect::WriteConfig(text)] => text.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert!(written.contains("\nsidebar = \"right\"\n"), "{written}");
+    assert!(app.shown().sidebar.right);
+    app.keys("<C-w>v<C-w>h<C-w>h");
+    assert!(!app.shown().sidebar.focused);
+    app.keys("<C-w>l<C-w>l");
+    assert!(app.shown().sidebar.focused);
+    app.keys("<C-w>l");
+    assert!(app.shown().sidebar.focused, "there is nothing beyond it");
+    app.keys("<C-w>h");
+    assert!(!app.shown().sidebar.focused);
+    app.runs("sidebar.side");
+    assert!(!app.shown().sidebar.right);
 }
 
 #[test]

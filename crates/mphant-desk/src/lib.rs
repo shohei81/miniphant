@@ -35,6 +35,7 @@ pub mod command;
 pub mod config;
 mod desk;
 mod editor;
+mod file;
 mod fuzzy;
 pub mod icon;
 pub mod key;
@@ -45,13 +46,19 @@ pub mod palette;
 mod pending;
 mod picker;
 pub mod reader;
+mod settings;
 pub mod steps;
+mod themes;
 
 pub use command::CommandInfo;
 pub use config::Options;
 pub use desk::Desk;
 pub use key::{Code, Key};
-pub use palette::{Palette, TerminalColors};
+pub use palette::{Look, Palette, TerminalColors, TerminalLook};
+pub use settings::{
+    Setting, SettingChoice, SettingGroup, SettingKind, SettingPage, SettingValue, Settings,
+};
+pub use themes::{Swatch, ThemeChoice, ThemeFamily, theme_families};
 
 use serde::{Deserialize, Serialize};
 
@@ -168,8 +175,6 @@ pub struct AgentField {
     pub about: Vec<String>,
     /// What it does, while it works.
     pub activity: Option<String>,
-    /// The rows of the answer it is writing.
-    pub writing: Option<Rows>,
 }
 
 /// A command an agent knows.
@@ -285,18 +290,64 @@ pub enum Status {
 pub struct StartOptions {
     /// The home folder there, shown as `~`.
     pub home: String,
-    /// The installed harnesses.
+    /// Those that can be used first.
     pub harnesses: Vec<Harness>,
     /// The likeliest first.
     pub folders: Vec<Folder>,
+    /// More of the harnesses is on its way.
+    pub more: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Harness {
     /// e.g. `claude`.
     pub name: String,
     /// e.g. `Claude Code`.
     pub title: String,
+    pub state: HarnessState,
+    /// How the user is signed in, in two or three words, e.g. `Claude Max`.
+    pub account: Option<String>,
+    /// Empty when it names none, or has not yet.
+    pub models: Vec<Model>,
+    /// The [`Model::id`] it uses when none is chosen.
+    pub model: Option<String>,
+    /// The effort it uses then, when that is not the model's own.
+    pub effort: Option<String>,
+    /// Why no model can be chosen, in a sentence.
+    pub detail: Option<String>,
+    /// What it needs before it can be used, when the hub can do that.
+    pub set_up: Option<SetUpStep>,
+}
+
+/// Whether a session can be started with a harness.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum HarnessState {
+    #[default]
+    Ready,
+    SignedOut,
+    NotInstalled,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Model {
+    /// What the harness is given.
+    pub id: String,
+    /// e.g. `Opus 5.6`.
+    pub title: String,
+    /// Quieter: what tells it from the others.
+    pub detail: String,
+    /// The efforts it can be given, the lowest first; none when it has no
+    /// such choice.
+    pub efforts: Vec<String>,
+    /// The one it uses when none is chosen.
+    pub effort: Option<String>,
+}
+
+/// What a harness needs before it can be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SetUpStep {
+    Install,
+    SignIn,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -332,6 +383,36 @@ pub struct TextLine {
     /// Lines a file's changes add and remove, for its heading; not in `text`.
     pub added: Option<u32>,
     pub removed: Option<u32>,
+    /// Pieces of `text` in colours of their own, from left to right.
+    pub spans: Vec<Span>,
+}
+
+/// A piece of a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    /// In characters (grapheme clusters).
+    pub start: u32,
+    /// Up to but not including.
+    pub end: u32,
+    pub paint: Paint,
+}
+
+/// What a piece of a line is, which decides its colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Paint {
+    /// In bold.
+    Heading,
+    /// Keys to press: the accent.
+    Key,
+    /// A family of commands: the second hue, [`Palette::magenta`].
+    Group,
+    /// The name of a command: quiet.
+    Command,
+    /// A mode, in the colour of its label in the status line.
+    ModeNormal,
+    ModeInsert,
+    ModeVisual,
+    ModeProgram,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -382,6 +463,8 @@ pub struct Block {
     pub took_ms: Option<u64>,
     /// The code blocks in it, for `yc`.
     pub code: Vec<String>,
+    /// The paths of the files sent with it, as [`View::File`] takes them.
+    pub files: Vec<String>,
 }
 
 /// Something an agent did.
@@ -565,6 +648,12 @@ pub enum Click {
         window: WindowId,
         index: u32,
     },
+    /// On a file of the composer or of a message, by its path: opens it in a
+    /// window beside the conversation.
+    Attachment {
+        window: WindowId,
+        path: String,
+    },
     CloseWindow {
         window: WindowId,
     },
@@ -589,6 +678,11 @@ pub enum Click {
     /// On a row of the picker.
     Pick {
         index: u32,
+    },
+    /// On a choice of [`Picker::strip`]: lists what it can be instead, as its
+    /// key does.
+    Strip {
+        part: StripPart,
     },
     /// Beside the picker or the sheet: closes it.
     Away,
@@ -695,6 +789,18 @@ pub enum Effect {
         harness: Option<String>,
         /// Start the harness's text field in its Vim mode.
         vim: bool,
+        /// A [`Model::id`] and one of its efforts; none for the harness's own
+        /// choice.
+        model: Option<String>,
+        effort: Option<String>,
+    },
+    /// Opens a session that installs a harness or signs the user in to it,
+    /// then [`Desk::opened`] or [`Desk::failed`] with the same `window`.
+    SetUpAgent {
+        window: WindowId,
+        machine: String,
+        harness: String,
+        step: SetUpStep,
     },
     /// Ends the session.
     Close(SessionRef),
@@ -763,8 +869,13 @@ pub enum Effect {
     Copy(String),
     /// Opens the configuration file in the user's editor.
     OpenConfig,
+    /// Writes the configuration file, which has this text now. It counts
+    /// already.
+    WriteConfig(String),
     /// Opens the app's own settings.
     Settings,
+    /// Shows the page of the first start.
+    Welcome,
     /// Asks the machine's hub to invite a device, then [`Desk::invited`] or
     /// [`Desk::invite_failed`] with the same `ask`.
     Invite {
@@ -909,6 +1020,9 @@ pub struct Window {
     /// The step of that block the cursor is on, by its `seq`; none when it is
     /// on the block itself.
     pub step: Option<u64>,
+    /// Whether to draw where the cursor is in a conversation: the user went
+    /// there with a key, or has just copied it.
+    pub marked: bool,
     /// The blocks that are unfolded, by their `seq`. Those that cannot be
     /// folded are not among them.
     pub unfolded: Vec<u64>,
@@ -931,8 +1045,6 @@ pub struct Window {
     pub question: Option<QuestionCard>,
     /// What the agent does, while it works.
     pub activity: Option<String>,
-    /// The last rows of the answer it is writing, to show under the messages.
-    pub live: Option<Rows>,
     /// The agent's terminal over the conversation.
     pub popup: Option<Popup>,
 }
@@ -966,13 +1078,25 @@ pub struct Composer {
     /// The native field has the keyboard; else draw a block cursor.
     pub insert: bool,
     pub placeholder: String,
-    /// The names of the files that go with the message.
-    pub attachments: Vec<String>,
+    /// The files that go with the message.
+    pub attachments: Vec<Attachment>,
     /// The agent's title, then what it says of itself.
     pub about: Vec<String>,
     /// The agent works: the button stops it while the field is empty.
     pub working: bool,
     pub offers: Option<Offers>,
+}
+
+/// A file that goes with a message.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Attachment {
+    pub name: String,
+    /// On the machine of the session.
+    pub path: String,
+    /// It can be shown as a picture.
+    pub picture: bool,
+    /// In bytes, when known.
+    pub size: Option<u64>,
 }
 
 /// The agent's commands, or files, over the composer.
@@ -1046,6 +1170,8 @@ pub struct Divider {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Sidebar {
     pub visible: bool,
+    /// It stands at the right of the windows, mirrored.
+    pub right: bool,
     pub focused: bool,
     /// The session the cursor is on; the focused window's while the sidebar
     /// does not have the keyboard.
@@ -1116,11 +1242,6 @@ pub struct Prompt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picker {
     pub title: String,
-    /// What stands before the query and is no part of it: the agent a new
-    /// session runs, e.g. `omp`.
-    pub lead: String,
-    /// The agent's mark.
-    pub lead_icon: Option<String>,
     /// The field's text. The app sets it when it differs from what the
     /// field has: `<Tab>` completes and `<C-w>` takes a folder away.
     pub query: String,
@@ -1138,6 +1259,34 @@ pub struct Picker {
     /// and the rows stay, with a spinner in place of the icon of the `chosen`
     /// one; every other state is drawn instead of them.
     pub connect: Option<Connect>,
+    /// What a new session runs, to draw below the rows; empty in every other
+    /// picker.
+    pub strip: Vec<StripItem>,
+}
+
+/// One of the choices a new session starts with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StripItem {
+    pub part: StripPart,
+    pub icon: Option<String>,
+    /// e.g. `Claude Code`.
+    pub text: String,
+    /// In symbols, to draw, e.g. `⌃A`.
+    pub key: String,
+    /// The rows are what it can be.
+    pub open: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StripPart {
+    /// `<C-a>`
+    Agent,
+    /// `<C-o>`
+    Model,
+    /// `<C-e>`
+    Effort,
+    /// `<C-r>`
+    Machine,
 }
 
 /// A machine that is being added.
@@ -1273,7 +1422,7 @@ pub struct RequestCard {
     pub more: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PickerRow {
     /// What heads this row and those after it that have the same; drawn where
     /// it changes. Empty for none.
@@ -1286,8 +1435,16 @@ pub struct PickerRow {
     /// A session's, drawn as the sidebar draws it.
     pub status: Option<Status>,
     pub icon: Option<String>,
+    /// It is the choice in force, to mark with a tick.
+    pub current: bool,
+    /// Drawn quietly: an agent that cannot be used yet.
+    pub quiet: bool,
+    /// What `<CR>` does with it first, e.g. `Sign in`.
+    pub action: Option<String>,
 }
 
+/// `shown` is drawn as [`Paint::Key`], `text` as [`Paint::Group`] when more
+/// keys follow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hint {
     /// Only what is still to be typed, as Vim writes keys, e.g. `<C-w>`.
@@ -1318,4 +1475,6 @@ pub struct Line {
     /// See [`TextLine::added`].
     pub added: Option<u32>,
     pub removed: Option<u32>,
+    /// See [`TextLine::spans`].
+    pub spans: Vec<Span>,
 }

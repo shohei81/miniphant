@@ -17,11 +17,26 @@
 # view = "chat"
 
 [appearance]
-# "terminal" takes the colours of your terminal's theme, "miniphant" the app's own.
+# "terminal" takes the colours of your terminal's theme, "miniphant" the app's
+# own. Or a theme: "Tokyo Night", "Catppuccin", "Gruvbox", "Rosé Pine",
+# "Everforest", "Solarized", "GitHub", "One", "Ayu", "Kanagawa", "Nord", "Dracula".
 # colors = "terminal"
 
 # "system", "light" or "dark".
 # theme = "system"
+
+# How solid the window is, from 0 to 1, and how far what is behind it is
+# blurred: 0 not at all, 20 well. While they are not set they are as in Ghostty,
+# and so is the font.
+# opacity = 1.0
+# blur = 0
+
+# The font of the terminals, of code and of texts, and its size in points.
+# font = "Menlo"
+# font_size = 13
+
+# The side the sidebar is on, "left" or "right".
+# sidebar = "left"
 
 [shell]
 # What <Esc> does at a shell's prompt: "normal" gives the keyboard to the app,

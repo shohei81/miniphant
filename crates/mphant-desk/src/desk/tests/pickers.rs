@@ -1,6 +1,7 @@
 //! New sessions, and finding things.
 
 use super::*;
+use crate::StripPart;
 
 fn start(app: &App) -> (String, String, Option<String>, WindowId) {
     match &app.effects[..] {
@@ -42,7 +43,7 @@ fn lists(app: &mut App, path: &str, folders: &[&str]) {
 fn an_empty_query_offers_this_folder_and_then_the_known_ones() {
     let mut app = new_agent();
     let picker = app.picker();
-    assert_eq!((picker.lead.as_str(), picker.query.as_str()), ("omp", ""));
+    assert_eq!(picker.query, "");
     assert_eq!(
         folders(&app),
         ["~/repo/miniphant", "~/repo/site", "~/書類/議事録"]
@@ -71,77 +72,6 @@ fn a_word_finds_a_known_folder() {
     assert_eq!(folders(&app), Vec::<String>::new());
     assert_eq!(app.keys("<CR>"), []);
     assert_eq!(app.mode(), Mode::Pick);
-}
-
-#[test]
-fn a_first_word_changes_the_agent_and_is_remembered() {
-    let mut app = new_agent();
-    app.types("cl");
-    assert_eq!(app.picker().lead, "omp");
-    app.types("cl ");
-    let picker = app.picker();
-    assert_eq!(
-        (picker.lead.as_str(), picker.query.as_str()),
-        ("Claude Code", "")
-    );
-    // Both `claude` and `codex` begin so.
-    app.types("c ");
-    assert_eq!(app.picker().query, "c ");
-    app.types("cod site");
-    let picker = app.picker();
-    assert_eq!(
-        (picker.lead.as_str(), picker.query.as_str()),
-        ("Codex", "site")
-    );
-    app.keys("<CR>");
-    assert_eq!(start(&app).2.as_deref(), Some("codex"));
-    app.desk.opened(1, mac("9"));
-
-    let mut app = App::from(Desk::new(Some(&app.desk.save())));
-    app.runs("agent.new");
-    assert_eq!(app.picker().lead, "Codex");
-}
-
-#[test]
-fn backspace_in_the_empty_field_brings_the_usual_agent_back() {
-    let mut app = new_agent();
-    app.types("cl ");
-    app.keys("<BS>");
-    assert_eq!(app.picker().lead, "omp");
-    app.keys("<BS>");
-    assert_eq!(app.got(), "field: <BS>");
-}
-
-#[test]
-fn a_name_and_a_colon_change_the_machine() {
-    let mut app = new_agent();
-    app.types("lab:");
-    let picker = app.picker();
-    assert_eq!(
-        (picker.title.as_str(), picker.query.as_str()),
-        ("New session on lab", "")
-    );
-    assert!(picker.busy, "it has not told its folders yet");
-    app.desk.set_start_options(
-        "m2",
-        StartOptions {
-            home: "/home/me".into(),
-            harnesses: vec![Harness {
-                name: "codex".into(),
-                title: "Codex".into(),
-            }],
-            folders: vec![Folder {
-                path: "/home/me/train".into(),
-                used_at: None,
-            }],
-        },
-    );
-    assert_eq!(app.picker().lead, "Codex");
-    assert_eq!(folders(&app), ["~/train"]);
-    app.keys("<CR>");
-    let (machine, cwd, harness, _) = start(&app);
-    assert_eq!((machine.as_str(), cwd.as_str()), ("m2", "/home/me/train"));
-    assert_eq!(harness.as_deref(), Some("codex"));
 }
 
 #[test]
@@ -257,7 +187,7 @@ fn a_path_typed_before_the_machine_told_its_home_still_counts() {
     app.desk.set_start_options("m1", options());
     lists(&mut app, "~", &["repo"]);
     assert_eq!(folders(&app), ["~/repo"]);
-    assert_eq!(app.picker().lead, "omp");
+    assert_eq!(app.picker().strip[0].text, "omp");
 }
 
 #[test]
@@ -398,12 +328,11 @@ fn text_in_files_opens_at_its_line() {
         }],
     );
     let row = PickerRow {
-        group: String::new(),
         text: "新しい会話を始める".into(),
         detail: "docs/a.md:3".into(),
         matched: vec![3, 4],
-        status: None,
         icon: Some("file-text".into()),
+        ..PickerRow::default()
     };
     assert_eq!(app.picker().rows, [row]);
     app.keys("<C-v>");

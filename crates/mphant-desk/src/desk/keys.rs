@@ -10,6 +10,8 @@ use crate::reader::Step;
 use crate::{Effect, InputArea, Response, SessionRef, TerminalInfo, Typing, WindowId};
 
 /// How long the keys after `<Esc>` wait for the hub to say that the agent is
+/// How long a message is marked after it was copied.
+const COPIED: Duration = Duration::from_millis(600);
 /// in Normal mode.
 const SETTLE: Duration = Duration::from_millis(400);
 /// How long the desk trusts its own word that an agent is in Insert mode.
@@ -123,6 +125,8 @@ enum Timer {
     AskAgain(SessionRef),
     /// A code is out of date.
     Invite,
+    /// What was copied has been marked for long enough.
+    Copied,
 }
 
 impl Desk {
@@ -586,6 +590,9 @@ impl Desk {
         if let Some(at) = self.invite_ends() {
             timers.push((at, Timer::Invite));
         }
+        if let Some((_, since)) = self.copied {
+            timers.push((since + COPIED, Timer::Copied));
+        }
         if let Some((_, since)) = &self.confirm {
             timers.push((*since + CONFIRM, Timer::Confirm));
         }
@@ -638,6 +645,7 @@ impl Desk {
             }
             Timer::Find => self.find(out),
             Timer::Invite => self.invite_ended(),
+            Timer::Copied => self.copied = None,
             Timer::Assumed(session) => {
                 if let Some(terminal) = self.terminals.get_mut(&session) {
                     terminal.assumed = None;

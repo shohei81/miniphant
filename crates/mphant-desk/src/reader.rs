@@ -593,6 +593,7 @@ impl Reader {
                     detail: line.detail.clone(),
                     added: line.added,
                     removed: line.removed,
+                    spans: line.spans.clone(),
                     text: line.text.clone(),
                     gutter: line.gutter.clone(),
                     kind: line.kind,

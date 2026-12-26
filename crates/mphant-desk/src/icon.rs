@@ -46,6 +46,16 @@ pub const fn machine(here: bool) -> &'static str {
 
 pub const FOLDER: &str = "folder";
 
+const PICTURES: [&str; 10] = [
+    "png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "bmp", "tif", "tiff",
+];
+
+/// Whether an app can show the file as a picture, by its name.
+pub(crate) fn is_picture(name: &str) -> bool {
+    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+    PICTURES.contains(&&*ending.to_lowercase())
+}
+
 /// By the file's name.
 pub fn file(path: &str) -> &'static str {
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
@@ -58,8 +68,8 @@ pub fn file(path: &str) -> &'static str {
     match name.rsplit_once('.').map_or("", |(_, ending)| ending) {
         "pem" | "key" | "p12" | "gpg" | "asc" => "file-lock",
         "json" | "jsonc" | "json5" | "jsonl" | "ndjson" => "file-json",
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "heic" | "bmp" | "ico" | "icns"
-        | "tif" | "tiff" | "svg" => "file-image",
+        ending if PICTURES.contains(&ending) => "file-image",
+        "ico" | "icns" | "svg" => "file-image",
         "zip" | "tar" | "gz" | "tgz" | "xz" | "bz2" | "zst" | "7z" | "rar" | "jar" | "dmg"
         | "deb" | "rpm" | "apk" => "file-archive",
         "md" | "markdown" | "txt" | "rst" | "adoc" | "org" | "tex" | "pdf" | "rtf" | "doc"

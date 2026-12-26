@@ -5,9 +5,10 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use super::connect::PAUSE;
 use super::run::Where;
+use super::start::part_of;
 use super::{Asks, Content, Desk, Land, Over, Prompt, label};
 use crate::key::{Code, Key, symbols};
-use crate::picker::{Go, Kind, Picker, Row, Start, by_name, clean, completes, short, shorter};
+use crate::picker::{Go, Kind, Picker, Row, Start, by_name, clean, short, shorter};
 use crate::reader::Search;
 use crate::{
     Effect, Found, Harness, PickerRow, Position, Response, SessionRef, StartOptions, Status, View,
@@ -74,6 +75,9 @@ impl Desk {
             Some(Over::Picker(mut picker)) => {
                 if gives_up {
                     self.find_since = None;
+                    if self.leave_choices(&mut picker, out) {
+                        self.over = Some(Over::Picker(picker));
+                    }
                     return true;
                 }
                 if picker.came_at.take_if(|at| at.elapsed() < PAUSE).is_some() {
@@ -82,6 +86,11 @@ impl Desk {
                     return !key.cmd;
                 }
                 picker.came_at = None;
+                if let (Kind::Start(_), Some(part)) = (&picker.kind, part_of(key)) {
+                    self.choose_part(&mut picker, part, out);
+                    self.over = Some(Over::Picker(picker));
+                    return true;
+                }
                 let place = match key.code {
                     Code::Enter if key.is(Code::Enter) => Some(Where::Here),
                     Code::Char('v') if key == Key::ctrl('v') => Some(Where::Right),
@@ -111,9 +120,7 @@ impl Desk {
                     self.query(&mut picker, query, out);
                     true
                 } else {
-                    key.is(Code::Backspace)
-                        && picker.query.is_empty()
-                        && self.forget_lead(&mut picker, out)
+                    false
                 };
                 self.over = Some(Over::Picker(picker));
                 return taken;
@@ -324,25 +331,14 @@ impl Desk {
         first
     }
 
-    fn start_on(&self, machine: String, here: Option<&SessionRef>) -> Start {
+    pub(super) fn start_on(&self, machine: String, here: Option<&SessionRef>) -> Start {
         Start {
-            harness: self.harness_for(&machine, self.harness.as_deref()),
             here: here
                 .filter(|here| here.machine == machine)
                 .and_then(|here| self.info(here)?.cwd.clone()),
             machine,
             ..Start::default()
         }
-    }
-
-    /// The harness of that name, or the first there is.
-    fn harness_for(&self, machine: &str, name: Option<&str>) -> Option<Harness> {
-        let harnesses = &self.start_options.get(machine)?.harnesses;
-        harnesses
-            .iter()
-            .find(|harness| Some(harness.name.as_str()) == name)
-            .or(harnesses.first())
-            .cloned()
     }
 
     /// `~` until the machine has told.
@@ -353,13 +349,11 @@ impl Desk {
     }
 
     pub(super) fn start_options_changed(&mut self, machine: &str) {
-        let harness = self.harness_for(machine, self.harness.as_deref());
         let home = self.home(machine).to_string();
         if let Some(Over::Picker(picker)) = &mut self.over
             && let Kind::Start(start) = &mut picker.kind
             && start.machine == machine
         {
-            start.harness = start.harness.take().or(harness);
             start.listed = std::mem::take(&mut start.listed)
                 .into_iter()
                 .map(|(folder, names)| (from_home(&folder, &home), names))
@@ -402,16 +396,20 @@ impl Desk {
     fn query(&mut self, picker: &mut Picker, query: String, out: &mut Vec<Effect>) {
         picker.query = query;
         picker.chosen = 0;
-        if let Kind::Start(start) = &mut picker.kind {
-            picker.query = self.read_lead(start, &picker.query);
-        }
         self.list(picker, Some(out));
     }
 
     /// Fills the rows for the query. Folders not yet looked into are asked
     /// for through `out`.
-    fn list(&mut self, picker: &mut Picker, out: Option<&mut Vec<Effect>>) {
+    pub(super) fn list(&mut self, picker: &mut Picker, out: Option<&mut Vec<Effect>>) {
         match &mut picker.kind {
+            Kind::Start(start) if start.choosing.is_some() => {
+                picker.rows = self.choice_rows(start, &picker.query);
+                picker.ghost.clear();
+                let options = self.start_options.get(&start.machine);
+                // More than the default one may still come.
+                picker.busy = options.is_none_or(|options| options.more);
+            }
             Kind::Start(start) => {
                 let unknown = StartOptions {
                     home: "~".into(),
@@ -459,8 +457,10 @@ impl Desk {
     }
 
     /// The end of the name `<Tab>` would complete.
-    fn complete_quietly(&self, picker: &mut Picker) {
-        if let Kind::Start(start) = &picker.kind {
+    pub(super) fn complete_quietly(&self, picker: &mut Picker) {
+        if let Kind::Start(start) = &picker.kind
+            && start.choosing.is_none()
+        {
             let ghost = self
                 .start_options
                 .get(&start.machine)
@@ -476,75 +476,12 @@ impl Desk {
 
     fn complete(&mut self, picker: &mut Picker, out: &mut Vec<Effect>) {
         if let Kind::Start(start) = &picker.kind
+            && start.choosing.is_none()
             && let Some(options) = self.start_options.get(&start.machine)
             && let Some(query) = start.complete(picker, options)
         {
             self.query(picker, query, out);
         }
-    }
-
-    /// Takes a machine and a harness off the front of the query.
-    fn read_lead(&self, start: &mut Start, query: &str) -> String {
-        let mut query = query;
-        if let Some((name, rest)) = query.split_once(':')
-            && !name.is_empty()
-            && !name.contains(['/', '~'])
-            && let Some(machine) = self.machine_named(name)
-        {
-            if machine != start.machine {
-                let harness = start.harness.take().map(|harness| harness.name);
-                *start = self.start_on(machine, self.session_near().as_ref());
-                if let Some(harness) = harness {
-                    start.harness = self.harness_for(&start.machine, Some(&harness));
-                }
-            }
-            query = rest.trim_start();
-        }
-        if let Some((word, rest)) = query.split_once(char::is_whitespace)
-            && !word.is_empty()
-            && let Some(harness) = self.harness_named(&start.machine, word)
-        {
-            start.harness = Some(harness);
-            query = rest.trim_start();
-        }
-        query.into()
-    }
-
-    /// The one machine to start on whose name begins so.
-    fn machine_named(&self, name: &str) -> Option<String> {
-        let machines = self
-            .machines
-            .iter()
-            .filter(|machine| machine.connected && machine.control);
-        only(machines, name.trim(), |machine| {
-            [&machine.name, &machine.id]
-        })
-        .map(|machine| machine.id.clone())
-    }
-
-    fn harness_named(&self, machine: &str, word: &str) -> Option<Harness> {
-        let harnesses = self.start_options.get(machine)?.harnesses.iter();
-        only(harnesses, word, |harness| [&harness.name, &harness.title]).cloned()
-    }
-
-    /// `<BS>` in the empty field: what stands before it goes back to what it
-    /// was.
-    fn forget_lead(&mut self, picker: &mut Picker, out: &mut Vec<Effect>) -> bool {
-        let Kind::Start(start) = &mut picker.kind else {
-            return false;
-        };
-        let here = self.session_near();
-        let Some(machine) = self.start_machine(here.as_ref()) else {
-            return false;
-        };
-        let first = self.start_on(machine, here.as_ref());
-        if first.machine == start.machine && first.harness == start.harness {
-            return false;
-        }
-        *start = first;
-        picker.chosen = 0;
-        self.list(picker, Some(out));
-        true
     }
 
     // ── What is in the lists ───────────────────────────────────────────
@@ -585,12 +522,12 @@ impl Desk {
                 );
                 let row = Row {
                     shown: PickerRow {
-                        group: String::new(),
                         text,
                         detail,
                         matched: found.at,
                         status: Some(info.status),
                         icon: Some(icon::agent(info.agent.as_deref())),
+                        ..PickerRow::default()
                     },
                     go: Go::Session(session),
                 };
@@ -614,7 +551,6 @@ impl Desk {
                 let score = score.max()?;
                 let row = Row {
                     shown: PickerRow {
-                        group: String::new(),
                         text: title.into(),
                         detail: self
                             .keymap
@@ -623,8 +559,8 @@ impl Desk {
                             .map(|keys| symbols(keys, self.mac))
                             .unwrap_or_default(),
                         matched: by_title.map(|found| found.at).unwrap_or_default(),
-                        status: None,
                         icon: spec.icon().map(Into::into),
+                        ..PickerRow::default()
                     },
                     go: Go::Command(spec.name),
                 };
@@ -675,7 +611,6 @@ impl Desk {
                 let shown = if is_text {
                     let text = text.trim();
                     PickerRow {
-                        group: String::new(),
                         text: text.into(),
                         detail: match line {
                             Some(line) => format!("{path}:{line}"),
@@ -686,20 +621,19 @@ impl Desk {
                             .into_iter()
                             .flat_map(|(from, to)| from..to)
                             .collect(),
-                        status: None,
                         icon: Some(icon::file(&path).into()),
+                        ..PickerRow::default()
                     }
                 } else {
                     let matched = fuzzy::find(&picker.query, &path);
                     let matched = matched.map(|found| found.at).unwrap_or_default();
                     let (name, folder, matched) = by_name(&path, matched);
                     PickerRow {
-                        group: String::new(),
                         icon: Some(icon::file(&path).into()),
                         text: name.into(),
                         detail: folder.into(),
                         matched,
-                        status: None,
+                        ..PickerRow::default()
                     }
                 };
                 Row {
@@ -736,27 +670,8 @@ impl Desk {
         };
         self.find_since = None;
         match (row.go.clone(), &picker.kind) {
-            (Go::Folder(cwd), Kind::Start(start)) => {
-                let Some(harness) = &start.harness else {
-                    let name = self
-                        .machine(&start.machine)
-                        .map_or("", |machine| &machine.name);
-                    let problem = if self.japanese {
-                        format!("{name}にはエージェントが入っていません")
-                    } else {
-                        format!("There is no agent on {name}")
-                    };
-                    self.say(&problem, true);
-                    self.over = Some(Over::Picker(picker));
-                    return;
-                };
-                let harness = harness.name.clone();
-                let machine = start.machine.clone();
-                if let Some(window) = self.window_for(place) {
-                    self.harness = Some(harness.clone());
-                    self.start(window, machine, cwd, Some(harness), None, out);
-                }
-            }
+            (Go::Folder(cwd), Kind::Start(_)) => self.start_in(picker, cwd, place, out),
+            (Go::Choose(choice), _) => self.take_choice(picker, choice, out),
             (Go::Session(session), _) => self.go_to_session(session, place),
             (Go::File { path, line }, Kind::Files(session) | Kind::Text(session)) => {
                 let view = View::File {
@@ -794,27 +709,6 @@ impl Desk {
             content => content.session().or(pane.under.as_ref()).cloned(),
         }
     }
-}
-
-/// The one a word means: it is one of its names, or begins one of its names
-/// and none of another.
-fn only<'a, T>(
-    all: impl Iterator<Item = &'a T> + Clone,
-    word: &str,
-    names: impl Fn(&'a T) -> [&'a String; 2],
-) -> Option<&'a T> {
-    let word = word.to_lowercase();
-    let exact = |item: &&'a T| names(item).iter().any(|name| name.to_lowercase() == word);
-    if let Some(item) = all.clone().find(exact) {
-        return Some(item);
-    }
-    let mut begun = all.filter(|item| {
-        names(item)
-            .iter()
-            .any(|name| completes(&word, name).is_some())
-    });
-    let item = begun.next()?;
-    begun.next().is_none().then_some(item)
 }
 
 /// `~` written out, once the home folder is known.

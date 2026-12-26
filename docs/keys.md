@@ -51,7 +51,7 @@ works after `<leader>w`.
 
 | Keys | Command | |
 | --- | --- | --- |
-| `<C-w>h` `j` `k` `l` | `window.left` `.down` `.up` `.right` | Go to the window there; from the leftmost to the sidebar; in a conversation, between the messages and the composer |
+| `<C-w>h` `j` `k` `l` | `window.left` `.down` `.up` `.right` | Go to the window there; from the outermost to the sidebar on that side; in a conversation, between the messages and the composer |
 | `<C-w>w`, `<C-w>W` | `window.next`, `window.previous` | The next one, the previous one; `<C-w>3w` the third |
 | `<C-w>p` | `window.last` | The one you were in before |
 | `<C-w>s`, `<C-w>v` | `window.split`, `window.vsplit` | Split below, to the right: an empty window beside a session, the same text once more beside a text |
@@ -98,7 +98,9 @@ machine show their number beside the name.
 
 One line asks for a folder. Empty, it lists the one you are in and those you
 used last; words search all known ones, those of `zoxide` and `ghq` included;
-a path (`~/src/`, `/srv/`, `../`) is completed a folder at a time.
+a path (`~/src/`, `/srv/`, `../`) is completed a folder at a time. Below the
+list stands what will be started, each part with its key: the agent, its
+model, the effort and, when you have several, the machine.
 
 | Key | |
 | --- | --- |
@@ -107,14 +109,28 @@ a path (`~/src/`, `/srv/`, `../`) is completed a folder at a time.
 | `Ctrl-n`, `Ctrl-p`, `↓`, `↑` | Move in the list |
 | `Enter` | Start it in this window |
 | `Ctrl-v`, `Ctrl-x`, `Ctrl-t` | Start it to the right, below, in a new tab |
-| `Backspace` in the empty line | Back to the agent and machine it began with |
+| `Ctrl-a` | Choose the agent |
+| `Ctrl-o` | Choose the model |
+| `Ctrl-e` | Choose the effort, when the model has some |
+| `Ctrl-r` | Choose the machine, when there are several |
 | `Esc` | Never mind |
 
-It starts the agent you started last, on the machine of the session you are
-in. The first letters of another agent and a space change that, `cl ` for
-Claude Code, `cod ` for Codex, and the first letters of a machine and a colon
-the machine: `stu:cl `. `Ctrl-n`, `Ctrl-p`, `Enter`, `Ctrl-v`, `Ctrl-x` and
-`Ctrl-t` do the same when you find a session, a file or text.
+`Ctrl-a`, `Ctrl-o`, `Ctrl-e` and `Ctrl-r` list the choices in place of the
+folders, the one in force ticked. The same key again goes to the next one,
+typing searches them, `Enter` takes one and `Esc` none; both lead back to the
+folder you were typing. A click on a part does the same. `Default` leaves the
+choice to the agent.
+
+`Enter` alone is mostly enough: a folder starts with what it ran last, a new
+one with what you started last, and each agent keeps its model and effort. What
+you choose in the panel holds for whatever folder you pick then. The machine is
+that of the session you are in.
+
+An agent that is not installed or not signed in stays in the list and says so:
+`Enter` on it opens a terminal that installs it or signs you in.
+
+`Ctrl-n`, `Ctrl-p`, `Enter`, `Ctrl-v`, `Ctrl-x` and `Ctrl-t` do the same when
+you find a session, a file or text.
 
 ## The composer
 
@@ -142,7 +158,8 @@ from the agent's menu while it is at rest, so the first time there may be none
 while it works; type the command and send it as always.
 
 **Files.** Paste or drop one, or `<leader>af`: it is brought to the session's
-machine and its path sent with the message.
+machine and sent with the message. `Backspace` in the empty field takes the last
+one back. A click opens one in a window beside the conversation.
 
 **Normal and Visual:**
 
@@ -214,7 +231,8 @@ They open in the window you are in; `q` goes back to the session.
 Files, changes, a shell's text, the list of keys and conversations are read
 with Vim's motions. Nothing can be edited: ask the agent, or open your editor
 in a shell. To read a conversation, go to its messages with `Esc` and
-`<C-w>k`; `i` returns to the composer.
+`<C-w>k`; `i` returns to the composer. The message you went to with a key is
+marked, and so is one you copy, for a moment.
 
 What an agent did in a turn, its steps, folds into one line once the turn is
 over: `Read 2 files, ran 3 commands · 18 s`. `Enter` opens it into a line for
@@ -240,7 +258,7 @@ last; `q` goes back.
 | `yy`, `Y` | `read.copy_line` | Lines | The message or the step |
 | `yc` | `read.copy_code` | | Its code, with a number that block; what went into a step |
 | `za` `zo` `zc`, `zR` `zM` | `read.toggle_fold` `.unfold` `.fold` `.unfold_all` `.fold_all` | | A turn's steps, or a step's input and output; all steps |
-| `Enter`, `gf` | `read.open` | What the line names | The same as `za` |
+| `Enter`, `gf` | `read.open` | What the line names | The same as `za`; on a message with files, opens them beside it, with a number that one |
 | `<C-v>` `<C-x>` `<C-t>` | `read.open_right` `.open_below` `.open_tab` | The same, elsewhere | The file a step read or changed |
 | `-` | `read.parent` | The folder above | |
 | `r` | `read.reload` | Load it again | |
@@ -253,10 +271,12 @@ last; `q` goes back.
 | --- | --- | --- |
 | `<leader>b` | `sidebar.toggle` | Show or hide the sidebar |
 | `<leader>s` | `sidebar.focus` | Go to it: `j` `k` move, `/` lists only what matches, `Enter`, `<C-v>`, `<C-x>` and `<C-t>` open, `q` hides it, `Esc` goes back |
+| | `sidebar.side` | Move it to the other side of the window |
 | `<leader>fc` | `help.commands` | Find a command |
 | `<leader>?` | `help.keys` | All keys |
 | `<leader>,` | `app.settings` | Settings |
 | | `app.config` | Open the configuration file in your editor |
+| | `app.welcome` | The page of the first start again |
 | `<leader>md` | `device.add` | Let a phone or computer in |
 | `<leader>ma` | `machine.add` | Add a machine to this app |
 | | `app.quit` | Quit; sessions go on |
@@ -300,6 +320,12 @@ commented out when there is none. A change counts as soon as the file is
 saved. Everything in it is optional; what is wrong is said in the app and
 keeps its default, and the rest counts.
 
+The app's settings (`<leader>,`) change the same file, one line at a time: your
+order, your comments and everything else stay. A setting that stands there
+commented out is uncommented in its place, and taking it back makes it a
+comment again. While the file has a mistake that keeps it from being read,
+nothing is written.
+
 ```toml
 leader = "space"          # any key, or a chord such as "ctrl+a"
 hint_ms = 400             # how long to hesitate before the hints show
@@ -309,8 +335,13 @@ vim = true                # Vim's modes in the composer and in the agents' own t
 view = "chat"             # or "terminal": how an agent opens
 
 [appearance]
-colors = "terminal"       # the colours of your Ghostty configuration, or "miniphant"
+colors = "terminal"       # as your Ghostty configuration, "miniphant", or a theme
 theme = "system"          # or "light", "dark"
+opacity = 1.0             # how solid the window is, from 0 to 1
+blur = 0                  # how far what is behind it is blurred; 20 is a good deal
+font = "Menlo"            # of terminals, code and texts
+font_size = 13            # in points
+sidebar = "left"          # or "right"
 
 [shell]
 esc = "normal"            # or "program": Esc at a shell's prompt goes to the shell
@@ -335,4 +366,12 @@ Linux. The names are those of the tables above.
 
 With `colors = "terminal"` the whole app, not only its terminals, takes the
 colours of your Ghostty configuration and its theme. Without one, or with
-`"miniphant"`, it has its own.
+`"miniphant"`, it has its own. A theme's name gives it that theme: `Tokyo
+Night`, `Catppuccin`, `Gruvbox`, `Rosé Pine`, `Everforest`, `Solarized`,
+`GitHub`, `One`, `Ayu`, `Kanagawa`, `Nord` or `Dracula`. `theme` then chooses
+between its light and its dark colours; Nord and Dracula have only dark ones.
+
+`opacity`, `blur`, `font` and `font_size` are those of your Ghostty
+configuration while the file does not set them. When the window lets something
+through, the colours of the text are made stronger, so that it can be read over
+a white window and over a black one.

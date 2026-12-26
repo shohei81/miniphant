@@ -1,6 +1,7 @@
 //! The colours of the app and its terminals, which are one: see
 //! `mphant_desk::palette`.
 
+use mphant_desk::ThemeFamily;
 use mphant_desk::palette::{self, Palette, TerminalColors};
 
 /// A terminal's theme, each colour `0xRRGGBB`.
@@ -65,6 +66,21 @@ pub fn own_colors(dark: bool) -> TerminalColors {
 #[uniffi::export]
 pub fn color_palette(colors: TerminalColors) -> ColorPalette {
     palette::palette(&colors)
+}
+
+/// A family of themes that ships with the apps.
+#[uniffi::remote(Record)]
+pub struct ThemeFamily {
+    pub name: String,
+    /// None when there is only a dark one, which then counts for both.
+    pub light: Option<TerminalColors>,
+    pub dark: Option<TerminalColors>,
+}
+
+/// All themes that ship with the apps, in the order to list them.
+#[uniffi::export]
+pub fn theme_families() -> Vec<ThemeFamily> {
+    mphant_desk::theme_families()
 }
 
 /// Implemented by the app: finds Ghostty's theme files.

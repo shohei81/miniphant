@@ -4,9 +4,10 @@ use std::time::Instant;
 
 use super::{Content, Desk, Land, Pane, Start, label};
 use crate::layout::Side;
+use crate::picker::Run;
 use crate::{
-    Click, Effect, Part, Position, Response, SessionInfo, SessionRef, Status, View, WindowId,
-    command,
+    Click, Effect, Part, Position, Response, SessionInfo, SessionRef, SettingValue, Status, View,
+    WindowId, command,
 };
 
 /// Where something opens.
@@ -56,6 +57,10 @@ impl Desk {
         let is_over = match &click {
             Click::Pick { index } => {
                 self.pick_row(*index, &mut out);
+                true
+            }
+            Click::Strip { part } => {
+                self.click_strip(*part, &mut out);
                 true
             }
             Click::Sheet { action } => {
@@ -122,6 +127,10 @@ impl Desk {
                     self.open_view(view, line.map(Land::at), Where::Here, &mut out);
                 }
             }
+            Click::Attachment { window, path } => {
+                self.focus(window);
+                self.open_beside(path, &mut out);
+            }
             Click::CloseWindow { window } => self.close_window(window),
             Click::Split { window } => {
                 self.focus(window);
@@ -161,6 +170,7 @@ impl Desk {
             }
             Click::Away if !was_over => self.leave_popup(),
             Click::Pick { .. }
+            | Click::Strip { .. }
             | Click::Sheet { .. }
             | Click::Connect { .. }
             | Click::Request { .. }
@@ -320,10 +330,20 @@ impl Desk {
             "sidebar.toggle" if self.sidebar.visible => self.hide_sidebar(),
             "sidebar.toggle" => self.sidebar.visible = true,
             "sidebar.focus" => self.focus_sidebar(),
+            "sidebar.side" => {
+                let side = if self.config.options.sidebar_right {
+                    "left"
+                } else {
+                    "right"
+                };
+                let side = SettingValue::Text(side.into());
+                self.write_setting("appearance.sidebar", &side, out);
+            }
             "help.commands" => self.pick_command(out),
             "help.keys" => self.show_help(),
             "app.settings" => out.push(Effect::Settings),
             "app.config" => out.push(Effect::OpenConfig),
+            "app.welcome" => out.push(Effect::Welcome),
             "device.add" => self.open_invite(out),
             "machine.add" => self.pick_machine(out),
             "app.quit" => out.push(Effect::Quit),
@@ -346,9 +366,14 @@ impl Desk {
     }
 
     fn go(&mut self, side: Side, times: u32) {
+        let (to_sidebar, from_sidebar) = if self.config.options.sidebar_right {
+            (Side::Right, Side::Left)
+        } else {
+            (Side::Left, Side::Right)
+        };
         for _ in 0..times.min(99) {
             if self.sidebar.focused {
-                if side == Side::Right {
+                if side == from_sidebar {
                     self.sidebar.focused = false;
                     continue;
                 }
@@ -372,7 +397,7 @@ impl Desk {
             match self.layout.neighbour(side) {
                 Some(window) => self.layout.set_focus(window),
                 None => {
-                    if side == Side::Left && self.sidebar.visible {
+                    if side == to_sidebar && self.sidebar.visible {
                         self.focus_sidebar();
                     }
                     return;
@@ -524,6 +549,33 @@ impl Desk {
         }
     }
 
+    /// Opens a file in a window beside the conversation: in the one that has
+    /// a file of the session already, or a new one.
+    pub(super) fn open_beside(&mut self, path: String, out: &mut Vec<Effect>) {
+        let Some(session) = self.pane().content.session().cloned() else {
+            return;
+        };
+        let focus = self.layout.focus();
+        let open = self
+            .layout
+            .windows_of(self.layout.current())
+            .into_iter()
+            .find(|window| {
+                let content = &self.panes[window].content;
+                *window != focus
+                    && matches!(content, Content::Text(View::File { .. }))
+                    && content.session() == Some(&session)
+            });
+        let place = match open {
+            Some(window) => {
+                self.focus(window);
+                Where::Here
+            }
+            None => Where::Right,
+        };
+        self.open_view(View::File { session, path }, None, place, out);
+    }
+
     fn show_help(&mut self) {
         let windows = self.layout.windows_of(self.layout.current());
         let help = Content::Text(View::Help);
@@ -613,20 +665,26 @@ impl Desk {
         window: WindowId,
         machine: String,
         cwd: String,
-        harness: Option<String>,
+        run: Option<Run>,
         parent: Option<SessionRef>,
         out: &mut Vec<Effect>,
     ) {
-        let title = harness
+        let title = run
             .as_ref()
-            .map(|name| self.harness_title(&machine, name));
+            .map(|run| self.harness_title(&machine, &run.harness));
         self.occupy(window, title, parent);
+        let vim = run.is_some() && self.config.options.vim;
+        let (harness, model, effort) = run.map_or((None, None, None), |run| {
+            (Some(run.harness), run.model, run.effort)
+        });
         out.push(Effect::Start {
             window,
             machine,
             cwd,
-            vim: harness.is_some() && self.config.options.vim,
             harness,
+            vim,
+            model,
+            effort,
         });
     }
 

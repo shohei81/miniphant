@@ -6,6 +6,8 @@ mod connect;
 mod keys;
 mod pickers;
 mod reading;
+mod settings;
+mod starting;
 mod windows;
 
 use super::*;
@@ -86,6 +88,7 @@ fn options() -> StartOptions {
     let harness = |name: &str, title: &str| Harness {
         name: name.into(),
         title: title.into(),
+        ..Harness::default()
     };
     let folder = |path: &str| Folder {
         path: path.into(),
@@ -103,6 +106,7 @@ fn options() -> StartOptions {
             folder("/Users/me/repo/miniphant"),
             folder("/Users/me/書類/議事録"),
         ],
+        more: false,
     }
 }
 

@@ -9,5 +9,6 @@ license.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml = "1.2.3"
+toml_edit = "0.25"
 unicode-segmentation = "1"
 unicode-width = "0.2"

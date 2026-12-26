@@ -3,10 +3,12 @@
 mod compose;
 mod connect;
 mod keys;
+mod options;
 mod pick;
 mod read;
 mod run;
 mod show;
+mod start;
 mod talk;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -14,10 +16,11 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{self, Config, Options};
+use crate::config::Config;
 use crate::key::Key;
 use crate::keymap::Keymap;
 use crate::layout::{HEAD, Layout, Space};
+use crate::palette::TerminalLook;
 use crate::pending::Commands;
 use crate::picker::Picker;
 use crate::reader::{Reader, Search};
@@ -29,6 +32,8 @@ use crate::{
 use compose::{Draft, SavedDraft};
 use connect::{Adding, Invite};
 use keys::{Hold, Sequence};
+use options::{Preview, Written};
+use start::Memory;
 
 /// How long an error stays at least, however fast the user types on.
 const ERROR_STAYS: Duration = Duration::from_secs(4);
@@ -41,6 +46,10 @@ pub struct Desk {
     /// What each window of the layout shows.
     panes: HashMap<WindowId, Pane>,
     config: Config,
+    written: Written,
+    /// Tried out and not in the file.
+    preview: Option<Preview>,
+    terminal_look: TerminalLook,
     /// From the terminal's configuration.
     always: Vec<(Key, String)>,
     keymap: Keymap,
@@ -80,6 +89,7 @@ pub struct Desk {
     recent: Vec<SessionRef>,
     /// The harness started last.
     harness: Option<String>,
+    memory: Memory,
     /// The window that had the keyboard when the last call ended.
     focused: WindowId,
 
@@ -106,6 +116,8 @@ pub struct Desk {
     /// When text was last typed in a composer: a question that comes up
     /// meanwhile must not take it for an answer.
     typed_at: Option<Instant>,
+    /// The window whose conversation something was just copied from.
+    copied: Option<(WindowId, Instant)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,6 +201,8 @@ struct Pane {
     block: Option<u64>,
     /// The step of it the cursor is on.
     step: Option<u64>,
+    /// The user went there with a key.
+    marked: bool,
     unfolded: Vec<u64>,
     /// Steps whose input and output are on show.
     opened: Vec<u64>,
@@ -340,6 +354,8 @@ struct Saved {
     shells: Vec<(SessionRef, SessionRef)>,
     recent: Vec<SessionRef>,
     harness: Option<String>,
+    #[serde(default)]
+    memory: Memory,
     sidebar: bool,
     #[serde(default)]
     drafts: Vec<(SessionRef, SavedDraft)>,
@@ -369,6 +385,7 @@ impl Desk {
                 shells: Vec::new(),
                 recent: Vec::new(),
                 harness: None,
+                memory: Memory::default(),
                 sidebar: true,
                 drafts: Vec::new(),
             });
@@ -393,6 +410,9 @@ impl Desk {
             layout,
             panes,
             config: Config::default(),
+            written: Written::default(),
+            preview: None,
+            terminal_look: TerminalLook::default(),
             always: Vec::new(),
             keymap: Keymap::new(&Config::default(), &[]),
             japanese: false,
@@ -422,6 +442,7 @@ impl Desk {
             starts: Vec::new(),
             recent: saved.recent,
             harness: saved.harness,
+            memory: saved.memory,
             drafts: saved
                 .drafts
                 .into_iter()
@@ -438,6 +459,7 @@ impl Desk {
             joining_since: None,
             last_key: None,
             typed_at: None,
+            copied: None,
         };
         desk.write_help();
         desk
@@ -487,27 +509,11 @@ impl Desk {
             shells: pairs(&self.shells),
             recent: self.recent.clone(),
             harness: self.harness.clone(),
+            memory: self.memory.clone(),
             sidebar: self.sidebar.visible,
             drafts,
         };
         serde_json::to_string(&saved).expect("the layout is plain data")
-    }
-
-    /// Takes the user's configuration file and says, a sentence each, what
-    /// in it is wrong; that keeps its default, the rest counts. A file that
-    /// cannot be read at all changes nothing.
-    pub fn configure(&mut self, toml: &str) -> Vec<String> {
-        let (config, problems) = config::read(toml, self.japanese);
-        if let Some(config) = config {
-            self.config = config;
-            self.map_keys();
-            self.tidy();
-        }
-        problems
-    }
-
-    pub fn options(&self) -> &Options {
-        &self.config.options
     }
 
     /// Keys that work everywhere, with their commands, which the app found in

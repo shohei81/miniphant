@@ -1,6 +1,7 @@
 //! Moving through texts, conversations and a shell's text.
 
 use super::*;
+use crate::Paint;
 use crate::{Block, Position, Scroll, Step, StepDetail, StepKind, Target};
 
 const JAPANESE: &[&str] = &[
@@ -502,6 +503,42 @@ fn talking() -> App {
     app.desk.set_blocks(&mac("1"), blocks);
     app.keys("<Space>ac<C-w>k");
     app
+}
+
+#[test]
+fn a_message_is_marked_where_a_key_led_and_for_a_moment_when_copied() {
+    let mut app = talking();
+    assert!(!app.window().marked, "nobody went there");
+    app.keys("k");
+    assert!(!app.window().marked);
+    app.keys("[[");
+    assert!(app.window().marked);
+    app.desk.scrolled(1, 1);
+    assert!(!app.window().marked, "the wheel took it along");
+    app.keys("}");
+    assert!(app.window().marked);
+    app.clicks(Click::Block {
+        window: 1,
+        seq: 35,
+        fold: false,
+    });
+    assert!(!app.window().marked);
+    app.keys("yy");
+    assert!(app.window().marked);
+    app.waits();
+    assert!(!app.window().marked);
+}
+
+#[test]
+fn enter_on_a_message_with_files_opens_them_beside_it() {
+    let mut app = talking();
+    let mut sent = block(40, true, "これは？");
+    sent.files = vec!["/up/a.png".into(), "/up/b.png".into()];
+    app.desk.set_blocks(&mac("1"), vec![sent]);
+    app.keys("<CR>");
+    assert_eq!(app.views(), ["1 chat", "file /up/a.png*"]);
+    app.keys("<C-w>h2<CR>");
+    assert_eq!(app.views(), ["1 chat", "file /up/b.png*"]);
 }
 
 #[test]

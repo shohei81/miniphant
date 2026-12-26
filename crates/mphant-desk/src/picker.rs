@@ -4,9 +4,10 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
+use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::{Harness, PickerRow, SessionRef, StartOptions, fuzzy, icon};
+use crate::{PickerRow, SessionRef, StartOptions, StripPart, fuzzy, icon};
 
 #[derive(Debug)]
 pub(crate) enum Kind {
@@ -33,6 +34,18 @@ pub(crate) enum Go {
     },
     Command(&'static str),
     Add(Candidate),
+    /// Something a new session starts with.
+    Choose(Choice),
+}
+
+/// What is chosen for a new session; no model or effort for the harness's own
+/// choice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Choice {
+    Agent(String),
+    Model(Option<String>),
+    Effort(Option<String>),
+    Machine(String),
 }
 
 /// A machine that can be added.
@@ -85,11 +98,37 @@ impl Picker {
     }
 }
 
+/// What runs in a new session.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Run {
+    pub harness: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+/// What the user chose in the panel, whatever folder is chosen then.
+#[derive(Debug, Default)]
+pub(crate) struct Picked {
+    pub harness: Option<String>,
+    pub model: Option<Option<String>>,
+    pub effort: Option<Option<String>>,
+}
+
+/// The rows are what one part can be, not folders.
+#[derive(Debug)]
+pub(crate) struct Choosing {
+    pub part: StripPart,
+    /// What was typed for the folder, and the folder that was chosen.
+    pub query: String,
+    pub folder: Option<String>,
+}
+
 /// Where a new session works and what runs in it.
 #[derive(Debug, Default)]
 pub(crate) struct Start {
     pub machine: String,
-    pub harness: Option<Harness>,
+    pub picked: Picked,
+    pub choosing: Option<Choosing>,
     /// The folder of the session the picker was opened from.
     pub here: Option<String>,
     /// The folders in the ones looked into so far, by path. None while the
@@ -350,12 +389,11 @@ fn row(path: String, text: String, note: String, matched: Vec<u32>) -> Row {
     };
     Row {
         shown: PickerRow {
-            group: String::new(),
             text: name.into(),
             detail,
             matched,
-            status: None,
             icon: Some(icon::FOLDER.into()),
+            ..PickerRow::default()
         },
         go: Go::Folder(path),
     }
