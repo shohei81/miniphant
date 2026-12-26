@@ -108,6 +108,13 @@ impl Hub {
 
     /// One that others with the same `port` on this machine see as nearby.
     pub async fn nearby(home: &Home, port: u16) -> Self {
+        // The hubs of other tests would all begin with the same one, and take it
+        // while this one is started again.
+        let kept = home.0.join("peer-port");
+        if !kept.exists() {
+            let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            fs::write(kept, free.local_addr().unwrap().port().to_string()).unwrap();
+        }
         let mut mphd = home.mphd();
         mphd.env("MPHANT_LISTEN", "127.0.0.1:0")
             .env("MPHANT_NEARBY_PORT", port.to_string());
