@@ -1,5 +1,6 @@
 import AppKit
 import MphantFFI
+import SwiftUI
 import Testing
 
 @testable import Miniphant
@@ -213,6 +214,133 @@ private final class Bench {
     #expect(bench.view.height(for: 400) == line * 3)
 }
 
+/// The composer as a conversation shows it: at the foot of a window, as tall as
+/// its text, with a desk that repeats what it is told.
+@MainActor
+private final class Foot {
+    @Observable final class Said {
+        var text = ""
+        var cursor: UInt32 = 0
+    }
+
+    private struct Shown: View {
+        let said: Said
+
+        var body: some View {
+            VStack(spacing: 0) {
+                Color.clear
+                DeskComposerView(
+                    composer: DeskComposer(
+                        text: said.text, revision: 1, cursor: said.cursor, selected: nil,
+                        insert: true, placeholder: "", attachments: [], about: ["omp"],
+                        working: false, offers: nil),
+                    session: nil, icon: nil, focused: true, limit: 240,
+                    actions: ComposerActions(
+                        written: { (said.text, said.cursor) = ($0, UInt32($1)) },
+                        compose: { _, _ in }, ground: {}, offer: { _ in }, send: {}, attach: {},
+                        detach: { _ in }, open: { _ in }, drop: { _ in }))
+            }
+            .environment(\.theme, .light)
+        }
+    }
+
+    let said = Said()
+    let window: NSWindow
+    let field: ComposerText
+
+    init() throws {
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 400), styleMask: .borderless,
+            backing: .buffered, defer: true)
+        let host = NSHostingView(rootView: Shown(said: said))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        func find(in view: NSView) -> ComposerText? {
+            view as? ComposerText ?? view.subviews.lazy.compactMap(find).first
+        }
+        field = try #require(find(in: host))
+    }
+
+    /// As long as SwiftUI and the field take to answer each other.
+    func settle() async throws {
+        for _ in 0..<4 {
+            try await Task.sleep(for: .milliseconds(10))
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+    }
+
+    /// The beginning of the text is on show, and its end.
+    var showsAll: Bool {
+        let shown = field.visibleRect
+        return shown.contains(NSPoint(x: 0, y: 0)) && shown.height >= field.frame.height
+            && shown.width >= field.frame.width
+    }
+
+    var lines: Int { Int((field.visibleRect.height / TextStyle.chat.lineHeight).rounded()) }
+}
+
+@MainActor
+@Test func whatWasWrittenStaysOnShowWhenTheTextWraps() async throws {
+    let foot = try Foot()
+    try await foot.settle()
+    let none = NSRange(location: NSNotFound, length: 0)
+    for word in "a text that is so long that it has to go on in a second line and a third one"
+        .split(separator: " ")
+    {
+        foot.field.insertText("\(word) ", replacementRange: none)
+        try await foot.settle()
+        #expect(foot.showsAll, "after “\(word)”, \(foot.field.visibleRect)")
+    }
+    #expect(foot.lines >= 2)
+}
+
+@MainActor
+@Test func whatWasWrittenStaysOnShowWhileAnInputMethodComposes() async throws {
+    let foot = try Foot()
+    try await foot.settle()
+    let none = NSRange(location: NSNotFound, length: 0)
+    var composed = ""
+    for syllable in Array(repeating: "ながいぶんしょう", count: 6) {
+        composed += syllable
+        foot.field.setMarkedText(
+            composed, selectedRange: NSRange(location: composed.utf16.count, length: 0),
+            replacementRange: none)
+        try await foot.settle()
+        #expect(foot.showsAll, "\(composed.count) characters, \(foot.field.visibleRect)")
+    }
+    #expect(foot.lines >= 2)
+    // The desk has heard nothing of it.
+    #expect(foot.said.text.isEmpty)
+}
+
+@MainActor
+@Test func whatWasWrittenPastTheLimitShowsItsEndWhileAnInputMethodComposes() async throws {
+    let foot = try Foot()
+    try await foot.settle()
+    let none = NSRange(location: NSNotFound, length: 0)
+    var composed = ""
+    var tallest: CGFloat = 0
+    for _ in 0..<12 {
+        composed += String(repeating: "ながいぶんしょう", count: 6)
+        foot.field.setMarkedText(
+            composed, selectedRange: NSRange(location: composed.utf16.count, length: 0),
+            replacementRange: none)
+        try await foot.settle()
+        let shown = foot.field.visibleRect
+        #expect(shown.maxY >= foot.field.height(for: shown.width), "\(shown)")
+        tallest = max(tallest, shown.height)
+    }
+    #expect(foot.field.visibleRect.minY > 0)
+    #expect(foot.field.visibleRect.height == tallest && tallest < 240)
+    #expect(foot.said.text.isEmpty)
+
+    // Taken back, it is as low as its text again.
+    foot.field.setMarkedText(
+        "な", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+    try await foot.settle()
+    #expect(foot.lines == 1 && foot.showsAll, "\(foot.field.visibleRect)")
+}
+
 @MainActor
 @Test func anAnswerTheAgentRecommendsIsToldApart() {
     #expect(ChoiceRow.read("Postgres (Recommended)") == ("Postgres", true))
@@ -222,7 +350,8 @@ private final class Bench {
 
 @Test func whatWasSentShowsUntilTheConversationHasIt() {
     func said(_ seq: UInt64, _ role: ChatRole) -> ChatMessage {
-        ChatMessage(seq: seq, at: 0, role: role, text: "", done: true, failed: false, step: nil,
+        ChatMessage(
+            seq: seq, at: 0, role: role, text: "", done: true, failed: false, step: nil,
             files: [])
     }
     let sent = ["one", "two"].map { DeskModel.SentMessage(text: $0, after: 4) }

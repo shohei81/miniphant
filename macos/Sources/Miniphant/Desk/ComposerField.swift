@@ -68,6 +68,10 @@ final class ComposerText: NSTextView, NSTextViewDelegate {
     private var setting = false
 
     private let undone = UndoManager()
+    /// Lays the same text out at the widths SwiftUI asks about, so that asking
+    /// never changes what is on show.
+    private let ruler = NSLayoutManager()
+    private let ruled = NSTextContainer()
 
     /// The native field edits.
     private var editing: Bool { composer?.insert == true && focused }
@@ -81,6 +85,9 @@ final class ComposerText: NSTextView, NSTextViewDelegate {
         container.widthTracksTextView = true
         layout.addTextContainer(container)
         storage.addLayoutManager(layout)
+        ruled.lineFragmentPadding = 0
+        ruler.addTextContainer(ruled)
+        storage.addLayoutManager(ruler)
         super.init(frame: .zero, textContainer: container)
         isRichText = false
         allowsUndo = true
@@ -252,12 +259,15 @@ final class ComposerText: NSTextView, NSTextViewDelegate {
             string, Self.scalar(of: NSMaxRange(selectedRange()), in: string))
     }
 
-    func textDidChange(_ notification: Notification) {
+    /// Also called for what an input method composes, of which neither the
+    /// delegate nor the desk hears: SwiftUI has to ask for the height again.
+    override func didChangeText() {
+        super.didChangeText()
         needsDisplay = true
-        invalidateIntrinsicContentSize()
         enclosingScrollView?.invalidateIntrinsicContentSize()
-        tell()
     }
+
+    func textDidChange(_ notification: Notification) { tell() }
 
     func undoManager(for view: NSTextView) -> UndoManager? { undone }
 
@@ -379,11 +389,9 @@ final class ComposerText: NSTextView, NSTextViewDelegate {
     // MARK: - Drawing
 
     func height(for width: CGFloat) -> CGFloat {
-        guard let layoutManager, let textContainer else { return TextStyle.chat.lineHeight }
-        if frame.width != width { setFrameSize(NSSize(width: width, height: frame.height)) }
-        layoutManager.ensureLayout(for: textContainer)
-        let lines =
-            layoutManager.usedRect(for: textContainer).union(layoutManager.extraLineFragmentRect)
+        ruled.size = NSSize(width: width, height: .greatestFiniteMagnitude)
+        ruler.ensureLayout(for: ruled)
+        let lines = ruler.usedRect(for: ruled).union(ruler.extraLineFragmentRect)
         return max(TextStyle.chat.lineHeight, ceil(lines.maxY))
     }
 
