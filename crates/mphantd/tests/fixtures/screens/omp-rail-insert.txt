@@ -1,0 +1,37 @@
+# omp 19.8.14, rail: Insert mode, idle
+reads Insert, input 11-13
+holds [null,{"about":["Scripted","5.7%"]}]
+cursor 11 2 bar faint
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+              Tip: Log in to several accounts of the same provider — `/login` again —
+                          and omp load-balances across them automatically
+
+
+▎                                                                     ⇧⇥ to change thinking effort
+
+ π · INSERT · ⬢ Scripted · 🗑️ mph-recorded/work · ⑂ main · ◫ 5.7%/200K ⟲
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

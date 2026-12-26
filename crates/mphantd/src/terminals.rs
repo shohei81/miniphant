@@ -439,8 +439,10 @@ impl Terminals {
             let live = terminal.live();
             live.status.told() == SessionStatus::Blocked && !live.asks()
         };
-        let back = |live: &Live| live.field.text().is_some();
-        if blocked && !terminal.shows(TAKES, back).await {
+        // Where the field was read before, it has to be read again: else a
+        // draft that nobody sees would go out with the text.
+        let there = |live: &Live| live.field.text().is_some() || !live.shows_field();
+        if blocked && !terminal.shows(TAKES, there).await {
             return Err(anyhow!(Asks));
         }
         let agent = {
@@ -455,9 +457,6 @@ impl Terminals {
         };
         let first = agent && !terminal.live().was_told();
         let text = text.trim_end_matches(['\n', '\r']);
-        // Where the field was seen before, it has to be seen again: else a
-        // draft that nobody sees would go out with the text.
-        let there = |live: &Live| live.field.text().is_some() || !live.shows_field();
         if agent && !terminal.shows(TAKES, there).await {
             bail!("Its text field does not show. Look at its terminal, then send.");
         }

@@ -1,0 +1,37 @@
+# omp 19.8.14, pi: Insert mode, idle
+reads Insert, input 10-13
+holds [null,{"about":["Scripted","5.7%"]}]
+cursor 11 1 bar faint
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                       Tip: Press ⇧⇥ to cycle through reasoning effort levels
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                       ⇧⇥ to change thinking effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ π · INSERT · ⬢ Scripted · 🗑️ mph-recorded/work · ⑂ main · ◫ 5.7%/200K ⟲
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,37 @@
+# omp 19.8.14, nerd: working on a turn, Insert mode
+reads Insert, input 16-17
+holds [null,{"about":["Scripted","6%"],"activity":"Working…"}]
+cursor 17 3 bar
+alternate false
+title π ⣠ work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                          Tip: Try task isolation to create CoW worktrees
+
+
+ slow
+
+
+ word word word
+
+  󱊷 Working…
+ INSERT   a-computer-of-yours   Scripted   mph-recorded/work   main ─6%──────────󰕝󰁨──200K─
+╰─
+
+
+
+
+
+
+
+
+
+
+
+

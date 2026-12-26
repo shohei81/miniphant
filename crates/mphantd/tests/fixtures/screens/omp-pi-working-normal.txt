@@ -1,0 +1,37 @@
+# omp 19.8.14, pi: working on a turn, Normal mode, with a draft
+reads Normal, input 18-21
+holds [null,{"text":"draft","about":["Scripted","5.7%"],"activity":"Working… 0s"}]
+cursor 19 5 block
+alternate false
+title π ⣠ work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+              Tip: Say `orchestrate` in your message to drive a multi-phase task with
+                           parallel subagents — watch it glow as you type
+
+
+ slow
+
+
+ word word word
+
+  ⎋ Working…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ draft
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ ⡆ 0s · NORMAL · ⬢ Scripted · 🗑️ mph-recorded/work · ⑂ main · ◫ 5.7%/200K ⟲
+
+
+
+
+
+
+
+

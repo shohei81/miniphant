@@ -1,0 +1,37 @@
+# omp 19.8.14, nerd: Insert mode, idle
+reads Insert, input 11-12
+holds [null,{"about":["Scripted","6%"]}]
+cursor 12 3 bar faint
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                Tip: `/force read` pins the next turn to one specific tool when the
+                               model keeps reaching for the wrong one
+
+
+ INSERT   a-computer-of-yours   Scripted   mph-recorded/work   main ─6%──────────󰕝󰁨──200K─
+╰─                                                                     󰘶 󰌒 to change thinking effort
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

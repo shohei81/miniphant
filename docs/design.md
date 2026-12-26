@@ -391,7 +391,8 @@ where they are ([upgrading.md](upgrading.md#what-went) says which).
 - **Detection by screen.** Modes, input areas and statuses are read from what
   agents draw, and agents change weekly. The terminal itself never depends on
   it; the fixtures in `crates/mphantd/tests` are recorded from real screens, so
-  a new version is a new recording.
+  a new version is a new recording. `crates/mphantd/src/typing/record.rs` makes
+  them, and `crates/mphantd/tests/record-omp.py` those of every look omp has.
 - **Transcripts** are the agents' private formats. One that cannot be read
   leaves the terminal.
 - **libghostty's embedding API** is internal to Ghostty and may change. The

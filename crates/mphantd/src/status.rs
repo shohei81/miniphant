@@ -117,7 +117,13 @@ fn codex(look: &Look, field: &Field) -> (bool, bool) {
     let asks = look.title.contains("Action Required")
         || any(
             dialog(look, field),
-            &["Would you like ", "enter to confirm", "enter to continue"],
+            &[
+                "Would you like ",
+                "enter to confirm",
+                "enter to continue",
+                // Whether to update, before it starts.
+                "enter continue",
+            ],
         );
     let hints = look.end().map_or(0, |end| end.saturating_sub(1));
     let works = look.title.starts_with(spins)

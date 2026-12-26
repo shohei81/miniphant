@@ -1,0 +1,37 @@
+# omp 19.8.14, field: Insert mode, a long line and a short one
+reads Insert, input 10-14
+holds [null,{"text":"a text that is so long that it has to go on in the next row of the field, whatever its shape, and then a little more\ntwo","about":["Scripted","5.7%"]}]
+cursor 12 5 bar faint
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+               Tip: Use /tan to fork the current conversation into a background agent
+
+
+▐ a text that is so long that it has to go on in the next row of the field, whatever its shape,    ▌
+▐ and then a little more                                                                           ▌
+▐ two                                                                                              ▌
+
+ π · INSERT · ⬢ Scripted · 🗑️ mph-recorded/work · ⑂ main · ◫ 5.7%/200K ⟲
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

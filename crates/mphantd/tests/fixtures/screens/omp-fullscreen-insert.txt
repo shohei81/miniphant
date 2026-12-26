@@ -1,0 +1,37 @@
+# omp 19.8.14, fullscreen: Insert mode, idle
+reads Insert, input 28-29
+holds [null,{"about":["Scripted","6%"]}]
+cursor 29 3 bar faint
+alternate true
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                                   Tip: Please use nerdfont 😭.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ π > INSERT > ⬢ Scripted > 🗑️ mph-recorded/work > ⑂ main ▶──6%────────────────────────╎──┃─────200K─
+╰─                                                                      ⇧⇥ to change thinking effort

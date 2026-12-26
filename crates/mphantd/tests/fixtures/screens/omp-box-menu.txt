@@ -1,0 +1,37 @@
+# omp 19.8.14, box: the menu of commands under /
+reads Insert, input 11-22 open
+holds [null,{"text":"/","about":["Scripted","6%"]}]
+cursor 12 4 bar faint
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+               Tip: `/shake` rips heavy tool results out of context to reclaim tokens
+                    without a full /compact — `/shake images` drops just images
+
+
+╭── π > INSERT > ⬢ Scripted > 🗑️ mph-recorded/work > ⑂ main ▶──6%───────────────────╎──┃────200K───╮
+╰─ /                                                                                              ─╯
+❯ ✦  skill:            14 skills                                                                   █
+  🛡  security          Plan, run, inspect, import, and compare OMP-native security scans           │
+  🎛  settings          Open settings menu                                                          │
+  ⚙  setup             Open provider setup                                                         │
+  🗺  plan              Plan: off                                                                   │
+  🗺  plan-review       Plan review: plan mode inactive                                             │
+  ∿  vibe              Vibe: off                                                                   │
+  ⌖  precise           Precise: off                                                                │
+  🎯 goal              Goal: off                                                                   │
+  🧭 guided-goal       Have the agent interview you in chat, then set up goal mode                 │
+
+
+
+
+
+
+

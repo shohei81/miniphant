@@ -111,6 +111,15 @@ Claude Code 2.1.354, Codex 0.178):
 | Screen | the main one; `/settings` the alternate | alternate from the start | alternate from the start |
 | `/` menu | below the input | above the input | above the input |
 
+omp looks as its user wants it: eight shapes around the text field
+(`composer.shape`), any status line, three sets of symbols, the main screen or
+the alternate one. The hub reads all of them. It finds the field from the
+cursor and by what a shape puts beside the text. The status line only adds the
+model and how full the context is, where it has them. An extension of omp's
+may draw the field in a shape of its own: then the hub knows that omp takes
+input and not what is written there, so a draft that stands in the field goes
+out with the next message.
+
 **The input area** (`InputArea`) is the rows where the agent takes input, with
 whatever menu, picker or question is open there. It is `open` with any of
 them, and a `dialog` when that stands in place of the text field: then a

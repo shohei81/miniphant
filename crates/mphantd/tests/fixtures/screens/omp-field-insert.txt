@@ -1,0 +1,37 @@
+# omp 19.8.14, field: Insert mode, idle
+reads Insert, input 11-13
+holds [null,{"about":["Scripted","5.7%"]}]
+cursor 11 2 bar faint
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+               Tip: `/copy code` grabs the last code block to your clipboard — `/copy
+                              cmd` grabs the last shell/python command
+
+
+▐                                                                     ⇧⇥ to change thinking effort ▌
+
+ π · INSERT · ⬢ Scripted · 🗑️ mph-recorded/work · ⑂ main · ◫ 5.7%/200K ⟲
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

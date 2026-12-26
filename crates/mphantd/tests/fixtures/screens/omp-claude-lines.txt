@@ -1,0 +1,37 @@
+# omp 19.8.14, claude: Insert mode, a long line and a short one
+reads Insert, input 11-16
+holds [null,{"text":"a text that is so long that it has to go on in the next row of the field, whatever its shape, and then a little more\ntwo","about":["Scripted","5.7%"]}]
+cursor 14 5 bar
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                Tip: `/force read` pins the next turn to one specific tool when the
+                               model keeps reaching for the wrong one
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ a text that is so long that it has to go on in the next row of the field, whatever its shape, and
+  then a little more
+  two
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ π · INSERT · ⬢ Scripted · 🗑️ mph-recorded/work · ⑂ main · ◫ 5.7%/200K ⟲
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -130,6 +130,9 @@ pub(super) struct Agent {
     repeats: bool,
     /// It showed where it takes input at least once.
     ready: bool,
+    /// So did the text in there. omp may have its field in a shape of an
+    /// extension's.
+    reads: bool,
     /// The hub was there when it started.
     watched: bool,
     /// The hub started it, so that it has nothing to do until it is told.
@@ -177,6 +180,7 @@ impl Agent {
             model: None,
             repeats: false,
             ready: false,
+            reads: false,
             watched,
             ours: false,
             given: None,
@@ -426,9 +430,14 @@ impl Live {
             && self.does() == Doing::Asks
     }
 
+    /// Its screen, as the rules for its agent look at it.
+    fn sees(&self) -> typing::Look {
+        typing::Look::of(self.agent.as_ref().map_or("", Agent::name), &self.screen)
+    }
+
     /// What it does at this moment, steady or not.
     pub fn does(&self) -> Doing {
-        self.doing(&typing::Look::at(&self.screen), Instant::now())
+        self.doing(&self.sees(), Instant::now())
     }
 
     /// The agent has nothing to do and nothing in its text field, which has
@@ -484,9 +493,9 @@ impl Live {
         self.does() == Doing::Working || self.screen.text(LINES).contains(&begin)
     }
 
-    /// The hub knows its agent's text field: it was there before.
+    /// The hub can read its agent's text field: it did before.
     pub fn shows_field(&self) -> bool {
-        self.agent.as_ref().is_some_and(|agent| agent.ready)
+        self.agent.as_ref().is_some_and(|agent| agent.reads)
     }
 
     /// When someone last typed into it.
@@ -502,7 +511,7 @@ impl Live {
 
     /// The menu its agent has open.
     pub fn menu(&self) -> typing::Menu {
-        let look = typing::Look::at(&self.screen);
+        let look = self.sees();
         let agent = self.agent.as_ref().map_or("", Agent::name);
         typing::menu(agent, &look, &self.read(&look))
     }
@@ -528,7 +537,7 @@ impl Live {
         if self.status.told() != SessionStatus::Blocked {
             return None;
         }
-        let look = typing::Look::at(&self.screen);
+        let look = self.sees();
         let field = self.read(&look);
         let agent = self.agent.as_ref().map_or("", Agent::name);
         question::read(agent, &look, &field)
@@ -536,7 +545,7 @@ impl Live {
 
     /// An answer in words was picked, and it takes them now.
     pub fn takes_words(&self) -> bool {
-        let look = typing::Look::at(&self.screen);
+        let look = self.sees();
         let agent = self.agent.as_ref().map_or("", Agent::name);
         question::takes_words(agent, &look)
     }
@@ -596,7 +605,7 @@ impl Live {
         }
         let settled = quiet && !drawing;
         let changed = self.find_agent(now);
-        let look = typing::Look::at(&self.screen);
+        let look = self.sees();
         let mut field = self.read(&look);
         let shell = self.agent.is_none();
         if let Some(agent) = &mut self.agent {
@@ -607,6 +616,7 @@ impl Live {
                 agent.model.clone_from(&field.model);
             }
             agent.ready |= field.area.is_some_and(|area| !area.dialog);
+            agent.reads |= field.text().is_some();
             if !status::tells(agent.known.name) {
                 agent.changes.see(&look.rows, self.typed, now);
             }

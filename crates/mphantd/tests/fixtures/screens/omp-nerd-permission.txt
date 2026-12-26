@@ -1,0 +1,37 @@
+# omp 19.8.14, nerd: asks whether it may run a command
+reads Plain, input 18-27 dialog
+holds [null,null]
+cursor 27 3 bar
+alternate false
+title π ! work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                         Tip: Tired of typing "keep going"? Just send a '.'
+
+
+ run it
+
+
+╭─── Making a file ────────────────────────────────────────────────────────────────────────────────╮
+│   ✎ touch made.txt                                                                               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  󱊷 Making a file
+╭─ Allow tool: bash ───────────────────────────────────────────────────────────────────────────────╮
+│ Command: touch made.txt                                                                          │
+│  Approve                                                                                        │
+│   Approve bash for this session                                                                  │
+│   Deny                                                                                           │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ ↑/↓ choose · 󰌑 select · 󰘴 󰌑/󰘴 Q approve · 󱊷 deny · 󰘴 O details · type to deny and steer          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ INSERT   a-computer-of-yours   Scripted   mph-recorded/work   main ─0.0%──󰕝─󰁨200K─  10
+╰─
+
+

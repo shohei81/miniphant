@@ -1,0 +1,37 @@
+# omp 19.8.14, silent: Insert mode, idle
+reads Insert, input 11-12
+holds [null,{}]
+cursor 12 3 bar faint
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+              Tip: Press ←← to drill into a running or finished agent and inspect its
+                                     tool calls and transcript
+
+
+
+╰─                                                                      ⇧⇥ to change thinking effort
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

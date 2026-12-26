@@ -1,0 +1,37 @@
+# omp 19.8.14, rule: working on a turn, Normal mode, with a draft
+reads Normal, input 18-21
+holds [null,{"text":"draft","about":["Scripted","5.7%"],"activity":"Working… 0s"}]
+cursor 19 6 block
+alternate false
+title π ⣠ work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+              Tip: Need a cheap nested model call? Use `completion(x...)`. Have a big
+                               batch of tasks? Ask clanker to use it!
+
+
+ slow
+
+
+ word word word
+
+  ⎋ Working…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ draft
+
+ ⡆ 0s · NORMAL · ⬢ Scripted · 🗑️ mph-recorded/work · ⑂ main · ◫ 5.7%/200K ⟲
+
+
+
+
+
+
+
+

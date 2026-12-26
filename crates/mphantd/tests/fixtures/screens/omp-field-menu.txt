@@ -1,0 +1,37 @@
+# omp 19.8.14, field: the menu of commands under /
+reads Insert, input 10-20 open
+holds [null,{"text":"/"}]
+cursor 10 3 bar faint
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                         Tip: Tired of typing "keep going"? Just send a '.'
+
+
+▐ /                                                                                                ▌
+❯ ✦  skill:            14 skills                                                                   █
+  🛡  security          Plan, run, inspect, import, and compare OMP-native security scans           │
+  🎛  settings          Open settings menu                                                          │
+  ⚙  setup             Open provider setup                                                         │
+  🗺  plan              Plan: off                                                                   │
+  🗺  plan-review       Plan review: plan mode inactive                                             │
+  ∿  vibe              Vibe: off                                                                   │
+  ⌖  precise           Precise: off                                                                │
+  🎯 goal              Goal: off                                                                   │
+  🧭 guided-goal       Have the agent interview you in chat, then set up goal mode                 │
+
+
+
+
+
+
+
+
+

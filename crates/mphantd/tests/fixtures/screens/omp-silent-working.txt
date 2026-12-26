@@ -1,0 +1,37 @@
+# omp 19.8.14, silent: working on a turn, Insert mode
+reads Insert, input 17-18
+holds [null,{"activity":"Working…"}]
+cursor 18 3 bar
+alternate false
+title π ⣠ work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                 Tip: Find out which model you emotionally abuse the most with `omp
+                                               stats`
+
+
+ slow
+
+
+ word word word
+
+  ⎋ Working…
+
+╰─
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,37 @@
+# omp 19.8.14, rail: working on a turn, Normal mode, with a draft
+reads Normal, input 20-22
+holds [null,{"text":"draft","about":["Scripted","5.7%"],"activity":"Working… 0s"}]
+cursor 20 6 block
+alternate false
+title π ⣠ work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                 Tip: Run `omp auth-broker serve` once and every machine pulls live
+                   tokens over the wire — refresh keys never leave the host; `omp
+              auth-gateway` fronts it as a drop-in proxy any OpenAI-compatible client
+                                              can hit
+
+
+ slow
+
+
+ word word word
+
+  ⎋ Working…
+
+▎ draft
+
+ ⠋ 0s · NORMAL · ⬢ Scripted · 🗑️ mph-recorded/work · ⑂ main · ◫ 5.7%/200K ⟲
+
+
+
+
+
+
+

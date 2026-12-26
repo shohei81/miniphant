@@ -1,0 +1,37 @@
+# omp 19.8.14, rule: Insert mode, idle
+reads Insert, input 11-14
+holds [null,{"about":["Scripted","5.7%"]}]
+cursor 12 2 bar faint
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+              Tip: Hit a Codex rate limit? `/usage reset` spends a saved reset credit
+                                 to immediately restore your quota
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯                                                                       ⇧⇥ to change thinking effort
+
+ π · INSERT · ⬢ Scripted · 🗑️ mph-recorded/work · ⑂ main · ◫ 5.7%/200K ⟲
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

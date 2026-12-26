@@ -1,0 +1,37 @@
+# omp 19.8.14, powerline: Insert mode, idle
+reads Insert, input 11-12
+holds [null,{"about":["Scripted","6%"]}]
+cursor 12 3 bar faint
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+              Tip: Start your prompt with `!` to run it as bash — `!!` runs it without
+                                    adding the output to context
+
+
+ π ▶ INSERT ▶ ⬢ Scripted ▶ 🗑️ mph-recorded/work ▶ ⑂ main ▶──6%────────────────────────╎──┃─────200K─
+╰─                                                                      ⇧⇥ to change thinking effort
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

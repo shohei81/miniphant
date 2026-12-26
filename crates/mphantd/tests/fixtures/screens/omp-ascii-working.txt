@@ -1,0 +1,37 @@
+# omp 19.8.14, ascii: working on a turn, Insert mode
+reads Insert, input 18-19
+holds [null,{"about":["Scripted","6%"],"activity":"Working…"}]
+cursor 19 3 bar faint
+alternate false
+title π ⣠ work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                 Tip: Find out which model you emotionally abuse the most with `omp
+                                               stats`
+
+
+ slow
+
+
+ word word word
+
+  Esc Working…
+
++-- / 0s > INSERT > [M] Scripted > [T] mph-recorded/work > @ main >-6%----------------:-|---200K---+
++-                                                                                                -+
+
+
+
+
+
+
+
+
+
+

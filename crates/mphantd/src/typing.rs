@@ -10,6 +10,8 @@ use mphant_protocol::{AgentCommand, AgentField, InputArea, Typing};
 use mphant_term::{Color, Cursor, CursorShape, Run, Screen};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+mod omp;
+
 /// A terminal's screen, as the rules look at it.
 pub(crate) struct Look {
     /// The visible rows, without spaces at their ends.
@@ -29,6 +31,18 @@ pub(crate) struct Look {
 }
 
 impl Look {
+    /// The screen of the harness `agent`, as its rules know it.
+    pub fn of(agent: &str, screen: &Screen) -> Self {
+        Self::at(screen).normal(agent)
+    }
+
+    fn normal(mut self, agent: &str) -> Self {
+        if agent == "omp" {
+            omp::normal(&mut self);
+        }
+        self
+    }
+
     pub fn at(screen: &Screen) -> Self {
         let cursor = screen.cursor();
         let rows = screen.rows();
@@ -202,6 +216,10 @@ fn written(look: &Look, first: usize, last: usize, left: usize, right: usize) ->
         // What stands in front of the text has a cell a character.
         let skipped = look.row(row).char_indices().nth(left);
         let rest = skipped.map_or("", |(start, _)| &look.row(row)[start..]);
+        // omp's shapes may end a row with a corner or a cap.
+        let edge = left + rest.width() >= look.cols;
+        let ends = |end| rest.strip_suffix(end).filter(|_| edge);
+        let rest = ends("─╯").or(ends("▌")).unwrap_or(rest);
         let mut rest = rest.trim_end_matches(['│', ' ', '\u{a0}']);
         // Codex says at the right that there is more of it.
         if let Some(text) = rest.strip_suffix("  ↑").or(rest.strip_suffix("  ↓")) {
@@ -266,7 +284,7 @@ fn activity(row: &str) -> String {
 pub(crate) fn read(agent: &str, look: &Look, vim: bool) -> Field {
     match agent {
         "claude" => claude(look, vim),
-        "omp" => omp(look),
+        "omp" => omp::read(look),
         "codex" => codex(look, vim),
         "opencode" => opencode(look),
         "grok" => grok(look),
@@ -409,112 +427,6 @@ fn claude_model(look: &Look) -> Option<String> {
     })
 }
 
-/// omp: a band with the mode in it, then the text, `╰─` in front of its
-/// first row, with menus below. A question is a box right above the band.
-/// The cursor is a bar in Insert mode and a block in Normal mode, whatever
-/// shape the user gave the band. Settings and pickers have the alternate
-/// screen.
-fn omp(look: &Look) -> Field {
-    let Some(end) = look.end() else {
-        return Field::unknown();
-    };
-    if look.alternate {
-        let boxed = look.row(end).starts_with('╰') && look.row(end).ends_with('╯');
-        return match (0..end).find(|&row| look.row(row).starts_with('╭')) {
-            Some(top) if boxed => Field::dialog(top, end),
-            _ => Field::unknown(),
-        };
-    }
-    let field = (1..=end)
-        .rev()
-        .find(|&row| look.row(row).starts_with("╰─") && !look.row(row).ends_with(['╯', '╮']));
-    let band = field.map(|field| field - 1).filter(|&band| {
-        let row = look.row(band);
-        row.starts_with(' ') && row.contains('─')
-    });
-    // Between separators, which depend on the font.
-    let named = band.and_then(|band| {
-        look.row(band)
-            .split(|c: char| !c.is_ascii_alphabetic() && c != ' ')
-            .take(12)
-            .find_map(|word| mode(word.trim()))
-    });
-    let cursor = look.cursor.visible.then_some(look.cursor.shape);
-    let asks = look.title.starts_with("π !");
-    let typing = match (named, cursor) {
-        _ if asks => Typing::Plain,
-        (Some(Typing::Insert), _) | (None, Some(CursorShape::Bar)) => Typing::Insert,
-        (_, Some(CursorShape::Block)) => Typing::Normal,
-        _ => Typing::Plain,
-    };
-    let (Some(band), Some(field)) = (band, field) else {
-        return Field {
-            typing,
-            ..Field::unknown()
-        };
-    };
-    // What it does now stands between the question and the band.
-    let bottom = (band.saturating_sub(3)..band)
-        .rev()
-        .find(|&row| look.row(row).starts_with('╰') && look.row(row).ends_with('╯'));
-    if asks && let Some(bottom) = bottom {
-        let top = (0..bottom)
-            .rev()
-            .find(|&row| look.row(row).starts_with('╭'))
-            .unwrap_or(bottom);
-        return Field::dialog(top, end);
-    }
-    let text = look.cursor.row.max(field);
-    // The text goes on three columns in, a menu's commands begin at two.
-    let below = (text + 1..=end).find(|&row| {
-        let row = look.row(row);
-        row.starts_with(['❯', '─']) || row.starts_with("  ") && !row.starts_with("   ")
-    });
-    let open = below.is_some();
-    let last = below.map_or(end, |row| row - 1);
-    let parts: Vec<&str> = look
-        .row(band)
-        .split(|c: char| {
-            matches!(c, '>' | '▶' | '─' | '│' | '|') || ('\u{e000}'..='\u{f8ff}').contains(&c)
-        })
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .collect();
-    // After what it does and Vim's mode, unless there was no room for it.
-    let model = parts.iter().skip(1).find(|part| mode(part).is_none());
-    let model = model
-        .filter(|part| !part.contains(['/', '…', '~', '⑂', '%']))
-        .map(|part| words(part))
-        .filter(|part| !part.is_empty());
-    let full = parts.iter().find(|part| {
-        let number = part.strip_suffix('%').unwrap_or_default();
-        !number.is_empty() && number.chars().all(|c| c.is_ascii_digit() || c == '.')
-    });
-    let does = band
-        .checked_sub(1)
-        .and_then(|row| look.row(row).strip_prefix("  ⎋ "));
-    let time = parts
-        .first()
-        .map(|part| words(part))
-        .filter(|part| part.ends_with('s'));
-    Field {
-        agent: Some(AgentField {
-            text: written(look, field, last, 3, look.cols),
-            about: model
-                .into_iter()
-                .chain(full.copied())
-                .map(str::to_owned)
-                .collect(),
-            activity: does.map(|does| {
-                format!("{} {}", before_gap(does), time.unwrap_or_default())
-                    .trim()
-                    .to_owned()
-            }),
-        }),
-        ..Field::new(typing, band, end, open)
-    }
-}
-
 /// Codex: the text with `›` in front of its first row, a blank row on both
 /// sides, and rows that end in the mode, unless the text takes them all. Menus are above it; a picker or a
 /// question takes the place of it all.
@@ -613,15 +525,32 @@ fn codex_menu(look: &Look, first: usize, top: usize) -> Option<usize> {
 fn codex_dialog(look: &Look, end: usize) -> Field {
     let gap = |row: usize| look.row(row).is_empty() && look.row(row + 1).is_empty();
     let section = |end: usize| (0..end).rev().find(|&row| gap(row)).map(|row| row + 2);
-    let Some(choices) = section(end).filter(|&row| {
-        let first = look.row(row).trim_start_matches(['›', ' ']);
+    let numbered = |row: &usize| {
+        let first = look.row(*row).trim_start_matches(['›', ' ']);
         first.starts_with("1. ") && look.row(end).contains("esc")
-    }) else {
-        return Field::unknown();
     };
-    let about = (0..choices).rev().find(|&row| !look.row(row).is_empty());
-    let top = about.map(|row| section(row).unwrap_or(0));
-    Field::dialog(top.unwrap_or(choices), end)
+    if let Some(choices) = section(end).filter(numbered) {
+        let about = (0..choices).rev().find(|&row| !look.row(row).is_empty());
+        let top = about.map(|row| section(row).unwrap_or(0));
+        return Field::dialog(top.unwrap_or(choices), end);
+    }
+    // What it asks before it starts has the screen for itself: a paragraph,
+    // the choices and the keys, one blank row between them.
+    let rows = &look.rows[..=end];
+    let top = rows.iter().position(|row| !row.is_empty()).unwrap_or(end);
+    let mut parts = rows[top..].split(String::is_empty);
+    let alone = parts.next().is_some()
+        && parts.next().is_some_and(|choices| !choices.is_empty())
+        && parts.next().is_some()
+        && parts.next().is_none();
+    let choices = look.first(end, |row| !row.is_empty());
+    let choices = choices
+        .checked_sub(2)
+        .map(|last| look.first(last, |row| !row.is_empty()));
+    match choices.filter(numbered) {
+        Some(_) if alone => Field::dialog(top, end),
+        _ => Field::unknown(),
+    }
 }
 
 /// The rows down to `bottom` with a bar at the same place.
@@ -1010,10 +939,12 @@ pub(crate) fn menu(agent: &str, look: &Look, field: &Field) -> Menu {
 /// Where in a menu's row a command's name begins, if one does.
 fn command(agent: &str, row: &str) -> Option<usize> {
     if agent == "omp" {
-        // `❯ ⬢  model             Model: local/scripted`
+        // `❯ ⬢  model             Model: local/scripted`; the set `ascii` has
+        // no signs.
         let rest = row.strip_prefix(['❯', ' '])?.strip_prefix(' ')?;
-        let (sign, name) = rest.split_once(' ')?;
-        return (!sign.is_empty()).then(|| row.len() - name.trim_start().len());
+        let name = words(rest);
+        let sign = rest[..rest.len() - name.len()].trim_end();
+        return (!name.is_empty() && !sign.contains(' ')).then(|| row.len() - name.len());
     }
     if agent == "opencode" && !row.trim_start().starts_with('┃') {
         // Below its text is the folder, which begins with a `/` as well.
@@ -1056,6 +987,7 @@ pub(crate) mod screens {
             "default" => CursorShape::Default,
             "block" => CursorShape::Block,
             "bar" => CursorShape::Bar,
+            "underline" => CursorShape::Underline,
             other => panic!("no cursor {other}"),
         };
         let signs: Vec<&str> = cursor.collect();
@@ -1077,7 +1009,7 @@ pub(crate) mod screens {
         }
     }
 
-    fn folder() -> std::path::PathBuf {
+    pub fn folder() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/screens")
     }
 
@@ -1086,7 +1018,20 @@ pub(crate) mod screens {
     }
 
     pub fn one(name: &str) -> Look {
-        parse(&text(name))
+        parse(&text(name)).normal(agent(name))
+    }
+
+    /// How its second line says what the rules make of it.
+    pub fn reads(field: &Field) -> String {
+        let area = field.area.map_or("no input area".to_owned(), |area| {
+            let open = match (area.dialog, area.open) {
+                (true, _) => " dialog",
+                (_, true) => " open",
+                _ => "",
+            };
+            format!("input {}-{}{open}", area.top, area.bottom)
+        });
+        format!("{:?}, {area}", field.typing)
     }
 
     /// What the rules are to make of it, as its second line says.
@@ -1154,6 +1099,9 @@ pub(crate) mod screens {
 }
 
 #[cfg(test)]
+mod record;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1163,16 +1111,7 @@ mod tests {
         assert!(!screens.is_empty());
         for (name, look) in screens {
             let field = read(screens::agent(&name), &look, screens::vim(&name));
-            let area = field.area.map_or("no input area".to_owned(), |area| {
-                let open = match (area.dialog, area.open) {
-                    (true, _) => " dialog",
-                    (_, true) => " open",
-                    _ => "",
-                };
-                format!("input {}-{}{open}", area.top, area.bottom)
-            });
-            let read = format!("{:?}, {area}", field.typing);
-            assert_eq!(read, screens::expected(&name), "{name}");
+            assert_eq!(screens::reads(&field), screens::expected(&name), "{name}");
             let holds = serde_json::to_string(&(field.model, field.agent)).unwrap();
             assert_eq!(holds, screens::holds(&name), "{name}");
         }
@@ -1310,6 +1249,30 @@ mod tests {
         assert!(!faint(&mut screen, "> written \x1b[1;11H"));
     }
 
+    /// An extension of omp's may draw the text field in a shape of its own.
+    #[test]
+    fn a_text_field_in_an_unknown_shape_still_takes_input() {
+        let mut look = screens::one("omp-box-insert");
+        for row in &mut look.rows {
+            *row = row.replace(['╭', '╰'], "┃");
+        }
+        let field = read("omp", &look, true);
+        assert_eq!(field.typing, Typing::Insert);
+        let area = field.area.unwrap();
+        assert_eq!(
+            (usize::from(area.top), area.dialog),
+            (look.cursor.row, false)
+        );
+        assert_eq!(field.text(), None);
+        // The shell it starts from is no text field, nor is what stands there
+        // before omp draws anything.
+        let bar = std::mem::replace(&mut look.cursor.shape, CursorShape::Default);
+        assert_eq!(read("omp", &look, true).area, None);
+        look.cursor.shape = bar;
+        look.title.clear();
+        assert_eq!(read("omp", &look, true).area, None);
+    }
+
     #[test]
     fn a_menu_shows_its_commands_as_they_are_typed() {
         let read = |name: &str| {
@@ -1347,6 +1310,22 @@ mod tests {
         let skills = read("omp-skills-menu");
         assert_eq!(command(&skills, "/skill:my-skill"), "A skill of my own");
         assert_eq!(skills.commands.len(), 1);
+        // It is the same one however omp looks.
+        let first = read("omp-box-menu");
+        assert_eq!((first.commands.len(), first.mark), (10, Some(0)));
+        for look in [
+            "claude",
+            "pi",
+            "borderless",
+            "rule",
+            "field",
+            "rail",
+            "nerd",
+            "ascii",
+            "fullscreen",
+        ] {
+            assert_eq!(read(&format!("omp-{look}-menu")), first, "{look}");
+        }
         let codex = read("codex-middle-menu");
         assert_eq!((codex.commands.len(), codex.mark), (8, Some(7)));
         assert_eq!(

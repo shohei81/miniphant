@@ -1,0 +1,37 @@
+# omp 19.8.14, fullscreen: asks whether it may run a command
+reads Plain, input 20-29 dialog
+holds [null,null]
+cursor 29 3 bar
+alternate true
+title π ! work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                          Tip: Spaghetti code? Try complaining with /omfg
+
+
+ run it
+
+
+╭─── Making a file ───────────────────────────────────────────────────────────────────────────────╮
+│   ✎ touch made.txt                                                                              │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+  ⎋ Making a file
+╭─ Allow tool: bash ───────────────────────────────────────────────────────────────────────────────╮
+│ Command: touch made.txt                                                                          │
+│ ❯ Approve                                                                                        │
+│   Approve bash for this session                                                                  │
+│   Deny                                                                                           │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ ↑/↓ choose · ⏎ select · ⌃⏎/⌃Q approve · ⎋ deny · ⌃O details · type to deny and steer             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ⣄ 0s > INSERT > ⬢ Scripted > 🗑️ mph-recorded/work > ⑂ main ▶─0.0%────────────────────╎───┃────200K─
+╰─

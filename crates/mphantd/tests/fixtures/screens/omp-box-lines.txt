@@ -1,0 +1,37 @@
+# omp 19.8.14, box: Insert mode, a long line and a short one
+reads Insert, input 11-14
+holds [null,{"text":"a text that is so long that it has to go on in the next row of the field, whatever its shape, and then a little more\ntwo","about":["Scripted","6%"]}]
+cursor 14 6 bar faint
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+              Tip: With default keybindings, ⌃D deletes the character under the cursor
+                  instead of quitting your draft — see /hotkeys for your exit key
+
+
+╭── π > INSERT > ⬢ Scripted > 🗑️ mph-recorded/work > ⑂ main ▶──6%───────────────────╎──┃────200K───╮
+│  a text that is so long that it has to go on in the next row of the field, whatever its shape,   │
+│  and then a little more                                                                          │
+╰─ two                                                                                            ─╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

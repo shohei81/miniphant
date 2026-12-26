@@ -1,0 +1,37 @@
+# omp 19.8.14, pi: Insert mode, a long line and a short one
+reads Insert, input 10-15
+holds [null,{"text":"a text that is so long that it has to go on in the next row of the field, whatever its shape, and then a little more\ntwo","about":["Scripted","5.7%"]}]
+cursor 13 4 bar
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                              Tip: You can /btw to ask a side question
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ a text that is so long that it has to go on in the next row of the field, whatever its shape, and
+ then a little more
+ two
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ π · INSERT · ⬢ Scripted · 🗑️ mph-recorded/work · ⑂ main · ◫ 5.7%/200K ⟲
+
+
+
+
+
+
+
+
+
+
+
+
+
+

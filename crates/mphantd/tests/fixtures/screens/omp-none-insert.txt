@@ -1,0 +1,37 @@
+# omp 19.8.14, none: Insert mode, idle
+reads Insert, input 13-14
+holds [null,{"about":["Scripted","6%"]}]
+cursor 14 3 bar faint
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                 Tip: Run `omp auth-broker serve` once and every machine pulls live
+                   tokens over the wire — refresh keys never leave the host; `omp
+              auth-gateway` fronts it as a drop-in proxy any OpenAI-compatible client
+                                              can hit
+
+
+ π   INSERT   ⬢ Scripted   🗑️ mph-recorded/work   ⑂ main ──6%────────────────────────╎───┃─────200K─
+╰─                                                                      ⇧⇥ to change thinking effort
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

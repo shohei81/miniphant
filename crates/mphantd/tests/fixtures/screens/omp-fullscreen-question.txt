@@ -1,0 +1,37 @@
+# omp 19.8.14, fullscreen: asks a question
+reads Plain, input 18-29 dialog
+holds [null,null]
+cursor 29 0 bar hidden faint
+alternate true
+title π ! work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+             Tip: Turn on `/advisor` to attach a second model that reviews every turn
+                                    and quietly injects advice
+
+
+ ask one
+
+
+
+
+
+
+╭─ Ask ────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Which database?                                                                                  │
+│ ❯ ○ Postgres — The one in production                                                             │
+│   ○ SQLite — Simpler                                                                             │
+│   ○ Other: type your own                                                                         │
+│                                                                                                  │
+│   Submit                                                                                         │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  ⎋ Asking
+ ❓ 0s > INSERT > ⬢ Scripted > 🗑️ mph-recorded/work > ⑂ main ▶─0.0%────────────────────╎──┃────200K─
+╰─

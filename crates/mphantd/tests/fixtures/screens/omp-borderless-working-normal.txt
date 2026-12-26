@@ -1,0 +1,37 @@
+# omp 19.8.14, borderless: working on a turn, Normal mode, with a draft
+reads Normal, input 19-20
+holds [null,{"text":"draft","about":["Scripted","5.7%"],"activity":"Working… 0s"}]
+cursor 19 6 block
+alternate false
+title π ⣠ work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                Tip: Agent overthinking? Say `chillax` — on models with per-message
+                effort, thinking drops to the lowest level, even mid-turn — watch it
+                                          glow as you type
+
+
+ slow
+
+
+ word word word
+
+  ⎋ Working…
+
+❯ draft
+ ⠇ 0s · NORMAL · ⬢ Scripted · 🗑️ mph-recorded/work · ⑂ main · ◫ 5.7%/200K ⟲
+
+
+
+
+
+
+
+
+

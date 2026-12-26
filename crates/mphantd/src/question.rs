@@ -1065,14 +1065,33 @@ mod tests {
             assert_eq!(kinds, expected, "{name}");
             assert_eq!(codex.choices[0].label, "Yes, proceed");
         }
-        for name in ["omp-permission", "omp-narrow-permission"] {
+        reads(
+            "codex-update-question",
+            &[
+                "Question",
+                "text Update available · 0.178.0 → 0.180.0 / Release notes: https://github.com/openai/codex/releases/latest",
+                "Pick Update now (runs `sh -c 's=$(curl -fsSL https://chatgpt.com/codex/install.sh) && CODEX_NON_INTERACTIVE=1 eval \"$s\"'`): 1",
+                "Pick Skip: 2",
+                "Pick Skip until next version: 3",
+            ],
+        );
+        for (name, command) in [
+            ("omp-permission", "code touch /tmp/mph-ht/work/made.txt"),
+            (
+                "omp-narrow-permission",
+                "code touch /tmp/mph-ht/work/made.txt",
+            ),
+            ("omp-nerd-permission", "code touch made.txt"),
+            ("omp-ascii-permission", "code touch made.txt"),
+            ("omp-fullscreen-permission", "code touch made.txt"),
+        ] {
             reads(
                 name,
                 &[
                     "Approval",
                     "title Allow tool: bash",
                     "text ",
-                    "code touch /tmp/mph-ht/work/made.txt",
+                    command,
                     "Allow Approve: enter",
                     "AllowMore Approve bash for this session: down enter",
                     "Deny Deny: down down enter",
@@ -1155,7 +1174,13 @@ mod tests {
                 ],
             );
         }
-        for name in ["omp-question", "omp-narrow-question"] {
+        for name in [
+            "omp-question",
+            "omp-narrow-question",
+            "omp-nerd-question",
+            "omp-ascii-question",
+            "omp-fullscreen-question",
+        ] {
             reads(
                 name,
                 &[

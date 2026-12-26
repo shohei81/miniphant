@@ -1,0 +1,37 @@
+# omp 19.8.14, ascii: Insert mode, idle
+reads Insert, input 10-11
+holds [null,{"about":["Scripted","6%"]}]
+cursor 11 3 bar faint
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                         Tip: Tired of typing "keep going"? Just send a '.'
+
+
++-- pi > INSERT > [M] Scripted > [T] mph-recorded/work > @ main >--6%----------------:--|---200K---+
++-                                                            Shift+Tab to change thinking effort -+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

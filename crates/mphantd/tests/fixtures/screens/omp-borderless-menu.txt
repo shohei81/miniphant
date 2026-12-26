@@ -1,0 +1,37 @@
+# omp 19.8.14, borderless: the menu of commands under /
+reads Insert, input 12-22 open
+holds [null,{"text":"/"}]
+cursor 12 3 bar
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+               Tip: Pair up live: `/collab` shares your session through an end-to-end
+                encrypted relay link — a teammate runs `/join <link>` to watch tool
+                        calls stream and prompt the agent from their own omp
+
+
+❯ /
+❯ ✦  skill:            14 skills                                                                   █
+  🛡  security          Plan, run, inspect, import, and compare OMP-native security scans           │
+  🎛  settings          Open settings menu                                                          │
+  ⚙  setup             Open provider setup                                                         │
+  🗺  plan              Plan: off                                                                   │
+  🗺  plan-review       Plan review: plan mode inactive                                             │
+  ∿  vibe              Vibe: off                                                                   │
+  ⌖  precise           Precise: off                                                                │
+  🎯 goal              Goal: off                                                                   │
+  🧭 guided-goal       Have the agent interview you in chat, then set up goal mode                 │
+
+
+
+
+
+
+

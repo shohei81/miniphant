@@ -238,9 +238,11 @@ fn omp(row: &Row, fenced: &mut bool) -> Kind {
     let Some(inner) = text.strip_prefix(' ') else {
         return Kind::Other;
     };
-    let call = inner
-        .trim_start()
-        .starts_with(['⏱', '✔', '✘', '✓', '✗', '⏺', '●', '○', '⋯']);
+    // The set `nerd` has a font's own signs.
+    let sign = |c: char| {
+        "⏱✔✘✓✗⏺●○⋯".contains(c) || matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}')
+    };
+    let call = inner.trim_start().starts_with(sign);
     match call {
         true => Kind::Other,
         false => Kind::Goes(1),

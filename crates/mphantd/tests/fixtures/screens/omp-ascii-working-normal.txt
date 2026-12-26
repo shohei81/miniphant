@@ -1,0 +1,37 @@
+# omp 19.8.14, ascii: working on a turn, Normal mode, with a draft
+reads Normal, input 18-19
+holds [null,{"text":"draft","about":["Scripted","6%"],"activity":"Working…"}]
+cursor 19 7 block
+alternate false
+title π ⣠ work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+              Tip: Press Option+P (or /switch) to switch provider, and Ctrl+P to cycle
+                                  role models smol -> slow -> etc
+
+
+ slow
+
+
+ word word word
+
+  Esc Working…
+
++-- | 0s > NORMAL > [M] Scripted > [T] mph-recorded/work > @ main >-6%----------------:-|---200K---+
++- draft                                                                                          -+
+
+
+
+
+
+
+
+
+
+
