@@ -7,6 +7,10 @@ name: Release
 # Signing secrets are optional: without them the Mac app is ad-hoc signed
 # and the APK debug-signed, and the files say so. docs/releasing.md lists
 # the secrets.
+#
+# What does not change between releases (the crates, VTE, Gradle's downloads)
+# comes from caches. A tag reads those of main, which a dry run fills; what a
+# tag would save, nobody could read.
 
 on:
   push:
@@ -38,6 +42,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref_type != 'tag' }}
+      # libghostty, whose version is pinned in core.sh; ci.yml has the same.
+      - uses: actions/cache@v6
+        with:
+          path: macos/vendor
+          key: ghostty-${{ hashFiles('macos/core.sh') }}
 
       - name: Import the Developer ID certificate
         if: env.MAC_CERTIFICATE_P12 != ''
@@ -90,6 +102,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref_type != 'tag' }}
       - uses: mlugg/setup-zig@v2
       - name: Install cargo-zigbuild
         run: cargo install --locked cargo-zigbuild
@@ -137,6 +152,12 @@ jobs:
           # which flatpak-builder's sandbox (bubblewrap) needs.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      # VTE as it was built last, and the crates' archives.
+      - uses: actions/cache@v6
+        with:
+          path: .flatpak-builder
+          key: flatpak-${{ matrix.arch }}-${{ hashFiles('linux/vte.yml', 'linux/dev.miniphant.Miniphant.yml', 'linux/cargo-sources.json') }}
+          restore-keys: flatpak-${{ matrix.arch }}-
       - name: Build the Flatpak
         run: |
           flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse \
@@ -166,7 +187,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref_type != 'tag' }}
       - name: Install cargo-ndk
         run: cargo install --locked cargo-ndk
       - name: Build the client core
