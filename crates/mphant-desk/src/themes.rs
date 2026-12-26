@@ -24,9 +24,12 @@
 //! but for the bright black of the dark one, which is its ground there and
 //! could not be read.
 //!
+//! The table has the authors' colours. [`Family::colors`] moves those that
+//! cannot be read on their ground, which is most hues of the light ones.
+//!
 //! [iTerm2-Color-Schemes]: https://github.com/mbadolato/iTerm2-Color-Schemes
 
-use crate::TerminalColors;
+use crate::{TerminalColors, palette};
 
 /// Something the setting `colors` can be, with a few colours to show it by.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,7 +82,8 @@ const fn family(
 }
 
 impl Family {
-    /// The member for a light or dark desktop, else the only one there is.
+    /// The member for a light or dark desktop, else the only one there is, its
+    /// text legible.
     pub fn colors(&self, dark: bool) -> TerminalColors {
         let (wanted, other) = if dark {
             (self.dark, self.light)
@@ -88,23 +92,18 @@ impl Family {
         };
         let [background, foreground, cursor, selection, ansi @ ..] =
             *wanted.or(other).expect("every family has a member");
-        TerminalColors {
+        let colors = TerminalColors {
             background,
             foreground,
             ansi: ansi.to_vec(),
             cursor: Some(cursor),
             selection: Some(selection),
-        }
+        };
+        palette::legible(colors, 1.0)
     }
 
-    pub fn choice(&self) -> ThemeChoice {
-        let swatch = |dark| Swatch::of(&self.colors(dark));
-        ThemeChoice {
-            value: self.name.into(),
-            name: self.name.into(),
-            light: self.light.map(|_| swatch(false)),
-            dark: self.dark.map(|_| swatch(true)),
-        }
+    pub fn has(&self, dark: bool) -> bool {
+        if dark { self.dark } else { self.light }.is_some()
     }
 }
 
@@ -122,8 +121,8 @@ pub fn theme_families() -> Vec<ThemeFamily> {
     ALL.iter()
         .map(|family| ThemeFamily {
             name: family.name.into(),
-            light: family.light.map(|_| family.colors(false)),
-            dark: family.dark.map(|_| family.colors(true)),
+            light: family.has(false).then(|| family.colors(false)),
+            dark: family.has(true).then(|| family.colors(true)),
         })
         .collect()
 }
@@ -248,6 +247,38 @@ pub(crate) const ALL: &[Family] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Desk, SettingKind, SettingValue};
+
+    #[test]
+    fn a_swatch_has_the_colours_one_gets() {
+        let mut desk = Desk::new(None);
+        for opacity in ["", "opacity = 0.7\n"] {
+            desk.configure(&format!("[appearance]\n{opacity}"));
+            let settings = desk.settings();
+            let choices = settings
+                .pages
+                .iter()
+                .flat_map(|page| &page.groups)
+                .flat_map(|group| &group.rows)
+                .find_map(|setting| match &setting.kind {
+                    SettingKind::Theme { choices } => Some(choices),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(choices.len(), ALL.len() + 2);
+            for choice in choices {
+                let value = SettingValue::Text(choice.value.clone());
+                desk.preview_setting("appearance.colors", value);
+                for (dark, swatch) in [(false, &choice.light), (true, &choice.dark)] {
+                    if let Some(swatch) = swatch {
+                        let colors = desk.look(dark).colors;
+                        assert_eq!(*swatch, Swatch::of(&colors), "{} {dark}", choice.name);
+                    }
+                }
+            }
+            desk.end_preview();
+        }
+    }
 
     #[test]
     fn a_family_gives_the_member_for_the_desktop() {
@@ -257,7 +288,7 @@ mod tests {
         assert_eq!(find("Rose Pine").unwrap().name, "Rosé Pine");
         let dracula = find("Dracula").unwrap();
         assert_eq!(dracula.colors(false), dracula.colors(true));
-        assert_eq!(dracula.choice().light, None);
+        assert!(!dracula.has(false));
         assert!(find("Tokyo").is_none());
         // A light one is light and a dark one dark.
         for family in ALL {

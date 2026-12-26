@@ -64,7 +64,7 @@ pub fn own(dark: bool) -> TerminalColors {
     } else {
         [
             0x0F1115, 0xDC2626, 0x15803D, 0xA16207, 0x3D70DE, 0x9333C7, 0x0E7490, 0x5D6269,
-            0x828385, 0xB91C1C, 0x166534, 0xD97706, 0x2A56B8, 0x7426A0, 0x155E75, 0x81858C,
+            0x828385, 0xB91C1C, 0x166534, 0xB26205, 0x2A56B8, 0x7426A0, 0x155E75, 0x81858C,
         ]
     };
     let (background, foreground, selection) = if dark {
@@ -214,29 +214,109 @@ fn luminance(color: u32) -> f64 {
 
 /// From 1 for the same to 21 for black on white.
 fn contrast(a: u32, b: u32) -> f64 {
-    let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
-    a.max(b) / a.min(b)
+    ratio(luminance(a), luminance(b))
 }
 
-/// Moves a colour towards the foreground, then on to black or white, until
-/// it can be read.
-fn readable(color: u32, background: u32, foreground: u32, least: f64) -> u32 {
-    let end = if contrast(0, background) > contrast(0xFF_FFFF, background) {
-        0
-    } else {
-        0xFF_FFFF
-    };
-    let mut from = color;
-    for to in [foreground, end] {
-        for step in 0..=50 {
-            let mixed = mix(from, to, step * 20);
-            if contrast(mixed, background) >= least {
-                return mixed;
-            }
-        }
-        from = to;
+fn ratio(a: f64, b: f64) -> f64 {
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// What a text has to reach on every ground it is drawn on.
+const TEXT: f64 = 4.5;
+/// What one reads most.
+const INK: f64 = 7.0;
+/// A mark, and the hints of a shell.
+const MARK: f64 = 3.0;
+
+/// All that a colour is drawn on, by the luminance of the two that matter.
+#[derive(Clone, Copy)]
+struct Grounds {
+    darkest: f64,
+    lightest: f64,
+}
+
+impl Grounds {
+    /// A ground that lets through what is behind it, over black and over
+    /// white, and itself.
+    fn seen_through(background: u32, opacity: f64) -> Self {
+        let through = ((1.0 - opacity) * 1000.0).round() as u32;
+        let [darkest, lightest] =
+            [0, 0xFF_FFFF].map(|behind| luminance(mix(background, behind, through)));
+        Self { darkest, lightest }
     }
-    end
+
+    fn with(self, others: &[u32]) -> Self {
+        others.iter().fold(self, |all, ground| {
+            let luminance = luminance(*ground);
+            Self {
+                darkest: all.darkest.min(luminance),
+                lightest: all.lightest.max(luminance),
+            }
+        })
+    }
+
+    /// The contrast where it is least; none for a colour between them.
+    fn reads(self, color: u32) -> f64 {
+        let luminance = luminance(color);
+        if luminance >= self.lightest {
+            ratio(luminance, self.lightest)
+        } else if luminance <= self.darkest {
+            ratio(luminance, self.darkest)
+        } else {
+            1.0
+        }
+    }
+
+    /// The nearest colour of the same hue, lighter or darker, that reads;
+    /// white or black when none does.
+    fn legible(self, color: u32, least: f64) -> u32 {
+        let end = if self.reads(0) > self.reads(0xFF_FFFF) {
+            0
+        } else {
+            0xFF_FFFF
+        };
+        (0..100)
+            .map(|percent| mix(color, end, percent * 10))
+            .find(|mixed| self.reads(*mixed) >= least)
+            .unwrap_or(end)
+    }
+}
+
+/// A theme whose hues and foreground can be read as text on its ground, also
+/// where that lets something through. Black and the two whites stay: programs
+/// use them as grounds.
+pub(crate) fn legible(mut colors: TerminalColors, opacity: f64) -> TerminalColors {
+    let background = colors.background;
+    let grounds = Grounds::seen_through(background, opacity);
+    // Some themes turn the colours of selected text round; here it keeps the
+    // foreground, so the selection comes nearer to the ground, as long as it
+    // can be told from it.
+    colors.selection = colors.selection.map(|selection| {
+        (0..100)
+            .map(|percent| mix(selection, background, percent * 10))
+            .find(|mixed| {
+                contrast(*mixed, colors.foreground) >= TEXT || contrast(*mixed, background) <= 1.25
+            })
+            .unwrap_or(background)
+    });
+    // Over any window it needs more, as the ink of the app does.
+    let least = if opacity < 1.0 { INK } else { TEXT };
+    colors.foreground = grounds
+        .with(colors.selection.as_slice())
+        .legible(colors.foreground, least);
+    for (index, color) in colors.ansi.iter_mut().enumerate() {
+        match index {
+            1..=6 | 9..=14 => *color = grounds.legible(*color, TEXT),
+            8 => *color = grounds.legible(*color, MARK),
+            _ => {}
+        }
+    }
+    colors
+}
+
+/// Whether white reads better on it than black.
+fn is_dark(background: u32) -> bool {
+    contrast(0xFF_FFFF, background) > contrast(0, background)
 }
 
 /// How the user's terminal looks, as far as its configuration says.
@@ -245,7 +325,8 @@ pub struct TerminalLook {
     /// For a light and a dark desktop.
     pub light: Option<TerminalColors>,
     pub dark: Option<TerminalColors>,
-    /// Of its ground, up to 1.
+    /// Of its ground, up to 1. It counts only with colours that are light or
+    /// dark as its own are.
     pub opacity: Option<f64>,
     /// As Ghostty counts it.
     pub blur: Option<u32>,
@@ -256,10 +337,8 @@ pub struct TerminalLook {
 }
 
 impl TerminalLook {
-    /// Its colours, or the app's own.
-    pub(crate) fn colors(&self, dark: bool) -> TerminalColors {
-        let theirs = if dark { &self.dark } else { &self.light };
-        theirs.clone().unwrap_or_else(|| own(dark))
+    fn theirs(&self, dark: bool) -> Option<&TerminalColors> {
+        if dark { &self.dark } else { &self.light }.as_ref()
     }
 }
 
@@ -280,18 +359,44 @@ pub struct Look {
 /// The size of a font nobody chose, in points.
 pub(crate) const FONT_SIZE: f64 = 13.0;
 
-pub(crate) fn look(options: &Options, terminal: &TerminalLook, dark: bool) -> Look {
-    let colors = match &options.colors {
-        Colors::Terminal => terminal.colors(dark),
-        Colors::Own => own(dark),
-        Colors::Family(name) => {
-            themes::find(name).map_or_else(|| own(dark), |family| family.colors(dark))
-        }
+/// The colours of the theme that is chosen, those of the terminals and the
+/// opacity of the ground. The user's own terminal colours stay as they are.
+fn worn(
+    options: &Options,
+    terminal: &TerminalLook,
+    dark: bool,
+) -> (TerminalColors, TerminalColors, f64) {
+    let theirs = terminal.theirs(dark);
+    let (theme, is_theirs) = match &options.colors {
+        Colors::Terminal => (theirs.cloned(), theirs.is_some()),
+        Colors::Own => (None, false),
+        Colors::Family(name) => (themes::find(name).map(|family| family.colors(dark)), false),
     };
-    let opacity = options.opacity.or(terminal.opacity).unwrap_or(1.0);
-    let opacity = opacity.clamp(0.0, 1.0);
+    let theme = theme.unwrap_or_else(|| own(dark));
+    let opacity = options.opacity.or_else(|| {
+        let ground = theirs.map_or_else(|| ghosttys_own().background, |colors| colors.background);
+        terminal
+            .opacity
+            .filter(|_| is_dark(ground) == is_dark(theme.background))
+    });
+    let opacity = opacity.unwrap_or(1.0).clamp(0.0, 1.0);
+    let colors = if is_theirs {
+        theme.clone()
+    } else {
+        legible(theme.clone(), opacity)
+    };
+    (theme, colors, opacity)
+}
+
+/// Those of the terminals.
+pub(crate) fn colors(options: &Options, terminal: &TerminalLook, dark: bool) -> TerminalColors {
+    worn(options, terminal, dark).1
+}
+
+pub(crate) fn look(options: &Options, terminal: &TerminalLook, dark: bool) -> Look {
+    let (theme, colors, opacity) = worn(options, terminal, dark);
     Look {
-        palette: palette_over(&colors, opacity),
+        palette: palette_over(&theme, opacity),
         colors,
         opacity,
         blur: options.blur.or(terminal.blur).unwrap_or(0),
@@ -301,53 +406,6 @@ pub(crate) fn look(options: &Options, terminal: &TerminalLook, dark: bool) -> Lo
             .or(terminal.font_size)
             .unwrap_or(FONT_SIZE),
     }
-}
-
-/// The colours beside a terminal whose ground lets through what is behind it:
-/// what is written straight on it can be read over a white window and over a
-/// black one, as far as any colour can.
-pub fn palette_over(colors: &TerminalColors, opacity: f64) -> Palette {
-    let palette = palette(colors);
-    if opacity >= 1.0 {
-        return palette;
-    }
-    let through = ((1.0 - opacity.max(0.0)) * 1000.0).round() as u32;
-    let grounds = [0xFF_FFFF, 0].map(|behind| mix(palette.background, behind, through));
-    let text = |color, least| legible(color, grounds, least);
-    let accent = text(palette.accent, 4.5);
-    Palette {
-        ink: text(palette.ink, 7.0),
-        secondary: text(palette.secondary, 4.5),
-        tertiary: text(palette.tertiary, 3.0),
-        accent,
-        on_accent: on(accent, palette.background, colors.foreground),
-        attention: text(palette.attention, 3.0),
-        danger: text(palette.danger, 4.5),
-        added: text(palette.added, 4.5),
-        removed: text(palette.removed, 4.5),
-        magenta: text(palette.magenta, 4.5),
-        ..palette
-    }
-}
-
-/// The lesser contrast with either of them.
-fn worst(color: u32, grounds: [u32; 2]) -> f64 {
-    let [a, b] = grounds.map(|ground| contrast(color, ground));
-    a.min(b)
-}
-
-/// The nearest colour of the same hue, lighter or darker, that can be read on
-/// both grounds; white or black when none can.
-fn legible(color: u32, grounds: [u32; 2], least: f64) -> u32 {
-    let end = if worst(0, grounds) > worst(0xFF_FFFF, grounds) {
-        0
-    } else {
-        0xFF_FFFF
-    };
-    (0..=50)
-        .map(|step| mix(color, end, step * 20))
-        .find(|mixed| worst(*mixed, grounds) >= least)
-        .unwrap_or(end)
 }
 
 /// The theme's own two, or black and white where neither can be read.
@@ -360,64 +418,113 @@ fn on(ground: u32, background: u32, foreground: u32) -> u32 {
         }
     };
     match better(background, foreground) {
-        color if contrast(color, ground) >= 4.5 => color,
+        color if contrast(color, ground) >= TEXT => color,
         _ => better(0, 0xFF_FFFF),
     }
 }
 
+/// Text on a terminal's selection.
+pub fn on_selection(colors: &TerminalColors) -> Option<u32> {
+    let selection = colors.selection?;
+    Some(on(selection, colors.background, colors.foreground))
+}
+
 /// The apps' colours beside a terminal of these.
 pub fn palette(colors: &TerminalColors) -> Palette {
+    palette_over(colors, 1.0)
+}
+
+/// The same where the ground lets through what is behind it: what is written
+/// straight on it can be read over a white window and over a black one, as far
+/// as any colour can.
+pub fn palette_over(colors: &TerminalColors, opacity: f64) -> Palette {
     let TerminalColors {
         background,
         foreground,
         ..
     } = *colors;
-    let dark = contrast(0xFF_FFFF, background) > contrast(0, background);
+    let dark = is_dark(background);
     let own = own(dark);
     let ansi = |index: usize| *colors.ansi.get(index).unwrap_or(&own.ansi[index]);
-    let text = |color, least| readable(color, background, foreground, least);
-    // In thousandths, light and dark.
-    let toward = |to, light, dark_one| mix(background, to, if dark { dark_one } else { light });
 
-    let ink = text(foreground, 4.5);
-    let quiet = |light, dark, least| text(toward(foreground, light, dark), least);
-    let accent = text(ansi(4), 4.5);
-    let danger = text(ansi(1), 4.5);
-    let added = text(ansi(2), 4.5);
-    let magenta = text(ansi(5), 4.5);
-    let attention = ansi(11);
-    let on = |ground| on(ground, background, foreground);
+    // The grounds, in thousandths of the way to another colour, light and
+    // dark. They are the same at any opacity.
+    let toward = |to, light, dark_one| mix(background, to, if dark { dark_one } else { light });
+    let solid = Grounds::seen_through(background, 1.0);
+    let [red, green, blue, magenta] = [1, 2, 4, 5].map(|hue| solid.legible(ansi(hue), TEXT));
+    let raised = toward(foreground, 0, 45);
+    let card = toward(foreground, 25, 25);
+    let code = toward(foreground, 45, 75);
+    let fill = toward(foreground, 55, 90);
+    let pressed = toward(foreground, 105, 150);
+    let bubble = toward(blue, 100, 160);
+    let accent_soft = toward(blue, 170, 240);
+    let added_line = toward(green, 110, 160);
+    let removed_line = toward(red, 110, 160);
+
+    // Which text is drawn on which of them. Marks stand on the ground, in
+    // panels and rows. Text of every colour does too, and can be selected.
+    // The signs of a change stand on its lines, the numbers of the lines and
+    // the text itself on both; an error can stand on a removed line's colour.
+    // On a message of the user's there is ink alone.
+    let marks = Grounds::seen_through(background, opacity)
+        .with(&[background, raised, card, code, fill, pressed]);
+    let texts = marks.with(&[accent_soft]);
+    let lines = texts.with(&[added_line, removed_line]);
+
+    let ink = lines.with(&[bubble]).legible(foreground, INK);
+    // At least so many thousandths of the way to the ink.
+    let quiet = |least: u32, grounds: Grounds, reads: f64| {
+        (least..1000)
+            .step_by(10)
+            .map(|part| mix(background, ink, part))
+            .find(|color| grounds.reads(*color) >= reads)
+            .unwrap_or(ink)
+    };
+    let tertiary = quiet(520, lines, TEXT);
+    // In the middle between the other two, where these are close.
+    let middle = (lines.reads(tertiary) * lines.reads(ink).min(INK)).sqrt();
+    let secondary = quiet(if dark { 780 } else { 750 }, lines, middle);
+
+    let accent = texts.legible(blue, TEXT);
+    let added = texts.with(&[added_line]).legible(green, TEXT);
+    let danger = texts.with(&[removed_line]).legible(red, TEXT);
+    let magenta = texts.legible(magenta, TEXT);
+    let attention = marks.legible(ansi(11), MARK);
+    // The list of keys has the names of the modes in these.
+    let program = texts.legible(attention, TEXT);
+    let on = |ground| on(ground, background, ink);
     Palette {
         dark,
         background,
         ink,
-        secondary: quiet(650, 720, 4.5),
-        tertiary: quiet(520, 520, 3.0),
-        raised: toward(foreground, 0, 45),
-        card: toward(foreground, 25, 25),
-        bubble: toward(accent, 100, 160),
-        code: toward(foreground, 45, 75),
-        fill: toward(foreground, 55, 90),
-        pressed: toward(foreground, 105, 150),
+        secondary,
+        tertiary,
+        raised,
+        card,
+        bubble,
+        code,
+        fill,
+        pressed,
         line: toward(foreground, 110, 120),
         accent,
         on_accent: on(accent),
-        accent_soft: toward(accent, 170, 240),
+        accent_soft,
         attention,
         danger,
         added,
-        added_line: toward(added, 110, 160),
+        added_line,
         removed: danger,
-        removed_line: toward(danger, 110, 160),
+        removed_line,
         magenta,
         mode_normal: accent,
         mode_insert: added,
         mode_visual: magenta,
-        mode_program: attention,
+        mode_program: program,
         on_mode_normal: on(accent),
         on_mode_insert: on(added),
         on_mode_visual: on(magenta),
-        on_mode_program: on(attention),
+        on_mode_program: on(program),
     }
 }
 
@@ -431,8 +538,8 @@ mod tests {
             dark: false,
             background: 0xFFFFFF,
             ink: 0x0F1115,
-            secondary: 0x636467,
-            tertiary: 0x828385,
+            secondary: 0x4B4D50,
+            tertiary: 0x656769,
             raised: 0xFFFFFF,
             card: 0xF9F9F9,
             code: 0xF4F4F4,
@@ -440,31 +547,31 @@ mod tests {
             pressed: 0xE6E6E6,
             line: 0xE5E5E5,
             bubble: 0xECF1FC,
-            accent: 0x3D70DE,
+            accent: 0x3663C3,
             on_accent: 0xFFFFFF,
             accent_soft: 0xDEE7F9,
-            attention: 0xD97706,
-            danger: 0xDC2626,
-            removed: 0xDC2626,
-            added: 0x15803D,
+            attention: 0xB26205,
+            danger: 0xC82323,
+            removed: 0xC82323,
+            added: 0x147739,
             added_line: 0xE5F1EA,
             removed_line: 0xFBE7E7,
             magenta: 0x9333C7,
-            mode_normal: 0x3D70DE,
-            mode_insert: 0x15803D,
+            mode_normal: 0x3663C3,
+            mode_insert: 0x147739,
             mode_visual: 0x9333C7,
-            mode_program: 0xD97706,
+            mode_program: 0x9B5504,
             on_mode_normal: 0xFFFFFF,
             on_mode_insert: 0xFFFFFF,
             on_mode_visual: 0xFFFFFF,
-            on_mode_program: 0x0F1115,
+            on_mode_program: 0xFFFFFF,
         };
         let dark = Palette {
             dark: true,
             background: 0x151517,
             ink: 0xF5F7FA,
-            secondary: 0xB6B8BA,
-            tertiary: 0x898B8D,
+            secondary: 0xC4C5C8,
+            tertiary: 0xA2A3A6,
             raised: 0x1F1F21,
             card: 0x1B1B1D,
             code: 0x262628,
@@ -476,8 +583,8 @@ mod tests {
             on_accent: 0x151517,
             accent_soft: 0x2D394F,
             attention: 0xF7AD31,
-            danger: 0xF25A5A,
-            removed: 0xF25A5A,
+            danger: 0xF57E7E,
+            removed: 0xF57E7E,
             added: 0x4ED17E,
             added_line: 0x1E3327,
             removed_line: 0x382022,
@@ -495,6 +602,130 @@ mod tests {
         assert_eq!(palette(&own(true)), dark);
     }
 
+    /// The own theme and all families, light and dark, on grounds that let
+    /// more and less through.
+    fn all_looks() -> Vec<(String, f64, Look)> {
+        let families = themes::ALL
+            .iter()
+            .map(|family| Colors::Family(family.name.into()));
+        let mut all = Vec::new();
+        for colors in std::iter::once(Colors::Own).chain(families) {
+            for dark in [false, true] {
+                for opacity in [1.0, 0.85, 0.7] {
+                    let options = Options {
+                        colors: colors.clone(),
+                        opacity: Some(opacity),
+                        ..Options::default()
+                    };
+                    let look = look(&options, &TerminalLook::default(), dark);
+                    let name = format!("{colors:?}, dark {dark}, at {opacity}");
+                    all.push((name, opacity, look));
+                }
+            }
+        }
+        all
+    }
+
+    /// The ground over a black window and over a white one.
+    fn seen_through(background: u32, opacity: f64) -> [u32; 2] {
+        let through = ((1.0 - opacity) * 1000.0).round() as u32;
+        [0, 0xFF_FFFF].map(|behind| mix(background, behind, through))
+    }
+
+    fn least(color: u32, grounds: &[u32]) -> f64 {
+        grounds
+            .iter()
+            .map(|ground| contrast(color, *ground))
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// What of `palette` cannot be read where it is drawn, as far as any
+    /// colour could be.
+    fn unreadable(palette: &Palette, opacity: f64) -> Vec<String> {
+        let p = palette;
+        let mut everywhere = seen_through(p.background, opacity).to_vec();
+        everywhere.extend([p.background, p.raised, p.card, p.code, p.fill, p.pressed]);
+        let marked = everywhere.clone();
+        everywhere.push(p.accent_soft);
+        let mut wrong = Vec::new();
+        for (name, color, enough, others) in [
+            (
+                "ink",
+                p.ink,
+                7.0,
+                &[p.bubble, p.added_line, p.removed_line][..],
+            ),
+            ("secondary", p.secondary, 4.5, &[]),
+            ("tertiary", p.tertiary, 4.5, &[p.added_line, p.removed_line]),
+            ("accent", p.accent, 4.5, &[]),
+            ("danger", p.danger, 4.5, &[p.removed_line]),
+            ("added", p.added, 4.5, &[p.added_line]),
+            ("removed", p.removed, 4.5, &[p.removed_line]),
+            ("magenta", p.magenta, 4.5, &[]),
+            ("mode_normal", p.mode_normal, 4.5, &[]),
+            ("mode_insert", p.mode_insert, 4.5, &[]),
+            ("mode_visual", p.mode_visual, 4.5, &[]),
+            ("mode_program", p.mode_program, 4.5, &[]),
+        ] {
+            let grounds = [&everywhere[..], others].concat();
+            let most = least(0, &grounds).max(least(0xFF_FFFF, &grounds));
+            let reads = least(color, &grounds);
+            if reads < most.min(enough) {
+                wrong.push(format!("{name} {color:06x} {reads:.2}"));
+            }
+        }
+        let most = least(0, &marked).max(least(0xFF_FFFF, &marked));
+        let reads = least(p.attention, &marked);
+        if reads < 3.0_f64.min(most) {
+            wrong.push(format!("attention {:06x} {reads:.2}", p.attention));
+        }
+        for (name, ground, text) in [
+            ("on_accent", p.accent, p.on_accent),
+            ("on_accent on danger", p.danger, p.on_accent),
+            ("on_mode_normal", p.mode_normal, p.on_mode_normal),
+            ("on_mode_insert", p.mode_insert, p.on_mode_insert),
+            ("on_mode_visual", p.mode_visual, p.on_mode_visual),
+            ("on_mode_program", p.mode_program, p.on_mode_program),
+        ] {
+            let reads = contrast(ground, text);
+            if reads < 4.5 {
+                wrong.push(format!("{name} {text:06x} {reads:.2}"));
+            }
+        }
+        wrong
+    }
+
+    #[test]
+    fn every_text_can_be_read_on_every_ground_it_is_drawn_on() {
+        let mut wrong = Vec::new();
+        for (name, opacity, look) in all_looks() {
+            let these = unreadable(&look.palette, opacity);
+            if !these.is_empty() {
+                wrong.push(format!("{name}: {}", these.join(", ")));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn the_levels_of_text_stay_apart() {
+        for (name, opacity, look) in all_looks() {
+            let p = look.palette;
+            let mut grounds = seen_through(p.background, opacity).to_vec();
+            grounds.extend([p.background, p.pressed, p.accent_soft]);
+            let [ink, secondary, tertiary] =
+                [p.ink, p.secondary, p.tertiary].map(|color| least(color, &grounds));
+            // Where nothing reads better, there is no room between them.
+            if ink >= 7.0 {
+                assert!(ink >= secondary * 1.1, "{name}: {ink} {secondary}");
+                assert!(
+                    secondary >= tertiary * 1.1,
+                    "{name}: {secondary} {tertiary}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn text_can_be_read_beside_any_theme() {
         for background in [0x1A1B26, 0xFDF6E3, 0x808080, 0x000000, 0xFFFF00, 0x7A7A7A] {
@@ -506,61 +737,108 @@ mod tests {
                     cursor: None,
                     selection: None,
                 });
-                for color in [
-                    palette.ink,
-                    palette.secondary,
-                    palette.accent,
-                    palette.danger,
-                    palette.added,
-                ] {
-                    let reads = contrast(color, background);
-                    assert!(reads >= 4.5, "{color:06x} on {background:06x}: {reads}");
-                }
-                assert!(contrast(palette.tertiary, background) >= 3.0);
-                for (ground, text) in [
-                    (palette.accent, palette.on_accent),
-                    (palette.mode_normal, palette.on_mode_normal),
-                    (palette.mode_insert, palette.on_mode_insert),
-                    (palette.mode_visual, palette.on_mode_visual),
-                    (palette.mode_program, palette.on_mode_program),
-                ] {
-                    assert!(contrast(ground, text) >= 4.5, "{text:06x} on {ground:06x}");
-                }
+                let mut wrong = unreadable(&palette, 1.0);
+                // Only a theme of one's own can be so grey that the ground
+                // itself reads on nothing.
+                wrong.retain(|one| !one.starts_with("on_accent on danger"));
+                assert!(
+                    wrong.is_empty(),
+                    "{background:06x} {foreground:06x}: {wrong:?}"
+                );
             }
         }
     }
 
     #[test]
-    fn text_on_a_see_through_ground_can_be_read_whatever_is_behind_it() {
-        let own = [true, false].map(|dark| (format!("own {dark}"), own(dark)));
-        let shipped = themes::ALL.iter().flat_map(|family| {
-            [true, false].map(|dark| (format!("{} {dark}", family.name), family.colors(dark)))
-        });
-        for (name, colors) in own.into_iter().chain(shipped) {
-            assert_eq!(palette_over(&colors, 1.0), palette(&colors));
-            for opacity in [0.5, 0.7, 0.85] {
-                let palette = palette_over(&colors, opacity);
-                let through = ((1.0 - opacity) * 1000.0_f64).round() as u32;
-                let grounds = [0, 0xFF_FFFF].map(|behind| mix(colors.background, behind, through));
-                let most = worst(0, grounds).max(worst(0xFF_FFFF, grounds));
-                let texts: [(u32, f64); 8] = [
-                    (palette.ink, 7.0),
-                    (palette.secondary, 4.5),
-                    (palette.tertiary, 3.0),
-                    (palette.accent, 4.5),
-                    (palette.attention, 3.0),
-                    (palette.danger, 4.5),
-                    (palette.added, 4.5),
-                    (palette.magenta, 4.5),
-                ];
-                for (color, least) in texts {
-                    let reads = worst(color, grounds);
-                    assert!(
-                        reads >= least.min(most),
-                        "{name} at {opacity}: {color:06x} reads {reads}, of {most} at most"
-                    );
+    fn a_terminals_hues_can_be_read_on_its_ground() {
+        let mut wrong = Vec::new();
+        for (name, opacity, look) in all_looks() {
+            let TerminalColors {
+                background,
+                foreground,
+                ansi,
+                selection,
+                ..
+            } = look.colors;
+            let grounds = seen_through(background, opacity);
+            let most = least(0, &grounds).max(least(0xFF_FFFF, &grounds));
+            let hues = (1..=6).chain(9..=14).map(|index| (index, 4.5));
+            for (index, enough) in hues.chain([(8, 3.0)]) {
+                let reads = least(ansi[index], &grounds);
+                if reads < most.min(enough) {
+                    wrong.push(format!("{name}: {index} {:06x} {reads:.2}", ansi[index]));
                 }
-                assert!(contrast(palette.accent, palette.on_accent) >= 4.5);
+            }
+            let reads = least(foreground, &grounds);
+            if reads < most.min(4.5) {
+                wrong.push(format!("{name}: foreground {foreground:06x} {reads:.2}"));
+            }
+            let selection = selection.unwrap();
+            let reads = contrast(foreground, selection);
+            if reads < 4.5 {
+                wrong.push(format!("{name}: foreground when selected {reads:.2}"));
+            }
+            let shows = contrast(selection, background);
+            // That of Everforest differs from its ground in hue alone.
+            if shows < 1.1 && !name.contains("Everforest") {
+                wrong.push(format!("{name}: selection {selection:06x} {shows:.2}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn the_users_own_terminal_colours_stay_as_they_are() {
+        let theirs = TerminalColors {
+            background: 0xFFFFFF,
+            foreground: 0x999999,
+            ansi: vec![0xEEEEEE; 16],
+            cursor: None,
+            selection: Some(0x999999),
+        };
+        let terminal = TerminalLook {
+            light: Some(theirs.clone()),
+            opacity: Some(0.7),
+            ..TerminalLook::default()
+        };
+        let look = look(&Options::default(), &terminal, false);
+        assert_eq!((look.colors, look.opacity), (theirs, 0.7));
+        assert_eq!(unreadable(&look.palette, 0.7), [""; 0]);
+    }
+
+    #[test]
+    fn the_terminals_opacity_belongs_to_its_look() {
+        let dark = ghostty("background = 1a1b26", |_| None, false);
+        let terminal = TerminalLook {
+            light: dark.clone(),
+            dark,
+            opacity: Some(0.7),
+            ..TerminalLook::default()
+        };
+        // Ghostty without a theme is dark, whatever the desktop is.
+        let plain = TerminalLook {
+            opacity: Some(0.7),
+            ..TerminalLook::default()
+        };
+        let opacity = |colors: Colors, opacity, terminal: &TerminalLook, dark| {
+            let options = Options {
+                colors,
+                opacity,
+                ..Options::default()
+            };
+            look(&options, terminal, dark).opacity
+        };
+        for dark in [false, true] {
+            assert_eq!(opacity(Colors::Terminal, None, &terminal, dark), 0.7);
+            for terminal in [&terminal, &plain] {
+                let expected = if dark { 0.7 } else { 1.0 };
+                assert_eq!(opacity(Colors::Own, None, terminal, dark), expected);
+                let github = Colors::Family("GitHub".into());
+                assert_eq!(opacity(github, None, terminal, dark), expected);
+                // It has only a dark one.
+                let nord = Colors::Family("Nord".into());
+                assert_eq!(opacity(nord, None, terminal, dark), 0.7);
+                assert_eq!(opacity(Colors::Own, Some(0.8), terminal, dark), 0.8);
             }
         }
     }

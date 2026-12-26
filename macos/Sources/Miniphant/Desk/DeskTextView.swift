@@ -80,8 +80,7 @@ final class TextCanvas: NSView {
             fill = NSColor(theme.fill).cgColor
             line = NSColor(theme.line).cgColor
             selected = NSColor(theme.accentSoft).cgColor
-            // It stands on the lines of a diff too.
-            found = NSColor(theme.ink).withAlphaComponent(0.16).cgColor
+            found = NSColor(theme.pressed).cgColor
             added = NSColor(theme.added).cgColor
             addedLine = NSColor(theme.addedLine).cgColor
             removed = NSColor(theme.removed).cgColor

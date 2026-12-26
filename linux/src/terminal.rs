@@ -367,6 +367,8 @@ impl Terminal {
         self.vte.set_color_cursor(colors.cursor.map(rgba).as_ref());
         self.vte
             .set_color_highlight(colors.selection.map(rgba).as_ref());
+        self.vte
+            .set_color_highlight_foreground(palette::on_selection(colors).map(rgba).as_ref());
         let dark = palette::palette(colors).dark;
         self.dark.set(dark);
         self.screen.borrow_mut().set_dark(dark);

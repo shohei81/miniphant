@@ -370,8 +370,14 @@ colours of your Ghostty configuration and its theme. Without one, or with
 Night`, `Catppuccin`, `Gruvbox`, `Rosé Pine`, `Everforest`, `Solarized`,
 `GitHub`, `One`, `Ayu`, `Kanagawa`, `Nord` or `Dracula`. `theme` then chooses
 between its light and its dark colours; Nord and Dracula have only dark ones.
+Hues of these themes that cannot be read on their ground, in terminals too, are
+made darker or lighter until they can. The colours of your own Ghostty
+configuration stay as they are in terminals.
 
 `opacity`, `blur`, `font` and `font_size` are those of your Ghostty
-configuration while the file does not set them. When the window lets something
-through, the colours of the text are made stronger, so that it can be read over
-a white window and over a black one.
+configuration while the file does not set them. Its opacity counts only while
+the app is light or dark as your Ghostty is: with a dark Ghostty that lets
+something through, a light theme here is solid. An `opacity` in this file always
+counts. When the window lets something through, the colours of the text, in
+terminals too, are made stronger, so that it can be read over a white window and
+over a black one.

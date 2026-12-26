@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use crate::config::{Colors, Config, LARGEST, Options, Problem, SMALLEST, Theme};
 use crate::key::{self, Key, symbols};
-use crate::palette::TerminalLook;
+use crate::palette::{self, TerminalLook};
 use crate::{ThemeChoice, themes};
 
 /// All settings that are in the file.
@@ -330,31 +330,39 @@ impl Now<'_> {
     }
 
     fn themes(&self) -> Vec<ThemeChoice> {
-        let choice = |value: &str, name: Words, colors: &dyn Fn(bool) -> crate::TerminalColors| {
-            let swatch = |dark| Some(crate::Swatch::of(&colors(dark)));
-            ThemeChoice {
-                value: value.into(),
-                name: self.tr(name).into(),
-                light: swatch(false),
-                dark: swatch(true),
-            }
+        // As the terminals would have them, at the opacity it would have.
+        let swatch = |colors: &Colors, dark| {
+            let options = Options {
+                colors: colors.clone(),
+                ..self.options.clone()
+            };
+            crate::Swatch::of(&palette::colors(&options, self.terminal, dark))
+        };
+        let choice = |value: &str, name: Words, colors: Colors| ThemeChoice {
+            value: value.into(),
+            name: self.tr(name).into(),
+            light: Some(swatch(&colors, false)),
+            dark: Some(swatch(&colors, true)),
         };
         let first = [
             choice(
                 "terminal",
                 ("Your Ghostty theme", "Ghosttyのテーマ"),
-                &|dark| self.terminal.colors(dark),
+                Colors::Terminal,
             ),
-            choice(
-                "miniphant",
-                ("Miniphant", "Miniphant"),
-                &crate::palette::own,
-            ),
+            choice("miniphant", ("Miniphant", "Miniphant"), Colors::Own),
         ];
-        first
-            .into_iter()
-            .chain(themes::ALL.iter().map(themes::Family::choice))
-            .collect()
+        let shipped = themes::ALL.iter().map(|family| {
+            let colors = Colors::Family(family.name.into());
+            let swatch = |dark| family.has(dark).then(|| swatch(&colors, dark));
+            ThemeChoice {
+                value: family.name.into(),
+                name: family.name.into(),
+                light: swatch(false),
+                dark: swatch(true),
+            }
+        });
+        first.into_iter().chain(shipped).collect()
     }
 
     fn shown(&self, key: &str, kind: &SettingKind, value: &SettingValue) -> String {

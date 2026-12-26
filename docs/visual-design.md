@@ -53,8 +53,8 @@ The sidebar, the tab bar, the title bar, the windows, the terminals and the
 status line all stand on `background` and are divided by hairlines alone. No
 wash, grain, gradient or vibrancy of any part. The ground is as opaque
 as `opacity` says, and what is behind it as blurred as `blur` says; while they
-are not set, they are Ghostty's. Both count evenly for the whole window; text
-and panels stay opaque.
+are not set, they are Ghostty's ([when](#in-a-terminal)). Both count evenly for
+the whole window; text and panels stay opaque.
 
 Around a terminal there is room of 8 on each side on the Mac, whatever
 Ghostty's `window-padding` says.
@@ -83,8 +83,8 @@ The row the keyboard is on has `pressed`, 4 inside the card, radius 12.
 |---|---|---|---|
 | background | `#FFFFFF` | `#151517` | the ground, and terminals |
 | ink | `#0F1115` | `#F5F7FA` | text, icons, the block cursor |
-| secondary | `#636467` | `#B6B8BA` | second lines, steps, unselected tabs, details |
-| tertiary | `#828385` | `#898B8D` | placeholders, ages, line numbers, ghost text |
+| secondary | `#4B4D50` | `#C4C5C8` | second lines, steps, unselected tabs, details |
+| tertiary | `#656769` | `#A2A3A6` | placeholders, ages, line numbers, ghost text |
 | raised | `#FFFFFF` | `#1F1F21` | panels |
 | card | `#F9F9F9` | `#1B1B1D` | cards in a page: tables, settings, agents to start |
 | code | `#F4F4F4` | `#262628` | code, the command a question is about |
@@ -92,17 +92,23 @@ The row the keyboard is on has `pressed`, 4 inside the card, radius 12.
 | pressed | `#E6E6E6` | `#373739` | pressed, the row the keyboard chose, a match of a search |
 | line | `#E5E5E5` | `#303032` | dividers, outlines; a hairline |
 | bubble | `#ECF1FC` | `#252D3C` | your message |
-| accent | `#3D70DE` | `#7AAAFF` | the primary button, focus, links |
+| accent | `#3663C3` | `#7AAAFF` | the primary button, focus, links; the ground of Normal |
 | on accent | `#FFFFFF` | `#151517` | the label on it |
 | accent soft | `#DEE7F9` | `#2D394F` | the selection in a text |
-| attention | `#D97706` | `#F7AD31` | it waits for you: the dot, the shield of an approval; the ground of Program |
-| danger, removed | `#DC2626` | `#F25A5A` | it failed, or it ends something; `−` in changes |
-| added | `#15803D` | `#4ED17E` | `+` in changes; a machine that is connected; the ground of Insert |
+| attention | `#B26205` | `#F7AD31` | it waits for you: the dot, the shield of an approval; never text |
+| program | `#9B5504` | `#F7AD31` | the ground of Program, and its name |
+| danger, removed | `#C82323` | `#F57E7E` | it failed, or it ends something; `−` in changes |
+| added | `#147739` | `#4ED17E` | `+` in changes; a machine that is connected; the ground of Insert |
 | magenta | `#9333C7` | `#C99BF5` | the ground of Visual |
 | added line | `#E5F1EA` | `#1E3327` | behind an added line |
 | removed line | `#FBE7E7` | `#382022` | behind a removed line |
 
-All of them are opaque and stand on `background` and on `raised` alike.
+All of them are opaque. Text of every colour can stand on `background`,
+`raised`, `card`, `code`, `fill`, `pressed` and `accent soft`: in rows and
+panels, under the cursor, as a match and when it is selected. Besides, `ink`
+and `tertiary` stand on `added line` and `removed line`, `added` on its line,
+`danger` and `removed` on theirs, and `ink` alone on `bubble`. A colour is dark
+or light enough for the least favourable of its grounds.
 
 ### Made from a terminal's theme
 
@@ -113,34 +119,60 @@ way from the background to another colour:
 
 | token | to | light | dark |
 |---|---|---|---|
-| secondary | foreground | 65 | 72 |
-| tertiary | foreground | 52 | 52 |
+| secondary | ink | 75 or more | 78 or more |
+| tertiary | ink | 52 or more | 52 or more |
 | raised | foreground | 0 | 4.5 |
 | card | foreground | 2.5 | 2.5 |
 | code | foreground | 4.5 | 7.5 |
 | fill | foreground | 5.5 | 9 |
 | pressed | foreground | 10.5 | 15 |
 | line | foreground | 11 | 12 |
-| bubble | accent | 10 | 16 |
-| accent soft | accent | 17 | 24 |
-| added line, removed line | added, removed | 11 | 16 |
+| bubble | blue | 10 | 16 |
+| accent soft | blue | 17 | 24 |
+| added line, removed line | green, red | 11 | 16 |
 
 `accent` is the theme's blue (4), `danger` and `removed` its red (1), `added`
-its green (2), `magenta` its magenta (5), `attention` its bright yellow (11). What
-stands on one of these colours, on the primary button and in the status line's
-mode, is the background or the foreground, whichever reads better, or black or
-white where neither reaches 4.5 : 1. Whether a theme is
-light or dark is told by its background. Then every colour that is text is
-moved towards the foreground, and if that does not do, on to black or white,
-until it reads: `ink`, `secondary`, `accent`, `danger`, `added` and `magenta`
-at least 4.5 : 1 on the background, `tertiary` 3 : 1.
+its green (2), `magenta` its magenta (5), `attention` its bright yellow (11),
+and `program` is `attention` where that is text. The grounds above are mixed
+from the hues as they can be read on `background`. What stands on one of these
+colours, on the primary button and in the status line's mode, is the background
+or the ink, whichever reads better, or black or white where neither reaches
+4.5 : 1. Whether a theme is light or dark is told by its background.
+
+Then what is drawn on these grounds is moved until it reads on each of its own,
+and no further: a hue straight to black or white, so that it stays that hue,
+`secondary` and `tertiary` closer to `ink`.
+
+| | at least |
+|---|---|
+| `ink` | 7 : 1 |
+| `secondary` | the middle between `tertiary` and `ink`, about 5.6 : 1 |
+| `tertiary` and every hue that is text | 4.5 : 1 |
+| `attention`, on all of them but `accent soft` | 3 : 1 |
 
 On a ground that lets through what is behind it, what stands on it has to read
-over a white window and over a black one. So below an opacity of 1 the colours
-of text are moved once more, straight to black or white, whichever reads better
-on both, until the worse of the two is enough: `ink` 7 : 1, `secondary`,
-`accent`, `danger`, `added` and `magenta` 4.5 : 1, `tertiary` and `attention`
-3 : 1. Fills, panels, the bubble and the grounds of the modes stay as they are.
+over a white window and over a black one. So below an opacity of 1 these two
+are among the grounds of every text and mark. Where even black or white does
+not reach that much, it is black or white. Fills, panels and the bubble stay as
+they are.
+
+### In a terminal
+
+The hues of our own theme and of those that come with the app, normal and
+bright (1 to 6 and 9 to 14), read on the terminal's ground at 4.5 : 1, bright
+black (8), which shells use for hints, at 3 : 1. A hue that does not is moved
+as above. 0, 7 and 15 stay, since programs use them as grounds. The foreground
+reads at 4.5 : 1, on the selection too; a selection it cannot be read on comes
+nearer to the ground. Below an opacity of 1 the hues have to read over a white
+window and over a black one, and the foreground at 7 : 1.
+
+The colours of the user's own terminal configuration are not touched in its
+terminals. Only what the app draws beside them is made from them by the rules
+above.
+
+The opacity of the user's terminal belongs to its look: it counts only while the
+app's colours are light or dark as the terminal's own are. A light theme beside
+a dark terminal is opaque. `opacity` in the app's own settings always counts.
 
 ### Our own terminal theme
 
@@ -152,7 +184,7 @@ phones:
 | 0 black | `#0F1115` | `#303032` | 8 bright black | `#828385` | `#898B8D` |
 | 1 red | `#DC2626` | `#F25A5A` | 9 | `#B91C1C` | `#FF8080` |
 | 2 green | `#15803D` | `#4ED17E` | 10 | `#166534` | `#7BE0A0` |
-| 3 yellow | `#A16207` | `#D9A441` | 11 | `#D97706` | `#F7AD31` |
+| 3 yellow | `#A16207` | `#D9A441` | 11 | `#B26205` | `#F7AD31` |
 | 4 blue | `#3D70DE` | `#7AAAFF` | 12 | `#2A56B8` | `#A3C4FF` |
 | 5 magenta | `#9333C7` | `#C99BF5` | 13 | `#7426A0` | `#DDBDFA` |
 | 6 cyan | `#0E7490` | `#5CC8D7` | 14 | `#155E75` | `#8BDCE7` |
@@ -338,7 +370,7 @@ says the same: solid in the focused one, an outline in the others.
 **Status line.** One line, 26 tall, under the windows, a hairline above it, in
 segments 14 apart. First the mode, semibold on its own ground over the full
 height, at least 92 wide so that a change moves nothing: Normal, Prompt and
-Pick `accent`, Insert `added`, Visual `magenta`, Program `attention`. Then the
+Pick `accent`, Insert `added`, Visual `magenta`, Program `program`. Then the
 mark and the name; `git-branch` and the branch, or the icon and path of the
 text; `+18 −8` of the working tree in `added` and `danger`. At the right the
 keys typed so far, the attention dot with how many sessions wait, the place in
@@ -541,11 +573,11 @@ only while the configuration file sets it.
 | a sound | its name as second line, `play`, and *Choose…* |
 
 *Colours* opens a panel of 304 with the themes: 64 × 20 of each theme's ground
-with six of its colours as dots, its name, and *Dark only* where that is so. The
-one the cursor is on colours the whole app; for that the scrim is away while the
-list is open. When the configuration file cannot be read, a card on the removed
-line's colour says so on top of the page with *Open*, and the rows are at half
-opacity.
+with six of its colours as dots, as its terminals have them, its name, and
+*Dark only* where that is so. The one the cursor is on colours the whole app;
+for that the scrim is away while the list is open. When the configuration file
+cannot be read, a card on the removed line's colour says so on top of the page
+with *Open*, and the rows are at half opacity.
 
 **Devices** is one page. *This Mac*: whether agents run on it, start at login, how
 it is reached. *Your devices*: one row for each, whichever way it is connected:
