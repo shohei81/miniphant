@@ -1,5 +1,6 @@
 Here is **what** I found in `main.rs`, and it is a sentence that is long enough to be wrapped by every terminal that is narrower than this one line of text is.
 
+## A heading
 
 これは日本語の長い段落です。端末の幅よりも長いので、途中で折り返されますが、元の文章では一行のままになっています。だから、つなげて表示する必要があります。
 
