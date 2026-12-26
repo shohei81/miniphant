@@ -1,0 +1,38 @@
+# opencode 1.19.0: writes its answer to a prompt with a blank line
+reads Plain, input 23-28
+holds [null,{"about":["Build","Scripted Local","0%"]}]
+cursor 24 5 block
+alternate true
+title OC | Short title
+bands 1=0 2=0 3=0 13=0 14=0 15=0 16=0 17=0 23=0 24=0 25=0 26=0
+writes 19-19
+---
+
+  ┃
+  ┃  hi
+  ┃
+
+     Hi there. This is bold.
+
+     1. one
+     2. two
+     3. three
+
+     ▣  Build · Scripted · 1.5s
+
+  ┃
+  ┃  go slow
+  ┃
+  ┃  second part
+  ┃
+
+     word word word word word word word word word word word
+
+     ▣  Build · Scripted
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Scripted Local
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ⬝⬝⬝⬝■■■■  esc interrupt                                                15 (0%)  ctrl+p commands

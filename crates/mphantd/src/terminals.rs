@@ -1,0 +1,1781 @@
+//! The sessions of this machine: the terminals its host holds, what runs in
+//! them, and the devices that look at them.
+//!
+//! One task ([`Terminals::tend`]) hears everything the host says and keeps a
+//! [`Screen`] of each terminal, from which it makes out who reads what is
+//! typed ([`typing`]) and what the session does ([`status`]). Another
+//! ([`Terminals::keep`]) does what takes longer: it reads repositories and
+//! looks for agents' transcripts. What a later hub must know is written onto
+//! the terminals themselves, as labels.
+
+mod commands;
+mod live;
+mod window;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, anyhow, bail};
+use mphant_protocol::{
+    DiffTurn, FileDiff, Harness, KnownFolder, Question, QuestionKind, Session, SessionStatus,
+    TerminalState, Typing, Viewport,
+};
+use mphant_term::{Host, HostEvent, Incompatible, Open, Size, keys};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::task::spawn_blocking;
+use tokio::time::{sleep, timeout};
+
+use crate::git::{Place, Places, Tallies};
+use crate::status::Doing;
+use crate::{agents, files, status, transcript, worktree};
+use commands::Offered;
+use live::{Live, Look, Told};
+use window::{Taken, Window};
+
+/// What the sessions need to know of the hub they belong to.
+pub struct Setup {
+    /// The hub's private directory.
+    pub home: PathBuf,
+    /// Where the harnesses keep their transcripts.
+    pub transcripts: transcript::Roots,
+    /// The `mph` binary, for the hook a harness reports its session with.
+    pub cli: PathBuf,
+    /// The command that starts the terminal host.
+    pub host: Vec<OsString>,
+}
+
+/// A session to open: [`mphant_protocol::Command::NewSession`]'s fields.
+pub struct NewSession {
+    pub cwd: String,
+    pub harness: Option<String>,
+    pub text: Option<String>,
+    pub viewport: Option<Viewport>,
+    pub vim: bool,
+}
+
+/// The size of a terminal nobody looked at yet.
+const SIZE: Size = Size {
+    cols: 100,
+    rows: 30,
+};
+/// Rows a terminal remembers above the visible ones.
+const SCROLLBACK: usize = 3000;
+/// How long the hub's start waits for the terminals there are.
+const FIRST: Duration = Duration::from_secs(5);
+/// How soon a lost host is tried again, and one that cannot be reached.
+const RECONNECT: Duration = Duration::from_millis(500);
+const RETRY: Duration = Duration::from_secs(5);
+/// How long a screen must stay as it is to be read: a program draws a frame
+/// in several pieces, and half of one may look like something else.
+const SETTLED: Duration = Duration::from_millis(8);
+/// How long a screen that never settles goes unread.
+const UNSETTLED: Duration = Duration::from_millis(40);
+/// How long a new session's opening waits for its harness to take input.
+const STARTUP: Duration = Duration::from_secs(15);
+/// How long an agent is left alone with a paste before the key that sends
+/// it: together they would be one paste.
+const PASTE: Duration = Duration::from_millis(80);
+/// How long an approval has to stand before omp takes an answer.
+const GUARDS: Duration = Duration::from_millis(700);
+/// How long the first screen of an agent has to stay as it is before it is
+/// typed into.
+const SETTLES: Duration = Duration::from_millis(300);
+/// How long an agent may take to send what stands in its text field.
+const SENDS: Duration = Duration::from_secs(5);
+/// How long a program may take to show what it was given.
+const TAKES: Duration = Duration::from_secs(1);
+/// How long after the last sign of life of a session the keeper goes on
+/// looking at what may have changed with it.
+const STIRRED: Duration = Duration::from_secs(6);
+/// How often it does.
+const KEEP: Duration = Duration::from_secs(1);
+
+/// How long an Escape is left alone: with a key right behind it, it would
+/// read as that key with Alt.
+const ESCAPE: Duration = Duration::from_millis(60);
+
+/// Why a new session's first message was not sent when its harness asks
+/// something first, such as whether to trust the folder.
+const ASKS_FIRST: &str = "It is asking something first. Answer it, then send.";
+
+/// What `mph hook claude` labels its terminal with
+/// ([`mphant_term::report`]): the id of the session Claude Code has now.
+const CLAUDE_SESSION: &str = "claude-session";
+
+#[derive(Clone)]
+pub struct Terminals(Arc<Inner>);
+
+struct Inner {
+    setup: Setup,
+    /// The user's shell.
+    shell: String,
+    /// The user's home folder.
+    user: PathBuf,
+    host: Mutex<Link>,
+    terminals: Mutex<BTreeMap<u64, Arc<Terminal>>>,
+    /// What every device sees.
+    list: watch::Sender<Arc<[Session]>>,
+    /// Repositories by folder, as last read.
+    places: Mutex<HashMap<String, Place>>,
+    /// How much their working trees have changed.
+    tallies: Tallies,
+    /// The commands agents offer.
+    offered: Mutex<Offered>,
+    /// Terminals to read again although they printed nothing.
+    look: mpsc::UnboundedSender<u64>,
+    /// When something last happened in some session, for the keeper.
+    stirred: Mutex<Instant>,
+    stir: Notify,
+    /// The `PATH` of the user's login shell, once it is known.
+    path: watch::Sender<Option<OsString>>,
+}
+
+/// The connection to the host, or why there is none.
+enum Link {
+    Up(Host),
+    Down(String),
+}
+
+struct Terminal {
+    id: u64,
+    live: Mutex<Live>,
+    /// Marked whenever the screen was read, for those who wait for it to
+    /// show something.
+    read: watch::Sender<()>,
+    /// Held while text is submitted, so that two prompts do not mix.
+    submitting: tokio::sync::Mutex<()>,
+}
+
+impl Terminal {
+    fn live(&self) -> MutexGuard<'_, Live> {
+        self.live.lock().expect("terminal lock")
+    }
+
+    /// What the key sends, in the state the program put its terminal.
+    fn key(&self, name: &str) -> Vec<u8> {
+        let modes = self.live().screen.modes();
+        keys::named(name, modes).expect("the key is known")
+    }
+
+    /// Waits until its screen, whenever it was read, is as `wanted`.
+    async fn shows(&self, limit: Duration, wanted: impl Fn(&Live) -> bool) -> bool {
+        let mut read = self.read.subscribe();
+        let shown = async {
+            loop {
+                if wanted(&self.live()) {
+                    return;
+                }
+                if read.changed().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            }
+        };
+        timeout(limit, shown).await.is_ok()
+    }
+}
+
+pub(crate) fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+impl Terminals {
+    /// Connects to the host and takes over the terminals it holds. Without
+    /// a host there are none, until one can be reached.
+    pub async fn start(setup: Setup) -> Result<Self> {
+        Ok(Self::with(setup, agents::shell(), files::home()).await)
+    }
+
+    /// [`Self::start`] for the user with this shell and home folder.
+    async fn with(setup: Setup, shell: String, user: PathBuf) -> Self {
+        let (look, looks) = mpsc::unbounded_channel();
+        let inner = Inner {
+            setup,
+            user,
+            host: Mutex::new(Link::Down("The terminals are not there yet.".to_owned())),
+            terminals: Mutex::default(),
+            list: watch::Sender::new(Arc::from([])),
+            places: Mutex::default(),
+            tallies: Tallies::default(),
+            offered: Mutex::default(),
+            look,
+            stirred: Mutex::new(Instant::now()),
+            stir: Notify::new(),
+            path: watch::Sender::new(None),
+            shell,
+        };
+        let this = Self(Arc::new(inner));
+        let (first, there) = oneshot::channel();
+        tokio::spawn(this.clone().tend(looks, first));
+        tokio::spawn(this.clone().keep());
+        this.read_path();
+        let _ = timeout(FIRST, there).await;
+        this
+    }
+
+    /// The sessions by number, whenever they change.
+    pub fn sessions(&self) -> watch::Receiver<Arc<[Session]>> {
+        self.0.list.subscribe()
+    }
+
+    /// The user's home folder, the harnesses the hub knows, the installed
+    /// ones first, and folders to start in.
+    pub async fn start_options(&self) -> (String, Vec<Harness>, Vec<KnownFolder>) {
+        let path = self.path().await;
+        // For the next time: the user may install one meanwhile.
+        self.read_path();
+        let installed = agents::installed(&path);
+        let mut harnesses: Vec<Harness> = agents::KNOWN
+            .iter()
+            .map(|known| Harness {
+                name: known.name.to_owned(),
+                title: known.title.to_owned(),
+                installed: installed.contains(known.name),
+            })
+            .collect();
+        harnesses.sort_by_key(|harness| !harness.installed);
+        let folders = files::known(&self.0.setup.home, &path).await;
+        (
+            self.0.user.to_string_lossy().into_owned(),
+            harnesses,
+            folders,
+        )
+    }
+
+    /// The `PATH` programs have in the user's terminals.
+    async fn path(&self) -> OsString {
+        let mut path = self.0.path.subscribe();
+        let known = path.wait_for(Option::is_some).await;
+        known.ok().and_then(|path| path.clone()).unwrap_or_default()
+    }
+
+    fn read_path(&self) {
+        let this = self.clone();
+        tokio::spawn(async move {
+            let path = agents::path(&this.0.shell).await;
+            this.0.path.send_replace(Some(path));
+        });
+    }
+
+    /// Opens a terminal as [`mphant_protocol::Command::NewSession`] says.
+    /// Returns its session, and why the text was not sent when it was not.
+    pub async fn open(&self, new: NewSession) -> Result<(String, Option<String>)> {
+        let agent = match &new.harness {
+            Some(name) => {
+                Some(agents::named(name).with_context(|| format!("no harness named `{name}`"))?)
+            }
+            None => None,
+        };
+        let host = self.host()?;
+        let folder = files::folder(&new.cwd, &self.0.user)?;
+        let start = match agent {
+            Some(agent) => {
+                let setup = &self.0.setup;
+                let dir = setup.home.join("terminals");
+                agents::start(agent, new.vim, &self.0.shell, &dir, &setup.cli)?
+            }
+            None => agents::start_shell(&self.0.shell),
+        };
+        let mut env = start.env;
+        env.extend(language());
+        let mut labels = BTreeMap::new();
+        if let Some(agent) = agent {
+            let given = match start.session {
+                Some(session) => format!("{} {session}", agent.name),
+                None => agent.name.to_owned(),
+            };
+            labels.insert(live::GIVEN.to_owned(), given);
+        }
+        if !new.viewport.is_none_or(|viewport| viewport.dark) {
+            labels.insert(live::LIGHT.to_owned(), String::new());
+        }
+        let size = new.viewport.map_or(SIZE, size);
+        let open = Open {
+            argv: start.argv,
+            env,
+            cwd: folder.clone(),
+            size,
+            labels,
+        };
+        let id = host.open(open).await?;
+        let session = id.to_string();
+        let mut list = self.sessions();
+        let listed = list.wait_for(|list| list.iter().any(|s| s.id == session));
+        let _ = timeout(FIRST, listed)
+            .await
+            .context("the terminal did not open")?;
+        if let Err(e) = files::used(&self.0.setup.home, &folder.to_string_lossy(), unix_now()) {
+            eprintln!("mphd: {e:#}");
+        }
+
+        let terminal = self.terminal(&session)?;
+        let ready = match agent {
+            Some(_) => terminal.shows(STARTUP, Live::ready).await,
+            None => terminal.shows(FIRST, Live::printed).await,
+        };
+        let runs = terminal.live().agent.is_some();
+        // The session is open whatever becomes of the first message, so the
+        // answer names it either way: asked again, the client would open a
+        // second one.
+        let text = new.text.filter(|text| !text.trim().is_empty());
+        let unsent =
+            match text {
+                None => None,
+                Some(_) if agent.is_some() && ready && !runs => {
+                    Some("It did not start; its terminal says why.".to_owned())
+                }
+                Some(_) if agent.is_some() && !ready => {
+                    Some("It did not start in time. Send it once it takes input.".to_owned())
+                }
+                Some(text) => self.submit(&terminal, &text).await.err().map(|e| {
+                    match e.downcast_ref::<Asks>() {
+                        Some(_) => ASKS_FIRST.to_owned(),
+                        None => format!("{e:#}"),
+                    }
+                }),
+            };
+        Ok((session, unsent))
+    }
+
+    /// Ends the session, with every program in it.
+    pub async fn close(&self, session: &str) -> Result<()> {
+        let host = self.host()?;
+        let terminal = self.terminal(session)?;
+        host.close(terminal.id);
+        self.remove(terminal.id, None);
+        Ok(())
+    }
+
+    pub fn rename(&self, session: &str, name: Option<String>) -> Result<()> {
+        let host = self.host()?;
+        let terminal = self.terminal(session)?;
+        let name = name
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty());
+        host.label(terminal.id, live::NAME, name.as_deref());
+        terminal.live().name = name;
+        self.publish();
+        Ok(())
+    }
+
+    /// The user looked at the session: what is done is no news any more.
+    pub fn seen(&self, session: &str) -> Result<()> {
+        self.looked(session)?;
+        let terminal = self.terminal(session)?;
+        let label = {
+            let mut live = terminal.live();
+            live.status.seen().then(|| live.told_label())
+        };
+        if let Some(label) = label {
+            if let Ok(host) = self.host() {
+                host.label(terminal.id, live::TOLD, Some(&label));
+            }
+            self.publish();
+        }
+        Ok(())
+    }
+
+    /// Submits `text` to the agent in place of what stands in its text
+    /// field, or as a command line to the shell.
+    pub async fn prompt(&self, session: &str, text: &str) -> Result<()> {
+        let terminal = self.terminal(session)?;
+        self.submit(&terminal, text).await
+    }
+
+    async fn submit(&self, terminal: &Terminal, text: &str) -> Result<()> {
+        // How long until what is typed shows on the screen and was read.
+        const ECHOES: Duration = Duration::from_millis(120);
+        terminal.live().interrupt_reading();
+        let _turn = terminal.submitting.lock().await;
+        let host = self.host()?;
+        // What was typed just now may not show yet, and would stay.
+        let typed = terminal.live().typed();
+        let since = typed.map_or(ECHOES, |at| at.elapsed());
+        sleep(ECHOES.saturating_sub(since)).await;
+        let write = |bytes: Vec<u8>| {
+            let mut live = terminal.live();
+            live.types(&bytes);
+            host.write(terminal.id, bytes);
+        };
+        // Before it takes input there is nobody to read it: some throw away
+        // what was typed until then, and a shell would run it.
+        let starting = terminal.live().starts();
+        if starting && !terminal.shows(STARTUP, |live| !live.starts()).await {
+            bail!("It is still starting. Send it once it takes input.");
+        }
+        if starting && terminal.live().agent.is_none() {
+            bail!("It did not start; its terminal says why.");
+        }
+        if terminal.live().just_ended() {
+            bail!("It has just ended, and the shell would run this. Look at its terminal.");
+        }
+        // The status follows the screen only after a moment: one who sends
+        // right after answering a question would hear that it is still open.
+        // Its text field back on show says that it is gone.
+        let blocked = {
+            let live = terminal.live();
+            live.status.told() == SessionStatus::Blocked && !live.asks()
+        };
+        let back = |live: &Live| live.field.text().is_some();
+        if blocked && !terminal.shows(TAKES, back).await {
+            return Err(anyhow!(Asks));
+        }
+        let agent = {
+            let live = terminal.live();
+            if live.asks() {
+                return Err(anyhow!(Asks));
+            }
+            if live.agent.is_some() && live.field.has_dialog() {
+                bail!("A menu is open in it. Close it, then send.");
+            }
+            live.agent.is_some()
+        };
+        let first = agent && !terminal.live().was_told();
+        let text = text.trim_end_matches(['\n', '\r']);
+        // Where the field was seen before, it has to be seen again: else a
+        // draft that nobody sees would go out with the text.
+        let there = |live: &Live| live.field.text().is_some() || !live.shows_field();
+        if agent && !terminal.shows(TAKES, there).await {
+            bail!("Its text field does not show. Look at its terminal, then send.");
+        }
+        let typing = terminal.live().field.typing;
+        if agent && typing == Typing::Normal {
+            write(terminal.key("i"));
+            let inserts = |live: &Live| live.field.typing == Typing::Insert;
+            if !terminal.shows(TAKES, inserts).await {
+                bail!("Its text field did not take the keyboard.");
+            }
+        }
+        if !agent {
+            let modes = terminal.live().screen.modes();
+            write(keys::paste(text, modes));
+            write(terminal.key("enter"));
+            return Ok(());
+        }
+        if first {
+            // It may put a question of its own over its first screen, which
+            // the key that sends the text would answer.
+            let stands = async {
+                while terminal.shows(SETTLES, |live| !live.printed()).await {
+                    terminal.shows(TAKES, Live::printed).await;
+                }
+            };
+            let _ = timeout(TAKES * 2, stands).await;
+        }
+        // Nothing is typed into a question, and none answered by accident.
+        let asks = || {
+            let live = terminal.live();
+            live.field.has_dialog() || live.asks()
+        };
+        if asks() {
+            return Err(anyhow!(Asks));
+        }
+        fill(terminal, text, &write).await?;
+        if text.starts_with('/') && !text.contains(char::is_whitespace) {
+            choose(terminal, text, &write);
+        }
+        if asks() {
+            return Err(anyhow!(Asks));
+        }
+        write(terminal.key("enter"));
+        // Without a field to read there is no telling.
+        if !terminal.live().shows_field() {
+            return Ok(());
+        }
+        let sent = |live: &Live| {
+            live.field.has_dialog() || live.field.text().is_none_or(|text| text.is_empty())
+        };
+        if !terminal.shows(SENDS, sent).await {
+            bail!("It did not send the text, which stands in its text field.");
+        }
+        // An agent that is still drawing its first screens may have emptied
+        // the field itself, or cover it with a question.
+        let begins = |live: &Live| live.took_up(text);
+        if !first || text.starts_with(['/', '!']) {
+            return Ok(());
+        }
+        if !terminal.shows(SENDS, begins).await {
+            if asks() {
+                return Err(anyhow!(Asks));
+            }
+            bail!("It lost the text while it started. Send it again.");
+        }
+        terminal.live().took_prompt();
+        Ok(())
+    }
+
+    /// Stops what the session does now, in the way its harness wants it.
+    /// The first key is pressed at once, more only if that was not enough:
+    /// Escape first leaves Insert mode, or has to be pressed twice, and
+    /// Ctrl-C first empties the text field.
+    pub fn stop(&self, session: &str) -> Result<()> {
+        /// How long a key may take to have its effect.
+        const STOPS: Duration = Duration::from_millis(700);
+        let host = self.host()?;
+        let terminal = self.terminal(session)?;
+        let busy = |live: &Live| live.reading.is_none() && live.does() != Doing::Nothing;
+        let (names, times): (&[&str], usize) = {
+            let live = terminal.live();
+            if !busy(&live) {
+                return Ok(());
+            }
+            let asks = live.asks();
+            match live.agent.as_ref().map(live::Agent::name) {
+                // A second one would be on its way to ending it.
+                Some("claude") if !asks => (&["ctrl+c"], 1),
+                Some("grok") => (&["ctrl+c"], if asks { 1 } else { 2 }),
+                Some("opencode") if !asks => (&["esc", "esc"], 2),
+                Some("codex" | "omp") if !asks => (&["esc"], 3),
+                Some(_) => (&["esc"], 1),
+                None => (&["ctrl+c"], 1),
+            }
+        };
+        let names: Vec<String> = names.iter().map(|&name| name.to_owned()).collect();
+        press(&host, &terminal, &names)?;
+        if times == 1 {
+            return Ok(());
+        }
+        tokio::spawn(async move {
+            for _ in 1..times {
+                let typing = terminal.live().field.typing;
+                let answered = |live: &Live| !busy(live) || live.field.typing != typing;
+                terminal.shows(STOPS, answered).await;
+                let goes_on = busy(&terminal.live());
+                if !goes_on || press(&host, &terminal, &names).is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// Presses keys, e.g. `shift+tab`.
+    pub fn keys(&self, session: &str, names: &[String]) -> Result<()> {
+        let host = self.host()?;
+        let terminal = self.terminal(session)?;
+        press(&host, &terminal, names)
+    }
+
+    /// What the session waits for, as its screen shows it now.
+    pub fn question(&self, session: &str) -> Result<Option<Question>> {
+        Ok(self.terminal(session)?.live().question())
+    }
+
+    /// Presses `names` if the session still asks what `seen` stands for,
+    /// else returns what it asks now. Then types and sends `text`, if the
+    /// answer is one that takes words.
+    pub async fn answer(
+        &self,
+        session: &str,
+        seen: &str,
+        names: &[String],
+        text: Option<&str>,
+    ) -> Result<Result<(), Option<Question>>> {
+        let host = self.host()?;
+        let terminal = self.terminal(session)?;
+        let question = terminal.live().question();
+        let Some(question) = question.filter(|question| question.seen == seen) else {
+            let now = terminal.live().question();
+            return Ok(Err(now));
+        };
+        let Some(text) = text else {
+            // omp leaves out what is pressed in the first moment of an
+            // approval, as it may have been meant for its text field.
+            let guards = {
+                let live = terminal.live();
+                let omp = live
+                    .agent
+                    .as_ref()
+                    .is_some_and(|agent| agent.name() == "omp");
+                let stood = live.asking.map(|since| since.elapsed());
+                stood.filter(|_| omp && question.kind == QuestionKind::Approval)
+            };
+            if let Some(stood) = guards {
+                sleep(GUARDS.saturating_sub(stood)).await;
+                let now = terminal.live().question();
+                if now.as_ref().is_none_or(|now| now.seen != seen) {
+                    return Ok(Err(now));
+                }
+            }
+            press(&host, &terminal, names)?;
+            return Ok(Ok(()));
+        };
+        // A line of its own would send the ones before it.
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut choices = question.choices.iter();
+        if !choices.any(|choice| choice.writes && choice.keys == names) {
+            bail!("This answer takes no words.");
+        }
+        if text.is_empty() {
+            bail!("There is nothing to send.");
+        }
+        let _turn = terminal.submitting.lock().await;
+        press(&host, &terminal, names)?;
+        if !terminal.shows(TAKES, Live::takes_words).await {
+            bail!("It did not take the words. Look at its terminal.");
+        }
+        let write = |bytes: Vec<u8>| {
+            let mut live = terminal.live();
+            live.types(&bytes);
+            live.write(&host, terminal.id, bytes);
+        };
+        // It may still be drawing the field it takes them in.
+        sleep(PASTE).await;
+        write(text.into_bytes());
+        sleep(PASTE).await;
+        write(terminal.key("enter"));
+        Ok(Ok(()))
+    }
+
+    /// The last `lines` lines of the terminal.
+    pub fn read(&self, session: &str, lines: usize) -> Result<String> {
+        Ok(self.terminal(session)?.live().screen.text(lines))
+    }
+
+    /// Someone looks at the session: what its folder has changed is counted
+    /// again if that was a while ago.
+    pub fn looked(&self, session: &str) -> Result<()> {
+        let cwd = self.terminal(session)?.live().cwd.clone();
+        if let Some(cwd) = cwd {
+            self.recount(cwd, false);
+        }
+        Ok(())
+    }
+
+    /// Counts what `folder` has changed, beside everything else. `changed`
+    /// when it surely has, not only when someone looks.
+    fn recount(&self, folder: String, changed: bool) {
+        if !self.0.tallies.begin(&folder, changed) {
+            return;
+        }
+        let this = self.clone();
+        spawn_blocking(move || {
+            loop {
+                let started = Instant::now();
+                // Outside a repository there is nothing to count.
+                let changes = worktree::snapshot(&folder)
+                    .and_then(|tree| worktree::changes(&folder, &tree))
+                    .ok();
+                let again = this.0.tallies.finish(&folder, started, changes);
+                this.publish();
+                if !again {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// The folder the session works in.
+    pub fn cwd(&self, session: &str) -> Result<String> {
+        let terminal = self.terminal(session)?;
+        let cwd = terminal.live().cwd.clone();
+        cwd.context("this session has no working folder")
+    }
+
+    /// Where the conversation of the session's agent is; none for a shell
+    /// and for an agent whose conversation the hub does not read.
+    pub fn transcript(&self, session: &str) -> Result<Option<transcript::Reference>> {
+        let terminal = self.terminal(session)?;
+        let live = terminal.live();
+        Ok(live
+            .agent
+            .as_ref()
+            .filter(|agent| agent.chats())
+            .map(|agent| transcript::Reference {
+                session: agent.conversation(),
+                cwd: live.cwd.clone(),
+            }))
+    }
+
+    /// What changed in the session's folder: in its working tree against
+    /// `HEAD`, or during one of its turns; and the turns there are.
+    pub async fn diff(
+        &self,
+        session: &str,
+        turn: Option<u32>,
+    ) -> Result<(Vec<FileDiff>, Vec<DiffTurn>)> {
+        let cwd = self.cwd(session)?;
+        let folder = cwd.clone();
+        let terminal = self.terminal(session)?;
+        let started = Instant::now();
+        let (trees, uncounted) = {
+            let live = terminal.live();
+            let trees = turn.map(|number| live.turns.trees(number)).transpose()?;
+            (trees, live.turns.uncounted())
+        };
+        let (files, counts) = spawn_blocking(move || -> Result<_> {
+            let (from, to) = match trees {
+                Some((start, Some(end))) => (start, end),
+                // A turn that goes on: up to now.
+                Some((start, None)) => (start, worktree::snapshot(&cwd)?),
+                None => (worktree::head(&cwd)?, worktree::snapshot(&cwd)?),
+            };
+            let files = worktree::diff(&cwd, &from, &to)?;
+            let counts: Vec<(u32, u32)> = uncounted
+                .into_iter()
+                .filter_map(|(n, start, end)| Some((n, worktree::count(&cwd, &start, &end).ok()?)))
+                .collect();
+            Ok((files, counts))
+        })
+        .await??;
+        let mut live = terminal.live();
+        for (number, files) in counts {
+            live.turns.counted(number, files);
+        }
+        let turns = live.turns.list();
+        drop(live);
+        if turn.is_none() {
+            let changes = worktree::sum(&files);
+            self.0.tallies.record(&folder, started, changes);
+            self.publish();
+        }
+        Ok((files, turns))
+    }
+
+    /// Shows the session's terminal to a device. One without `control` only
+    /// looks at it, at the size it has.
+    pub fn attach(&self, session: &str, viewport: Option<Viewport>, control: bool) -> Result<View> {
+        let host = self.host()?;
+        self.looked(session)?;
+        let terminal = self.terminal(session)?;
+        let window = Arc::new(Window::new());
+        let view = View {
+            terminals: self.clone(),
+            terminal: terminal.clone(),
+            window: window.clone(),
+            viewport: viewport.filter(|_| control),
+            control,
+        };
+        let mut live = terminal.live();
+        // Drawn at the size the terminal has from here on.
+        if let Some(viewport) = view.viewport {
+            self.claim(&host, &terminal, &mut live, &window, viewport);
+        }
+        window.state(live.state());
+        window.draw(live.screen.redraw(SCROLLBACK));
+        live.windows.push(window);
+        drop(live);
+        Ok(view)
+    }
+
+    /// Gives the terminal the size of the device that `window` is.
+    fn claim(
+        &self,
+        host: &Host,
+        terminal: &Terminal,
+        live: &mut Live,
+        window: &Arc<Window>,
+        viewport: Viewport,
+    ) {
+        live.owner = Some(Arc::downgrade(window));
+        if live.light == viewport.dark {
+            live.light = !viewport.dark;
+            let tells = live.screen.set_dark(viewport.dark);
+            if !tells.is_empty() {
+                host.write(terminal.id, tells);
+            }
+            host.label(terminal.id, live::LIGHT, live.light.then_some(""));
+        }
+        let size = size(viewport);
+        if size == live.screen.size() {
+            return;
+        }
+        live.interrupt_reading();
+        live.screen.resize(size);
+        host.resize(terminal.id, size);
+        live.checkpoint_due = true;
+        let state = live.state();
+        for other in &live.windows {
+            other.state(state.clone());
+            // The device that has the size gave it to its emulator already,
+            // unless that still waits to be drawn.
+            if !Arc::ptr_eq(other, window) || other.drawing() {
+                other.draw(live.screen.redraw(SCROLLBACK));
+            }
+        }
+        live.shown = state;
+        let _ = self.0.look.send(terminal.id);
+    }
+
+    fn host(&self) -> Result<Host> {
+        match &*self.0.host.lock().expect("host lock") {
+            Link::Up(host) => Ok(host.clone()),
+            Link::Down(why) => bail!("{why}"),
+        }
+    }
+
+    fn terminal(&self, session: &str) -> Result<Arc<Terminal>> {
+        let id = session.parse().ok();
+        id.and_then(|id| self.by_id(id)).context("no such session")
+    }
+
+    fn by_id(&self, id: u64) -> Option<Arc<Terminal>> {
+        let terminals = self.0.terminals.lock().expect("terminals lock");
+        terminals.get(&id).cloned()
+    }
+
+    /// Every terminal there is, by number.
+    fn all(&self) -> Vec<Arc<Terminal>> {
+        let terminals = self.0.terminals.lock().expect("terminals lock");
+        terminals.values().cloned().collect()
+    }
+
+    /// Takes the terminal off the list and tells the devices that show it.
+    fn remove(&self, id: u64, reason: Option<&str>) {
+        let removed = self.0.terminals.lock().expect("terminals lock").remove(&id);
+        if let Some(terminal) = removed {
+            for window in terminal.live().windows.drain(..) {
+                window.end(reason.map(str::to_owned));
+            }
+            self.publish();
+        }
+    }
+
+    /// Tells every device the sessions, if they changed.
+    fn publish(&self) {
+        let terminals = self.all();
+        // Held to the end, so that two calls cannot tell them out of order.
+        let places = self.0.places.lock().expect("places lock");
+        let list: Vec<Session> = terminals
+            .iter()
+            .map(|terminal| {
+                let live = terminal.live();
+                let changes = live.cwd.as_ref().and_then(|cwd| self.0.tallies.get(cwd));
+                Session {
+                    changes,
+                    ..live.session(terminal.id, &self.0.user, &places)
+                }
+            })
+            .collect();
+        self.0.list.send_if_modified(|told| {
+            let changed = **told != *list;
+            if changed {
+                *told = list.into();
+            }
+            changed
+        });
+    }
+
+    // ── Hearing the host ───────────────────────────────────────────────
+
+    /// Keeps a connection to the host and follows what it says, for as long
+    /// as the hub runs.
+    async fn tend(self, mut looks: mpsc::UnboundedReceiver<u64>, first: oneshot::Sender<()>) {
+        let mut first = Some(first);
+        let mut reported = String::new();
+        loop {
+            let setup = &self.0.setup;
+            match Host::connect(&setup.home, &setup.host).await {
+                Ok((host, mut events)) => {
+                    reported.clear();
+                    *self.0.host.lock().expect("host lock") = Link::Up(host.clone());
+                    self.follow(&host, &mut events, &mut looks, &mut first)
+                        .await;
+                    // The sessions stay on the list: they go on, and are
+                    // there again in a moment.
+                    let why = "The hub lost its terminals for a moment. Try again.";
+                    *self.0.host.lock().expect("host lock") = Link::Down(why.to_owned());
+                    sleep(RECONNECT).await;
+                }
+                Err(e) => {
+                    let why = match e.downcast_ref::<Incompatible>() {
+                        Some(_) => format!(
+                            "The terminals of an older Miniphant are still open: {e}. \
+                             End them with `mphd terminals stop`, which ends the programs in them."
+                        ),
+                        None => format!("The hub cannot open terminals: {e:#}"),
+                    };
+                    if reported != why {
+                        eprintln!("mphd: {why}; retrying");
+                        reported.clone_from(&why);
+                    }
+                    for terminal in self.all() {
+                        self.remove(terminal.id, Some(&why));
+                    }
+                    *self.0.host.lock().expect("host lock") = Link::Down(why);
+                    if let Some(first) = first.take() {
+                        let _ = first.send(());
+                    }
+                    sleep(RETRY).await;
+                }
+            }
+        }
+    }
+
+    /// Follows the host until the connection is lost.
+    async fn follow(
+        &self,
+        host: &Host,
+        events: &mut mpsc::Receiver<HostEvent>,
+        looks: &mut mpsc::UnboundedReceiver<u64>,
+        first: &mut Option<oneshot::Sender<()>>,
+    ) {
+        // The terminals to read, and when.
+        let mut due: HashMap<u64, Instant> = HashMap::new();
+        let mut held: HashSet<u64> = HashSet::new();
+        loop {
+            let next = due.values().min().copied();
+            let event = tokio::select! {
+                biased;
+                // What is due goes first, or a terminal that prints without
+                // end would keep the others from being read.
+                () = async {
+                    match next {
+                        Some(at) => tokio::time::sleep_until(at.into()).await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    let now = Instant::now();
+                    due.retain(|&id, at| {
+                        if *at > now {
+                            return true;
+                        }
+                        match self.look(host, id, now) {
+                            Some(again) => {
+                                *at = now + again;
+                                true
+                            }
+                            None => false,
+                        }
+                    });
+                    continue;
+                }
+                Some(id) = looks.recv() => {
+                    due.insert(id, Instant::now());
+                    continue;
+                }
+                event = events.recv() => event,
+            };
+            match event {
+                Some(HostEvent::Held(terminal)) => {
+                    let id = terminal.id;
+                    held.insert(id);
+                    self.hold(host, terminal);
+                    due.insert(id, Instant::now());
+                }
+                Some(HostEvent::Ready) => {
+                    // What ended while nobody listened.
+                    for terminal in self.all() {
+                        if !held.contains(&terminal.id) {
+                            self.remove(terminal.id, None);
+                        }
+                    }
+                    for &id in &held {
+                        self.look(host, id, Instant::now());
+                    }
+                    self.publish();
+                    if let Some(first) = first.take() {
+                        let _ = first.send(());
+                    }
+                }
+                Some(HostEvent::Output { id, offset, bytes }) => {
+                    let Some(terminal) = self.by_id(id) else {
+                        continue;
+                    };
+                    let mut live = terminal.live();
+                    let fed = live.feed(&bytes, offset);
+                    if !fed.answer.is_empty() {
+                        host.write(id, fed.answer);
+                    }
+                    if live.checkpoint_due {
+                        live.checkpoint(host, id);
+                    }
+                    let now = Instant::now();
+                    let since = *live.unread.get_or_insert(now);
+                    drop(live);
+                    due.insert(id, (now + SETTLED).min(since + UNSETTLED));
+                }
+                Some(HostEvent::Foreground { id, pid }) => {
+                    if let Some(terminal) = self.by_id(id) {
+                        terminal.live().foreground(pid);
+                        due.insert(id, Instant::now());
+                    }
+                }
+                Some(HostEvent::Labelled { id, key, value }) => {
+                    if key == CLAUDE_SESSION
+                        && let Some(terminal) = self.by_id(id)
+                    {
+                        terminal.live().hooked(value);
+                        self.stir();
+                    }
+                }
+                Some(HostEvent::Exited { id }) => {
+                    due.remove(&id);
+                    self.remove(id, None);
+                }
+                Some(HostEvent::Gone) | None => return,
+            }
+        }
+    }
+
+    /// Takes over a terminal the host holds.
+    fn hold(&self, host: &Host, held: mphant_term::Held) {
+        let id = held.id;
+        let (mut live, answer) = Live::new(held);
+        if !answer.is_empty() {
+            host.write(id, answer);
+        }
+        let mut terminals = self.0.terminals.lock().expect("terminals lock");
+        if let Some(known) = terminals.get(&id) {
+            // The connection was lost for a moment: the devices still show
+            // it, and see what they missed.
+            let mut before = known.live();
+            live.windows = std::mem::take(&mut before.windows);
+            live.owner = before.owner.take();
+            live.turns = std::mem::take(&mut before.turns);
+            let state = live.state();
+            for window in &live.windows {
+                window.state(state.clone());
+                window.draw(live.screen.redraw(SCROLLBACK));
+            }
+            *before = live;
+            return;
+        }
+        let terminal = Terminal {
+            id,
+            live: Mutex::new(live),
+            read: watch::Sender::new(()),
+            submitting: tokio::sync::Mutex::new(()),
+        };
+        terminals.insert(id, Arc::new(terminal));
+    }
+
+    /// Reads the terminal's screen. Returns when to read it again although
+    /// it prints nothing.
+    fn look(&self, host: &Host, id: u64, now: Instant) -> Option<Duration> {
+        let terminal = self.by_id(id)?;
+        let mut live = terminal.live();
+        let Look {
+            told,
+            stirs,
+            state,
+            again,
+        } = live.look(now);
+        if live.checkpoint_due {
+            live.checkpoint(host, id);
+        }
+        if let Some(state) = state {
+            for window in &live.windows {
+                window.state(state.clone());
+            }
+        }
+        for (key, value) in live.labels() {
+            host.label(id, key, value.as_deref());
+        }
+        if let Some(Told { from, to }) = told {
+            let boundary = live.boundary(from, to, unix_now());
+            match (boundary, live.cwd.clone()) {
+                (Some((number, start)), Some(cwd)) => {
+                    let (this, terminal) = (self.clone(), terminal.clone());
+                    spawn_blocking(move || {
+                        let started = Instant::now();
+                        // Outside a repository there is nothing to compare.
+                        let Ok(tree) = worktree::snapshot(&cwd) else {
+                            return;
+                        };
+                        if !start && let Ok(changes) = worktree::changes(&cwd, &tree) {
+                            this.0.tallies.record(&cwd, started, changes);
+                        }
+                        terminal.live().turns.record(number, start, tree);
+                        this.publish();
+                    });
+                }
+                // A command of a shell's ended.
+                (None, Some(cwd)) if status::in_turn(from) && !status::in_turn(to) => {
+                    self.recount(cwd, true);
+                }
+                _ => {}
+            }
+        }
+        drop(live);
+        terminal.read.send_replace(());
+        if stirs {
+            self.stir();
+        }
+        self.publish();
+        again
+    }
+
+    // ── Keeping up with what the screens do not say ────────────────────
+
+    fn stir(&self) {
+        *self.0.stirred.lock().expect("stirred lock") = Instant::now();
+        self.0.stir.notify_one();
+    }
+
+    /// Reads repositories and looks for transcripts while something happens
+    /// in some session, and a little longer.
+    async fn keep(self) {
+        let mut places = Places::default();
+        loop {
+            let stirred = *self.0.stirred.lock().expect("stirred lock");
+            if stirred.elapsed() > STIRRED {
+                self.0.stir.notified().await;
+            }
+            self.find_transcripts().await;
+            let folders: HashSet<String> = self
+                .all()
+                .iter()
+                .filter_map(|terminal| terminal.live().cwd.clone())
+                .collect();
+            places.refresh(folders.iter().map(String::as_str)).await;
+            self.0.tallies.keep(&folders);
+            *self.0.places.lock().expect("places lock") = folders
+                .into_iter()
+                .filter_map(|folder| Some((places.get(&folder)?.clone(), folder)))
+                .map(|(place, folder)| (folder, place))
+                .collect();
+            self.publish();
+            sleep(KEEP).await;
+        }
+    }
+
+    /// Looks for the conversation of each agent that may have another one
+    /// than was known.
+    async fn find_transcripts(&self) {
+        for terminal in self.all() {
+            let Some(search) = terminal.live().search() else {
+                continue;
+            };
+            let taken = self.conversations(terminal.id);
+            let this = self.clone();
+            let found = spawn_blocking(move || {
+                let found = search.find(&this.0.setup.transcripts, &taken);
+                (search, found)
+            });
+            if let Ok((search, found)) = found.await {
+                terminal.live().found(&search, found);
+                let _ = self.0.look.send(terminal.id);
+            }
+        }
+    }
+
+    /// The conversations of every terminal but `id`.
+    fn conversations(&self, id: u64) -> HashSet<String> {
+        self.all()
+            .iter()
+            .filter(|terminal| terminal.id != id)
+            .filter_map(|terminal| {
+                let live = terminal.live();
+                Some(live.agent.as_ref()?.conversation()?.value)
+            })
+            .collect()
+    }
+}
+
+/// The agent asks something, which has to be answered first.
+#[derive(Debug)]
+struct Asks;
+
+impl std::fmt::Display for Asks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("It is waiting for an answer. Answer it first.")
+    }
+}
+
+impl std::error::Error for Asks {}
+
+/// Writes `text` into the agent's text field in place of what stands there,
+/// and sees that it stays. An agent that just started may draw its field
+/// before it reads from it, or clear it once more.
+async fn fill(terminal: &Terminal, text: &str, write: &impl Fn(Vec<u8>)) -> Result<()> {
+    const TRIES: usize = 3;
+    for again in 0..TRIES {
+        if again > 0 {
+            // Should it only be late, this takes it away again.
+            write(terminal.key("backspace").repeat(text.chars().count() + 1));
+        }
+        empty(terminal, write).await?;
+        // A command is typed, so that the agent knows it for one. What
+        // follows is not: typed so fast, some would take it for a paste
+        // and the key that sends it for a part of that.
+        let name = match text.chars().next() {
+            Some('/') => text.split(char::is_whitespace).next().unwrap_or(text),
+            Some('!') => "!",
+            _ => "",
+        };
+        let mut rest = &text[name.len()..];
+        if !name.is_empty() {
+            write(name.as_bytes().to_vec());
+            let begins = |live: &Live| {
+                let text = live.field.text();
+                text.is_none_or(|text| text.starts_with(name))
+            };
+            terminal.shows(TAKES, begins).await;
+            if name != "!" && !rest.is_empty() {
+                // The blank closes the menu, which opencode has to have
+                // done before it takes a paste.
+                write(b" ".to_vec());
+                sleep(PASTE).await;
+                rest = rest.strip_prefix(' ').unwrap_or(rest);
+            }
+        }
+        let mut read = terminal.read.subscribe();
+        if !rest.is_empty() {
+            let modes = terminal.live().screen.modes();
+            write(keys::paste(rest, modes));
+        }
+        if !terminal.live().shows_field() {
+            let _ = timeout(TAKES, read.changed()).await;
+            sleep(PASTE).await;
+            return Ok(());
+        }
+        let there = |live: &Live| live.field.text().is_some_and(|text| !text.is_empty());
+        if terminal.shows(TAKES * 2, there).await {
+            sleep(PASTE).await;
+            if there(&terminal.live()) {
+                return Ok(());
+            }
+        }
+    }
+    bail!("Its text field did not take the text. Look at its terminal, then send.")
+}
+
+/// Empties the agent's text field, where the hub can read it, also while the
+/// agent works. Its own key for that is Ctrl-C, which would stop it.
+async fn empty(terminal: &Terminal, write: &impl Fn(Vec<u8>)) -> Result<()> {
+    // Of a long text only a part shows.
+    const ROUNDS: usize = 200;
+    // What is in front of the cursor, then what is behind it.
+    let mut keys = ["backspace", "delete"].into_iter().cycle();
+    let mut key = keys.next().expect("there are two");
+    let mut unmoved = 0;
+    for _ in 0..ROUNDS {
+        // Between two drawings it may seem to be gone.
+        let there = |live: &Live| live.printed() && live.field.text().is_some();
+        if !terminal.shows(TAKES, there).await && terminal.live().shows_field() {
+            break;
+        }
+        let text = terminal.live().field.text().map(str::to_owned);
+        let Some(before) = text.filter(|text| !text.is_empty()) else {
+            return Ok(());
+        };
+        // One more leaves the mode for a shell's commands.
+        write(terminal.key(key).repeat(before.chars().count() + 1));
+        let changed = |live: &Live| live.field.text() != Some(before.as_str());
+        if terminal.shows(TAKES / 2, changed).await {
+            unmoved = 0;
+            continue;
+        }
+        key = keys.next().expect("there are two");
+        unmoved += 1;
+        // What neither key takes away was not written: a prompt the agent
+        // proposes, in colours that do not tell.
+        if unmoved == 2 {
+            return Ok(());
+        }
+    }
+    bail!("Its text field could not be emptied.")
+}
+
+/// Moves the mark in the agent's menu to the command `name`, if it stands
+/// at another one, which enter would run.
+fn choose(terminal: &Terminal, name: &str, write: &impl Fn(Vec<u8>)) {
+    let menu = terminal.live().menu();
+    let wanted = menu
+        .commands
+        .iter()
+        .position(|command| command.name == name);
+    if let (Some(mark), Some(wanted)) = (menu.mark, wanted)
+        && mark != wanted
+    {
+        let key = if wanted < mark { "up" } else { "down" };
+        write(terminal.key(key).repeat(wanted.abs_diff(mark)));
+    }
+}
+
+/// Presses keys in the terminal without waiting for them to be pressed.
+fn press(host: &Host, terminal: &Arc<Terminal>, names: &[String]) -> Result<()> {
+    let modes = terminal.live().screen.modes();
+    let mut pieces: Vec<Vec<u8>> = vec![Vec::new()];
+    for name in names {
+        let bytes = keys::named(name, modes).with_context(|| format!("no key named `{name}`"))?;
+        let alone = bytes == b"\x1b";
+        pieces.last_mut().expect("there is one").extend(bytes);
+        if alone {
+            pieces.push(Vec::new());
+        }
+    }
+    pieces.retain(|piece| !piece.is_empty());
+    let mut live = terminal.live();
+    live.types(&pieces.concat());
+    let mut pieces = pieces.into_iter();
+    if live.reading.is_some() {
+        // They are kept apart there, too.
+        pieces.for_each(|piece| live.write(host, terminal.id, piece));
+        return Ok(());
+    }
+    if let Some(first) = pieces.next() {
+        host.write(terminal.id, first);
+    }
+    drop(live);
+    if pieces.len() > 0 {
+        let (host, terminal) = (host.clone(), terminal.clone());
+        tokio::spawn(async move {
+            for piece in pieces {
+                sleep(ESCAPE).await;
+                terminal.live().write(&host, terminal.id, piece);
+            }
+        });
+    }
+    Ok(())
+}
+
+/// The cells of a device's screen, within what a terminal can sensibly have.
+fn size(viewport: Viewport) -> Size {
+    Size {
+        cols: viewport.cols.clamp(2, 1000),
+        rows: viewport.rows.clamp(1, 500),
+    }
+}
+
+/// What makes programs print UTF-8 when the system started the hub without
+/// a language.
+fn language() -> Option<(String, String)> {
+    let set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    if ["LC_ALL", "LC_CTYPE", "LANG"].into_iter().any(set) {
+        return None;
+    }
+    let utf8 = if cfg!(target_os = "macos") {
+        "en_US.UTF-8"
+    } else {
+        "C.UTF-8"
+    };
+    Some(("LANG".to_owned(), utf8.to_owned()))
+}
+
+/// The last part of a folder's path, or what stands for it.
+fn folder_name(folder: &str, user: &Path) -> String {
+    let path = Path::new(folder);
+    if path == user {
+        return "~".to_owned();
+    }
+    path.file_name().map_or_else(
+        || folder.to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// One device's window on a terminal; dropping it detaches.
+pub struct View {
+    terminals: Terminals,
+    terminal: Arc<Terminal>,
+    window: Arc<Window>,
+    /// What the device shows it in, unless it takes it at the size it has.
+    viewport: Option<Viewport>,
+    control: bool,
+}
+
+/// What a [`View`] shows next.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Shown {
+    State(TerminalState),
+    Data(Vec<u8>),
+    /// The session is over, or why it is not shown any more.
+    Ended(Option<String>),
+}
+
+impl View {
+    /// The next thing to send. Dropping the future loses nothing.
+    pub async fn next(&mut self) -> Shown {
+        loop {
+            match self.window.take() {
+                Taken::Shown(shown) => return shown,
+                Taken::Draw => {
+                    // Locked while the drawing is queued, so that the output
+                    // behind it is what follows it.
+                    let live = self.terminal.live();
+                    self.window.draw(live.screen.redraw(SCROLLBACK));
+                }
+                Taken::Nothing => self.window.wait().await,
+            }
+        }
+    }
+
+    /// The device took in that many bytes more.
+    pub fn credit(&mut self, bytes: u32) {
+        self.window.credit(bytes);
+    }
+
+    /// Types into the terminal, which takes the size of this device if it
+    /// had another's.
+    pub fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        if !self.control {
+            bail!("this device is paired read-only");
+        }
+        let host = self.terminals.host()?;
+        let mut live = self.terminal.live();
+        live.types(bytes);
+        let owns = live
+            .owner
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .is_some_and(|owner| Arc::ptr_eq(&owner, &self.window));
+        if let Some(viewport) = self.viewport.filter(|_| !owns) {
+            self.terminals
+                .claim(&host, &self.terminal, &mut live, &self.window, viewport);
+        }
+        live.write(&host, self.terminal.id, bytes.to_vec());
+        Ok(())
+    }
+
+    /// The device shows it at another size now, or wants its size back.
+    pub fn resize(&mut self, viewport: Viewport) -> Result<()> {
+        if !self.control {
+            bail!("this device is paired read-only");
+        }
+        self.viewport = Some(viewport);
+        let host = self.terminals.host()?;
+        let mut live = self.terminal.live();
+        self.terminals
+            .claim(&host, &self.terminal, &mut live, &self.window, viewport);
+        Ok(())
+    }
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        let mut live = self.terminal.live();
+        live.windows
+            .retain(|window| !Arc::ptr_eq(window, &self.window));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Sessions of a user whose shell is `sh`, on a host of their own.
+    async fn sessions(name: &str) -> (Terminals, PathBuf) {
+        let home = std::env::temp_dir().join(format!("mphd-t-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("proj")).unwrap();
+        let home = home.canonicalize().unwrap();
+        let hub = home.join("hub");
+        crate::store::create_private_dir(&hub).unwrap();
+        let serves = hub.clone();
+        tokio::spawn(async move { mphant_term::host::serve(&serves).await.unwrap() });
+        // Until it answers, a host would be started, which this is no command
+        // for.
+        while mphant_term::running(&hub).await.unwrap().is_none() {
+            sleep(Duration::from_millis(20)).await;
+        }
+        let setup = Setup {
+            transcripts: transcript::Roots::of(&home),
+            home: hub,
+            cli: "/nowhere/mph".into(),
+            host: vec!["/usr/bin/false".into()],
+        };
+        let terminals = Terminals::with(setup, "/bin/sh".to_owned(), home.clone()).await;
+        (terminals, home)
+    }
+
+    fn viewport(cols: u16, rows: u16) -> Option<Viewport> {
+        Some(Viewport {
+            cols,
+            rows,
+            dark: true,
+        })
+    }
+
+    async fn open(terminals: &Terminals, home: &Path, viewport: Option<Viewport>) -> String {
+        let new = NewSession {
+            cwd: home.join("proj").to_string_lossy().into_owned(),
+            harness: None,
+            text: None,
+            viewport,
+            vim: false,
+        };
+        terminals.open(new).await.unwrap().0
+    }
+
+    /// What a view shows until `wanted` is in it; the state it had last.
+    async fn until(view: &mut View, wanted: &str) -> (Option<TerminalState>, String) {
+        let (mut state, mut text) = (None, Vec::new());
+        let shown = async {
+            loop {
+                match view.next().await {
+                    Shown::State(new) => state = Some(new),
+                    Shown::Data(bytes) => {
+                        view.credit(bytes.len() as u32);
+                        text.extend(bytes);
+                        if String::from_utf8_lossy(&text).contains(wanted) {
+                            return;
+                        }
+                    }
+                    Shown::Ended(reason) => panic!("ended: {reason:?}"),
+                }
+            }
+        };
+        let found = timeout(Duration::from_secs(10), shown).await;
+        let text = String::from_utf8_lossy(&text).into_owned();
+        assert!(found.is_ok(), "no `{wanted}` in {text:?}");
+        (state, text)
+    }
+
+    async fn listed(terminals: &Terminals, wanted: impl Fn(&Session) -> bool) -> Session {
+        let mut list = terminals.sessions();
+        let found = timeout(
+            Duration::from_secs(10),
+            list.wait_for(|list| list.iter().any(&wanted)),
+        );
+        let list = found.await.expect("a session is as wanted").unwrap();
+        list.iter().find(|session| wanted(session)).unwrap().clone()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_terminal_has_the_size_of_the_device_that_last_typed() {
+        let (terminals, home) = sessions("size").await;
+        let id = open(&terminals, &home, viewport(80, 24)).await;
+        let mut big = terminals.attach(&id, viewport(120, 40), true).unwrap();
+        big.write(b"echo first-$((40+2))\n").unwrap();
+        let (state, _) = until(&mut big, "first-42").await;
+        assert_eq!(state.map(|s| (s.cols, s.rows)), Some((120, 40)));
+
+        // Another device takes the size, and the first sees it drawn anew.
+        let mut small = terminals.attach(&id, viewport(50, 20), true).unwrap();
+        assert!(matches!(small.next().await, Shown::State(s) if (s.cols, s.rows) == (50, 20)));
+        let (state, text) = until(&mut big, "first-42").await;
+        assert_eq!(state.map(|s| (s.cols, s.rows)), Some((50, 20)));
+        assert!(text.contains("first-42"));
+        until(&mut small, "first-42").await;
+        // One that only looks changes nothing.
+        let mut looks = terminals.attach(&id, viewport(200, 60), false).unwrap();
+        let (state, _) = until(&mut looks, "first-42").await;
+        assert_eq!(state.map(|s| (s.cols, s.rows)), Some((50, 20)));
+        assert!(looks.write(b"x").is_err() && looks.resize(viewport(9, 9).unwrap()).is_err());
+
+        big.write(b"stty size\n").unwrap();
+        until(&mut big, "40 120").await;
+        let (state, _) = until(&mut small, "40 120").await;
+        assert_eq!(state.map(|s| (s.cols, s.rows)), Some((120, 40)));
+
+        terminals.close(&id).await.unwrap();
+        assert!(terminals.sessions().borrow().is_empty());
+        loop {
+            match small.next().await {
+                Shown::Ended(reason) => break assert_eq!(reason, None),
+                _ => continue,
+            }
+        }
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn half_a_drawing_is_not_read_unless_it_never_ends() {
+        let (terminals, home) = sessions("half").await;
+        let id = open(&terminals, &home, viewport(80, 24)).await;
+        let mut view = terminals.attach(&id, viewport(80, 24), true).unwrap();
+        // The alternate screen, within a drawing that ends after a moment.
+        let line = "printf '\\033[?2026h\\033[?1049h'; sleep 0.08; \
+            printf '\\033[?1049l\\033[?2026l'; echo whole-$((1+1))\n";
+        view.write(line.as_bytes()).unwrap();
+        let mut programs = 0;
+        let mut text = String::new();
+        while !text.contains("whole-2") {
+            match timeout(Duration::from_secs(5), view.next()).await.unwrap() {
+                Shown::State(state) => programs += u32::from(state.typing == Typing::Program),
+                Shown::Data(bytes) => text += &String::from_utf8_lossy(&bytes),
+                Shown::Ended(reason) => panic!("ended: {reason:?}"),
+            }
+        }
+        assert_eq!(programs, 0);
+        view.write(b"printf '\\033[?2026h\\033[?1049h'\n").unwrap();
+        let program = async {
+            loop {
+                if let Shown::State(state) = view.next().await
+                    && state.typing == Typing::Program
+                {
+                    return;
+                }
+            }
+        };
+        timeout(Duration::from_secs(5), program).await.unwrap();
+        terminals.close(&id).await.unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_flood_can_be_stopped_and_a_slow_device_sees_its_end() {
+        let (terminals, home) = sessions("flood").await;
+        let id = open(&terminals, &home, viewport(80, 24)).await;
+        let mut view = terminals.attach(&id, viewport(80, 24), true).unwrap();
+        view.write(b"yes flood; echo over-$((1+1))\n").unwrap();
+        sleep(Duration::from_millis(500)).await;
+        view.write(b"\x03").unwrap();
+        let started = Instant::now();
+        view.write(b"echo over-$((1+1))\n").unwrap();
+        until(&mut view, "over-2").await;
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        terminals.close(&id).await.unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agent_started_by_hand_is_known_while_it_runs() {
+        let (terminals, home) = sessions("byhand").await;
+        let elsewhere = home.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(home.join("claude"), "read line\n").unwrap();
+        let id = open(&terminals, &home, viewport(80, 24)).await;
+        let session = listed(&terminals, |s| s.cwd.is_some()).await;
+        assert_eq!((session.agent, session.name.as_str()), (None, "proj"));
+        assert_eq!(session.status, SessionStatus::Idle);
+
+        let line = format!("cd {}; sh ../claude\n", elsewhere.display());
+        let mut view = terminals.attach(&id, viewport(80, 24), true).unwrap();
+        view.write(line.as_bytes()).unwrap();
+        let session = listed(&terminals, |s| s.agent.is_some()).await;
+        assert_eq!(session.agent.as_deref(), Some("claude"));
+        assert_eq!(session.name, "elsewhere");
+        assert!(session.chat && terminals.transcript(&id).unwrap().is_some());
+
+        terminals.rename(&id, Some(" Mine ".to_owned())).unwrap();
+        assert_eq!(terminals.sessions().borrow()[0].name, "Mine");
+        view.write(b"\n").unwrap();
+        let session = listed(&terminals, |s| s.agent.is_none()).await;
+        assert!(!session.chat && terminals.transcript(&id).unwrap().is_none());
+        terminals.close(&id).await.unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_shell_works_while_a_command_runs_and_is_done_until_seen() {
+        let (terminals, home) = sessions("works").await;
+        let id = open(&terminals, &home, None).await;
+        terminals
+            .prompt(&id, "sleep 2; echo so-$((1+1))")
+            .await
+            .unwrap();
+        listed(&terminals, |s| s.status == SessionStatus::Working).await;
+        listed(&terminals, |s| s.status == SessionStatus::Done).await;
+        assert!(terminals.read(&id, 10).unwrap().contains("so-2"));
+        terminals.seen(&id).unwrap();
+        assert_eq!(terminals.sessions().borrow()[0].status, SessionStatus::Idle);
+        terminals.keys(&id, &["ctrl+d".to_owned()]).unwrap();
+        let mut list = terminals.sessions();
+        let gone = list.wait_for(|list| list.is_empty());
+        timeout(Duration::from_secs(5), gone)
+            .await
+            .expect("the session ends")
+            .unwrap();
+        assert!(terminals.keys(&id, &["enter".to_owned()]).is_err());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Draws a text field as Claude Code does, with a menu of thirty
+    /// commands under `/`, five at a time, and says what it is sent.
+    const FIELD: &str = r#"
+stty raw -echo
+rule=────────────────────────────────────────
+text= mark=0 said=
+draw() {
+  out="\033[?2026h\033[H\033[2J$said\r\n$rule\r\n❯ $text\r\n$rule\r\n"
+  case $text in
+  /*)
+    top=$((mark - 2))
+    [ $top -gt 25 ] && top=25
+    [ $top -lt 0 ] && top=0
+    for at in 0 1 2 3 4; do
+      n=$((top + at)); sign=' '
+      [ $n = $mark ] && sign='❯'
+      out="$out  $sign /command-$n    Does $n\r\n"
+    done ;;
+  *) out="$out  ? for shortcuts\r\n" ;;
+  esac
+  printf "$out\033[3;$((3 + ${#text}))H\033[?2026l"
+}
+draw
+while IFS= read -rsn1 key; do
+  case $key in
+  $'\x7f') text=${text%?} ;;
+  $'\r' | '') said="$said[$text]" text= ;;
+  $'\e')
+    IFS= read -rsn2 key
+    case $key in
+    '[A') mark=$(((mark + 29) % 30)) ;;
+    '[B') mark=$(((mark + 1) % 30)) ;;
+    esac ;;
+  *) text=$text$key ;;
+  esac
+  case $text in /*) ;; *) mark=0 ;; esac
+  draw
+done
+"#;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agents_commands_are_read_from_its_menu_which_leaves_no_trace() {
+        let (terminals, home) = sessions("menu").await;
+        std::fs::write(home.join("claude"), FIELD).unwrap();
+        let id = open(&terminals, &home, viewport(80, 24)).await;
+        let mut view = terminals.attach(&id, viewport(80, 24), true).unwrap();
+        view.write(b"bash ../claude\n").unwrap();
+        listed(&terminals, |s| s.agent.is_some()).await;
+        let terminal = terminals.terminal(&id).unwrap();
+        let shows = |wanted: &'static str| {
+            let terminal = terminal.clone();
+            async move {
+                let text =
+                    |live: &Live| live.reading.is_none() && live.field.text() == Some(wanted);
+                assert!(
+                    terminal.shows(Duration::from_secs(10), text).await,
+                    "no `{wanted}` in {:?}",
+                    terminal.live().screen.rows()
+                );
+            }
+        };
+        shows("").await;
+        // Only who may type makes the hub open it.
+        assert_eq!(terminals.agent_commands(&id, false).await.unwrap(), []);
+
+        // Typed while it is read, `hey` comes behind it as if nothing was.
+        let reads = {
+            let (terminals, id) = (terminals.clone(), id.clone());
+            tokio::spawn(async move { terminals.agent_commands(&id, true).await })
+        };
+        let begun = |live: &Live| live.reading.is_some() && live.field.text() == Some("/");
+        assert!(terminal.shows(Duration::from_secs(10), begun).await);
+        let heard = terminal.live().state();
+        assert_eq!(heard.agent.unwrap().text, "");
+        assert!(!heard.input.unwrap().open);
+        view.write(b"he").unwrap();
+        view.write(b"y").unwrap();
+        assert_eq!(reads.await.unwrap().unwrap(), []);
+        shows("hey").await;
+        // With text in its field there is no menu to open.
+        assert_eq!(terminals.agent_commands(&id, true).await.unwrap(), []);
+        terminals.prompt(&id, "hello").await.unwrap();
+        shows("").await;
+        let said = |live: &Live| live.screen.rows()[0].contains("[hello]");
+        assert!(terminal.shows(Duration::from_secs(10), said).await);
+
+        let commands = timeout(Duration::from_secs(20), async {
+            loop {
+                let commands = terminals.agent_commands(&id, true).await.unwrap();
+                if !commands.is_empty() {
+                    return commands;
+                }
+            }
+        });
+        let commands = commands.await.unwrap();
+        let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
+        let expected: Vec<String> = (0..30).map(|n| format!("/command-{n}")).collect();
+        assert_eq!(names, expected);
+        assert_eq!(commands[7].detail, "Does 7");
+        shows("").await;
+        assert_eq!(
+            terminals.agent_commands(&id, false).await.unwrap(),
+            commands
+        );
+        terminals.close(&id).await.unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}

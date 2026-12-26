@@ -1,0 +1,453 @@
+//! The list that opens over the windows, and how a folder for a new session
+//! is found in it. What the rows of the other lists are is up to the desk.
+
+use std::collections::HashMap;
+use std::time::Instant;
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::{Harness, PickerRow, SessionRef, StartOptions, fuzzy, icon};
+
+#[derive(Debug)]
+pub(crate) enum Kind {
+    /// A new session.
+    Start(Start),
+    Sessions,
+    Files(SessionRef),
+    /// Lines in the files.
+    Text(SessionRef),
+    Commands,
+    /// What can be added.
+    Machines,
+}
+
+/// What choosing a row does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Go {
+    /// A session starts in this folder.
+    Folder(String),
+    Session(SessionRef),
+    File {
+        path: String,
+        line: Option<u32>,
+    },
+    Command(&'static str),
+    Add(Candidate),
+}
+
+/// A machine that can be added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Candidate {
+    /// By its key.
+    Nearby(String),
+    Ssh(String),
+    /// None for the one on the clipboard.
+    Link(Option<String>),
+}
+
+#[derive(Debug)]
+pub(crate) struct Row {
+    pub shown: PickerRow,
+    pub go: Go,
+}
+
+#[derive(Debug)]
+pub(crate) struct Picker {
+    pub kind: Kind,
+    pub query: String,
+    pub ghost: String,
+    pub rows: Vec<Row>,
+    pub chosen: usize,
+    pub busy: bool,
+    /// The user did not open it: until they pause, keys and clicks are meant
+    /// for what was there before. Since when no key came.
+    pub came_at: Option<Instant>,
+}
+
+impl Picker {
+    pub fn new(kind: Kind) -> Self {
+        Self {
+            kind,
+            query: String::new(),
+            ghost: String::new(),
+            rows: Vec::new(),
+            chosen: 0,
+            busy: false,
+            came_at: None,
+        }
+    }
+
+    pub fn choose(&mut self, by: i32) {
+        let count = self.rows.len() as i32;
+        if count > 0 {
+            self.chosen = (self.chosen as i32 + by).rem_euclid(count) as usize;
+        }
+    }
+}
+
+/// Where a new session works and what runs in it.
+#[derive(Debug, Default)]
+pub(crate) struct Start {
+    pub machine: String,
+    pub harness: Option<Harness>,
+    /// The folder of the session the picker was opened from.
+    pub here: Option<String>,
+    /// The folders in the ones looked into so far, by path. None while the
+    /// answer is on its way.
+    pub listed: HashMap<String, Option<Vec<String>>>,
+}
+
+/// A query that is a path, up to its last slash and after it.
+#[derive(Debug, PartialEq, Eq)]
+struct Typed<'a> {
+    /// As the user wrote it, with the slash.
+    written: &'a str,
+    /// What that is, in full.
+    folder: String,
+    /// The beginning of a name in it.
+    rest: &'a str,
+}
+
+/// None for words, which are looked for in the known folders.
+fn typed<'a>(query: &'a str, home: &str, here: Option<&str>) -> Option<Typed<'a>> {
+    if query == "~" {
+        return Some(Typed {
+            written: "~/",
+            folder: clean(home),
+            rest: "",
+        });
+    }
+    let (written, rest) = query.split_at(query.rfind('/')? + 1);
+    let folder = match written.strip_prefix("~/") {
+        Some(below) => format!("{home}/{below}"),
+        None if written.starts_with('/') => written.into(),
+        None => format!("{}/{written}", here.unwrap_or(home)),
+    };
+    Some(Typed {
+        written,
+        folder: clean(&folder),
+        rest,
+    })
+}
+
+/// A path without `.`, `..` and a slash at its end: from the root, or from
+/// `~` while the home folder is not known.
+pub(crate) fn clean(path: &str) -> String {
+    if let Some(below) = path.strip_prefix('~') {
+        return format!("~{}", clean(below).trim_end_matches('/'));
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    format!("/{}", parts.join("/"))
+}
+
+pub(crate) fn join(folder: &str, name: &str) -> String {
+    match folder {
+        "" => name.into(),
+        folder if folder.ends_with('/') => format!("{folder}{name}"),
+        folder => format!("{folder}/{name}"),
+    }
+}
+
+/// With `~` for the home folder.
+pub(crate) fn short(path: &str, home: &str) -> String {
+    match path.strip_prefix(home) {
+        Some(below) if !home.is_empty() && (below.is_empty() || below.starts_with('/')) => {
+            format!("~{below}")
+        }
+        _ => path.into(),
+    }
+}
+
+/// `name` begins with `start`, in any case unless `start` has a capital:
+/// what is left of it.
+pub(crate) fn completes<'a>(start: &str, name: &'a str) -> Option<&'a str> {
+    let exact = start.chars().any(char::is_uppercase);
+    let mut rest = name.chars();
+    for c in start.chars() {
+        let next = rest.next()?;
+        if next != c && (exact || !next.to_lowercase().eq(c.to_lowercase())) {
+            return None;
+        }
+    }
+    Some(rest.as_str())
+}
+
+impl Start {
+    /// The folder whose names complete the query, when it is a path.
+    pub fn folder(&self, query: &str, options: &StartOptions) -> Option<String> {
+        typed(query, &options.home, self.here.as_deref()).map(|typed| typed.folder)
+    }
+
+    /// The rows for a query; `now` in seconds since the Unix epoch.
+    pub fn rows(&self, query: &str, options: &StartOptions, now: u64, japanese: bool) -> Vec<Row> {
+        match typed(query, &options.home, self.here.as_deref()) {
+            Some(typed) => self.inside(&typed, options, japanese),
+            None => self.known(query, options, now, japanese),
+        }
+    }
+
+    /// Where the user works now, then the folders the hub knows.
+    fn known(&self, query: &str, options: &StartOptions, now: u64, japanese: bool) -> Vec<Row> {
+        let here = self.here.iter().map(|path| {
+            let detail = if japanese { "ここ" } else { "here" };
+            (path, detail.to_string())
+        });
+        let others = options
+            .folders
+            .iter()
+            .filter(|folder| self.here.as_ref() != Some(&folder.path))
+            .map(|folder| {
+                let used = folder.used_at.map(|at| age(now, at, japanese));
+                (&folder.path, used.unwrap_or_default())
+            });
+        let mut rows: Vec<(i32, Row)> = here
+            .chain(others)
+            .filter_map(|(path, detail)| {
+                let text = short(path, &options.home);
+                let found = fuzzy::find(query, &text)?;
+                Some((found.score, row(path.clone(), text, detail, found.at)))
+            })
+            .collect();
+        // Those that match alike stay in the order of the hub.
+        rows.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        rows.into_iter().map(|(_, row)| row).collect()
+    }
+
+    /// The folders one level below what was typed.
+    fn inside(&self, typed: &Typed, options: &StartOptions, japanese: bool) -> Vec<Row> {
+        let Typed { folder, rest, .. } = typed;
+        let text = short(folder, &options.home);
+        let mut rows = Vec::new();
+        if rest.is_empty() {
+            let detail = if japanese {
+                "このフォルダ"
+            } else {
+                "this folder"
+            };
+            rows.push(row(folder.clone(), text.clone(), detail.into(), Vec::new()));
+        }
+        // On the way to a folder the user works in is the likeliest.
+        let likely = |path: &str| {
+            let below = |known: &str| {
+                known
+                    .strip_prefix(path)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            };
+            options
+                .folders
+                .iter()
+                .position(|known| below(&known.path))
+                .unwrap_or(usize::MAX)
+        };
+        let names = self.listed.get(folder).and_then(Option::as_deref);
+        let mut found: Vec<_> = names
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|name| {
+                let path = join(folder, name);
+                let begins = completes(rest, name).is_some();
+                let found = fuzzy::find(rest, name)?;
+                let likely = likely(&path);
+                Some(((!begins, likely, -found.score), path, name, found.at))
+            })
+            .collect();
+        found.sort_by_key(|(order, ..)| *order);
+        let before = join(&text, "").graphemes(true).count() as u32;
+        rows.extend(found.into_iter().map(|(_, path, name, at)| {
+            let at = at.into_iter().map(|at| at + before).collect();
+            row(path, join(&text, name), String::new(), at)
+        }));
+        if rows.is_empty() {
+            // It may be hidden, or the machine has not answered yet.
+            let path = clean(&join(folder, rest));
+            let text = short(&path, &options.home);
+            rows.push(row(path, text, String::new(), Vec::new()));
+        }
+        rows
+    }
+
+    /// The row `<Tab>` takes: the chosen one, but not the folder that was
+    /// typed already.
+    fn completion<'a>(&self, typed: &Typed, rows: &'a [Row], chosen: usize) -> Option<&'a str> {
+        let path = |row: &'a Row| match &row.go {
+            Go::Folder(path) => Some(path.as_str()),
+            _ => None,
+        };
+        let chosen = if chosen == 0 && typed.rest.is_empty() {
+            1
+        } else {
+            chosen
+        };
+        let name = path(rows.get(chosen)?)?.rsplit('/').next()?;
+        let listed = self.listed.get(&typed.folder)?.as_ref()?;
+        listed.iter().any(|other| other == name).then_some(name)
+    }
+
+    /// The rest of the name `<Tab>` completes, to show behind the query.
+    pub fn ghost(&self, picker: &Picker, options: &StartOptions) -> String {
+        typed(&picker.query, &options.home, self.here.as_deref())
+            .and_then(|typed| {
+                let name = self.completion(&typed, &picker.rows, picker.chosen)?;
+                Some(format!("{}/", completes(typed.rest, name)?))
+            })
+            .unwrap_or_default()
+    }
+
+    /// The query after `<Tab>`.
+    pub fn complete(&self, picker: &Picker, options: &StartOptions) -> Option<String> {
+        match typed(&picker.query, &options.home, self.here.as_deref()) {
+            Some(typed) => {
+                let name = self.completion(&typed, &picker.rows, picker.chosen)?;
+                Some(format!("{}{name}/", typed.written))
+            }
+            None => match &picker.rows.get(picker.chosen)?.go {
+                Go::Folder(path) => Some(join(&short(path, &options.home), "")),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// The query after `<C-w>`: without the name begun, or one folder up;
+/// without the last word when it is no path.
+pub(crate) fn shorter(query: &str, home: &str) -> String {
+    let Some(slash) = query.rfind('/') else {
+        let query = query.trim_end();
+        let end = query
+            .rfind(char::is_whitespace)
+            .map_or(0, |space| space + 1);
+        return query[..end].trim_start().into();
+    };
+    if slash + 1 < query.len() {
+        return query[..=slash].into();
+    }
+    let above = &query[..slash];
+    match above.rfind('/') {
+        _ if above == "~" => join(&clean(&format!("{home}/..")), ""),
+        _ if above == ".." || above.ends_with("/..") => format!("{query}../"),
+        Some(slash) => query[..=slash].into(),
+        None => String::new(),
+    }
+}
+
+/// A folder by its name, with where it is and what else there is to say of it
+/// at the right. `matched` counts in all of `text`.
+fn row(path: String, text: String, note: String, matched: Vec<u32>) -> Row {
+    let (name, place, matched) = by_name(&text, matched);
+    let detail = if place.is_empty() || note.is_empty() {
+        format!("{place}{note}")
+    } else {
+        format!("{place} · {note}")
+    };
+    Row {
+        shown: PickerRow {
+            group: String::new(),
+            text: name.into(),
+            detail,
+            matched,
+            status: None,
+            icon: Some(icon::FOLDER.into()),
+        },
+        go: Go::Folder(path),
+    }
+}
+
+/// The name at the end of a path, the folder it is in, and what matched in
+/// the name.
+pub(crate) fn by_name(path: &str, matched: Vec<u32>) -> (&str, &str, Vec<u32>) {
+    let start = match path.rfind('/') {
+        Some(slash) if slash + 1 < path.len() => slash + 1,
+        _ => return (path, "", matched),
+    };
+    let before = path[..start].graphemes(true).count() as u32;
+    let matched = matched
+        .into_iter()
+        .filter_map(|at| at.checked_sub(before))
+        .collect();
+    let folder = if start == 1 { "/" } else { &path[..start - 1] };
+    (&path[start..], folder, matched)
+}
+
+fn age(now: u64, at: u64, japanese: bool) -> String {
+    let minutes = now.saturating_sub(at) / 60;
+    let (count, english, unit) = match minutes {
+        0 => return if japanese { "今" } else { "now" }.into(),
+        1..60 => (minutes, "min", "分前"),
+        60..1440 => (minutes / 60, "h", "時間前"),
+        _ => (minutes / 1440, "d", "日前"),
+    };
+    if japanese {
+        format!("{count} {unit}")
+    } else {
+        format!("{count} {english} ago")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_what_a_shell_would_make_of_it() {
+        let folder = |query, here| typed(query, "/Users/me", here).map(|typed| typed.folder);
+        assert_eq!(folder("~", None).unwrap(), "/Users/me");
+        assert_eq!(folder("~/Doc", None).unwrap(), "/Users/me");
+        assert_eq!(folder("~/Documents/", None).unwrap(), "/Users/me/Documents");
+        assert_eq!(folder("/", None).unwrap(), "/");
+        assert_eq!(folder("../other", Some("/work/this")).unwrap(), "/work");
+        assert_eq!(
+            folder("src/", Some("/work/this")).unwrap(),
+            "/work/this/src"
+        );
+        assert_eq!(folder("src/", None).unwrap(), "/Users/me/src");
+        assert_eq!(folder("mini", None), None);
+    }
+
+    #[test]
+    fn taking_a_folder_away_goes_up_one_level_at_a_time() {
+        let mut query = String::from("~/Documents/repo/min");
+        let mut seen = Vec::new();
+        while !query.is_empty() {
+            query = shorter(&query, "/Users/me");
+            seen.push(query.clone());
+        }
+        assert_eq!(
+            seen,
+            [
+                "~/Documents/repo/",
+                "~/Documents/",
+                "~/",
+                "/Users/",
+                "/",
+                ""
+            ]
+        );
+        assert_eq!(shorter("../", "/Users/me"), "../../");
+        assert_eq!(shorter("two words", "/Users/me"), "two ");
+        assert_eq!(shorter("two ", "/Users/me"), "");
+    }
+
+    #[test]
+    fn paths_are_shown_from_home() {
+        assert_eq!(short("/Users/me/x", "/Users/me"), "~/x");
+        assert_eq!(short("/Users/me", "/Users/me"), "~");
+        assert_eq!(short("/Users/melon", "/Users/me"), "/Users/melon");
+        assert_eq!(short("/srv", ""), "/srv");
+    }
+
+    #[test]
+    fn a_name_is_completed_in_any_case() {
+        assert_eq!(completes("doc", "Documents"), Some("uments"));
+        assert_eq!(completes("Doc", "documents"), None);
+        assert_eq!(completes("書", "書類"), Some("類"));
+    }
+}

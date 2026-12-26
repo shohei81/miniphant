@@ -1,0 +1,31 @@
+# Claude Code 2.1.354: working on a turn, Normal mode
+reads Normal, input 16-19
+holds ["Opus 5.6",{"about":["manual mode on"],"activity":"Flibbertigibbeting… 2s · ↓ 14 tokens"}]
+cursor 17 2 default hidden
+alternate false
+title ◐ Claude Code
+---
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/mph-ht/work
+
+
+❯ /model
+  ⎿  Kept model as Opus 5.6 (default)
+
+❯ go slow
+
+⏺ word word word word word word word word
+
+✶ Flibbertigibbeting… (2s · ↓ 14 tokens)
+  ⎿  Tip: ← to see all your sessions, on an
+     empty prompt
+
+─────────────────────────────────────────────
+❯
+─────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt
+
+
+
+

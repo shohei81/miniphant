@@ -1,56 +1,56 @@
 package dev.miniphant.app
 
 import android.content.Context
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.AtomicFile
-import java.io.File
-import java.io.FileNotFoundException
-import java.io.IOException
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** A paired machine as kept on disk. Not a data class: `toString` must not print the link. */
+/** How a machine is signed in to over SSH. Not a data class: `toString` must not print the password. */
+class SshSignIn(
+    val host: String,
+    val port: Int,
+    val user: String,
+    /** The key of [SshKeys] it signs in with; null for [password]. */
+    val key: String?,
+    val password: String?,
+) {
+    val address: String get() = "$user@" + if (port == SSH_PORT) host else "$host:$port"
+}
+
+const val SSH_PORT = 22
+
+/** A machine as kept on disk. Not a data class: `toString` must not print the login. */
 class SavedMachine(
     val id: String,
-    val link: String,
+    /** What this phone gets in with. */
+    val login: String,
     val localName: String?,
     val hubName: String?,
-    /** The relay chosen for the machine on this phone, used over the one its hub names. */
-    val relay: String? = null,
+    /** Set for a machine reached through SSH. */
+    val ssh: SshSignIn? = null,
+    /** Whether the user leaves the machine in; one left out is not connected to. */
+    val on: Boolean = true,
+    /** When its connection was lost, in milliseconds since the Unix epoch. */
+    val awaySince: Long? = null,
 )
 
-/**
- * The paired machines on disk. A pairing link gives shell-equivalent access
- * to its machine, so the file is sealed with an AES-GCM key that never leaves
- * the Android Keystore and is kept where backups do not reach.
- */
+/** The machines on disk. A login gives shell-equivalent access to its machine, and so does what signs in over SSH. */
 class MachineStore(context: Context) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "machines"))
+    private val file = SealedFile(context, "machines")
 
     fun load(): List<SavedMachine> {
-        val sealed = try {
-            file.readFully()
-        } catch (_: FileNotFoundException) {
-            return emptyList()
-        }
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, sealed, 0, IV_BYTES))
-        val plain = cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
-        val machines = JSONArray(String(plain, Charsets.UTF_8))
+        val machines = JSONArray(file.read() ?: return emptyList())
         return List(machines.length()) { index ->
             val machine = machines.getJSONObject(index)
             SavedMachine(
                 id = machine.getString(ID),
-                link = machine.getString(LINK),
+                login = machine.getString(LOGIN),
                 localName = machine.stringOrNull(LOCAL_NAME),
                 hubName = machine.stringOrNull(HUB_NAME),
-                relay = machine.stringOrNull(RELAY),
+                ssh = machine.optJSONObject(SSH)?.let {
+                    SshSignIn(it.getString(HOST), it.getInt(PORT), it.getString(USER), it.stringOrNull(KEY), it.stringOrNull(PASSWORD))
+                },
+                on = !machine.optBoolean(OFF),
+                awaySince = machine.optLong(AWAY).takeIf { it > 0 },
             )
         }
     }
@@ -61,58 +61,43 @@ class MachineStore(context: Context) {
             json.put(
                 JSONObject()
                     .put(ID, machine.id)
-                    .put(LINK, machine.link)
+                    .put(LOGIN, machine.login)
                     .putOpt(LOCAL_NAME, machine.localName)
                     .putOpt(HUB_NAME, machine.hubName)
-                    .putOpt(RELAY, machine.relay),
+                    .putOpt(
+                        SSH,
+                        machine.ssh?.let {
+                            JSONObject()
+                                .put(HOST, it.host)
+                                .put(PORT, it.port)
+                                .put(USER, it.user)
+                                .putOpt(KEY, it.key)
+                                .putOpt(PASSWORD, it.password)
+                        },
+                    )
+                    .put(OFF, !machine.on)
+                    .putOpt(AWAY, machine.awaySince),
             )
         }
-        // The Keystore picks a fresh random IV for every encryption.
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val sealed = cipher.doFinal(json.toString().toByteArray(Charsets.UTF_8))
-        val out = file.startWrite()
-        try {
-            out.write(cipher.iv)
-            out.write(sealed)
-            file.finishWrite(out)
-        } catch (e: IOException) {
-            file.failWrite(out)
-            throw e
-        }
+        file.write(json.toString())
     }
-
-    private fun key(): SecretKey {
-        val keystore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (keystore.getKey(KEY_ALIAS, null) as SecretKey?)?.let { return it }
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
-        generator.init(
-            KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build(),
-        )
-        return generator.generateKey()
-    }
-
-    private fun JSONObject.stringOrNull(name: String): String? =
-        if (isNull(name)) null else getString(name)
 
     private companion object {
-        const val KEYSTORE = "AndroidKeyStore"
-        const val KEY_ALIAS = "machines"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
-        const val IV_BYTES = 12
-        const val TAG_BITS = 128
-
         const val ID = "id"
-        const val LINK = "link"
+
+        /** Named so since it was a link. One kept from then says that its machine has to be paired again. */
+        const val LOGIN = "link"
         const val LOCAL_NAME = "name"
         const val HUB_NAME = "hubName"
-        const val RELAY = "relay"
+        const val SSH = "ssh"
+        const val HOST = "host"
+        const val PORT = "port"
+        const val USER = "user"
+        const val KEY = "key"
+        const val PASSWORD = "password"
+        const val OFF = "off"
+        const val AWAY = "awaySince"
     }
 }
+
+internal fun JSONObject.stringOrNull(name: String): String? = if (isNull(name)) null else getString(name)

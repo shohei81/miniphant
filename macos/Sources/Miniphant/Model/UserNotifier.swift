@@ -11,8 +11,6 @@ final class UserNotifier: NSObject {
     enum Response: Equatable {
         /// Clicked it: what it is about comes up.
         case open
-        /// Allow or Deny on an approval.
-        case decide(allow: Bool)
         /// One of the keys on a waiting session.
         case answer(key: String)
     }
@@ -27,6 +25,8 @@ final class UserNotifier: NSObject {
     /// `nil` when the process runs outside an app bundle (`swift run`), where
     /// the notification center is unavailable.
     private let center: UNUserNotificationCenter?
+    /// The sound that plays now, kept until the next one.
+    private var playing: NSSound?
     /// What is posted and withdrawn, for `log stream` with the app's
     /// subsystem; what notifications say is private there.
     private let log = Logger(
@@ -39,19 +39,13 @@ final class UserNotifier: NSObject {
         // No action opens the app: the answer is sent from the background.
         center?.setNotificationCategories([
             UNNotificationCategory(
-                identifier: Category.decide,
-                actions: [
-                    UNNotificationAction(identifier: Action.allow, title: "Allow"),
-                    UNNotificationAction(
-                        identifier: Action.deny, title: "Deny", options: .destructive),
-                ],
-                intentIdentifiers: []),
-            UNNotificationCategory(
                 identifier: Category.answer,
                 actions: NotificationPlanner.answerKeys.map {
-                    UNNotificationAction(identifier: Action.key + $0, title: $0)
+                    UNNotificationAction(
+                        identifier: Action.key + $0, title: $0,
+                        options: .authenticationRequired)
                 },
-                intentIdentifiers: []),
+                intentIdentifiers: [])
         ])
     }
 
@@ -71,8 +65,10 @@ final class UserNotifier: NSObject {
         await center?.notificationSettings().authorizationStatus
     }
 
-    /// Replaces any earlier notification with its id.
-    func post(_ note: PlannedNotification) {
+    /// Replaces any earlier notification with its id. `sound` is the file the
+    /// user chose for it; the system's sound without one.
+    func post(_ note: PlannedNotification, sound: URL?) {
+        let played = !note.quiet && sound.map(play) == true
         log.info(
             "post \(note.id, privacy: .public) kind=\(note.kind.rawValue, privacy: .public) actions=\(String(describing: note.actions), privacy: .public) quiet=\(note.quiet, privacy: .public) title=\(note.title, privacy: .private) subtitle=\(note.subtitle, privacy: .private) body=\(note.body, privacy: .private)"
         )
@@ -81,12 +77,11 @@ final class UserNotifier: NSObject {
         content.title = note.title
         content.subtitle = note.subtitle
         content.body = note.body
-        content.sound = note.quiet ? nil : .default
+        content.sound = note.quiet || played ? nil : .default
         // Posted again with more in it: no new banner over the old.
         if note.quiet { content.interruptionLevel = .passive }
         content.userInfo = Self.userInfo(for: note.target)
         switch note.actions {
-        case .decide: content.categoryIdentifier = Category.decide
         case .answer: content.categoryIdentifier = Category.answer
         case .none: break
         }
@@ -100,6 +95,16 @@ final class UserNotifier: NSObject {
         }
     }
 
+    /// The app plays the file itself: the notification centre only takes
+    /// sounds from the app's bundle, and none while it may not notify.
+    private func play(_ file: URL) -> Bool {
+        playing?.stop()
+        playing = NSSound(contentsOf: file, byReference: true)
+        if playing?.play() == true { return true }
+        log.info("no sound in \(file.path, privacy: .public)")
+        return false
+    }
+
     func withdraw(_ ids: [String]) {
         guard !ids.isEmpty else { return }
         log.info("withdraw \(ids.joined(separator: " "), privacy: .public)")
@@ -107,13 +112,10 @@ final class UserNotifier: NSObject {
     }
 
     private enum Category {
-        static let decide = "approval"
         static let answer = "waiting"
     }
 
     private enum Action {
-        static let allow = "allow"
-        static let deny = "deny"
         /// Followed by the key.
         static let key = "key."
     }
@@ -121,17 +123,12 @@ final class UserNotifier: NSObject {
     private enum Key {
         static let machine = "machine"
         static let session = "session"
-        static let bot = "bot"
-        static let approval = "approval"
     }
 
     private static func userInfo(for target: NotificationTarget?) -> [String: String] {
         switch target {
         case .session(let machine, let session):
             [Key.machine: machine.uuidString, Key.session: session]
-        case .bot(let machine, let bot): [Key.machine: machine.uuidString, Key.bot: bot]
-        case .approval(let machine, let id):
-            [Key.machine: machine.uuidString, Key.approval: String(id)]
         case nil: [:]
         }
     }
@@ -141,23 +138,12 @@ final class UserNotifier: NSObject {
         guard let machine = (info[Key.machine] as? String).flatMap(UUID.init(uuidString:)) else {
             return nil
         }
-        if let session = info[Key.session] as? String {
-            return .session(machine: machine, session: session)
-        }
-        if let bot = info[Key.bot] as? String {
-            return .bot(machine: machine, bot: bot)
-        }
-        if let id = (info[Key.approval] as? String).flatMap(UInt64.init) {
-            return .approval(machine: machine, id: id)
-        }
-        return nil
+        return (info[Key.session] as? String).map { .session(machine: machine, session: $0) }
     }
 
     private nonisolated static func response(to action: String) -> Response? {
         switch action {
         case UNNotificationDefaultActionIdentifier: .open
-        case Action.allow: .decide(allow: true)
-        case Action.deny: .decide(allow: false)
         case _ where action.hasPrefix(Action.key):
             .answer(key: String(action.dropFirst(Action.key.count)))
         default: nil

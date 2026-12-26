@@ -1,0 +1,193 @@
+import AppKit
+import MphantFFI
+import Testing
+
+@testable import Miniphant
+
+/// A composer in a window of its own, and what it told.
+@MainActor
+private final class Bench {
+    let view = ComposerText()
+    let window: NSWindow
+    var written: [String] = []
+    var composed: [String] = []
+    var dropped: [ComposerDrop] = []
+
+    init() {
+        view.setFrameSize(NSSize(width: 400, height: 100))
+        window = NSWindow(
+            contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        window.contentView = view
+        view.actions = ComposerActions(
+            written: { [unowned self] in written.append("\($0)|\($1)") },
+            compose: { [unowned self] in composed.append("\($0) \($1)") }, ground: {},
+            offer: { _ in }, send: {}, attach: {}, detach: { _ in },
+            drop: { [unowned self] in dropped += $0 })
+    }
+
+    func show(
+        _ text: String, revision: UInt32, cursor: UInt32, insert: Bool, selected: DeskSpan? = nil,
+        focused: Bool = true
+    ) {
+        view.show(
+            DeskComposer(
+                text: text, revision: revision, cursor: cursor, selected: selected,
+                insert: insert, placeholder: "", attachments: [], about: [], working: false,
+                offers: nil), focused: focused, theme: .light)
+    }
+
+    func settle() async {
+        for _ in 0..<50 where window.firstResponder !== view { await Task.yield() }
+    }
+
+    func type(_ text: String) {
+        view.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+}
+
+@MainActor
+@Test func composerTellsWhatIsWritten() async {
+    let bench = Bench()
+    bench.show("", revision: 1, cursor: 0, insert: true)
+    await bench.settle()
+    #expect(bench.window.firstResponder === bench.view)
+    #expect(bench.written.isEmpty)
+    bench.type("a👩‍💻")
+    // Offsets are Unicode scalars: the emoji is three.
+    #expect(bench.written.last == "a👩‍💻|4")
+
+    // The desk repeats what it was told: the field stays as it is.
+    bench.type("b")
+    bench.show("a👩‍💻", revision: 1, cursor: 4, insert: true)
+    #expect(bench.view.string == "a👩‍💻b")
+    // It took an offer: its text and cursor count.
+    let told = bench.written.count
+    bench.show("/model ", revision: 2, cursor: 7, insert: true)
+    #expect(bench.view.string == "/model ")
+    #expect(bench.view.selectedRange() == NSRange(location: 7, length: 0))
+    #expect(bench.written.count == told)
+}
+
+@MainActor
+@Test func composerLeavesInputMethodsAlone() async {
+    let bench = Bench()
+    bench.show("", revision: 1, cursor: 0, insert: true)
+    await bench.settle()
+    bench.view.setMarkedText(
+        "かん", selectedRange: NSRange(location: 2, length: 0),
+        replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(DeskField.isComposing(in: bench.window))
+    // Something else changed meanwhile, such as what the agent says.
+    bench.show("", revision: 1, cursor: 0, insert: true)
+    #expect(bench.view.string == "かん")
+    #expect(bench.written.isEmpty)
+    bench.type("漢")
+    #expect(bench.written.last == "漢|1")
+    #expect(!DeskField.isComposing(in: bench.window))
+}
+
+@MainActor
+@Test func composerTakesNoKeysInNormalMode() async throws {
+    let bench = Bench()
+    bench.show("one two", revision: 1, cursor: 4, insert: false)
+    await bench.settle()
+    let key = try #require(
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: bench.window.windowNumber, context: nil, characters: "x",
+            charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7))
+    bench.view.keyDown(with: key)
+    #expect(bench.view.string == "one two")
+    #expect(bench.view.inputContext == nil)
+
+    // Insert begins where the desk's cursor is.
+    bench.show("one two", revision: 1, cursor: 4, insert: true)
+    bench.type("x")
+    #expect(bench.written.last == "one xtwo|5")
+}
+
+@MainActor
+@Test func composerPastesInEveryMode() async throws {
+    let bench = Bench()
+    let board = NSPasteboard(name: .init("miniphant-test-\(UUID().uuidString)"))
+    defer { board.releaseGlobally() }
+    board.clearContents()
+    board.setString("two\r\nlines", forType: .string)
+    bench.show("日本語", revision: 1, cursor: 1, insert: false)
+    bench.view.paste(from: board)
+    #expect(bench.written == ["日two\nlines本語|10"])
+    bench.show(
+        "日本語", revision: 2, cursor: 1, insert: false, selected: DeskSpan(start: 0, end: 2))
+    bench.view.paste(from: board)
+    #expect(bench.written.last == "two\nlines語|9")
+
+    // Pictures and files go along with the message instead.
+    let picture = NSImage(size: NSSize(width: 2, height: 2), flipped: false) {
+        NSColor.red.setFill()
+        $0.fill()
+        return true
+    }
+    board.clearContents()
+    board.setData(try #require(picture.tiffRepresentation), forType: .tiff)
+    bench.view.paste(from: board)
+    guard case .data(let png, let name)? = bench.dropped.first else {
+        Issue.record("no picture")
+        return
+    }
+    #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]) && name == "image.png")
+    let file = URL(fileURLWithPath: "/tmp/計画.md")
+    board.clearContents()
+    board.writeObjects([file as NSURL])
+    bench.view.paste(from: board)
+    #expect(bench.dropped.last == .file(file))
+    #expect(bench.written.count == 2)
+}
+
+@MainActor
+@Test func clickOutsideInsertGoesToTheDesk() async throws {
+    let bench = Bench()
+    bench.show("日本語 text", revision: 1, cursor: 0, insert: false)
+    func event(_ type: NSEvent.EventType, x: CGFloat) throws -> NSEvent {
+        try #require(
+            NSEvent.mouseEvent(
+                with: type, location: bench.view.convert(CGPoint(x: x, y: 8), to: nil),
+                modifierFlags: [], timestamp: 0, windowNumber: bench.window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+    bench.view.mouseDown(with: try event(.leftMouseDown, x: 16))
+    bench.view.mouseDragged(with: try event(.leftMouseDragged, x: 34))
+    #expect(bench.composed == ["1 false", "2 true"])
+}
+
+@MainActor
+@Test func composerGrowsWithItsText() {
+    let bench = Bench()
+    bench.show("", revision: 1, cursor: 0, insert: true)
+    let line = bench.view.height(for: 400)
+    bench.show("a\n日本語\n", revision: 2, cursor: 0, insert: true)
+    #expect(bench.view.height(for: 400) == line * 3)
+}
+
+@MainActor
+@Test func anAnswerTheAgentRecommendsIsToldApart() {
+    #expect(ChoiceRow.read("Postgres (Recommended)") == ("Postgres", true))
+    #expect(ChoiceRow.read("1M context (recommended) for this") == ("1M context  for this", true))
+    #expect(ChoiceRow.read("Yes, and don't ask again") == ("Yes, and don't ask again", false))
+}
+
+@Test func whatWasSentShowsUntilTheConversationHasIt() {
+    func said(_ seq: UInt64, _ role: ChatRole) -> ChatMessage {
+        ChatMessage(seq: seq, at: 0, role: role, text: "", done: true, failed: false, step: nil)
+    }
+    let sent = ["one", "two"].map { DeskModel.SentMessage(text: $0, after: 4) }
+    func missing(_ messages: [ChatMessage], working: Bool = true) -> [String] {
+        DeskModel.SentMessage.missing(sent, in: messages, working: working).map(\.text)
+    }
+    #expect(missing([said(4, .user), said(5, .agent)]) == ["one", "two"])
+    #expect(missing([said(4, .user), said(6, .user)]) == ["two"])
+    #expect(missing([said(6, .user), said(9, .user)]) == [])
+    // An agent at rest took a message of a while ago nowhere.
+    let old = DeskModel.SentMessage(text: "old", after: 4, at: Date(timeIntervalSinceNow: -60))
+    #expect(DeskModel.SentMessage.missing([old], in: [], working: false).isEmpty)
+    #expect(DeskModel.SentMessage.missing([old], in: [], working: true) == [old])
+}

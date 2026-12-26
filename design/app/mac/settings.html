@@ -1,0 +1,38 @@
+{{part:sidebar:miniphant}}
+<div class="main">
+  <div class="windows"></div>
+  <div class="statusline"><span class="mode">NORMAL</span><span>{{@claude:14}}<span class="fg">miniphant</span></span><span
+      class="grow"></span></div>
+</div>
+<div class="scrim"></div>
+<div class="sheet">
+  {{part:settings-nav:general}}
+  <div class="spage">
+    <div class="ttl">General</div>
+    <div class="ibtn">{{x:18}}</div>
+    <div class="label">Theme</div>
+    <div class="tiles">
+      <div class="on"><i style="background:linear-gradient(115deg,#fff 50%,#151517 50.3%);color:var(--accent)">Aa</i>Automatic</div>
+      <div><i style="background:#fff;color:#0f1115">Aa</i>Light</div>
+      <div><i style="background:#151517;color:#f5f7fa">Aa</i>Dark</div>
+    </div>
+    <div class="label">Colours and language</div>
+    <div class="group">
+      <div>{{palette}}<span class="grow">Colours<small>Those of your Ghostty theme, Tokyo Night</small></span>
+        <div class="btn">Change</div>
+      </div>
+      <div>{{languages}}<span class="grow">Language</span>
+        <div class="btn">English{{chevrons-up-down:14}}</div>
+      </div>
+      <div>{{gauge}}<span class="grow">Usage limits<small>What Claude and Codex have left, below the sessions</small></span><i
+          class="sw on"></i></div>
+    </div>
+    <div class="label">Configuration file</div>
+    <div class="group">
+      <div>{{file-text}}<span class="grow">Keys, agents and sounds<small
+            class="mono" style="font-size:11.5px">~/.config/miniphant/config.toml</small></span>
+        <div class="btn">Open</div>
+      </div>
+    </div>
+  </div>
+</div>

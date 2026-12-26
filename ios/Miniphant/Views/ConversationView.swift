@@ -1,0 +1,299 @@
+import HubSession
+import MphantFFI
+import SwiftUI
+import UIKit
+
+/// One thing in the column: a message, the steps of a turn that runs one per
+/// line, or the steps of a turn that is over folded into one line
+/// (`chatBlocks`, the rule every app shows a conversation by).
+enum ChatEntry: Identifiable {
+    case message(ChatMessage)
+    case steps([ChatMessage])
+    case folded([ChatMessage], summary: String)
+    /// What the user answered here to something the agent asked.
+    case answer(Answer)
+
+    enum ID: Hashable {
+        case message(UInt64)
+        case answer(UUID)
+    }
+
+    var id: ID {
+        switch self {
+        case .answer(let answer): .answer(answer.id)
+        default: .message(messages[0].seq)
+        }
+    }
+
+    var messages: [ChatMessage] {
+        switch self {
+        case .message(let message): [message]
+        case .steps(let steps), .folded(let steps, _): steps
+        case .answer: []
+        }
+    }
+
+    /// `running`: the conversation's last turn still runs.
+    static func grouping(_ messages: [ChatMessage], running: Bool) -> [ChatEntry] {
+        let lines = messages.map {
+            StepLine(role: $0.role, done: $0.done, failed: $0.failed, at: $0.at)
+        }
+        return chatBlocks(lines: lines, running: running).map { block in
+            switch block {
+            case .message(let index):
+                return .message(messages[Int(index)])
+            case .steps(let start, let end):
+                return .steps(Array(messages[Int(start)..<Int(end)]))
+            case .folded(let start, let end, _, let seconds):
+                let steps = Array(messages[Int(start)..<Int(end)])
+                return .folded(
+                    steps,
+                    summary: stepsSummary(
+                        steps: steps, tookMs: seconds * 1000, japanese: speaksJapanese))
+            }
+        }
+    }
+
+    /// Puts the answers given here where they belong in time: before what
+    /// came after them.
+    static func with(_ answers: [Answer], in entries: [ChatEntry]) -> [ChatEntry] {
+        guard !answers.isEmpty else { return entries }
+        var entries = entries
+        for answer in answers {
+            let at = Int64(answer.at.timeIntervalSince1970)
+            let next = entries.firstIndex { ($0.messages.first?.at ?? .min) > at } ?? entries.endIndex
+            entries.insert(.answer(answer), at: next)
+        }
+        return entries
+    }
+}
+
+/// Looking for words in a conversation: which messages have them, and which
+/// of those is shown now.
+@MainActor
+@Observable
+final class ConversationSearch {
+    var isOpen = false {
+        didSet { if !isOpen { query = "" } }
+    }
+    var query = "" {
+        didSet { if query != oldValue { back = 0 } }
+    }
+    /// How many matches back from the newest.
+    private(set) var back = 0
+
+    /// The messages with the words looked for, oldest first.
+    func matches(in messages: [ChatMessage]) -> [UInt64] {
+        let words = query.trimmingCharacters(in: .whitespaces)
+        guard isOpen, !words.isEmpty else { return [] }
+        return messages.filter { $0.text.localizedStandardContains(words) }.map(\.seq)
+    }
+
+    func current(among matches: [UInt64]) -> UInt64? {
+        matches.isEmpty ? nil : matches[matches.count - 1 - min(back, matches.count - 1)]
+    }
+
+    /// To the match before (`-1`) or after (`1`), around the ends.
+    func step(_ way: Int, among matches: [UInt64]) {
+        guard !matches.isEmpty else { return }
+        back = (min(back, matches.count - 1) - way + matches.count) % matches.count
+    }
+}
+
+/// A session's conversation, newest at the bottom.
+struct ConversationView<Live: View>: View {
+    let session: Session
+    let chat: ChatLog
+    @Bindable var search: ConversationSearch
+    /// What the agent says it does while it works, in its words.
+    var activity: String?
+    /// Finished steps are shown as a list from the start.
+    var opensSteps = false
+    /// What was answered here.
+    var answers: [Answer] = []
+    let openStep: (ChatMessage) -> Void
+    /// The end of its terminal while it works.
+    @ViewBuilder let live: Live
+    /// The folded steps that are not as `opensSteps` has them.
+    @ViewState private var turned: Set<ChatEntry.ID> = []
+
+    var body: some View {
+        let entries = ChatEntry.with(
+            answers, in: ChatEntry.grouping(chat.messages, running: session.status == .working))
+        let matches = search.matches(in: chat.messages)
+        let current = search.current(among: matches)
+        VStack(spacing: 0) {
+            if search.isOpen { searchBar(matches, current) }
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: Space.x14) {
+                        if !chat.loaded {
+                            if let failure = chat.failure {
+                                ErrorLine(text: failure)
+                            } else {
+                                LoadingLine(text: "Reading the conversation…")
+                            }
+                        } else if chat.messages.isEmpty {
+                            Text("Nothing said in this session yet")
+                                .type(.control).foregroundStyle(Theme.secondary)
+                        }
+                        ForEach(entries) { entry in
+                            let found = entry.messages.contains { $0.seq == current }
+                            EntryView(
+                                entry: entry, open: open(entry), found: found, openStep: openStep)
+                        }
+                        if session.status == .working {
+                            if let activity {
+                                LoadingLine(verbatim: activity)
+                            } else if !Self.showsWork(chat.messages) {
+                                LoadingLine(text: "\(session.runs) is working")
+                            }
+                            live
+                        }
+                    }
+                    .padding(.horizontal, Space.x16)
+                    .padding(.vertical, Space.x12)
+                }
+                .defaultScrollAnchor(.bottom)
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: current) { _, current in
+                    guard let current,
+                        let entry = entries.first(where: { $0.messages.contains { $0.seq == current } })
+                    else { return }
+                    if case .folded = entry { open(entry).wrappedValue = true }
+                    withAnimation { reader.scrollTo(entry.id, anchor: .center) }
+                }
+            }
+        }
+    }
+
+    private func open(_ entry: ChatEntry) -> Binding<Bool> {
+        Binding(
+            get: { turned.contains(entry.id) != opensSteps },
+            set: { if $0 != opensSteps { turned.insert(entry.id) } else { turned.remove(entry.id) } })
+    }
+
+    /// Whether the last message is itself still going on, with a spinner.
+    private static func showsWork(_ messages: [ChatMessage]) -> Bool {
+        messages.last.map { !$0.done && $0.role != .user } ?? false
+    }
+
+    private func searchBar(_ matches: [UInt64], _ current: UInt64?) -> some View {
+        HStack(spacing: Space.x4) {
+            FieldBox(placeholder: "Search this conversation", text: $search.query, searches: true)
+            if !search.query.isEmpty {
+                Group {
+                    if let current, let at = matches.firstIndex(of: current) {
+                        Text("\(at + 1) of \(matches.count)")
+                    } else {
+                        Text("No matches")
+                    }
+                }
+                .type(.caption).foregroundStyle(Theme.secondary).fixedSize()
+            }
+            IconButton(.chevronUp, "Previous match") { search.step(-1, among: matches) }
+                .disabled(matches.isEmpty)
+            IconButton(.chevronDown, "Next match") { search.step(1, among: matches) }
+                .disabled(matches.isEmpty)
+            IconButton(.x, "Close search") { search.isOpen = false }
+        }
+        .padding(.leading, Space.x16)
+        .padding(.trailing, Space.x4)
+        .padding(.vertical, Space.x6)
+    }
+}
+
+private struct EntryView: View {
+    let entry: ChatEntry
+    @Binding var open: Bool
+    /// The search stands on a message in here.
+    let found: Bool
+    let openStep: (ChatMessage) -> Void
+
+    var body: some View {
+        content
+            .padding(found ? Space.x8 : 0)
+            .background(
+                found ? Theme.fillPressed : Theme.clear,
+                in: RoundedRectangle(cornerRadius: Radius.control))
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch entry {
+        case .steps(let steps):
+            Timeline(steps: steps, open: openStep)
+        case .folded(let steps, let summary):
+            VStack(alignment: .leading, spacing: Space.x4) {
+                Button {
+                    open.toggle()
+                } label: {
+                    HStack(spacing: Space.x4) {
+                        Text(verbatim: summary).lineLimit(1)
+                        Icon(open ? .chevronDown : .chevronRight, size: 16)
+                    }
+                    .type(.control)
+                    .foregroundStyle(Theme.secondary)
+                    .frame(minHeight: Size.control)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(open ? "Fold the steps" : "Show the steps")
+                if open { Timeline(steps: steps, open: openStep) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .message(let message):
+            MessageView(message: message, openStep: openStep)
+        case .answer(let answer):
+            AnswerLine(answer: answer)
+        }
+    }
+}
+
+private struct MessageView: View {
+    let message: ChatMessage
+    let openStep: (ChatMessage) -> Void
+
+    var body: some View {
+        switch message.role {
+        case .user:
+            Bubble(text: message.text).contextMenu { copy }
+        case .agent:
+            if message.text.isEmpty, !message.done {
+                Spinner()
+            } else {
+                MarkdownView(source: message.text).contextMenu { copy }
+            }
+        case .action:
+            Timeline(steps: [message], open: openStep)
+        case .problem:
+            HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
+                Icon(.circleAlert, size: 16).foregroundStyle(Theme.danger)
+                    .alignmentGuide(.firstTextBaseline) { $0.height * 0.8 }
+                ErrorLine(text: message.text)
+            }
+        case .stopped:
+            Text("Stopped").type(.control).foregroundStyle(Theme.tertiary)
+        }
+    }
+
+    private var copy: some View {
+        Button("Copy", symbol: .copy) { UIPasteboard.general.string = message.text }
+    }
+}
+
+/// Your message: a fill bubble at the right.
+private struct Bubble: View {
+    let text: String
+
+    var body: some View {
+        Text(verbatim: text)
+            .type(.content)
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, Space.x14)
+            .padding(.vertical, 9)
+            .background(Theme.bubble, in: RoundedRectangle(cornerRadius: Radius.panel))
+            .padding(.leading, Size.bubbleIndent)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}

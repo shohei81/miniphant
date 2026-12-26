@@ -1,0 +1,20 @@
+# omp 19.8.14: the menu of skills
+reads Insert, input 10-12 open
+holds [null,{"text":"/skill:","about":["Scripted","5%"]}]
+cursor 11 10 bar
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                         Tip: Tired of typing "keep going"? Just send a '.'
+
+
+ π > INSERT > ◒ Scripted > 🗑️ mph-ht/work > ⑂ main ?2 ▶──5%──────────────────────────╎───┃─────200K─
+╰─ /skill:
+❯ ✦ skill:my-skill  A skill of my own

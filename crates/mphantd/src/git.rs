@@ -1,15 +1,18 @@
-//! Where a session works, as `git` reads it: its repository and branch.
+//! Where a session works, as `git` reads it: its repository and branch, and
+//! how much its working tree has changed.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use futures_util::future::join_all;
+use mphant_protocol::Changes;
 use tokio::process::Command;
 
-/// How long a folder's reading stands. herdr reports changes to a busy
-/// agent's pane many times a second; a branch switched meanwhile shows on
+/// How long a folder's reading stands. A busy agent's session
+/// changes many times a second; a branch switched meanwhile shows on
 /// the next change after this.
 const FRESH: Duration = Duration::from_secs(3);
 
@@ -49,6 +52,89 @@ impl Places {
     /// Where `folder` was when it was last read.
     pub fn get(&self, folder: &str) -> Option<&Place> {
         self.0.get(folder).and_then(|(_, place)| place.as_ref())
+    }
+}
+
+/// How much the folders' working trees have changed, as last counted. Who
+/// counts is told by [`Tallies::begin`], so that no folder is counted twice
+/// at once nor again for every look at it.
+#[derive(Default)]
+pub struct Tallies(Mutex<HashMap<String, Tally>>);
+
+#[derive(Default)]
+struct Tally {
+    changes: Option<Changes>,
+    /// When what `changes` says was read, and how long that took.
+    read: Option<(Instant, Duration)>,
+    counting: bool,
+    /// Something changed while it was counted.
+    again: bool,
+}
+
+/// How much longer than it takes to count a folder its count stands, for
+/// those who only look.
+const REST: u32 = 10;
+
+impl Tallies {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Tally>> {
+        self.0.lock().expect("tallies lock")
+    }
+
+    /// Whether to count `folder` now: always when something `changed` in it,
+    /// and for a look at it when the last count is old. When it is, the
+    /// caller must [`Tallies::finish`].
+    pub fn begin(&self, folder: &str, changed: bool) -> bool {
+        let mut tallies = self.lock();
+        let tally = tallies.entry(folder.to_owned()).or_default();
+        if tally.counting {
+            tally.again |= changed;
+            return false;
+        }
+        let fresh = tally
+            .read
+            .is_some_and(|(at, took)| at.elapsed() < FRESH.max(took * REST));
+        tally.counting = changed || !fresh;
+        tally.counting
+    }
+
+    /// The count begun at `started` came to `changes`. Whether to count once
+    /// more, as something changed meanwhile.
+    pub fn finish(&self, folder: &str, started: Instant, changes: Option<Changes>) -> bool {
+        let mut tallies = self.lock();
+        let Some(tally) = tallies.get_mut(folder) else {
+            return false;
+        };
+        tally.note(started, changes);
+        tally.counting = std::mem::take(&mut tally.again);
+        tally.counting
+    }
+
+    /// Keeps a count someone made for another reason, begun at `started`.
+    pub fn record(&self, folder: &str, started: Instant, changes: Changes) {
+        self.lock()
+            .entry(folder.to_owned())
+            .or_default()
+            .note(started, Some(changes));
+    }
+
+    pub fn get(&self, folder: &str) -> Option<Changes> {
+        self.lock().get(folder)?.changes
+    }
+
+    /// Forgets the folders not among `folders`.
+    pub fn keep(&self, folders: &HashSet<String>) {
+        self.lock()
+            .retain(|folder, tally| tally.counting || folders.contains(folder));
+    }
+}
+
+impl Tally {
+    fn note(&mut self, started: Instant, changes: Option<Changes>) {
+        // A count that took longer than a later one is older.
+        if self.read.is_none_or(|(at, _)| at < started) {
+            self.changes = changes;
+            self.read = Some((started, started.elapsed()));
+        }
     }
 }
 
@@ -171,6 +257,37 @@ mod tests {
         assert_eq!(at(&root).await, None);
         assert_eq!(at(&root.join("gone")).await, None);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_is_counted_once_at_a_time_and_not_for_every_look() {
+        let tallies = Tallies::default();
+        let changes = |files| Changes {
+            files,
+            added: 1,
+            removed: 0,
+        };
+        assert!(tallies.begin("/a", false));
+        // Looks wait for the count that goes on; a change needs another.
+        assert!(!tallies.begin("/a", false));
+        assert!(!tallies.begin("/a", true));
+        let first = Instant::now();
+        assert!(tallies.finish("/a", first, Some(changes(1))));
+        assert_eq!(tallies.get("/a"), Some(changes(1)));
+        // A later count of someone else's stands against an older one.
+        let second = first + Duration::from_millis(1);
+        tallies.record("/a", second + Duration::from_millis(1), changes(3));
+        assert!(!tallies.finish("/a", second, Some(changes(2))));
+        assert_eq!(tallies.get("/a"), Some(changes(3)));
+
+        assert!(!tallies.begin("/a", false));
+        assert!(tallies.begin("/a", true));
+        assert!(tallies.begin("/b", false));
+        assert!(!tallies.finish("/b", Instant::now(), None));
+        tallies.keep(&HashSet::new());
+        // The one still counted is kept until its count is in.
+        assert_eq!(tallies.get("/a"), Some(changes(3)));
+        assert!(tallies.begin("/b", false));
     }
 
     #[test]

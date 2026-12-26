@@ -11,21 +11,15 @@ import PackageDescription
 let rules = [
     // What the apps notify about and withdraw.
     "NotificationRules",
-    // The QR code a pairing link is shown as, and read back from.
+    // The QR code an invitation is shown as.
     "CodeRules",
-    // Which folders New session offers, and a session's right pane.
-    "SessionRules",
-    // The names bots get from their titles, and from an archive's import.
-    "ImportRules",
     // What is left of each engine's usage windows, in words.
     "UsageRules",
-    // The widths of the Mac window's regions, and a row's age.
+    // The widths of the Mac window's sidebar and reading column, and a row's
+    // age.
     "LayoutRules",
-    // Hub addresses, and what a failed Check connection asks to look at.
+    // What a failed Check connection asks to look at.
     "ConnectionRules",
-    // Which skills a bot may follow, the picture on an approval, and which
-    // of the hub's bot warnings still stand.
-    "BotRules",
 ]
 
 let package = Package(

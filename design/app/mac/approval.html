@@ -1,0 +1,27 @@
+{{part:sidebar:api}}
+<div class="main">
+  <div class="windows">
+    <div class="talk">
+      <div class="col">
+        <div class="you">The release build fails on a clean machine. Find out why.</div>
+        <div class="fold">Read 3 files, ran 2 commands · 26 s{{chevron-right:14}}</div>
+        <div class="reply">A cached object hides it: <code>build.rs</code> no longer writes the header it needs. To
+          prove it I have to build from nothing.</div>
+        <div class="panel compose ask">
+          <div class="title"><span class="att">{{shield:18}}</span>Run a command<span
+              class="who">{{@codex:14}}Codex</span></div>
+          <div>It removes the build folder first, so the next build takes about four minutes.</div>
+          <div class="well mono">rm -rf target/ &amp;&amp; cargo build --release</div>
+          <div class="answers">
+            <div class="on"><kbd>1</kbd>Yes, proceed</div>
+            <div><kbd>2</kbd>Yes, and don't ask again for commands that start with <code style="padding:0;background:none">rm -rf target/</code></div>
+            <div class="del"><kbd>3</kbd>No, and tell Codex what to do differently</div>
+          </div>
+          <div class="foot"><span class="grow"></span><kbd>⇥</kbd>Codex's own dialog</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="statusline"><span class="mode">NORMAL</span><span>{{@codex:14}}<span class="fg">api</span></span><span>{{git-branch:14}}release/2.4</span><span
+      class="grow"></span><span><i class="dot att"></i>1</span><span>Bot</span></div>
+</div>

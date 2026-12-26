@@ -1,0 +1,20 @@
+[package]
+name = "mphant-term"
+description = "Terminals for Miniphant: what they show, what keys send them, and the small process that keeps them running"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["host"]
+# Holding terminals on this machine. The phone apps only show them.
+host = ["dep:anyhow", "dep:libc", "dep:serde", "dep:serde_json", "dep:tokio"]
+
+[dependencies]
+alacritty_terminal = { version = "0.26", default-features = false }
+anyhow = { workspace = true, optional = true }
+libc = { version = "0.2.191", optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+tokio = { version = "1.54.1", features = ["rt", "macros", "net", "io-util", "time", "sync", "process"], optional = true }
+unicode-width = "0.2"

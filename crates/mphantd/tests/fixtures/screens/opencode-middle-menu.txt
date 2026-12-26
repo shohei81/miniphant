@@ -1,0 +1,36 @@
+# opencode 1.19.0: the menu of commands, further down
+reads Plain, input 4-19 open
+holds [null,{"text":"/","about":["Build","Scripted Local"]}]
+cursor 15 17 block
+alternate true
+title OpenCode
+---
+
+
+
+
+             ┃ /exit       Exit the app                                                ┃
+             ┃ /help       Help                                                        ┃
+             ┃ /init       guided AGENTS.md setup                                      ┃
+             ┃ /mcps       Toggle MCPs                                                 ┃
+             ┃ /models     Switch model                                                ┃
+             ┃ /move       Move to another project dir                                 ┃
+             ┃ /new        New session                                                 ┃
+             ┃ /review     review changes [commit|branch|pr], defaults to uncommitted  ┃
+             ┃ /sessions   Switch session                                              ┃
+             ┃ /skills     Skills                                                      ┃
+             ┃
+             ┃  /
+             ┃
+             ┃  Build · Scripted Local
+             ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                                             tab agents  ctrl+p commands
+
+
+
+                  ● Tip Start a message with ! to run shell commands (e.g., !ls -la)
+
+
+
+
+  /private/tmp/mph-ht/work:main                                                             1.19.0

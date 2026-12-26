@@ -1,34 +1,89 @@
-//! Paired devices: trust, revoking, read-only access, reconnecting, and
-//! notifications seen on one device.
+//! Paired devices: trust, revoking, reconnecting, and notices.
 
-use super::*;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-#[tokio::test]
-async fn paired_device_sees_offline_machine_without_herdr() {
-    let home = Home::new("offline");
-    let addr = start_hub(&home.0).await;
-    let code = pair(&home.0, "phone", true);
+use mphant_client::{
+    Client, Connection, DeviceAdded, Error, KeepAlive, Machine, Notice, Observer, Received, Route,
+    Status,
+};
+use mphant_protocol::login::Login;
+use mphant_protocol::{ChatMessage, Command, DeviceKind, Introduced, ServerMessage};
+use mphantd::devices;
+use tokio::net::TcpListener;
+use tokio::sync::mpsc;
+use tokio::time::{sleep, timeout};
 
-    let mut hub = Connection::connect(&addr, &code).await.unwrap();
-    let first = timeout(WAIT, hub.recv()).await.unwrap().unwrap();
-    assert_eq!(
-        first,
-        ServerMessage::Sessions {
-            machine: "testbox".into(),
-            online: false,
-            sessions: vec![],
-        }
-    );
+use crate::common::{Home, Hub, WAIT, at, pair};
+
+/// Forwards everything a [`Client`] reports.
+struct Recorder(mpsc::UnboundedSender<Seen>);
+
+#[derive(Debug)]
+enum Seen {
+    Status(Status),
+    Machine(Machine),
+    Notice(Notice),
+    NoticesViewed(Vec<u64>),
+}
+
+impl Observer for Recorder {
+    fn status_changed(&self, status: Status) {
+        let _ = self.0.send(Seen::Status(status));
+    }
+
+    fn machine_changed(&self, machine: Machine) {
+        let _ = self.0.send(Seen::Machine(machine));
+    }
+
+    fn notice(&self, notice: Notice) {
+        let _ = self.0.send(Seen::Notice(notice));
+    }
+
+    fn session_chat_message(&self, _: String, _: ChatMessage) {}
+
+    fn session_chat_cleared(&self, _: String) {}
+
+    fn notices_seen(&self, notices: Vec<u64>) {
+        let _ = self.0.send(Seen::NoticesViewed(notices));
+    }
+
+    fn route_changed(&self, _: Route) {}
+
+    fn login_changed(&self, _: Login) {}
+
+    fn device_added(&self, _: DeviceAdded) {}
+
+    fn introduced(&self, _: Vec<Introduced>) {}
+    fn asked(&self, _: Option<mphant_client::WantsIn>) {}
+    fn let_back(&self, _: mphant_protocol::Introduced) {}
+    fn visible(&self, _: Option<String>) {}
+}
+
+async fn wait_for(seen: &mut mpsc::UnboundedReceiver<Seen>, wanted: impl Fn(&Seen) -> bool) {
+    timeout(WAIT, async {
+        while !wanted(&seen.recv().await.unwrap()) {}
+    })
+    .await
+    .expect("never seen");
+}
+
+fn watch(addr: &str, home: &Home, device: &str) -> (Client, mpsc::UnboundedReceiver<Seen>) {
+    let (events, seen) = mpsc::unbounded_channel();
+    let login = at(addr, pair(&home.0, device, true));
+    let client = Client::start(login, None, Arc::new(Recorder(events)));
+    (client, seen)
 }
 
 #[tokio::test]
 async fn unknown_secret_is_rejected() {
     let home = Home::new("rejected");
-    let addr = start_hub(&home.0).await;
-    let mut code = pair(&home.0, "phone", true);
-    code.secret = "0".repeat(64);
+    let _hub = Hub::start(&home).await;
+    let mut login = pair(&home.0, "phone", true);
+    login.secret = [0; 32];
 
-    let result = Connection::connect(&addr, &code).await;
+    let result = Connection::open(&login, None).await;
     assert!(matches!(result, Err(Error::Rejected)), "{:?}", result.err());
 }
 
@@ -36,12 +91,12 @@ async fn unknown_secret_is_rejected() {
 async fn hub_with_another_certificate_is_not_trusted() {
     let home = Home::new("pinned");
     let impostor = Home::new("impostor");
-    let code = pair(&home.0, "phone", true);
+    let login = pair(&home.0, "phone", true);
     // The impostor accepts the same secret but holds a different identity.
     std::fs::copy(home.0.join("devices.json"), impostor.0.join("devices.json")).unwrap();
-    let addr = start_hub(&impostor.0).await;
+    let hub = Hub::start(&impostor).await;
 
-    let result = Connection::connect(&addr, &code).await;
+    let result = Connection::open(&at(&hub.addr, login), None).await;
     assert!(
         matches!(result, Err(Error::Untrusted(_))),
         "{:?}",
@@ -52,100 +107,58 @@ async fn hub_with_another_certificate_is_not_trusted() {
 #[tokio::test]
 async fn revoking_a_device_closes_its_connection() {
     let home = Home::new("revoked");
-    let addr = start_hub(&home.0).await;
-    let code = pair(&home.0, "phone", true);
-    let mut hub = Connection::connect(&addr, &code).await.unwrap();
-    timeout(WAIT, hub.recv()).await.unwrap().unwrap();
+    let _hub = Hub::start(&home).await;
+    let login = pair(&home.0, "phone", true);
+    let mut phone = Connection::open(&login, None).await.unwrap();
+    timeout(WAIT, phone.recv()).await.unwrap().unwrap();
 
     devices::revoke(&home.0, "phone").unwrap();
 
     // Whatever the hub had already sent still arrives; then it hangs up.
     let closed = loop {
-        if let Err(e) = timeout(WAIT, hub.recv()).await.unwrap() {
+        if let Err(e) = timeout(WAIT, phone.recv()).await.unwrap() {
             break e;
         }
     };
     assert!(matches!(closed, Error::Closed(_)), "{closed:?}");
-    let again = Connection::connect(&addr, &code).await;
+    let again = Connection::open(&login, None).await;
     assert!(matches!(again, Err(Error::Rejected)), "{:?}", again.err());
-}
-
-#[tokio::test]
-async fn read_only_device_can_read_but_not_control() {
-    let home = Home::new("readonly");
-    let mut herdr = start_herdr(&home.0);
-    let addr = start_hub(&home.0).await;
-    let code = pair(&home.0, "tablet", false);
-    let mut hub = Connection::connect(&addr, &code).await.unwrap();
-    let session = online_session_id(&mut hub).await;
-
-    for refused in [
-        Command::Prompt {
-            session: session.clone(),
-            text: "rm -rf".into(),
-        },
-        Command::Keys {
-            session: session.clone(),
-            keys: vec!["enter".into()],
-        },
-    ] {
-        let ServerMessage::Failed { message, .. } = hub.call(refused).await.unwrap() else {
-            panic!("read-only device was allowed to control");
-        };
-        assert_eq!(message, "this device is paired read-only");
-    }
-
-    let read = Command::Read { session, lines: 5 };
-    assert!(matches!(
-        hub.call(read).await.unwrap(),
-        ServerMessage::Text { .. }
-    ));
-    // Only the read reached herdr.
-    let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
-    assert_eq!(sent["method"], "agent.read");
-    assert!(herdr.try_recv().is_err());
-}
-
-/// Like [`wait_for`], within [`LONG_WAIT`] in all.
-async fn wait_long(seen: &mut mpsc::UnboundedReceiver<Seen>, wanted: impl Fn(&Seen) -> bool) {
-    timeout(LONG_WAIT, async {
-        while !wanted(&seen.recv().await.unwrap()) {}
-    })
-    .await
-    .expect("never seen");
 }
 
 #[tokio::test]
 async fn client_connects_once_the_hub_appears() {
     let home = Home::new("late");
-    let code = pair(&home.0, "phone", true);
-    // A port bound without listening refuses the client until the hub
-    // listens on it. One merely left free could be taken by another test
-    // meanwhile, and the client would meet that one instead.
-    let port = tokio::net::TcpSocket::new_v4().unwrap();
-    port.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let addr = port.local_addr().unwrap();
-
+    let login = pair(&home.0, "phone", true);
+    // A port held without accepting anything else: once it is let go, the
+    // hub listens there.
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = held.local_addr().unwrap().to_string();
+    let refusing = tokio::spawn({
+        held.set_nonblocking(true).unwrap();
+        let held = TcpListener::from_std(held).unwrap();
+        async move {
+            while let Ok((stream, _)) = held.accept().await {
+                let _ = stream.set_zero_linger();
+            }
+        }
+    });
     let (events, mut seen) = mpsc::unbounded_channel();
-    let _client = Client::start(direct(addr.to_string(), code), Arc::new(Recorder(events)));
-    wait_long(&mut seen, |s| {
+    let _client = Client::start(at(&addr, login), None, Arc::new(Recorder(events)));
+    wait_for(&mut seen, |s| {
         matches!(s, Seen::Status(Status::Retrying(Error::Unreachable(_))))
     })
     .await;
-
-    let config = config(&home.0);
-    let listener = port.listen(1024).unwrap();
-    tokio::spawn(async move { mphantd::run(config, listener).await });
+    refusing.abort();
+    let _ = refusing.await;
+    let _hub = Hub::listen(&home, &addr).await;
 
     // After its backoff, which may be several attempts on a busy machine.
-    wait_long(&mut seen, |s| matches!(s, Seen::Status(Status::Connected))).await;
-    // The machine says what this device may do and which herdr it follows.
-    let herdr_socket = common::herdr_socket(&home.0);
-    wait_long(&mut seen, |s| {
-        matches!(s, Seen::Machine(m) if m.name == "testbox"
+    wait_for(&mut seen, |s| matches!(s, Seen::Status(Status::Connected))).await;
+    wait_for(&mut seen, |s| {
+        matches!(s, Seen::Machine(m) if !m.name.is_empty()
             && m.protocol == mphant_protocol::PROTOCOL_VERSION
             && m.control
-            && Path::new(&m.herdr_socket) == herdr_socket)
+            && m.sessions.is_empty())
     })
     .await;
 }
@@ -153,10 +166,8 @@ async fn client_connects_once_the_hub_appears() {
 #[tokio::test]
 async fn client_stops_for_good_once_revoked() {
     let home = Home::new("stopped");
-    let addr = start_hub(&home.0).await;
-    let code = pair(&home.0, "phone", true);
-    let (events, mut seen) = mpsc::unbounded_channel();
-    let client = Client::start(direct(addr, code), Arc::new(Recorder(events)));
+    let hub = Hub::start(&home).await;
+    let (client, mut seen) = watch(&hub.addr, &home, "phone");
     wait_for(&mut seen, |s| matches!(s, Seen::Machine(_))).await;
 
     devices::revoke(&home.0, "phone").unwrap();
@@ -166,7 +177,7 @@ async fn client_stops_for_good_once_revoked() {
     })
     .await;
     let read = Command::Read {
-        session: "term_a".into(),
+        session: "1".into(),
         lines: 1,
     };
     assert!(matches!(client.call(read).await, Err(Error::Closed(_))));
@@ -175,8 +186,6 @@ async fn client_stops_for_good_once_revoked() {
 #[test]
 fn devices_paired_at_once_are_all_kept() {
     let home = Home::new("pairmany");
-    // Bots log in as devices of their own, so several may pair at once,
-    // with each other and with `mphantd pair`.
     const DEVICES: usize = 32;
     let start = std::sync::Barrier::new(DEVICES);
     std::thread::scope(|scope| {
@@ -184,7 +193,7 @@ fn devices_paired_at_once_are_all_kept() {
             let (home, start) = (&home.0, &start);
             scope.spawn(move || {
                 start.wait();
-                devices::pair(home, &format!("bot:b{n}"), true).unwrap();
+                devices::join(home, &format!("phone {n}"), DeviceKind::Phone, true).unwrap();
             });
         }
     });
@@ -198,236 +207,115 @@ fn devices_paired_at_once_are_all_kept() {
             let (home, start) = (&home.0, &start);
             scope.spawn(move || {
                 start.wait();
-                devices::revoke(home, &format!("bot:b{n}")).unwrap();
+                devices::revoke(home, &format!("phone {n}")).unwrap();
             });
         }
     });
     assert_eq!(devices::list(&home.0).unwrap().len(), DEVICES / 2);
 }
 
-#[tokio::test]
-async fn read_only_device_can_read_a_chat_but_not_take_part() {
-    let home = Home::new("botro");
-    let (client, mut seen) = observed(&home.0, "tablet", false).await;
-    wait_for(&mut seen, |s| matches!(s, Seen::Machine(m) if !m.control)).await;
-    for command in [
-        create_bot("mail", "codex", None),
-        Command::RemoveBot { bot: "mail".into() },
-        Command::Say {
-            bot: "mail".into(),
-            text: "hi".into(),
-        },
-        Command::Stop { bot: "mail".into() },
-        Command::NewChat { bot: "mail".into() },
-        Command::Notify {
-            title: "hi".into(),
-            body: String::new(),
-        },
-    ] {
-        assert_eq!(
-            refusal(&client, command).await,
-            "this device is paired read-only"
-        );
-    }
-    assert!(!home.0.join("bots").exists());
-    // Reading is allowed; there is just no such bot.
-    let history = Command::History {
-        bot: "mail".into(),
-        limit: 10,
-    };
-    assert_eq!(refusal(&client, history).await, "no bot named `mail`");
+/// The notices some device saw, as the next report says.
+async fn viewed(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Vec<u64> {
+    timeout(WAIT, async {
+        loop {
+            if let Seen::NoticesViewed(ids) = seen.recv().await.unwrap() {
+                return ids;
+            }
+        }
+    })
+    .await
+    .expect("no notice was seen")
 }
 
-/// The next report of what was seen on some device, skipping the rest.
-async fn next_seen(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Seen {
-    loop {
-        if let report @ (Seen::Viewed(..) | Seen::NoticesViewed(_)) =
-            timeout(WAIT, seen.recv()).await.unwrap().unwrap()
-        {
-            return report;
+/// The next notice titled `title`.
+async fn notice(seen: &mut mpsc::UnboundedReceiver<Seen>, title: &str) -> Notice {
+    timeout(WAIT, async {
+        loop {
+            if let Seen::Notice(notice) = seen.recv().await.unwrap()
+                && notice.title == title
+            {
+                return notice;
+            }
         }
-    }
+    })
+    .await
+    .expect("the notice did not come")
 }
 
-/// The id of the next notice titled `title`.
-async fn notice_id(seen: &mut mpsc::UnboundedReceiver<Seen>, title: &str) -> u64 {
-    loop {
-        if let Seen::Notice(notice) = timeout(WAIT, seen.recv()).await.unwrap().unwrap()
-            && notice.title == title
-        {
-            assert!(notice.id > 0);
-            return notice.id;
-        }
+fn notify(title: &str, session: Option<&str>) -> Command {
+    Command::Notify {
+        title: title.into(),
+        body: String::new(),
+        session: session.map(str::to_owned),
     }
 }
 
 #[tokio::test]
 async fn what_one_device_saw_clears_the_notifications_of_all() {
     let home = Home::new("seen");
-    let (laptop, mut on_laptop) = observed(&home.0, "laptop", true).await;
-    create_fake_bot(&laptop, &home.0).await;
-    let addr = std::fs::read_to_string(home.0.join("listen")).unwrap();
-    let watch = |device: &str, control: bool| {
-        let (events, seen) = mpsc::unbounded_channel();
-        let code = pair(&home.0, device, control);
-        let client = Client::start(direct(addr.clone(), code), Arc::new(Recorder(events)));
-        (client, seen)
-    };
-    // Seeing is reading: a read-only phone may say what it showed.
-    let (phone, mut on_phone) = watch("phone", false);
-    wait_for(&mut on_phone, |s| matches!(s, Seen::Approvals(_))).await;
-
-    laptop.call(say("hi")).await.unwrap();
-    bot_says(&mut on_laptop).await;
-    let last = history(&laptop).await.last().unwrap().seq;
-    let seen_to = |seq| Command::Seen {
-        bot: "pal".into(),
-        seq,
-    };
-
-    // The phone showed the chat to its end. Every device hears how far,
-    // and no further than what was said.
-    assert!(matches!(
-        phone.call(seen_to(last + 10)).await.unwrap(),
-        ServerMessage::Done { .. }
-    ));
-    for events in [&mut on_laptop, &mut on_phone] {
-        let report = next_seen(events).await;
-        assert!(
-            matches!(&report, Seen::Viewed(bot, seq) if bot == "pal" && *seq == last),
-            "{report:?}"
-        );
-    }
-    // Having seen less, or the same, again is no news.
-    phone.call(seen_to(1)).await.unwrap();
-    phone.call(seen_to(last)).await.unwrap();
+    let hub = Hub::start(&home).await;
+    let (laptop, mut on_laptop) = watch(&hub.addr, &home, "laptop");
+    let (phone, mut on_phone) = watch(&hub.addr, &home, "phone");
+    wait_for(&mut on_phone, |s| matches!(s, Seen::Machine(_))).await;
 
     // A notice opened on one device is seen on all of them, once.
-    let notify = |title: &str| Command::Notify {
-        title: title.into(),
-        body: String::new(),
-    };
-    laptop.call(notify("Backup done")).await.unwrap();
-    let backup = notice_id(&mut on_phone, "Backup done").await;
-    assert_eq!(notice_id(&mut on_laptop, "Backup done").await, backup);
+    laptop.call(notify("Backup done", None)).await.unwrap();
+    let backup = notice(&mut on_phone, "Backup done").await.id;
+    assert_eq!(notice(&mut on_laptop, "Backup done").await.id, backup);
     let opened = Command::SeenNotice { notice: backup };
-    assert!(matches!(
-        phone.call(opened.clone()).await.unwrap(),
-        ServerMessage::Done { .. }
-    ));
-    for events in [&mut on_laptop, &mut on_phone] {
-        let report = next_seen(events).await;
-        assert!(
-            matches!(&report, Seen::NoticesViewed(ids) if *ids == [backup]),
-            "{report:?}"
-        );
-    }
+    phone.call(opened.clone()).await.unwrap();
+    assert_eq!(viewed(&mut on_laptop).await, [backup]);
+    assert_eq!(viewed(&mut on_phone).await, [backup]);
     phone.call(opened).await.unwrap();
 
-    // A bot's notice is seen with its conversation, even when nothing new
-    // was said there since.
-    let link: PairingLink = std::fs::read_to_string(home.0.join("bots/pal/.mphant/login"))
-        .unwrap()
-        .parse()
-        .unwrap();
-    let mut bot = Connection::connect(&link.addr, &link.code).await.unwrap();
-    bot.call(notify("Inbox sorted")).await.unwrap();
-    let sorted = notice_id(&mut on_laptop, "Inbox sorted").await;
-    laptop.call(seen_to(last)).await.unwrap();
-    let report = next_seen(&mut on_laptop).await;
+    // One about a session is seen with the session.
+    let refused = laptop.call(notify("Built", Some("1"))).await.unwrap();
     assert!(
-        matches!(&report, Seen::NoticesViewed(ids) if *ids == [sorted]),
-        "{report:?}"
+        matches!(&refused, ServerMessage::Failed { message, .. } if message == "no such session"),
+        "{refused:?}"
     );
-    // Only the user says what the user saw, and only of what exists.
-    let ServerMessage::Failed { message, .. } = bot.call(seen_to(last)).await.unwrap() else {
-        panic!("a bot said what the user saw");
+    let open = Command::NewSession {
+        cwd: home.project().to_str().unwrap().into(),
+        harness: None,
+        text: None,
+        viewport: None,
+        vim: false,
     };
-    assert_eq!(message, "bots cannot say what the user has seen");
-    let elsewhere = Command::Seen {
-        bot: "nobody".into(),
-        seq: 1,
+    let ServerMessage::SessionOpened { session, .. } = laptop.call(open).await.unwrap() else {
+        panic!("no session opened");
     };
-    assert!(matches!(
-        laptop.call(elsewhere).await.unwrap(),
-        ServerMessage::Failed { .. }
-    ));
+    laptop.call(notify("Built", Some(&session))).await.unwrap();
+    laptop.call(notify("Unrelated", None)).await.unwrap();
+    let built = notice(&mut on_phone, "Built").await;
+    assert_eq!(built.session.as_deref(), Some(session.as_str()));
+    phone.call(Command::Seen { session }).await.unwrap();
+    assert_eq!(viewed(&mut on_laptop).await, [built.id]);
 
     // A device that connects later hears what was seen before it came.
-    let (_tablet, mut on_tablet) = watch("tablet", true);
-    let report = next_seen(&mut on_tablet).await;
-    assert!(
-        matches!(&report, Seen::Viewed(bot, seq) if bot == "pal" && *seq == last),
-        "{report:?}"
-    );
-    let report = next_seen(&mut on_tablet).await;
-    assert!(
-        matches!(&report, Seen::NoticesViewed(ids) if *ids == [backup, sorted]),
-        "{report:?}"
-    );
-
-    // A conversation started over has not been seen.
-    laptop
-        .call(Command::NewChat { bot: "pal".into() })
-        .await
-        .unwrap();
-    wait_for(
-        &mut on_laptop,
-        |s| matches!(s, Seen::Cleared(bot) if bot == "pal"),
-    )
-    .await;
-    let (_watch, mut on_watch) = watch("watch", false);
-    let report = next_seen(&mut on_watch).await;
-    assert!(matches!(report, Seen::NoticesViewed(_)), "{report:?}");
+    let (_tablet, mut on_tablet) = watch(&hub.addr, &home, "tablet");
+    assert_eq!(viewed(&mut on_tablet).await, [backup, built.id]);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test]
 async fn the_answer_to_a_notice_names_it_among_others_with_the_same_words() {
     let home = Home::new("samewords");
-    let addr = start_hub(&home.0).await;
-    let code = |device| pair(&home.0, device, true);
-    let mut phone = Connection::connect(&addr, &code("phone")).await.unwrap();
-    let mut laptop = Connection::connect(&addr, &code("laptop")).await.unwrap();
-    let mut bot = Connection::connect(&addr, &code("bot:pal")).await.unwrap();
-    let notify = || Command::Notify {
-        title: "Backup done".into(),
-        body: "All of it.".into(),
+    let _hub = Hub::start(&home).await;
+    let connect = async |device| {
+        let login = pair(&home.0, device, true);
+        Connection::open(&login, None).await.unwrap()
     };
+    let (mut phone, mut laptop) = (connect("phone").await, connect("laptop").await);
     let named = |answer: ServerMessage| match answer {
         ServerMessage::Done {
             notice: Some(id), ..
         } => id,
         answer => panic!("the answer names no notice: {answer:?}"),
     };
-
-    // Shown at the same moment by two devices, with the same words.
-    let (by_laptop, by_bot) = tokio::join!(laptop.call(notify()), bot.call(notify()));
-    let (by_laptop, by_bot) = (named(by_laptop.unwrap()), named(by_bot.unwrap()));
-    assert_ne!(by_laptop, by_bot);
-
-    // Each answer names the notice its device showed, as every device got it.
-    let mut heard = std::collections::HashMap::new();
-    timeout(WAIT, async {
-        while heard.len() < 2 {
-            if let ServerMessage::Notice {
-                bot,
-                title,
-                body,
-                id,
-            } = phone.recv().await.unwrap()
-            {
-                assert_eq!(
-                    (title.as_str(), body.as_str()),
-                    ("Backup done", "All of it.")
-                );
-                heard.insert(id, bot);
-            }
-        }
-    })
-    .await
-    .expect("the phone did not hear both notices");
-    assert_eq!(heard[&by_laptop], None);
-    assert_eq!(heard[&by_bot].as_deref(), Some("pal"));
+    let (by_laptop, by_phone) = tokio::join!(
+        laptop.call(notify("Backup done", None)),
+        phone.call(notify("Backup done", None))
+    );
+    assert_ne!(named(by_laptop.unwrap()), named(by_phone.unwrap()));
 }
 
 /// Passes bytes between clients and the hub at `hub`. Once `cut` is set,
@@ -435,7 +323,7 @@ async fn the_answer_to_a_notice_names_it_among_others_with_the_same_words() {
 /// open, as when a NAT or a Wi-Fi network forgets them; new ones work.
 async fn start_forgetful_network(hub: String, cut: Arc<AtomicBool>) -> String {
     use std::sync::atomic::AtomicU64;
-    use tokio::io::AsyncReadExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
@@ -479,20 +367,20 @@ async fn start_forgetful_network(hub: String, cut: Arc<AtomicBool>) -> String {
 #[tokio::test]
 async fn a_connection_the_network_dropped_silently_is_noticed_and_made_again() {
     let home = Home::new("keepalive");
-    let hub = start_hub(&home.0).await;
+    let hub = Hub::start(&home).await;
     let cut = Arc::new(AtomicBool::new(false));
-    let addr = start_forgetful_network(hub, cut.clone()).await;
+    let addr = start_forgetful_network(hub.addr.clone(), cut.clone()).await;
     let keep_alive = KeepAlive {
         after: Duration::from_millis(300),
         within: Duration::from_millis(300),
     };
     let (events, mut seen) = mpsc::unbounded_channel();
-    let code = pair(&home.0, "phone", true);
-    let client = Client::start_with(direct(addr, code), Arc::new(Recorder(events)), keep_alive);
-    wait_for(&mut seen, |s| matches!(s, Seen::Approvals(_))).await;
+    let login = at(&addr, pair(&home.0, "phone", true));
+    let client = Client::start_with(login, None, Arc::new(Recorder(events)), keep_alive);
+    wait_for(&mut seen, |s| matches!(s, Seen::Machine(_))).await;
 
     // A quiet connection that works stays up, ping after ping.
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    sleep(Duration::from_millis(1500)).await;
     while let Ok(event) = seen.try_recv() {
         assert!(!matches!(event, Seen::Status(_)), "{event:?}");
     }
@@ -512,7 +400,156 @@ async fn a_connection_the_network_dropped_silently_is_noticed_and_made_again() {
     // A new connection is made, and works.
     wait_for(&mut seen, |s| matches!(s, Seen::Status(Status::Connected))).await;
     assert!(matches!(
-        client.call(Command::Engines).await.unwrap(),
-        ServerMessage::Engines { .. }
+        client.call(notify("back", None)).await.unwrap(),
+        ServerMessage::Done { .. }
     ));
+}
+
+#[tokio::test]
+async fn a_device_that_may_only_watch_reads_no_files_of_a_session_at_home() {
+    let home = Home::new("watch-home");
+    let _hub = Hub::start(&home).await;
+    std::fs::create_dir_all(home.user().join(".ssh")).unwrap();
+    std::fs::write(home.user().join(".ssh/id_ed25519"), "the key\n").unwrap();
+    let mut laptop = Connection::open(&pair(&home.0, "laptop", true), None)
+        .await
+        .unwrap();
+    let opened = laptop
+        .call(Command::NewSession {
+            cwd: home.user().to_str().unwrap().into(),
+            harness: None,
+            text: None,
+            viewport: None,
+            vim: false,
+        })
+        .await
+        .unwrap();
+    let ServerMessage::SessionOpened { session, .. } = opened else {
+        panic!("{opened:?}");
+    };
+    let login = pair(&home.0, "tablet", false);
+    let mut tablet = Connection::open(&login, None).await.unwrap();
+    let path = ".ssh/id_ed25519";
+    for command in [
+        Command::Files {
+            session: session.clone(),
+            path: ".ssh".into(),
+        },
+        Command::ReadFile {
+            session: session.clone(),
+            path: path.into(),
+        },
+        Command::Download {
+            session: session.clone(),
+            path: path.into(),
+            channel: 1,
+        },
+        Command::FindFiles {
+            session: session.clone(),
+            query: "id_".into(),
+            limit: 10,
+        },
+        Command::FindText {
+            session: session.clone(),
+            query: "the key".into(),
+            limit: 10,
+        },
+        Command::Diff {
+            session: session.clone(),
+            turn: None,
+        },
+    ] {
+        let told = format!("{command:?}");
+        let answer = tablet.call(command).await.unwrap();
+        let ServerMessage::Failed { message, .. } = answer else {
+            panic!("{told}: {answer:?}");
+        };
+        assert!(message.contains("may only watch"), "{told}: {message}");
+    }
+}
+
+#[tokio::test]
+async fn one_device_cannot_take_every_connection() {
+    let home = Home::new("many");
+    let _hub = Hub::start(&home).await;
+    let login = pair(&home.0, "tablet", false);
+    let mut open = Vec::new();
+    let refused = loop {
+        match Connection::open(&login, None).await {
+            Ok(connection) => open.push(connection),
+            Err(e) => break e,
+        }
+        assert!(open.len() < 64, "it has them all");
+    };
+    assert!(refused.to_string().contains("too many"), "{refused}");
+    assert!(open.len() >= 16);
+    let other = Connection::open(&pair(&home.0, "laptop", true), None).await;
+    assert!(other.is_ok(), "{:?}", other.err());
+    // One that leaves makes room.
+    open.pop();
+    timeout(WAIT, async {
+        while Connection::open(&login, None).await.is_err() {
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn files_nobody_takes_do_not_pile_up_in_the_hub() {
+    let home = Home::new("untaken");
+    let _hub = Hub::start(&home).await;
+    let folder = home.project();
+    std::fs::File::create(folder.join("big"))
+        .unwrap()
+        .set_len(32 << 20)
+        .unwrap();
+    let login = pair(&home.0, "laptop", true);
+    let mut laptop = Connection::open(&login, None).await.unwrap();
+    let opened = laptop
+        .call(Command::NewSession {
+            cwd: folder.to_str().unwrap().into(),
+            harness: None,
+            text: None,
+            viewport: None,
+            vim: false,
+        })
+        .await
+        .unwrap();
+    let ServerMessage::SessionOpened { session, .. } = opened else {
+        panic!("{opened:?}");
+    };
+    for channel in 1..=5 {
+        let command = Command::Download {
+            session: session.clone(),
+            path: "big".into(),
+            channel,
+        };
+        laptop.send(command).await.unwrap();
+    }
+    // It never says that it has room for more of them.
+    let mut answered = 0;
+    let listening = async {
+        loop {
+            if let Received::Message(ServerMessage::Download { .. }) =
+                laptop.receive().await.unwrap()
+            {
+                answered += 1;
+            }
+        }
+    };
+    let _ = timeout(Duration::from_secs(3), listening).await;
+    assert_eq!(answered, 2);
+    // Nor does it get more on another connection.
+    let mut again = Connection::open(&login, None).await.unwrap();
+    let command = Command::Download {
+        session,
+        path: "big".into(),
+        channel: 1,
+    };
+    let more = timeout(Duration::from_secs(1), again.call(command)).await;
+    assert!(more.is_err(), "{more:?}");
+    let devices = timeout(WAIT, laptop.call(Command::Devices)).await;
+    assert!(devices.unwrap().is_ok(), "it hears nothing else any more");
 }

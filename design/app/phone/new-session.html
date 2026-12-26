@@ -1,0 +1,29 @@
+{{part:status}}
+<div class="top">
+  <div class="cap"><span>{{x:22}}</span></div>
+  <div class="t">New session</div>
+  <span></span>
+</div>
+<div class="body v set" style="padding-top:8px">
+  <div class="segs"><span class="on">mac-mini</span><span>studio</span></div>
+  <div class="sec" style="padding-top:16px">Agent</div>
+  <div class="agents">
+    <div class="on">{{@claude:20}}Claude Code</div>
+    <div>{{@codex:20}}Codex</div>
+    <div>{{@omp:20}}omp</div>
+    <div>{{@shell:20}}Shell</div>
+  </div>
+  <div class="sec">Folder</div>
+  <div class="field">{{search:18}}Search, or type a path</div>
+  <div class="cells" style="margin-top:8px">
+    <div class="cell">{{folder-git-2:20}}<div class="grow">miniphant<small>~/src · 2 h</small></div><span
+        style="color:var(--accent)">{{check:20}}</span></div>
+    <div class="cell">{{folder-git-2:20}}<div class="grow">api<small>~/src · 5 h</small></div></div>
+    <div class="cell">{{folder:20}}<div class="grow">請求書<small>~/Documents · 1 d</small></div></div>
+    <div class="cell">{{folder-search:20}}<div class="grow">Browse folders</div><span
+        class="chev">{{chevron-right:18}}</span></div>
+  </div>
+  <span class="grow"></span>
+  <div class="btn primary" style="margin-bottom:8px">Start in miniphant</div>
+</div>
+{{part:bottom}}

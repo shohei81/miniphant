@@ -1,0 +1,389 @@
+import HubSession
+import MphantFFI
+import SwiftUI
+
+/// A card for each machine: how it is connected, what runs there, how much of
+/// its agents' usage windows is used, and a switch that leaves it out.
+struct MachinesView: View {
+    let model: AppModel
+
+    var body: some View {
+        Group {
+            if model.machines.isEmpty {
+                EmptyPage(
+                    symbol: .server, title: "No machines yet",
+                    detail: String(
+                        localized:
+                            "Add the machine your agents run on, with the code it shows or over SSH.")
+                ) { EmptyView() }
+            } else {
+                ScrollView {
+                    VStack(spacing: Space.x12) {
+                        CameAlongCards(model: model)
+                        ForEach(model.machines) { machine in
+                            MachineCard(model: model, machine: machine)
+                        }
+                    }
+                    .padding(.horizontal, Space.x16)
+                    .padding(.top, Space.x8)
+                    .padding(.bottom, Space.x16)
+                }
+                .refreshable {
+                    model.reconnectAll()
+                    await model.refreshUsage()
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            BottomButton {
+                model.path.append(.addMachine(nil))
+            } label: {
+                Icon(.plus)
+                Text("Add a machine")
+            }
+        }
+        .task(id: model.connectedMachines) {
+            while !Task.isCancelled {
+                await model.refreshUsage()
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+    }
+}
+
+/// Which machines came with another while nobody watched, until it is read.
+struct CameAlongCards: View {
+    let model: AppModel
+
+    var body: some View {
+        ForEach(model.machines.filter { model.unannounced[$0.id] != nil }) { machine in
+            let names = (model.unannounced[machine.id] ?? [])
+                .compactMap(model.machine(id:)).map(model.name(of:))
+            HStack(alignment: .top, spacing: Space.x12) {
+                VStack(alignment: .leading, spacing: Space.x4) {
+                    Text("The other machines of \(model.name(of: machine)) came along.")
+                        .type(.detail).foregroundStyle(Theme.secondary)
+                    Text(
+                        verbatim: names.joined(
+                            separator: String(localized: "list.separator", defaultValue: ", "))
+                    )
+                    .type(.contentStrong).foregroundStyle(Theme.ink)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, Space.x14)
+                .accessibilityElement(children: .combine)
+                IconButton(.x, "Close", size: 18) { model.announced(machine.id) }
+                    .padding(.top, Space.x4)
+            }
+            .padding(.leading, Space.x16)
+            .padding(.trailing, Space.x4)
+            .panel(Theme.card)
+        }
+    }
+}
+
+private struct MachineCard: View {
+    let model: AppModel
+    let machine: HubSession
+
+    var body: some View {
+        let off = model.isOff(machine)
+        let name = model.name(of: machine)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: Space.x12) {
+                Icon(model.ssh(of: machine) == nil ? .laptop : .server).foregroundStyle(Theme.ink)
+                Text(verbatim: name).type(.contentStrong).foregroundStyle(Theme.ink).lineLimit(1)
+                Spacer(minLength: 0)
+                Switch(
+                    label: String(localized: "Show \(name)"),
+                    isOn: Binding(get: { !off }, set: { model.setOff(machine, !$0) }))
+            }
+            HStack(spacing: Space.x8) {
+                if !off { Dot(color: machine.state == .connected ? Theme.addedText : Theme.tertiary) }
+                Text(verbatim: state(off: off)).type(.control).foregroundStyle(Theme.secondary)
+            }
+            .padding(.leading, 20 + Space.x12)
+            .padding(.top, Space.x4)
+            if !off, !machine.usage.isEmpty {
+                UsageBars(bars: UsageBar.of(machine.usage)).padding(.top, Space.x14)
+            }
+        }
+        .padding(.horizontal, Space.x16)
+        .padding(.top, Space.x14)
+        .padding(.bottom, Space.x16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .panel(Theme.card)
+        .onTapGesture { model.path.append(.machine(machine.id)) }
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: "Open \(name)") { model.path.append(.machine(machine.id)) }
+    }
+
+    private func state(off: Bool) -> String {
+        let state = model.stateText(of: machine)
+        guard !off, machine.state == .connected else { return state }
+        return state + " · " + String(localized: "\(machine.sessions.count) sessions")
+    }
+}
+
+/// How much of each window is used, a thin bar for each.
+private struct UsageBars: View {
+    let bars: [UsageBar]
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: Space.x12, verticalSpacing: Space.x8) {
+            ForEach(Array(bars.enumerated()), id: \.element.id) { index, bar in
+                GridRow {
+                    let first = index == 0 || bars[index - 1].engine != bar.engine
+                    if first {
+                        AgentMark(agent: bar.engine, size: 16).frame(width: 20)
+                    } else {
+                        Color.clear.frame(width: 20, height: 1)
+                    }
+                    Text(verbatim: bar.window).fixedSize()
+                    GeometryReader { proxy in
+                        Capsule().fill(Theme.fillPressed)
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(Theme.secondary)
+                                    .frame(width: proxy.size.width * CGFloat(bar.used) / 100)
+                            }
+                    }
+                    .frame(height: 4)
+                    Text(verbatim: bar.until ?? "\(bar.used) %")
+                        .monospacedDigit().lineLimit(1).fixedSize()
+                        .gridColumnAlignment(.trailing)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(
+                    Text(verbatim: "\(agentTitle(bar.engine)), \(bar.window)"))
+                .accessibilityValue("\(bar.used)% used")
+            }
+        }
+        .type(.caption)
+        .foregroundStyle(Theme.secondary)
+    }
+}
+
+/// One machine: how it is reached, what to start there, its name, and leaving
+/// it.
+struct MachinePage: View {
+    @Bindable var model: AppModel
+    let machine: HubSession
+    @ViewState private var folders: [KnownFolder] = []
+    @ViewState private var renames = false
+    @ViewState private var name = ""
+    @ViewState private var removes = false
+    @ViewState private var trusts = false
+    @ViewState private var busy = false
+    @ViewState private var failure: String?
+
+    private var controls: Bool { machine.control && machine.state == .connected }
+
+    var body: some View {
+        CardPage {
+            if let failure { ErrorLine(text: failure) }
+            trouble
+            CardGroup {
+                Button {
+                    model.path.append(.check(machine.id))
+                } label: {
+                    CardRow(
+                        symbol: .activity, title: String(localized: "Check the connection"),
+                        detail: model.answeredIn[machine.id].map {
+                            String(localized: "Answered in \($0) ms")
+                        }
+                    ) { Leads() }
+                }
+                reached
+                Button(action: openShell) {
+                    CardRow(
+                        symbol: .squareTerminal, title: String(localized: "Open a shell"),
+                        detail: machine.control
+                            ? nil : String(localized: "Read-only: this phone can watch, not type")
+                    ) { Leads() }
+                }
+                .disabled(!controls && model.ssh(of: machine) == nil || busy)
+            }
+            .buttonStyle(.cardRow)
+            if !folders.isEmpty, controls {
+                CardSection(title: String(localized: "Folders used last")) {
+                    CardGroup {
+                        ForEach(folders, id: \.path) { folder in
+                            Button {
+                                model.path.append(
+                                    .newSession(machine: machine.id, folder: folder.path))
+                            } label: {
+                                FolderRow(folder: folder, machine: machine) {
+                                    Icon(.plus, size: 18).foregroundStyle(Theme.tertiary)
+                                }
+                            }
+                            .accessibilityHint("New session")
+                        }
+                    }
+                    .buttonStyle(.cardRow)
+                }
+            }
+            CardSection(
+                title: String(localized: "This machine"),
+                footer: String(localized: "Its sessions go on. Only this phone forgets it.")
+            ) {
+                CardGroup {
+                    Button {
+                        name = machine.customName ?? ""
+                        renames = true
+                    } label: {
+                        CardRow(symbol: .pencil, title: String(localized: "Rename"))
+                    }
+                    Button {
+                        removes = true
+                    } label: {
+                        CardRow(
+                            symbol: .trash, title: String(localized: "Remove from this phone"),
+                            destructive: true)
+                    }
+                }
+                .buttonStyle(.cardRow)
+            }
+        }
+        .page(model.name(of: machine), detail: model.stateText(of: machine))
+        .task(id: machine.state == .connected) {
+            guard controls, let options = try? await machine.startOptions() else { return }
+            folders = Array(options.folders.filter { $0.usedAt != nil }.prefix(5))
+        }
+        .alert("Rename", isPresented: $renames) {
+            TextField(machine.hubName ?? "", text: $name)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { model.rename(machine, to: name) }
+        } message: {
+            Text("Only on this phone. Leave empty to use the machine’s own name.")
+        }
+        .confirmationDialog(
+            "Remove \(model.name(of: machine))?", isPresented: $removes, titleVisibility: .visible
+        ) {
+            Button("Remove from this phone", role: .destructive) {
+                model.path.removeAll { $0.machine == machine.id }
+                model.remove(machine)
+            }
+        } message: {
+            Text(
+                "To end this phone's access on the machine as well, remove it there in Settings › Devices, or run \"mphd revoke\"."
+            )
+        }
+        .sheet(isPresented: $trusts) {
+            if case .hostKeyChanged(let key, let fingerprint) = machine.state {
+                HostKeySheet(
+                    host: model.ssh(of: machine)?.host ?? model.name(of: machine), hostKey: key,
+                    fingerprint: fingerprint, changed: true
+                ) { model.trust(key, of: machine) }
+            }
+        }
+    }
+
+    /// How it is reached: over SSH as the user set it up, else as the two
+    /// find each other now.
+    @ViewBuilder
+    private var reached: some View {
+        if let ssh = model.ssh(of: machine) {
+            Button {
+                model.connectAgain(machine)
+            } label: {
+                CardRow(
+                    symbol: .waypoints, title: String(localized: "How it is reached"),
+                    detail: String(localized: "\(ssh.user)@\(ssh.host), port \(String(ssh.port))")
+                ) { Leads(value: "SSH") }
+            }
+        } else if let route = machine.route {
+            CardRow(
+                symbol: .waypoints, title: String(localized: "How it is reached"),
+                detail: route == .peer(relayed: true)
+                    ? String(localized: "From another network, encrypted") : nil
+            ) {
+                Text(verbatim: route.name).type(.detail).foregroundStyle(Theme.secondary)
+                    .fixedSize()
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// What the user has to do something about, and the way to it.
+    @ViewBuilder
+    private var trouble: some View {
+        if !model.isOff(machine) {
+            if let trouble = machine.trouble {
+                VStack(alignment: .leading, spacing: Space.x12) {
+                    ErrorLine(text: trouble)
+                    if case .hostKeyChanged = machine.state {
+                        Button("Compare the fingerprint") { trusts = true }.buttonStyle(.pill)
+                    } else if machine.needsConnecting {
+                        Button("Connect again") { model.connectAgain(machine) }
+                            .buttonStyle(.pill)
+                    } else if machine.state == .hubStopped {
+                        Button(action: startHub) {
+                            HStack(spacing: Space.x8) {
+                                if busy { Spinner() }
+                                Text("Start it")
+                            }
+                        }
+                        .buttonStyle(.pill)
+                        .disabled(busy)
+                    }
+                }
+            }
+        }
+    }
+
+    private func startHub() {
+        run { try await model.startHub(of: machine) }
+    }
+
+    /// A session on the hub, which outlives the connection; without a hub a
+    /// shell over SSH, where that is the way there.
+    private func openShell() {
+        run {
+            if controls {
+                try await model.openShell(on: machine)
+            } else if let access = model.ssh(of: machine) {
+                let auth = try await model.auth(for: access, of: machine.id)
+                model.path.append(.sshTerminal(SshShell(access, auth: auth)))
+            }
+        }
+    }
+
+    private func run(_ action: @escaping @MainActor () async throws -> Void) {
+        busy = true
+        Task {
+            do {
+                try await action()
+                failure = nil
+            } catch let error as SshError {
+                let ssh = model.ssh(of: machine)
+                failure = error.sentence(host: ssh?.host ?? "", withPassword: ssh?.key == nil)
+            } catch {
+                failure = error.userMessage
+            }
+            busy = false
+        }
+    }
+}
+
+/// A folder to start in: its name, where it is and when it was used.
+struct FolderRow<Control: View>: View {
+    let folder: KnownFolder
+    let machine: HubSession
+    @ViewBuilder let control: Control
+
+    var body: some View {
+        // Which folders are repositories is known of those with a session.
+        let repo = machine.sessions.contains { $0.cwd == folder.path && $0.repo != nil }
+        CardRow(
+            symbol: repo ? .folderGit : .folder, title: FolderSearch.name(of: folder.path),
+            detail: detail
+        ) { control }
+    }
+
+    private var detail: String {
+        let parent = FolderSearch.parent(of: folder.path).map(shortenedPath)
+        let age = folder.usedAt.map { ageText(seconds: Date.now.timeIntervalSince1970 - Double($0)) }
+        return [parent, age].compactMap { $0 }.joined(separator: " · ")
+    }
+}

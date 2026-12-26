@@ -1,0 +1,481 @@
+//! Where the harnesses keep their transcripts, and which one is the
+//! conversation of the agent in a terminal.
+
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read as _};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::Result;
+use jiff::{Timestamp, ZonedDateTime};
+use rusqlite::params;
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::{AgentSession, Format, MAX_LINE, MAX_PARTS, Roots, Source, open_read_only};
+
+/// A harness session id as harnesses make them: letters, digits, `-`, `_`.
+fn plain_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Whether the reference names a transcript of a kind the hub reads.
+pub(super) fn readable(session: &AgentSession) -> bool {
+    match (session.agent.as_str(), session.kind.as_str()) {
+        ("claude" | "codex" | "opencode" | "grok", "id") => plain_id(&session.value),
+        ("omp", "path") => session.value.starts_with('/') && session.value.ends_with(".jsonl"),
+        _ => false,
+    }
+}
+
+/// `path` resolved, if it is a file inside `root`.
+fn inside(root: &Path, path: &Path) -> Option<PathBuf> {
+    let root = root.canonicalize().ok()?;
+    let path = path.canonicalize().ok()?;
+    (path.starts_with(&root) && path.is_file()).then_some(path)
+}
+
+/// The directory entries of `dir`, newest name first.
+fn newest_first(dir: &Path) -> Vec<PathBuf> {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    entries.sort_unstable_by(|a, b| b.cmp(a));
+    entries
+}
+
+/// What Claude Code calls the folder `cwd` in its own.
+pub(super) fn claude_folder(cwd: &str) -> String {
+    cwd.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// Claude Code keeps `<projects>/<directory as a name>/<id>.jsonl`, the
+/// directory being where the session started.
+fn claude_path(root: &Path, id: &str, cwd: Option<&str>) -> Option<PathBuf> {
+    let name = format!("{id}.jsonl");
+    let guess = cwd.map(|cwd| root.join(claude_folder(cwd)).join(&name));
+    guess.and_then(|path| inside(root, &path)).or_else(|| {
+        newest_first(root)
+            .iter()
+            .find_map(|dir| inside(root, &dir.join(&name)))
+    })
+}
+
+/// The newest Codex rollout in `root` whose name `matches`, looking no
+/// further back than the day directory `since` (`YYYY/MM/DD`).
+fn codex_file(
+    root: &Path,
+    since: Option<&Path>,
+    matches: impl Fn(&str) -> bool,
+) -> Option<PathBuf> {
+    for year in newest_first(root) {
+        for month in newest_first(&year) {
+            for day in newest_first(&month) {
+                if since.is_some_and(|since| day.strip_prefix(root).is_ok_and(|d| d < since)) {
+                    return None;
+                }
+                for file in newest_first(&day) {
+                    let name = file
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or_default();
+                    if name.starts_with("rollout-") && name.ends_with(".jsonl") && matches(name) {
+                        return inside(root, &file);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Whether a rollout's name is one of session `id`'s: Codex keeps
+/// `<sessions>/YYYY/MM/DD/rollout-<time>-<id>.jsonl`, and after a rewind
+/// goes on in `rollout-<time>-<id>_<part>.jsonl`.
+fn codex_names(name: &str, id: &str) -> bool {
+    name.ends_with(&format!("-{id}.jsonl")) || name.contains(&format!("-{id}_"))
+}
+
+/// The newest rollout of session `id`.
+fn codex_path(root: &Path, id: &str) -> Option<PathBuf> {
+    codex_file(root, None, |name| codex_names(name, id))
+}
+
+/// The session a rollout belongs to, from its name.
+fn codex_session(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    let rest = name.strip_prefix("rollout-")?.strip_suffix(".jsonl")?;
+    // `<time>-`, the time as `2026-12-18T04-47-57`.
+    let id = rest.get(20..)?.split('_').next()?;
+    plain_id(id).then_some(id)
+}
+
+/// A rollout of the same session newer than `path`: Codex started one
+/// when the user rewound.
+pub(super) fn codex_newer(path: &Path) -> Option<PathBuf> {
+    let root = path.ancestors().nth(4)?;
+    let since = path.parent()?.strip_prefix(root).ok()?;
+    let id = codex_session(path)?;
+    let newest = codex_file(root, Some(since), |name| codex_names(name, id))?;
+    (newest != path).then_some(newest)
+}
+
+/// What a rollout goes on from, as its first line says:
+/// `{"type":"session_meta","payload":{"history_base":{"thread_id":…,
+/// "end_byte_offset":…}}}`, the first that many bytes of the rollout of
+/// that thread.
+fn codex_base(path: &Path) -> Option<(String, u64)> {
+    let first = first_line(path)?;
+    if first["type"] != "session_meta" {
+        return None;
+    }
+    let base = &first["payload"]["history_base"];
+    let thread = base["thread_id"].as_str().filter(|t| plain_id(t))?;
+    Some((thread.to_owned(), base["end_byte_offset"].as_u64()?))
+}
+
+/// The entry on the first line of a transcript.
+fn first_line(path: &Path) -> Option<Value> {
+    let mut line = Vec::new();
+    BufReader::new(File::open(path).ok()?.take(MAX_LINE as u64))
+        .read_until(b'\n', &mut line)
+        .ok()?;
+    serde_json::from_slice(&line).ok()
+}
+
+/// The parts of earlier rollouts a rollout goes on from, oldest first:
+/// each file and how many of its bytes are the conversation's.
+pub(super) fn codex_history(path: &Path) -> Vec<(PathBuf, u64)> {
+    let Some(root) = path.ancestors().nth(4) else {
+        return Vec::new();
+    };
+    let mut parts: Vec<(PathBuf, u64)> = Vec::new();
+    let mut next = path.to_path_buf();
+    while parts.len() < MAX_PARTS {
+        let Some((thread, end)) = codex_base(&next) else {
+            break;
+        };
+        let Some(base) = codex_file(root, None, |name| {
+            name.ends_with(&format!("-{thread}.jsonl"))
+                || name.ends_with(&format!("_{thread}.jsonl"))
+        }) else {
+            break;
+        };
+        if base == path || parts.iter().any(|(part, _)| *part == base) {
+            break;
+        }
+        let len = fs::metadata(&base).map_or(0, |meta| meta.len());
+        parts.push((base.clone(), end.min(len)));
+        next = base;
+    }
+    parts.reverse();
+    parts
+}
+
+/// Finds the transcript the reference names. `None` while it is not
+/// there (yet), or when it lies outside the harness's own directory.
+pub(super) fn locate(roots: &Roots, session: &AgentSession, cwd: Option<&str>) -> Option<Source> {
+    if !readable(session) {
+        return None;
+    }
+    let value = session.value.as_str();
+    match session.agent.as_str() {
+        "omp" => inside(&roots.omp, Path::new(value)).map(|path| Source::File(Format::Omp, path)),
+        "claude" => {
+            claude_path(&roots.claude, value, cwd).map(|path| Source::File(Format::Claude, path))
+        }
+        "codex" => codex_path(&roots.codex, value).map(|path| Source::File(Format::Codex, path)),
+        "opencode" => roots.opencode.is_file().then(|| Source::Opencode {
+            db: roots.opencode.clone(),
+            session: value.to_owned(),
+        }),
+        "grok" => inside(&roots.grok, &roots.grok.join(value).join("session.sqlite"))
+            .map(|db| Source::Grok { db }),
+        _ => None,
+    }
+}
+
+/// A transcript that may be the one a terminal's agent writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Candidate {
+    pub session: AgentSession,
+    /// When it was begun, and last written.
+    pub born: SystemTime,
+    pub written: SystemTime,
+    /// What its harness calls the conversation, where it says so.
+    pub title: Option<String>,
+}
+
+/// How much earlier than the hub learns of it something may have been
+/// written: an entry is there before its turn shows on the screen.
+const EARLIER: Duration = Duration::from_secs(1);
+/// How long after a prompt was sent its turn may show.
+const LATER: Duration = Duration::from_secs(5);
+
+/// An agent whose transcript is looked for.
+pub(crate) struct Writer<'a> {
+    pub agent: &'a str,
+    pub pid: u32,
+    /// The folder it works in, as the system has it.
+    pub cwd: &'a Path,
+    pub started: SystemTime,
+    /// Its terminal's name, e.g. `ttys003`.
+    pub tty: Option<&'a str>,
+    /// The id it was told to use.
+    pub given: Option<&'a str>,
+    /// When its latest turn showed, if the hub saw one.
+    pub turn: Option<SystemTime>,
+    /// When something was last sent to it with Enter.
+    pub sent: Option<SystemTime>,
+    /// Whether the hub saw it start: until its first turn it wrote nothing
+    /// then.
+    pub watched: bool,
+    /// Its terminal's title.
+    pub title: &'a str,
+}
+
+pub(super) fn reference(agent: &str, kind: &str, value: &str) -> AgentSession {
+    AgentSession {
+        agent: agent.to_owned(),
+        kind: kind.to_owned(),
+        value: value.to_owned(),
+    }
+}
+
+fn since(time: SystemTime, earliest: SystemTime) -> bool {
+    time + EARLIER >= earliest
+}
+
+/// Finds the conversation `writer` has now. `current` is the one found
+/// before, `taken` are those of other terminals. What the harness itself
+/// noted of its terminal or process counts first, then the id it was told
+/// to use, then what was written in its folder while it worked.
+pub(crate) fn find(
+    roots: &Roots,
+    writer: &Writer,
+    current: Option<&AgentSession>,
+    taken: &HashSet<String>,
+) -> Option<AgentSession> {
+    if let Some(noted) = noted(roots, writer) {
+        return Some(noted);
+    }
+    let current = current.cloned().or_else(|| {
+        let id = writer.given?;
+        match writer.agent {
+            "omp" => omp_path(&roots.omp, id).map(|path| reference("omp", "path", &path)),
+            agent => Some(reference(agent, "id", id)),
+        }
+    });
+    let mut found = candidates(roots, writer);
+    found.retain(|found| !taken.contains(&found.session.value));
+    choose(writer, current, found)
+}
+
+/// Which of `found` is the conversation of `writer`.
+pub(super) fn choose(
+    writer: &Writer,
+    current: Option<AgentSession>,
+    mut found: Vec<Candidate>,
+) -> Option<AgentSession> {
+    // What it writes to now was written since then. A turn that is over at
+    // once never shows, so what was sent may be all there is to go by.
+    let (from, works) = match (writer.turn, writer.sent) {
+        (Some(turn), Some(sent)) if turn >= sent && turn <= sent + LATER => (sent, true),
+        (Some(turn), sent) if sent.is_none_or(|sent| turn >= sent) => (turn - EARLIER, true),
+        (_, Some(sent)) => (sent, false),
+        _ if current.is_some() || writer.watched => return current,
+        _ => (writer.started, false),
+    };
+    found.retain(|found| found.written >= from);
+    let begun = |found: &Candidate| found.born >= from;
+    let goes_on = found
+        .iter()
+        .find(|found| Some(&found.session) == current.as_ref());
+    if let Some(goes_on) = goes_on {
+        // `/clear` writes a last word into the old one as the new one
+        // begins.
+        let left = |other: &Candidate| {
+            Some(from) == writer.sent
+                && begun(other)
+                && other.born <= from + EARLIER
+                && other.written >= goes_on.written
+                && other.session != goes_on.session
+        };
+        if !found.iter().any(left) {
+            return current;
+        }
+    }
+    if !works && current.is_some() {
+        // Not every Enter is a prompt: only a conversation that began with
+        // it is surely another one.
+        found.retain(begun);
+    }
+    // One begun with this prompt is likelier than one that goes on, the
+    // first one after it above all, and one the terminal's title names
+    // likelier still.
+    let named = |found: &Candidate| {
+        let title = found.title.as_deref().unwrap_or_default();
+        !title.is_empty() && writer.title.contains(title)
+    };
+    found
+        .into_iter()
+        .max_by_key(|found| {
+            let first = begun(found).then_some(std::cmp::Reverse(found.born));
+            (named(found), first, found.written)
+        })
+        .map(|found| found.session)
+        .or(current)
+}
+
+/// The conversation a harness noted for the terminal or the process it runs
+/// in: omp in `agent/terminal-sessions/<terminal>`, the folder and then the
+/// transcript a line each; Grok Build in `active_sessions.json`, the latest
+/// last.
+fn noted(roots: &Roots, writer: &Writer) -> Option<AgentSession> {
+    match writer.agent {
+        "omp" => {
+            let note = roots
+                .omp
+                .parent()?
+                .join("terminal-sessions")
+                .join(writer.tty?);
+            // Terminals' names are used again.
+            if !since(fs::metadata(&note).ok()?.modified().ok()?, writer.started) {
+                return None;
+            }
+            let text = fs::read_to_string(note).ok()?;
+            let path = text.lines().nth(1)?;
+            Some(reference("omp", "path", path)).filter(readable)
+        }
+        "grok" => {
+            #[derive(Deserialize)]
+            struct Active {
+                session_id: String,
+                pid: u32,
+                opened_at: String,
+            }
+            let list = roots.grok.parent()?.parent()?.join("active_sessions.json");
+            let list: Vec<Active> = serde_json::from_slice(&fs::read(list).ok()?).ok()?;
+            let own = list.into_iter().rfind(|active| active.pid == writer.pid)?;
+            let opened: Timestamp = own.opened_at.parse().ok()?;
+            since(opened.try_into().ok()?, writer.started)
+                .then(|| reference("grok", "id", &own.session_id))
+                .filter(readable)
+        }
+        _ => None,
+    }
+}
+
+/// The transcript omp keeps under `id`:
+/// `<sessions>/<folder as a name>/<time>_<id>.jsonl`.
+fn omp_path(root: &Path, id: &str) -> Option<String> {
+    let end = format!("_{id}.jsonl");
+    let file = newest_first(root)
+        .iter()
+        .flat_map(|dir| newest_first(dir))
+        .find(|file| file.to_string_lossy().ends_with(&end))?;
+    Some(file.to_string_lossy().into_owned())
+}
+
+/// The transcripts written since `writer` started for conversations in its
+/// folder.
+fn candidates(roots: &Roots, writer: &Writer) -> Vec<Candidate> {
+    let file = |path: &Path, session: AgentSession| {
+        let meta = fs::metadata(path).ok()?;
+        let written = meta.modified().ok()?;
+        (meta.is_file() && since(written, writer.started)).then(|| Candidate {
+            session,
+            born: meta.created().unwrap_or(written),
+            written,
+            title: None,
+        })
+    };
+    match writer.agent {
+        "claude" => newest_first(
+            &roots
+                .claude
+                .join(claude_folder(&writer.cwd.to_string_lossy())),
+        )
+        .iter()
+        .filter_map(|path| {
+            let id = path.file_name()?.to_str()?.strip_suffix(".jsonl")?;
+            file(path, reference("claude", "id", id)).filter(|c| readable(&c.session))
+        })
+        .collect(),
+        "codex" => codex_since(&roots.codex, writer.started)
+            .iter()
+            .filter_map(|path| {
+                let found = file(path, reference("codex", "id", codex_session(path)?))?;
+                (codex_cwd(path)?.as_path() == writer.cwd).then_some(found)
+            })
+            .collect(),
+        "opencode" => opencode_since(roots, writer).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// The rollouts in the day folders from the day of `since` on.
+fn codex_since(root: &Path, since: SystemTime) -> Vec<PathBuf> {
+    // The folders go by local time; a day earlier for a clock that changed.
+    let Ok(day) = ZonedDateTime::try_from(since).and_then(|at| at.yesterday()) else {
+        return Vec::new();
+    };
+    let first = root.join(day.strftime("%Y/%m/%d").to_string());
+    let day = |depth: usize| first.ancestors().nth(depth).map(Path::to_path_buf);
+    let from = |dir: &Path, depth: usize| {
+        let mut entries = newest_first(dir);
+        entries.retain(|entry| Some(entry) >= day(depth).as_ref());
+        entries
+    };
+    from(root, 2)
+        .iter()
+        .flat_map(|year| from(year, 1))
+        .flat_map(|month| from(&month, 0))
+        .flat_map(|day| newest_first(&day))
+        .filter(|path| codex_session(path).is_some())
+        .collect()
+}
+
+/// The folder a rollout's conversation is in, as its first line says.
+fn codex_cwd(path: &Path) -> Option<PathBuf> {
+    let first = first_line(path)?;
+    let cwd = PathBuf::from(first["payload"]["cwd"].as_str()?);
+    Some(cwd.canonicalize().unwrap_or(cwd))
+}
+
+/// The conversations in opencode's database.
+fn opencode_since(roots: &Roots, writer: &Writer) -> Result<Vec<Candidate>> {
+    if !roots.opencode.is_file() {
+        return Ok(Vec::new());
+    }
+    let millis = |time: SystemTime| {
+        time.duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis() as i64)
+    };
+    let db = open_read_only(&roots.opencode)?;
+    let mut query = db.prepare(
+        "SELECT id, title, time_created, time_updated FROM session \
+         WHERE directory = ?1 AND parent_id IS NULL AND time_updated >= ?2",
+    )?;
+    let earliest = millis(writer.started) - EARLIER.as_millis() as i64;
+    let rows = query.query_map(params![writer.cwd.to_string_lossy(), earliest], |row| {
+        let time = |at: i64| UNIX_EPOCH + Duration::from_millis(at.max(0) as u64);
+        Ok(Candidate {
+            session: reference("opencode", "id", &row.get::<_, String>(0)?),
+            title: Some(row.get(1)?),
+            born: time(row.get(2)?),
+            written: time(row.get(3)?),
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}

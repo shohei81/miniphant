@@ -20,12 +20,12 @@ enum Mark: Equatable {
     case unseen
 
     /// The mark in words, for VoiceOver.
-    var label: String {
+    func label(in lang: AppLanguage.ResolvedLanguage) -> String {
         switch self {
         case .none: ""
-        case .working: "working"
-        case .attention: "waits for you"
-        case .unseen: "finished"
+        case .working: lang.t("working", "作業中")
+        case .attention: lang.t("waits for you", "あなたを待っています")
+        case .unseen: lang.t("finished", "完了")
         }
     }
 }
@@ -34,6 +34,7 @@ enum Mark: Equatable {
 /// holds, so a change of state never moves what is beside it.
 struct MarkView: View {
     let mark: Mark
+    @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -47,7 +48,7 @@ struct MarkView: View {
         }
         .frame(width: Size.spinner, height: Size.spinner)
         .accessibilityHidden(mark == .none)
-        .accessibilityLabel(mark.label)
+        .accessibilityLabel(mark.label(in: lang))
     }
 
     private func dot(_ color: Color) -> some View {
@@ -57,13 +58,14 @@ struct MarkView: View {
 
 /// The attention dot by itself, beside a tab's title.
 struct AttentionDot: View {
+    @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
 
     var body: some View {
         Circle()
             .fill(theme.attention)
             .frame(width: Size.mark, height: Size.mark)
-            .accessibilityLabel(Mark.attention.label)
+            .accessibilityLabel(Mark.attention.label(in: lang))
     }
 }
 
@@ -77,7 +79,7 @@ struct Spinner: NSViewRepresentable {
     }
 
     func updateNSView(_ view: SpinnerLayerView, context: Context) {
-        view.setColors(track: NSColor(theme.fillPressed), arc: NSColor(theme.secondary))
+        view.setColors(track: NSColor(theme.pressed), arc: NSColor(theme.secondary))
     }
 
     func sizeThatFits(
@@ -108,7 +110,7 @@ final class SpinnerLayerView: NSView {
         arc.strokeEnd = 0.25
         setAccessibilityElement(true)
         setAccessibilityRole(.progressIndicator)
-        setAccessibilityLabel(Mark.working.label)
+        setAccessibilityLabel(Mark.working.label(in: L10n.now))
     }
 
     @available(*, unavailable)
@@ -135,149 +137,37 @@ final class SpinnerLayerView: NSView {
     }
 }
 
-/// How loud a call is, as six bars: the last moments of sound, newest last.
-struct LevelBars: View {
-    /// Levels from 0 to 1.
-    let levels: [Double]
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        HStack(spacing: Size.levelBar) {
-            ForEach(Array(levels.enumerated()), id: \.offset) { _, level in
-                Capsule()
-                    .fill(theme.ink)
-                    .frame(
-                        width: Size.levelBar,
-                        height: max(Size.levelBar, min(1, level) * Size.levelHeight))
-            }
-        }
-        .frame(height: Size.levelHeight)
-        .accessibilityHidden(true)
-    }
-}
-
 // MARK: - Lists
-
-/// A row of a list: a name, a second line, and one trailing mark. The same
-/// height in every state.
-struct Row: View {
-    let name: String
-    /// A second line, for the choices of a sheet; lists have none.
-    var detail = ""
-    var mark = Mark.none
-    /// When it last did something, in seconds since the Unix epoch; the
-    /// trailing slot shows the age when no mark takes it.
-    var activeAt: UInt64?
-    var selected = false
-    /// At half strength: its machine cannot be reached.
-    var dimmed = false
-    let action: () -> Void
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: Space.x8) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(name)
-                        .text(.name)
-                        .lineLimit(1)
-                    if !detail.isEmpty {
-                        DetailText(detail)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Group {
-                    if mark != .none {
-                        MarkView(mark: mark)
-                    } else if let activeAt {
-                        TimelineView(.everyMinute) { context in
-                            Text(age(activeAt, now: context.date))
-                                .text(.detail)
-                                .foregroundStyle(theme.tertiary)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                    }
-                }
-                .frame(width: Size.rowSlot, alignment: .trailing)
-            }
-            .frame(minHeight: Size.row)
-            .padding(.vertical, detail.isEmpty ? 0 : Space.x6)
-            .opacity(dimmed ? Strength.dimmed : 1)
-        }
-        .buttonStyle(RowStyle(selected: selected, inset: 0))
-        .accessibilityLabel(detail.isEmpty ? name : "\(name), \(detail)")
-        .accessibilityValue(
-            mark != .none ? mark.label : activeAt.map { age($0, now: Date()) } ?? ""
-        )
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    }
-
-    private func age(_ at: UInt64, now: Date) -> String {
-        Age.text(seconds: now.timeIntervalSince1970 - Double(at))
-    }
-}
 
 /// A row of one line, for the pages of the settings.
 struct NavRow: View {
+    let icon: Glyph
     let title: String
     let selected: Bool
     let action: () -> Void
+    @Environment(\.theme) private var theme
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .text(.body, selected ? .medium : .regular)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: Space.x10) {
+                Icon(icon)
+                    .foregroundStyle(selected ? theme.ink : theme.secondary)
+                Text(title)
+                    .text(.name, selected ? .medium : .regular)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
-        .buttonStyle(RowStyle(selected: selected, inset: Space.x8))
+        .buttonStyle(RowStyle(selected: selected))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-private struct RowStyle: ButtonStyle {
-    let selected: Bool
-    /// The space above and below the row's text.
-    let inset: CGFloat
+struct RowStyle: ButtonStyle {
+    var selected = false
 
     func makeBody(configuration: Configuration) -> some View {
-        Face(selected: selected, inset: inset, configuration: configuration)
-    }
-
-    private struct Face: View {
-        let selected: Bool
-        let inset: CGFloat
-        let configuration: Configuration
-        @Environment(\.theme) private var theme
-
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: Radius.control)
-            configuration.label
-                .padding(.horizontal, Space.x12)
-                .padding(.vertical, inset)
-                .background(
-                    configuration.isPressed ? theme.fillPressed : selected ? theme.fill : .clear,
-                    in: shape
-                )
-                .contentShape(shape)
-        }
-    }
-}
-
-/// The name above a group of rows: the machine they are on.
-struct SectionHeader: View {
-    let title: String
-
-    var body: some View {
-        DetailText(title, style: .label)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Space.x10)
-            .padding(.top, Space.x10)
-            .padding(.bottom, Space.x4)
-            .accessibilityAddTraits(.isHeader)
+        configuration.label.rowFace(selected: selected, chosen: configuration.isPressed)
     }
 }
 
@@ -299,111 +189,6 @@ struct DetailText: View {
     }
 }
 
-/// One choice of `Tabs`.
-struct TabItem<Value: Hashable>: Identifiable {
-    let value: Value
-    let title: String
-    /// Something behind this tab waits for the user.
-    var attention = false
-
-    var id: Value { value }
-}
-
-/// Text tabs; the selected one sits on a fill pill.
-struct Tabs<Value: Hashable>: View {
-    @Environment(\.theme) private var theme
-    @Binding var selection: Value
-    let items: [TabItem<Value>]
-    /// The tabs share the width equally.
-    var fills = false
-
-    var body: some View {
-        HStack(spacing: Space.x2) {
-            ForEach(items) { item in
-                Button {
-                    selection = item.value
-                } label: {
-                    HStack(spacing: Space.x6) {
-                        Text(item.title)
-                        if item.attention { AttentionDot() }
-                    }
-                    .frame(maxWidth: fills ? .infinity : nil)
-                }
-                .buttonStyle(TabStyle(title: item.title, selected: selection == item.value))
-                .accessibilityAddTraits(selection == item.value ? .isSelected : [])
-            }
-        }
-        .padding(3)
-        .background(theme.tabTray, in: RoundedRectangle(cornerRadius: Radius.control))
-        .tactileGrain(strength: 0.9)
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.control).strokeBorder(
-                theme.line.opacity(0.6), lineWidth: Size.line)
-        )
-        .transaction { $0.animation = nil }
-    }
-}
-
-/// A pill that is on or off by itself, for choosing several of a few.
-struct ChoicePill: View {
-    let title: String
-    @Binding var isOn: Bool
-
-    var body: some View {
-        Button(title) { isOn.toggle() }
-            .buttonStyle(TabStyle(title: title, selected: isOn))
-            .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-}
-
-private struct TabStyle: ButtonStyle {
-    let title: String
-    let selected: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        Face(title: title, selected: selected, configuration: configuration)
-    }
-
-    private struct Face: View {
-        let title: String
-        let selected: Bool
-        @ViewState private var hovered = false
-        let configuration: Configuration
-        @Environment(\.theme) private var theme
-
-        var body: some View {
-            configuration.label
-                .font(TextStyle.body.font(selected ? .medium : .regular))
-                .foregroundStyle(selected ? theme.ink : theme.secondary)
-                .lineLimit(1)
-                // The selected title is set heavier; its place is kept at
-                // that width so choosing a tab moves nothing.
-                .background(alignment: .leading) {
-                    Text(title).font(TextStyle.body.font(.medium)).hidden()
-                }
-                .padding(.horizontal, Space.x12)
-                .frame(height: Size.tab)
-                .background {
-                    RoundedRectangle(cornerRadius: Radius.tab)
-                        .fill(
-                            configuration.isPressed
-                                ? theme.fillPressed
-                                : selected ? theme.activeTab : hovered ? theme.fill : .clear
-                        )
-                        .shadow(
-                            color: .black.opacity(selected ? (theme.isDark ? 0.28 : 0.08) : 0),
-                            radius: 2, y: 1
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Radius.tab).strokeBorder(
-                                selected ? theme.borderStrong : .clear, lineWidth: 0.5))
-                }
-                .onHover { hovered = $0 }
-                .contentShape(RoundedRectangle(cornerRadius: Radius.tab))
-        }
-    }
-}
-
 // MARK: - Buttons
 
 /// The app's buttons: pills.
@@ -413,12 +198,10 @@ struct PillButtonStyle: ButtonStyle {
         case normal
         /// The one thing a view is for, in ink. At most one per view.
         case primary
-        /// Ends a call, or confirms something destructive.
+        /// Confirms something destructive.
         case danger
         /// Text only, for what leads elsewhere.
         case plain
-        /// The background with a hairline: only the sidebar's New button.
-        case outline
     }
 
     var kind = Kind.normal
@@ -443,26 +226,19 @@ struct PillButtonStyle: ButtonStyle {
                 .lineLimit(1)
                 .padding(.horizontal, padding)
                 .frame(height: height)
-                .background(background, in: RoundedRectangle(cornerRadius: Radius.control))
-                .overlay {
-                    if kind == .outline {
-                        RoundedRectangle(cornerRadius: Radius.control)
-                            .strokeBorder(theme.borderStrong, lineWidth: 0.5)
-                    }
-                }
-                .contentShape(RoundedRectangle(cornerRadius: Radius.control))
+                .background(background, in: RoundedRectangle(cornerRadius: Radius.row))
+                .contentShape(RoundedRectangle(cornerRadius: Radius.row))
                 .opacity(isEnabled ? 1 : Strength.dimmed)
                 .onHover { hovered = $0 }
         }
 
         private var padding: CGFloat {
-            if kind == .plain { return Space.x4 }
-            return height < Size.button ? Space.x12 : Space.x16
+            kind == .plain ? Space.x4 : Space.x14
         }
 
         private var foreground: Color {
             switch kind {
-            case .normal, .outline: theme.ink
+            case .normal: theme.ink
             case .primary: theme.onAccent
             case .danger: theme.onDanger
             case .plain: hovered && isEnabled ? theme.ink : theme.secondary
@@ -473,12 +249,10 @@ struct PillButtonStyle: ButtonStyle {
             let pressed = configuration.isPressed
             switch kind {
             case .normal:
-                return isEnabled && (hovered || pressed) ? theme.fillPressed : theme.fill
+                return isEnabled && (hovered || pressed) ? theme.pressed : theme.fill
             case .primary: return theme.accent.opacity(pressed ? Strength.pressed : 1)
             case .danger: return theme.danger.opacity(pressed ? Strength.pressed : 1)
             case .plain: return .clear
-            case .outline:
-                return isEnabled && (hovered || pressed) ? theme.fill : theme.activeTab
             }
         }
     }
@@ -494,17 +268,17 @@ extension ButtonStyle where Self == PillButtonStyle {
     }
 }
 
-/// A round button that is only an icon. `label` says what it does, to
+/// A button that is only an icon. `label` says what it does, to
 /// VoiceOver and as its tooltip; `on` marks what it switches as active.
 struct IconButton: View {
-    let symbol: String
+    let icon: Glyph
     let label: String
     var on = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
+            Icon(icon)
         }
         .buttonStyle(IconButtonStyle(on: on))
         .help(label)
@@ -513,22 +287,7 @@ struct IconButton: View {
     }
 }
 
-/// An icon button that opens a menu under itself.
-struct IconMenu: View {
-    let symbol: String
-    let label: String
-    let entries: () -> [MenuEntry]
-    @ViewState private var anchor = MenuAnchor()
-
-    var body: some View {
-        IconButton(symbol: symbol, label: label) {
-            anchor.show(entries())
-        }
-        .background(MenuAnchorView(anchor: anchor))
-    }
-}
-
-private struct IconButtonStyle: ButtonStyle {
+struct IconButtonStyle: ButtonStyle {
     let on: Bool
 
     func makeBody(configuration: Configuration) -> some View {
@@ -544,130 +303,86 @@ private struct IconButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: Size.icon))
                 .foregroundStyle(on ? theme.ink : theme.secondary)
                 .frame(width: Size.iconButton, height: Size.iconButton)
-                .background(background, in: Circle())
-                .contentShape(Circle())
+                .background(background, in: RoundedRectangle(cornerRadius: Radius.row))
+                .contentShape(RoundedRectangle(cornerRadius: Radius.row))
                 .opacity(isEnabled ? 1 : Strength.dimmed)
                 .onHover { hovered = $0 }
         }
 
         private var background: Color {
-            if isEnabled, configuration.isPressed { return theme.fillPressed }
+            if isEnabled, configuration.isPressed { return theme.pressed }
             return on || (isEnabled && hovered) ? theme.fill : .clear
         }
     }
 }
 
-/// The round button inside the composer: sends, or stops a running turn.
-/// The same place and size either way.
-struct SendButton: View {
-    @Environment(\.appLanguage) private var lang
-    enum Role {
-        /// Nothing to send yet.
-        case idle
-        case send
-        case stop
+// MARK: - Menus
+
+/// An item of a menu, with its icon.
+struct MenuButton: View {
+    let icon: String?
+    let title: String
+    let action: () -> Void
+
+    init(_ icon: Glyph, _ title: String, action: @escaping () -> Void) {
+        self.init(icon: icon.rawValue, title, action: action)
     }
 
-    let role: Role
-    let action: () -> Void
-    @Environment(\.theme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
+    init(icon: String?, _ title: String, action: @escaping () -> Void) {
+        self.icon = icon
+        self.title = title
+        self.action = action
+    }
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: role == .stop ? "stop.fill" : "arrow.up")
-                .font(.system(size: role == .stop ? Space.x10 : Size.icon, weight: .semibold))
-                .foregroundStyle(
-                    role == .idle
-                        ? theme.tertiary : role == .send ? theme.onAccent : theme.background
-                )
-                .frame(width: Size.send, height: Size.send)
-                .background(
-                    role == .idle ? theme.fill : role == .send ? theme.accent : theme.ink,
-                    in: Circle()
-                )
-                .contentShape(Circle())
+            Label {
+                Text(title)
+            } icon: {
+                if let image = icon.flatMap({ Icons.image($0, size: Size.icon) }) {
+                    Image(nsImage: image)
+                }
+            }
+            .labelStyle(.titleAndIcon)
         }
-        .buttonStyle(.plain)
-        .disabled(role == .idle)
-        .opacity(isEnabled ? 1 : Strength.dimmed)
-        .help(role == .stop ? lang.localized("Stop") : lang.localized("Send"))
-        .accessibilityLabel(role == .stop ? lang.localized("Stop") : lang.localized("Send"))
     }
 }
 
-// MARK: - Menus
-
-/// One line of a menu opened by a piece of the app. The menu itself is the
+/// Opens the menu of a choice among options. The menu itself is the
 /// platform's.
-struct MenuEntry {
-    fileprivate enum Kind {
-        case item(on: Bool, enabled: Bool, action: () -> Void)
-        case header
-        case separator
-    }
-
-    fileprivate let title: String
-    fileprivate let kind: Kind
-
-    static func item(
-        _ title: String, on: Bool = false, enabled: Bool = true, action: @escaping () -> Void
-    ) -> MenuEntry {
-        MenuEntry(title: title, kind: .item(on: on, enabled: enabled, action: action))
-    }
-
-    /// A word above the items that follow.
-    static func header(_ title: String) -> MenuEntry {
-        MenuEntry(title: title, kind: .header)
-    }
-
-    static var separator: MenuEntry { MenuEntry(title: "", kind: .separator) }
-}
-
-/// Where a menu opens: the view it belongs to.
 @MainActor
-final class MenuAnchor {
-    fileprivate weak var view: NSView?
+private final class MenuAnchor {
+    weak var view: NSView?
 
-    /// Opens the menu under the view, or, for a choice among options, with
-    /// the chosen one over it.
-    func show(_ entries: [MenuEntry], overChosen: Bool = false) {
+    struct Entry {
+        let title: String
+        let on: Bool
+        let action: () -> Void
+    }
+
+    /// Opens the menu with the chosen entry over the view.
+    func show(_ entries: [Entry]) {
         guard let view else { return }
         let menu = NSMenu()
         menu.autoenablesItems = false
         var chosen: NSMenuItem?
         for entry in entries {
-            switch entry.kind {
-            case .separator:
-                menu.addItem(.separator())
-            case .header:
-                menu.addItem(.sectionHeader(title: entry.title))
-            case .item(let on, let enabled, let action):
-                let target = MenuTarget(action)
-                let item = NSMenuItem(
-                    title: entry.title, action: #selector(MenuTarget.run), keyEquivalent: "")
-                item.target = target
-                // The item keeps its target alive.
-                item.representedObject = target
-                item.isEnabled = enabled
-                item.state = on ? .on : .off
-                if on { chosen = item }
-                menu.addItem(item)
-            }
+            let target = MenuTarget(entry.action)
+            let item = NSMenuItem(
+                title: entry.title, action: #selector(MenuTarget.run), keyEquivalent: "")
+            item.target = target
+            // The item keeps its target alive.
+            item.representedObject = target
+            item.state = entry.on ? .on : .off
+            if entry.on { chosen = item }
+            menu.addItem(item)
         }
         // Once the click that asked for it is done with: the menu then
         // follows the pointer by itself, and the button is no longer held.
         Task { @MainActor in
-            if overChosen {
-                menu.popUp(positioning: chosen, at: .zero, in: view)
-            } else {
-                menu.popUp(
-                    positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + Space.x4),
-                    in: view)
-            }
+            menu.popUp(positioning: chosen, at: .zero, in: view)
         }
     }
 }
@@ -684,7 +399,33 @@ private final class MenuTarget: NSObject {
     }
 }
 
-struct MenuAnchorView: NSViewRepresentable {
+/// What can be done with a thing, behind three dots.
+struct MoreMenu<Items: View>: View {
+    let label: String
+    @ViewBuilder let items: Items
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Menu {
+            items
+        } label: {
+            if let dots = Icons.image(Glyph.ellipsis.rawValue, size: Size.icon) {
+                Image(nsImage: dots).renderingMode(.template)
+            }
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .foregroundStyle(theme.secondary)
+        .frame(width: Size.iconButton, height: Size.iconButton)
+        .contentShape(Rectangle())
+        .fixedSize()
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+private struct MenuAnchorView: NSViewRepresentable {
     let anchor: MenuAnchor
 
     func makeNSView(context: Context) -> NSView {
@@ -702,44 +443,7 @@ struct MenuAnchorView: NSViewRepresentable {
     }
 }
 
-// MARK: - Cards and wells
-
-/// A hairline box around something that asks for a decision.
-struct Card<Content: View>: View {
-    @ViewBuilder let content: Content
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.x12) {
-            content
-        }
-        .padding(Space.x14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.cardFill, in: RoundedRectangle(cornerRadius: Radius.card))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.card).strokeBorder(
-                theme.line, lineWidth: Size.cardLine)
-        )
-    }
-}
-
-/// The top of a card: what it is about, and who asks.
-struct CardTitle: View {
-    let title: String
-    let detail: String
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title)
-                .text(.chat, .semibold)
-            Text(detail)
-                .text(.cardDetail)
-                .foregroundStyle(theme.secondary)
-        }
-        .textSelection(.enabled)
-    }
-}
+// MARK: - Wells
 
 /// The patch that machine text sits in: code, JSON, a terminal's last lines.
 /// It scrolls rather than wrap what a machine laid out.
@@ -751,14 +455,12 @@ struct Well: View {
     /// For prose a machine wrote, such as an error: its lines wrap at the
     /// well's width instead of scrolling sideways.
     var wraps = false
-    /// Which part this is of a text shown in several, for a search's marks.
-    var part = 0
     @Environment(\.theme) private var theme
 
     var body: some View {
         ScrollView(wraps ? .vertical : maxLines == nil ? .horizontal : [.horizontal, .vertical]) {
-            MarkedText(text, part: part)
-                .text(.mono)
+            Text(text)
+                .mono()
                 .textSelection(.enabled)
                 .fixedSize(horizontal: !wraps, vertical: true)
                 .overlayScrollers()
@@ -766,60 +468,24 @@ struct Well: View {
                 .padding(.vertical, Space.x10)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxHeight: maxLines.map { CGFloat($0) * TextStyle.mono.lineHeight + Space.x20 })
+        .frame(maxHeight: maxLines.map { CGFloat($0) * theme.mono.lineHeight + Space.x20 })
         .fixedSize(horizontal: false, vertical: true)
-        .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.control))
-    }
-}
-
-// MARK: - Composer
-
-/// The card at the bottom of a conversation: raised, radius 28, with the
-/// lift shadow, whose 0.5 point ring is its only outline. The composer's
-/// two rows sit in it, and a call's bar in their place.
-struct ComposerShell<Content: View>: View {
-    @ViewBuilder let content: Content
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.sheet)
-        content
-            .frame(minHeight: Size.composer)
-            .background(theme.raised, in: shape)
-            .overlay(
-                shape.strokeBorder(
-                    theme.isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.10),
-                    lineWidth: 0.5)
-            )
-            // The lift: in light two soft shadows, in dark one deeper one.
-            .shadow(
-                color: .black.opacity(theme.isDark ? 0.30 : 0.03),
-                radius: theme.isDark ? 12 : 3, y: theme.isDark ? 8 : 2
-            )
-            .shadow(color: .black.opacity(theme.isDark ? 0 : 0.03), radius: 14, y: 10)
-            .contentShape(shape)
+        .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.row))
     }
 }
 
 // MARK: - Settings
 
-/// A section of a settings page: a label above a group. Content that is a
-/// group of its own already, such as a bot's connectors, is not `grouped`.
+/// A section of a settings page: a label above a group.
 struct SettingsSection<Content: View>: View {
     let label: String
-    var grouped = true
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.x8) {
             DetailText(label, style: .label)
-                .padding(.horizontal, Space.x4)
                 .accessibilityAddTraits(.isHeader)
-            if grouped {
-                SettingsGroup { content }
-            } else {
-                content
-            }
+            SettingsGroup { content }
         }
     }
 }
@@ -837,7 +503,9 @@ struct SettingsGroup<Content: View>: View {
             Outline {
                 VStack(spacing: 0) {
                     ForEach(children) { child in
-                        if child.id != children.first?.id { Line() }
+                        if child.id != children.first?.id {
+                            Line().padding(.leading, Space.x16)
+                        }
                         child
                     }
                 }
@@ -850,39 +518,50 @@ struct SettingsGroup<Content: View>: View {
         @Environment(\.theme) private var theme
 
         var body: some View {
-            inner.overlay(
-                RoundedRectangle(cornerRadius: Radius.card)
-                    .strokeBorder(theme.line, lineWidth: Size.line))
+            let shape = RoundedRectangle(cornerRadius: Radius.panel)
+            inner
+                .background(theme.card, in: shape)
+                .overlay(shape.strokeBorder(theme.line, lineWidth: Size.line))
         }
     }
 }
 
-/// A row of a settings group: a label, optionally a second line, and one
-/// control at the right. `failure` says in red, under the label, why what
-/// the row stands for does not work.
+/// A row of a settings group: an icon, a label, optionally a second line, and
+/// one control at the right.
 struct SettingsRow<Control: View>: View {
+    let icon: Glyph
     let label: String
     var detail: String?
-    var failure: String?
+    /// The second line is a path.
+    var isPath = false
+    /// The second line says what is wrong.
+    var failed = false
     @ViewBuilder let control: Control
+    @Environment(\.theme) private var theme
 
     var body: some View {
         HStack(spacing: Space.x12) {
+            Icon(icon).foregroundStyle(theme.secondary)
             VStack(alignment: .leading, spacing: 0) {
                 Text(label)
-                    .text(.body)
+                    .font(TextStyle.name.font())
+                    .frame(minHeight: TextStyle.body.lineHeight)
                 if let detail {
-                    DetailText(detail)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let failure {
-                    ErrorLine(message: failure, style: .detail)
+                    Group {
+                        if isPath {
+                            Text(detail).mono(size: TextStyle.detail.size)
+                        } else {
+                            Text(detail).text(.detail)
+                        }
+                    }
+                    .foregroundStyle(failed ? theme.danger : theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             control
         }
-        .padding(.horizontal, Space.x14)
+        .padding(.horizontal, Space.x16)
         .padding(.vertical, Space.x8)
         .frame(minHeight: Size.settingsRow)
         .accessibilityElement(children: .contain)
@@ -890,8 +569,8 @@ struct SettingsRow<Control: View>: View {
 }
 
 extension SettingsRow where Control == EmptyView {
-    init(label: String, detail: String? = nil, failure: String? = nil) {
-        self.init(label: label, detail: detail, failure: failure) {}
+    init(icon: Glyph, label: String, detail: String? = nil) {
+        self.init(icon: icon, label: label, detail: detail) {}
     }
 }
 
@@ -909,18 +588,55 @@ struct Switch: View {
         } label: {
             let inset = Space.x2
             Circle()
-                .fill(isOn ? theme.onAccent : theme.knob)
+                .fill(.white)
                 .padding(inset)
                 .frame(width: Size.switchHeight, height: Size.switchHeight)
                 .frame(width: Size.switchWidth, alignment: isOn ? .trailing : .leading)
-                .background(isOn ? theme.accent : theme.fillPressed, in: Capsule())
+                .background(isOn ? theme.accent : theme.pressed, in: Capsule())
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .opacity(isEnabled ? 1 : Strength.dimmed)
         .accessibilityLabel(label)
-        .accessibilityValue(isOn ? lang.localized("On") : lang.localized("Off"))
+        .accessibilityValue(isOn ? lang.t("On", "オン") : lang.t("Off", "オフ"))
         .accessibilityAddTraits(.isToggle)
+    }
+}
+
+/// A choice of two or three, all of them on show.
+struct Segments<Value: Hashable>: View {
+    let label: String
+    let selection: Value
+    let options: [SelectOption<Value>]
+    let choose: (Value) -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options, id: \.value) { option in
+                let on = option.value == selection
+                Button {
+                    if !on { choose(option.value) }
+                } label: {
+                    Text(option.title)
+                        .font(TextStyle.body.font(on ? .medium : .regular))
+                        .foregroundStyle(on ? theme.ink : theme.secondary)
+                        .padding(.horizontal, Space.x10)
+                        .frame(height: Space.x24)
+                        .background(
+                            on ? theme.pressed : .clear, in: RoundedRectangle(cornerRadius: 6)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(Space.x2)
+        .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.row))
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
     }
 }
 
@@ -928,41 +644,35 @@ struct Switch: View {
 struct SelectOption<Value: Hashable> {
     let value: Value
     let title: String
-    /// The word above the group of options this one starts.
-    var header: String?
 }
 
-/// A choice among a few options: the chosen one in a hairline box, the rest
-/// in the platform's menu.
+/// A choice among a few options: the chosen one on a button, the rest in the
+/// platform's menu.
 struct Select<Value: Hashable>: View {
     let label: String
     @Binding var selection: Value
     let options: [SelectOption<Value>]
     /// Takes the width it is given, like a field, instead of its own.
     var wide = false
-    /// As tall as a field, for standing beside one.
-    var tall = false
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @ViewState private var anchor = MenuAnchor()
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.control)
+        let shape = RoundedRectangle(cornerRadius: Radius.row)
         Button {
-            anchor.show(entries, overChosen: true)
+            anchor.show(entries)
         } label: {
             HStack(spacing: Space.x6) {
                 Text(options.first { $0.value == selection }?.title ?? "")
-                    .text(.body)
+                    .font(TextStyle.body.font(.medium))
                     .lineLimit(1)
                     .frame(maxWidth: wide ? .infinity : nil, alignment: .leading)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: Space.x10, weight: .medium))
+                Icon(.chevronsUpDown, size: Size.smallIcon)
             }
-            .padding(.leading, Space.x10)
-            .padding(.trailing, Space.x8)
-            .frame(height: wide || tall ? Size.field : Size.select)
-            .overlay(shape.strokeBorder(theme.line, lineWidth: Size.line))
+            .padding(.horizontal, Space.x14)
+            .frame(height: Size.button)
+            .background(theme.fill, in: shape)
             .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -972,12 +682,11 @@ struct Select<Value: Hashable>: View {
         .accessibilityValue(options.first { $0.value == selection }?.title ?? "")
     }
 
-    private var entries: [MenuEntry] {
-        options.flatMap { option -> [MenuEntry] in
-            let item = MenuEntry.item(option.title, on: option.value == selection) {
+    private var entries: [MenuAnchor.Entry] {
+        options.map { option in
+            .init(title: option.title, on: option.value == selection) {
                 selection = option.value
             }
-            return option.header.map { [.header($0), item] } ?? [item]
         }
     }
 }
@@ -1003,22 +712,21 @@ private struct FieldBox: ViewModifier {
             .padding(.horizontal, Space.x10)
             .frame(minHeight: minHeight)
             .overlay(
-                RoundedRectangle(cornerRadius: Radius.control)
+                RoundedRectangle(cornerRadius: Radius.row)
                     .strokeBorder(theme.line, lineWidth: Size.line)
             )
             .opacity(isEnabled ? 1 : Strength.dimmed)
     }
 }
 
-/// A text field in a hairline box, its prompt in tertiary. `lines` lets it
-/// grow with what is typed; `secure` hides what is typed.
+/// A text field in a hairline box, its prompt in tertiary. `secure` hides
+/// what is typed.
 struct TextBox: View {
     /// What the field is for, to VoiceOver; the visible label sits above it.
     let label: String
     var prompt = ""
     @Binding var text: String
     var secure = false
-    var lines: ClosedRange<Int>?
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -1027,10 +735,6 @@ struct TextBox: View {
         Group {
             if secure {
                 SecureField(label, text: $text, prompt: prompt)
-            } else if let lines {
-                TextField(label, text: $text, prompt: prompt, axis: .vertical)
-                    .lineLimit(lines)
-                    .padding(.vertical, Space.x6)
             } else {
                 TextField(label, text: $text, prompt: prompt)
             }
@@ -1038,28 +742,6 @@ struct TextBox: View {
         .labelsHidden()
         .accessibilityLabel(label)
         .fieldBox()
-    }
-}
-
-/// Text of many lines in a hairline box, such as instructions or notes. It
-/// scrolls inside itself; `editable` false still lets its text be selected.
-struct TextArea: View {
-    /// What the text is, to VoiceOver; the visible label sits above it.
-    let label: String
-    @Binding var text: String
-    var height = Size.editor
-    var editable = true
-
-    var body: some View {
-        TextEditor(text: editable ? $text : .constant(text))
-            .scrollContentBackground(.hidden)
-            .scrollIndicators(.never)
-            // The editor's text starts where a field's does.
-            .padding(.horizontal, -Size.editorInset)
-            .padding(.vertical, Space.x6)
-            .frame(height: height)
-            .fieldBox()
-            .accessibilityLabel(label)
     }
 }
 
@@ -1081,50 +763,6 @@ struct Field<Content: View>: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
-    }
-}
-
-/// A date or a time of day in a field. The platform's own control, which
-/// knows calendars, without its bezel.
-struct DateField: NSViewRepresentable {
-    @Binding var selection: Date
-    let elements: NSDatePicker.ElementFlags
-    @Environment(\.theme) private var theme
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(selection: $selection)
-    }
-
-    func makeNSView(context: Context) -> NSDatePicker {
-        let picker = NSDatePicker()
-        picker.datePickerStyle = .textField
-        picker.datePickerElements = elements
-        picker.isBezeled = false
-        picker.isBordered = false
-        picker.drawsBackground = false
-        picker.font = .systemFont(ofSize: TextStyle.body.size)
-        picker.target = context.coordinator
-        picker.action = #selector(Coordinator.changed(_:))
-        return picker
-    }
-
-    func updateNSView(_ picker: NSDatePicker, context: Context) {
-        context.coordinator.selection = $selection
-        if picker.dateValue != selection { picker.dateValue = selection }
-        picker.textColor = NSColor(theme.ink)
-    }
-
-    @MainActor
-    final class Coordinator: NSObject {
-        var selection: Binding<Date>
-
-        init(selection: Binding<Date>) {
-            self.selection = selection
-        }
-
-        @objc func changed(_ picker: NSDatePicker) {
-            selection.wrappedValue = picker.dateValue
-        }
     }
 }
 
@@ -1174,23 +812,6 @@ struct LoadingLine: View {
     }
 }
 
-/// Something Miniphant itself notes between two turns of a conversation,
-/// such as who answers from here on: one small centred line, drawn as
-/// lightly as text gets, so the conversation reads on across it.
-struct QuietLine: View {
-    let text: String
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        MarkedText(text)
-            .text(.detail)
-            .foregroundStyle(theme.tertiary)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .frame(maxWidth: .infinity)
-    }
-}
-
 /// One direct sentence about what failed, under the thing that failed.
 struct ErrorLine: View {
     let message: String
@@ -1198,7 +819,7 @@ struct ErrorLine: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        MarkedText(message)
+        Text(message)
             .text(style)
             .foregroundStyle(theme.danger)
             .textSelection(.enabled)
@@ -1216,179 +837,6 @@ struct Line: View {
             .fill(theme.line)
             .frame(width: vertical ? Size.line : nil, height: vertical ? nil : Size.line)
             .accessibilityHidden(true)
-    }
-}
-
-// MARK: - Search
-
-/// What a search marks in the text it is shown over: every place its words
-/// stand and, when the search is at one of them, which.
-struct SearchMarks: Equatable {
-    let needle: String
-    /// The match the search is at, if it is in this text.
-    var current: Place?
-
-    /// A match in a text shown in several parts, such as the paragraphs of
-    /// a message: the part, and the match's place among that part's.
-    struct Place: Equatable {
-        var part = 0
-        let match: Int
-    }
-
-    /// Where `needle` stands in `text`, whatever its case and accents.
-    static func ranges(of needle: String, in text: String) -> [Range<String.Index>] {
-        var found: [Range<String.Index>] = []
-        var rest = text.startIndex..<text.endIndex
-        while !needle.isEmpty,
-            let range = text.range(
-                of: needle, options: [.caseInsensitive, .diacriticInsensitive], range: rest),
-            !range.isEmpty
-        {
-            found.append(range)
-            rest = range.upperBound..<text.endIndex
-        }
-        return found
-    }
-}
-
-private struct SearchMarksKey: EnvironmentKey {
-    static let defaultValue: SearchMarks? = nil
-}
-
-extension EnvironmentValues {
-    /// What the search of the pane marks in the text below here; `nil`
-    /// while nothing is searched for.
-    var searchMarks: SearchMarks? {
-        get { self[SearchMarksKey.self] }
-        set { self[SearchMarksKey.self] = newValue }
-    }
-}
-
-/// Text that shows what a search found in it: every match on the pressed
-/// fill, and the one the search is at in ink, as a primary button is drawn.
-/// No colour.
-struct MarkedText: View {
-    let text: AttributedString
-    let part: Int
-    @Environment(\.theme) private var theme
-    @Environment(\.searchMarks) private var marks
-
-    init(_ text: AttributedString, part: Int = 0) {
-        self.text = text
-        self.part = part
-    }
-
-    init(_ text: String, part: Int = 0) {
-        self.init(AttributedString(text), part: part)
-    }
-
-    var body: some View {
-        Text(marks.map(marked) ?? text)
-    }
-
-    private func marked(_ marks: SearchMarks) -> AttributedString {
-        let plain = String(text.characters)
-        // Every place is found in the text as it is, then marked in a copy.
-        var places: [Range<AttributedString.Index>] = []
-        var index = text.startIndex
-        var from = plain.startIndex
-        for range in SearchMarks.ranges(of: marks.needle, in: plain) {
-            let start = text.index(
-                index, offsetByCharacters: plain.distance(from: from, to: range.lowerBound))
-            index = text.index(start, offsetByCharacters: plain[range].count)
-            from = range.upperBound
-            places.append(start..<index)
-        }
-        var marked = text
-        for (match, place) in places.enumerated() {
-            if marks.current == SearchMarks.Place(part: part, match: match) {
-                marked[place].backgroundColor = theme.ink
-                marked[place].foregroundColor = theme.background
-            } else {
-                marked[place].backgroundColor = theme.fillPressed
-            }
-        }
-        return marked
-    }
-}
-
-/// The field a search of what a pane shows is typed into: a pill holding the
-/// words, how much was found, and the two ways through it. A search starts
-/// at the newest match, the one furthest down. Return and the upward button
-/// go on to the one before it, Shift-Return and the downward button come
-/// back, and Esc ends the search.
-struct SearchField: View {
-    @Environment(\.appLanguage) private var lang
-    @Binding var text: String
-    /// How many places the words stand in; `nil` while that is not known.
-    let total: Int?
-    /// The match the search is at, counted from 0 at the newest.
-    let current: Int?
-    /// Bumped to give the field the keyboard.
-    let focusRequests: Int
-    let onNext: () -> Void
-    let onPrevious: () -> Void
-    let onClose: () -> Void
-    @Environment(\.theme) private var theme
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        HStack(spacing: Space.x2) {
-            TextField(
-                lang.localized("Find"), text: $text,
-                prompt: Text(lang.localized("Find")).foregroundStyle(theme.tertiary)
-            )
-            .textFieldStyle(.plain)
-            .font(TextStyle.body.font())
-            .focused($focused)
-            .onSubmit(onNext)
-            .onKeyPress(.return, phases: .down) { press in
-                guard press.modifiers.contains(.shift) else { return .ignored }
-                onPrevious()
-                return .handled
-            }
-            .onExitCommand(perform: onClose)
-            .frame(width: Size.searchText)
-            // The widest count keeps the place, so the buttons stay where
-            // they are while the count changes.
-            Text("0000 of 0000")
-                .hidden()
-                .overlay(alignment: .trailing) { Text(count).fixedSize() }
-                .font(TextStyle.detail.font())
-                .monospacedDigit()
-                .foregroundStyle(theme.secondary)
-                .padding(.horizontal, Space.x6)
-                .accessibilityElement()
-                .accessibilityLabel(count)
-            Group {
-                IconButton(
-                    symbol: "chevron.up", label: lang.localized("Next match"), action: onNext)
-                IconButton(
-                    symbol: "chevron.down", label: lang.localized("Previous match"),
-                    action: onPrevious)
-            }
-            .disabled((total ?? 0) == 0)
-        }
-        .padding(.leading, Space.x14)
-        .padding(.trailing, Space.x2)
-        .padding(.vertical, Space.x2)
-        .background(theme.background, in: RoundedRectangle(cornerRadius: Radius.control))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.control).strokeBorder(
-                theme.line, lineWidth: Size.line)
-        )
-        .onAppear { focused = true }
-        .onChange(of: focusRequests) { focused = true }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(lang.localized("Find"))
-    }
-
-    /// What was found, in a few words; nothing before anything was typed.
-    private var count: String {
-        guard !text.isEmpty, let total else { return "" }
-        if total == 0 { return lang.localized("No matches") }
-        if let current { return "\(current + 1) of \(total)" }
-        return total == 1 ? "1 match" : "\(total) matches"
     }
 }
 
@@ -1438,38 +886,137 @@ private struct OverlayScrollers: NSViewRepresentable {
     }
 }
 
+/// Moves the AppKit scroll view that `ScrollerProbe` is in by a distance, which
+/// SwiftUI cannot, and tells of the user's own scrolling.
+@MainActor
+final class Scroller {
+    fileprivate weak var probe: NSView?
+    var onScroll: (() -> Void)?
+
+    /// Half of what is on show, for the keys that move by that much.
+    var half: CGFloat { (probe?.enclosingScrollView?.contentView.bounds.height ?? 0) / 2 }
+
+    /// Whether that moved anything: not where there is nothing left to scroll.
+    @discardableResult
+    func scroll(by distance: CGFloat) -> Bool {
+        guard let view = probe?.enclosingScrollView, let document = view.documentView else {
+            return false
+        }
+        let clip = view.contentView
+        // The title bar lies over the top of a view that reaches under it.
+        let least = -view.contentInsets.top
+        let most = max(
+            least, document.frame.height + view.contentInsets.bottom - clip.bounds.height)
+        // The document is flipped, as SwiftUI lays it out.
+        let y = min(max(least, clip.bounds.minY + distance), most)
+        // A rest of a point or two shows nothing new.
+        guard abs(y - clip.bounds.minY) >= Space.x4 else { return false }
+        clip.scroll(to: CGPoint(x: clip.bounds.minX, y: y))
+        view.reflectScrolledClipView(clip)
+        onScroll?()
+        return true
+    }
+}
+
+struct ScrollerProbe: NSViewRepresentable {
+    let scroller: Scroller
+
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.scroller = scroller
+        scroller.probe = probe
+        return probe
+    }
+
+    func updateNSView(_ probe: Probe, context: Context) {}
+
+    final class Probe: NSView {
+        weak var scroller: Scroller?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            NotificationCenter.default.removeObserver(self)
+            guard window != nil, let view = enclosingScrollView else { return }
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(scrolled),
+                name: NSScrollView.didLiveScrollNotification, object: view)
+        }
+
+        @objc private func scrolled() { scroller?.onScroll?() }
+    }
+}
+
 // MARK: - Codes
 
-/// A QR code for a camera to read. Dark on light in either theme: not every
-/// scanner reads a code that is light on dark.
+/// A QR code for a camera to read, black for a white ground in either theme:
+/// not every scanner reads a code that is light on dark.
 struct QRCode: View {
-    /// Rows of modules, true where one is dark; the quiet zone is not in them.
+    /// Rows of modules, true where one is dark. The quiet zone around them is
+    /// whoever draws the ground's.
     private let modules: [[Bool]]
-    /// The modules of quiet zone a scanner wants around a code.
-    private static let quiet = 4
+    @Environment(\.displayScale) private var scale
 
     init(text: String) {
         modules = qrModules(of: text)
     }
 
     var body: some View {
-        Canvas { context, size in
-            let side = size.width / CGFloat(modules.count + 2 * Self.quiet)
+        // Each module is a whole number of device pixels, or some would come
+        // out wider than others.
+        let count = CGFloat(max(1, modules.count))
+        let side = max(1, (Size.code * scale / count).rounded(.down)) / scale
+        Canvas { context, _ in
             // One path for all of them, so neighbours leave no seam.
             var dark = Path()
             for (y, row) in modules.enumerated() {
                 for (x, module) in row.enumerated() where module {
                     dark.addRect(
                         CGRect(
-                            x: CGFloat(x + Self.quiet) * side, y: CGFloat(y + Self.quiet) * side,
-                            width: side, height: side))
+                            x: CGFloat(x) * side, y: CGFloat(y) * side, width: side, height: side))
                 }
             }
-            context.fill(dark, with: .color(Theme.light.ink))
+            context.fill(dark, with: .color(.black))
         }
-        .background(Theme.light.background)
-        .frame(width: Size.code, height: Size.code)
-        .accessibilityLabel("QR code")
+        .frame(width: side * count, height: side * count)
+        .accessibilityLabel(L10n.now.t("QR code", "QRコード"))
+    }
+}
+
+// MARK: - Connecting
+
+/// What a machine or a device is, large, on a tile.
+struct Badge: View {
+    let icon: String
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Icon(icon, size: 28)
+            .foregroundStyle(theme.ink)
+            .frame(width: Size.badge, height: Size.badge)
+            .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.panel))
+    }
+}
+
+/// Six digits that two screens show, in two groups of three.
+struct Digits: View {
+    let number: String
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: Space.x16) {
+            ForEach(Array(number.split(separator: " ").enumerated()), id: \.offset) { _, group in
+                Text(group)
+            }
+        }
+        .font(.system(size: 44, weight: .semibold))
+        .monospacedDigit()
+        .tracking(1.8)
+        .foregroundStyle(theme.ink)
+        .frame(height: 52)
+        .fixedSize()
+        // One digit after the other, as they are compared.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(number.map(String.init).joined(separator: " "))
     }
 }
 
@@ -1558,7 +1105,7 @@ struct ConfirmSheet: View {
     var body: some View {
         SheetFrame(title: title, message: message, width: Size.dialog) {
         } actions: {
-            Button(lang.localized("Cancel")) { dismiss() }
+            Button(lang.t("Cancel", "キャンセル")) { dismiss() }
                 .buttonStyle(.pill)
                 .keyboardShortcut(.cancelAction)
             Button(confirm) {

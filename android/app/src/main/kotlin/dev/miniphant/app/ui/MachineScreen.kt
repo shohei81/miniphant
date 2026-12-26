@@ -1,0 +1,222 @@
+package dev.miniphant.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import dev.miniphant.app.HubRepository
+import dev.miniphant.app.MachineState
+import dev.miniphant.app.R
+import dev.miniphant.app.SessionKey
+import dev.miniphant.app.age
+import dev.miniphant.app.SshSignIn
+import dev.miniphant.app.describeStatus
+import dev.miniphant.app.reached
+import dev.miniphant.app.folderName
+import dev.miniphant.app.shortPath
+import dev.miniphant.app.state
+import uniffi.mphant_ffi.HubException
+import uniffi.mphant_ffi.StartOptions
+import uniffi.mphant_ffi.Route
+import uniffi.mphant_ffi.Status
+
+/** How many of the folders used last a machine's page lists. */
+private const val FOLDERS_SHOWN = 5
+
+/** Where the rows of a machine's page lead. */
+class MachineWays(
+    val opened: (SessionKey) -> Unit,
+    val newSession: (folder: String) -> Unit,
+    /** To add the machine anew in place of this one; over SSH when it is reached that way. */
+    val connectAgain: () -> Unit,
+    val back: () -> Unit,
+)
+
+/** One machine: what is wrong with it, how it is reached, a shell on it, the folders used last, and what this phone keeps of it. */
+@Composable
+fun MachineScreen(hubs: HubRepository, machine: MachineState?, ways: MachineWays) {
+    if (machine == null) {
+        LaunchedEffect(Unit) { ways.back() }
+        return
+    }
+    val commands = rememberCommands()
+    var renaming by rememberSaveable { mutableStateOf(false) }
+    var removing by rememberSaveable { mutableStateOf(false) }
+    var checking by rememberSaveable { mutableStateOf(false) }
+    var answered by remember(machine.id) { mutableLongStateOf(-1L) }
+
+    var options by remember(machine.id) { mutableStateOf<StartOptions?>(null) }
+    LaunchedEffect(machine.id, machine.controllable) {
+        if (!machine.controllable) return@LaunchedEffect
+        try {
+            options = hubs.startOptions(machine.id)
+        } catch (_: HubException) {
+            // The page does without its folders.
+        }
+    }
+
+    val reached = machine.reached(LocalResources.current)
+    Page(top = { DetailBar(machine.name, ways.back, second = machine.state(LocalResources.current)) }, commands = commands) { padding ->
+        Form(padding) {
+            Trouble(machine, ways)
+            SettingsGroup(label = null) {
+                row {
+                    SettingsRow(
+                        stringResource(R.string.check_connection),
+                        icon = R.drawable.ic_activity,
+                        second = if (answered >= 0) stringResource(R.string.check_answered, answered) else null,
+                        enabled = machine.on && !machine.pairAgain,
+                        onClick = { checking = true },
+                    )
+                }
+                if (reached != null) row { ReachedRow(machine, reached, hubs.sshOf(machine.id), ways.connectAgain) }
+                row {
+                    SettingsRow(
+                        stringResource(R.string.machine_shell),
+                        icon = R.drawable.ic_square_terminal,
+                        enabled = machine.controllable && !commands.busy,
+                        onClick = {
+                            commands.send {
+                                val shell = hubs.newSession(machine.id, "~", harness = null, viewport = null, vim = false)
+                                ways.opened(SessionKey(machine.id, shell))
+                            }
+                        },
+                    )
+                }
+            }
+            val known = options
+            val recent = known?.folders.orEmpty().filter { it.usedAt != null }.take(FOLDERS_SHOWN)
+            if (known != null && recent.isNotEmpty()) {
+                SettingsGroup(stringResource(R.string.recent_folders)) {
+                    for (folder in recent) {
+                        row {
+                            FolderCell(folder.path, known.home, folder.usedAt, isRepo(machine, folder.path), { ways.newSession(folder.path) }) {
+                                EndIcon(R.drawable.ic_plus)
+                            }
+                        }
+                    }
+                }
+            }
+            SettingsGroup(stringResource(R.string.this_machine), footer = stringResource(R.string.remove_hint)) {
+                row { SettingsRow(stringResource(R.string.rename), icon = R.drawable.ic_pencil, onClick = { renaming = true }) {} }
+                row { SettingsRow(stringResource(R.string.remove_machine), icon = R.drawable.ic_trash_2, danger = true, onClick = { removing = true }) }
+            }
+        }
+    }
+
+    if (checking) {
+        CheckSheet(machine, hubs, onAnswered = { answered = it }, onDismiss = { checking = false })
+    }
+    if (renaming) {
+        RenameDialog(
+            machine,
+            onRename = {
+                hubs.rename(machine.id, it)
+                renaming = false
+            },
+            onDismiss = { renaming = false },
+        )
+    }
+    if (removing) {
+        ConfirmDialog(
+            title = stringResource(R.string.remove_title, machine.name),
+            text = stringResource(R.string.remove_machine_body),
+            confirm = stringResource(R.string.remove),
+            onConfirm = {
+                hubs.remove(machine.id)
+                ways.back()
+            },
+            onDismiss = { removing = false },
+        )
+    }
+}
+
+/** How the machine is reached now; over SSH, how it is signed in to, which can be changed. */
+@Composable
+private fun ReachedRow(machine: MachineState, reached: String, ssh: SshSignIn?, onSsh: () -> Unit) {
+    SettingsRow(
+        stringResource(R.string.reached_how),
+        icon = R.drawable.ic_waypoints,
+        value = reached,
+        second = when {
+            ssh != null -> stringResource(R.string.ssh_where, ssh.user, ssh.host, ssh.port)
+            (machine.route as? Route.Peer)?.relayed == true -> stringResource(R.string.route_relay_hint)
+            else -> null
+        },
+        onClick = if (ssh != null) onSsh else null,
+    )
+}
+
+/** What keeps the machine from being used, in a sentence, and the button that helps where one does. */
+@Composable
+private fun Trouble(machine: MachineState, ways: MachineWays) {
+    val status = machine.status
+    if (!machine.on || (status is Status.Connecting && !machine.pairAgain)) return
+    if (status is Status.Connected) {
+        if (machine.readOnly) FormText(stringResource(R.string.machine_read_only))
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(Theme.space.x12)) {
+        FormText(machine.describeStatus(LocalResources.current), problem = true)
+        when {
+            status is Status.HubStopped -> PillButton(stringResource(R.string.start_hub), ways.connectAgain, kind = ButtonKind.Primary, small = true)
+            // Not for a certificate that changed: that needs a look at the machine first.
+            machine.pairAgain || status is Status.Rejected || status is Status.HostKeyChanged || status is Status.SignInRefused ->
+                PillButton(stringResource(R.string.connect_again), ways.connectAgain, kind = ButtonKind.Primary, small = true)
+        }
+    }
+}
+
+/** Whether a session of the machine in [path] said that it is a repository. */
+fun isRepo(machine: MachineState, path: String): Boolean = machine.sessions.any { it.cwd == path && it.repo != null }
+
+/** A folder of a machine as a row of a card: its name, where it is, and when it was used. */
+@Composable
+fun FolderCell(path: String, home: String, usedAt: ULong?, repo: Boolean, onClick: () -> Unit, end: @Composable () -> Unit) {
+    val short = shortPath(path, home)
+    val parent = short.substringBeforeLast('/', "").ifEmpty { "/" }.takeIf { short != "~" && short != "/" }
+    val age = usedAt?.let { LocalResources.current.age(System.currentTimeMillis() / 1000 - it.toLong()) }
+    SettingsRow(
+        folderName(short),
+        icon = if (repo) R.drawable.ic_folder_git_2 else R.drawable.ic_folder,
+        second = listOfNotNull(parent, age).joinToString(" · ").ifEmpty { null },
+        secondLines = 1,
+        onClick = onClick,
+        control = end,
+    )
+}
+
+@Composable
+private fun RenameDialog(machine: MachineState, onRename: (String?) -> Unit, onDismiss: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf(machine.localName.orEmpty()) }
+    Sheet(
+        title = stringResource(R.string.rename_title),
+        onDismiss = onDismiss,
+        buttons = {
+            PillButton(stringResource(R.string.cancel), onDismiss, Modifier.weight(1f))
+            PillButton(
+                stringResource(R.string.save),
+                onClick = { onRename(name.trim().ifEmpty { null }) },
+                Modifier.weight(1f),
+                kind = ButtonKind.Primary,
+            )
+        },
+    ) {
+        Field(
+            value = name,
+            onValueChange = { name = it },
+            label = stringResource(R.string.machine_name),
+            hint = stringResource(R.string.rename_hint),
+            placeholder = machine.hubName,
+        )
+    }
+}

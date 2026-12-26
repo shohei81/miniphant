@@ -28,7 +28,8 @@ impl Home {
             .env("HOME", &self.dir)
             .env("CARGO_HOME", cargo_home())
             .env("RUSTUP_HOME", rustup_home())
-            .env("HERDR_SOCKET_PATH", self.dir.join("herdr.sock"))
+            .env_remove("MPHANT_SESSION")
+            .env_remove("MPHANT_TERMINAL_SOCKET")
             .stdin(std::process::Stdio::null())
             .output()
             .unwrap()
@@ -55,29 +56,15 @@ impl Drop for Home {
     }
 }
 
-/// Every command the usage lists, each as the words that name it: `login`,
-/// `bot new`, `connector sign-in`, …
-fn commands(usage: &str) -> Vec<Vec<String>> {
-    let mut commands = Vec::new();
-    for line in usage.lines().skip(1) {
+/// Every command the usage lists.
+fn commands(usage: &str) -> Vec<&str> {
+    usage
+        .lines()
+        .skip(1)
         // Commands are indented by two spaces, their descriptions by more.
-        let Some(line) = line.strip_prefix("  ").filter(|l| !l.starts_with(' ')) else {
-            continue;
-        };
-        let synopsis = line.split("  ").next().unwrap();
-        for alternative in synopsis.split(" | ") {
-            let words: Vec<String> = alternative
-                .split_whitespace()
-                .take_while(|w| w.chars().all(|c| c.is_ascii_lowercase() || c == '-'))
-                .take_while(|w| !w.starts_with('-'))
-                .map(str::to_owned)
-                .collect();
-            if !words.is_empty() && !commands.contains(&words) {
-                commands.push(words);
-            }
-        }
-    }
-    commands
+        .filter_map(|line| line.strip_prefix("  ").filter(|l| !l.starts_with(' ')))
+        .filter_map(|line| line.split_whitespace().next())
+        .collect()
 }
 
 /// Runs `args`, which misuse a command, and returns what it said: on
@@ -93,14 +80,7 @@ fn misused(home: &Home, args: &[&str]) -> String {
 #[test]
 fn a_misused_listing_shows_its_own_usage_and_why() {
     let home = Home::new("misuse-lists");
-    for command in [
-        "status",
-        "sessions",
-        "inbox",
-        "bots",
-        "notices",
-        "approvals",
-    ] {
+    for command in ["status", "sessions", "inbox", "notices", "usage"] {
         let said = misused(&home, &[command, "--yaml"]);
         let mut lines = said.lines();
         assert_eq!(
@@ -116,7 +96,7 @@ fn a_misused_listing_shows_its_own_usage_and_why() {
             lines.all(|l| l.starts_with(&" ".repeat(20))),
             "{command}: {said}"
         );
-        assert!(!said.contains("login <link>"), "{said}");
+        assert!(!said.contains("login [link]"), "{said}");
 
         let said = misused(&home, &[command, "now"]);
         assert!(
@@ -144,104 +124,41 @@ fn a_misused_command_says_why_with_its_own_lines() {
     let home = Home::new("misuse");
     let first_line = |args: &[&str]| misused(&home, args).lines().next().unwrap().to_owned();
     for (args, said) in [
-        (&["login"][..], "mph login: missing <link>"),
+        (&["login", "a", "b"][..], "mph login: unexpected `b`"),
+        (&["login", "--fast"], "mph login: unknown option `--fast`"),
         (&["read"], "mph read: missing <session>"),
+        (&["read", "3", "many"], "mph read: lines must be a number"),
+        (&["read", "3", "4", "5"], "mph read: unexpected `5`"),
         (
-            &["read", "w1:p1", "many"],
-            "mph read: lines must be a number",
-        ),
-        (&["read", "w1:p1", "4", "5"], "mph read: unexpected `5`"),
-        (
-            &["read", "w1:p1", "--yaml"],
+            &["read", "3", "--yaml"],
             "mph read: unknown option `--yaml`",
         ),
         (
-            &["read", "w1:p1", "--json", "4", "--json"],
+            &["read", "3", "--json", "4", "--json"],
             "mph read: unexpected `--json`",
         ),
         (&["read", "--json"], "mph read: missing <session>"),
         (&["notify"], "mph notify: missing <title>"),
         (&["notify", "--json"], "mph notify: missing <title>"),
-        (&["keys", "w1:p1"], "mph keys: missing <key>"),
-        (&["prompt", "w1:p1"], "mph prompt: missing <text>"),
-        (&["approve", "first"], "mph approve: not an approval number"),
-        (&["deny"], "mph deny: missing <id>"),
-        (
-            &["voice", "openai", "gpt"],
-            "mph voice: give a provider, a model and a voice, or `off`",
-        ),
-        (&["bot", "new", "pal"], "mph bot new: missing <engine>"),
-        (
-            &["bot", "new", "pal", "--role"],
-            "mph bot new: --role needs a value",
-        ),
-        (
-            &["bot", "new", "pal", "codex", "--fast", "yes"],
-            "mph bot new: unknown option `--fast`",
-        ),
-        (
-            &["bot", "engine", "pal", "codex", "--cwd", "."],
-            "mph bot engine: the only option is --model M",
-        ),
-        (&["bot", "stop"], "mph bot stop: missing <name>"),
-        (
-            &["bot", "browser", "pal"],
-            "mph bot browser: say --watch DIR, --take-over or --forget",
-        ),
-        (
-            &["bot", "browser", "pal", "--frames", "x"],
-            "mph bot browser: --frames needs a number",
-        ),
-        (
-            &["bot", "skills", "add", "pal", "--force"],
-            "mph bot skills add: name the skills to add",
-        ),
-        (
-            &["bot", "import", "pal.zip", "--keep"],
-            "mph bot import: unknown option `--keep`",
-        ),
-        (
-            &["bot", "memory", "pal", "--wipe"],
-            "mph bot memory: give --edit, --set <file>, or nothing to read",
-        ),
-        (
-            &["user", "--set"],
-            "mph user: give --edit, --set <file>, or nothing to read",
-        ),
-        (
-            &["routine", "add", "pal", "tea", "--every"],
-            "mph routine add: --every needs a value",
-        ),
-        (
-            &["connector", "remove", "mail", "--now"],
-            "mph connector remove: the only option is --forget",
-        ),
-        (
-            &["connector", "remove", "mail", "--forget", "x"],
-            "mph connector remove: the only option is --forget",
-        ),
-        (&["bot"], "mph bot: say which one"),
-        (&["bot", "fly"], "mph bot: there is no command `bot fly`"),
+        (&["keys", "3"], "mph keys: missing <key>"),
+        (&["prompt", "3"], "mph prompt: missing <text>"),
+        (&["new", "--fast"], "mph new: unknown option `--fast`"),
+        (&["new", "codex", "--text"], "mph new: --text needs a value"),
+        (&["new", "codex", ".", "x"], "mph new: unexpected `x`"),
+        (&["attach"], "mph attach: missing <session>"),
+        (&["attach", "3", "4"], "mph attach: unexpected `4`"),
+        (&["attach", "--now"], "mph attach: unknown option `--now`"),
+        (&["close"], "mph close: missing <session>"),
+        (&["rename"], "mph rename: missing <session>"),
+        (&["stop"], "mph stop: missing <session>"),
+        (&["commands"], "mph commands: missing <session>"),
+        (&["commands", "3", "4"], "mph commands: unexpected `4`"),
+        (&["files"], "mph files: missing <session>"),
+        (&["files", "3", "a", "b"], "mph files: unexpected `b`"),
+        (&["diff", "3", "last"], "mph diff: turn must be a number"),
     ] {
         assert_eq!(first_line(args), said, "{args:?}");
     }
-
-    // Both ways of making a bot, and nothing else.
-    let said = misused(&home, &["bot", "new", "pal"]);
-    assert!(
-        said.contains("  bot new <name> [engine] --role R"),
-        "{said}"
-    );
-    assert!(
-        said.contains("  bot new <name> <engine> [--model M]"),
-        "{said}"
-    );
-    assert!(!said.contains("bot stop"), "{said}");
-
-    // Half a command shows the commands it begins.
-    let said = misused(&home, &["connector"]);
-    assert!(said.contains("  connector add <name>"), "{said}");
-    assert!(!said.contains("  connectors "), "{said}");
 
     assert_eq!(
         misused(&home, &["fly"]),
@@ -255,16 +172,26 @@ fn a_misused_command_says_why_with_its_own_lines() {
 #[test]
 fn a_well_formed_command_without_a_hub_fails_but_is_no_misuse() {
     let home = Home::new("no-hub");
-    for args in [
-        &["bots", "--json"][..],
-        &["sessions", "--json"],
-        &["approvals", "--json"],
-    ] {
+    for args in [&["sessions", "--json"][..], &["new"], &["diff", "3"]] {
         let output = home.run(args);
         assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
         let said = String::from_utf8_lossy(&output.stderr);
         assert!(said.starts_with("mph: not logged in"), "{args:?}: {said}");
         assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn showing_a_session_needs_a_terminal() {
+    let home = Home::new("no-tty");
+    for args in [&["attach", "3"][..], &["new", "--attach"]] {
+        let output = home.run(args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            said.starts_with("mph: attaching needs a terminal"),
+            "{said}"
+        );
     }
 }
 
@@ -275,23 +202,16 @@ fn help_after_any_command_shows_the_usage_and_writes_nothing() {
     assert!(usage.status.success());
     let usage = String::from_utf8(usage.stdout).unwrap();
     let commands = commands(&usage);
-    for expected in [
-        &["login"][..],
-        &["bot", "new"],
-        &["connector", "sign-in"],
-        &["deny"],
-    ] {
-        assert!(commands.iter().any(|c| c == expected), "{commands:?}");
+    for expected in ["login", "new", "attach", "usage"] {
+        assert!(commands.contains(&expected), "{commands:?}");
     }
-    for command in &commands {
-        let words: Vec<&str> = command.iter().map(String::as_str).collect();
-        let asked = [
-            [&words[..], &["--help"]].concat(),
-            [&words[..], &["-h"]].concat(),
-            [&words[..], &["pal", "--help"]].concat(),
-        ];
-        for args in asked {
-            let output = home.run(&args);
+    for command in commands {
+        for args in [
+            &[command, "--help"][..],
+            &[command, "-h"],
+            &[command, "3", "--help"],
+        ] {
+            let output = home.run(args);
             assert!(output.status.success(), "{args:?}: {output:?}");
             assert_eq!(String::from_utf8_lossy(&output.stdout), usage, "{args:?}");
             assert!(!home.mphant().exists(), "{args:?} wrote to the home");

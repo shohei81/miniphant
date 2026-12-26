@@ -1,0 +1,31 @@
+# omp 19.8.14: Insert mode, idle
+reads Insert, input 8-9
+holds [null,{"about":["5%"]}]
+cursor 9 3 bar
+alternate false
+title π > work
+---
+
+       ████████████
+          ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+          ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+          ▒▒  ██                  █
+              ██       v19.8.14
+
+
+ π > INSERT > 🗑 …/work ▶─5%─────────╎─┃─200K─
+╰─               ⇧⇥ to change thinking effort
+
+
+
+
+
+
+
+
+
+
+
+
+
+

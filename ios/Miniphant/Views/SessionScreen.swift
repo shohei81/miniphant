@@ -2,209 +2,428 @@ import HubSession
 import MphantFFI
 import SwiftUI
 
-/// A session: its conversation where the hub follows one, else its terminal
-/// as text, and in both a way to answer what it asks. The pane icon in the
-/// top bar pushes the right pane's screen.
-struct SessionScreen: View {
+/// One of a session's screens: its conversation or, for a shell, its
+/// terminal; and what is pushed over it.
+struct SessionPage: View {
     let model: AppModel
     let machine: HubSession
     let session: Session
-    @ViewState private var draft = ""
-    @ViewState private var failure: String?
+    let screen: Screen
+    /// Kept from when the page came up: on its way out it must not open the
+    /// session once more.
+    @ViewState private var open: OpenSession?
+
+    private struct InSight: Equatable {
+        let session: Session
+        let active: Bool
+        let connected: Bool
+    }
+
+    private var ref: SessionRef { SessionRef(machine: machine.id, session: session.id) }
+    private var connected: Bool { machine.state == .connected }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if session.chat {
-                ChatColumn(
-                    chat: machine.sessionChat(for: session.id),
-                    running: session.state == .working,
-                    empty: "Nothing said in this session yet"
-                ) {
-                    waiting
+        Group {
+            if let open {
+                switch screen {
+                case .session where session.chat:
+                    ConversationPage(model: model, machine: machine, session: session, open: open)
+                case .execution:
+                    ExecutionPage(
+                        machine: machine, session: session,
+                        chat: machine.sessionChat(for: session.id)
+                    )
+                case .files:
+                    FilesView(machine: machine, session: session)
+                case .changes:
+                    DiffView(machine: machine, session: session)
+                default:
+                    SessionTerminalPage(model: model, machine: machine, session: session, open: open)
                 }
-                .task(id: machine.state == .connected) { await machine.follow(session: session.id) }
-                .onDisappear { machine.leave(session: session.id) }
             } else {
-                TerminalText(machine: machine, session: session)
-                waiting.padding(.horizontal, Space.x16)
-                KeyRow(machine: machine, session: session)
+                Color.clear
             }
-            if let failure { ErrorLine(text: failure).padding(.horizontal, Space.x16) }
-            Composer(
-                placeholder: "Message \(session.agent)", text: $draft,
-                running: session.state == .working,
-                enabled: machine.control && machine.state == .connected,
-                onSend: send,
-                onStop: { press(["esc"]) }
+        }
+        .environment(\.readsFile) { path in
+            try await machine.download(session: session.id, path: path)
+        }
+        .environment(\.agentWaits, session.status == .blocked)
+        .onAppear { if open == nil { open = model.open(ref, on: machine) } }
+        .task(id: connected) { if session.chat { await machine.follow(session: session.id) } }
+        .task(id: InSight(session: session, active: model.active, connected: connected)) {
+            if model.active { machine.seen(session: session.id) }
+        }
+    }
+}
+
+/// Everything that can be done with a session, behind the dots of its header.
+struct SessionMenu: View {
+    let model: AppModel
+    let machine: HubSession
+    let session: Session
+    let dialogs: SessionDialogs
+    /// Looks for words in the conversation, where it is in front.
+    var search: (@MainActor @Sendable () -> Void)?
+
+    var body: some View {
+        let ref = SessionRef(machine: machine.id, session: session.id)
+        let controls = machine.control && machine.state == .connected
+        Menu {
+            if session.chat {
+                Button("Terminal", symbol: .squareTerminal) { model.path.append(.terminal(ref)) }
+                let messages = machine.sessionChat(for: session.id).messages
+                Button { model.path.append(.execution(ref)) } label: {
+                    Text("Execution")
+                    // Nothing to count until the conversation was read.
+                    if !messages.isEmpty { Text(verbatim: stepCount(messages)) }
+                    Image(menu: .activity)
+                }
+            }
+            Button("Files", symbol: .folder) { model.path.append(.files(ref)) }
+            Button { model.path.append(.changes(ref)) } label: {
+                Text("Changes")
+                if let changes = session.changes, changes.files > 0 {
+                    Text(verbatim: "+\(changes.added) −\(changes.removed)")
+                }
+                Image(menu: .fileDiff)
+            }
+            Button("New shell here", symbol: .plus) {
+                guard let folder = session.cwd else { return }
+                dialogs.run { try await model.openShell(in: folder, on: machine) }
+            }
+            .disabled(!controls || session.cwd == nil)
+            Section {
+                if let search { Button("Search", symbol: .search, action: search) }
+                Button("Rename", symbol: .pencil) { dialogs.rename(session, on: machine) }
+                    .disabled(!controls)
+                if session.status == .working {
+                    Button("Stop", symbol: .circleStop) {
+                        dialogs.run { try await machine.stop(session: session.id) }
+                    }
+                    .disabled(!controls)
+                }
+                Button("Close", symbol: .x, role: .destructive) {
+                    dialogs.close(session, on: machine)
+                }
+                .disabled(!controls)
+            }
+        } label: {
+            IconSpot(symbol: .ellipsis)
+        }
+        .plainMenu()
+        .accessibilityLabel("Actions for \(session.name)")
+    }
+}
+
+/// Asks for a session's new name, or whether to end it, and says what went
+/// wrong; one for each screen that offers that.
+@MainActor
+@Observable
+final class SessionDialogs {
+    fileprivate struct Target {
+        let machine: HubSession
+        let session: Session
+    }
+
+    fileprivate var renamed: Target?
+    fileprivate var closed: Target?
+    fileprivate var name = ""
+    var failure: String?
+
+    func rename(_ session: Session, on machine: HubSession) {
+        name = session.name
+        renamed = Target(machine: machine, session: session)
+    }
+
+    func close(_ session: Session, on machine: HubSession) {
+        closed = Target(machine: machine, session: session)
+    }
+
+    func run(_ action: @escaping @MainActor () async throws -> Void) {
+        Task {
+            do {
+                try await action()
+                failure = nil
+            } catch {
+                failure = error.userMessage
+            }
+        }
+    }
+}
+
+private struct SessionDialogsModifier: ViewModifier {
+    @Bindable var dialogs: SessionDialogs
+    let ended: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Rename session", isPresented: isSet(\.renamed)) {
+                TextField("Name", text: $dialogs.name)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") {
+                    guard let target = dialogs.renamed else { return }
+                    let name = dialogs.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    dialogs.run {
+                        try await target.machine.rename(
+                            session: target.session.id, to: name.isEmpty ? nil : name)
+                    }
+                }
+            } message: {
+                Text("Leave empty to use the folder’s name.")
+            }
+            .confirmationDialog(
+                "Close \(dialogs.closed?.session.name ?? "")?", isPresented: isSet(\.closed),
+                titleVisibility: .visible
             ) {
-                TurnControls(machine: machine, session: session, failure: $failure)
+                Button("Close session", role: .destructive) {
+                    guard let target = dialogs.closed else { return }
+                    dialogs.run {
+                        try await target.machine.close(session: target.session.id)
+                        ended()
+                    }
+                }
+            } message: {
+                Text("Its terminal and everything running in it ends.")
+            }
+    }
+
+    private func isSet(
+        _ target: ReferenceWritableKeyPath<SessionDialogs, SessionDialogs.Target?>
+    ) -> Binding<Bool> {
+        Binding(
+            get: { dialogs[keyPath: target] != nil },
+            set: { if !$0 { dialogs[keyPath: target] = nil } })
+    }
+}
+
+extension View {
+    func sessionDialogs(_ dialogs: SessionDialogs, ended: @escaping () -> Void = {}) -> some View {
+        modifier(SessionDialogsModifier(dialogs: dialogs, ended: ended))
+    }
+}
+
+/// The conversation has the screen; under it what the agent asks, or the
+/// composer.
+private struct ConversationPage: View {
+    let model: AppModel
+    let machine: HubSession
+    let session: Session
+    let open: OpenSession
+    @ViewState private var dialogs = SessionDialogs()
+    @ViewState private var step: OpenedStep?
+    @ViewState private var showsAgent = false
+    @ViewState private var typing = false
+    @ViewState private var room = CGSize.zero
+    @Environment(\.ground) private var ground
+
+    private var ref: SessionRef { open.ref }
+    private var live: LiveTerminal { open.live }
+    private var reader: QuestionReader { model.reader(for: ref) }
+    private var connected: Bool { machine.state == .connected }
+    private var controls: Bool { machine.control && connected }
+
+    var body: some View {
+        sheets
+            .task(id: [session.status == .blocked, connected]) {
+                guard session.status == .blocked else { return reader.forget() }
+                if connected { await reader.read(session.id, on: machine) }
+            }
+            // Between two screens an agent shows no field for a moment.
+            .task(id: fieldIsGone) {
+                open.lost = false
+                guard fieldIsGone else { return }
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { open.lost = true }
+            }
+            // Put away, it stays away only as long as the agent shows it.
+            .onChange(of: dialog == nil) {
+                open.hidesDialog = false
+                open.wantsDialog = false
+                typing = false
+            }
+            .sensoryFeedback(.success, trigger: reader.answers.count)
+            .sensoryFeedback(.warning, trigger: session.status) { _, now in now == .blocked }
+    }
+
+    private var sheets: some View {
+        page
+            .sheet(item: $step) { step in
+                let steps = machine.sessionChat(for: session.id).messages
+                if let message = steps.first(where: { $0.seq == step.id }) {
+                    StepSheet(machine: machine, session: session.id, step: message)
+                }
+            }
+            .sheet(isPresented: $showsAgent) {
+                AgentSettings(
+                    machine: machine, session: session, about: live.state?.agent?.about ?? [],
+                    run: run)
+            }
+            // On a view of its own, so that it can follow the agent's sheet.
+            .background { Color.clear.sheet(isPresented: sheetShown) { sheet } }
+    }
+
+    private var page: some View {
+        VStack(spacing: Space.x8) {
+            if !connected {
+                ConnectionLine(
+                    state: model.stateText(of: machine), connecting: machine.state == .connecting)
+            }
+            ConversationView(
+                session: session, chat: machine.sessionChat(for: session.id), search: open.search,
+                activity: live.state?.agent?.activity, opensSteps: model.preferences.opensSteps,
+                answers: reader.answers,
+                openStep: { step = OpenedStep(id: $0.seq) }
+            ) {
+                if model.preferences.showsLive {
+                    LiveCard(
+                        live: live, fontSize: model.preferences.terminalFontSize,
+                        width: room.width - 2 * Space.x16)
+                }
+            }
+            if let failure = dialogs.failure {
+                ErrorLine(text: failure).padding(.horizontal, Space.x16)
+            }
+            if showsCard {
+                card
+            } else {
+                ComposerView(
+                    model: model, machine: machine, session: session, draft: model.draft(for: ref),
+                    about: live.state?.agent?.about ?? [], send: send, run: run,
+                    stop: { dialogs.run { try await machine.stop(session: session.id) } },
+                    openAgent: { showsAgent = true })
             }
         }
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                TwoLineTitle(name: session.name, detail: session.headerDetail(machine: machine.name))
-            }
-            if machine.showsFiles || session.chat {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink(value: Screen.pane(SessionRef(machine: machine.id, session: session.id))) {
-                        Image(systemName: "sidebar.right")
+            HeaderItem(.topBarTrailing) {
+                Capsules {
+                    IconButton(.squareTerminal, "Terminal") { model.path.append(.terminal(ref)) }
+                    SessionMenu(model: model, machine: machine, session: session, dialogs: dialogs) {
+                        open.search.isOpen = true
                     }
-                    .accessibilityLabel("Terminal, files and changes")
                 }
             }
         }
+        .page {
+            PageTitle(agent: session.agent, name: session.name, detail: session.headerDetail)
+        }
+        .sessionDialogs(dialogs) { model.path = [] }
+        .measuresTerminal(live, fontSize: model.preferences.terminalFontSize, room: $room)
+        .showsLive(
+            open, colors: ground.terminal, connected: connected,
+            renewals: model.renewals[machine.id] ?? 0)
+        .onAppear { live.fit(false) }
     }
 
-    /// The question the session waits on, while it does.
+    private var card: some View {
+        ScrollView {
+            QuestionCard(
+                machine: machine, session: session, reader: reader,
+                showsScreen: {
+                    if dialog == nil {
+                        model.path.append(.terminal(ref))
+                    } else {
+                        open.wantsDialog = true
+                    }
+                }
+            )
+            .padding(Space.x16)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: room.height * 0.65)
+        .fixedSize(horizontal: false, vertical: true)
+        .panel()
+        .padding(.horizontal, Space.x16)
+        .padding(.bottom, Space.x8)
+    }
+
+    // MARK: - The agent's own dialogs
+
+    private var fieldIsGone: Bool {
+        guard let state = live.state else { return false }
+        return state.input == nil && session.agent != nil && session.status != .working
+    }
+
+    /// What the agent opened in place of its text field.
+    private var dialog: AgentView.Dialog? {
+        AgentView.dialog(live.state, lost: open.lost && fieldIsGone)
+    }
+
+    /// Whether the card stands in the composer's place: a question is up.
+    private var showsCard: Bool { session.status == .blocked && !reader.isAnswered }
+
+    private var sheetShown: Binding<Bool> {
+        Binding(
+            get: {
+                guard dialog != nil, !open.hidesDialog, !showsAgent, step == nil else { return false }
+                return showsCard ? open.wantsDialog : true
+            },
+            set: { shown in
+                guard !shown else { return }
+                typing = false
+                if showsCard { open.wantsDialog = false } else { open.hidesDialog = true }
+            })
+    }
+
     @ViewBuilder
-    private var waiting: some View {
-        if session.state == .blocked {
-            QuestionCard(machine: machine, session: session)
+    private var sheet: some View {
+        @Bindable var preferences = model.preferences
+        if let dialog {
+            AgentSheet(
+                live: live, title: session.runs, agent: session.agent, dialog: dialog,
+                height: room.height, controls: controls, keys: RowKey.dialog,
+                fontSize: $preferences.terminalFontSize,
+                typing: Binding(get: { typing }, set: { typing = $0 && machine.control }),
+                touched: claim, close: { sheetShown.wrappedValue = false })
         }
     }
 
-    /// Submits the field to the agent; the text stays when it did not go.
+    // MARK: - Sending
+
+    /// Who uses the terminal from here has it in this phone's size; who only
+    /// reads along leaves it to the desktop.
+    private func claim() {
+        if machine.control, !model.preferences.terminalKeepsSize { live.fit(true) }
+    }
+
+    /// Submits the message to the agent; it stays in the field when it did
+    /// not go.
     private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        if session.state == .blocked {
-            failure = "It is asking something first. Answer it, then send."
-            return
-        }
-        draft = ""
-        Task {
-            do {
-                try await machine.prompt(text, session: session.id)
-                failure = nil
-            } catch {
-                draft = text
-                failure = error.userMessage
-            }
+        let draft = model.draft(for: ref)
+        guard draft.isReady else { return }
+        let (sent, text) = (draft.attachments, draft.text)
+        submit(draft.message) { draft.clear(sent: sent, text: text) }
+    }
+
+    private func run(_ command: AgentCommand) {
+        let draft = model.draft(for: ref)
+        let written = AgentView.isCommand(draft.text) ? draft.text : nil
+        submit(command.name) {
+            if let written { draft.clear(sent: [], text: written) }
         }
     }
 
-    private func press(_ keys: [String]) {
-        Task {
-            do {
-                try await machine.press(keys, session: session.id)
-                failure = nil
-            } catch {
-                failure = error.userMessage
-            }
+    private func submit(_ message: String, sent: @escaping @MainActor () -> Void) {
+        claim()
+        dialogs.run {
+            try await machine.prompt(message, session: session.id)
+            sent()
         }
     }
 }
 
-/// Model and Effort for the session's next turn, where its harness lets the
-/// app set them: each sends the harness's own command as a prompt.
-private struct TurnControls: View {
-    let machine: HubSession
-    let session: Session
-    @Binding var failure: String?
+/// What is wrong with a machine's connection, over what was last heard.
+struct ConnectionLine: View {
+    let state: String
+    let connecting: Bool
 
     var body: some View {
-        let choices = turnChoices(harness: session.agent)
-        if !choices.models.isEmpty {
-            ComposerMenu(label: "Model", accessibility: "Model") {
-                ForEach(choices.models, id: \.value) { choice in
-                    Button(choice.label) {
-                        send(modelCommand(harness: session.agent, model: choice.value))
-                    }
-                }
-            }
+        HStack(spacing: Space.x8) {
+            if connecting { Spinner() } else { Icon(.wifiOff, size: 16) }
+            Text(verbatim: state).type(.caption)
         }
-        if !choices.efforts.isEmpty {
-            ComposerMenu(label: "Effort", accessibility: "Effort") {
-                ForEach(choices.efforts, id: \.value) { choice in
-                    Button(choice.label) {
-                        send(effortCommand(harness: session.agent, effort: choice.value))
-                    }
-                }
-            }
-        }
-    }
-
-    private func send(_ command: String?) {
-        guard let command else { return }
-        Task {
-            do {
-                try await machine.prompt(command, session: session.id)
-                failure = nil
-            } catch {
-                failure = error.userMessage
-            }
-        }
-    }
-}
-
-/// The end of the session's terminal as text, read again every second and a
-/// half while it is on screen. The terminal keeps its own colours on the
-/// machine; here it is monospace text on the background.
-struct TerminalText: View {
-    let machine: HubSession
-    let session: Session
-    var lines: UInt32 = 200
-    @ViewState private var text = ""
-    @ViewState private var failure: String?
-
-    var body: some View {
-        ScrollView([.vertical, .horizontal]) {
-            Text(text.isEmpty ? " " : text)
-                .font(.code)
-                .foregroundStyle(Theme.ink)
-                .textSelection(.enabled)
-                .fixedSize()
-                .padding(Space.x12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .defaultScrollAnchor(.bottomLeading)
-        .overlay(alignment: .top) {
-            if let failure { ErrorLine(text: failure).padding(Space.x12).background(Theme.background) }
-        }
-        .task(id: machine.state == .connected) { await poll() }
-        .accessibilityLabel("Terminal")
-    }
-
-    private func poll() async {
-        guard machine.state == .connected else { return }
-        while !Task.isCancelled {
-            do {
-                let now = try await machine.read(session: session.id, lines: lines)
-                let trimmed = String(now.reversed().drop(while: \.isWhitespace).reversed())
-                if trimmed != text { text = trimmed }
-                failure = nil
-            } catch {
-                failure = error.userMessage
-            }
-            try? await Task.sleep(for: .milliseconds(1500))
-        }
-    }
-}
-
-/// The keys a terminal on a phone keyboard lacks.
-struct KeyRow: View {
-    let machine: HubSession
-    let session: Session
-    private static let keys: [(key: String, cap: String, spoken: String)] = [
-        ("enter", "Enter", "Enter"), ("esc", "Esc", "Escape"), ("tab", "Tab", "Tab"),
-        ("up", "↑", "Up arrow"), ("down", "↓", "Down arrow"), ("1", "1", "1"), ("2", "2", "2"),
-        ("3", "3", "3"), ("y", "y", "y"), ("n", "n", "n"),
-    ]
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Space.x8) {
-                ForEach(Self.keys, id: \.key) { key in
-                    Button(key.cap) {
-                        Task { try? await machine.press([key.key], session: session.id) }
-                    }
-                    .buttonStyle(.pill)
-                    .accessibilityLabel(key.spoken)
-                }
-            }
-            .padding(.horizontal, Space.x16)
-            .padding(.vertical, Space.x8)
-        }
-        .disabled(!machine.control || machine.state != .connected)
+        .foregroundStyle(Theme.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Space.x16)
+        .padding(.vertical, Space.x6)
     }
 }

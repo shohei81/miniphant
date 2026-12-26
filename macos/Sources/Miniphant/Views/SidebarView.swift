@@ -1,455 +1,545 @@
+import DeviceRules
 import HubSession
+import LayoutRules
 import MphantFFI
 import SwiftUI
 import UsageRules
 
-private enum SidebarFocus: Hashable { case search, list }
-
+/// The sessions by machine, as the desk lists them; below them what agents
+/// wanted the user to see and what is left of the engines' usage windows.
 struct SidebarView: View {
     let model: AppModel
-    @FocusState private var focus: SidebarFocus?
+    @Environment(\.appLanguage) private var lang
 
     var body: some View {
-        VStack(spacing: 0) {
-            SidebarHeader(model: model)
-            SidebarActionButton(model: model).padding(.bottom, Space.x10)
-            SidebarTabBar(model: model).padding(.bottom, Space.x10)
-            if model.tab == .sessions && model.searching {
-                SidebarSearchBar(model: model, focus: $focus)
+        VStack(spacing: Space.x10) {
+            CommandRow(
+                model: model, icon: .plus, title: lang.t("New session", "新規セッション"),
+                command: "agent.new",
+                usable: model.machines.contains { $0.state == .connected && $0.control })
+            SessionList(model: model)
+            if !model.notices.isEmpty { NoticeList(model: model) }
+            if model.showsUsage { UsageFooter(model: model) }
+            VStack(spacing: 0) {
+                if model.desk.shown.sidebar.addPhone {
+                    CommandRow(
+                        model: model, icon: .smartphone,
+                        title: lang.t("Add a phone", "スマートフォンを追加"), command: "device.add")
+                }
+                CommandRow(
+                    model: model, icon: .settings, title: lang.t("Settings", "設定"),
+                    command: "app.settings")
             }
-            SidebarListScroll(model: model, focus: $focus)
-            UsageFooter(model: model)
-            SidebarSettingsButton(model: model)
         }
         .padding(.horizontal, Space.x10)
+        .padding(.top, Size.strip - Size.titleBar)
         .padding(.bottom, Space.x10)
-        // Without this the first text control takes the keyboard when the
-        // window opens.
-        .defaultFocus($focus, .list)
-        // The search field goes when it is left empty.
-        .onChange(of: focus) {
-            if focus != .search, !model.isSearching { model.searching = false }
-        }
-        .onChange(of: model.searchFocusRequests) {
-            focus = .search
-        }
-    }
-}
-
-private struct SidebarHeader: View {
-    @Environment(\.appLanguage) private var lang
-    let model: AppModel
-    var body: some View {
-        HStack {
-            Spacer()
-            NotificationBellButton(model: model)
-            IconButton(symbol: "sidebar.left", label: lang.localized("Hide sidebar")) {
-                model.sidebarHidden = true
+        .contentShape(Rectangle())
+        .onTapGesture { model.desk.click(.sidebar) }
+        .overlay(alignment: .topTrailing) {
+            IconButton(icon: .sidebar, label: lang.t("Hide the sidebar", "サイドバーを隠す")) {
+                model.desk.run("sidebar.toggle")
             }
-        }.frame(height: Size.header)
-    }
-}
-
-struct NotificationBellButton: View {
-    @Environment(\.appLanguage) private var lang
-    let model: AppModel
-    var body: some View {
-        IconButton(
-            symbol: model.showingInbox ? "bell.fill" : "bell",
-            label: lang.localized("Notifications"), on: model.showingInbox
-        ) {
-            model.toggleInbox()
-        }.overlay(alignment: .topTrailing) {
-            if model.inboxCount > 0 { AttentionDot().allowsHitTesting(false) }
+            .focusable(false)
+            .padding(.trailing, Space.x12)
+            .frame(height: Size.strip)
+            .offset(y: -Size.titleBar)
         }
     }
 }
 
-private struct SidebarTabBar: View {
-    @Environment(\.appLanguage) private var lang
+/// A row that does something, with its keys at the right.
+private struct CommandRow: View {
     let model: AppModel
-    var body: some View {
-        Tabs(
-            selection: Binding(get: { model.tab }, set: { model.show($0) }),
-            items: SidebarTab.allCases.map { TabItem(value: $0, title: $0.title(in: lang)) },
-            fills: true
-        )
-        .transaction { $0.animation = nil }
-    }
-}
+    let icon: Glyph
+    let title: String
+    let command: String
+    var usable = true
+    @Environment(\.theme) private var theme
 
-private struct SidebarSettingsButton: View {
-    @Environment(\.appLanguage) private var lang
-    let model: AppModel
     var body: some View {
-        Button(lang.localized("Settings")) {
-            model.settings = model.settings == nil ? model.lastSettingsPage : nil
-        }
-        .buttonStyle(.pill(.plain))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Space.x8)
-        .padding(.top, Space.x6)
-    }
-}
-
-private struct SidebarActionButton: View {
-    @Environment(\.appLanguage) private var lang
-    let model: AppModel
-    @ViewBuilder
-    var body: some View {
-        switch model.tab {
-        case .sessions:
-            Button {
-                model.newSession = true
-            } label: {
-                wide(lang.localized("New session"))
+        let keys = model.desk.commands.first { $0.name == command }?.shown.first
+        Button {
+            model.desk.run(command)
+        } label: {
+            HStack(spacing: Space.x8) {
+                Icon(icon)
+                    .foregroundStyle(theme.secondary)
+                    .frame(width: Size.iconSlot)
+                Text(title)
+                    .text(.name)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let keys { KeyLabel(keys: keys) }
             }
-            .buttonStyle(.pill(.outline, height: Size.newButton))
-            .disabled(
-                !model.machines.contains(where: \.control)
-                    || model.machinesForNewSession.isEmpty)
-        case .bots:
-            Button {
-                model.botSheet = .create
-            } label: {
-                wide(lang.localized("Import bot"))
-            }
-            .buttonStyle(.pill(.outline, height: Size.newButton))
-            .disabled(model.machinesForNewBot.isEmpty)
         }
+        .buttonStyle(RowStyle())
+        .focusable(false)
+        .disabled(!usable)
+        .opacity(usable ? 1 : Strength.dimmed)
+        .accessibilityLabel(title)
     }
-
-    private func wide(_ title: String) -> some View {
-        Text(title).frame(maxWidth: .infinity)
-    }
-
 }
 
-private struct SidebarSearchBar: View {
-    @Environment(\.appLanguage) private var lang
-    @Bindable var model: AppModel
-    let focus: FocusState<SidebarFocus?>.Binding
-    var body: some View {
-        TextBox(
-            label: lang.localized("Search sessions"), prompt: lang.localized("Search sessions"),
-            text: $model.searchText
-        )
-        .focused(focus, equals: .search)
-        .onExitCommand { model.endSearch() }
-        .padding(.bottom, Space.x10)
-    }
-
-}
-
-private struct SidebarListScroll: View {
-    @Environment(\.appLanguage) private var lang
+private struct SessionList: View {
     let model: AppModel
-    let focus: FocusState<SidebarFocus?>.Binding
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                switch model.tab {
-                case .sessions: sessions
-                case .bots: bots
-                }
-            }
-            // A list of its own per tab: rows of different tabs can stand
-            // for the same session and must not be taken for each other.
-            .id(model.tab)
-            .overlayScrollers()
-        }
-        .clipped()
-        .focusable()
-        .focusEffectDisabled()
-        .focused(focus, equals: .list)
-        .onMoveCommand(perform: move)
-        .transaction { $0.animation = nil }
-    }
-    // MARK: - Sessions
+    @Environment(\.appLanguage) private var lang
 
-    @ViewBuilder
-    private var sessions: some View {
-        ForEach(model.machines) { machine in
-            let sessions = model.sessions(of: machine)
-            // A search hides machines without a match.
-            if !model.isSearching || !sessions.isEmpty {
-                header(machine)
-                MachineNotice(model: model, machine: machine, forSessions: true)
-                if machine.state == .connected, machine.herdrOnline, machine.sessions.isEmpty {
-                    ListNote(lang.localized("No sessions"))
-                }
-                // A hub's ids are only unique on its machine, so a row is
-                // told apart by both.
-                ForEach(
-                    sessions.map {
-                        (ref: SessionRef(machine: machine.id, session: $0.id), session: $0)
-                    },
-                    id: \.ref
-                ) { item in
-                    let ref = item.ref
-                    let session = item.session
-                    Row(
-                        name: session.name, mark: session.state.mark,
-                        activeAt: session.activeAt,
-                        selected: !model.showingInbox && model.session == ref && !model.newSession,
-                        dimmed: machine.state != .connected
-                    ) {
-                        model.settings = nil
-                        model.session = ref
-                        focus.wrappedValue = .list
+    var body: some View {
+        let sidebar = model.desk.shown.sidebar
+        let listed = Dictionary(grouping: sidebar.listed, by: \.session.machine)
+        let front = model.desk.shown.windows.first(where: \.focused).flatMap {
+            $0.view.session
+        }
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(model.machines) { machine in
+                        let rows = listed[machine.id.uuidString] ?? []
+                        // A filter hides machines without a match.
+                        if sidebar.filter.isEmpty || !rows.isEmpty {
+                            header(machine)
+                            MachineNotice(model: model, machine: machine)
+                            if machine.state == .connected, machine.sessions.isEmpty {
+                                ListNote(lang.t("No sessions", "セッションがありません"))
+                            }
+                            ForEach(rows, id: \.session) { row in
+                                let ref = row.session
+                                if let session = machine.session(id: ref.session) {
+                                    SessionRow(
+                                        session: session, row: row, selected: ref == front,
+                                        here: sidebar.focused && ref == sidebar.cursor,
+                                        dimmed: machine.state != .connected
+                                    ) { split in
+                                        model.desk.click(.session(session: ref, split: split))
+                                    }
+                                    .contextMenu { menu(ref, on: machine) }
+                                    .id(ref)
+                                }
+                            }
+                        }
+                    }
+                    if !sidebar.filter.isEmpty, sidebar.listed.isEmpty {
+                        ListNote(lang.t("No matching sessions", "一致するセッションがありません"))
                     }
                 }
+                .overlayScrollers()
+            }
+            .clipped()
+            .focusable(false)
+            .onChange(of: sidebar.cursor) { _, cursor in
+                if sidebar.focused, let cursor { proxy.scrollTo(cursor) }
             }
         }
-        if model.isSearching, model.machines.allSatisfy({ model.sessions(of: $0).isEmpty }) {
-            ListNote(lang.localized("No matching sessions"))
-        }
+        .accessibilityLabel(lang.t("Sessions", "セッション"))
     }
-
-    // MARK: - Bots
 
     @ViewBuilder
-    private var bots: some View {
-        ForEach(model.machines) { machine in
-            header(machine)
-            MachineNotice(model: model, machine: machine, forSessions: false)
-            if machine.state == .connected, machine.bots.isEmpty {
-                ListNote(lang.localized("No bots yet"))
-            }
-            ForEach(
-                machine.bots.map { (ref: BotRef(machine: machine.id, bot: $0.name), bot: $0) },
-                id: \.ref
-            ) { item in
-                let ref = item.ref
-                let bot = item.bot
-                Row(
-                    name: bot.title, mark: mark(of: bot, on: machine), activeAt: bot.activeAt,
-                    selected: !model.showingInbox && model.bot == ref,
-                    dimmed: machine.state != .connected
-                ) {
-                    model.settings = nil
-                    model.bot = ref
-                    focus.wrappedValue = .list
-                }
-                .contextMenu {
-                    Button(lang.localized("Memory…")) { model.memory = ref }
-                    Button(lang.localized("Export…")) { model.exportBot(ref) }
-                    Divider()
-                    Group {
-                        Button(lang.localized("Edit…")) { model.botSheet = .edit(ref) }
-                        Button(lang.localized("New conversation…")) { model.resettingBot = ref }
-                        Divider()
-                        Button(lang.localized("Remove…")) { model.removingBot = ref }
-                    }
-                    .disabled(!machine.control)
-                }
-            }
+    private func menu(_ ref: DeskSessionRef, on machine: HubSession) -> some View {
+        MenuButton(.columns, lang.t("Open Beside", "横に開く")) {
+            model.desk.click(.session(session: ref, split: true))
         }
+        Divider()
+        MenuButton(.pencil, lang.t("Rename…", "名前を変更…")) {
+            model.desk.click(.session(session: ref, split: false))
+            model.desk.run("session.rename")
+        }
+        .disabled(!machine.control)
+        MenuButton(.x, lang.t("End Session", "セッションを終了")) {
+            model.desk.click(.session(session: ref, split: false))
+            model.desk.run("session.close")
+        }
+        .disabled(!machine.control)
     }
-
-    /// Waiting for the user says more than working, and a row has one mark.
-    private func mark(of bot: Bot, on machine: HubSession) -> Mark {
-        if machine.approvals.contains(where: { $0.bot == bot.name }) { return .attention }
-        return bot.busy ? .working : .none
-    }
-
-    // MARK: - Machines
 
     /// The machine's name above its rows, only when there is more than one
-    /// machine to tell apart.
+    /// machine to tell apart or this one cannot be reached.
     @ViewBuilder
     private func header(_ machine: HubSession) -> some View {
-        if model.machines.count > 1 {
-            SectionHeader(
-                title: machine.state == .connected
-                    ? machine.name : "\(machine.name) · \(lang.localized("offline"))"
+        if model.machines.count > 1 || machine.state != .connected {
+            MachineHeader(model: model, machine: machine)
+                .contextMenu { MachineActions(model: model, machine: machine) }
+        }
+    }
+}
+
+/// The name of a machine over its sessions and, when it cannot be reached,
+/// since when.
+private struct MachineHeader: View {
+    let model: AppModel
+    let machine: HubSession
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let here = model.isThisMac(machine)
+        HStack(spacing: Space.x8) {
+            Icon(
+                here ? .laptop : .server,
+                label: here
+                    ? lang.t("This Mac", "このMac") : lang.t("Another machine", "別のマシン")
             )
-            .padding(.top, machine.id == model.machines.first?.id ? 0 : Space.x6)
-            .help(machine.connectionDetail(in: lang))
-            .contextMenu {
-                if !machine.isLocal {
-                    Button(lang.localized("Check connection…")) { model.checking = machine }
+            .frame(width: Size.iconSlot)
+            HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
+                Text(machine.name)
+                    .text(.label)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                if model.isSilent(machine), let silent = model.trouble(of: machine, in: lang) {
+                    Text(silent)
+                        .text(.detail)
+                        .foregroundStyle(theme.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                Button(lang.localized("Rename…")) { model.renaming = machine }
-                Button(lang.localized("Pair again…")) { model.pairAgain(machine) }
-                Button(lang.localized("Voice…")) { model.showVoiceSettings(for: machine) }
-                    .disabled(!machine.canChangeVoice)
-                if !machine.isLocal {
-                    Button(lang.localized("Relay…")) { model.relaying = machine }
-                }
-                Divider()
-                Button(lang.localized("Remove…")) { model.removing = machine }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if model.trouble(of: machine, in: lang) != nil {
+                Icon(.wifiOff, size: Size.smallIcon, label: lang.t("Not reachable", "接続できません"))
             }
         }
-    }
-
-    // MARK: - Keyboard
-
-    /// The arrow keys move through the list on show.
-    private func move(_ direction: MoveCommandDirection) {
-        let offset: Int
-        switch direction {
-        case .up: offset = -1
-        case .down: offset = 1
-        default: return
-        }
-        switch model.tab {
-        case .sessions:
-            model.selectSession(offset: offset)
-        case .bots:
-            let refs = model.machines.flatMap { machine in
-                machine.bots.map { BotRef(machine: machine.id, bot: $0.name) }
-            }
-            model.settings = nil
-            model.bot = stepped(model.bot, in: refs, by: offset)
-        }
-    }
-
-    private func stepped<Item: Equatable>(_ current: Item?, in items: [Item], by offset: Int)
-        -> Item?
-    {
-        guard !items.isEmpty else { return current }
-        guard let index = current.flatMap(items.firstIndex(of:)) else {
-            return offset > 0 ? items.first : items.last
-        }
-        return items[min(max(index + offset, 0), items.count - 1)]
+        .foregroundStyle(theme.tertiary)
+        .padding(.horizontal, Space.x10)
+        .padding(.top, Space.x10)
+        .frame(height: 36)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
-extension HubSession {
-    /// Where the machine's hub is and, if it cannot be reached, why.
-    func connectionDetail(in lang: AppLanguage.ResolvedLanguage) -> String {
-        let address = address ?? lang.localized("No pairing link")
-        switch state {
-        case .retrying(let reason), .untrusted(let reason): return "\(address)\n\(reason)"
-        case .connecting, .connected, .rejected, .linkMissing: return address
+/// What can be done with a machine, in its menu and in the menu bar.
+struct MachineActions: View {
+    let model: AppModel
+    let machine: HubSession
+
+    var body: some View {
+        // The menu bar has no environment of the window's.
+        let lang = model.language.resolved
+        MenuButton(.activity, lang.t("Check Connection…", "接続を確認…")) {
+            model.checking = machine
+        }
+        MenuButton(.pencil, lang.t("Rename…", "名前を変更…")) { model.renaming = machine }
+        Divider()
+        MenuButton(.trash, lang.t("Remove…", "削除…")) { model.removing = machine }
+    }
+}
+
+/// A session: the mark of its agent, its name, quietly what it is called, and
+/// one trailing mark or the age of what it last did. A second line only for
+/// what matters now: what it asks, or what it does.
+private struct SessionRow: View {
+    let session: Session
+    let row: DeskListed
+    /// The focused window shows it.
+    let selected: Bool
+    /// The sidebar's cursor is on it.
+    let here: Bool
+    /// Its machine cannot be reached.
+    let dimmed: Bool
+    let open: (_ split: Bool) -> Void
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Space.x8) {
+            AgentMark(icon: row.icon)
+                .foregroundStyle(selected || here ? theme.ink : theme.secondary)
+                .frame(width: Size.iconSlot, height: TextStyle.name.lineHeight)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: Space.x8) {
+                    HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
+                        Text(session.name)
+                            .text(.name)
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                        Text(detail)
+                            .text(.detail)
+                            .foregroundStyle(theme.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    trailing
+                        .frame(width: Size.rowSlot, alignment: .trailing)
+                }
+                if let note = row.note {
+                    Text(note)
+                        .text(.detail)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+        }
+        .padding(.top, 5)
+        .padding(.bottom, row.note == nil ? 5 : 6)
+        .rowFace(selected: selected, chosen: here)
+        .opacity(dimmed ? Strength.dimmed : 1)
+        .onTapGesture { open(NSEvent.modifierFlags.contains(.command)) }
+        .help(
+            [session.title, session.cwd, session.branch, changes].compactMap { $0 }
+                .joined(separator: "\n")
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            [session.id, session.name, session.agent ?? lang.t("shell", "シェル"), detail]
+                .filter { !$0.isEmpty }.joined(separator: ", ")
+        )
+        .accessibilityValue(
+            [Mark(session.status).label(in: lang), row.note ?? ""].filter { !$0.isEmpty }
+                .joined(separator: ", ")
+        )
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { open(false) }
+    }
+
+    /// What tells sessions of the same name apart: their number, and what the
+    /// terminal is called, which is what the agent works on.
+    private var detail: String {
+        let title = session.title.flatMap { $0 == session.name ? nil : $0 }
+        return [row.mark, title].compactMap { $0 }.joined(separator: " ")
+    }
+
+    private var changes: String? {
+        guard let added = row.added, let removed = row.removed else { return nil }
+        return "+\(added) −\(removed)"
+    }
+
+    @ViewBuilder private var trailing: some View {
+        let mark = Mark(session.status)
+        if mark != .none {
+            MarkView(mark: mark)
+        } else if let at = session.activeAt {
+            TimelineView(.everyMinute) { context in
+                Text(Age.text(seconds: context.date.timeIntervalSince1970 - Double(at)))
+                    .text(.detail)
+                    .foregroundStyle(theme.tertiary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
         }
     }
 }
 
-/// What a machine lists above its sessions or bots while its hub, or herdr
-/// on it, cannot be used; nothing when it can.
+extension Mark {
+    init(_ status: SessionStatus) {
+        self =
+            switch status {
+            case .working: .working
+            case .blocked: .attention
+            case .done: .unseen
+            case .idle, .unknown: .none
+            }
+    }
+}
+
+extension AppModel {
+    /// Why nothing goes to a machine now, in quiet plain words; `nil` while it
+    /// is connected or about to be. What the system said is behind Check.
+    func trouble(of machine: HubSession, in lang: AppLanguage.ResolvedLanguage) -> String? {
+        let name = machine.name
+        if isSilent(machine) {
+            return noAnswerText(
+                since: answeredAt[machine.id], now: Date(), japanese: lang == .ja)
+        }
+        return switch machine.state {
+        case .connected, .connecting, .retrying: nil
+        case .hubStopped:
+            lang.t("Miniphant is not running there", "接続先でMiniphantが動いていません")
+        case .outdated:
+            lang.t(
+                "Miniphant on \(name) is too old. Update it there.",
+                "\(name)のMiniphantが古すぎます。接続先で更新してください。")
+        case .needsPerson:
+            lang.t("\(name) wants you to sign in", "\(name)へのサインインが必要です")
+        case .rejected:
+            lang.t("\(name) no longer knows this Mac", "\(name)にこのMacが登録されていません")
+        case .loginMissing:
+            lang.t(
+                "The login for \(name) is missing from the Keychain",
+                "キーチェーンに\(name)のログイン情報がありません")
+        case .loginOutdated:
+            lang.t(
+                "Connect to \(name) once more: machines now find each other by themselves",
+                "マシンどうしが自動でつながるようになりました。\(name)にもう一度接続してください")
+        case .untrusted:
+            lang.t("This is not the machine you added", "追加したマシンと異なります")
+        case .hostRefused, .hostKeyChanged, .signInRefused:
+            lang.t(
+                "\(name) shows another SSH host key than before",
+                "\(name)のSSHホスト鍵が以前と異なります")
+        }
+    }
+}
+
+/// What a machine lists above its sessions while its hub cannot be used;
+/// nothing when it can.
 private struct MachineNotice: View {
     @Environment(\.appLanguage) private var lang
     let model: AppModel
     let machine: HubSession
-    /// herdr only matters to sessions.
-    let forSessions: Bool
 
     var body: some View {
-        switch machine.state {
-        case .connecting:
-            LoadingLine(text: lang.localized("Connecting"))
+        if model.isSilent(machine) {
+            // Its name says it already.
+            EmptyView()
+        } else if machine.state == .connecting {
+            LoadingLine(text: lang.t("Connecting", "接続中"))
                 .padding(.horizontal, Space.x10)
                 .padding(.vertical, Space.x6)
-        case .rejected, .linkMissing:
-            ListNote(lang.localized("This device must be paired again"))
-            Button(lang.localized("Pair again")) { model.pairAgain(machine) }
-                .buttonStyle(.pill(height: Size.smallButton))
-                .padding(.horizontal, Space.x10)
-                .padding(.bottom, Space.x6)
-        case .untrusted:
-            // Pairing again stays in the machine's menu: it is only right
-            // after the hub itself was checked.
-            ListNote(
-                lang.localized(
-                    "The hub's certificate does not match the pairing link. Check the hub before pairing again."
-                ),
-                failed: true)
-        case .retrying(let reason):
-            if machine.sessions.isEmpty, machine.bots.isEmpty {
-                ListNote(reason, failed: true)
+        } else if let trouble = model.trouble(of: machine, in: lang) {
+            VStack(alignment: .leading, spacing: 0) {
+                ListNote(trouble)
+                MachineRemedy(model: model, machine: machine)
+                    .padding(.horizontal, Space.x10)
+                    .padding(.bottom, Space.x6)
             }
-        case .connected:
-            if forSessions, !machine.herdrOnline {
-                ListNote(lang.t("herdr is not running on this machine", "このマシンでherdrが動作していません"))
-            }
+            // Under the machine's name.
+            .padding(.leading, Size.iconSlot + Space.x8)
         }
     }
 }
 
-private struct UsagePoll: Equatable {
-    let working: [UUID: Int]
-    let tick: Int
+/// What agents and devices wanted the user to see now, until it is seen.
+private struct NoticeList: View {
+    let model: AppModel
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.theme) private var theme
+
+    private static let shown = 3
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.x4) {
+            HStack(spacing: Space.x8) {
+                Icon(.bell)
+                    .frame(width: Size.iconSlot)
+                    .foregroundStyle(theme.secondary)
+                DetailText(lang.t("Notifications", "通知"), style: .label)
+                Spacer()
+                Button(lang.t("Clear", "消去")) { model.dismissNotices() }
+                    .buttonStyle(.pill(.plain, height: Space.x20))
+                    .focusable(false)
+            }
+            ForEach(model.notices.prefix(Self.shown)) { shown in
+                Button {
+                    model.open(shown)
+                } label: {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(shown.notice.title).text(.detail, .semibold).lineLimit(1)
+                        if !shown.notice.body.isEmpty {
+                            DetailText(shown.notice.body).lineLimit(2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(Space.x8)
+                    .background(theme.card, in: RoundedRectangle(cornerRadius: Radius.row))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .help("\(shown.notice.title)\n\(shown.notice.body)")
+            }
+            if model.notices.count > Self.shown {
+                let more = model.notices.count - Self.shown
+                DetailText(lang.t("\(more) more", "ほか\(more)件"))
+            }
+        }
+        .padding(.horizontal, Space.x4)
+    }
 }
 
+/// What is left of the engines' usage windows: a thin bar for each.
 private struct UsageFooter: View {
     @Environment(\.appLanguage) private var lang
     let model: AppModel
     @Environment(\.theme) private var theme
-    @ViewState private var tick = 0
 
     var body: some View {
-        if model.showsUsage {
-            let connected = model.machines.filter { $0.state == .connected }
-            let working = Dictionary(
-                uniqueKeysWithValues: connected.map { machine in
-                    (machine.id, machine.sessions.filter { $0.state == .working }.count)
-                })
-            VStack(spacing: Space.x4) {
-                if !connected.isEmpty {
-                    HStack {
-                        DetailText(lang.localized("Usage limits"))
-                        Spacer()
-                        IconButton(symbol: "arrow.clockwise", label: lang.localized("Refresh")) {
-                            tick += 1
+        let connected = model.machines.filter { $0.state == .connected }
+        let working = Dictionary(
+            uniqueKeysWithValues: connected.map { machine in
+                (machine.id, machine.sessions.filter { $0.status == .working }.count)
+            })
+        VStack(alignment: .leading, spacing: Space.x10) {
+            ForEach(connected) { machine in
+                ForEach(machine.usage, id: \.engine) { engine in
+                    HStack(alignment: .top, spacing: Space.x8) {
+                        AgentMark(
+                            icon: agentIcon(harness: engine.engine), size: Size.smallIcon
+                        )
+                        .padding(.top, 1)
+                        .frame(width: Size.iconSlot)
+                        ForEach(Array(engine.meters.enumerated()), id: \.offset) { _, meter in
+                            usage(of: meter)
                         }
                     }
-                }
-                ForEach(connected) { machine in
-                    ForEach(machine.usage, id: \.engine) { engine in
-                        let name = usageEngineName(engine.engine)
-                        VStack(alignment: .leading, spacing: Space.x4) {
-                            Text(model.machines.count > 1 ? "\(name) · \(machine.name)" : name)
-                                .text(.detail, .semibold)
-                            ForEach(Array(engine.meters.enumerated()), id: \.offset) { _, meter in
-                                usageRow(meter)
-                            }
-                        }
-                        .padding(Space.x8)
-                        .background(theme.cardFill, in: RoundedRectangle(cornerRadius: Radius.tab))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Radius.tab).strokeBorder(
-                                theme.line, lineWidth: Size.line))
-                    }
+                    .help(facts(engine, on: machine))
                 }
             }
-            .transaction { $0.animation = nil }
-            .task(id: UsagePoll(working: working, tick: tick)) {
-                while !Task.isCancelled && !connected.isEmpty {
-                    for machine in connected {
-                        guard !Task.isCancelled else { return }
-                        await machine.refreshUsage()
-                    }
-                    try? await Task.sleep(for: .seconds(45))
+        }
+        .foregroundStyle(theme.tertiary)
+        .padding(.horizontal, Space.x10)
+        .task(id: working) {
+            while !Task.isCancelled && !connected.isEmpty {
+                for machine in connected {
+                    guard !Task.isCancelled else { return }
+                    await machine.refreshUsage()
                 }
+                try? await Task.sleep(for: .seconds(45))
             }
         }
     }
 
-    private func usageRow(_ meter: UsageMeter) -> some View {
-        let left = max(0, 100 - Int(meter.usedPercent))
-        let color = left <= 5 ? theme.danger : left <= 20 ? theme.attention : theme.accent
-        let label = usageWindowName(meter)
-        return HStack(spacing: Space.x4) {
-            Text(lang.localized(label))
-            GeometryReader { proxy in
-                Capsule().fill(theme.fillPressed).overlay(alignment: .leading) {
-                    Capsule().fill(color).frame(width: proxy.size.width * CGFloat(left) / 100)
+    private func usage(of meter: UsageMeter) -> some View {
+        let left = Self.left(of: meter)
+        let color = left <= 5 ? theme.danger : left <= 20 ? theme.attention : theme.secondary
+        return VStack(alignment: .leading, spacing: Space.x4) {
+            Text("\(name(of: meter)) · \(left) %")
+                .text(.detail)
+                .monospacedDigit()
+                .lineLimit(1)
+            GeometryReader { room in
+                Capsule().fill(theme.pressed).overlay(alignment: .leading) {
+                    Capsule().fill(color).frame(width: room.size.width * CGFloat(left) / 100)
                 }
-            }.frame(minWidth: 20).frame(height: 4)
-            Text("\(left)%").monospacedDigit()
-            if let reset = meter.resetsAt {
-                DetailText(Self.time(Date(timeIntervalSince1970: TimeInterval(reset))))
             }
-        }.text(.detail).lineLimit(1)
-    }
-    private static func time(_ date: Date) -> String {
-        let today = Calendar.current.isDateInToday(date)
-        return date.formatted(
-            today ? .dateTime.hour().minute() : .dateTime.weekday().hour().minute())
+            .frame(height: 3)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            lang.t("\(name(of: meter)): \(left) % left", "\(name(of: meter)): 残り\(left)%"))
     }
 
+    private static func left(of meter: UsageMeter) -> Int { max(0, 100 - Int(meter.usedPercent)) }
+
+    private func name(of meter: UsageMeter) -> String {
+        usageWindowName(meter, words: lang == .ja ? .japanese : .english)
+    }
+
+    /// In words, with when each window starts over.
+    private func facts(_ engine: EngineUsage, on machine: HubSession) -> String {
+        let head = usageEngineName(engine.engine)
+        let lines = engine.meters.map { meter in
+            let left = Self.left(of: meter)
+            let line = lang.t(
+                "\(name(of: meter)): \(left) % left", "\(name(of: meter)): 残り\(left)%")
+            guard let reset = meter.resetsAt else { return line }
+            let at = time(Date(timeIntervalSince1970: TimeInterval(reset)))
+            return line + lang.t(", starts over \(at)", "（\(at)にリセット）")
+        }
+        return ([model.machines.count > 1 ? "\(head) · \(machine.name)" : head] + lines)
+            .joined(separator: "\n")
+    }
+
+    private func time(_ date: Date) -> String {
+        let locale = Locale(identifier: lang == .ja ? "ja_JP" : "en_US")
+        let style: Date.FormatStyle =
+            Calendar.current.isDateInToday(date)
+            ? .dateTime.hour().minute() : .dateTime.weekday().hour().minute()
+        return date.formatted(style.locale(locale))
+    }
 }
 
 extension EngineUsage {
@@ -466,24 +556,14 @@ extension EngineUsage {
 /// wrong with the machine.
 private struct ListNote: View {
     let text: String
-    var failed = false
 
-    init(_ text: String, failed: Bool = false) {
-        self.text = text
-        self.failed = failed
-    }
+    init(_ text: String) { self.text = text }
 
     var body: some View {
-        Group {
-            if failed {
-                ErrorLine(message: text, style: .detail)
-            } else {
-                DetailText(text)
-            }
-        }
-        .lineLimit(4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Space.x10)
-        .padding(.vertical, Space.x6)
+        DetailText(text)
+            .lineLimit(4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Space.x10)
+            .padding(.vertical, Space.x6)
     }
 }

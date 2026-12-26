@@ -1,78 +1,39 @@
-# A chat view of a session (#14, #22)
+# A session as a conversation
 
-A session is a coding agent running in a herdr pane. The hub sees it as
-herdr does: a status (`idle`, `working`, `blocked`, `done`) and terminal
-text (`crates/mphantd/src/herdr.rs`). A chat view — messages, tool steps,
-questions, a composer — needs the same conversation as a structured stream.
-This document records what was found on a real machine and what the hub
-does with it.
+A session is a terminal the hub keeps ([terminals.md](terminals.md)). When a
+coding agent runs in it, the hub can also show what was said as messages:
+your words, the agent's, and its steps folded into one line per turn. This
+document records where each agent writes its conversation down and what the
+hub makes of it.
 
-Evidence was gathered twice, each time in a herdr of its own
-(`XDG_CONFIG_HOME` and `HERDR_SOCKET_PATH` pointed at a scratch directory,
-its own `herdr server`) with throwaway agent sessions in scratch
-directories under `/tmp`; nothing was sent to the user's own sessions and
-none of their transcripts were read. The second round (herdr 0.9.5, Claude
-Code 2.1.345, codex-cli 0.174.0, opencode 1.19.6, omp 19.4.11, macOS) drove
-each harness through the same prompts: a plain answer, a file read, a step
-that needs the user's permission, the answer to it, a long reply, and an
-interruption. Sanitised copies of what was recorded are the test fixtures
-in `crates/mphantd/tests/fixtures/sessions/`.
+The hub follows the agent's own **transcript**, read-only, and never the
+screen: rebuilding messages from what a terminal shows breaks with every
+redraw, theme and version. What you type still goes to the agent's terminal.
 
-Grok Build was added in a third round (herdr 0.9.5, Grok Build 2.0.21
-"unified", macOS, 2026-12-18), in a herdr of its own as above. Its account
-had no usage left, so Grok ran with a `GROK_HOME` of its own in the scratch
-directory, signed in with an API key for a scripted OpenAI-compatible
-endpoint on `127.0.0.1` (a custom `[model.*]` in that `config.toml`). The
-store, the hook and the TUI were Grok's own; only the model's words were
-scripted. herdr's Grok hook was installed into that `GROK_HOME` with
-`herdr integration install grok`. Same prompts, plus a failing command, a
-question (`AskQuestion`), Ask mode refusing a command and a model error.
-Its fixture, `grok.json`, holds the store's blobs at two moments (waiting
-for permission, and the end); its protobuf blobs keep only the fields the
-hub reads.
+The formats below were recorded from real agents (Claude Code 2.1.345,
+codex-cli 0.174.0, opencode 1.19.6, omp 19.4.11, Grok Build 2.0.21, macOS,
+December 2026) with throwaway homes and, for rewinds and Grok Build, a
+scripted endpoint in place of the model. Sanitised copies are the test
+fixtures in `crates/mphantd/tests/fixtures/sessions/`.
 
-Rewinds and compactions were recorded in a fourth round (Claude Code
-2.1.345 and codex-cli 0.174.0, macOS, 2026-12-18), driven through a
-terminal of their own rather than herdr. Each harness ran with a home and
-config directory of its own in a scratch directory (`HOME`,
-`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), a placeholder API key and a scripted
-local endpoint in place of the model (`ANTHROPIC_BASE_URL`; a custom
-`[model_providers.*]` for Codex), under a `sandbox-exec` profile that
-refused the user's Keychain and their own `~/.claude` and `~/.codex`. No
-account was signed in. Sanitised copies are the fixtures
-`claude-rewind*.jsonl` and `codex-rewind/`.
+## Which transcript
 
-## What herdr reports
+Several agents may work in one folder, so the folder alone does not tell. In
+this order the hub takes
 
-herdr keeps an `agent_session` per pane, reported by the integration hooks
-it installs into each harness (`pane.report_agent_session`), and returns it
-in `session.snapshot`:
+1. what the agent's own hook reported. Claude Code is started with a
+   `SessionStart` hook, given for that start only, that runs `mph hook
+   claude`; it tells the terminal's host the conversation's id, at the start
+   and again after `/clear` and `/resume`;
+2. the id the agent was started with (`claude --session-id`, `omp
+   --session-id`);
+3. the newest transcript in the agent's own directory for that working
+   folder, written since the program started and not taken by another session.
 
-```json
-{"agent": "omp", "kind": "path", "source": "herdr:omp", "value": "<transcript path>"}
-{"agent": "claude", "kind": "id", "source": "herdr:claude", "value": "d8282b37-…"}
-```
+So an agent you started by hand in a shell has a conversation too, by the
+third rule. The user's own configuration is not touched.
 
-herdr keeps a **path** only for omp and pi; for every other harness it keeps
-the **session id** even when the hook sent a path too
-(herdr's own `agent_resume.rs` `session_ref_from_report`). So the hub finds Claude
-Code's and Codex's files from the id.
-
-| Harness | Reported | When (observed) |
-| --- | --- | --- |
-| Claude Code | id | at start (`SessionStart` hook), before the file exists |
-| Codex | id | with the first prompt (its `SessionStart` hook runs then) |
-| opencode | id (`ses_…`) | with the first prompt |
-| omp | path | at start |
-| Grok Build | id (a UUID, `GROK_SESSION_ID`) | at start and on `/new` (`SessionStart` hook), only with herdr's Grok hook installed |
-
-herdr's Grok hook lives in Grok's config directory (`$GROK_HOME/hooks/`,
-`herdr.json` and `herdr-agent-state.sh`) and is not installed by default:
-without it herdr detects Grok in the pane but keeps no `agent_session`,
-which is what was seen on 2026-12-17. Grok runs it once folder trust allows
-the user's hooks (a trusted folder, or `GROK_FOLDER_TRUST=0`).
-
-## Evidence per harness
+## The formats
 
 ### Claude Code
 
@@ -117,11 +78,10 @@ the user's hooks (a trusted folder, or `GROK_FOLDER_TRUST=0`).
 - **Timing**: the user's entry is written when the prompt is submitted; an
   assistant block when it is complete — a 60-line answer appeared at once,
   together with `idle`. No token streaming.
-- **Permission**: in its default mode ("manual"; the user's default here was
-  "auto", which asks nothing) Claude Code asked "Do you want to create
-  out.txt?" with numbered options. The `tool_use` entry was written ~0 ms
-  before herdr reported `blocked`; its `tool_result` came when `1` was
-  pressed. The prompt itself is not in the transcript.
+- **Permission**: Claude Code asked "Do you want to create out.txt?" with
+  numbered options. The `tool_use` entry was written as the question appeared;
+  its `tool_result` came when `1` was pressed. The question itself is not in
+  the transcript.
 
 ### Codex
 
@@ -144,8 +104,8 @@ the user's hooks (a trusted folder, or `GROK_FOLDER_TRUST=0`).
 - **Permission**: with `-s read-only` Codex asked "Would you like to run the
   following command?" (`y`/`p`/esc). The `custom_tool_call` (with
   `sandbox_permissions: require_escalated` and a justification) was written
-  when herdr reported `blocked`; the output and `CommandExecution` item came
-  after `y`. The prompt itself is not in the rollout.
+  as the question appeared; the output and `CommandExecution` item came
+  after `y`. The question itself is not in the rollout.
 - **Interruption**: esc wrote `turn_aborted`.
 - **Compaction** (`/compact`): a `compacted` line with the summary the
   model goes on from, then an `item_completed` `ContextCompaction` item,
@@ -177,11 +137,11 @@ the user's hooks (a trusted folder, or `GROK_FOLDER_TRUST=0`).
   four whose replies can be followed while they are written.
 - **Permission**: reading a file outside the project asked "Access external
   directory" (Allow once / Allow always / Reject). The tool part stayed
-  `running` while herdr reported `blocked`, and completed after enter.
+  `running` while it asked, and completed after enter.
 
 ### omp
 
-- **Where**: the path herdr reports, under `~/.omp/agent/sessions`.
+- **Where**: under `~/.omp/agent/sessions`.
 - **Format**: JSON lines with `type` (`session`, `model_change`, `message`,
   `custom`, `model_usage`, `credential_pin`, …); `message` entries carry
   `role` `user`, `assistant` (`content` parts `text`, `thinking`, `toolCall`
@@ -190,7 +150,7 @@ the user's hooks (a trusted folder, or `GROK_FOLDER_TRUST=0`).
 - **Timing**: each entry within a few ms of its event; an assistant message
   whole when it ends.
 - **Permission**: omp asks nothing by itself; asked to, it used its `ask`
-  tool. The `toolCall` was written as herdr reported `blocked`, the
+  tool. The `toolCall` was written as the question appeared, the
   `toolResult` ("User answers: …") when enter was pressed.
 
 ### Grok Build
@@ -220,9 +180,8 @@ the user's hooks (a trusted folder, or `GROK_FOLDER_TRUST=0`).
   message when the turn starts, a tool call together with its result, a
   reply whole when it ends (a slow reply streamed for 5 s was not in the
   store until it was cancelled; the part shown so far was then stored).
-- **Permission**: in Auto-review mode a shell write asked "Allow `printf`?"
-  and herdr reported `blocked`; `AskQuestion` showed its options and herdr
-  reported `blocked` too. Unlike the others, **neither pending step is in
+- **Permission**: in Auto-review mode a shell write asked "Allow `printf`?",
+  and `AskQuestion` showed its options. Unlike the others, **neither pending step is in
   the store** until it was answered: only the user's message is. In Ask
   mode the same command was refused without asking (`rejected`).
 - **Interruption**: Ctrl+C ("Turn cancelled by user") kept the partial
@@ -238,55 +197,18 @@ the user's hooks (a trusted folder, or `GROK_FOLDER_TRUST=0`).
   the message "API error (status 400 Bad Request): …"; a 503 was retried
   without end until cancelled.
 
-### Latency through the hub
+## What the hub makes of them
 
-Measured live: the hub polls a followed transcript every 300 ms. A prompt
-appeared in the chat 0.3–1.1 s after it was sent, a pending step together
-with (within one poll of) herdr's `blocked`, and the end of a step 0.3 s
-after the key that answered it, for all four harnesses. Grok's reader was
-checked against the live store of the scratch session while Grok had it
-open; it was not measured through the hub.
+A transcript somebody looks at is read every 300 ms. For each entry the hub
+makes at most one message (`ChatMessage`):
 
-### What does not work
-
-- **ACP cannot attach to a terminal session.** ACP is one client per agent
-  process over stdio. `omp acp` `session/load` of a live terminal session
-  replayed its history but received none of the terminal's later turns; two
-  processes writing one session is undefined for every harness. ACP is for
-  bots, and for handing a session over to one, not for a view beside it.
-- **Terminal parsing.** herdr's own detection matches screen text for status
-  only. Rebuilding messages from a TUI's screen breaks on every redraw,
-  theme and version.
-
-## Decision
-
-The hub **follows the transcript herdr names for the pane**, read-only, per
-harness, and sends input through herdr exactly as the terminal view does.
-
-| Harness | Source | Status |
-| --- | --- | --- |
-| Claude Code | JSONL, found by id | built, recorded fixture |
-| Codex | rollout JSONL, found by id | built, recorded fixture |
-| opencode | `opencode.db`, rows of the session id, read-only | built, recorded fixture |
-| omp | JSONL at the reported path | built, recorded fixture |
-| pi | same format as omp, not observed | not offered |
-| Grok Build | `agent-host/sessions/<id>/session.sqlite`, found by id, read-only | built, recorded fixture; needs herdr's Grok hook |
-| others | none | terminal view |
-
-### Mapping
-
-Messages use the bot chat's `ChatMessage` unchanged:
-
-- what the user typed → `User`; text the agent wrote → `Bot` (Codex
+- what the user typed → `User`; text the agent wrote → `Agent` (Codex
   commentary included, thinking never);
-- a tool call → `Action`, titled `tool: subject` (the command, path,
-  pattern, query…; for Codex's `exec` the command inside the script), not
-  `done` until its result is read, `failed` on an error result (Codex: a
-  non-zero exit code);
-- an interruption → `Problem` `Stopped`; an error the harness wrote
-  (Claude's API error messages, omp `stopReason: error`, Codex `error`,
-  opencode `data.error`) → `Problem` in the harness's own words, its kind
-  guessed like an ACP error;
+- a tool call → `Action` with a [step](#steps), not `done` until its result is
+  read, `failed` on an error result or a non-zero exit code;
+- an interruption → `Stopped`; an error the agent wrote (Claude's API error
+  messages, omp `stopReason: error`, Codex `error`, opencode `data.error`) →
+  `Problem`, in its own words;
 - Claude Code's own injections (`<system-reminder>`, `<local-command-…>`,
   `isMeta`, sidechains) are left out; a slash command shows as `/name args`.
 - Grok Build: the user's words are what is inside `<user_query>`; its
@@ -295,56 +217,97 @@ Messages use the bot chat's `ChatMessage` unchanged:
   in `Stopped` and a failed one in its error, where the next prompt starts.
   Messages carry their turn's start time.
 
-A pending question or permission prompt is the `Action` that is not `done`
-while the session's status is `blocked`. Its options are only on the
-screen, so the app offers the terminal's answer keys there, as today.
-Grok Build stores no pending step, so for it `blocked` shows only the
-screen text and the answer keys; the step appears, done, once answered.
+A question the agent asks is the `Action` that is not `done` while the
+session's status is `blocked`. Its choices are only on the screen; the hub
+reads them from there ([terminals.md](terminals.md#what-the-hub-makes-out)).
 
-## Protocol (built, protocol 2)
+### Steps
 
-- `Session.chat: bool` — the hub can follow this session's transcript (a
-  harness above with a valid reference). Absent from older hubs = false.
-- `Command::SessionChat { session, limit }` → `ServerMessage::SessionHistory
-  { id, session, messages }`, at most `limit` (≤ 1000) of the latest, fewer
-  if they would not fit one message, and the connection follows the session
-  from then on: `ServerMessage::SessionChat { session, message }` (a known
-  `seq` replaces the old message), and `ServerMessage::SessionCleared {
-  session }` (another conversation in the same pane, the transcript was
-  cut, or messages were taken out by a rewind: forget the messages; the
-  ones still there follow). Message numbers are the hub's own and start
-  over with each `SessionChat`; the history replaces what the client held.
-- `Command::LeaveSessionChat { session }` stops following. A connection
-  follows at most 8 sessions; following ends with the connection, so a
-  client asks again after reconnecting.
-- Both are reads: read-only devices may follow. Sending stays `Prompt` and
-  `Keys`.
+A `Step` says in a line what an agent did:
 
-The FFI exposes `Session.chat`, `Hub::follow_session(session, limit,
-listener)` returning the history, a `SessionChatListener` (`message`,
-`cleared`) per followed session, and `Hub::leave_session`.
+| | |
+| --- | --- |
+| `kind` | `Run`, `Read`, `Edit`, `Search`, `Web`, `Agent`, `Plan`, `Ask`, `Compact`, or `Tool` for the rest. The agents name their tools differently; one reading serves them all. |
+| `title` | the agent's own word for it: `Bash`, `apply_patch` |
+| `target` | the command, the path relative to the working folder, the query; for Codex's `exec` the command inside the script |
+| `added`, `removed` | lines, for an edit that succeeded, when the transcript tells |
+| `took_ms` | how long it took: as the agent noted it, else from the call to its result, the wait for your answer included |
 
-### What the apps do (milestone 3)
+`Command::StepDetail` reads the rest when somebody opens a step: what went in
+(the command, the arguments a line each, for an edit a patch) and what came
+out, without escape sequences. The hub remembers only where the step stands in
+the transcript and reads it again. Each is at most 64 KiB: of the input the
+start, of the output the end, and `cut` says that output is missing. A patch
+counts its lines from the piece replaced when the transcript does not say
+where that stood.
 
-1. Show the conversation of a session whose `chat` is true; its terminal
-   moves to the session's right pane (Android: the pane screen), beside
-   the session's files and changes (protocol 14).
-2. On opening Chat, call `follow_session(id, 200, listener)`, show the
-   result with the bot chat component, apply `message` by `seq`, clear on
-   `cleared`; call `leave_session` when the view closes.
-3. Call `follow_session` again after every `status_changed(connected)`.
-4. Show "working" from the session's status until the reply arrives
-   (Claude, Codex and omp write replies whole).
-5. When the status is `blocked`, show the screen text (`read`) and the
-   answer keys beside the open step; the composer sends `prompt`.
-6. Before protocol 2 (`follow_session` refused as too old) and when `chat`
-   is false, keep the terminal view.
+## The protocol
+
+- `Session.chat`: the hub can follow this session's transcript.
+- `Command::SessionChat { session, limit }` answers with
+  `ServerMessage::SessionHistory`, at most `limit` (≤ 1000) of the latest
+  messages, fewer if they would not fit one message, and the connection
+  follows the session from then on: `ServerMessage::SessionChat` (a known
+  `seq` replaces the old message), and `ServerMessage::SessionCleared` when
+  another conversation began, the transcript was cut, or messages were taken
+  out by a rewind: forget the messages; the ones still there follow. Message
+  numbers are the hub's own and start over with each `SessionChat`.
+- `Command::StepDetail { session, seq }` is answered only while some device
+  follows the conversation, because the number belongs to that reading.
+- `Command::LeaveSessionChat` stops following. Following ends with the
+  connection, so a client asks again after reconnecting.
+
+All are reads: read-only devices may follow, and open steps.
+
+## In the apps
+
+An agent whose conversation the hub can read opens as one; `<leader>ac`
+changes to its terminal and back, and `view = "terminal"` in the
+configuration file opens agents that way ([keys.md](keys.md)).
+
+Below the messages every app has **a text field of its own**, the same for all
+agents. The agent goes on in its real terminal meanwhile, and what the app
+shows of it comes from there, as the hub reads it
+([terminals.md](terminals.md#what-the-hub-makes-out)):
+
+| On show | From |
+| --- | --- |
+| The agent's model, mode and context, under the text | `TerminalState.agent.about` |
+| What it did: folded into a line of words, or on a phone the number of steps when the words need more than one line; open a line for each step, with input and output on demand | `ChatMessage.step`, `Command::StepDetail` |
+| What it does, while it works | `TerminalState.agent.activity` |
+| What it has written since your last message, its last ten rows at most, while it works | the terminal itself, cut to `TerminalState.agent.writing` |
+| Its commands, after `/` | `Command::AgentCommands`, read from its own menu |
+| Its question, with its answers and what it says of each | `Command::Question`; an answer is `Command::Answer` |
+| A picker, settings, a question the hub cannot read | the terminal itself: over the conversation on the desktop, a sheet on the phone |
+
+What you send is a `Command::Prompt`, which takes the place of whatever stood
+in the agent's own field; `Command::Stop` ends its turn. The Mac app shows the
+message at once, before the agent has written it down. A draft already in the
+agent's field when the desktop opens the conversation is taken over. So the
+apps keep no list of any agent's commands or models, and what they do not know
+is shown as the agent draws it. An agent that does not work and shows no place
+to write for a second has its whole screen shown, and `<leader>ap` shows it at
+any time.
+
+On the desktop the terminal has the size of the panel it would open in while
+the conversation is on show, so nothing is cut when it does.
+
+**Execution** is the same conversation with the steps alone, under the message
+each turn began with: `<leader>ax` on the desktop, the newest last; on the
+phone in the session's menu, the newest first, with a filter by kind. It goes
+back as far as the 1000 messages the hub keeps.
+
+Markdown is drawn by the apps; formulas and SVG by `mphant-render`, the same
+in all of them: `$…$`, `$$…$$`, `\(…\)`, `\[…\]` and `math` blocks, never
+inside code, and SVG without scripts or anything from outside. What cannot be
+set shows as its source. Pictures a message names are fetched from the hub
+(`Command::Download`).
 
 ## Privacy and bounds
 
 Transcripts stay on the hub's machine; devices get only the derived
 messages, never paths of transcripts or raw entries. The hub reads only
-what herdr names for a pane it serves, only inside the harness's own
+the transcript of a session it keeps, only inside the harness's own
 directory (resolved, so `..` and symlinks out are refused), ids only of
 letters, digits, `-` and `_`, files and the database read-only. It reads at
 most the last 8 MiB of a file when following starts (Claude Code's
@@ -355,10 +318,10 @@ asked for, stopping when none does.
 
 ## Failure modes
 
-- No `agent_session` yet (opencode and Codex before their first prompt, a
-  harness without hooks): `chat` false, terminal view.
-- Reference changes (a new conversation in the pane): `SessionCleared`,
-  then the new transcript.
+- No transcript yet (opencode and Codex before their first prompt), or an
+  agent the hub has no reader for: `chat` false, terminal only.
+- Another conversation in the terminal: `SessionCleared`, then the new
+  transcript.
 - Transcript cut short, or another file put in its place: `SessionCleared`,
   read again from the start.
 - A rewind (Claude Code, Codex, Grok Build) or an omp branch switch:
@@ -390,42 +353,3 @@ asked for, stopping when none does.
   hub no longer holds. Back on a branch without that `/clear`, what came
   before it is the conversation again. Read from omp's published format and
   synthetic fixtures; a branch switch was not recorded live.
-
-## Milestones
-
-1. Hub, protocol and FFI for all four harnesses — built, tested on the
-   recorded fixtures (`transcript.rs` unit tests, `tests/hub.rs`
-   `a_session_reads_as_a_chat_that_follows_its_transcript`) and against
-   live sessions.
-2. (Merged into 1.)
-3. Apps, as listed above.
-4. pi once its transcript is observed; Codex's older layout if it matters.
-5. Grok Build — built, tested on the recorded store (`transcript.rs`
-   `grok_session_reads_as_a_chat_and_follows_its_store`) and read once
-   from a live store; not yet through the hub and the apps.
-
-## Model and effort of the next turn (#69)
-
-A session's chat sends what the user types to the harness as a prompt
-(`agent.prompt` through herdr), so a slash command typed in the composer is
-the harness's own. The composer's Model and Effort menus send exactly such a
-command, for the harnesses whose command takes the choice as an argument.
-The table is `crates/mphant-ffi/src/turn.rs`; it was read from the
-harnesses' own command definitions (Claude Code 2.1.345, omp 19.5.0, codex-cli
-0.174.0, opencode 1.19.6), not from a live session.
-
-| Harness | Model | Effort |
-| --- | --- | --- |
-| Claude Code | `/model <alias>`: default, opus, sonnet, haiku | `/effort <level>`: low, medium, high, xhigh, max |
-| omp | `/model <name>` takes any model omp knows; no list to offer, so the menu says so and the user types it | `/effort <level>`: off, minimal, low, medium, high, xhigh, max, auto (omp refuses a level its model lacks) |
-| Codex | `/model` opens a picker for model and reasoning effort in its terminal and takes no name: not offered | (in the same picker) |
-| opencode | `/models` opens a picker in its terminal: not offered | none |
-| others | nothing known: not offered | none |
-
-The provider and the harness are fixed for a running session. The Model menu
-says so and leads to New session.
-
-The session's header names the repository and branch it works on: the hub
-runs `git rev-parse --git-common-dir --abbrev-ref HEAD` in the session's
-folder when herdr reports a change, at most every 3 s per folder, and names
-a linked worktree after its main repository.

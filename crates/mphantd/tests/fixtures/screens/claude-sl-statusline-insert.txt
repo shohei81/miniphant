@@ -1,0 +1,37 @@
+# Claude Code 2.1.354: Insert mode with a status line of the user's own
+reads Insert, input 5-10
+holds ["Opus 5.6",{"about":["manual mode on"]}]
+cursor 6 2 default hidden
+alternate false
+title ✳ Claude Code
+---
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/mph-ht/work
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  my status                                                                     ◐ medium · /effort
+  second row
+  -- INSERT -- ⏸ manual mode on · ← for agents
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

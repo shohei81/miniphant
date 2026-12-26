@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by design/icons/build.py -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M 12 3 L 12 21 M 19 8 L 22 16 A 5 5 0 0 1 16 16 Z L 19 7 M 3 7 L 4 7 A 17 17 0 0 0 12 5 A 17 17 0 0 0 20 7 L 21 7 M 5 8 L 8 16 A 5 5 0 0 1 2 16 Z L 5 7 M 7 21 L 17 21"
+        android:strokeColor="@android:color/black"
+        android:strokeWidth="1.75"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

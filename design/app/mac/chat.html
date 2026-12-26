@@ -1,0 +1,52 @@
+{{part:sidebar:miniphant}}
+<div class="main">
+  <div class="tabbar">
+    <div class="tab on">{{@claude:14}}miniphant</div>
+    <div class="tab">{{@codex:14}}api<i class="dot att"></i></div>
+  </div>
+  <div class="windows">
+    <div class="talk">
+      <div class="col">
+        <div class="you">Close the socket when a device hangs up, and add a test for it.</div>
+        <div class="fold">Read 4 files, searched twice, edited 2 files · 1 min 12 s{{chevron-right:14}}</div>
+        <div class="reply">Done. The hub closes the socket before it drops the link, in <code>link.rs</code>, and
+          <code>hanging_up_closes_the_socket</code> checks it. The wait before the next try now doubles, up to 30
+          seconds.</div>
+        <div class="you">ありがとう。READMEも直して、テストを全部流して。</div>
+        <div class="v" style="gap:6px">
+          <div class="fold">Read 1 file, edited 1 file, ran 3 commands · 48 s{{chevron-down:14}}</div>
+          <div class="steps">
+            <div class="st">{{file-text}}Read<code>README.md</code><span>0.1 s</span></div>
+            <div class="st">{{file-pen}}Update<code>README.md</code><span><span class="add">+7</span> <span
+                  class="del">−4</span></span></div>
+            <div class="st failed">{{terminal}}Bash<code>cargo test --workspace</code><span>exit 101 · 31 s</span></div>
+            <div class="st cursor">{{terminal}}Bash<code>cargo test -p mphantd</code><span>12 s</span></div>
+            <div class="out mono">
+              <pre>$ cargo test -p mphantd
+running 28 tests
+test link::hanging_up_closes_the_socket ... ok
+test relay_stalls ... ok
+test result: ok. 28 passed; 0 failed; finished in 9.41s</pre>
+              <div class="more"><span>31 more lines above</span><kbd>⏎</kbd></div>
+            </div>
+            <div class="st">{{list-todo}}Update plan<code></code><span>3 of 4 done</span></div>
+          </div>
+        </div>
+        <div class="activity"><i class="spin"></i>Catapulting… 12 s</div>
+        <div class="panel live term"><span>● READMEの「接続」の節に、ソケットを閉じるタイミングを書きました。</span>
+<span>  テストは <span class="b">mphantd</span> だけ先に流して、28件すべて通っています。いま</span>
+<span>  残りのクレートを確認しています</span></div>
+        <div class="panel compose">
+          <div><span class="block">T</span>hen show me the diff</div>
+          <div class="foot">{{@claude:14}}<span class="grow cut">Claude Code · Opus 5.6 · auto mode on · 5%</span>
+            <div class="ibtn">{{paperclip:18}}</div>
+            <div class="ibtn go">{{arrow-up:18}}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="statusline"><span class="mode">NORMAL</span><span>{{@claude:14}}<span class="fg">miniphant</span></span><span>{{git-branch:14}}main</span><span><span
+        class="add">+18</span><span class="del">−8</span></span><span class="grow"></span><span><i
+        class="dot att"></i>1</span><span class="num">Bot</span></div>
+</div>

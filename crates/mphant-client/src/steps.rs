@@ -1,11 +1,14 @@
-//! How a conversation shows the steps a bot or harness took: one per line
-//! while their turn runs, folded into one line `Worked · N steps · T` when
-//! it is over. Every app shows a conversation by this rule.
+//! How a conversation shows the steps an agent took: one per line while
+//! their turn runs, folded into one line when it is
+//! over. Every app shows a conversation by this rule.
+
+use mphant_protocol::{ChatMessage, Role};
 
 /// What the rule needs to know of one message of a conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Line {
-    pub kind: LineKind,
+    /// [`Role::User`] starts a turn, [`Role::Action`] is a step.
+    pub role: Role,
     /// False while the step runs, or waits for the user's answer.
     pub done: bool,
     /// Only steps fail.
@@ -14,14 +17,15 @@ pub struct Line {
     pub at: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LineKind {
-    /// What the user (or a routine) said: a turn starts.
-    Said,
-    /// Something the bot did: a command, an edit, a tool.
-    Step,
-    /// Anything else: an answer, a problem, a line the app wrote itself.
-    Other,
+impl From<&ChatMessage> for Line {
+    fn from(message: &ChatMessage) -> Self {
+        Self {
+            role: message.role,
+            done: message.done,
+            failed: message.failed,
+            at: message.at,
+        }
+    }
 }
 
 /// One thing in the conversation's column.
@@ -33,7 +37,7 @@ pub enum Block {
     /// runs, or one of them runs or waits for an answer.
     Steps { start: usize, end: usize },
     /// The steps `start..end` of a turn that is over, as one line that
-    /// opens to them; [`summary`] says what it reads.
+    /// opens to them; `mphant_desk::steps` says what it reads.
     Folded {
         start: usize,
         end: usize,
@@ -50,18 +54,18 @@ pub fn blocks(lines: &[Line], running: bool) -> Vec<Block> {
     // Steps after the last thing said belong to the turn that may run.
     let last_turn = lines
         .iter()
-        .rposition(|line| line.kind == LineKind::Said)
+        .rposition(|line| line.role == Role::User)
         .map_or(0, |said| said + 1);
     let mut blocks = Vec::new();
     let mut i = 0;
     while i < lines.len() {
-        if lines[i].kind != LineKind::Step {
+        if lines[i].role != Role::Action {
             blocks.push(Block::Message(i));
             i += 1;
             continue;
         }
         let start = i;
-        while i < lines.len() && lines[i].kind == LineKind::Step {
+        while i < lines.len() && lines[i].role == Role::Action {
             i += 1;
         }
         let steps = &lines[start..i];
@@ -81,29 +85,13 @@ pub fn blocks(lines: &[Line], running: bool) -> Vec<Block> {
     blocks
 }
 
-/// The line a folded run of `steps` steps reads, e.g.
-/// `Worked · 3 steps · 1 min 4 s`.
-pub fn summary(steps: usize, failed: bool, seconds: u64) -> String {
-    let verb = if failed { "Failed" } else { "Worked" };
-    let noun = if steps == 1 { "step" } else { "steps" };
-    format!("{verb} · {steps} {noun} · {}", duration(seconds))
-}
-
-fn duration(seconds: u64) -> String {
-    match seconds {
-        0..60 => format!("{seconds} s"),
-        60..3600 => format!("{} min {} s", seconds / 60, seconds % 60),
-        _ => format!("{} h {} min", seconds / 3600, seconds % 3600 / 60),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn said(at: i64) -> Line {
         Line {
-            kind: LineKind::Said,
+            role: Role::User,
             done: true,
             failed: false,
             at,
@@ -111,7 +99,7 @@ mod tests {
     }
     fn step(at: i64) -> Line {
         Line {
-            kind: LineKind::Step,
+            role: Role::Action,
             done: true,
             failed: false,
             at,
@@ -119,7 +107,7 @@ mod tests {
     }
     fn reply(at: i64) -> Line {
         Line {
-            kind: LineKind::Other,
+            role: Role::Agent,
             done: true,
             failed: false,
             at,
@@ -142,9 +130,6 @@ mod tests {
                 Block::Message(4),
             ]
         );
-        assert_eq!(summary(3, false, 64), "Worked · 3 steps · 1 min 4 s");
-        assert_eq!(summary(1, true, 5), "Failed · 1 step · 5 s");
-        assert_eq!(summary(2, false, 3700), "Worked · 2 steps · 1 h 1 min");
     }
 
     #[test]

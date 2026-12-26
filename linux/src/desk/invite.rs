@@ -1,0 +1,468 @@
+//! The sheet that lets a phone or another computer in: a code to scan, what
+//! the device may do and which machines it gets, then what came of it.
+
+use std::cell::RefCell;
+
+use gtk::prelude::*;
+use mphant_desk::{InviteState, InvitedMachine, InvitedState, Sheet, SheetAction};
+use mphant_protocol::login::{Invitation, RelayAt};
+
+use super::Callback;
+use super::icon::{self, Icon};
+use crate::l10n::tr;
+use crate::widgets::{self, Pill};
+
+pub struct InviteSheet {
+    /// Covers the window; hidden while there is no sheet.
+    pub root: gtk::Box,
+    body: gtk::Box,
+    shown: RefCell<Option<mphant_desk::InviteSheet>>,
+    /// The last code, which stays on show, faded, once it is out of date.
+    last: RefCell<String>,
+    on_act: std::rc::Rc<Callback<dyn Fn(Option<SheetAction>)>>,
+}
+
+impl InviteSheet {
+    pub fn new() -> Self {
+        let root = widgets::vbox(0);
+        root.add_css_class("scrim");
+        root.set_visible(false);
+        let body = widgets::vbox(0);
+        body.add_css_class("invite");
+        body.set_accessible_role(gtk::AccessibleRole::Dialog);
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.add_css_class("invite-sheet");
+        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroller.set_propagate_natural_height(true);
+        scroller.set_halign(gtk::Align::Center);
+        scroller.set_valign(gtk::Align::Center);
+        scroller.set_vexpand(true);
+        scroller.set_overflow(gtk::Overflow::Hidden);
+        scroller.set_child(Some(&body));
+        root.append(&scroller);
+        let sheet = Self {
+            root,
+            body,
+            shown: RefCell::new(None),
+            last: RefCell::default(),
+            on_act: std::rc::Rc::default(),
+        };
+        super::on_ground(&sheet.root, scroller.upcast_ref(), {
+            let act = sheet.on_act.clone();
+            move || {
+                if let Some(act) = &*act.borrow() {
+                    act(None);
+                }
+            }
+        });
+        sheet
+    }
+
+    /// A button was pressed, or none and the click was beside the sheet.
+    pub fn on_act(&self, action: impl Fn(Option<SheetAction>) + 'static) {
+        *self.on_act.borrow_mut() = Some(Box::new(action));
+    }
+
+    pub fn show(&self, sheet: Option<&Sheet>) {
+        let sheet = sheet.map(|Sheet::Invite(invite)| invite);
+        if self.shown.borrow().as_ref() == sheet {
+            return;
+        }
+        self.shown.replace(sheet.cloned());
+        self.root.set_visible(sheet.is_some());
+        widgets::clear(&self.body);
+        let Some(sheet) = sheet else {
+            self.last.take();
+            return;
+        };
+        let title = tr("Add a phone or computer", "スマートフォンやパソコンを追加");
+        widgets::name(&self.body, title);
+        let head = widgets::hbox(8);
+        head.add_css_class("invite-head");
+        let heading = widgets::label(title, &["title"]);
+        heading.set_accessible_role(gtk::AccessibleRole::Heading);
+        heading.set_hexpand(true);
+        head.append(&heading);
+        let close = widgets::icon_button("x", tr("Close", "閉じる"));
+        self.acts(&close, SheetAction::Close);
+        head.append(&close);
+        self.body.append(&head);
+        match &sheet.state {
+            InviteState::Connected {
+                name,
+                icon,
+                machines,
+                asks,
+                ..
+            } => {
+                self.connected(sheet.control, name, icon, machines);
+                if *asks {
+                    self.asks(&sheet.others);
+                } else {
+                    self.done();
+                }
+            }
+            _ => self.code(sheet),
+        }
+    }
+
+    fn acts(&self, button: &gtk::Button, action: SheetAction) {
+        button.set_focusable(false);
+        let act = self.on_act.clone();
+        button.connect_clicked(move |_| {
+            // The button may go with it: not while it is still at work.
+            let act = act.clone();
+            gtk::glib::idle_add_local_once(move || {
+                if let Some(act) = &*act.borrow() {
+                    act(Some(action));
+                }
+            });
+        });
+    }
+
+    fn code(&self, sheet: &mphant_desk::InviteSheet) {
+        let (words, small) = match &sheet.state {
+            InviteState::OutOfDate => (
+                tr("This code is out of date.", "このコードは期限切れです。").to_owned(),
+                tr(
+                    "Each one works once, for 10 minutes",
+                    "コードは10分間、1回だけ使えます",
+                )
+                .to_owned(),
+            ),
+            InviteState::Failed { problem } => (problem.clone(), String::new()),
+            _ => (
+                tr(
+                    "Open Miniphant or the camera on the phone and point it here.",
+                    "スマートフォンのMiniphantかカメラで、このコードを読み取ってください。",
+                )
+                .to_owned(),
+                tr("Works once, for 10 minutes", "10分間、1回だけ使えます").to_owned(),
+            ),
+        };
+        let tile = gtk::Overlay::new();
+        tile.add_css_class("invite-code");
+        tile.set_overflow(gtk::Overflow::Hidden);
+        tile.set_halign(gtk::Align::Center);
+        if let InviteState::Waiting { link, .. } = &sheet.state {
+            self.last.replace(link.clone());
+        }
+        let code = qr_code(&self.last.borrow());
+        let is_open = matches!(sheet.state, InviteState::Waiting { .. });
+        code.set_opacity(if is_open { 1.0 } else { 0.08 });
+        tile.set_child(Some(&code));
+        match &sheet.state {
+            InviteState::Preparing => {
+                let spinner = Icon::spinner();
+                spinner.set_halign(gtk::Align::Center);
+                spinner.set_valign(gtk::Align::Center);
+                tile.add_overlay(&spinner);
+            }
+            InviteState::OutOfDate | InviteState::Failed { .. } => {
+                let new = with_icon("refresh-cw", tr("New code", "新しいコード"));
+                new.add_css_class("primary");
+                new.set_halign(gtk::Align::Center);
+                self.acts(&new, SheetAction::NewCode);
+                tile.add_overlay(&new);
+            }
+            _ => {}
+        }
+        self.body.append(&tile);
+
+        let say = |text: &str, classes: &[&str]| {
+            let line = widgets::label(text, classes);
+            line.set_wrap(true);
+            line.set_justify(gtk::Justification::Center);
+            line.set_xalign(0.5);
+            self.body.append(&line);
+        };
+        say(&words, &["body", "invite-say"]);
+        if !small.is_empty() {
+            say(&small, &["detail"]);
+        }
+
+        let group = widgets::vbox(0);
+        group.add_css_class("group");
+        group.add_css_class("invite-group");
+        let title = tr("In the sessions", "セッションでできること");
+        let (may, choices) = widgets::segments(
+            title,
+            &[tr("May type", "操作"), tr("Only watch", "表示のみ")],
+        );
+        choices[usize::from(!sheet.control)].set_active(true);
+        for choice in &choices {
+            choice.set_focusable(false);
+        }
+        let act = self.on_act.clone();
+        // One of the two tells of both.
+        choices[0].connect_toggled(move |_| {
+            let act = act.clone();
+            gtk::glib::idle_add_local_once(move || {
+                if let Some(act) = &*act.borrow() {
+                    act(Some(SheetAction::Control));
+                }
+            });
+        });
+        group.append(&widgets::settings_row(
+            "keyboard",
+            title,
+            "",
+            Some(may.upcast_ref()),
+        ));
+        self.body.append(&group);
+
+        if is_open {
+            let copy = with_icon(
+                "link",
+                tr("Copy link for a computer", "パソコン用のリンクをコピー"),
+            );
+            copy.add_css_class("invite-copy");
+            self.acts(&copy, SheetAction::CopyLink);
+            self.body.append(&copy);
+        }
+        self.space();
+        let foot = widgets::hbox(12);
+        foot.add_css_class("invite-foot");
+        let line = widgets::label(&way(&self.last.borrow()), &["detail"]);
+        line.set_wrap(true);
+        line.set_hexpand(true);
+        foot.append(&line);
+        let change = gtk::Button::with_label(tr("Change", "変更"));
+        change.add_css_class("link");
+        change.set_valign(gtk::Align::Center);
+        widgets::name(&change, tr("Change the relay", "中継を変更"));
+        self.acts(&change, SheetAction::Relay);
+        foot.append(&change);
+        self.body.append(&foot);
+    }
+
+    fn connected(&self, control: bool, name: &str, icon: &str, machines: &[InvitedMachine]) {
+        let badge = super::badge(icon);
+        badge.add_css_class("invite-badge");
+        self.body.append(&badge);
+        let line = |text: &str, classes: &[&str]| {
+            let line = widgets::label(text, classes);
+            line.set_wrap(true);
+            line.set_justify(gtk::Justification::Center);
+            line.set_xalign(0.5);
+            self.body.append(&line);
+        };
+        line(
+            &tr(
+                format!("{name} is connected"),
+                format!("{name}を接続しました"),
+            ),
+            &["invite-done"],
+        );
+        line(
+            if control {
+                tr(
+                    "It may type in the sessions of these machines.",
+                    "次のマシンのセッションを操作できます。",
+                )
+            } else {
+                tr(
+                    "It may watch the sessions of these machines.",
+                    "次のマシンのセッションを表示できます。",
+                )
+            },
+            &["body", "detail"],
+        );
+        let group = widgets::vbox(0);
+        group.add_css_class("group");
+        group.add_css_class("invite-group");
+        group.set_margin_top(14);
+        for machine in machines {
+            let sign = match machine.state {
+                InvitedState::Added => Icon::new("check", icon::SMALL),
+                InvitedState::Coming => Icon::spinner(),
+                InvitedState::Missed => Icon::new("wifi-off", icon::SMALL),
+            };
+            super::set_class(&sign, "added", machine.state == InvitedState::Added);
+            let detail = match machine.state {
+                InvitedState::Missed => tr(
+                    "Not reachable now. Add it later with a code of its own.",
+                    "現在つながりません。あとでそのマシンのコードから追加してください。",
+                ),
+                _ if machine.here => tr("This computer", "このパソコン"),
+                _ => "",
+            };
+            let sign = sign.upcast_ref();
+            let row = widgets::settings_row(&machine.icon, &machine.name, detail, Some(sign));
+            group.append(&row);
+        }
+        self.body.append(&group);
+    }
+
+    /// Whether the device gets the other machines too: nothing is given
+    /// before the user saw who came.
+    fn asks(&self, others: &[String]) {
+        let line = |text: &str, classes: &[&str]| {
+            let line = widgets::label(text, classes);
+            line.set_wrap(true);
+            line.set_justify(gtk::Justification::Center);
+            line.set_xalign(0.5);
+            self.body.append(&line);
+        };
+        self.space();
+        line(
+            tr(
+                "Give it your other machines too?",
+                "ほかのマシンも使えるようにしますか？",
+            ),
+            &["invite-question"],
+        );
+        line(&others.join(", "), &["detail", "invite-names"]);
+        self.buttons(
+            (tr("Not now", "今はしない"), SheetAction::NotNow, "esc"),
+            (tr("Give them", "追加する"), SheetAction::Give, "⏎"),
+        );
+    }
+
+    /// What follows stands at the bottom.
+    fn space(&self) {
+        let space = widgets::vbox(0);
+        space.set_vexpand(true);
+        self.body.append(&space);
+    }
+
+    fn done(&self) {
+        self.space();
+        self.buttons(
+            (tr("Add another", "続けて追加"), SheetAction::NewCode, ""),
+            (tr("Done", "完了"), SheetAction::Close, ""),
+        );
+    }
+
+    /// Two at the bottom of the sheet, each with its key where it needs one.
+    fn buttons(&self, left: (&str, SheetAction, &str), right: (&str, SheetAction, &str)) {
+        let buttons = widgets::hbox(8);
+        buttons.set_homogeneous(true);
+        for ((text, action, key), kind) in [(left, Pill::Normal), (right, Pill::Primary)] {
+            let button = super::connect::keyed(text, key, kind);
+            self.acts(&button, action);
+            buttons.append(&button);
+        }
+        self.body.append(&buttons);
+    }
+}
+
+/// How a device that uses the link reaches the machine from elsewhere.
+fn way(link: &str) -> String {
+    let relay = link.parse::<Invitation>().ok().map(|link| link.relay);
+    match relay {
+        Some(None) => tr(
+            "Only direct ways: from some networks the device will not get here.",
+            "直接の接続だけを使います。ネットワークによってはつながりません。",
+        ),
+        Some(Some(RelayAt::Own { .. })) => tr(
+            "Away from home it may pass through your own relay, encrypted.",
+            "外出先では自分の中継を通ることがあります（暗号化済み）",
+        ),
+        Some(Some(RelayAt::Public { .. })) | None => tr(
+            "Away from home it may pass through a public relay, encrypted.",
+            "外出先では公開の中継を通ることがあります（暗号化済み）",
+        ),
+    }
+    .to_owned()
+}
+
+/// A button with an icon before its words.
+fn with_icon(name: &str, text: &str) -> gtk::Button {
+    let content = widgets::hbox(8);
+    content.set_halign(gtk::Align::Center);
+    content.append(&Icon::new(name, icon::SMALL));
+    content.append(&widgets::label(text, &[]));
+    let button = widgets::pill("", Pill::Normal);
+    button.set_child(Some(&content));
+    widgets::name(&button, text);
+    button
+}
+
+/// The side of the code, and of the white tile it is on.
+const CODE: i32 = 240;
+const TILE: i32 = CODE + 2 * 20;
+
+/// A QR code for a camera to read. Dark on light in either theme: not every
+/// scanner reads a code that is light on dark.
+fn qr_code(text: &str) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    area.set_content_width(TILE);
+    area.set_content_height(TILE);
+    area.set_accessible_role(gtk::AccessibleRole::Img);
+    widgets::name(&area, tr("Code to scan", "読み取るコード"));
+    if text.is_empty() {
+        return area;
+    }
+    let Ok(code) = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::L) else {
+        return area;
+    };
+    let width = code.width();
+    let dark: Vec<bool> = code
+        .to_colors()
+        .iter()
+        .map(|c| *c == qrcode::Color::Dark)
+        .collect();
+    area.set_draw_func(move |area, cairo, side, _| {
+        let scale = area.scale_factor();
+        let cell = f64::from(module(width as i32, scale)) / f64::from(scale);
+        let margin = ((f64::from(side) - cell * width as f64) / 2.0 * f64::from(scale)).round()
+            / f64::from(scale);
+        // Seams between the modules would show otherwise.
+        cairo.set_antialias(gtk::cairo::Antialias::None);
+        cairo.set_source_rgb(0.0, 0.0, 0.0);
+        for (index, on) in dark.iter().enumerate() {
+            if *on {
+                let (x, y) = ((index % width) as f64, (index / width) as f64);
+                cairo.rectangle(margin + x * cell, margin + y * cell, cell, cell);
+            }
+        }
+        cairo.fill().ok();
+    });
+    area
+}
+
+/// The side of one module of a code `width` modules wide, in device pixels,
+/// a whole number of them: as large as leaves the four light modules around
+/// the code the standard asks for, without which some cameras never find it.
+fn module(width: i32, scale: i32) -> i32 {
+    (CODE * scale / width)
+        .min(TILE * scale / (width + 2 * 4))
+        .max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_code_keeps_four_light_modules_on_each_side() {
+        for (width, scale) in [(21, 1), (41, 2), (49, 1), (77, 2)] {
+            let side = module(width, scale);
+            assert!((TILE * scale - side * width) / 2 >= 4 * side, "{width}");
+            assert!(side * width <= CODE * scale);
+        }
+    }
+
+    #[test]
+    fn the_sheet_names_the_relay_the_code_leads_through() {
+        let link = |relay| {
+            Invitation {
+                peer: [1; 32],
+                fingerprint: [2; 32],
+                ticket: [3; 16],
+                relay,
+                addrs: Vec::new(),
+                share: None,
+            }
+            .to_string()
+        };
+        assert!(way(&link(Some(RelayAt::Public { near: None }))).contains("public relay"));
+        assert!(way(&link(None)).starts_with("Only direct"));
+        let own = RelayAt::Own {
+            url: "https://relay.example.org".into(),
+            token: None,
+        };
+        assert!(way(&link(Some(own))).contains("your own relay"));
+    }
+}

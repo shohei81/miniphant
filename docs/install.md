@@ -1,22 +1,23 @@
 # Installing Miniphant
 
-This page takes you from nothing to a bot answering on your phone. It
-covers which machine gets what, the one-command installer, Homebrew, the
-first launch of the unsigned Mac app, pairing, and the relay for a phone
-that cannot reach your machine directly.
+This page takes you from nothing to an agent you can answer from your phone.
+It covers which machine gets what, the one-command installer, Homebrew, the
+first launch of the unsigned Mac app, and connecting phones and other
+computers.
 
-The releases so far are pre-releases: early, and not yet used day to day.
+The releases so far are pre-releases: early, and not yet used day to day. If
+you have Miniphant 0.1, read [upgrading.md](upgrading.md) first.
 
 ## Which machine gets what
 
 Miniphant has two parts.
 
 - **The hub** (`mphd`, with the command line `mph`) runs on the machine
-  where your coding agents run: it starts the bots, watches the agent
-  sessions in [herdr](https://github.com/herdrdev/herdr) and keeps
-  everything in `~/.mphant`. It runs on macOS (Apple silicon) and Linux
-  (x86_64, arm64). Install one on every machine whose bots and sessions you
-  want to reach.
+  where your coding agents run: it keeps their terminals, which go on when
+  the hub is restarted or updated, and what it needs to remember in
+  `~/.mphant`. It runs on macOS (Apple silicon) and Linux (x86_64, arm64).
+  Install one on every machine you want to work on. The agents themselves
+  (Claude Code, Codex, omp and so on) you install and sign in to as usual.
 - **The apps** are windows onto hubs: the Mac app, the Linux app and the
   Android app. An app can be paired with several hubs. A phone, or a laptop
   you only look from, gets just the app.
@@ -41,9 +42,9 @@ curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh
 
 It puts Miniphant.app in `/Applications` (in `~/Applications` if you
 cannot write to `/Applications`) and `mphd` and `mph` in `~/.local/bin`.
-Then open Miniphant, choose **Run the hub**, then **New bot**, pick an
-engine you use, and say something. The app starts the hub at every login
-from then on.
+Then open Miniphant and choose **Run the hub**. Press Space, `a`, `n`, type a
+folder's name, and press Enter: an agent starts there. The app starts the hub
+at every login from then on.
 
 An app installed this way opens with a double click: macOS asks about
 unsigned apps only when they come from a browser download.
@@ -109,8 +110,8 @@ What it cannot do, it says:
 - Without a systemd user session (a container, some WSL setups) run it with
   `--no-service` and start `mphd` yourself.
 
-The hub starts when you log in. For it to run while you are logged out:
-`loginctl enable-linger $USER`.
+The hub starts when you log in. For it, and your sessions, to go on while you
+are logged out: `loginctl enable-linger $USER`.
 
 ## On Android
 
@@ -136,198 +137,208 @@ or set the variable beside each.
 | `--app-dir DIR` | `MINIPHANT_APP_DIR` | `/Applications`, or `~/Applications` |
 | `--bin DIR` | `MINIPHANT_BIN` | `~/.local/bin` |
 | `--service`, `--no-service` | `MINIPHANT_SERVICE=yes\|no` | Yes on Linux; on a Mac only without the app, which runs the hub itself |
-| `--listen ADDR` | `MINIPHANT_LISTEN` | `127.0.0.1:4747`, this machine only |
-| `--vault KIND` | `MINIPHANT_VAULT` | `keychain` on a Mac (or `file`); `file` on Linux (or `secret-service`, the desktop's keyring) |
 
 Every download is checked against the release's `SHA256SUMS`, nothing runs
-as root, and running the installer again updates what it installed. The
+as root, and running the installer again updates what it installed; running
+sessions go on meanwhile. The
 service is a launch agent `dev.miniphant.hub` on a Mac (log in
 `~/Library/Logs/Miniphant`) and `~/.config/systemd/user/mphd.service` on
 Linux. The script is [packaging/install.sh](../packaging/install.sh); read
 it before you pipe it into a shell if you like.
 
-## Pairing
+## Connecting
 
-A device talks to a hub only after pairing: the hub makes a one-time link
-(also shown as a QR code) holding its address and its certificate's
-fingerprint, and the device keeps it. Treat a link like an SSH key.
+The app on a hub's own machine connects to it by itself, when you choose **Run
+the hub** on a Mac or **Use the hub on this computer** on Linux; for `mph` it
+takes `mph login`. Every other device is let in once. There is no address to
+type, no port to open and no VPN to set up.
 
-**The Mac app and its own hub** pair by themselves when you choose Run the
-hub.
+### A phone
 
-**A phone with the Mac app's hub:**
+1. On the computer, press Space, `m`, `d`, or choose **Add a phone** in the
+   sidebar, or Settings › Devices › **Add a phone or computer**. It shows a code.
+2. Point the phone at it, with its camera or in Miniphant with **Scan**.
 
-1. On the Mac, open Settings › Devices › **Pair a phone**. It shows a QR
-   code and says whether the phone can reach this Mac (below).
-2. On the phone, open Miniphant, choose **Pair a machine**, then **Scan QR
-   code** and point the camera at the Mac's screen. Confirm with **Pair**.
+The computer says which device has come. If the app has other machines too, it
+then asks *Give it your other machines too?*, with their names: **Give them**, or
+**Not now**. Until you say so the phone has this machine only. Answer within ten
+minutes and leave Miniphant open on the phone meanwhile; after that, and for a
+machine that cannot be reached just then, use a code of that machine's own.
 
-**Any device with a hub in a terminal:**
+**Only watch**, chosen before the scan, lets a device read but not type, start or
+end anything. It sees every terminal and conversation, with whatever is shown
+there. Of files and changes it sees those of a session's folder, without `.git`
+and what git ignores, and none at all when that folder is your home folder or
+one above it.
 
-1. On the hub's machine, make a link named after the device:
+A code lets in one device and works for ten minutes. Until then, whoever scans
+it is let in, so do not send pictures of it.
+
+**From a server**, where there is no app:
+
+```sh
+mphd pair                 # --read-only for a device that may only watch
+```
+
+It shows the code and a link, waits, and says who joined. Such a code brings
+that machine only. In a terminal of Miniphant it refuses while a device that may
+only watch is paired, since that one would see the code: run it in another
+terminal, or with `--read-only`. Over SSH it cannot know who watches the
+terminal you sit at, says so, and shows the code after `Enter`.
+
+If the phone can sign in to the machine with SSH, it needs no code: see
+[Over SSH](#over-ssh).
+
+### Another computer
+
+Press Space, `m`, `a` on the computer you sit at. The list has
+
+- **machines nearby**: on the same network, with Miniphant open. Choose one, and
+  both screens show six digits. If they are the same, choose **Allow** on the
+  other one, then **Connect** here. For both to reach each other, both have to
+  say so: **Allow both ways** there, then **Connect both ways** here. A machine
+  that should not be found this way: Settings › Machines › Visible nearby;
+- **hosts of `~/.ssh/config`**: signed in to with the `ssh` of your system. When
+  it wants a password, or Miniphant is not there yet, a terminal opens for it;
+- **Paste a link**: the one that *Copy link for a computer* or `mphd pair` gives.
+
+For `mph` alone, run `mph login <link>`.
+
+### The devices you let in
+
+Settings › Devices lists them for all your machines, and removes them from one
+or from all. On the machine itself, `mphd devices` lists them and when each was
+last connected, `mphd rename <name> <new-name>` renames one and `mphd revoke
+<name>` removes it. Its connections end at once.
+
+### When a device does not get through
+
+- **On another network** the two meet through a [relay](#the-relay). `mphd relay
+  status` says whether the hub is connected to it.
+- **macOS with its firewall on** asks once whether `mphd` may accept incoming
+  connections, right after the first device scanned the code. **Allow** is
+  right. After *Deny* devices still come in with the help of a relay, but with
+  the relay off, or without internet, none does. To change the answer: System
+  Settings › Network › Firewall › Options.
+- **"Another machine is asking there, or several did lately"**: after five
+  requests within ten minutes that were not allowed, a machine hears no more of
+  them for a while. Wait up to ten minutes, or use a code, which still works.
+- **"This device has too many connections"**: a device can have 24 to one hub at
+  a time. That is many `mph` commands at once; end some.
+- **macOS also asks** whether Miniphant may find devices on the local network.
+  Without that it sees no machines nearby; codes and SSH still work.
+
+### The relay
+
+Devices connect directly where they can. To find each other from different
+networks, and where no direct way exists, they use a relay, which cannot read
+what it passes on. Settings › Relay has three choices for the hub of this
+computer; on a server it is a command:
+
+| | |
+| --- | --- |
+| `mphd relay public` | The public relays of iroh's makers. The default: free, for hobby use, without a promise that they are up |
+| `mphd relay <url>` | Your own, with `--token <token>` if it wants one |
+| `mphd relay off` | None: only direct ways, as on the same network or a VPN |
+
+Choose while your devices are connected, so that they hear of it.
+[relay.md](relay.md) says what a relay sees, what it costs and how to run one.
+
+### Over SSH
+
+SSH needs nobody else: no code and no relay. The device signs in to the machine
+and reaches the hub through that connection. It has to reach the machine's SSH
+by itself.
+
+**From a computer** the apps use the `ssh` of your system, with your
+configuration, keys, agent and jump hosts. Choose the host in **Add a machine**.
+If `ssh` needs you, for a password or a host key it does not know, it asks in a
+terminal, and what you answered there serves for up to twelve hours after its
+last use. If the machine's key changed, Miniphant does not connect: see to it
+with `ssh` itself.
+
+**From a phone:**
+
+1. The machine has to take SSH connections. On a Mac: System Settings › General
+   › Sharing › **Remote Login**. On Debian and Ubuntu:
+   `sudo apt install openssh-server`.
+2. On the phone, choose **Add a machine**, then **Connect over SSH**, and enter
+   the host, the user and how to sign in: with the phone's own key, a key you
+   import, or a password. For the phone's own key, run the line the app shows on the
+   machine once, or let the app do it with your password.
+3. The phone shows the machine's fingerprint the first time. Compare it with
+   what the machine itself says, and say yes only if they are the same:
 
    ```sh
-   mphd pair phone --addr 100.64.0.7:4747   # the address the device reaches the hub at
+   ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
    ```
 
-   It prints the link and its QR code.
-2. On the device: the phone scans the QR code or takes the pasted link
-   (Pair a machine); the Mac and Linux apps take it in **Add machine**;
-   another terminal runs `mph login <link>`, then `mph status` to see that
-   it reaches the hub and what waits there.
+The phone then starts the hub there if it does not run, and gets a login of its
+own. Without Miniphant on the machine it can still open a shell.
 
-`mphd devices` lists what is paired and when each device was last
-connected, `mphd rename <name> <new-name>` renames one, and
-`mphd revoke <name>` ends one device's access. On a Mac whose app runs the
-hub, Settings › Devices does the same.
+If the phone later says that the machine's key has changed, and you did not set
+the machine up anew, do not connect: something else may be answering in its
+place. If you did, compare the fingerprint as above and choose **Trust the new
+key**.
 
-### Reaching the hub
+The phone keeps the host, the user and the machine's key. Your SSH key or
+password lies in the Keychain on an iPhone, and on Android in a file sealed with
+a key of the Keystore; neither is synced or moves to another phone. A password
+used once to add the phone's key is not kept. Settings › Security lists the
+keys, can lock the app, and can keep what agents ask out of notifications.
 
-By default the hub listens on `127.0.0.1:4747`, which only its own machine
-can reach. For a phone or another computer, either:
+To end a phone's access, remove it as any device (`mphd revoke <name>`) and
+delete its line from `~/.ssh/authorized_keys` on the machine. The line alone is
+enough to open a shell.
 
-- **Tailscale** (the simple way): put both on your
-  [tailnet](https://tailscale.com) and have the hub listen on its Tailscale
-  address. In the Mac app: Settings › General › Address. Elsewhere: run the
-  installer again with `--listen 100.64.0.7:4747` (your machine's
-  `tailscale ip -4`), then pair with that address; or
-- **a relay** of your own, next.
+Where the hub is not installed as a service, the phone starts it by itself: it
+runs until the machine is restarted, or until you end it with
+`pkill -f 'mphd$'`, which leaves your sessions alone. Its log is
+`~/.mphant/hub.log`.
 
-## A relay of your own
+## Checking a machine
 
-When the phone cannot reach the hub (no Tailscale, no open port), both can
-connect out to a small Cloudflare Worker you deploy on your own
-`workers.dev` address. The device's TLS session, pinned to the hub, runs
-through it unchanged: the relay cannot read or change anything.
-[docs/relay.md](relay.md) has the design.
+`mphd doctor` tells which coding agents the hub can start on this machine and
+what is in the way of the others. It looks at
 
-You need a free Cloudflare account, Node.js 20 or later, `mphd` on the
-command line (the Mac app installs it from Settings › General) and a clone
-of this repository.
+- **the agents**: whether each one's program is found, and its version;
+- **the hub's service**: the installer's launch agent `dev.miniphant.hub`, the
+  Mac app's `dev.miniphant.app.hub`, or the systemd user unit
+  `mphd.service`, and the `PATH` it starts the hub with;
+- **`zoxide` and `ghq`**, whose folders are proposed for new sessions;
+- **the process that holds the terminals**;
+- **the relay**: which one the hub uses, and whether it is connected to it.
 
-1. Log in to Cloudflare once:
-
-   ```sh
-   git clone https://github.com/shohei81/miniphant && cd miniphant/relay
-   npm ci
-   npx wrangler login
-   ```
-
-   A new account picks its `workers.dev` subdomain at the first deploy.
-2. Deploy. On the hub's machine, `./deploy.sh` alone serves this hub; for
-   several hubs, give each one's `mphd relay id`:
-
-   ```sh
-   ./deploy.sh                      # or: ./deploy.sh <hub id> <hub id> ...
-   ```
-
-   It prints the relay's host, e.g. `miniphant-relay.you.workers.dev`.
-3. On each hub's machine, point the hub at it and check that it registered:
-
-   ```sh
-   mphd relay miniphant-relay.you.workers.dev   # in the Mac app: Settings › This Mac › Relay
-   mphd relay status
-   ```
-
-4. Pair as above. Links name the relay from now on; a device tries the
-   hub's address first and the relay 1.5 s later. Devices paired before
-   learn the relay the next time they connect directly.
-
-To serve another hub later, run `./deploy.sh` again with every id.
-`mphd relay off` takes a hub off the relay. [relay/README.md](../relay/README.md)
-says more, including how to try the relay on your own machine first.
-
-## Checking the engines
-
-`mphd doctor` tells which engines could answer on this machine and how to
-fix the others: for each harness whether its program is on `PATH` (with its
-version, except for Grok Build and Hermes, whose `--version` may do more
-than print it), and for each model provider and remote agent whether its
-key is in the hub's vault, stored with `mphd vault set <engine>`. It says
-only present or absent, never any part of a key, and notes a key found in
-the environment, such as `OPENAI_API_KEY`, which the hub does not read.
-It writes nothing itself, not even `~/.mphant`; a harness asked for its
-version may set up its own cache directories, as OpenCode does.
-
-A harness that is found can still come with warnings, each with its fix:
-
-- **Grok Build without herdr's hook.** herdr's hook is the
-  `herdr-agent-state.sh` script in Grok's `hooks` directory, registered for
-  the start of a session in `hooks/herdr.json`; without it herdr cannot tell
-  the Grok session in a pane. Grok's directory is `GROK_CONFIG_DIR`, else
-  `GROK_HOME`, else `~/.grok`. The fix is `herdr integration install grok`.
-- **A hub service that would not find it.** It checks the `PATH` of the
-  terminal you run it in, then reads the hub services installed for you:
-  the installer's launch agent `dev.miniphant.hub`, the Mac app's
-  `dev.miniphant.app.hub` (in `~/Library/LaunchAgents`, or in the app's
-  support directory when the hub does not start at login) and the systemd
-  user unit `mphd.service` with its drop-ins. A harness on your shell's
-  `PATH` but not on the one a service sets, or missing from the manager's
-  default when the service sets none, is warned about with how to fix it:
-  for the Mac app, put the directory on `PATH` in your login shell's
-  profile and restart the app and its hub; for the installer's launch
-  agent, add it to `EnvironmentVariables` and `launchctl bootout` and
-  `bootstrap` it; for systemd, add an `Environment=` line under
-  `[Service]` and `systemctl --user daemon-reload` and `restart`.
-
-After the engines it lists the hub services found and the `PATH` each
-starts the hub with. With none found it says so: a hub started another way
-may run with another `PATH`, so a program found here may still be missing
-for the hub.
-
-Last come the relay and remote MCP ([remote-mcp.md](remote-mcp.md)), from
-the files in the hub's home only; the relay itself is not asked. It names
-the relay (`mphd relay <host>`) and whether the hub last said it is
-registered there, whether remote MCP through the relay is on, and the
-clients that may call a bot's tools, each with its kind (`token` or
-`oauth`) and bot. It warns, each time with the fix:
-
-- **A relay the hub is not registered at:** the hub has not reported on it
-  (is it running?), or it is waiting, with the reason it gave.
-- **Remote MCP on, but useless:** the relay did not say when the hub
-  registered that it is one you deployed yourself, so it carries no MCP; or
-  no client has a token or an OAuth registration.
-- **A client whose bot no longer exists.** `mph bot remove` revokes a
-  bot's clients, so this is a bot whose directory was deleted by hand. The
-  hub refuses its calls, and a bot made again under that name refuses it
-  too, since a client is bound to the bot it was made for, not its name.
-  The warning gives the same fix as the hub's log, both ways out: if the
-  bot is not coming back, remove the client (`mphd mcp token revoke
-  <client>`); to bring the bot back, make the bot again, then make the
-  client again (`mphd mcp token revoke <client>`, then `mphd mcp token new
-  …` with its tools, or the same for `oauth`) and give the agent the new
-  token or client id.
-- **A client the hub refuses** although its bot exists: the bot was
-  deleted by hand and made again, or the client is from Miniphant 0.1.3 or
-  earlier and not provably for this bot. The warning gives the hub's reason
-  and the exact commands that make the client again (revoke, then `new`
-  with its tools, and for OAuth its redirect URIs and `--secret`), built by
-  the same code as those in the hub's log line refusing it; give the
-  agent the new token or client id. `mphd doctor --json` marks such clients
-  with `refused`, the reason, in `remote.clients` (null
-  when the hub accepts it).
-- **A file that cannot be read:** `relay.toml`, `mcp-clients.json` or
-  `mcp-oauth.json`.
-
-`mphd doctor --json` gives the same as JSON: `home`, `engines` (each with
-`ok`, its `problem` and `hint`, and its `warnings`, each a `problem` and a
-`hint`), `services` (each hub service found, with the `PATH` it sets or
-why it could not be read) and `remote` (`relay`, `registered`, which is
-null when the hub has not reported on the relay, `mcp`, `clients`, each a
-`name`, `bot` and `kind`, and `warnings`).
+Each problem comes with how to fix it. `mphd doctor --json` gives the same as
+JSON. It only looks, and changes nothing.
 
 ## Updating and removing
 
 Run the installer again, or `brew upgrade`, to update. The Mac app also
-checks GitHub once a day and offers newer releases.
+checks GitHub once a day and offers newer releases. Sessions go on while the
+hub is replaced. Update the hub and the apps together: when their protocols
+differ, the app says which side is too old.
 
-- **Mac app:** Settings › General › Uninstall stops its hub and removes the
-  launch agent; then move Miniphant to the Bin.
+**Before removing**, end your sessions: they run in a process of their own and
+would go on without Miniphant.
+
+```sh
+mphd terminals stop
+```
+
+says how many there are, asks, and ends them all (`--yes` does not ask).
+Then:
+
+- **Mac app:** Settings › Machines › Uninstall offers the same, stops its hub
+  and removes the launch agent; then move Miniphant to the Bin.
 - **Installer's hub on a Mac:**
   `launchctl bootout gui/$(id -u)/dev.miniphant.hub`, then delete
   `~/Library/LaunchAgents/dev.miniphant.hub.plist` and `~/.local/bin/mphd`
   and `mph`.
+- **Homebrew:** `brew services stop miniphant` and `brew uninstall miniphant`.
 - **Linux:** `systemctl --user disable --now mphd.service`, delete the unit
   and the two programs, and `flatpak uninstall --user dev.miniphant.Miniphant`.
 
-Your bots and their conversations stay in `~/.mphant` until you delete it.
+`~/.mphant` (the hub's identity and your paired devices) and
+`~/.config/miniphant` stay until you delete them. The agents' own
+conversations are the agents' and are not touched.

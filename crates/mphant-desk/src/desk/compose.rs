@@ -1,0 +1,1457 @@
+//! The app's own field under a conversation, the question card in its place,
+//! and the agent's terminal over it.
+
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use super::talk::running;
+use super::{Content, Desk, Pane};
+use crate::editor::{Did, Editor};
+use crate::key::{Code, Key, symbols};
+use crate::keymap::Scope;
+use crate::{
+    AgentCommand, CardChoice, Choice, Composer, Effect, Found, Mode, Offers, PickerRow, Popup,
+    Question, QuestionCard, QuestionKind, Response, Rows, SessionRef, Status, WindowId, fuzzy,
+    icon,
+};
+
+/// How many messages are remembered for each session.
+const SENT: usize = 50;
+/// How long after the last typed key a question takes keys as its answer.
+const TYPING: Duration = Duration::from_millis(500);
+/// How many rows of a working agent's terminal are shown.
+const LIVE: u32 = 10;
+
+/// What is written to an agent.
+#[derive(Debug, Clone)]
+pub(super) struct Draft {
+    pub editor: Editor,
+    /// Names and paths of files that go along.
+    files: Vec<(String, String)>,
+    /// What was sent before, the last one last.
+    sent: Vec<String>,
+    /// Which of the messages before it shows, from the last one, the text of
+    /// that one, and what was written when the user went there.
+    back: Option<(usize, String, String)>,
+    offering: Option<Offering>,
+    /// The word whose offers the user closed.
+    declined: Option<String>,
+    /// To be sent as soon as the agent is there.
+    waits: bool,
+    /// Text and cursor as the native field has them.
+    native: (String, u32),
+    revision: u32,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Offering {
+    /// The word before the cursor that is completed.
+    word: String,
+    rows: Vec<PickerRow>,
+    chosen: usize,
+}
+
+impl Default for Draft {
+    fn default() -> Self {
+        Self {
+            editor: Editor::new(""),
+            files: Vec::new(),
+            sent: Vec::new(),
+            back: None,
+            offering: None,
+            declined: None,
+            waits: false,
+            native: Default::default(),
+            revision: 0,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct SavedDraft {
+    text: String,
+    files: Vec<(String, String)>,
+    sent: Vec<String>,
+}
+
+impl From<SavedDraft> for Draft {
+    fn from(saved: SavedDraft) -> Self {
+        Self {
+            editor: Editor::new(&saved.text),
+            files: saved.files,
+            sent: saved.sent,
+            ..Self::default()
+        }
+    }
+}
+
+impl Draft {
+    pub fn is_empty(&self) -> bool {
+        self.editor.is_empty() && self.files.is_empty()
+    }
+
+    /// None when there is nothing to keep.
+    pub fn saved(&self) -> Option<SavedDraft> {
+        let keeps = !self.is_empty() || !self.sent.is_empty();
+        keeps.then(|| SavedDraft {
+            text: self.editor.whole(),
+            files: self.files.clone(),
+            sent: self.sent.clone(),
+        })
+    }
+}
+
+impl Desk {
+    // ── What the app tells ─────────────────────────────────────────────
+
+    /// The native field of the composer changed, by typing, an input method,
+    /// the mouse or a paste. Offsets count Unicode scalar values. Also for a
+    /// paste while the field is not editing.
+    pub fn written(&mut self, window: WindowId, text: &str, cursor: u32) -> Response {
+        let mut out = Vec::new();
+        if let Some(draft) = self.draft_mut(window) {
+            let is_insert = draft.editor.is_insert();
+            // The return key is the desk's. One that reached the field all the
+            // same, as while a popup came or went, begins no line.
+            if is_insert && adds_only_a_line(&draft.editor.whole(), text, cursor) {
+                draft.native = (text.into(), cursor);
+                return self.respond(true, out);
+            }
+            draft.editor.written(text, cursor);
+            if is_insert {
+                draft.native = (draft.editor.whole(), draft.editor.cursor_offset());
+            }
+            self.offer(window, &mut out);
+        }
+        self.respond(true, out)
+    }
+
+    /// A file the user pasted, dropped or chose is on the hub's machine.
+    pub fn attached(&mut self, window: WindowId, name: &str, path: &str) {
+        let is_own = self.panes.get(&window).is_some_and(|p| self.writes_own(p));
+        if let Some(draft) = self.draft_mut(window) {
+            if is_own {
+                draft.editor.write(&format!("{path} "));
+            } else {
+                draft.files.push((name.into(), path.into()));
+            }
+        }
+        self.tidy();
+    }
+
+    /// An [`crate::Effect::Send`] failed: the text comes back into the
+    /// composer.
+    pub fn unsent(&mut self, session: &SessionRef, text: &str, problem: &str) {
+        let draft = self.drafts.entry(session.clone()).or_default();
+        draft.sent.pop_if(|last| last == text);
+        // Something else may be written there by now.
+        let text = if draft.editor.whole().trim().is_empty() {
+            text.into()
+        } else {
+            format!("{text}\n{}", draft.editor.whole())
+        };
+        draft.editor.set(&text);
+        self.say(problem, true);
+        self.tidy();
+    }
+
+    /// Answers [`crate::Effect::AskCommands`].
+    pub fn set_agent_commands(&mut self, session: &SessionRef, commands: Vec<AgentCommand>) {
+        // None only means that it cannot tell now.
+        if !commands.is_empty() {
+            self.agent_commands.insert(session.clone(), commands);
+        }
+        for window in self.windows_with(session) {
+            self.refresh_commands(window);
+        }
+    }
+
+    /// Answers [`crate::Effect::AskQuestion`], with none when there is no
+    /// question or the hub could not say.
+    pub fn set_question(&mut self, session: &SessionRef, question: Option<Question>) {
+        let Some(terminal) = self.terminals.get_mut(session) else {
+            return;
+        };
+        let seen = |question: &Option<Question>| question.as_ref().map(|q| q.seen.clone());
+        if terminal.answered.is_some() {
+            let is_new = question.is_some() && seen(&question) != terminal.answered;
+            if !is_new && terminal.ask_again.is_some() {
+                // What follows has not come up yet.
+                return;
+            }
+            terminal.answered = None;
+            terminal.ask_again = None;
+        }
+        terminal.awaited = false;
+        if seen(&question) != seen(&terminal.question) {
+            // One answer was ticked: the cursor stays on it.
+            let is_same_list = question
+                .as_ref()
+                .zip(terminal.question.as_ref())
+                .is_some_and(|(new, old)| same_list(new, old));
+            if !is_same_list {
+                terminal.chosen = 0;
+            }
+            terminal.writing = false;
+            terminal.own = None;
+        }
+        terminal.question = question.filter(|_| terminal.asks);
+        self.tidy();
+    }
+
+    fn windows_with(&self, session: &SessionRef) -> Vec<WindowId> {
+        let shows = |pane: &Pane| pane.content == Content::Session(session.clone());
+        let windows = self.panes.iter().filter(|(_, pane)| shows(pane));
+        windows.map(|(window, _)| *window).collect()
+    }
+
+    // ── What follows from what the hub said ────────────────────────────
+
+    /// The agent's terminal or its status changed.
+    pub(super) fn watch_agent(&mut self, session: &SessionRef) {
+        let info = self.info(session);
+        let is_agent = info.is_some_and(|info| info.agent.is_some());
+        let status = info.map_or(Status::Unknown, |info| info.status);
+        let Some(terminal) = self.terminals.get_mut(session) else {
+            return;
+        };
+        let input = terminal.info.input;
+        let is_blank = is_agent
+            && input.is_none()
+            && terminal.info.rows > 0
+            && status != Status::Working
+            && terminal
+                .info
+                .agent
+                .as_ref()
+                .is_none_or(|agent| agent.activity.is_none());
+        if !is_blank {
+            terminal.blank = false;
+            terminal.blank_since = None;
+        } else if !terminal.blank && terminal.blank_since.is_none() {
+            terminal.blank_since = Some(Instant::now());
+        }
+        let asks = is_agent && (status == Status::Blocked || input.is_some_and(|i| i.dialog));
+        if asks != terminal.asks {
+            terminal.asks = asks;
+            terminal.question = None;
+            terminal.writing = false;
+            terminal.own = None;
+            terminal.asked = false;
+            terminal.awaited = asks;
+            terminal.ask_again = None;
+            terminal.answered = None;
+        }
+        let blocked = status == Status::Blocked;
+        if blocked && !terminal.blocked && terminal.question.is_none() {
+            // The hub reads questions only of a session that waits; what is
+            // on show stays until it answers.
+            terminal.asked = false;
+        }
+        terminal.blocked = blocked;
+        let has_reason = terminal.asks || terminal.blank;
+        for window in self.windows_with(session) {
+            if let Some(pane) = self.panes.get_mut(&window) {
+                pane.hidden &= has_reason;
+                pane.by_hand &= asks;
+            }
+        }
+    }
+
+    /// Asks for the questions of agents that wait, for the sidebar, and of
+    /// those with a dialog whose conversations are open.
+    pub(super) fn ask_questions(&mut self, out: &mut Vec<Effect>) {
+        let mut sessions: Vec<SessionRef> = self
+            .panes
+            .values()
+            .filter(|pane| self.is_chat(pane))
+            .filter_map(|pane| pane.content.session().cloned())
+            .collect();
+        let waiting = self
+            .terminals
+            .iter()
+            .filter(|(_, terminal)| terminal.blocked);
+        sessions.extend(waiting.map(|(session, _)| session.clone()));
+        sessions.sort_by(|a, b| (&a.machine, &a.session).cmp(&(&b.machine, &b.session)));
+        sessions.dedup();
+        for session in sessions {
+            if let Some(terminal) = self.terminals.get_mut(&session)
+                && terminal.asks
+                && !terminal.asked
+            {
+                terminal.asked = true;
+                out.push(Effect::AskQuestion(session));
+            }
+        }
+    }
+
+    /// Sends what was written to an agent that has just come up.
+    pub(super) fn send_waiting(&mut self, out: &mut Vec<Effect>) {
+        let ready: Vec<SessionRef> = self
+            .drafts
+            .iter()
+            .filter(|(session, draft)| draft.waits && self.is_ready(session))
+            .map(|(session, _)| session.clone())
+            .collect();
+        for session in ready {
+            self.send_draft(&session, out);
+        }
+    }
+
+    fn is_ready(&self, session: &SessionRef) -> bool {
+        self.terminals
+            .get(session)
+            .and_then(|terminal| terminal.info.input)
+            .is_some_and(|input| !input.dialog)
+    }
+
+    /// Every conversation has a draft, and the native fields hear of what
+    /// changed in them.
+    pub(super) fn tidy_composers(&mut self) {
+        let plain = !self.config.options.vim;
+        let windows: Vec<WindowId> = self.panes.keys().copied().collect();
+        for window in windows {
+            let pane = &self.panes[&window];
+            if self.is_chat(pane)
+                && let Some(session) = pane.content.session().cloned()
+            {
+                self.drafts.entry(session.clone()).or_default();
+                let field = self
+                    .terminals
+                    .get(&session)
+                    .and_then(|terminal| terminal.info.agent.as_ref())
+                    .map(|agent| agent.text.clone());
+                if let Some(pane) = self.panes.get_mut(&window)
+                    && !pane.adopted
+                    && let Some(text) = field
+                {
+                    pane.adopted = true;
+                    let draft = self.drafts.entry(session).or_default();
+                    // A lone `/` is the hub's, which reads the commands.
+                    let text = text.trim();
+                    if draft.editor.is_empty() && text != "/" {
+                        draft.editor.set(text);
+                    }
+                }
+            }
+            let Some(draft) = self.draft_mut(window) else {
+                continue;
+            };
+            if plain {
+                draft.editor.insert_near();
+            }
+            let now = (draft.editor.whole(), draft.editor.cursor_offset());
+            if now != draft.native {
+                draft.native = now;
+                draft.revision += 1;
+            }
+        }
+    }
+
+    // ── Whose composer ─────────────────────────────────────────────────
+
+    /// Whether this device may write to the session, now or later.
+    pub(super) fn may_write(&self, session: &SessionRef) -> bool {
+        self.machine(&session.machine)
+            .is_some_and(|machine| machine.control)
+    }
+
+    pub(super) fn has_composer(&self, pane: &Pane) -> bool {
+        let of_session = || {
+            self.is_chat(pane)
+                && pane
+                    .content
+                    .session()
+                    .is_some_and(|session| self.may_write(session))
+        };
+        pane.draft.is_some() || of_session()
+    }
+
+    /// The composer has the keyboard, or the question in its place.
+    pub(super) fn in_composer(&self) -> bool {
+        let pane = self.pane();
+        !self.sidebar.focused
+            && self.has_composer(pane)
+            && !pane.reading
+            && self.popup(pane).is_none()
+    }
+
+    /// The question that stands in the composer's place.
+    pub(super) fn question_shown(&self, pane: &Pane) -> Option<&Question> {
+        let terminal = self.chat_terminal(pane)?;
+        if pane.by_hand || pane.dialog || !self.may_write(pane.content.session()?) {
+            return None;
+        }
+        let question = terminal.question.as_ref()?;
+        (!question.choices.is_empty()).then_some(question)
+    }
+
+    /// The composer takes the user's own words for an answer.
+    pub(super) fn writes_own(&self, pane: &Pane) -> bool {
+        self.question_shown(pane).is_some()
+            && self
+                .chat_terminal(pane)
+                .is_some_and(|terminal| terminal.writing && terminal.own.is_some())
+    }
+
+    fn draft_of<'a>(&'a self, pane: &'a Pane) -> Option<&'a Draft> {
+        if pane.draft.is_some() {
+            return pane.draft.as_deref();
+        }
+        if !self.has_composer(pane) {
+            return None;
+        }
+        if self.writes_own(pane) {
+            return self.chat_terminal(pane)?.own.as_deref();
+        }
+        self.drafts.get(pane.content.session()?)
+    }
+
+    fn draft_mut(&mut self, window: WindowId) -> Option<&mut Draft> {
+        let pane = self.panes.get(&window)?;
+        if !self.has_composer(pane) {
+            return None;
+        }
+        let session = pane.content.session().cloned();
+        if self.writes_own(pane) {
+            return self.terminals.get_mut(&session?)?.own.as_deref_mut();
+        }
+        match session {
+            Some(session) => Some(self.drafts.entry(session).or_default()),
+            None => self.panes.get_mut(&window)?.draft.as_deref_mut(),
+        }
+    }
+
+    fn draft_here(&mut self) -> Option<&mut Draft> {
+        self.draft_mut(self.layout.focus())
+    }
+
+    /// The keyboard goes to the composer, to write.
+    pub(super) fn write_here(&mut self) {
+        self.pane_mut().reading = false;
+        if let Some(draft) = self.draft_here() {
+            draft.editor.insert_near();
+        }
+    }
+
+    pub(super) fn click_composer(&mut self, at: u32, extend: bool) {
+        self.pane_mut().reading = false;
+        let vim = self.config.options.vim;
+        if let Some(draft) = self.draft_here() {
+            if !extend {
+                draft.editor.click(at);
+                draft.editor.insert_here();
+            } else if vim {
+                draft.editor.extend(at);
+            }
+        }
+    }
+
+    pub(super) fn composer_mode(&self) -> Mode {
+        if self.question_shown(self.pane()).is_some() && !self.writes_own(self.pane()) {
+            return Mode::Normal;
+        }
+        let Some(draft) = self.draft_of(self.pane()) else {
+            return Mode::Normal;
+        };
+        match draft.editor.selects_lines() {
+            _ if draft.editor.is_insert() => Mode::Insert,
+            Some(true) => Mode::VisualLine,
+            Some(false) => Mode::Visual,
+            None => Mode::Normal,
+        }
+    }
+
+    /// The keys of a command under way in it.
+    pub(super) fn composer_pending(&self) -> Option<String> {
+        let draft = self.draft_of(self.pane()).filter(|_| self.in_composer())?;
+        Some(symbols(draft.editor.pending(), self.mac))
+    }
+
+    // ── Keys ───────────────────────────────────────────────────────────
+
+    /// False when the key belongs to the native field.
+    pub(super) fn composer_key(&mut self, key: Key, out: &mut Vec<Effect>) -> bool {
+        if self.writes_own(self.pane()) {
+            return self.own_words_key(key, out);
+        }
+        let Some(draft) = self.draft_here() else {
+            return true;
+        };
+        let is_insert = draft.editor.is_insert();
+        let taken = if is_insert {
+            self.insert_key(key, out)
+        } else {
+            self.command_key(key, out);
+            true
+        };
+        if taken {
+            self.offer(self.layout.focus(), out);
+        }
+        taken
+    }
+
+    fn insert_key(&mut self, key: Key, out: &mut Vec<Effect>) -> bool {
+        self.typed_at = Some(Instant::now());
+        let vim = self.config.options.vim;
+        let Some(draft) = self.draft_here() else {
+            return false;
+        };
+        let has_offers = draft
+            .offering
+            .as_ref()
+            .is_some_and(|offering| !offering.rows.is_empty());
+        let is_line = |code: Code| {
+            let shift = Key {
+                shift: true,
+                ..code.into()
+            };
+            let alt = Key {
+                alt: true,
+                ..code.into()
+            };
+            key == shift || key == alt
+        };
+        let up = key.is(Code::Up) || key == Key::ctrl('p');
+        let down = key.is(Code::Down) || key == Key::ctrl('n');
+        if is_send(key) {
+            if has_offers {
+                self.take_offer(None, true, out);
+            } else {
+                self.send(out);
+            }
+        } else if is_line(Code::Enter) || key == Key::ctrl('j') {
+            draft.editor.write("\n");
+        } else if key.is(Code::Tab) {
+            self.take_offer(None, false, out);
+        } else if (up || down) && has_offers {
+            if let Some(offering) = &mut draft.offering {
+                let count = offering.rows.len();
+                let by = if down { 1 } else { count - 1 };
+                offering.chosen = (offering.chosen + by) % count;
+            }
+        } else if up && draft.editor.on_first_line() || down && draft.editor.on_last_line() {
+            return self.go_back(up);
+        } else if key.is(Code::Esc) {
+            if vim {
+                draft.offering = None;
+                draft.editor.end_insert();
+            } else if has_offers {
+                draft.declined = draft.offering.take().map(|offering| offering.word);
+            } else if !self.stop(out) {
+                // As in a shell: the app's keys work there.
+                let pane = self.pane_mut();
+                pane.reading = pane.draft.is_none();
+            }
+        } else if key == Key::ctrl('w') {
+            draft.editor.delete_word();
+        } else if key == Key::ctrl('u') {
+            draft.editor.delete_line_start();
+        } else if key == Key::ctrl('c') {
+            self.clear_or_stop(out);
+        } else if is_agents(key) {
+            self.press(key, out);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn command_key(&mut self, key: Key, out: &mut Vec<Effect>) {
+        let Some(draft) = self.draft_here() else {
+            return;
+        };
+        let editor = &mut draft.editor;
+        if key.is(Code::Esc) {
+            if editor.is_busy() {
+                editor.give_up();
+            } else {
+                self.stop(out);
+            }
+            return;
+        }
+        if !editor.waits() {
+            let is_visual = editor.selects_lines().is_some();
+            if self.begins(Scope::Normal, key, out) {
+                return;
+            }
+            let scrolls = match key.code {
+                Code::Char('d') if key.ctrl => "read.half_down",
+                Code::Char('u') if key.ctrl => "read.half_up",
+                Code::Char('f') if key.ctrl => "read.page_down",
+                Code::Char('b') if key.ctrl => "read.page_up",
+                Code::PageDown => "read.page_down",
+                Code::PageUp => "read.page_up",
+                Code::Char('/') if !is_visual => "read.search",
+                Code::Char('?') if !is_visual => "read.search_back",
+                Code::Char('n') if key.text().is_some() && !is_visual => "read.next_match",
+                Code::Char('N') if key.text().is_some() && !is_visual => "read.previous_match",
+                _ => "",
+            };
+            if !scrolls.is_empty() {
+                return self.read_talk(scrolls, None, out);
+            }
+            if is_send(key) {
+                return self.send(out);
+            }
+            if key == Key::ctrl('c') {
+                return self.clear_or_stop(out);
+            }
+            if is_agents(key) && key != Key::ctrl('r') {
+                return self.press(key, out);
+            }
+        }
+        let Some(draft) = self.draft_here() else {
+            return;
+        };
+        match draft.editor.key(key) {
+            Did::Done { copied: Some(text) } => self.copy(text, out),
+            Did::Above => {
+                self.go_back(true);
+            }
+            Did::Below => {
+                self.go_back(false);
+            }
+            Did::Done { copied: None } | Did::Waits | Did::Nothing => {}
+        }
+    }
+
+    /// Presses a key in the agent's own terminal.
+    fn press(&mut self, key: Key, out: &mut Vec<Effect>) {
+        if let Content::Session(session) = &self.pane().content {
+            out.push(Effect::Press {
+                session: session.clone(),
+                keys: vec![pressed(key)],
+            });
+        }
+    }
+
+    fn clear_or_stop(&mut self, out: &mut Vec<Effect>) {
+        let Some(draft) = self.draft_here() else {
+            return;
+        };
+        if draft.is_empty() {
+            self.stop(out);
+        } else {
+            draft.editor.set("");
+            draft.files.clear();
+            draft.waits = false;
+        }
+    }
+
+    /// Stops the agent; false when it does not work.
+    fn stop(&mut self, out: &mut Vec<Effect>) -> bool {
+        let pane = self.pane();
+        if !self.works(pane) {
+            return false;
+        }
+        if let Content::Session(session) = &pane.content {
+            out.push(Effect::Stop(session.clone()));
+        }
+        true
+    }
+
+    // ── What was sent before ───────────────────────────────────────────
+
+    /// False when there is nothing that way.
+    fn go_back(&mut self, up: bool) -> bool {
+        let said: Vec<String> = match &self.pane().content {
+            Content::Session(session) => self
+                .blocks
+                .get(session)
+                .into_iter()
+                .flatten()
+                .filter(|block| block.user)
+                .map(|block| block.text.clone())
+                .collect(),
+            _ => Vec::new(),
+        };
+        let Some(draft) = self.draft_here() else {
+            return false;
+        };
+        // The conversation has them too, but not commands.
+        let mut before = said;
+        before.retain(|text| !draft.sent.contains(text));
+        before.extend(draft.sent.iter().cloned());
+        let text = draft.editor.whole();
+        let back = draft.back.take().filter(|(_, shown, _)| *shown == text);
+        let (step, written) = match back {
+            Some((step, _, written)) => (step, written),
+            None => (0, text),
+        };
+        let step = match (up, step) {
+            (true, step) if step < before.len() => step + 1,
+            (false, step) if step > 0 => step - 1,
+            (_, 0) => return false,
+            (_, step) => {
+                let shown = draft.editor.whole();
+                draft.back = Some((step, shown, written));
+                return true;
+            }
+        };
+        if step == 0 {
+            draft.editor.set(&written);
+            return true;
+        }
+        let shown = before.swap_remove(before.len() - step);
+        draft.editor.set(&shown);
+        draft.back = Some((step, shown, written));
+        true
+    }
+
+    // ── Sending ────────────────────────────────────────────────────────
+
+    pub(super) fn send_or_stop(&mut self, out: &mut Vec<Effect>) {
+        if self.writes_own(self.pane()) {
+            return self.answer_in_words(out);
+        }
+        let is_empty = self.draft_here().is_none_or(|draft| draft.is_empty());
+        if is_empty {
+            self.stop(out);
+        } else {
+            self.send(out);
+        }
+    }
+
+    fn send(&mut self, out: &mut Vec<Effect>) {
+        let Some(draft) = self.draft_here() else {
+            return;
+        };
+        if draft.editor.whole().trim().is_empty() && draft.files.is_empty() {
+            // Empty lines are nothing to keep either.
+            draft.editor.set("");
+            return;
+        }
+        let pane = self.pane();
+        let Content::Session(session) = &pane.content else {
+            // It is still on its way.
+            if let Some(draft) = self.draft_here() {
+                draft.waits = true;
+            }
+            return;
+        };
+        let session = session.clone();
+        if pane.fresh && !self.is_ready(&session) {
+            if let Some(draft) = self.draft_here() {
+                draft.waits = true;
+            }
+            return;
+        }
+        if !self.machine_problem(&session) {
+            self.send_draft(&session, out);
+        }
+    }
+
+    fn send_draft(&mut self, session: &SessionRef, out: &mut Vec<Effect>) {
+        let Some(draft) = self.drafts.get_mut(session) else {
+            return;
+        };
+        let written = draft.editor.whole().trim().to_string();
+        let files: Vec<String> = draft.files.drain(..).map(|(_, path)| path).collect();
+        // A command has to stand first to be one.
+        let is_command = written.starts_with(['/', '!']);
+        let mut parts = files;
+        if !written.is_empty() {
+            parts.insert(if is_command { 0 } else { parts.len() }, written.clone());
+        }
+        let text = parts.join(if is_command { " " } else { "\n" });
+        draft.sent.retain(|sent| *sent != written);
+        if !written.is_empty() {
+            draft.sent.push(written);
+        }
+        if draft.sent.len() > SENT {
+            draft.sent.remove(0);
+        }
+        draft.editor.set("");
+        draft.waits = false;
+        draft.back = None;
+        draft.offering = None;
+        out.push(Effect::Send {
+            session: session.clone(),
+            text,
+        });
+    }
+
+    pub(super) fn attach(&mut self, out: &mut Vec<Effect>) {
+        let window = self.layout.focus();
+        if self.writes_own(self.pane()) {
+            // An answer is words alone.
+        } else if self.has_composer(self.pane()) {
+            out.push(Effect::Attach { window });
+        } else {
+            self.only_in_conversations();
+        }
+    }
+
+    pub(super) fn detach(&mut self, index: u32) {
+        if let Some(draft) = self.draft_here()
+            && (index as usize) < draft.files.len()
+        {
+            draft.files.remove(index as usize);
+        }
+    }
+
+    fn only_in_conversations(&mut self) {
+        let text = self.tr(
+            "This works in a conversation",
+            "会話を表示しているときに使えます",
+        );
+        self.say(text, false);
+    }
+
+    // ── Offers ─────────────────────────────────────────────────────────
+
+    pub(super) fn offer_commands(&mut self, out: &mut Vec<Effect>) {
+        let Some(draft) = self.draft_here() else {
+            return self.only_in_conversations();
+        };
+        let text = draft.editor.whole();
+        if !text.is_empty() && !text.starts_with('/') {
+            let text = self.tr(
+                "Commands need an empty field",
+                "コマンドを使うには入力欄を空にしてください",
+            );
+            return self.say(text, false);
+        }
+        self.write_here();
+        if let Some(draft) = self.draft_here()
+            && text.is_empty()
+        {
+            draft.editor.write("/");
+        }
+        self.offer(self.layout.focus(), out);
+    }
+
+    /// Offers what may complete the word before the cursor.
+    fn offer(&mut self, window: WindowId, out: &mut Vec<Effect>) {
+        if self.panes.get(&window).is_some_and(|p| self.writes_own(p)) {
+            return;
+        }
+        let session = self
+            .panes
+            .get(&window)
+            .and_then(|pane| pane.content.session().cloned());
+        let Some(draft) = self.draft_mut(window) else {
+            return;
+        };
+        let before = draft.editor.before_cursor();
+        let word = before
+            .rsplit(char::is_whitespace)
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let is_command = word.starts_with('/') && draft.editor.whole() == word;
+        let is_offered = is_command || word.starts_with('@');
+        if draft.declined.as_ref() != Some(&word) {
+            draft.declined = None;
+        }
+        if !draft.editor.is_insert() || !is_offered || draft.declined.is_some() {
+            draft.offering = None;
+            return;
+        }
+        let Some(session) = session else { return };
+        let old = draft.offering.take();
+        if old.as_ref().is_some_and(|old| old.word == word) {
+            draft.offering = old;
+            return;
+        }
+        let is_new = old
+            .as_ref()
+            .is_none_or(|old| old.word.starts_with('/') != is_command);
+        let rows = old.filter(|_| !is_new).map(|old| old.rows);
+        draft.offering = Some(Offering {
+            word,
+            // Until the others come.
+            rows: rows.unwrap_or_default(),
+            chosen: 0,
+        });
+        if !is_command {
+            self.find_since = Some(Instant::now());
+            return;
+        }
+        if is_new {
+            out.push(Effect::AskCommands(session));
+        }
+        self.refresh_commands(window);
+    }
+
+    fn refresh_commands(&mut self, window: WindowId) {
+        let commands = self
+            .panes
+            .get(&window)
+            .and_then(|pane| pane.content.session())
+            .and_then(|session| self.agent_commands.get(session))
+            .cloned()
+            .unwrap_or_default();
+        let Some(offering) = self
+            .draft_mut(window)
+            .and_then(|draft| draft.offering.as_mut())
+        else {
+            return;
+        };
+        let Some(query) = offering.word.strip_prefix('/') else {
+            return;
+        };
+        let chosen = offering.rows.get(offering.chosen);
+        let chosen = chosen
+            .filter(|_| offering.chosen > 0)
+            .map(|row| row.text.clone());
+        let mut rows: Vec<_> = commands
+            .into_iter()
+            .filter_map(|AgentCommand { name, detail }| {
+                let found = fuzzy::find(query, name.strip_prefix('/').unwrap_or(&name))?;
+                let shift = u32::from(name.starts_with('/'));
+                let order = (name != offering.word, -found.score);
+                let row = PickerRow {
+                    group: String::new(),
+                    text: name,
+                    detail,
+                    matched: found.at.into_iter().map(|at| at + shift).collect(),
+                    status: None,
+                    icon: None,
+                };
+                Some((order, row))
+            })
+            .collect();
+        rows.sort_by_key(|(order, _)| *order);
+        offering.rows = rows.into_iter().map(|(_, row)| row).collect();
+        offering.chosen = chosen
+            .and_then(|name| offering.rows.iter().position(|row| row.text == name))
+            .unwrap_or(0);
+    }
+
+    /// The pause in typing after `@` came.
+    pub(super) fn find_offers(&mut self, out: &mut Vec<Effect>) {
+        let Content::Session(session) = &self.pane().content else {
+            return;
+        };
+        let session = session.clone();
+        let query = self
+            .draft_here()
+            .and_then(|draft| draft.offering.as_ref()?.word.strip_prefix('@'))
+            .map(Into::into);
+        if let Some(query) = query {
+            self.asks += 1;
+            out.push(Effect::Find {
+                ask: self.asks,
+                session,
+                text: false,
+                query,
+            });
+        }
+    }
+
+    pub(super) fn offer_files(&mut self, found: Vec<Found>) {
+        let Some(offering) = self.draft_here().and_then(|draft| draft.offering.as_mut()) else {
+            return;
+        };
+        let Some(query) = offering.word.strip_prefix('@') else {
+            return;
+        };
+        offering.rows = found
+            .into_iter()
+            .map(|Found { path, .. }| PickerRow {
+                group: String::new(),
+                icon: Some(icon::file(&path).into()),
+                matched: fuzzy::find(query, &path)
+                    .map(|found| found.at)
+                    .unwrap_or_default(),
+                text: path,
+                detail: String::new(),
+                status: None,
+            })
+            .collect();
+        offering.chosen = 0;
+    }
+
+    /// Writes out the chosen offer, or this one; `run` sends a command at
+    /// once.
+    pub(super) fn take_offer(&mut self, index: Option<u32>, run: bool, out: &mut Vec<Effect>) {
+        let Some(draft) = self.draft_here() else {
+            return;
+        };
+        let Some(offering) = draft.offering.take() else {
+            return;
+        };
+        let chosen = index.map_or(offering.chosen, |index| index as usize);
+        let Some(row) = offering.rows.get(chosen) else {
+            draft.offering = Some(offering);
+            return;
+        };
+        draft.editor.insert_here();
+        let count = offering.word.chars().count() as u32;
+        if offering.word.starts_with('@') {
+            draft
+                .editor
+                .replace_before(count, &format!("@{} ", row.text));
+        } else if run {
+            draft.editor.replace_before(count, &row.text);
+            self.send(out);
+        } else {
+            draft
+                .editor
+                .replace_before(count, &format!("{} ", row.text));
+        }
+    }
+
+    // ── Questions and the agent's own screen ───────────────────────────
+
+    pub(super) fn question_key(&mut self, session: &SessionRef, key: Key, out: &mut Vec<Effect>) {
+        // The rest of a sentence is no answer.
+        if let Some(at) = self.typed_at
+            && at.elapsed() < TYPING
+        {
+            self.typed_at = Some(Instant::now());
+            return;
+        }
+        if self.begins(Scope::Normal, key, out) {
+            return;
+        }
+        let is_answered = |terminal: &super::Terminal| terminal.answered.is_some();
+        if self.terminals.get(session).is_some_and(is_answered) {
+            return;
+        }
+        let count = self
+            .question_shown(self.pane())
+            .map_or(0, |question| question.choices.len() as u32);
+        let Some(terminal) = self.terminals.get_mut(session) else {
+            return;
+        };
+        let digit = key.text().and_then(|c| c.to_digit(10));
+        if let Some(digit) = digit {
+            if (1..=count).contains(&digit) {
+                self.answer(digit - 1, out);
+            }
+        } else if key.is(Code::Char('j')) || key.is(Code::Down) || key == Key::ctrl('n') {
+            terminal.chosen = (terminal.chosen + 1) % count.max(1);
+        } else if key.is(Code::Char('k')) || key.is(Code::Up) || key == Key::ctrl('p') {
+            terminal.chosen = (terminal.chosen + count.max(1) - 1) % count.max(1);
+        } else if key.is(Code::Enter) {
+            let chosen = terminal.chosen;
+            self.answer(chosen, out);
+        } else if key.is(Code::Tab) {
+            self.pane_mut().by_hand = true;
+        } else if key == Key::ctrl('d') {
+            self.read_talk("read.half_down", None, out);
+        } else if key == Key::ctrl('u') {
+            self.read_talk("read.half_up", None, out);
+        }
+    }
+
+    pub(super) fn answer(&mut self, index: u32, out: &mut Vec<Effect>) {
+        if self.question_shown(self.pane()).is_none() {
+            return;
+        }
+        let Content::Session(session) = &self.pane().content else {
+            return;
+        };
+        let session = session.clone();
+        if self.machine_problem(&session) {
+            return;
+        }
+        let Some(terminal) = self.terminals.get_mut(&session) else {
+            return;
+        };
+        if terminal.answered.is_some() {
+            return;
+        }
+        let choice = terminal
+            .question
+            .as_ref()
+            .and_then(|question| question.choices.get(index as usize));
+        let Some(choice) = choice else { return };
+        if choice.writes {
+            terminal.chosen = index;
+            terminal.writing = true;
+            let own = terminal.own.get_or_insert_default();
+            own.editor.insert_near();
+            return;
+        }
+        let keys = choice.keys.clone();
+        self.give_answer(session, keys, None, out);
+    }
+
+    fn give_answer(
+        &mut self,
+        session: SessionRef,
+        keys: Vec<String>,
+        text: Option<String>,
+        out: &mut Vec<Effect>,
+    ) {
+        let Some(terminal) = self.terminals.get_mut(&session) else {
+            return;
+        };
+        terminal.writing = false;
+        terminal.own = None;
+        if let Some(question) = &terminal.question {
+            let seen = question.seen.clone();
+            // It may ask something else right after. The card stays until
+            // that is known, so that nothing flickers and no key goes astray.
+            terminal.answered = Some(seen.clone());
+            terminal.tries = 0;
+            terminal.awaited = true;
+            terminal.ask_again = Some(Instant::now());
+            out.push(Effect::Answer {
+                session,
+                seen,
+                keys,
+                text,
+            });
+        }
+    }
+
+    /// The field for the user's own words has no modes. False when the key
+    /// belongs to it.
+    fn own_words_key(&mut self, key: Key, out: &mut Vec<Effect>) -> bool {
+        self.typed_at = Some(Instant::now());
+        let Some(draft) = self.draft_here() else {
+            return true;
+        };
+        let leaves = key.is(Code::Esc) || key == Key::ctrl('c') && draft.editor.is_empty();
+        if is_send(key) {
+            self.answer_in_words(out);
+        } else if leaves {
+            if let Content::Session(session) = &self.pane().content
+                && let Some(terminal) = self.terminals.get_mut(&session.clone())
+            {
+                terminal.writing = false;
+                // The next key is meant for the card.
+                self.typed_at = None;
+            }
+        } else if key == Key::ctrl('c') {
+            draft.editor.set("");
+        } else if key == Key::ctrl('w') {
+            draft.editor.delete_word();
+        } else if key == Key::ctrl('u') {
+            draft.editor.delete_line_start();
+        } else {
+            // It is one line, and nothing here is the agent's.
+            return is_agents(key)
+                || matches!(key.code, Code::Enter | Code::Tab)
+                || key == Key::ctrl('j');
+        }
+        true
+    }
+
+    fn answer_in_words(&mut self, out: &mut Vec<Effect>) {
+        let words = self.draft_here().map(|draft| draft.editor.whole());
+        let words = words.unwrap_or_default();
+        // A line end would send the first line alone.
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        let Content::Session(session) = &self.pane().content else {
+            return;
+        };
+        let session = session.clone();
+        if words.is_empty() || self.machine_problem(&session) {
+            return;
+        }
+        let chosen = self.terminals.get(&session).and_then(|terminal| {
+            let choices = &terminal.question.as_ref()?.choices;
+            choices.get(terminal.chosen as usize)
+        });
+        if let Some(choice) = chosen {
+            let keys = choice.keys.clone();
+            self.give_answer(session, keys, Some(words), out);
+        }
+    }
+
+    pub(super) fn open_dialog(&mut self) {
+        let has_screen = self.is_chat(self.pane())
+            && self
+                .pane()
+                .content
+                .session()
+                .and_then(|session| self.terminals.get(session))
+                .is_some_and(|terminal| terminal.info.rows > 0);
+        if !has_screen {
+            return self.only_in_conversations();
+        }
+        let pane = self.pane_mut();
+        pane.dialog = !pane.dialog;
+        pane.escaped = false;
+    }
+
+    /// The second `<Esc>` in a row leaves the agent's screen the user
+    /// opened; the first is the agent's.
+    pub(super) fn leaves_dialog(&mut self, key: Key) -> bool {
+        let pane = self.pane_mut();
+        let is_esc = key.is(Code::Esc);
+        let leaves = pane.dialog && pane.escaped && is_esc;
+        pane.escaped = is_esc && !leaves;
+        pane.dialog &= !leaves;
+        leaves
+    }
+
+    /// A click beside the popup.
+    pub(super) fn leave_popup(&mut self) {
+        if self.popup(self.pane()).is_none() {
+            return;
+        }
+        let pane = self.pane_mut();
+        if pane.dialog {
+            pane.dialog = false;
+        } else if pane.by_hand {
+            // Back to the card, when there is one.
+            pane.by_hand = false;
+        } else {
+            pane.hidden = true;
+        }
+    }
+
+    // ── What is drawn ──────────────────────────────────────────────────
+
+    fn works(&self, pane: &Pane) -> bool {
+        self.activity(pane).is_some()
+            || self.is_chat(pane)
+                && pane
+                    .content
+                    .session()
+                    .and_then(|session| self.info(session))
+                    .is_some_and(|info| info.status == Status::Working)
+    }
+
+    fn chat_terminal(&self, pane: &Pane) -> Option<&super::Terminal> {
+        if !self.is_chat(pane) {
+            return None;
+        }
+        self.terminals.get(pane.content.session()?)
+    }
+
+    pub(super) fn activity(&self, pane: &Pane) -> Option<String> {
+        let agent = self.chat_terminal(pane)?.info.agent.as_ref()?;
+        agent.activity.clone()
+    }
+
+    pub(super) fn live(&self, pane: &Pane) -> Option<Rows> {
+        let agent = self.chat_terminal(pane)?.info.agent.as_ref()?;
+        let Rows { top, bottom } = agent.writing?;
+        let is_covered = self.popup(pane).is_some() || self.question_shown(pane).is_some();
+        (top <= bottom && !is_covered).then(|| Rows {
+            top: top.max((bottom + 1).saturating_sub(LIVE)),
+            bottom,
+        })
+    }
+
+    pub(super) fn popup(&self, pane: &Pane) -> Option<Popup> {
+        let terminal = self.chat_terminal(pane)?;
+        let last = terminal.info.rows.checked_sub(1)?;
+        let all = Rows {
+            top: 0,
+            bottom: last,
+        };
+        let rows = if pane.dialog {
+            all
+        } else if pane.hidden {
+            return None;
+        } else if terminal.asks {
+            if terminal.awaited || self.question_shown(pane).is_some() {
+                return None;
+            }
+            terminal.info.input.map_or(all, |input| Rows {
+                top: input.top.min(last),
+                bottom: input.bottom.min(last),
+            })
+        } else if terminal.blank {
+            all
+        } else {
+            return None;
+        };
+        Some(Popup {
+            title: self.agent_title(pane),
+            rows,
+            whole: rows == all,
+        })
+    }
+
+    pub(super) fn card(&self, pane: &Pane) -> Option<QuestionCard> {
+        let question = self.question_shown(pane)?;
+        let chosen = self.chat_terminal(pane)?.chosen;
+        let info = self.info(pane.content.session()?);
+        let agent = info.and_then(|info| info.agent.as_deref());
+        Some(QuestionCard {
+            agent: self.agent_title(pane),
+            agent_icon: icon::agent(agent),
+            kind: question.kind,
+            icon: icon::question(question.kind).into(),
+            title: question.title.clone(),
+            text: question.text.clone(),
+            code: question.code.clone(),
+            choices: question
+                .choices
+                .iter()
+                .map(|choice| CardChoice {
+                    label: choice.label.clone(),
+                    detail: choice.detail.clone(),
+                    kind: choice.kind,
+                    writes: choice.writes,
+                })
+                .collect(),
+            chosen: chosen.min(question.choices.len() as u32 - 1),
+            writing: self.writes_own(pane),
+        })
+    }
+
+    /// What a waiting session asks, or what a working one does, in a line.
+    pub(super) fn note(&self, session: &SessionRef) -> Option<String> {
+        let info = self.info(session)?;
+        info.agent.as_ref()?;
+        let terminal = self.terminals.get(session);
+        let line = |text: &str| {
+            let line = text.lines().map(str::trim).find(|line| !line.is_empty());
+            line.map(str::to_string)
+        };
+        match info.status {
+            Status::Blocked => {
+                let question = terminal?.question.as_ref()?;
+                let title = question.title.as_deref().and_then(line);
+                let code = question.code.as_deref().and_then(line);
+                let is_approval = question.kind == QuestionKind::Approval;
+                match (title, code.filter(|_| is_approval)) {
+                    (Some(title), Some(code)) => Some(format!("{title}: {code}")),
+                    (None, Some(code)) => Some(code),
+                    (title, None) => line(&question.text).or(title),
+                }
+            }
+            Status::Working => {
+                let agent = terminal.and_then(|terminal| terminal.info.agent.as_ref());
+                let activity = agent.and_then(|agent| line(agent.activity.as_deref()?));
+                activity.or_else(|| {
+                    let step = running(self.blocks.get(session)?)?;
+                    let target = step.target.as_deref().unwrap_or_default();
+                    Some(format!("{} {target}", step.title).trim_end().into())
+                })
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn harness_title(&self, machine: &str, name: &str) -> String {
+        self.start_options
+            .get(machine)
+            .into_iter()
+            .flat_map(|options| &options.harnesses)
+            .find(|harness| harness.name == name)
+            .map_or_else(|| name.into(), |harness| harness.title.clone())
+    }
+
+    fn agent_title(&self, pane: &Pane) -> String {
+        let named = pane.content.session().and_then(|session| {
+            let name = self.info(session)?.agent.as_deref()?;
+            Some(self.harness_title(&session.machine, name))
+        });
+        named.or_else(|| pane.harness.clone()).unwrap_or_default()
+    }
+
+    pub(super) fn composer(&self, pane: &Pane) -> Option<Composer> {
+        let draft = self.draft_of(pane)?;
+        if self.writes_own(pane) {
+            return Some(Composer {
+                text: draft.native.0.clone(),
+                revision: draft.revision,
+                cursor: draft.native.1,
+                insert: true,
+                placeholder: self.tr("In your own words", "自分の言葉で答える").into(),
+                ..Composer::default()
+            });
+        }
+        if self.question_shown(pane).is_some() {
+            return None;
+        }
+        let title = self.agent_title(pane);
+        let placeholder = match (draft.waits, self.japanese) {
+            (false, false) => format!("Message {title}"),
+            (false, true) => format!("{title}へのメッセージ"),
+            (true, false) => format!("Sent as soon as {title} is there"),
+            (true, true) => format!("{title}の準備ができたら送信します"),
+        };
+        let mut about = vec![if draft.waits {
+            placeholder.clone()
+        } else {
+            title
+        }];
+        if let Some(agent) = self
+            .chat_terminal(pane)
+            .and_then(|terminal| terminal.info.agent.as_ref())
+        {
+            about.extend(agent.about.iter().cloned());
+        }
+        Some(Composer {
+            text: draft.native.0.clone(),
+            revision: draft.revision,
+            cursor: draft.native.1,
+            selected: draft.editor.selected(),
+            insert: draft.editor.is_insert(),
+            placeholder,
+            attachments: draft.files.iter().map(|(name, _)| name.clone()).collect(),
+            about,
+            working: self.works(pane),
+            offers: draft
+                .offering
+                .as_ref()
+                .filter(|offering| !offering.rows.is_empty())
+                .map(|offering| Offers {
+                    rows: offering.rows.clone(),
+                    chosen: offering.chosen as u32,
+                }),
+        })
+    }
+}
+
+/// The same answers, whichever of them are ticked.
+fn same_list(a: &Question, b: &Question) -> bool {
+    let name = |choice: &Choice| choice.label.trim_start_matches(['☐', '☑', ' ']).to_string();
+    let is_list = |question: &Question| {
+        let mut choices = question.choices.iter();
+        choices.any(|choice| choice.label.starts_with(['☐', '☑']))
+    };
+    is_list(a) && is_list(b) && a.choices.iter().map(name).eq(b.choices.iter().map(name))
+}
+
+/// `<CR>`, and with `Ctrl` or `Cmd` as other apps send.
+pub(super) fn is_send(key: Key) -> bool {
+    key.code == Code::Enter && !key.shift && !key.alt
+}
+
+/// `after` is `before` with a line begun right before the cursor.
+fn adds_only_a_line(before: &str, after: &str, cursor: u32) -> bool {
+    let Some(at) = (cursor as usize).checked_sub(1) else {
+        return false;
+    };
+    let mut rest = after.chars();
+    let start: String = rest.by_ref().take(at).collect();
+    rest.next() == Some('\n')
+        && after.len() == before.len() + 1
+        && before.strip_prefix(&*start) == Some(rest.as_str())
+}
+
+/// Keys that mean something to an agent and that a text field does not use
+/// itself.
+fn is_agents(key: Key) -> bool {
+    let Code::Char(c) = key.code else {
+        return key.code == Code::Tab && key.shift;
+    };
+    match (key.ctrl, key.alt) {
+        (true, false) => !"abcdefhkvxyz".contains(c),
+        (false, true) => !"bdf".contains(c),
+        (true, true) => true,
+        (false, false) => false,
+    }
+}
+
+/// As the protocol writes keys.
+fn pressed(key: Key) -> String {
+    let mut name = String::new();
+    let (code, shift) = match key.code {
+        Code::Tab => ("tab".to_string(), key.shift),
+        Code::Char(' ') => ("space".into(), false),
+        Code::Char(c) => (c.to_ascii_lowercase().into(), c.is_ascii_uppercase()),
+        _ => (String::new(), key.shift),
+    };
+    for (held, prefix) in [(key.ctrl, "ctrl+"), (key.alt, "alt+"), (shift, "shift+")] {
+        if held {
+            name.push_str(prefix);
+        }
+    }
+    name + &code
+}

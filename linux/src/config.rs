@@ -1,0 +1,76 @@
+//! The user's configuration file: where it is, and word of its changes. What
+//! it says is the desk's ([`mphant_desk::config`]).
+
+use std::cell::RefCell;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gtk::prelude::*;
+use gtk::{gio, glib};
+
+use crate::host;
+
+pub fn path() -> PathBuf {
+    host::config_dir().join("miniphant/config.toml")
+}
+
+/// The file's text; none while there is no file.
+pub fn read() -> io::Result<String> {
+    match fs::read_to_string(path()) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        read => read,
+    }
+}
+
+/// Puts a file with nothing but examples in place when there is none, for
+/// the user to edit.
+pub fn ensure() -> io::Result<PathBuf> {
+    let path = path();
+    if !path.exists() {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(&path, mphant_desk::config::TEMPLATE)?;
+    }
+    Ok(path)
+}
+
+/// Editors write a file in several steps; it is read once they are done.
+const SETTLED: Duration = Duration::from_millis(150);
+
+/// Calls `changed` after the file was written, made or removed, for as long
+/// as what this returns is kept.
+pub fn watch(changed: impl Fn() + 'static) -> Vec<gio::FileMonitor> {
+    let path = path();
+    // A file that is a link, as dotfiles often are, changes where it points.
+    let target = fs::canonicalize(&path)
+        .ok()
+        .filter(|target| *target != path);
+    let changed = Rc::new(changed);
+    let waiting: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
+    let watch = |path: &Path| {
+        let monitor = gio::File::for_path(path)
+            .monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+            .ok()?;
+        let (changed, waiting) = (changed.clone(), waiting.clone());
+        monitor.connect_changed(move |_, _, _, _| {
+            let (changed, done) = (changed.clone(), waiting.clone());
+            let next = glib::timeout_add_local_once(SETTLED, move || {
+                done.take();
+                changed();
+            });
+            if let Some(before) = waiting.replace(Some(next)) {
+                before.remove();
+            }
+        });
+        Some(monitor)
+    };
+    [Some(path.as_path()), target.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter_map(watch)
+        .collect()
+}

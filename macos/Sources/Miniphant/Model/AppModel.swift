@@ -1,335 +1,143 @@
 import AppKit
-import BotRules
 import DeviceRules
 import HubSession
 import MphantFFI
 import NotificationRules
 import Observation
-import SessionRules
-import UniformTypeIdentifiers
 
-/// The app's state: paired machines, what the sidebar shows, and the selection.
+/// The app's state apart from its windows (`DeskModel`): machines, the
+/// hub on this Mac, notifications, settings and sheets.
 @MainActor
 @Observable
 final class AppModel {
-    /// The pairing sheet: a new machine, or a new link for an existing one.
-    enum PairingRequest: Identifiable {
-        case add
-        case repair(HubSession)
-
-        var id: UUID? {
-            if case .repair(let machine) = self { return machine.id }
-            return nil
-        }
-    }
-
-    struct WaitingSession: Identifiable {
-        let machine: HubSession
-        let session: Session
-        var ref: SessionRef { SessionRef(machine: machine.id, session: session.id) }
-        var id: SessionRef { ref }
-    }
-
-    struct PendingApproval: Identifiable {
-        let machine: HubSession
-        let approval: Approval
-        var ref: ApprovalRef { ApprovalRef(machine: machine.id, id: approval.id) }
-        var id: ApprovalRef { ref }
-        /// Who asks: the bot's title, or a device paired with the hub.
-        @MainActor var asker: String {
-            approval.bot.map { machine.bot(named: $0)?.title ?? $0 } ?? "A device"
-        }
-    }
-
-    /// The bot sheet: a new bot, or changes to an existing one.
-    enum BotSheetRequest: Identifiable {
-        /// A new bot, from the roles, or blank.
-        case create
-        /// A new bot named in the first run on a machine, `like` what the
-        /// user said it should be like; its role comes next.
-        case named(machine: UUID, title: String, like: String)
-        case edit(BotRef)
-
-        var id: String {
-            switch self {
-            case .create: "create"
-            case .named(let machine, let title, _): "named/\(machine)/\(title)"
-            case .edit(let ref): "edit/\(ref.machine)/\(ref.bot)"
-            }
-        }
-    }
-
     private(set) var machines: [HubSession] = []
-    /// The pages of the settings: what is the app's, not one bot's.
-    enum SettingsPage: String, CaseIterable, Identifiable {
-        case general, notifications, voice, devices
 
-        func title(in lang: AppLanguage.ResolvedLanguage) -> String { lang.localized(title) }
+    /// The pages of the settings.
+    enum SettingsPage: String, CaseIterable, Identifiable {
+        case general, keys, notifications, machines, devices, relay, about
 
         var id: String { rawValue }
-        var title: String {
+
+        func title(in lang: AppLanguage.ResolvedLanguage) -> String {
             switch self {
-            case .general: "General"
-            case .notifications: "Notifications"
-            case .voice: "Voice"
-            case .devices: "Devices"
+            case .general: lang.t("General", "一般")
+            case .keys: lang.t("Keys", "キー")
+            case .notifications: lang.t("Notifications", "通知")
+            case .machines: lang.t("Machines", "マシン")
+            case .devices: lang.t("Devices", "デバイス")
+            case .relay: lang.t("Relay", "中継")
+            case .about: lang.t("About", "情報")
+            }
+        }
+
+        var icon: Glyph {
+            switch self {
+            case .general: .settings
+            case .keys: .keyboard
+            case .notifications: .bell
+            case .machines: .server
+            case .devices: .smartphone
+            case .relay: .waypoints
+            case .about: .info
             }
         }
     }
 
     var language: AppLanguage {
-        didSet { language.save() }
-    }
-
-    var showingInbox = false {
-        didSet { paneChanged() }
-    }
-
-    func openInbox() {
-        settings = nil
-        showingInbox = true
-    }
-
-    func closeInbox() { showingInbox = false }
-
-    func toggleInbox() {
-        if showingInbox { closeInbox() } else { openInbox() }
-    }
-
-    var tab: SidebarTab {
         didSet {
-            defaults.set(tab.rawValue, forKey: DefaultsKey.tab)
-            paneChanged()
+            language.save()
+            planner.words = language.resolved == .ja ? .japanese : .english
+            desk.setLanguage()
         }
     }
-    /// The session the focused pane of the Sessions tab shows.
-    var session: SessionRef? {
-        get { panes.session }
-        set {
-            if newValue != nil {
-                showingInbox = false
-                newSession = false
-            }
-            panes.session = newValue
-            savePanes()
-            paneChanged()
-        }
-    }
-    /// How the Sessions tab is split into panes, kept across restarts.
-    private(set) var panes = PaneLayout()
-    /// The size the panes are laid out in, which keys move their lines in.
-    @ObservationIgnored var paneArea = CGSize.zero
-    /// The latest pane a menu command or a key sent the keyboard to.
-    private(set) var paneKeyboardRequest = PaneKeyboardRequest()
 
-    struct PaneKeyboardRequest: Equatable {
-        var pane: UUID?
-        /// Bumped with every request, so the same pane twice is two requests.
-        var count = 0
+    /// The windows, their terminals and the keys.
+    @ObservationIgnored private(set) lazy var desk = DeskModel(app: self)
+    /// What agents and devices wanted the user to see, until they are seen:
+    /// the newest first.
+    private(set) var notices: [ShownNotice] = []
+
+    struct ShownNotice: Identifiable {
+        let machine: UUID
+        let notice: Notice
+        var id: String { "\(machine)/\(notice.id)" }
     }
-    /// The bot the Bots tab shows.
-    var bot: BotRef? {
-        didSet {
-            if bot != nil { showingInbox = false }
-            save(bot, as: DefaultsKey.bot)
-            if botPage != bot { botPage = nil }
-            if botBrowser != bot { botBrowser = nil }
-            paneChanged()
-        }
-    }
-    /// The bot whose page is on show instead of its conversation.
-    var botPage: BotRef? {
-        didSet {
-            if botPage != nil { botBrowser = nil }
-            frontChanged()
-        }
-    }
-    /// The bot whose browser is on show instead of its conversation.
-    var botBrowser: BotRef? {
-        didSet {
-            if botBrowser != nil { botPage = nil }
-            frontChanged()
-        }
-    }
-    /// What the pane beside the sidebar shows: the chosen tab's selection.
-    var selection: SidebarSelection? {
-        if showingInbox { return .inbox }
-        return switch tab {
-        case .sessions: session.map(SidebarSelection.session)
-        case .bots: bot.map(SidebarSelection.bot)
-        }
-    }
-    /// The entry of the inbox its list points at.
-    var inboxFocus: InboxItem?
-    var sidebarHidden = false
-    var searchText = ""
-    /// True while the search field of the Sessions tab is shown.
-    var searching = false
+
     /// The theme the app wears.
     var themeChoice: ThemeChoice {
-        didSet { themeChoice.apply() }
+        didSet {
+            themeChoice.store()
+            applyTheme()
+        }
+    }
+    /// Gives the app its appearance: what the configuration file says goes
+    /// before the choice made in the settings.
+    func applyTheme() {
+        switch desk.options.theme {
+        case .system: themeChoice.apply()
+        case .light: ThemeChoice.light.apply()
+        case .dark: ThemeChoice.dark.apply()
+        }
     }
     /// Whether the sidebar shows how much of each engine's usage windows
     /// is left.
     var showsUsage: Bool {
         didSet { defaults.set(showsUsage, forKey: DefaultsKey.showsUsage) }
     }
-    /// Each session's right pane, as the user left it.
-    private(set) var sessionPanes: [SessionRef: SessionPaneState] {
-        didSet { save(sessionPanes, as: DefaultsKey.sessionPanes) }
-    }
-    /// The session whose right pane fills the window, hiding the centre.
-    var filledPane: SessionRef?
     /// The settings page on show; `nil` while the settings are closed.
     var settings: SettingsPage? {
         didSet {
             if let settings { lastSettingsPage = settings }
             frontChanged()
+            desk.placeKeyboard()
         }
     }
     /// The page the settings were last on, where they open again.
     private(set) var lastSettingsPage = SettingsPage.general
-    /// The machine the Voice page of the settings is about.
-    var settingsMachine: UUID?
-    /// True when a call the hub has no voice model for led to the Voice page.
-    var voiceForCall = false
-    var pairing: PairingRequest?
     /// The machine whose rename sheet or removal confirmation is showing.
     var renaming: HubSession?
     var removing: HubSession?
-    /// The machine whose relay sheet is showing.
-    var relaying: HubSession?
     /// The machine whose connection check is showing.
     var checking: HubSession?
-    /// True while the sheet for the relay of this Mac's hub is showing.
-    var changingHubRelay = false
-    var botSheet: BotSheetRequest?
-    /// What the hub warned about each bot it was asked to make or change,
-    /// shown above that bot's conversation until the user dismisses it.
-    var botWarnings = BotWarnings<UUID>()
-
-    func botWarning(of ref: BotRef) -> String? {
-        botWarnings[bot: ref.bot, on: ref.machine]
-    }
-
-    /// Records the hub's answer to making or changing a bot: its warning,
-    /// or none, which clears the one it had.
-    func recordBotWarning(_ warning: String?, of ref: BotRef) {
-        botWarnings.record(warning, bot: ref.bot, on: ref.machine)
-    }
-
-    func clearBotWarning(of ref: BotRef) {
-        botWarnings.clear(bot: ref.bot, on: ref.machine)
-    }
-
-    /// True while the Sessions tab shows a new session, with nothing said
-    /// in it yet, in the place of its panes.
-    var newSession = false {
-        didSet { if newSession { show(.sessions) } }
-    }
-    /// The bot whose routines are on show.
-    var routines: BotRef?
-    /// The voice call under way; there is one microphone, so one call.
-    private(set) var call: Call?
-    /// The bot whose removal, or whose new conversation, waits for confirmation.
-    var removingBot: BotRef?
-    var resettingBot: BotRef?
-    /// The bot whose browser's forgetting waits for confirmation.
-    var forgettingBrowser: BotRef?
-    /// The bot whose memory is on show.
-    var memory: BotRef?
-    /// The export under way, from the save panel to the file being written.
-    var exporting: ExportRequest?
-    /// The archive being imported, from the open panel to the new bot.
-    var importing: ImportRequest?
-
-    /// A bot to write to a file the user chose.
-    struct ExportRequest: Identifiable {
-        let bot: BotRef
-        let file: URL
-        let id = UUID()
-    }
-
-    /// An archive the user chose to make a bot from.
-    struct ImportRequest: Identifiable {
-        let file: URL
-        let id = UUID()
-    }
-
-    /// The key a problem message asks for, while the sheet that takes it
-    /// is open.
-    var addingKey: KeyRequest?
-    /// The problem message whose technical detail is on show.
-    var problemDetail: ProblemRef?
-
-    /// A key a bot's problem can be fixed with: the sentence that asks for
-    /// it, and the name the hub's vault keeps it under.
-    struct KeyRequest: Identifiable {
-        let machine: HubSession
-        let sentence: String
-        let secret: String
-        var id: String { secret }
-    }
-
-    /// A problem message in a bot's conversation.
-    struct ProblemRef: Hashable, Identifiable {
-        let bot: BotRef
-        let seq: UInt64
-        var id: ProblemRef { self }
-    }
-
     /// What a hub answered to an action that has no form to show it in.
     var failure: Failure?
     /// The hub on this Mac, as far as the app looks after it.
     let localHub = LocalHub()
     let updates = Updates()
-    /// The machine the app paired by itself, with the hub on this Mac.
+    /// The machine of the hub on this Mac, which the app joined by itself.
     private(set) var localMachine: UUID? {
         didSet { defaults.set(localMachine?.uuidString, forKey: DefaultsKey.localMachine) }
     }
-    /// True while the sheet that pairs a phone is showing.
-    var pairingPhone = false
+    /// Whether computers on the same network may find this Mac while the app
+    /// is open, and ask to connect.
+    var visibleNearby: Bool {
+        didSet {
+            defaults.set(visibleNearby, forKey: DefaultsKey.visibleNearby)
+            localConnection?.setVisible(visibleNearby)
+        }
+    }
     /// True while the hub's uninstallation waits for confirmation.
     var uninstallingHub = false
-    /// The device whose revocation waits for confirmation.
-    var revoking: PairedDevice?
+    /// The device whose removal waits for confirmation, and from where.
+    var revoking: Revocation?
     /// The device whose rename sheet is showing.
     var renamingDevice: PairedDevice?
+
+    struct Revocation: Identifiable {
+        let device: PairedDevice
+        let machines: [DeviceMachine]
+        var id: String { device.id }
+    }
 
     /// A hub's refusal or failure, in its own words.
     struct Failure: Identifiable {
         let message: String
         let id = UUID()
     }
-    /// Approvals whose decision is on its way to the hub.
-    private(set) var deciding: Set<ApprovalRef> = []
     /// False while the main window is closed.
     var windowOpen = true {
-        didSet {
-            if !windowOpen { endCall() }
-            frontChanged()
-        }
+        didSet { frontChanged() }
     }
-    /// Bumped by menu commands; the views that own the fields move focus.
-    private(set) var promptFocusRequests = 0
-    private(set) var searchFocusRequests = 0
-    /// The latest Find command of the Edit menu; the pane on show acts on it.
-    private(set) var findRequest = FindRequest()
-
-    /// A command to the search of what the pane shows: a session's text or
-    /// a conversation.
-    struct FindRequest: Equatable {
-        enum Kind {
-            /// Shows the search field and gives it the keyboard.
-            case open
-            case next, previous
-        }
-
-        var kind = Kind.open
-        /// Bumped with every command, so the same one twice is two requests.
-        var count = 0
-    }
-
     /// The kinds of notification switched on, on this device.
     private(set) var notified = Set(NotificationKind.allCases)
     /// Whether the user let the app notify them, as last looked at; `nil`
@@ -340,9 +148,24 @@ final class AppModel {
         case notAsked, allowed, denied
     }
 
+    /// This Mac's own end of the way to other machines, one for the app.
+    @ObservationIgnored let device: Device
+    /// Why the key machines know this Mac by could not be read. No machine is
+    /// added meanwhile: its login would be worth nothing the next time.
+    @ObservationIgnored private var keyFailure: (any Error)?
+    /// The hosts of the machines that are reached through `ssh`.
+    @ObservationIgnored private var hosts: [UUID: String] = [:]
+    /// When each machine that does not answer last did.
+    private(set) var answeredAt: [UUID: Date] = [:]
+    @ObservationIgnored private var answering: Set<UUID> = []
+    /// What the machines call themselves, as it was last written down.
+    @ObservationIgnored private var keptNames: [UUID: String] = [:]
+
     @ObservationIgnored private let notifier = UserNotifier()
     /// What to notify about and withdraw, from what the hubs report.
     @ObservationIgnored private var planner = NotificationPlanner()
+    /// What waiting sessions asked as their notifications have it.
+    @ObservationIgnored private var asked: [SessionRef: Question] = [:]
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var reconnectTriggers: ReconnectTriggers?
@@ -350,31 +173,33 @@ final class AppModel {
 
     init() {
         language = AppLanguage.stored
-        tab = defaults.string(forKey: DefaultsKey.tab).flatMap(SidebarTab.init) ?? .sessions
         themeChoice = ThemeChoice.stored
         showsUsage = defaults.object(forKey: DefaultsKey.showsUsage) as? Bool ?? true
-        sessionPanes = [:]
+        visibleNearby = defaults.object(forKey: DefaultsKey.visibleNearby) as? Bool ?? true
+        do {
+            device = try Device(key: SecretStore.deviceKey())
+        } catch {
+            keyFailure = error
+            device = try! Device(key: generateDeviceKey())
+        }
         themeChoice.apply()
-        machines = loadRecords().map { record in
-            HubSession(
-                id: record.id, customName: record.name, link: PairingStore.link(for: record.id),
-                relay: record.relay, delegate: MacSession())
+        for record in loadRecords() {
+            hosts[record.id] = record.host
+            answeredAt[record.id] = record.answeredAt
+            machines.append(
+                session(record.id, named: record.name, hub: record.hubName))
         }
         localMachine = defaults.string(forKey: DefaultsKey.localMachine).flatMap(UUID.init)
-        machines.forEach { machine in
-            machine.onThisDevice = machine.id == localMachine
-            observe(machine)
-        }
-        panes = load(DefaultsKey.panes) ?? load("sessionPanes") ?? PaneLayout()
-        sessionPanes = load(DefaultsKey.sessionPanes) ?? load("sessionPanes") ?? [:]
-        bot = load(DefaultsKey.bot)
+        machines.forEach(observe)
+        localConnection?.setVisible(visibleNearby)
         let off = Set(defaults.stringArray(forKey: DefaultsKey.notificationsOff) ?? [])
         notified = Set(NotificationKind.allCases.filter { !off.contains($0.rawValue) })
-        planner = NotificationPlanner(enabled: notified)
+        planner = NotificationPlanner(
+            enabled: notified, words: language.resolved == .ja ? .japanese : .english)
         notifier.onRespond = { [weak self] id, target, response in
             self?.respond(to: id, about: target, with: response)
         }
-        notifier.isInFront = { [weak self] target in self?.isInFront(target) ?? false }
+        notifier.isInFront = { [weak self] target in self?.inFront.contains(target) ?? false }
         if !machines.isEmpty { askNotificationPermission() }
         // What the user has in front of them changes with the app's and
         // the window's focus too.
@@ -387,7 +212,15 @@ final class AppModel {
                 MainActor.assumeIsolated { self?.frontChanged() }
             }
         }
+        observers.append(
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                // Those that answer now did so until now.
+                MainActor.assumeIsolated { self?.saveRecords() }
+            })
         reconnectTriggers = ReconnectTriggers { [weak self] in
+            self?.device.networkChanged()
             self?.machines.forEach { $0.reconnect() }
         }
         updateBadge()
@@ -399,7 +232,9 @@ final class AppModel {
     func start() async {
         guard !started else { return }
         started = true
+        desk.start()
         await localHub.launch()
+        await joinAgainIfNeeded()
         await updates.checkIfDue()
     }
 
@@ -409,148 +244,250 @@ final class AppModel {
         machines.first { $0.id == id }
     }
 
-    /// The machine of the selected session or bot, which the Machine menu
-    /// acts on.
-    var selectedMachine: HubSession? {
-        switch selection {
-        case .session(let ref): machine(id: ref.machine)
-        case .bot(let ref): machine(id: ref.machine)
-        case .inbox, nil: nil
+    func machine(id: String) -> HubSession? {
+        UUID(uuidString: id).flatMap(machine(id:))
+    }
+
+    /// The one of the user's machines a login leads to, by the certificate of
+    /// its hub: what a machine calls itself proves nothing.
+    func machine(of login: String) -> HubSession? {
+        guard let id = try? loginMachineId(login: login) else { return nil }
+        return machines.first { $0.machineId == id }
+    }
+
+    private func session(_ id: UUID, named name: String?, hub: String? = nil) -> HubSession {
+        let login = SecretStore.logins.text(id)
+        return if let host = hosts[id] {
+            HubSession(
+                id: id, customName: name, hubName: hub, login: login, host: host, device: device,
+                delegate: MacSession())
+        } else {
+            HubSession(
+                id: id, customName: name, hubName: hub, login: login, device: device,
+                delegate: MacSession())
         }
     }
 
-    /// Pairs a new machine. The link goes to the keychain before anything
-    /// connects, so a machine never exists without its stored credential.
+    /// The hub on this Mac runs behind it, not elsewhere.
+    func isThisMac(_ machine: HubSession) -> Bool {
+        machine.isLocal || machine.id == localMachine
+    }
+
+    /// The host of the user's SSH configuration a machine is reached at.
+    func host(of machine: HubSession) -> String? { hosts[machine.id] }
+
+    /// Connects to the machine a login leads to; through `ssh`, when it is
+    /// one of a `host`. The login goes to the keychain before anything
+    /// connects, so a machine never exists without it. One the app has
+    /// already, also as `known`, keeps its name and takes the new login. A new
+    /// one that is `called` like another gets a number behind its name.
     @discardableResult
-    func addMachine(link: String, name: String?) throws -> HubSession {
-        let id = UUID()
-        _ = try pairingLinkAddress(link: link)
-        try PairingStore.save(link, for: id)
-        let machine = HubSession(id: id, customName: name, link: link, delegate: MacSession())
+    func connect(
+        login: String, host: String? = nil, known: HubSession? = nil, called: String? = nil
+    ) throws -> HubSession {
+        // Says so when it is no login at all.
+        _ = try loginMachineId(login: login)
+        let known = known ?? machine(of: login)
+        // The hub beside the app is reached best as it is.
+        if let known, known.isLocal, !loginIsLocal(login: login) { return known }
+        let id = known?.id ?? UUID()
+        try SecretStore.logins.save(login, for: id)
+        hosts[id] = host
+        if let known {
+            if let host {
+                try known.connect(login: login, host: host)
+            } else {
+                try known.connect(login: login)
+            }
+            saveRecords()
+            desk.machinesChanged()
+            return known
+        }
+        let own = called.map { freeMachineName(name: $0, taken: machines.map(\.name)) }
+        let machine = session(id, named: nil, hub: own)
         observe(machine)
         machines.append(machine)
         saveRecords()
+        desk.machinesChanged()
         askNotificationPermission()
         return machine
     }
 
-    /// Gives an existing machine a new pairing link, e.g. after a revoke.
-    func repair(_ machine: HubSession, link: String) throws {
-        _ = try pairingLinkAddress(link: link)
-        try PairingStore.save(link, for: machine.id)
-        try machine.connect(link: link)
+    /// Throws while no machine can be added: this Mac's key is not known.
+    func checkKey() throws {
+        if let keyFailure { throw keyFailure }
+    }
+
+    /// A machine introduced this Mac to the user's other ones: connects to
+    /// those it does not have.
+    private func meet(_ introduced: [Introduced]) {
+        guard keyFailure == nil else { return }
+        let known = machines.compactMap(\.machineId)
+        Task {
+            let came = await device.enrollWithAll(
+                machines: introduced, known: known, name: HubInstall.thisMac, kind: .computer)
+            var added: [String] = []
+            for case .enrolled(let enrolled) in came {
+                let isNew = machine(of: enrolled.login) == nil
+                await report {
+                    let machine = try self.connect(
+                        login: enrolled.login, called: enrolled.machine)
+                    if isNew { added.append(machine.name) }
+                }
+            }
+            // Nobody was asked about each of them, so they are named.
+            if !added.isEmpty { desk.say(Self.addedToo(added, in: language.resolved)) }
+        }
+    }
+
+    static func addedToo(_ names: [String], in lang: AppLanguage.ResolvedLanguage) -> String {
+        lang.t(
+            "\(names.joined(separator: ", ")) \(names.count == 1 ? "was" : "were") added too",
+            "\(names.joined(separator: "、"))も追加しました")
+    }
+
+    /// A link was opened that adds a machine: the picker asks before it is
+    /// taken. Whoever wrote it, it may only be an invitation.
+    func open(_ url: URL) {
+        settings = nil
+        MiniphantApp.showWindow()
+        do {
+            _ = try invitationMachineId(link: url.absoluteString)
+        } catch {
+            return desk.say(connectProblem(error, name: nil), error: true)
+        }
+        desk.addMachine(link: url.absoluteString)
     }
 
     func rename(_ machine: HubSession, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         machine.customName = name.isEmpty ? nil : name
         saveRecords()
-    }
-
-    /// Reaches `machine` through the relay `host` instead of its hub's, or
-    /// through the hub's again when `host` is empty.
-    func setRelay(_ machine: HubSession, to host: String) throws {
-        try machine.setRelay(host)
-        saveRecords()
+        desk.machinesChanged()
     }
 
     func remove(_ machine: HubSession) {
         machine.disconnect()
         plan { $0.machineGone(machine.id) }
-        if call?.machine === machine { endCall() }
-        PairingStore.remove(for: machine.id)
+        SecretStore.logins.remove(machine.id)
         machines.removeAll { $0.id == machine.id }
+        hosts[machine.id] = nil
+        answeredAt[machine.id] = nil
+        answering.remove(machine.id)
         saveRecords()
-        panes.forget(machine: machine.id)
-        savePanes()
-        paneChanged()
-        if bot?.machine == machine.id { bot = nil }
-        if settingsMachine == machine.id { settingsMachine = nil }
+        notices.removeAll { $0.machine == machine.id }
+        desk.machineReset(machine.id)
+        desk.machinesChanged()
         if localMachine == machine.id { localMachine = nil }
         updateBadge()
     }
 
     private func observe(_ machine: HubSession) {
         machine.onChange = { [weak self, weak machine] in
-            guard let self, let machine else { return }
+            guard let self else { return }
+            if let machine { self.noteAnswer(of: machine) }
             self.updateBadge()
-            self.endCallIfLost(on: machine)
+            self.desk.machinesChanged()
+        }
+        machine.onDeviceAdded = { [weak self, weak machine] added in
+            guard let machine else { return }
+            self?.desk.deviceAdded(added, to: machine)
+        }
+        machine.onIntroduced = { [weak self] in self?.meet($0) }
+        machine.otherNames = { [weak self, weak machine] in
+            (self?.machines ?? []).filter { $0 !== machine }.map(\.name)
         }
         machine.onSessions = { [weak self, weak machine] sessions in
             guard let self, let machine else { return }
+            if self.keptNames[machine.id] != machine.hubName { self.saveRecords() }
             let snapshot = self.snapshot(of: machine)
             self.plan { $0.sessions(sessions.map(Self.snapshot(of:)), on: snapshot) }
-        }
-        machine.onBots = { [weak self, weak machine] bots in
-            guard let self, let machine else { return }
-            self.botWarnings.prune(after: bots.map(\.name), of: machine.id)
         }
         machine.onReset = { [weak self, weak machine] in
             guard let self, let machine else { return }
             self.plan { $0.machineGone(machine.id) }
-        }
-        machine.onCallEnded = { [weak self, weak machine] reason in
-            guard let call = self?.call, call.machine === machine else { return }
-            call.finish(hubReason: reason)
+            self.desk.machineReset(machine.id)
         }
         machine.onNotice = { [weak self, weak machine] notice in
             guard let self, let machine else { return }
             self.announce(notice, from: machine)
         }
-        machine.onApprovals = { [weak self, weak machine] approvals in
-            guard let self, let machine else { return }
-            let list = approvals.map { approval in
-                ApprovalSnapshot(
-                    id: approval.id, title: approval.title, detail: approval.detail,
-                    bot: approval.bot,
-                    asker: PendingApproval(machine: machine, approval: approval).asker)
-            }
-            let snapshot = self.snapshot(of: machine)
-            self.plan { $0.approvals(list, on: snapshot) }
-            self.updateBadge()
-        }
-        machine.onAnswered = { [weak self, weak machine] bot, seq in
-            guard let self, let machine else { return }
-            // On a call with the bot the user hears what comes of it.
-            if let call = self.call, call.machine === machine, call.ref.bot == bot { return }
-            self.announceReply(of: bot, to: seq, on: machine)
-        }
-        machine.onChatCleared = { [weak self, weak machine] bot in
-            guard let self, let machine else { return }
-            self.planner.chatCleared(bot: bot, machine: machine.id)
-        }
-        machine.onChatSeen = { [weak self, weak machine] bot, seq in
-            guard let self, let machine else { return }
-            self.plan { $0.chatSeen(bot: bot, upTo: seq, machine: machine.id) }
-        }
         machine.onNoticesSeen = { [weak self, weak machine] ids in
             guard let self, let machine else { return }
+            self.notices.removeAll { $0.machine == machine.id && ids.contains($0.notice.id) }
             self.plan { $0.noticesSeen(ids, machine: machine.id) }
+        }
+    }
+
+    /// Remembers when a machine last answered, for as long as it does not.
+    private func noteAnswer(of machine: HubSession) {
+        if machine.state == .connected {
+            answering.insert(machine.id)
+        } else if answering.remove(machine.id) != nil {
+            answeredAt[machine.id] = Date()
+            saveRecords()
+        }
+    }
+
+    /// The machine does not answer, whether it is being tried right now or not.
+    func isSilent(_ machine: HubSession) -> Bool {
+        if case .retrying = machine.state { true } else { false }
+    }
+
+    // MARK: - Devices
+
+    /// What may reach the machines this app controls, one list for all of
+    /// them, without the app itself.
+    var pairedDevices: [PairedDevice] {
+        PairedDevice.merging(
+            machines.compactMap { machine in
+                guard let devices = machine.devices else { return nil }
+                return (
+                    DeviceMachine(id: machine.id, name: machine.name),
+                    devices.filter { !$0.this }.map(ListedDevice.init)
+                )
+            })
+    }
+
+    func refreshDevices() async {
+        for machine in machines { await machine.refreshDevices() }
+    }
+
+    /// Removes the device from each of `machines`.
+    func revoke(_ revocation: Revocation) {
+        eachMachine(revocation.machines) { try await $0.revoke(device: revocation.device.name) }
+    }
+
+    func rename(_ device: PairedDevice, to name: String) {
+        eachMachine(device.machines) { try await $0.rename(device: device.name, to: name) }
+    }
+
+    private func eachMachine(
+        _ machines: [DeviceMachine], _ change: @escaping (HubSession) async throws -> Void
+    ) {
+        Task {
+            for machine in machines {
+                guard let session = self.machine(id: machine.id) else { continue }
+                await report { try await change(session) }
+            }
+            // Whether there is a phone among them is the desk's to know.
+            desk.machinesChanged()
         }
     }
 
     // MARK: - This Mac
 
-    /// The connection to the hub on this Mac: the one the app paired by
-    /// itself, or one paired by hand with the hub that answers here.
+    /// The connection to the hub on this Mac.
     var localConnection: HubSession? {
-        localMachine.flatMap(machine(id:))
-            ?? (localHub.canPair ? machines.first { $0.address == localHub.ownAddress } : nil)
-    }
-
-    /// True while nothing has been made yet: a hub is reached, and no
-    /// machine has a bot or a session.
-    var isNew: Bool {
-        machines.contains { $0.state == .connected }
-            && machines.allSatisfy { $0.bots.isEmpty && $0.sessions.isEmpty }
+        machines.first(where: \.isLocal) ?? localMachine.flatMap(machine(id:))
     }
 
     /// Sets up the hub on this Mac, or takes the one that runs here, and
-    /// pairs the app with it.
+    /// has the app join it.
     func setUpThisMac() {
         changeHub {
             try await self.localHub.setUp()
-            try await self.pairWithLocalHub()
+            if self.localConnection?.isLocal != true { try await self.joinLocalHub() }
         }
     }
 
@@ -566,24 +503,18 @@ final class AppModel {
         changeHub { try await self.localHub.setStartsAtLogin(atLogin) }
     }
 
-    /// Has the hub listen on another address, and the app follow it there.
-    func setHubListen(_ address: String) {
-        changeHub {
-            try await self.localHub.setListen(address)
-            try await self.pairWithLocalHub()
-        }
+    /// Has the hub on this Mac use another relay, or none. Its devices hear
+    /// of the change and follow.
+    func setHubRelay(_ choice: LocalHub.Relay.Choice, token: String = "") {
+        changeHub { try await self.localHub.setRelay(choice, token: token) }
     }
 
-    /// Has the hub on this Mac use the relay `host`, or none. The devices
-    /// paired with it hear of the change and follow.
-    func setHubRelay(_ host: String?) {
-        changeHub { try await self.localHub.setRelay(host) }
-    }
-
-    /// Removes the hub the app set up, and this Mac from the machines: its
-    /// bots stay in the hub's directory and are there again with a new hub.
-    func uninstallHub() {
+    /// Removes the hub the app set up, and this Mac from the machines. The
+    /// terminals outlive a hub, so its sessions are ended first if the user
+    /// said so.
+    func uninstallHub(endingSessions: Bool) {
         changeHub {
+            if endingSessions { try await self.localHub.endSessions() }
             try await self.localHub.uninstall()
             if let machine = self.localMachine.flatMap(self.machine(id:)) { self.remove(machine) }
         }
@@ -597,23 +528,24 @@ final class AppModel {
         changeHub { try self.localHub.removeCommandLine() }
     }
 
-    func revoke(_ device: PairedDevice) {
-        changeHub { try await self.localHub.revoke(device) }
-    }
-
-    func rename(_ device: PairedDevice, to name: String) {
-        changeHub { try await self.localHub.renameDevice(device, to: name) }
-    }
-
-    /// Pairs a machine again. With the hub on this Mac the app does it by
-    /// itself; for any other the user brings a new link.
-    func pairAgain(_ machine: HubSession) {
-        guard machine.id == localMachine, localHub.canPair else {
-            pairing = .repair(machine)
-            return
+    /// Connects to a machine once more that does not know this Mac any more:
+    /// to the hub here by itself; for any other the user picks the way.
+    func connectAgain(_ machine: HubSession) {
+        if isThisMac(machine), localHub.canPair {
+            Task { await report { try await self.joinLocalHub() } }
+        } else {
+            settings = nil
+            desk.run("machine.add")
         }
-        Task {
-            await report { try await self.pairWithLocalHub(anew: true) }
+    }
+
+    /// The hub here changed under the app: it listens elsewhere, or the
+    /// keychain lost the login. Nobody has to say yes to that.
+    private func joinAgainIfNeeded() async {
+        guard localHub.canPair, let machine = localConnection else { return }
+        switch machine.state {
+        case .loginOutdated, .loginMissing: try? await joinLocalHub()
+        default: break
         }
     }
 
@@ -627,401 +559,21 @@ final class AppModel {
         }
     }
 
-    /// Pairs the app with the hub on this Mac. The app has the hub's own
-    /// program make the link and puts it into the Keychain; nobody sees
-    /// it. A pairing that exists is kept, and follows the hub's address.
-    private func pairWithLocalHub(anew: Bool = false) async throws {
-        let address = localHub.ownAddress
-        let known = localConnection
-        if !anew, let known, let link = PairingStore.link(for: known.id) {
-            let old = "mphant://\(try pairingLinkAddress(link: link))/"
-            if known.address != address, link.hasPrefix(old) {
-                try repair(known, link: "mphant://\(address)/" + link.dropFirst(old.count))
-            }
-            return
-        }
-        let link = try await localHub.pair(
-            device: HubInstall.device, control: true, address: address, replacing: true)
-        let machine = try known ?? addMachine(link: link, name: nil)
-        if known != nil { try repair(machine, link: link) }
-        machine.onThisDevice = true
+    /// Has the hub on this Mac let the app in. Its own program makes the
+    /// login, which goes into the keychain; nobody sees it.
+    private func joinLocalHub() async throws {
+        let login = try await localHub.join()
+        let machine = try connect(login: login, known: localConnection)
         localMachine = machine.id
+        machine.setVisible(visibleNearby)
     }
 
     // MARK: - Sessions
 
-    /// The machine's sessions matching the search, in the hub's order.
-    func sessions(of machine: HubSession) -> [Session] {
-        machine.sessions.filter { matchesSearch($0, on: machine) }
-    }
-
-    /// Sessions waiting for the user, across all machines.
-    var waiting: [WaitingSession] {
-        machines.flatMap { machine in
-            machine.sessions
-                .filter { $0.state == .blocked }
-                .map { WaitingSession(machine: machine, session: $0) }
-        }
-    }
-
-    var isSearching: Bool {
-        !searchText.trimmingCharacters(in: .whitespaces).isEmpty
-    }
-
-    /// Brings a tab forward, from a menu command or a notification.
-    func show(_ tab: SidebarTab) {
-        settings = nil
-        showingInbox = false
-        self.tab = tab
-    }
-
-    /// Opens the Voice page of the settings for a machine.
-    func showVoiceSettings(for machine: HubSession?, forCall: Bool = false) {
-        settingsMachine = machine?.id
-        voiceForCall = forCall
-        settings = .voice
-    }
-
-    /// A session's right pane as the user left it.
-    func pane(of session: SessionRef) -> SessionPaneState {
-        sessionPanes[session] ?? SessionPaneState()
-    }
-
-    func updatePane(of session: SessionRef, _ change: (inout SessionPaneState) -> Void) {
-        var pane = pane(of: session)
-        change(&pane)
-        if !pane.open, filledPane == session { filledPane = nil }
-        sessionPanes[session] = pane
-    }
-
-    /// Opens or closes the selected session's right pane.
-    func togglePane() {
-        guard !showingInbox, tab == .sessions, let ref = session else { return }
-        updatePane(of: ref) { $0.open.toggle() }
-    }
-
-    /// Whether the selected session's machine can open a herdr pane for it.
-    var canOpenHerdrPane: Bool {
-        guard !showingInbox, tab == .sessions, settings == nil, let ref = session,
-            let machine = machine(id: ref.machine)
-        else { return false }
-        return machine.control && machine.state == .connected
-            && machine.session(id: ref.session) != nil
-    }
-
-    /// Opens a shell in a new herdr pane beside the selected session, on
-    /// its machine, in its folder.
-    func openHerdrPane() {
-        guard canOpenHerdrPane, let ref = session, let machine = machine(id: ref.machine)
-        else { return }
-        Task { await report { try await machine.openPane(beside: ref.session) } }
-    }
-
-    /// A call belongs to the chat it was started from: it ends when that
-    /// chat is no longer what the pane shows.
-    private func paneChanged() {
-        if let call, selection != .bot(call.ref) { endCall() }
-        frontChanged()
-    }
-
-    /// Moves the selection through the sessions in sidebar order.
-    func selectSession(offset: Int) {
-        let refs = machines.flatMap { machine in
-            sessions(of: machine).map { SessionRef(machine: machine.id, session: $0.id) }
-        }
-        guard !refs.isEmpty else { return }
-        let current = session.flatMap(refs.firstIndex(of:))
-        let next =
-            if let current {
-                min(max(current + offset, 0), refs.count - 1)
-            } else {
-                offset > 0 ? 0 : refs.count - 1
-            }
-        session = refs[next]
-        show(.sessions)
-    }
-
-    // MARK: - Panes
-
-    /// Whether a pane command would do anything now.
-    func canPerform(_ command: PaneCommand) -> Bool {
-        guard !showingInbox, tab == .sessions, settings == nil else { return false }
-        switch command {
-        case .split: return true
-        case .focus(let move): return panes.target(move) != nil
-        case .resize(let direction, _): return panes.canResize(toward: direction)
-        case .equalize, .close: return panes.count > 1
-        }
-    }
-
-    /// Does what a menu command or a key asks of the panes. False when it
-    /// could do nothing, so the key can go on to what has the focus.
-    @discardableResult
-    func perform(_ command: PaneCommand) -> Bool {
-        guard canPerform(command) else { return false }
-        switch command {
-        case .split(let direction):
-            panes.split(direction)
-        case .focus(let move):
-            if let target = panes.target(move) { panes.focus(target) }
-        case .resize(let direction, let points):
-            panes.resize(toward: direction, by: CGFloat(points), in: paneArea)
-        case .equalize:
-            panes.equalize()
-        case .close:
-            panes.close(panes.focused)
-        }
-        savePanes()
-        switch command {
-        case .split, .focus, .close:
-            // The keyboard follows the focus, away from the pane it was in.
-            MiniphantApp.window?.makeFirstResponder(nil)
-            paneKeyboardRequest = PaneKeyboardRequest(
-                pane: panes.focused, count: paneKeyboardRequest.count + 1)
-            paneChanged()
-        case .resize, .equalize:
-            break
-        }
-        return true
-    }
-
-    /// Focuses the pane the user clicked in; the click itself places the keyboard.
-    func focusPane(_ id: UUID) {
-        guard id != panes.focused else { return }
-        panes.focus(id)
-        savePanes()
-        paneChanged()
-    }
-
-    /// Moves a line between panes while it is dragged; `extent` is the size
-    /// of what the line divides, along the drag.
-    func setRatio(_ ratio: Double, of split: UUID, extent: CGFloat) {
-        panes.setRatio(ratio, of: split, extent: extent)
-    }
-
-    /// A line between panes was let go of where it now stays.
-    func paneResized() {
-        savePanes()
-    }
-
-    private func savePanes() {
-        save(panes, as: DefaultsKey.panes)
-    }
-
-    func focusPrompt() {
-        promptFocusRequests += 1
-    }
-
-    func focusSearch() {
-        show(.sessions)
-        searching = true
-        searchFocusRequests += 1
-    }
-
-    func endSearch() {
-        searchText = ""
-        searching = false
-    }
-
-    /// Whether the pane shows something to search in: a session's text or
-    /// a bot's conversation.
-    var canFind: Bool {
-        guard settings == nil else { return false }
-        switch selection {
-        case .session(let ref): return machine(id: ref.machine)?.session(id: ref.session) != nil
-        case .bot(let ref): return machine(id: ref.machine)?.bot(named: ref.bot) != nil
-        case .inbox, nil: return false
-        }
-    }
-
-    func find(_ kind: FindRequest.Kind) {
-        findRequest = FindRequest(kind: kind, count: findRequest.count + 1)
-    }
-
-    private func matchesSearch(_ session: Session, on machine: HubSession) -> Bool {
-        let query = searchText.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return true }
-        return [
-            session.agent, session.displayTitle, session.workspace, session.cwd ?? "",
-            machine.name,
-        ]
-        .contains { $0.localizedCaseInsensitiveContains(query) }
-    }
-
-    // MARK: - New sessions
-
-    /// Machines a session can be opened on: connected, with control access.
-    var machinesForNewSession: [HubSession] {
-        machines.filter { $0.state == .connected && $0.control }
-    }
-
-    /// The folders New session offers on `machine`: where sessions were
-    /// opened from this Mac, most recent first, then where its sessions work.
-    func sessionFolders(on machine: HubSession) -> [String] {
-        SessionRules.sessionFolders(
-            recent: recentFolders(on: machine), working: machine.sessions.map(\.cwd))
-    }
-
-    /// Opens a session in herdr on `machine`, sends it `prompt` as its first
-    /// message, and selects it in the Sessions tab. herdr answers once the
-    /// agent takes input. When the harness asks something first, the
-    /// session is selected all the same, with `prompt` in its composer. A
-    /// plain shell is no agent, so it only opens in herdr.
-    func openSession(
-        on machine: HubSession, in folder: String, harness: String?, prompt: String?
-    ) async throws {
-        let opened = try await machine.openSession(in: folder, harness: harness, text: prompt)
-        defaults.set(
-            rememberingFolder(folder, in: recentFolders(on: machine)),
-            forKey: DefaultsKey.sessionFolders(machine.id))
-        if harness != nil {
-            let ref = SessionRef(machine: machine.id, session: opened.session)
-            if let note = opened.unsent, let prompt {
-                unsent[ref] = UnsentMessage(text: prompt, note: note)
-            }
-            self.session = ref
-        }
-        newSession = false
-        show(.sessions)
-    }
-
-    /// A first message a new session did not take yet, for its composer.
-    struct UnsentMessage: Equatable {
-        let text: String
-        /// Why it was not sent, one line under the composer.
-        let note: String
-    }
-
-    /// First messages waiting in their sessions' composers until sent.
-    var unsent: [SessionRef: UnsentMessage] = [:]
-
-    private func recentFolders(on machine: HubSession) -> [String] {
-        defaults.stringArray(forKey: DefaultsKey.sessionFolders(machine.id)) ?? []
-    }
-
-    // MARK: - Bots
-
-    /// Machines a bot can be created on: connected, with control access.
-    var machinesForNewBot: [HubSession] {
-        machines.filter { $0.state == .connected && $0.control }
-    }
-
-    /// Starts a voice call with a bot, ending the one under way. A machine
-    /// without a voice model gets its voice settings instead.
-    func startCall(_ ref: BotRef) {
-        guard let machine = machine(id: ref.machine), machine.state == .connected, machine.control
-        else { return }
-        endCall()
-        let call = Call(machine: machine, ref: ref)
-        self.call = call
-        Task {
-            do {
-                guard try await machine.voice() != nil else {
-                    // Unless the user has moved on while the hub answered.
-                    if self.call === call {
-                        endCall()
-                        showVoiceSettings(for: machine, forCall: true)
-                    }
-                    return
-                }
-            } catch {
-                call.finish(error.userMessage)
-                return
-            }
-            await call.start()
-        }
-    }
-
-    func endCall() {
-        call?.end()
-        call = nil
-    }
-
-    /// A call cannot go on without its bot. A lost connection ends it
-    /// through the hub's own report.
-    private func endCallIfLost(on machine: HubSession) {
-        guard let call, call.machine === machine, machine.bot(named: call.ref.bot) == nil else {
-            return
-        }
-        endCall()
-    }
-
-    func stopBot(_ ref: BotRef) {
-        guard let machine = machine(id: ref.machine) else { return }
-        Task {
-            await report { try await machine.stop(ref.bot) }
-        }
-    }
-
-    func startNewChat(_ ref: BotRef) {
-        guard let machine = machine(id: ref.machine) else { return }
-        Task {
-            await report { try await machine.newChat(with: ref.bot) }
-        }
-    }
-
-    func removeBot(_ ref: BotRef) {
-        guard let machine = machine(id: ref.machine) else { return }
-        Task {
-            let removed = await report { try await machine.removeBot(ref.bot) }
-            guard removed else { return }
-            if bot == ref { bot = nil }
-            clearBotWarning(of: ref)
-        }
-    }
-
-    /// Shows the bot's browser in place of its conversation.
-    func showBrowser(_ ref: BotRef) {
-        bot = ref
-        botBrowser = ref
-        show(.bots)
-    }
-
-    /// Closes the bot's browser and deletes its profile.
-    func forgetBrowser(_ ref: BotRef) {
-        guard let machine = machine(id: ref.machine) else { return }
-        Task {
-            await report { try await machine.forgetBrowser(of: ref.bot) }
-        }
-    }
-
-    /// Asks where the bot's archive goes, then writes it there.
-    func exportBot(_ ref: BotRef) {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.zip]
-        panel.nameFieldStringValue = "\(ref.bot).zip"
-        panel.message =
-            "The archive holds the bot's conversation and memory. Keep it where only you can read it."
-        panel.prompt = "Export"
-        present(panel) { [weak self] url in
-            self?.exporting = ExportRequest(bot: ref, file: url)
-        }
-    }
-
-    /// Asks for a bot's archive, then imports it.
-    func importBot() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.zip]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.prompt = "Import"
-        present(panel) { [weak self] url in
-            self?.importing = ImportRequest(file: url)
-        }
-    }
-
-    /// Shows a file panel over the main window, or alone without one.
-    private func present(_ panel: NSSavePanel, chosen: @escaping (URL) -> Void) {
-        let handler: (NSApplication.ModalResponse) -> Void = { response in
-            guard response == .OK, let url = panel.url else { return }
-            chosen(url)
-        }
-        if let window = NSApp.windows.first(where: {
-            $0.identifier?.rawValue == MiniphantApp.windowID && $0.isVisible
-        }) {
-            panel.beginSheetModal(for: window, completionHandler: handler)
-        } else {
-            panel.begin(completionHandler: handler)
+    /// How many sessions wait for the user, across all machines.
+    var waiting: Int {
+        machines.reduce(0) { count, machine in
+            count + machine.sessions.filter { $0.status == .blocked }.count
         }
     }
 
@@ -1035,29 +587,6 @@ final class AppModel {
         } catch {
             failure = Failure(message: error.userMessage)
             return false
-        }
-    }
-
-    // MARK: - Approvals
-
-    /// Everything that waits for the user's decision, across all machines.
-    var approvals: [PendingApproval] {
-        machines.flatMap { machine in
-            machine.approvals.map { PendingApproval(machine: machine, approval: $0) }
-        }
-    }
-
-    /// What the inbox counts: sessions and approvals that wait for the user.
-    var inboxCount: Int {
-        waiting.count + machines.reduce(0) { $0 + $1.approvals.count }
-    }
-
-    func decide(_ ref: ApprovalRef, allow: Bool) {
-        guard let machine = machine(id: ref.machine), !deciding.contains(ref) else { return }
-        deciding.insert(ref)
-        Task {
-            await report { try await machine.decide(ref.id, allow: allow) }
-            deciding.remove(ref)
         }
     }
 
@@ -1092,36 +621,26 @@ final class AppModel {
         }
     }
 
-    /// What the user has in front of them in the app, if it is in front.
-    private var inFront: InFront? {
+    /// The sessions the user has in front of them, if the app is in front.
+    private var inFront: Set<NotificationTarget> {
         guard windowOpen, settings == nil, NSApp.isActive, NSApp.keyWindow != nil else {
-            return nil
+            return []
         }
-        return switch selection {
-        case .session(let ref): .session(machine: ref.machine, session: ref.session)
-        // The bot's page and its browser hide its conversation.
-        case .bot(let ref):
-            botPage == ref || botBrowser == ref ? nil : .bot(machine: ref.machine, bot: ref.bot)
-        case .inbox: .inbox
-        case nil: nil
-        }
+        return Set(
+            desk.sessionsOnShow.map { .session(machine: $0.machine, session: $0.session) })
     }
 
-    /// Whether the user is looking at what a notification is about.
-    private func isInFront(_ target: NotificationTarget) -> Bool {
-        switch (target, inFront) {
-        case (.session(let machine, let session), .session(let front, let shown)):
-            machine == front && session == shown
-        case (.bot(let machine, let bot), .bot(let front, let shown)):
-            machine == front && bot == shown
-        case (.approval, .inbox): true
-        default: false
-        }
-    }
-
-    /// What was notified about what is now in front goes.
-    private func frontChanged() {
+    /// What was notified about what is now in front goes, and a session that
+    /// finished is seen.
+    func frontChanged() {
         plan()
+        for case .session(let id, let session) in inFront {
+            guard let machine = machine(id: id) else { continue }
+            machine.seen(session: session)
+            for shown in notices where shown.machine == id && shown.notice.session == session {
+                dismiss(shown)
+            }
+        }
     }
 
     /// Hands an event to the planner, with what is in front now, and does
@@ -1133,7 +652,7 @@ final class AppModel {
         effects += event(&planner)
         for effect in effects {
             switch effect {
-            case .post(let note): notifier.post(note)
+            case .post(let note): notifier.post(note, sound: sound(for: note))
             case .withdraw(let ids): notifier.withdraw(ids)
             case .readQuestion(let machine, let session): readQuestion(of: session, on: machine)
             case .seenNotice(let machine, let notice): self.machine(id: machine)?.seenNotice(notice)
@@ -1146,10 +665,11 @@ final class AppModel {
     private func readQuestion(of session: String, on id: UUID) {
         guard let machine = machine(id: id) else { return }
         Task {
-            guard
-                let text = try? await machine.read(
-                    session: session, lines: NotificationPlanner.questionLines)
-            else { return }
+            guard let question = try? await machine.question(session: session) else { return }
+            asked[SessionRef(machine: id, session: session)] = question
+            let choices = question.choices.enumerated().map { "\($0 + 1)  \($1.label)" }
+            let asks = [question.title, question.text, question.code].compactMap { $0 }
+            let text = (asks + choices).joined(separator: "\n")
             plan { $0.question(text, session: session, machine: id) }
         }
     }
@@ -1160,49 +680,54 @@ final class AppModel {
 
     private static func snapshot(of session: Session) -> SessionSnapshot {
         let status: SessionSnapshot.Status =
-            switch session.state {
+            switch session.status {
             case .blocked: .blocked
             case .done: .done
             case .working, .idle, .unknown: .other
             }
         return SessionSnapshot(
-            id: session.id, agent: session.agent, title: session.displayTitle,
-            workspace: session.workspace, status: status)
+            id: session.id, agent: session.agent, name: session.name, title: session.title,
+            status: status)
     }
 
-    /// Tells the user a bot answered: the user, or one of its routines.
-    private func announceReply(of bot: String, to seq: UInt64, on machine: HubSession) {
-        let chat = machine.chat(for: bot)
-        guard let reply = chat.lastReply else { return }
-        let routine = chat.messages.first { $0.seq == seq && $0.role == .routine }
-        let snapshot = ReplySnapshot(
-            seq: reply.seq,
-            text: reply.role == .bot ? Markdown.plainText(reply.text, limit: 240) : reply.text,
-            routine: routine.map { Markdown.plainText($0.text, limit: 60) })
-        let title = machine.bot(named: bot)?.title ?? bot
-        let machineSnapshot = self.snapshot(of: machine)
-        plan { $0.answered(snapshot, bot: bot, title: title, on: machineSnapshot) }
+    /// The file the user's configuration names for what happened, if any.
+    private func sound(for note: PlannedNotification) -> URL? {
+        let path =
+            switch note.kind {
+            case .waiting: desk.options.soundWaiting
+            case .finished: desk.options.soundDone
+            case .notices: nil as String?
+            }
+        return path.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
     }
 
-    /// Something a bot or another device wants the user to see now.
+    /// Something an agent or a device wants the user to see now. It stays in
+    /// the sidebar until it was seen.
     private func announce(_ notice: Notice, from machine: HubSession) {
+        notices.insert(ShownNotice(machine: machine.id, notice: notice), at: 0)
+        if notices.count > 20 { notices.removeLast(notices.count - 20) }
         let snapshot = NoticeSnapshot(
-            id: notice.id, title: notice.title, body: notice.body, bot: notice.bot,
-            botTitle: notice.bot.flatMap { machine.bot(named: $0)?.title })
+            id: notice.id, title: notice.title, body: notice.body, session: notice.session)
         let machineSnapshot = self.snapshot(of: machine)
         plan { $0.notice(snapshot, on: machineSnapshot) }
-        // Its banner is shown to the user at the app.
-        if NSApp.isActive, windowOpen { machine.seenNotice(notice.id) }
+        frontChanged()
     }
 
-    /// Says that the user is looking at the end of the bot's conversation,
-    /// when they are: what was notified about it is withdrawn everywhere.
-    func chatSeen(_ ref: BotRef) {
-        guard isInFront(.bot(machine: ref.machine, bot: ref.bot)),
-            let machine = machine(id: ref.machine),
-            let last = machine.chat(for: ref.bot).messages.last
-        else { return }
-        machine.seen(ref.bot, upTo: last.seq)
+    /// The notice was seen here; every other device forgets it too.
+    func dismiss(_ shown: ShownNotice) {
+        notices.removeAll { $0.id == shown.id }
+        machine(id: shown.machine)?.seenNotice(shown.notice.id)
+    }
+
+    func dismissNotices() { notices.forEach(dismiss) }
+
+    /// Shows what a notice is about.
+    func open(_ shown: ShownNotice) {
+        dismiss(shown)
+        if let session = shown.notice.session {
+            settings = nil
+            desk.open(SessionRef(machine: shown.machine, session: session))
+        }
     }
 
     private func respond(
@@ -1212,9 +737,6 @@ final class AppModel {
         case .open:
             plan { $0.opened(id) }
             open(target)
-        case .decide(let allow):
-            guard case .approval(let machine, let approval) = target else { return }
-            decide(ApprovalRef(machine: machine, id: approval), allow: allow)
         case .answer(let key):
             guard case .session(let machine, let session) = target else { return }
             answer(key, to: session, on: machine)
@@ -1223,71 +745,76 @@ final class AppModel {
 
     /// Answers a waiting session from its notification, without the app
     /// coming forward; if the answer does not arrive, the notification
-    /// says why.
+    /// says why. A question the app has not read is shown, never answered.
     private func answer(_ key: String, to session: String, on id: UUID) {
         guard let machine = machine(id: id) else { return }
+        guard let question = asked[SessionRef(machine: id, session: session)],
+            let keys = Self.keys(answering: question, with: key)
+        else { return open(.session(machine: id, session: session)) }
         Task {
             do {
-                try await machine.press([key], session: session)
+                let answered = try await machine.answer(
+                    session: session, seen: question.seen, keys: keys)
+                guard case .changed = answered else { return }
+                plan {
+                    $0.unanswered(
+                        session: session, machine: id,
+                        problem: L10n.now.t(
+                            "It asks something else now", "現在は別の質問が表示されています"))
+                }
             } catch {
                 plan { $0.unanswered(session: session, machine: id, problem: error.userMessage) }
             }
         }
     }
 
+    /// What choosing number `key` presses; `nil` when it cannot be chosen from
+    /// afar: there is no such choice, or it takes words, written in the app.
+    static func keys(answering question: Question, with key: String) -> [String]? {
+        guard let index = Int(key), question.choices.indices ~= index - 1,
+            !question.choices[index - 1].writes
+        else { return nil }
+        return question.choices[index - 1].keys
+    }
+
     /// Brings up what a clicked notification is about.
     private func open(_ target: NotificationTarget?) {
-        switch target {
-        case .session(let machine, let session):
-            self.session = SessionRef(machine: machine, session: session)
-            show(.sessions)
-        case .bot(let machine, let bot):
-            self.bot = BotRef(machine: machine, bot: bot)
-            botPage = nil
-            botBrowser = nil
-            show(.bots)
-        case .approval(let machine, let id):
-            // Approvals from every machine are answered in the inbox.
-            inboxFocus = .approval(ApprovalRef(machine: machine, id: id))
-            openInbox()
-        case nil:
-            break
+        if case .session(let machine, let session) = target {
+            settings = nil
+            desk.open(SessionRef(machine: machine, session: session))
         }
         NSApp.activate()
         MiniphantApp.showWindow()
     }
 
     private func updateBadge() {
-        let count = inboxCount
+        let count = waiting
         NSApplication.shared.dockTile.badgeLabel = count > 0 ? String(count) : nil
     }
 
     // MARK: - Persistence
 
-    /// What is remembered about a machine outside the keychain. The pairing
-    /// link itself is never written here.
+    /// What is remembered about a machine outside the keychain. The login
+    /// itself is never written here.
     private struct MachineRecord: Codable {
         let id: UUID
         var name: String?
-        /// The relay chosen for the machine in this app, over its hub's.
-        var relay: String?
+        /// What it last called itself.
+        var hubName: String?
+        /// Where `ssh` finds it, when it is reached that way.
+        var host: String?
+        /// When it last answered.
+        var answeredAt: Date?
     }
 
     private enum DefaultsKey {
         static let machines = "machines"
-        /// The panes of the Sessions tab of the window.
-        static let panes = "windowPaneLayout"
-        static let bot = "selectedBot"
-        static let tab = "tab"
         static let localMachine = "localMachine"
+        static let visibleNearby = "visibleNearby"
         /// The kinds of notification switched off on this device.
         static let notificationsOff = "notificationsOff"
         /// Whether the sidebar shows the engines' usage windows.
         static let showsUsage = "showsUsage"
-        /// Each session's right pane: open, its tab and its width.
-        static let sessionPanes = "sessionRightPanes"
-        /// The folders sessions were last opened in on a machine.
-        static func sessionFolders(_ machine: UUID) -> String { "sessionFolders.\(machine)" }
     }
 
     private func loadRecords() -> [MachineRecord] {
@@ -1297,17 +824,39 @@ final class AppModel {
 
     private func saveRecords() {
         let records = machines.map {
-            MachineRecord(id: $0.id, name: $0.customName, relay: $0.relay)
+            MachineRecord(
+                id: $0.id, name: $0.customName, hubName: $0.hubName, host: hosts[$0.id],
+                answeredAt: $0.state == .connected ? Date() : answeredAt[$0.id])
         }
         defaults.set(try? JSONEncoder().encode(records), forKey: DefaultsKey.machines)
+        keptNames = machines.reduce(into: [:]) { $0[$1.id] = $1.hubName }
+    }
+}
+
+extension ListedDevice {
+    init(_ device: DeviceInfo) {
+        self.init(
+            name: device.name, kind: Kind(device.kind), control: device.control,
+            lastSeen: device.lastSeen.map { Date(timeIntervalSince1970: TimeInterval($0)) },
+            connected: device.connected)
+    }
+}
+
+extension ListedDevice.Kind {
+    init(_ kind: DeviceKind) {
+        self =
+            switch kind {
+            case .phone: .phone
+            case .tablet: .tablet
+            case .computer: .computer
+            }
     }
 
-    private func load<Value: Decodable>(_ key: String) -> Value? {
-        guard let data = defaults.data(forKey: key) else { return nil }
-        return try? JSONDecoder().decode(Value.self, from: data)
-    }
-
-    private func save<Value: Encodable>(_ value: Value?, as key: String) {
-        defaults.set(value.flatMap { try? JSONEncoder().encode($0) }, forKey: key)
+    var icon: Glyph {
+        switch self {
+        case .phone: .smartphone
+        case .tablet: .tablet
+        case .computer: .laptop
+        }
     }
 }

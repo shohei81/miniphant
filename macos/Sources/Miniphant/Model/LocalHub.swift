@@ -1,8 +1,7 @@
-import ConnectionRules
-import DeviceRules
 import Foundation
 import HubSession
 import Observation
+import SystemConfiguration
 
 /// Where the pieces of this Mac's hub are. Everything outside the bundle is
 /// named after the app's bundle identifier, so a copy of the app with
@@ -11,8 +10,16 @@ enum HubInstall {
     static let appID = Bundle.main.bundleIdentifier ?? "dev.miniphant.app"
     /// The launch agent's name in launchd.
     static let label = "\(appID).hub"
-    /// The name the app pairs itself under.
-    static let device = appID
+    /// The name the app joins the hub on this Mac under. Not the Mac's own,
+    /// which another Mac may have there too: joining takes the place of the
+    /// device that has the name.
+    static var device: String {
+        "\(thisMac) (\(appID == "dev.miniphant.app" ? "app" : appID))"
+    }
+    /// What the user calls this Mac; the name other machines know it by.
+    static var thisMac: String {
+        SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "Mac"
+    }
     static let defaultListen = "127.0.0.1:4747"
 
     /// The hub and the command line the bundle carries; `nil` when the app
@@ -41,8 +48,8 @@ enum HubInstall {
 }
 
 /// The hub on this Mac, as far as the app looks after it: installing it as
-/// a launch agent, starting and stopping it, pairing devices with it. A hub
-/// the user runs themselves is seen and left alone.
+/// a launch agent, starting and stopping it, its relay. A hub the user runs
+/// themselves is seen and left alone.
 @MainActor
 @Observable
 final class LocalHub {
@@ -58,26 +65,43 @@ final class LocalHub {
         case running
     }
 
+    /// What helps devices that cannot reach this Mac directly.
+    struct Relay: Equatable {
+        enum Choice: Equatable {
+            case everyones
+            case own(url: String)
+            case off
+        }
+        var choice: Choice
+        /// The user's own relay is given a token.
+        var token = false
+        /// Whether the hub is connected to it; `nil` while there is nothing
+        /// to be reached for.
+        var connected: Bool?
+        /// Why not, in the hub's words.
+        var problem: String?
+    }
+
     struct Problem: LocalizedError {
         let message: String
         var errorDescription: String? { message }
+
+        init(_ english: String, _ japanese: String) {
+            message = L10n.now.t(english, japanese)
+        }
     }
 
     private(set) var state = State.absent
     private(set) var startsAtLogin = false
-    /// The address the hub is told to listen on.
+    /// The address the hub is told to listen on: only this Mac reaches it
+    /// there, everything else by its key.
     private(set) var listen: String
-    /// This Mac's address on its tailnet, while Tailscale is on.
-    private(set) var tailscale: String?
     /// The directory `mph` and `mphd` are linked into, if the user asked.
     private(set) var commandLine: String?
     /// False when that directory is not on the shell's search path.
     private(set) var commandLineOnPath = true
-    private(set) var devices: [PairedDevice] = []
-    /// The relay the hub uses (`mphd relay`), if any.
-    private(set) var relay: String?
-    /// Whether the hub is registered at that relay, as it last said.
-    private(set) var relayRegistered = false
+    /// How devices elsewhere find the hub; `nil` until it was asked for.
+    private(set) var relay: Relay?
     /// True while something the user asked for is under way.
     private(set) var busy = false
     /// Why the last thing the user asked for did not happen.
@@ -92,6 +116,8 @@ final class LocalHub {
     @ObservationIgnored private var shellPath: [String]?
     /// The last answer of a hub the app did not set up.
     @ObservationIgnored private var foreignProbe: (address: String, at: Date, answers: Bool)?
+    /// The hub was told to listen elsewhere the last time it was started.
+    @ObservationIgnored private var moved = false
     /// When the app last had launchd start the hub.
     @ObservationIgnored private var bootstrapped: Date?
 
@@ -104,7 +130,11 @@ final class LocalHub {
     }
 
     init() {
-        listen = defaults.string(forKey: DefaultsKey.listen) ?? HubInstall.defaultListen
+        let stored = defaults.string(forKey: DefaultsKey.listen) ?? HubInstall.defaultListen
+        // Hubs once listened where other devices reached them, too.
+        listen = "127.0.0.1:\(Self.split(stored).port)"
+        moved = listen != stored
+        if moved { defaults.set(listen, forKey: DefaultsKey.listen) }
     }
 
     // MARK: - What is there
@@ -113,7 +143,7 @@ final class LocalHub {
         defaults.dictionary(forKey: DefaultsKey.environment) as? [String: String] ?? [:]
     }
 
-    /// The hub's directory: bots, conversations, devices, its identity.
+    /// The hub's directory: its devices, its identity, its terminals.
     private var home: URL {
         extraEnvironment["MPHANT_HOME"].map { URL(fileURLWithPath: $0) }
             ?? files.homeDirectoryForCurrentUser.appending(path: ".mphant")
@@ -128,7 +158,7 @@ final class LocalHub {
             || files.fileExists(atPath: HubInstall.manualAgent.path)
     }
 
-    /// Whether there is a hub here that devices can be paired with.
+    /// Whether there is a hub here that the app can join.
     var canPair: Bool {
         switch state {
         case .absent: false
@@ -136,33 +166,10 @@ final class LocalHub {
         }
     }
 
-    /// Where this Mac reaches the hub.
-    var ownAddress: String {
-        if case .foreign(let address) = state { return Self.reachable(address) }
-        return Self.reachable(listen)
-    }
-
-    /// The address to put into another device's pairing link, or `nil` when
-    /// the hub listens where only this Mac can reach it.
-    var addressForDevices: String? {
-        let address = if case .foreign(let address) = state { address } else { listen }
-        let (host, port) = Self.split(address)
-        if HubAddress.isLoopback(address) { return nil }
-        if Self.unspecified.contains(host) { return tailscale.map { "\($0):\(port)" } }
-        return address
-    }
-
-    /// The loopback address with the port the hub uses.
-    var loopbackListen: String { "127.0.0.1:\(Self.split(listen).port)" }
-    /// The tailnet address with the port the hub uses.
-    var tailscaleListen: String? { tailscale.map { "\($0):\(Self.split(listen).port)" } }
-
     /// Looks at what is on this Mac now.
     func refresh() async {
-        tailscale = LocalNetwork.tailscaleAddress
         startsAtLogin = files.fileExists(atPath: HubInstall.loginAgent.path)
         commandLine = linkedDirectory()
-        readRelay()
         if isInstalled {
             // Asked of launchd and the hub's files: a connection to the hub
             // would be a failed handshake in its log, every time.
@@ -212,22 +219,6 @@ final class LocalHub {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// What `relay.toml` names, and what the running hub last wrote about
-    /// it in `relay-state`: the host, then `registered` or `waiting`.
-    private func readRelay() {
-        let settings = try? String(contentsOf: home.appending(path: "relay.toml"), encoding: .utf8)
-        relay =
-            settings?.split(whereSeparator: \.isNewline).lazy.compactMap { line in
-                let parts = line.split(separator: "=", maxSplits: 1)
-                guard parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == "host"
-                else { return nil }
-                return parts[1].trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
-            }.first
-        let state = try? String(contentsOf: home.appending(path: "relay-state"), encoding: .utf8)
-        let fields = state?.split(separator: "\t").map(String.init) ?? []
-        relayRegistered = relay.map { Array(fields.prefix(2)) == [$0, "registered"] } ?? false
-    }
-
     // MARK: - What the user asks for
 
     /// Runs one of the actions below for the user: one at a time, and what
@@ -258,10 +249,11 @@ final class LocalHub {
             let changed = try installPrograms()
             guard isInstalled else { return }
             try await writeAgent(atLogin: startsAtLogin)
-            if changed, await isLoaded() {
+            if changed || moved, await isLoaded() {
                 try await unload()
                 try await load()
             }
+            moved = false
         }
     }
 
@@ -300,37 +292,13 @@ final class LocalHub {
         try await writeAgent(atLogin: atLogin)
     }
 
-    /// Has the hub listen on another address. If it does not come up
-    /// there, it goes back to where it listened.
-    func setListen(_ address: String) async throws {
-        let previous = listen
-        guard address != previous else { return }
-        try await move(to: address)
-        do {
-            try await waitIfLoaded()
-        } catch {
-            try? await move(to: previous)
-            try? await waitIfLoaded()
-            throw error
-        }
-    }
-
-    private func move(to address: String) async throws {
-        listen = address
-        defaults.set(address, forKey: DefaultsKey.listen)
-        guard isInstalled else { return }
-        let loaded = await isLoaded()
-        if loaded { try await unload() }
-        try await writeAgent(atLogin: startsAtLogin)
-        if loaded { try await bootstrap() }
-    }
-
-    private func waitIfLoaded() async throws {
-        if await isLoaded() { try await waitUntilAnswering() }
+    /// Ends every session on this Mac: the terminals outlive the hub.
+    func endSessions() async throws {
+        _ = try await hub(["terminals", "stop", "--yes"])
     }
 
     /// Takes off this Mac everything the app put there for the hub. The
-    /// hub's own directory, with the bots in it, stays.
+    /// hub's own directory, with the devices in it, stays.
     func uninstall() async throws {
         try await unload()
         try removeCommandLine()
@@ -344,69 +312,87 @@ final class LocalHub {
         listen = HubInstall.defaultListen
     }
 
-    // MARK: - Devices
+    // MARK: - The hub's own program
 
-    /// Pairs a device and returns its pairing link, which the hub cannot
-    /// show again. The protocol has no command for this, so the hub's own
-    /// program does it, on the hub's directory. `replacing` first revokes a
-    /// device of the same name.
-    func pair(device: String, control: Bool, address: String, replacing: Bool = false)
-        async throws -> String
-    {
-        if replacing, try await pairedDevices().contains(where: { $0.name == device }) {
-            try await hub(["revoke", device])
+    /// Gives the app a login for the hub on this Mac, in place of the one it
+    /// had. Whoever may run the hub's program here has this Mac already.
+    func join() async throws -> String {
+        struct Answer: Decodable {
+            let login: String?
+            let problem: String?
         }
-        var arguments = ["pair", device, "--addr", address]
-        if !control { arguments.append("--read-only") }
-        let link = try await hub(arguments).trimmingCharacters(in: .whitespacesAndNewlines)
-        devices = (try? await pairedDevices()) ?? devices
-        return link
-    }
-
-    func revoke(_ device: PairedDevice) async throws {
-        try await hub(["revoke", device.name])
-        devices = try await pairedDevices()
-    }
-
-    /// Gives a device another name; its pairing link keeps working.
-    func renameDevice(_ device: PairedDevice, to name: String) async throws {
-        try await hub(["rename", device.name, name])
-        devices = try await pairedDevices()
-    }
-
-    func loadDevices() async {
-        guard canPair, let devices = try? await pairedDevices() else { return }
-        self.devices = devices
-    }
-
-    private func pairedDevices() async throws -> [PairedDevice] {
-        try await DeviceRules.pairedDevices(in: hub(["devices"]))
-    }
-
-    /// Has the hub use the relay `host`, or none. The running hub follows
-    /// within a second, and tells its devices.
-    func setRelay(_ host: String?) async throws {
-        if let host {
-            try await hub(["relay", host])
-        } else {
-            try await hub(["relay", "off"])
+        let output = try await run(["join", "--name", HubInstall.device, "--kind", "computer"])
+        let answer = try? JSONDecoder().decode(Answer.self, from: Data(output.stdout.utf8))
+        guard let login = answer?.login else {
+            let complaint = Self.sentence(answer?.problem ?? output.complaint)
+            throw Problem(complaint, complaint)
         }
+        return login
+    }
+
+    func loadRelay() async {
+        struct Status: Decodable {
+            let relay: String
+            let url: String?
+            let token: Bool
+            let connected: Bool?
+            let problem: String?
+        }
+        guard canPair, let output = try? await hub(["relay", "status", "--json"]),
+            let status = try? JSONDecoder().decode(Status.self, from: Data(output.utf8))
+        else { return }
+        let choice: Relay.Choice =
+            switch status.relay {
+            case "own": .own(url: status.url ?? "")
+            case "off": .off
+            default: .everyones
+            }
+        relay = Relay(
+            choice: choice, token: status.token, connected: status.connected,
+            problem: status.problem)
+    }
+
+    /// The running hub follows within a second or two, and tells its devices
+    /// first. `token` for a relay of the user's own that wants one.
+    func setRelay(_ choice: Relay.Choice, token: String = "") async throws {
+        switch choice {
+        case .everyones: _ = try await hub(["relay", "public"])
+        case .off: _ = try await hub(["relay", "off"])
+        case .own(let url):
+            // Not among the arguments, which every program here can read.
+            _ =
+                token.isEmpty
+                ? try await hub(["relay", url])
+                : try await hub(["relay", url, "--token-stdin"], input: token + "\n")
+        }
+        await loadRelay()
     }
 
     /// Runs the hub's program for one of its commands and returns what it
-    /// printed. A pairing link it prints goes nowhere but to the caller.
-    @discardableResult
-    private func hub(_ arguments: [String]) async throws -> String {
-        guard let bundled = HubInstall.bundled else {
-            throw Problem(message: "This copy of Miniphant does not carry a hub.")
-        }
-        let output = try await Tool.run(
-            bundled.appending(path: "mphd"), arguments, environment: extraEnvironment)
+    /// printed.
+    private func hub(_ arguments: [String], input: String? = nil) async throws -> String {
+        let output = try await run(arguments, input: input)
         guard output.succeeded else {
-            let complaint = output.complaint
-            throw Problem(message: complaint.prefix(1).uppercased() + complaint.dropFirst() + ".")
+            let complaint = Self.sentence(output.complaint)
+            throw Problem(complaint, complaint)
         }
         return output.stdout
+    }
+
+    private func run(_ arguments: [String], input: String? = nil) async throws -> Tool.Output {
+        guard let bundled = HubInstall.bundled else {
+            throw Problem(
+                "This copy of Miniphant does not carry a hub.",
+                "このMiniphantにはハブが含まれていません。")
+        }
+        return try await Tool.run(
+            bundled.appending(path: "mphd"), arguments, environment: extraEnvironment,
+            input: input)
+    }
+
+    private static func sentence(_ complaint: String) -> String {
+        complaint.prefix(1).uppercased() + complaint.dropFirst()
+            + (complaint.hasSuffix(".") ? "" : ".")
     }
 
     // MARK: - Command line
@@ -427,15 +413,15 @@ final class LocalHub {
             if let existing = try? files.destinationOfSymbolicLink(atPath: link.path) {
                 guard existing == link.target else {
                     throw Problem(
-                        message:
-                            "\(Self.abbreviated(link.path)) already leads to another program, and was left alone."
-                    )
+                        "\(Self.abbreviated(link.path)) already leads to another program, and was left alone.",
+                        "\(Self.abbreviated(link.path)) は別のプログラムへのリンクのため、変更しませんでした。")
                 }
                 return false
             }
             guard !files.fileExists(atPath: link.path) else {
                 throw Problem(
-                    message: "\(Self.abbreviated(link.path)) already exists, and was left alone.")
+                    "\(Self.abbreviated(link.path)) already exists, and was left alone.",
+                    "\(Self.abbreviated(link.path)) はすでに存在するため、変更しませんでした。")
             }
             return true
         }
@@ -476,7 +462,9 @@ final class LocalHub {
     @discardableResult
     private func installPrograms() throws -> Bool {
         guard let bundled = HubInstall.bundled else {
-            throw Problem(message: "This copy of Miniphant does not carry a hub.")
+            throw Problem(
+                "This copy of Miniphant does not carry a hub.",
+                "このMiniphantにはハブが含まれていません。")
         }
         try files.createDirectory(at: HubInstall.bin, withIntermediateDirectories: true)
         var changed = false
@@ -504,8 +492,7 @@ final class LocalHub {
         var environment = extraEnvironment
         environment["MPHANT_LISTEN"] = listen
         // launchd gives an agent the system's directories only. The hub
-        // finds the harnesses of the bots, and those find their own tools,
-        // where the user's shell would.
+        // finds harnesses, zoxide and ghq where the user's shell would.
         environment["PATH"] = await searchPath().joined(separator: ":")
         let agent: [String: Any] = [
             "Label": HubInstall.label,
@@ -514,6 +501,9 @@ final class LocalHub {
             "RunAtLoad": true,
             // Started again unless it ends by itself without an error.
             "KeepAlive": ["SuccessfulExit": false],
+            // The terminals are kept by a process of their own, which goes
+            // on when the hub is stopped or replaced.
+            "AbandonProcessGroup": true,
             "StandardOutPath": HubInstall.log.path,
             "StandardErrorPath": HubInstall.log.path,
             // Lets System Settings list the agent under the app's name.
@@ -597,8 +587,8 @@ final class LocalHub {
         let output = try await launchctl("bootstrap", HubInstall.domain, agent.path)
         guard output.succeeded else {
             throw Problem(
-                message:
-                    "macOS did not start the hub (\(output.complaint)). If Miniphant is switched off under System Settings › General › Login Items, switch it on there."
+                "macOS did not start the hub (\(output.complaint)). If Miniphant is switched off under System Settings › General › Login Items, switch it on there.",
+                "macOSがハブを起動できませんでした（\(output.complaint)）。「システム設定」›「一般」›「ログイン項目」でMiniphantがオフになっている場合はオンにしてください。"
             )
         }
     }
@@ -611,7 +601,7 @@ final class LocalHub {
             if await !isLoaded() { return }
             try await Task.sleep(for: .milliseconds(100))
         }
-        throw Problem(message: "The hub did not stop.")
+        throw Problem("The hub did not stop.", "ハブが停止しませんでした。")
     }
 
     private func waitUntilAnswering() async throws {
@@ -621,8 +611,8 @@ final class LocalHub {
             try await Task.sleep(for: .milliseconds(200))
         }
         throw Problem(
-            message: "The hub was started and does not answer at \(address). Its log is \(logName)."
-        )
+            "The hub was started and does not answer at \(address). Its log is \(logName).",
+            "ハブを起動しましたが\(address)で応答がありません。ログは\(logName)にあります。")
     }
 
     /// A second hub on the same address would fail to start, again and
@@ -631,9 +621,8 @@ final class LocalHub {
         let address = Self.reachable(listen)
         guard await !isLoaded(), await LocalNetwork.answers(address) else { return }
         throw Problem(
-            message:
-                "Something already answers at \(address): a hub started outside Miniphant, or another program. Stop it first."
-        )
+            "Something already answers at \(address): a hub started outside Miniphant, or another program. Stop it first.",
+            "\(address)ではすでに別のハブかプログラムが応答しています。先にそれを停止してください。")
     }
 
     /// Keeps one earlier log, so the file cannot grow without end.

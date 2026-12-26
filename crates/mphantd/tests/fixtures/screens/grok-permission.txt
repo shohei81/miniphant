@@ -1,0 +1,37 @@
+# Grok Build 2.0.25: asks whether it may run a command
+reads Plain, input 17-28 dialog
+holds [null,null]
+cursor 15 83 default hidden
+alternate true
+title ⚠ Action required - ⠸ - Remove a folder… - run it - grok
+---
+
+  main /p/t/mph-ht/work                                                    15 / 200k │ [Dashboard]
+
+
+     ❯ run it                                                                            5:25 PM
+
+
+     ◆ Running remove a folder
+
+
+
+
+
+
+
+   ◆ Remove a folder… 2.9s                                                      3.5s ⇣15 [↓][stop]
+
+  ┃
+  ┃  ›  Remove a folder
+  ┃  │ rm -rf /private/tmp/mph-ht/work2/gone && curl -s http://127.0.0.1:8099/x
+  ┃  ←/→ widen/narrow scope
+  ┃
+  ┃  2 (●) Yes, proceed
+  ┃  3 (○) No, reject (type to add feedback)
+  ┃  4 (○) Never allow: rm -rf
+  ┃    (○) Yes, and don't ask again for anything (always-approve mode)
+  ┃
+
+  2/4:select  │  Tab:next option  │  ←/→:scope  │  Ctrl+c:cancel  │  Esc:scrollback      [unified]
+

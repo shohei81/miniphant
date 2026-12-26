@@ -1,0 +1,37 @@
+# codex-cli 0.178.0: Insert mode, three lines of text
+reads Insert, input 23-29
+holds [null,{"text":"one\ntwo\nthree","about":["scripted default"]}]
+cursor 26 7 bar
+alternate true
+title go slow | work
+---
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+› hello
+
+
+• Hi there. This is bold.
+
+  1. one
+  2. two
+  3. three
+
+  Worked for <1s • 17:24
+
+
+› run it
+
+
+✗ You canceled the request to run touch /tmp/mph-ht/work/made.txt
+    ▸ Ran touch /tmp/mph-ht/work/made.txt (exit 1)
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+› one
+  two
+  three
+
+  scripted default · /private/tmp/mph-ht/work · go slow
+                                                                  INSERT · ⚠ 1 warning · f2 to view

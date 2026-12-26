@@ -1,15 +1,857 @@
 //! Serving devices: the TLS and WebSocket handshake, one device's
 //! connection, and the hub's own startup and accept loop.
 
-use super::*;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::fmt;
+use std::future::{pending, poll_fn};
+use std::net::SocketAddr;
+use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Poll, ready};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use futures_util::future::select_all;
+use futures_util::{Sink, SinkExt, StreamExt};
+use mphant_protocol::login::{ENROLL_PATH, Enroll, Enrolling, ticket};
+use mphant_protocol::stream::Frame;
+use mphant_protocol::{
+    Command, DeviceKind, MAX_FOUND, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, Request, ServerMessage,
+    Session, hex,
+};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpListener;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{Semaphore, broadcast, mpsc, watch};
+use tokio::task::{JoinSet, spawn_blocking};
+use tokio::time::timeout;
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::server::TlsStream;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::error::ProtocolError;
+use tokio_tungstenite::tungstenite::handshake::server::{
+    ErrorResponse, Request as Upgrade, Response,
+};
+use tokio_tungstenite::tungstenite::http::{StatusCode, header::AUTHORIZATION};
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+
+use crate::ask::Asks;
+use crate::devices::{self, Device};
+use crate::dispatch::{failed, permit, serialize};
+use crate::follow::{History, SessionEvent};
+use crate::identity::Identity;
+use crate::nearby::{Hold, Wanted};
+use crate::peer::{self, Admitted, Peer, Reached};
+use crate::terminals::{Setup, Shown, Terminals, View};
+use crate::transcript::Follower;
+use crate::transfer::{self, Download, Upload};
+use crate::worktree::Reader;
+use crate::{
+    Config, EVENT_BACKLOG, HANDSHAKE_TIMEOUT, Hub, MAX_CONNECTIONS, MAX_FROM_ELSEWHERE,
+    MAX_PER_DEVICE, files, search, seen, store,
+};
+
+/// Sessions one connection may follow at once.
+const MAX_FOLLOWED: usize = 32;
+/// Terminals shown and files under way on one connection at once.
+const MAX_CHANNELS: usize = 64;
+/// Answers that may wait for the device to read them; it is not heard
+/// further until it does.
+const MAX_WAITING: usize = 64;
+/// Requests of a connection worked on at once. Until some are done, nothing
+/// more is read from it.
+const MAX_UNDER_WAY: usize = 32;
+/// How long a revoked device may take to hear so.
+const GOODBYE: Duration = Duration::from_secs(5);
+
+/// Where a connection comes from.
+#[derive(Clone, Copy)]
+pub(crate) enum Origin {
+    /// This machine: its apps, `mph`, and what comes through SSH.
+    Here(SocketAddr),
+    /// Another machine, which proved this key.
+    Peer([u8; 32]),
+}
+
+impl fmt::Display for Origin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Here(addr) => addr.fmt(f),
+            Self::Peer(id) => write!(f, "another machine ({})", hex::encode(&id[..5])),
+        }
+    }
+}
+
+/// Whom a connection is for.
+enum Who {
+    Device(Device),
+    /// One that has an invitation, to be paired.
+    New(Admitted, [u8; 32]),
+}
+
+/// Notes when a device was last connected, as it connects and as it leaves,
+/// however its connection ends; and that it is connected meanwhile.
+struct Presence {
+    hub: Arc<Hub>,
+    token_sha256: String,
+    held: Arc<Semaphore>,
+}
+
+/// The connections of one device.
+pub(crate) struct Connected {
+    count: usize,
+    /// Room for files the device did not take yet, on all of them together.
+    held: Arc<Semaphore>,
+}
+
+impl Presence {
+    /// None when the device has too many connections already.
+    fn new(hub: &Arc<Hub>, device: &Device) -> Option<Self> {
+        let held = {
+            let mut connected = hub.connected.lock().expect("connected lock");
+            let connections = connected
+                .entry(device.token_sha256.clone())
+                .or_insert_with(|| Connected {
+                    count: 0,
+                    held: Arc::new(Semaphore::new(transfer::HELD)),
+                });
+            if connections.count >= MAX_PER_DEVICE {
+                return None;
+            }
+            connections.count += 1;
+            connections.held.clone()
+        };
+        let presence = Self {
+            hub: hub.clone(),
+            token_sha256: device.token_sha256.clone(),
+            held,
+        };
+        presence.mark();
+        Some(presence)
+    }
+
+    fn mark(&self) {
+        if let Err(e) = devices::mark_seen(&self.hub.config.home, &self.token_sha256) {
+            eprintln!("mphd: {e:#}");
+        }
+    }
+}
+
+impl Drop for Presence {
+    fn drop(&mut self) {
+        let mut connected = self.hub.connected.lock().expect("connected lock");
+        if let Some(connections) = connected.get_mut(&self.token_sha256) {
+            connections.count -= 1;
+            if connections.count == 0 {
+                connected.remove(&self.token_sha256);
+            }
+        }
+        drop(connected);
+        self.mark();
+    }
+}
+
+/// What waits to go to the device. Sending never holds up reading: a key
+/// typed while a terminal floods the connection is still heard at once.
+struct Outbox {
+    queue: VecDeque<Message>,
+    flushed: bool,
+}
+
+impl Outbox {
+    fn push(&mut self, message: Message) {
+        self.queue.push_back(message);
+        self.flushed = false;
+    }
+
+    /// Whether everything is with the network, so that more may come.
+    fn idle(&self) -> bool {
+        self.flushed && self.queue.is_empty()
+    }
+
+    /// Sends what waits. Dropping the future loses nothing.
+    async fn drain(
+        &mut self,
+        sink: &mut (impl Sink<Message, Error = WsError> + Unpin),
+    ) -> Result<(), WsError> {
+        poll_fn(|cx| {
+            while !self.queue.is_empty() {
+                ready!(sink.poll_ready_unpin(cx))?;
+                if let Some(message) = self.queue.pop_front() {
+                    sink.start_send_unpin(message)?;
+                }
+            }
+            ready!(sink.poll_flush_unpin(cx))?;
+            self.flushed = true;
+            Poll::Ready(Ok(()))
+        })
+        .await
+    }
+}
+
+/// What a channel of the connection carries.
+enum Channel {
+    Terminal(View),
+    Upload(Upload),
+    /// A file still being read, to go to the device.
+    Reading,
+    Download(Download),
+}
+
+#[derive(Default)]
+struct Channels {
+    open: BTreeMap<u32, Channel>,
+    /// The channel that was served last: the ones after it come first, so
+    /// that one busy terminal does not keep the others waiting.
+    last: u32,
+}
+
+impl Channels {
+    fn vacant(&self, channel: u32) -> Result<()> {
+        if self.open.contains_key(&channel) {
+            bail!("channel {channel} is in use");
+        }
+        if self.open.len() >= MAX_CHANNELS {
+            bail!("this connection shows {MAX_CHANNELS} terminals and files already");
+        }
+        Ok(())
+    }
+
+    /// The next thing a channel has for the device. Dropping the future
+    /// loses nothing.
+    async fn next(&mut self) -> Message {
+        let served = self.open.range(..=self.last).count();
+        let mut waiting: Vec<_> = self
+            .open
+            .iter_mut()
+            .map(|(&number, channel)| Box::pin(channel.next(number)))
+            .collect();
+        if waiting.is_empty() {
+            return pending().await;
+        }
+        waiting.rotate_left(served);
+        let ((number, message, over), ..) = select_all(waiting).await;
+        self.last = number;
+        if over {
+            self.open.remove(&number);
+        }
+        message
+    }
+}
+
+impl Channel {
+    /// The next thing to send, with the channel's own `number`, and whether
+    /// it is the last.
+    async fn next(&mut self, number: u32) -> (u32, Message, bool) {
+        match self {
+            Self::Terminal(view) => {
+                let shown = view.next().await;
+                let over = matches!(shown, Shown::Ended(_));
+                (number, message(number, shown), over)
+            }
+            Self::Download(download) => {
+                // Room is given through the connection, which asks anew
+                // then.
+                let Some(bytes) = download.next() else {
+                    return pending().await;
+                };
+                let frame = Frame::Data {
+                    channel: number,
+                    bytes,
+                };
+                let message = Message::binary(frame.write());
+                (number, message, download.done())
+            }
+            Self::Upload(_) | Self::Reading => pending().await,
+        }
+    }
+}
+
+fn message(channel: u32, shown: Shown) -> Message {
+    let said = match shown {
+        Shown::Data(bytes) => {
+            let frame = Frame::Data {
+                channel,
+                bytes: &bytes,
+            };
+            return Message::binary(frame.write());
+        }
+        Shown::State(state) => ServerMessage::Terminal { channel, state },
+        Shown::Ended(reason) => ServerMessage::Detached { channel, reason },
+    };
+    Message::text(serialize(&said))
+}
+
+/// A session whose conversation the connection follows.
+enum Following {
+    /// Its history is being read. What changes meanwhile goes after it.
+    Reading {
+        missed: Vec<SessionEvent>,
+        /// The reader the connection held before it asked anew.
+        held: Option<Arc<Follower>>,
+    },
+    /// It has heard the updates up to `rev`.
+    Open { follower: Arc<Follower>, rev: u64 },
+}
+
+/// A search under way, given up when the connection searches again or
+/// ends.
+struct Search(Arc<AtomicBool>);
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// What ran beside the connection.
+enum Finished {
+    Reply(ServerMessage),
+    Read {
+        id: u64,
+        session: String,
+        history: Result<History>,
+    },
+    Fetched {
+        id: u64,
+        channel: u32,
+        download: Result<Download>,
+    },
+}
+
+/// One device's connection: what it shows, follows and waits for.
+struct Connection {
+    hub: Arc<Hub>,
+    device: Device,
+    out: Outbox,
+    sessions: watch::Receiver<Arc<[Session]>>,
+    channels: Channels,
+    following: HashMap<String, Following>,
+    /// The search for files and the one for text.
+    finding: [Option<Search>; 2],
+    /// How the hub is reached, for a device on another machine.
+    reached: Option<watch::Receiver<Option<Reached>>>,
+    /// Introductions to other machines, and the last this device heard of.
+    introduced: watch::Receiver<u64>,
+    heard: u64,
+    /// The machine that asks to be let in, for devices with control, and the
+    /// one this device heard of last.
+    asks: watch::Receiver<Option<(u64, ServerMessage)>>,
+    asking: Option<u64>,
+    /// While the device wants this machine seen by those nearby.
+    visible: Option<Hold>,
+    /// It comes from this machine.
+    here: bool,
+    finished: mpsc::Sender<Finished>,
+    /// Work that ends with the connection.
+    beside: JoinSet<()>,
+    /// Requests worked on there, not counting downloads: those wait for the
+    /// device to take what it asked for before, which has to be heard.
+    under_way: usize,
+    /// Room for files the device did not take yet, on any connection.
+    held: Arc<Semaphore>,
+    /// What the device may read by path.
+    reader: Reader,
+}
+
+impl Connection {
+    fn say(&mut self, message: &ServerMessage) {
+        self.out.push(Message::text(serialize(message)));
+    }
+
+    /// Answers a command, after the list of sessions if that changed: the
+    /// device whose command changed it hears it first
+    /// ([`ServerMessage::Sessions`]).
+    fn answer(&mut self, reply: &ServerMessage) {
+        if self.sessions.has_changed().unwrap_or(false) {
+            self.say_sessions();
+        }
+        self.say(reply);
+    }
+
+    fn say_sessions(&mut self) {
+        let sessions = self.sessions.borrow_and_update().to_vec();
+        self.say(&ServerMessage::Sessions {
+            machine: self.hub.config.machine.clone(),
+            sessions,
+        });
+    }
+
+    fn say_reached(&mut self) {
+        let Some(reached) = &mut self.reached else {
+            return;
+        };
+        let reached = reached.borrow_and_update().clone();
+        // None as the way there closes, and the connection with it.
+        if let Some(Reached { relay, addrs }) = reached {
+            self.say(&ServerMessage::Reach { relay, addrs });
+        }
+    }
+
+    /// Hands on the machines this device was introduced to since it last
+    /// heard.
+    fn say_introduced(&mut self) {
+        let last = *self.introduced.borrow_and_update();
+        let peer = &self.hub.peer;
+        let sealed = peer.sealed_for(&self.device.token_sha256, self.heard);
+        self.heard = last;
+        for sealed in sealed {
+            self.say(&ServerMessage::Introduced { sealed });
+        }
+    }
+
+    /// Tells who asks to be let in now, and that the last one does no more.
+    fn say_ask(&mut self) {
+        let now = self.asks.borrow_and_update().clone();
+        let asks = now.as_ref().map(|(ask, _)| *ask);
+        if asks == self.asking {
+            return;
+        }
+        if let Some(ask) = std::mem::replace(&mut self.asking, asks) {
+            self.say(&ServerMessage::AskEnded { ask });
+        }
+        if let Some((_, message)) = now {
+            self.say(&message);
+        }
+    }
+
+    /// Runs `work` beside the connection, so that keys, terminals and
+    /// everything else keep flowing.
+    fn spawn(&mut self, work: impl Future<Output = Finished> + Send + 'static) {
+        self.under_way += 1;
+        self.start(work);
+    }
+
+    fn start(&mut self, work: impl Future<Output = Finished> + Send + 'static) {
+        // Those that are over.
+        while self.beside.try_join_next().is_some() {}
+        let finished = self.finished.clone();
+        self.beside.spawn(async move {
+            let _ = finished.send(work.await).await;
+        });
+    }
+
+    async fn command(&mut self, Request { id, command }: Request) {
+        if let Err(e) = permit(&self.device, &command) {
+            return self.answer(&failed(id, &e));
+        }
+        match command {
+            Command::Attach {
+                session,
+                channel,
+                viewport,
+            } => {
+                let attached = self.channels.vacant(channel).and_then(|()| {
+                    self.hub
+                        .terminals
+                        .attach(&session, viewport, self.device.control)
+                });
+                match attached {
+                    Ok(view) => {
+                        self.done(id);
+                        self.channels.open.insert(channel, Channel::Terminal(view));
+                    }
+                    Err(e) => self.answer(&failed(id, &e)),
+                }
+            }
+            Command::Resize { channel, viewport } => {
+                let resized = match self.channels.open.get_mut(&channel) {
+                    Some(Channel::Terminal(view)) => view.resize(viewport),
+                    // The session may just have ended.
+                    _ => Err(anyhow::anyhow!("channel {channel} shows no terminal")),
+                };
+                match resized {
+                    Ok(()) => self.done(id),
+                    Err(e) => self.answer(&failed(id, &e)),
+                }
+            }
+            Command::Detach { channel } => {
+                if let Some(Channel::Terminal(_)) = self.channels.open.get(&channel) {
+                    self.channels.open.remove(&channel);
+                }
+                self.done(id);
+            }
+            Command::Upload {
+                name,
+                size,
+                channel,
+            } => {
+                let started = self
+                    .channels
+                    .vacant(channel)
+                    .and_then(|()| Upload::start(&self.hub.config.home, id, &name, size));
+                match started {
+                    Ok(upload) => {
+                        self.channels.open.insert(channel, Channel::Upload(upload));
+                        self.uploaded(channel, &[]);
+                    }
+                    Err(e) => self.answer(&failed(id, &e)),
+                }
+            }
+            Command::Download {
+                session,
+                path,
+                channel,
+            } => {
+                let cwd = self
+                    .channels
+                    .vacant(channel)
+                    .and_then(|()| self.hub.terminals.cwd(&session));
+                let cwd = match cwd {
+                    Ok(cwd) => cwd,
+                    Err(e) => return self.answer(&failed(id, &e)),
+                };
+                self.channels.open.insert(channel, Channel::Reading);
+                let (reader, held) = (self.reader.clone(), self.held.clone());
+                self.start(async move {
+                    let read = async {
+                        let room = transfer::room(held).await?;
+                        let read = spawn_blocking(move || transfer::read(&reader, &cwd, &path));
+                        Ok(Download::new(read.await??, room))
+                    };
+                    Finished::Fetched {
+                        id,
+                        channel,
+                        download: read.await,
+                    }
+                });
+            }
+            Command::SessionChat { session, limit } => {
+                let held = match self.following.remove(&session) {
+                    Some(Following::Open { follower, .. }) => Some(follower),
+                    Some(Following::Reading { held, .. }) => held,
+                    None if self.following.len() >= MAX_FOLLOWED => {
+                        let e = anyhow::anyhow!(
+                            "this connection follows {MAX_FOLLOWED} sessions already"
+                        );
+                        return self.answer(&failed(id, &e));
+                    }
+                    None => None,
+                };
+                let reading = Following::Reading {
+                    missed: Vec::new(),
+                    held,
+                };
+                self.following.insert(session.clone(), reading);
+                let hub = self.hub.clone();
+                self.spawn(async move {
+                    let history = hub.session_history(&session, limit).await;
+                    Finished::Read {
+                        id,
+                        session,
+                        history,
+                    }
+                });
+            }
+            Command::LeaveSessionChat { session } => {
+                self.following.remove(&session);
+                self.done(id);
+            }
+            Command::FindFiles {
+                session,
+                query,
+                limit,
+            } => self.find(id, 0, &session, move |reader, cwd, given_up| {
+                let limit = limit.min(MAX_FOUND) as usize;
+                let (files, truncated) = search::files(reader, cwd, &query, limit, given_up)?;
+                Ok(ServerMessage::FoundFiles {
+                    id,
+                    files,
+                    truncated,
+                })
+            }),
+            Command::FindText {
+                session,
+                query,
+                limit,
+            } => self.find(id, 1, &session, move |reader, cwd, given_up| {
+                let limit = limit.min(MAX_FOUND) as usize;
+                let (matches, truncated) = search::text(reader, cwd, &query, limit, given_up)?;
+                Ok(ServerMessage::FoundText {
+                    id,
+                    matches,
+                    truncated,
+                })
+            }),
+            // The code is to lead here at once, which may take the relay a
+            // moment.
+            Command::Invite { control } => {
+                let hub = self.hub.clone();
+                let by = self.device.token_sha256.clone();
+                self.spawn(async move {
+                    Finished::Reply(match hub.invite(control, &by).await {
+                        Ok(invited) => ServerMessage::Invited {
+                            id,
+                            ticket: invited.ticket,
+                            link: invited.link,
+                            until: invited.until,
+                        },
+                        Err(e) => failed(id, &e),
+                    })
+                });
+            }
+            Command::CloseInvite { ticket } => {
+                self.hub.peer.close_invitation(ticket);
+                self.done(id);
+            }
+            Command::Devices => self.say_devices(id, Ok(())),
+            Command::RenameDevice { from, to } => {
+                let renamed = devices::rename(&self.hub.config.home, &from, &to);
+                self.say_devices(id, renamed);
+            }
+            Command::RevokeDevice { name } => {
+                let home = &self.hub.config.home;
+                let revoked =
+                    devices::revoke(home, &name).and_then(|()| self.hub.refresh_devices());
+                self.say_devices(id, revoked);
+            }
+            Command::Introduce { ticket, sealed } => match self.hub.introduce(ticket, sealed) {
+                Ok(()) => self.done(id),
+                Err(e) => self.answer(&failed(id, &e)),
+            },
+            Command::Visible { on } => {
+                // What comes through SSH looks like this machine too: there the
+                // client takes no machine that is let in both ways.
+                if on && !self.here {
+                    let e = anyhow::anyhow!("only an app on this machine can have it seen nearby");
+                    return self.answer(&failed(id, &e));
+                }
+                self.visible = on.then(|| self.hub.wanted.hold(&self.device.token_sha256));
+                let peer = on.then(|| hex::encode(&self.hub.peer.id()));
+                self.answer(&ServerMessage::Visible { id, peer });
+            }
+            Command::AnswerAsk { ask, answer } => {
+                match self.hub.asks.answer(ask, answer, &self.device.token_sha256) {
+                    Ok(()) => self.done(id),
+                    Err(e) => self.answer(&failed(id, &e)),
+                }
+            }
+            // Paging through an agent's menu takes a moment.
+            Command::AgentCommands { session } => {
+                let terminals = self.hub.terminals.clone();
+                let control = self.device.control;
+                self.spawn(async move {
+                    let commands = terminals.agent_commands(&session, control).await;
+                    Finished::Reply(match commands {
+                        Ok(commands) => ServerMessage::AgentCommands {
+                            id,
+                            session,
+                            commands,
+                        },
+                        Err(e) => failed(id, &e),
+                    })
+                });
+            }
+            // In the order they came, and at once.
+            Command::Keys { .. }
+            | Command::Stop { .. }
+            | Command::Answer { text: None, .. }
+            | Command::Question { .. }
+            | Command::Read { .. }
+            | Command::RenameSession { .. }
+            | Command::Seen { .. }
+            | Command::SeenNotice { .. }
+            | Command::Notify { .. } => {
+                let reply = self.hub.reply(self.reader.clone(), id, command).await;
+                self.answer(&reply);
+            }
+            // Starting a harness, git and the disk take their time, and so
+            // does an agent before it takes words.
+            Command::StartOptions
+            | Command::Answer { text: Some(_), .. }
+            | Command::Folders { .. }
+            | Command::NewSession { .. }
+            | Command::CloseSession { .. }
+            | Command::Prompt { .. }
+            | Command::Files { .. }
+            | Command::ReadFile { .. }
+            | Command::Diff { .. }
+            | Command::StepDetail { .. }
+            | Command::Usage => {
+                let (hub, reader) = (self.hub.clone(), self.reader.clone());
+                self.spawn(async move { Finished::Reply(hub.reply(reader, id, command).await) });
+            }
+        }
+    }
+
+    /// Answers with the devices as they are now, unless `changed` went wrong.
+    fn say_devices(&mut self, id: u64, changed: Result<()>) {
+        let connected: Vec<String> = {
+            let connected = self.hub.connected.lock().expect("connected lock");
+            connected.keys().cloned().collect()
+        };
+        let listed = changed.and_then(|()| {
+            devices::info(&self.hub.config.home, &self.device.token_sha256, |device| {
+                connected.iter().any(|one| one == device)
+            })
+        });
+        self.answer(&match listed {
+            Ok(devices) => ServerMessage::Devices { id, devices },
+            Err(e) => failed(id, &e),
+        });
+    }
+
+    fn done(&mut self, id: u64) {
+        self.answer(&ServerMessage::Done { id, notice: None });
+    }
+
+    /// Searches a session's folder in place of the last search of the same
+    /// `kind`.
+    fn find(
+        &mut self,
+        id: u64,
+        kind: usize,
+        session: &str,
+        search: impl FnOnce(&Reader, &str, &AtomicBool) -> Result<ServerMessage> + Send + 'static,
+    ) {
+        let given_up = Arc::new(AtomicBool::new(false));
+        self.finding[kind] = Some(Search(given_up.clone()));
+        let cwd = match self.hub.terminals.cwd(session) {
+            Ok(cwd) => cwd,
+            Err(e) => return self.answer(&failed(id, &e)),
+        };
+        let reader = self.reader.clone();
+        self.spawn(async move {
+            let found = spawn_blocking(move || {
+                let found = search(&reader, &cwd, &given_up)?;
+                if given_up.load(Ordering::Relaxed) {
+                    bail!("another search took its place");
+                }
+                Ok(found)
+            });
+            let found = found.await.map_err(Into::into).flatten();
+            Finished::Reply(found.unwrap_or_else(|e| failed(id, &e)))
+        });
+    }
+
+    fn finish(&mut self, finished: Finished) {
+        if !matches!(finished, Finished::Fetched { .. }) {
+            self.under_way -= 1;
+        }
+        match finished {
+            Finished::Reply(reply) => self.answer(&reply),
+            Finished::Read {
+                id,
+                session,
+                history,
+            } => {
+                let History {
+                    follower,
+                    rev,
+                    messages,
+                } = match history {
+                    Ok(history) => history,
+                    Err(e) => {
+                        self.following.remove(&session);
+                        return self.answer(&failed(id, &e));
+                    }
+                };
+                self.answer(&ServerMessage::SessionHistory {
+                    id,
+                    session: session.clone(),
+                    messages,
+                });
+                // Unless the device stopped following it meanwhile.
+                if let Some(following) = self.following.get_mut(&session) {
+                    let before = std::mem::replace(following, Following::Open { follower, rev });
+                    if let Following::Reading { missed, .. } = before {
+                        for event in missed {
+                            self.follow(event);
+                        }
+                    }
+                }
+            }
+            Finished::Fetched {
+                id,
+                channel,
+                download,
+            } => {
+                self.channels.open.remove(&channel);
+                match download {
+                    Ok(download) => {
+                        self.answer(&ServerMessage::Download {
+                            id,
+                            size: download.size(),
+                        });
+                        if !download.done() {
+                            self.channels
+                                .open
+                                .insert(channel, Channel::Download(download));
+                        }
+                    }
+                    Err(e) => self.answer(&failed(id, &e)),
+                }
+            }
+        }
+    }
+
+    /// Passes on a change in a session's conversation, if the device
+    /// follows it and has not heard it with the history.
+    fn follow(&mut self, event: SessionEvent) {
+        match self.following.get_mut(&*event.session) {
+            Some(Following::Open { rev, .. }) if event.rev > *rev => {
+                *rev = event.rev;
+                self.out.push(Message::text(&*event.json));
+            }
+            Some(Following::Reading { missed, .. }) => missed.push(event),
+            _ => {}
+        }
+    }
+
+    /// What the device sent on a channel. One that is not open is skipped:
+    /// its session may just have ended, or its upload was refused.
+    fn frame(&mut self, frame: Frame<'_>) {
+        match frame {
+            Frame::Data { channel, bytes } => match self.channels.open.get_mut(&channel) {
+                Some(Channel::Terminal(view)) => {
+                    // A read-only device types into nothing, and the end of
+                    // the session is told by the view itself.
+                    let _ = view.write(bytes);
+                }
+                Some(Channel::Upload(_)) => self.uploaded(channel, bytes),
+                _ => {}
+            },
+            Frame::Credit { channel, bytes } => match self.channels.open.get_mut(&channel) {
+                Some(Channel::Terminal(view)) => view.credit(bytes),
+                Some(Channel::Download(download)) => download.credit(bytes),
+                _ => {}
+            },
+        }
+    }
+
+    /// The next bytes of an upload, which is answered once it is whole or
+    /// failed.
+    fn uploaded(&mut self, channel: u32, bytes: &[u8]) {
+        let Some(Channel::Upload(mut upload)) = self.channels.open.remove(&channel) else {
+            return;
+        };
+        let id = upload.id;
+        let reply = match upload.take(bytes) {
+            Ok(()) if !upload.whole() => {
+                self.channels.open.insert(channel, Channel::Upload(upload));
+                return;
+            }
+            Ok(()) => upload
+                .finish()
+                .map(|path| ServerMessage::Uploaded { id, path }),
+            Err(e) => Err(e),
+        };
+        self.answer(&reply.unwrap_or_else(|e| failed(id, &e)));
+    }
+}
 
 impl Hub {
-    /// TLS, then a WebSocket upgrade that only a paired device's bearer
-    /// secret completes.
-    pub(crate) async fn handshake<S>(
+    /// TLS, then a WebSocket upgrade that only a paired device's secret or an
+    /// invitation completes.
+    async fn handshake<S>(
         &self,
         stream: S,
-    ) -> Result<(WebSocketStream<TlsStream<S>>, Device)>
+        origin: Origin,
+    ) -> Result<(WebSocketStream<TlsStream<S>>, Who)>
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
@@ -18,402 +860,250 @@ impl Hub {
             .accept(stream)
             .await
             .context("TLS handshake")?;
-        let mut device = None;
+        let mut who = None;
         let limits = WebSocketConfig::default()
             .max_message_size(Some(MAX_MESSAGE_BYTES))
             .max_frame_size(Some(MAX_MESSAGE_BYTES));
         let check = |upgrade: &Upgrade, response: Response| {
-            let secret = upgrade
+            let authorization = upgrade
                 .headers()
                 .get(AUTHORIZATION)
                 .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.strip_prefix("Bearer "));
-            let (status, reason) = match secret.map(|s| devices::authenticate(&self.config.home, s))
-            {
-                Some(Ok(Some(found))) => {
-                    device = Some(found);
-                    return Ok(response);
-                }
-                Some(Err(e)) => {
-                    eprintln!("mphd: {e:#}");
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "device registry unreadable",
-                    )
-                }
-                _ => (StatusCode::UNAUTHORIZED, "unknown or missing token"),
+                .unwrap_or_default();
+            let admitted = match upgrade.uri().path() {
+                ENROLL_PATH => self.admit(authorization, origin),
+                _ => self.authenticate(authorization, origin),
             };
-            let mut refusal = ErrorResponse::new(Some(reason.to_owned()));
-            *refusal.status_mut() = status;
-            Err(refusal)
+            match admitted {
+                Ok(found) => {
+                    who = Some(found);
+                    Ok(response)
+                }
+                Err((status, reason)) => {
+                    let mut refusal = ErrorResponse::new(Some(reason.to_owned()));
+                    *refusal.status_mut() = status;
+                    Err(refusal)
+                }
+            }
         };
         let ws = tokio_tungstenite::accept_hdr_async_with_config(tls, check, Some(limits))
             .await
             .context("unauthorized or malformed upgrade")?;
-        Ok((ws, device.context("upgrade accepted without a device")?))
+        Ok((ws, who.context("upgrade accepted for nobody")?))
     }
 
-    /// Serves one device on `stream`: a TCP connection, or a pipe through
-    /// the relay.
-    pub(crate) async fn serve<S>(
-        self: &Arc<Self>,
-        stream: S,
-        peer: impl std::fmt::Display,
+    /// The device whose secret `authorization` holds. From another machine it
+    /// must come with that device's key too.
+    fn authenticate(
+        &self,
+        authorization: &str,
+        origin: Origin,
+    ) -> Result<Who, (StatusCode, &'static str)> {
+        let unknown = (StatusCode::UNAUTHORIZED, "unknown or missing token");
+        let secret = authorization.strip_prefix("Bearer ").ok_or(unknown)?;
+        if matches!(origin, Origin::Here(_)) && devices::digest(secret) == self.own.token_sha256 {
+            return Ok(Who::Device(self.own.clone()));
+        }
+        let device = devices::authenticate(&self.config.home, secret).map_err(|e| {
+            eprintln!("mphd: {e:#}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "device registry unreadable",
+            )
+        })?;
+        let comes_so = |device: &Device| match origin {
+            Origin::Here(_) => true,
+            Origin::Peer(id) => device.keys.contains(&hex::encode(&id)),
+        };
+        device.filter(comes_so).map(Who::Device).ok_or(unknown)
+    }
+
+    /// Lets a device in that has a ticket nobody else used.
+    fn admit(
+        &self,
+        authorization: &str,
+        origin: Origin,
+    ) -> Result<Who, (StatusCode, &'static str)> {
+        let Origin::Peer(id) = origin else {
+            // It would have no key to come back with.
+            return Err((StatusCode::FORBIDDEN, "only from another machine"));
+        };
+        let admitted = ticket(authorization).and_then(|ticket| self.peer.take(&ticket, id));
+        admitted
+            .map(|admitted| Who::New(admitted, id))
+            .ok_or((StatusCode::GONE, "used or out of date"))
+    }
+
+    /// Pairs the device with the key `id`, which has an invitation: hears
+    /// who it is and gives it its secret.
+    async fn enroll<S>(
+        &self,
+        mut ws: WebSocketStream<S>,
+        admitted: Admitted,
+        id: [u8; 32],
     ) -> Result<()>
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
-        let (ws, device) = timeout(HANDSHAKE_TIMEOUT, self.handshake(stream))
+        let Some(Ok(Message::Text(text))) = timeout(HANDSHAKE_TIMEOUT, ws.next()).await? else {
+            bail!("it did not say who it is");
+        };
+        let asks: Enroll = serde_json::from_str(&text).context("malformed enrolling")?;
+        let answer = match self.redeem(admitted, id, &asks) {
+            Ok(None) => Enrolling::Refused {
+                message: "this code was used, closed or is out of date".to_owned(),
+            },
+            // Also when it comes again for an answer that got lost: whoever
+            // that is, the user hears of it.
+            Ok(Some((device, secret))) => {
+                let name = device.name;
+                eprintln!("mphd: {name} was paired");
+                let added = ServerMessage::DeviceAdded {
+                    name: name.clone(),
+                    kind: asks.kind,
+                    ticket: Some(admitted.number),
+                };
+                let _ = self.added.send(serialize(&added).into());
+                Enrolling::Enrolled {
+                    secret,
+                    name,
+                    machine: self.config.machine.clone(),
+                    control: admitted.control,
+                    protocol: PROTOCOL_VERSION,
+                }
+            }
+            Err(e) => Enrolling::Refused {
+                message: format!("{e:#}"),
+            },
+        };
+        ws.send(Message::text(serde_json::to_string(&answer)?))
+            .await?;
+        // It hangs up once it has the answer, which would be lost if this
+        // side did.
+        let _ = timeout(GOODBYE, async {
+            while let Some(Ok(_)) = ws.next().await {}
+        })
+        .await;
+        Ok(())
+    }
+
+    /// Serves one device on `stream`.
+    pub(crate) async fn serve<S>(self: &Arc<Self>, stream: S, origin: Origin) -> Result<()>
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
+        let (mut ws, who) = timeout(HANDSHAKE_TIMEOUT, self.handshake(stream, origin))
             .await
             .context("handshake timed out")??;
-        eprintln!("mphd: {} connected from {peer}", device.name);
-        // A bot's own device comes and goes with every call it makes, and
-        // is not listed among the user's devices.
-        let _presence =
-            (!device.name.starts_with("bot:")).then(|| Presence::new(&self.config.home, &device));
-        let (mut sink, mut source) = ws.split();
-        let mut state = self.state.subscribe();
-        let mut bots = self.bots_json.subscribe();
-        let mut paired = self.paired.subscribe();
-        let mut events = self.events.subscribe();
-        let mut approvals = self.approvals_json.subscribe();
-        let mut session_events = self.session_events.subscribe();
-        let mut relay = self.relay.subscribe();
-        // Whether this device asked to hear which relay the hub uses.
-        let mut follows_relay = false;
-        // The sessions this connection follows, each with the number of
-        // the last update its history already held.
-        let mut following: HashMap<String, (Arc<transcript::Follower>, u64)> = HashMap::new();
-        let mut call: Option<Call> = None;
-        // The archive this connection is fetching or sending, and the
-        // request and transfer of a piece that was announced.
-        let mut transfer: Option<Transfer> = None;
-        let mut pushing: Option<(u64, u64)> = None;
-        // The bot's browser this connection watches, and those it took over.
-        let connection = self.browsers.connection();
-        let mut watching: Option<browser::Watching> = None;
-        let mut holding: HashMap<String, browser::Hold> = HashMap::new();
-        let welcome = ServerMessage::Welcome {
-            control: device.control,
-            herdr_socket: self.config.herdr_socket.display().to_string(),
-            protocol: PROTOCOL_VERSION,
-            features: self
-                .relay
-                .borrow()
-                .iter()
-                .map(|_| FEATURE_RELAY.to_owned())
-                .collect(),
+        let device = match who {
+            Who::Device(device) => device,
+            Who::New(admitted, id) => return self.enroll(ws, admitted, id).await,
         };
-        sink.send(Message::text(serde_json::to_string(&welcome)?))
-            .await?;
-        // Then a new connection always hears the sessions, the bots, and
-        // what waits for approval, in that order.
-        let sessions = state.borrow_and_update().json.clone();
-        sink.send(Message::text(&*sessions)).await?;
-        let roster = bots.borrow_and_update().clone();
-        sink.send(Message::text(&*roster)).await?;
-        let pending = approvals.borrow_and_update().clone();
-        sink.send(Message::text(&*pending)).await?;
-        // And what was seen on other devices before it came.
-        for seen in self.seen_so_far() {
-            sink.send(Message::text(seen)).await?;
+        eprintln!("mphd: {} connected from {origin}", device.name);
+        let reached = match &origin {
+            Origin::Here(_) => None,
+            Origin::Peer(id) => {
+                self.peer.arrived(id);
+                Some(self.peer.reached())
+            }
+        };
+        let Some(presence) = Presence::new(self, &device) else {
+            eprintln!("mphd: {} has too many connections", device.name);
+            let frame = CloseFrame {
+                code: CloseCode::Again,
+                reason: "this device has too many connections".into(),
+            };
+            let _ = timeout(GOODBYE, ws.send(Message::Close(Some(frame)))).await;
+            return Ok(());
+        };
+        let (mut sink, mut source) = ws.split();
+        let mut paired = self.paired.subscribe();
+        if !paired
+            .borrow_and_update()
+            .digests
+            .contains(&device.token_sha256)
+        {
+            // Paired since the hub last looked, and maybe removed again: a
+            // list that is as it was then would tell nobody.
+            self.refresh_devices()?;
+            paired.mark_changed();
         }
-        let (answers, mut outbox) = mpsc::channel::<Finished>(8);
-        let mut calls = JoinSet::new();
+        let mut events = self.events.subscribe();
+        let mut session_events = self.session_events.subscribe();
+        let mut added = self.added.subscribe();
+        let mut let_back = self.let_back.subscribe();
+        let (finished, mut results) = mpsc::channel(8);
+        let mut connection = Connection {
+            hub: self.clone(),
+            out: Outbox {
+                queue: VecDeque::new(),
+                flushed: true,
+            },
+            sessions: self.terminals.sessions(),
+            channels: Channels::default(),
+            following: HashMap::new(),
+            finding: [None, None],
+            reached,
+            introduced: self.peer.introduced(),
+            heard: 0,
+            asks: self.asks.subscribe(),
+            asking: None,
+            here: matches!(origin, Origin::Here(_)),
+            visible: None,
+            finished,
+            beside: JoinSet::new(),
+            under_way: 0,
+            held: presence.held.clone(),
+            reader: Reader::new(&self.config.home, &files::home(), device.control),
+            device,
+        };
+        connection.say(&ServerMessage::Welcome {
+            control: connection.device.control,
+            protocol: PROTOCOL_VERSION,
+        });
+        connection.say_reached();
+        // Then the sessions, and what was seen on other devices before it
+        // came.
+        connection.say_sessions();
+        if let Some(seen) = self.seen_so_far() {
+            connection.say(&seen);
+        }
+        if connection.device.control {
+            connection.say_ask();
+        }
+        connection.say_introduced();
         loop {
+            let idle = connection.out.idle();
             tokio::select! {
                 // In this order, so a revoked device hears nothing more, and
-                // a bot's last message arrives before the news that it is
-                // done.
+                // what is typed goes to its terminal before that terminal's
+                // output is read. Nothing new is picked up to be sent while
+                // the network has not taken the last.
                 biased;
                 changed = paired.changed() => {
                     changed?;
-                    if !paired.borrow_and_update().contains(&device.token_sha256) {
-                        eprintln!("mphd: {} was revoked; closing {peer}", device.name);
+                    if !paired.borrow_and_update().digests.contains(&connection.device.token_sha256) {
+                        eprintln!("mphd: {} was revoked; closing {origin}", connection.device.name);
                         let frame = CloseFrame { code: CloseCode::Policy, reason: "device revoked".into() };
-                        sink.send(Message::Close(Some(frame))).await?;
+                        let _ = timeout(GOODBYE, sink.send(Message::Close(Some(frame)))).await;
                         return Ok(());
                     }
                 }
-                event = events.recv() => match event {
-                    Ok(json) => sink.send(Message::text(&*json)).await?,
-                    // Chat messages were missed. The client reads them
-                    // again when it reconnects.
-                    Err(RecvError::Lagged(_)) => bail!("{} fell too far behind", device.name),
-                    Err(RecvError::Closed) => return Ok(()),
+                sent = connection.out.drain(&mut sink), if !idle => match sent {
+                    Err(WsError::Io(_) | WsError::ConnectionClosed | WsError::AlreadyClosed) => return Ok(()),
+                    sent => sent?,
                 },
-                event = session_events.recv() => match event {
-                    Ok(event) => {
-                        if following.get(&*event.session).is_some_and(|(_, rev)| event.rev > *rev) {
-                            sink.send(Message::text(&*event.json)).await?;
-                        }
-                    }
-                    Err(RecvError::Lagged(_)) if !following.is_empty() => {
-                        bail!("{} fell too far behind", device.name);
-                    }
-                    Err(RecvError::Lagged(_)) => {}
-                    Err(RecvError::Closed) => return Ok(()),
-                },
-                changed = state.changed() => {
-                    changed?;
-                    let json = state.borrow_and_update().json.clone();
-                    sink.send(Message::text(&*json)).await?;
-                }
-                changed = relay.changed(), if follows_relay => {
-                    changed?;
-                    let host = relay.borrow_and_update().clone();
-                    let json = serde_json::to_string(&ServerMessage::Relay { host })?;
-                    sink.send(Message::text(json)).await?;
-                }
-                changed = bots.changed() => {
-                    changed?;
-                    let json = bots.borrow_and_update().clone();
-                    sink.send(Message::text(&*json)).await?;
-                }
-                changed = approvals.changed() => {
-                    changed?;
-                    let json = approvals.borrow_and_update().clone();
-                    sink.send(Message::text(&*json)).await?;
-                }
-                Some(finished) = outbox.recv() => {
-                    // A new transfer takes the place of the one before.
-                    if finished.transfer.is_some() {
-                        transfer = finished.transfer;
-                    }
-                    lists_first(&mut sink, &mut bots, &mut approvals).await?;
-                    sink.send(Message::text(finished.reply)).await?;
-                }
-                out = async {
-                    match &mut call {
-                        Some(call) => call.out.recv().await,
-                        None => std::future::pending().await,
-                    }
-                } => match out {
-                    Some(CallOut::Audio(said)) => sink.send(Message::binary(said)).await?,
-                    Some(CallOut::Interrupted) => {
-                        let json = serde_json::to_string(&ServerMessage::CallInterrupted)?;
-                        sink.send(Message::text(json)).await?;
-                    }
-                    ended => {
-                        call = None;
-                        let reason = match ended {
-                            Some(CallOut::Ended(reason)) => reason,
-                            _ => None,
-                        };
-                        let json = serde_json::to_string(&ServerMessage::CallEnded { reason })?;
-                        sink.send(Message::text(json)).await?;
-                    }
-                },
-                changed = async {
-                    match &mut watching {
-                        Some(watched) => watched.screen.changed().await,
-                        None => std::future::pending().await,
-                    }
-                } => {
-                    let watched = watching.as_mut().expect("a browser is watched");
-                    match changed.ok().and_then(|()| watched.next()) {
-                        None => {
-                            let bot = watched.bot.clone();
-                            watching = None;
-                            let json = serde_json::to_string(&ServerMessage::BrowserClosed { bot })?;
-                            sink.send(Message::text(json)).await?;
-                        }
-                        // The newest frame goes once the last was seen.
-                        Some(None) => {}
-                        Some(Some(shot)) if watched.unseen.is_some() || shot.seq <= watched.sent => {}
-                        Some(Some(shot)) => {
-                            let frame = ServerMessage::BrowserFrame {
-                                frame: BrowserFrame {
-                                    bot: watched.bot.clone(),
-                                    seq: shot.seq,
-                                    width: shot.width,
-                                    height: shot.height,
-                                    url: shot.url.clone(),
-                                    title: shot.title.clone(),
-                                },
-                                bytes: shot.jpeg.len() as u32,
-                            };
-                            watched.unseen = Some(shot.seq);
-                            watched.sent = shot.seq;
-                            // Back to back: nothing else is sent in between.
-                            sink.send(Message::text(serde_json::to_string(&frame)?)).await?;
-                            sink.send(Message::binary(shot.jpeg.clone())).await?;
-                        }
-                    }
-                }
-                incoming = source.next() => match incoming {
+                incoming = source.next(), if connection.out.queue.len() < MAX_WAITING
+                    && connection.under_way < MAX_UNDER_WAY => match incoming {
                     None | Some(Ok(Message::Close(_))) => return Ok(()),
-                    Some(Ok(Message::Text(text))) => {
-                        if let Some((announced, _)) = pushing.take() {
-                            let reply = failed(announced, "the piece did not follow its announcement");
-                            sink.send(Message::text(reply)).await?;
-                        }
-                        let Request { id, command } =
-                            serde_json::from_str(&text).context("malformed request")?;
-                        let reply = match command {
-                            // A call lives and ends with this connection.
-                            Command::StartCall { bot } => {
-                                let reply = match self.start_call(&device, &bot) {
-                                    Ok(started) => {
-                                        call = Some(started);
-                                        ServerMessage::Done { id, notice: None }
-                                    }
-                                    Err(e) => ServerMessage::Failed { id, message: format!("{e:#}"), refusal: None },
-                                };
-                                serde_json::to_string(&reply)?
-                            }
-                            Command::EndCall => {
-                                call = None;
-                                done(id)
-                            }
-                            Command::SessionChat { session, limit } => {
-                                let opened = match permit(&device, &Command::SessionChat { session: session.clone(), limit }) {
-                                    Err(e) => Err(e),
-                                    Ok(()) if !following.contains_key(&session) && following.len() >= MAX_FOLLOWED => {
-                                        Err(anyhow::anyhow!("this connection follows {MAX_FOLLOWED} sessions already"))
-                                    }
-                                    Ok(()) => self.session_history(&session, limit).await,
-                                };
-                                match opened {
-                                    Ok((follower, rev, messages)) => {
-                                        following.insert(session.clone(), (follower, rev));
-                                        serde_json::to_string(&ServerMessage::SessionHistory { id, session, messages })?
-                                    }
-                                    Err(e) => failed(id, format!("{e:#}")),
-                                }
-                            }
-                            Command::LeaveSessionChat { session } => {
-                                following.remove(&session);
-                                done(id)
-                            }
-                            Command::FollowRelay => {
-                                follows_relay = true;
-                                let host = relay.borrow_and_update().clone();
-                                sink.send(Message::text(done(id))).await?;
-                                serde_json::to_string(&ServerMessage::Relay { host })?
-                            }
-                            Command::WatchBrowser { bot } => match self.watch_browser(&device, &bot) {
-                                Ok(started) => {
-                                    watching = Some(started);
-                                    done(id)
-                                }
-                                Err(e) => failed(id, format!("{e:#}")),
-                            },
-                            Command::LeaveBrowser { bot } => {
-                                if watching.as_ref().is_some_and(|w| w.bot == bot) {
-                                    watching = None;
-                                }
-                                done(id)
-                            }
-                            Command::FrameSeen { bot, seq } => {
-                                if let Some(watched) = watching.as_mut().filter(|w| w.bot == bot && w.unseen == Some(seq)) {
-                                    watched.unseen = None;
-                                    // A newer frame may be waiting.
-                                    watched.screen.mark_changed();
-                                }
-                                done(id)
-                            }
-                            Command::TakeOver { bot } => match self.take_over(&device, connection, &bot).await {
-                                Ok(hold) => {
-                                    holding.insert(bot, hold);
-                                    done(id)
-                                }
-                                Err(e) => failed(id, format!("{e:#}")),
-                            },
-                            Command::BrowserInput { bot, input } => {
-                                let put = match holding.get(&bot) {
-                                    Some(hold) => self.browser_input(hold, input).await,
-                                    None => Err(anyhow::anyhow!("this device has not taken over the browser of `{bot}`")),
-                                };
-                                match put {
-                                    Ok(()) => done(id),
-                                    Err(e) => failed(id, format!("{e:#}")),
-                                }
-                            }
-                            Command::HandBack { bot } => {
-                                holding.remove(&bot);
-                                done(id)
-                            }
-                            Command::NewSession { .. }
-                            | Command::AppCall { .. }
-                            | Command::BotTools
-                            | Command::BotTool { .. }
-                            | Command::SignIn { .. }
-                            | Command::FinishSignIn { .. }
-                            | Command::AwaitSignIn { .. }
-                            | Command::CheckConnector { .. }
-                            | Command::Files { .. }
-                            | Command::ReadFile { .. }
-                            | Command::Diff { .. }
-                            | Command::Usage
-                            | Command::Question { .. }
-                            | Command::Read { .. } => {
-                                // An app call may wait minutes for the user,
-                                // and listing a bot's tools starts its apps.
-                                // Reading a folder, a diff, usage or a
-                                // question's screen runs git or disk I/O, and
-                                // may wait on the terminal. They run beside the
-                                // connection so everything else keeps flowing,
-                                // and end with the connection.
-                                let hub = self.clone();
-                                let device = device.clone();
-                                let answers = answers.clone();
-                                calls.spawn(async move {
-                                    let reply = hub.reply(id, &device, command).await;
-                                    let _ = answers.send(Finished { reply, transfer: None }).await;
-                                });
-                                continue;
-                            }
-                            Command::ExportBot { .. }
-                            | Command::Pull { .. }
-                            | Command::Upload { .. }
-                            | Command::Push { .. }
-                            | Command::ImportBot { .. }
-                            | Command::EndTransfer { .. } => {
-                                match self.transfer_step(id, &device, command, &mut transfer, &mut pushing) {
-                                    Ok(Step::Reply(reply)) => serde_json::to_string(&reply)?,
-                                    Ok(Step::Piece(reply, piece)) => {
-                                        // Back to back: nothing else is
-                                        // sent from here in between.
-                                        sink.send(Message::text(serde_json::to_string(&reply)?)).await?;
-                                        sink.send(Message::binary(piece)).await?;
-                                        continue;
-                                    }
-                                    Ok(Step::Wait) => continue,
-                                    // Packing and unpacking take a while;
-                                    // like an app call they run beside the
-                                    // connection and end with it.
-                                    Ok(Step::Later(work)) => {
-                                        let answers = answers.clone();
-                                        calls.spawn(async move {
-                                            let _ = answers.send(work.await).await;
-                                        });
-                                        continue;
-                                    }
-                                    Err(e) => failed(id, format!("{e:#}")),
-                                }
-                            }
-                            command => self.reply(id, &device, command).await,
-                        };
-                        lists_first(&mut sink, &mut bots, &mut approvals).await?;
-                        sink.send(Message::text(reply)).await?;
-                    }
                     Some(Ok(Message::Binary(data))) => {
-                        if let Some((id, wanted)) = pushing.take() {
-                            let push = Command::Push { transfer: wanted };
-                            let taken = permit(&device, &push)
-                                .and_then(|()| named(&mut transfer, wanted)?.take(&data));
-                            let reply = match taken {
-                                Ok(()) => done(id),
-                                Err(e) => failed(id, format!("{e:#}")),
-                            };
-                            sink.send(Message::text(reply)).await?;
-                        } else if let Some(call) = &call {
-                            // What the microphone hears. Audio that arrives
-                            // faster than the provider takes it is dropped
-                            // rather than played late.
-                            let _ = call.mic.try_send(data.into());
+                        if let Some(frame) = Frame::read(&data) {
+                            connection.frame(frame);
                         }
+                    }
+                    Some(Ok(Message::Text(text))) => {
+                        let request = serde_json::from_str(&text).context("malformed request")?;
+                        connection.command(request).await;
                     }
                     // A client that just went away (app killed, network gone)
                     // is an ordinary disconnect, not a failure to report.
@@ -425,132 +1115,142 @@ impl Hub {
                         other?;
                     }
                 },
+                event = events.recv(), if idle => match event {
+                    Ok(json) => connection.out.push(Message::text(&*json)),
+                    // Notices were missed. The client reads everything again
+                    // when it reconnects.
+                    Err(RecvError::Lagged(_)) => bail!("{} fell too far behind", connection.device.name),
+                    Err(RecvError::Closed) => return Ok(()),
+                },
+                event = session_events.recv(), if idle => match event {
+                    Ok(event) => connection.follow(event),
+                    Err(RecvError::Lagged(_)) if !connection.following.is_empty() => {
+                        bail!("{} fell too far behind", connection.device.name);
+                    }
+                    Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => return Ok(()),
+                },
+                changed = connection.sessions.changed(), if idle => {
+                    changed?;
+                    connection.say_sessions();
+                }
+                Some(changed) = async {
+                    Some(connection.reached.as_mut()?.changed().await)
+                }, if idle => {
+                    changed?;
+                    connection.say_reached();
+                }
+                changed = connection.introduced.changed(), if idle => {
+                    changed?;
+                    connection.say_introduced();
+                }
+                json = added.recv(), if idle && connection.device.control => match json {
+                    Ok(json) => connection.out.push(Message::text(&*json)),
+                    Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => return Ok(()),
+                },
+                back = let_back.recv(), if idle => match back {
+                    Ok((app, back)) if app == connection.device.token_sha256 && connection.visible.is_some() => {
+                        connection.say(&ServerMessage::LetBack(back));
+                    }
+                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => return Ok(()),
+                },
+                changed = connection.asks.changed(), if idle && connection.device.control => {
+                    changed?;
+                    connection.say_ask();
+                }
+                Some(finished) = results.recv(), if idle => connection.finish(finished),
+                message = connection.channels.next(), if idle => connection.out.push(message),
             }
         }
     }
 }
 
-/// Sends the bot list and the approvals ahead of a reply, each when it
-/// changed since the connection last heard it: the device whose command
-/// changed one hears it before the answer ([`ServerMessage::Bots`],
-/// [`ServerMessage::Approvals`]).
-async fn lists_first(
-    sink: &mut (impl futures_util::Sink<Message, Error = WsError> + Unpin),
-    bots: &mut watch::Receiver<Arc<str>>,
-    approvals: &mut watch::Receiver<Arc<str>>,
-) -> Result<()> {
-    for list in [bots, approvals] {
-        if list.has_changed()? {
-            let json = list.borrow_and_update().clone();
-            sink.send(Message::text(&*json)).await?;
-        }
+/// Comes back when the hub is told to stop.
+async fn told_to_stop() -> Result<()> {
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    tokio::select! {
+        _ = terminate.recv() => {}
+        _ = interrupt.recv() => {}
     }
     Ok(())
 }
 
-/// Serves on `listener` until it fails.
+/// Serves on `listener` until it fails or the hub is told to stop.
 pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
-    let mcp = match config.mcp_listen {
-        Some(addr) => Some(mcp::bind(&config.home, addr).await?),
-        None => {
-            mcp::unbound(&config.home);
-            None
-        }
-    };
     let identity = Identity::load_or_create(&config.home)?;
     let fingerprint = identity.fingerprint();
     let acceptor = TlsAcceptor::from(identity.server_config()?);
-    let relay = relay::configured(&config.home)?;
-    // Bots run on this machine; a hub bound to every interface is reached
-    // over loopback.
-    let mut addr = listener.local_addr()?;
-    // `mphd pair` runs as a separate process and puts this in its links.
-    store::write_private(&config.home.join("listen"), addr.to_string().as_bytes())?;
-    if addr.ip().is_unspecified() {
-        addr.set_ip(match addr {
-            SocketAddr::V4(_) => std::net::Ipv4Addr::LOCALHOST.into(),
-            SocketAddr::V6(_) => std::net::Ipv6Addr::LOCALHOST.into(),
-        });
-    }
-    let paired = devices::digests(&config.home)?;
-    let offline = serde_json::to_string(&ServerMessage::Sessions {
-        machine: config.machine.clone(),
-        online: false,
-        sessions: Vec::new(),
-    })?;
-    transfer::sweep(&config.home);
+    let addr = listener.local_addr()?;
+    let own = peer::own_login(&config.home, fingerprint, addr)?;
+    let own = Device {
+        name: config.machine.clone(),
+        token_sha256: devices::digest(&hex::encode(&own.secret)),
+        control: true,
+        joined: false,
+        kind: DeviceKind::Computer,
+        platform: None,
+        keys: Vec::new(),
+    };
+    let peer = Peer::new(&config.home)?;
+    let terminals = Terminals::start(Setup {
+        home: config.home.clone(),
+        transcripts: config.transcripts.clone(),
+        cli: config.cli.clone(),
+        host: config.host.clone(),
+    })
+    .await?;
     let hub = Arc::new(Hub {
         config,
-        addr,
         fingerprint,
-        identity,
         acceptor,
-        relay: watch::Sender::new(relay),
-        state: watch::Sender::new(Arc::new(Published {
-            json: offline.into(),
-            online: false,
-            panes: HashMap::new(),
-            chats: HashMap::new(),
-            cwds: HashMap::new(),
-            ready: HashSet::new(),
-        })),
-        paired: watch::Sender::new(Arc::new(paired)),
-        bots: Mutex::new(Vec::new()),
-        bots_json: watch::Sender::new("".into()),
+        terminals,
+        peer,
+        own,
+        paired: watch::Sender::default(),
+        connected: Mutex::default(),
+        added: broadcast::Sender::new(EVENT_BACKLOG),
         events: broadcast::Sender::new(EVENT_BACKLOG),
-        chats: Mutex::new(HashMap::new()),
-        followers: Mutex::new(HashMap::new()),
-        session_events: broadcast::Sender::new(EVENT_BACKLOG),
-        busy: Mutex::new(HashSet::new()),
-        rereading: Mutex::new(Vec::new()),
-        apps: tokio::sync::Mutex::new(HashMap::new()),
-        // A sign-in is not sent on to another address: what was posted
-        // there is for that one.
-        http: reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .context("cannot set up HTTP")?,
-        signins: Mutex::new(HashMap::new()),
-        waiting: Mutex::new(BTreeMap::new()),
-        approvals_json: watch::Sender::new("".into()),
-        next_approval: AtomicU64::new(1),
-        next_transfer: AtomicU64::new(1),
         notices: Mutex::new(seen::Notices::new()),
-        browsers: browser::Browsers::default(),
-        activity: Mutex::default(),
-        turns: Arc::default(),
+        followers: Mutex::new(HashMap::new()),
+        asks: Asks::new(),
+        wanted: Wanted::new(),
+        let_back: broadcast::Sender::new(16),
+        session_events: broadcast::Sender::new(EVENT_BACKLOG),
     });
-    hub.reload_bots()?;
-    hub.publish_approvals();
+    hub.refresh_devices()?;
+    // Other programs find the hub by this, once it knows who may connect.
+    store::write_private(&hub.config.home.join("listen"), addr.to_string().as_bytes())?;
 
-    tokio::spawn({
-        let hub = hub.clone();
-        async move { hub.follow_forever().await }
-    });
     tokio::spawn({
         let hub = hub.clone();
         async move { hub.watch_devices().await }
     });
     tokio::spawn({
         let hub = hub.clone();
-        async move { hub.run_routines().await }
+        async move { hub.be_seen().await }
     });
-    tokio::spawn({
-        let hub = hub.clone();
-        async move { hub.close_idle_browsers().await }
-    });
-    if let Some(listener) = mcp {
-        tokio::spawn(mcp::serve(hub.clone(), listener));
-    }
+    tokio::spawn(transfer::sweep_forever(hub.config.home.clone()));
 
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     tokio::spawn({
         let hub = hub.clone();
-        let connections = connections.clone();
-        async move { hub.follow_relay(connections).await }
+        let elsewhere = Arc::new(Semaphore::new(MAX_FROM_ELSEWHERE));
+        async move { hub.keep_reachable(elsewhere).await }
     });
+    let mut stop = pin!(told_to_stop());
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (stream, peer) = tokio::select! {
+            accepted = listener.accept() => accepted?,
+            told = &mut stop => {
+                hub.say_goodbye().await;
+                return told;
+            }
+        };
+        // Keys and what they bring to the screen are small and many.
+        let _ = stream.set_nodelay(true);
         let Ok(permit) = connections.clone().try_acquire_owned() else {
             eprintln!("mphd: too many connections; refusing {peer}");
             continue;
@@ -558,7 +1258,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
         let hub = hub.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            if let Err(e) = hub.serve(stream, peer).await {
+            if let Err(e) = hub.serve(stream, Origin::Here(peer)).await {
                 eprintln!("mphd: {peer}: {e:#}");
             }
         });

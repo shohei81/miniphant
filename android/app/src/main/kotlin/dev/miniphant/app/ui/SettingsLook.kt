@@ -1,0 +1,197 @@
+package dev.miniphant.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.miniphant.app.Appearance
+import dev.miniphant.app.Ground
+import dev.miniphant.app.LanguageChoice
+import dev.miniphant.app.R
+import dev.miniphant.app.ThemeChoice
+import dev.miniphant.app.textPoints
+import kotlin.math.roundToInt
+
+/** Light or dark, on what, how large the text is and in which language. */
+@Composable
+fun LookPage(appearance: Appearance, onBack: () -> Unit) {
+    val theme by appearance.theme.flow.collectAsStateWithLifecycle()
+    val light by appearance.light.flow.collectAsStateWithLifecycle()
+    val dark by appearance.dark.flow.collectAsStateWithLifecycle()
+    val points by appearance.textSize.flow.collectAsStateWithLifecycle()
+    val language by appearance.language.flow.collectAsStateWithLifecycle()
+    Page(top = { DetailBar(stringResource(R.string.settings_look), onBack) }) { padding ->
+        Form(padding) {
+            Tiles(stringResource(R.string.theme), ThemeChoice.entries, theme, { appearance.theme.value = it }, { stringResource(it.label) }) {
+                when (it) {
+                    ThemeChoice.System -> Sample(light.background.opaque, dark.background.opaque, Theme.colors.accent)
+                    ThemeChoice.Light -> Sample(light)
+                    ThemeChoice.Dark -> Sample(dark)
+                }
+            }
+            Tiles(stringResource(R.string.ground_light), Ground.entries.filter { !it.dark }, light, { appearance.light.value = it }, { stringResource(it.label) }) { Sample(it) }
+            Column {
+                Tiles(stringResource(R.string.ground_dark), Ground.entries.filter { it.dark }, dark, { appearance.dark.value = it }, { stringResource(it.label) }) { Sample(it) }
+                FormText(stringResource(R.string.ground_note), Modifier.padding(top = Theme.space.x10))
+            }
+            SettingsGroup(stringResource(R.string.reading)) {
+                row {
+                    SizeRow(points.toFloat(), textPoints.first.toFloat()..textPoints.last.toFloat()) { appearance.textSize.value = it.roundToInt() }
+                }
+                row {
+                    SelectRow(stringResource(R.string.language), stringResource(language.label), R.drawable.ic_languages) { close ->
+                        for (choice in LanguageChoice.entries) {
+                            MenuItem(
+                                stringResource(choice.label),
+                                onClick = {
+                                    close()
+                                    appearance.language.value = choice
+                                },
+                                chosen = choice == language,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val UInt.opaque: Color get() = Color(toInt() or (0xFF shl 24))
+
+@Composable
+private fun Sample(ground: Ground) = Sample(ground.background.opaque, ground.background.opaque, ground.foreground.opaque)
+
+/** `Aa` in [ink] on [left] and [right], with a slanted edge between the two. */
+@Composable
+private fun Sample(left: Color, right: Color, ink: Color) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(Theme.size.theme)
+            .drawBehind {
+                drawRect(left)
+                if (left == right) return@drawBehind
+                val slant = size.height * 0.23f
+                val half = Path().apply {
+                    moveTo(size.width / 2 + slant, 0f)
+                    lineTo(size.width, 0f)
+                    lineTo(size.width, size.height)
+                    lineTo(size.width / 2 - slant, size.height)
+                    close()
+                }
+                drawPath(half, right)
+            },
+        contentAlignment = Alignment.Center,
+    ) { Text("Aa", Modifier.clearAndSetSemantics {}, style = Theme.type.barTitle, color = ink) }
+}
+
+/** A few looks to choose between, each on a tile that shows it. */
+@Composable
+private fun <T> Tiles(label: String, entries: List<T>, chosen: T, onChoose: (T) -> Unit, name: @Composable (T) -> String, sample: @Composable (T) -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    Column {
+        SectionHeader(label)
+        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
+            for (entry in entries) {
+                val selected = entry == chosen
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(FieldShape)
+                        .selectable(selected, role = Role.RadioButton) {
+                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            onChoose(entry)
+                        },
+                    verticalArrangement = Arrangement.spacedBy(Theme.space.x6),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        Modifier
+                            .clip(FieldShape)
+                            .border(
+                                if (selected) Theme.size.chosenLine else Theme.size.line,
+                                if (selected) Theme.colors.accent else Theme.colors.line,
+                                FieldShape,
+                            ),
+                    ) { sample(entry) }
+                    Text(
+                        name(entry),
+                        style = Theme.type.second,
+                        color = if (selected) Theme.colors.ink else Theme.colors.secondary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A size of text in points, on a slider. It takes effect when the finger lets go. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SizeRow(points: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+    val label = stringResource(R.string.text_size)
+    val haptics = LocalHapticFeedback.current
+    val state = remember(points) { SliderState(points, steps = (range.endInclusive - range.start).toInt() - 1, trackRange = range) }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = Theme.size.row).padding(start = Theme.space.x16, end = Theme.space.x14),
+        horizontalArrangement = Arrangement.spacedBy(Theme.space.x14),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_a_large_small), null, Modifier.size(Theme.size.rowIcon), tint = Theme.colors.secondary)
+        Text(label, style = Theme.type.body)
+        Slider(
+            state,
+            onValueChange = { at ->
+                if (at.roundToInt() != state.value.roundToInt()) haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                state.value = at.roundToInt().toFloat()
+            },
+            Modifier.weight(1f).semantics { contentDescription = label },
+            onValueChangeFinished = { onChange(state.value) },
+            thumb = { Box(Modifier.size(Theme.size.icon).background(Theme.colors.accent, CircleShape)) },
+            track = {
+                val share = (state.value - range.start) / (range.endInclusive - range.start)
+                Box(Modifier.fillMaxWidth().height(Theme.size.bar).clip(Round).background(Theme.colors.fillPressed)) {
+                    Box(Modifier.fillMaxWidth(share.coerceIn(0f, 1f)).height(Theme.size.bar).background(Theme.colors.accent))
+                }
+            },
+        )
+        Text(state.value.roundToInt().toString(), Modifier.textWidth(Theme.space.x24), style = Theme.type.step, color = Theme.colors.secondary, textAlign = TextAlign.End)
+    }
+}

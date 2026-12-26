@@ -1,6 +1,6 @@
-//! Programs on this computer: herdr and the hub's `mphd`. Inside a Flatpak
-//! they are the host's, outside the sandbox, and run through
-//! `flatpak-spawn --host`.
+//! This computer outside the app: the hub's `mphd`, and files the user names
+//! in the configuration. Inside a Flatpak they are the host's; its programs
+//! run through `flatpak-spawn --host`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,6 +9,25 @@ use gtk::glib;
 
 pub fn sandboxed() -> bool {
     Path::new("/.flatpak-info").exists()
+}
+
+/// The user's folder for configuration files: the host's, not the one a
+/// Flatpak has for itself.
+pub fn config_dir() -> PathBuf {
+    if sandboxed() {
+        return std::env::var_os("HOST_XDG_CONFIG_HOME")
+            .map_or_else(|| glib::home_dir().join(".config"), PathBuf::from);
+    }
+    glib::user_config_dir()
+}
+
+/// A path as the user writes it: `~` is the home folder.
+pub fn expand(path: &str) -> PathBuf {
+    match path.strip_prefix('~') {
+        Some("") => glib::home_dir(),
+        Some(rest) if rest.starts_with('/') => glib::home_dir().join(&rest[1..]),
+        _ => PathBuf::from(path),
+    }
 }
 
 /// Where `program` is: `PATH` first, then the usual install places, since

@@ -1,0 +1,14 @@
+@@ -61,10 +61,13 @@ ## Connections
+ A device keeps one connection to each machine.
+-When it is lost, the device tries again
+-every five seconds.
++When it is lost, the device tries again after 1, 2, 4 seconds and so on,
++never later than after 30.
+ 
+-Closing the app ends the connection.
+-Sessions go on.
++Closing the app ends the connection: the hub is told first, then the
++socket closes. Sessions go on, and so do their agents.
++
++次に開いたときは、続きから表示されます。
++

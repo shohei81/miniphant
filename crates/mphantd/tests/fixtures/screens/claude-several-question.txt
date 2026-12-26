@@ -1,0 +1,26 @@
+# Claude Code 2.1.354: asks for several answers
+reads Plain, input 7-18 dialog
+holds [null,null]
+cursor 11 2 default hidden
+alternate false
+title ✳ Claude Code
+---
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/mph-ht/work
+
+
+❯ ask many
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Database
+
+  Which database?
+  ❯ 1. [ ] Postgres
+           The one in production
+    2. [ ] SQLite
+           Simpler
+    3. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel

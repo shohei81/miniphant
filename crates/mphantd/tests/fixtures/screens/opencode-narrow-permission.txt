@@ -1,0 +1,32 @@
+# opencode 1.19.0: asks whether it may run a command
+reads Plain, input 9-22 dialog
+holds [null,null]
+cursor 22 43 block hidden
+alternate true
+title OC | Short title
+chosen Allow once
+---
+
+  ┃
+  ┃  run it
+  ┃
+
+     $ touch /tmp/mph-ht/work/made.txt
+
+     ▣  Build · Scripted
+
+  ┃
+  ┃  △ Permission required
+  ┃    ← Access external directory /tmp/
+  ┃      mph-ht/work
+  ┃
+  ┃  Patterns
+  ┃
+  ┃  - /tmp/mph-ht/work/*
+  ┃
+  ┃
+  ┃   Allow once   Allow always   Reject
+  ┃
+  ┃  ctrl+f fullscreen  ⇆ select  enter confi
+  ┃
+

@@ -2,9 +2,8 @@ package dev.miniphant.app
 
 import android.app.Application
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
-import dev.miniphant.app.call.Calls
-import dev.miniphant.app.call.isWith
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,38 +18,50 @@ class MiniphantApp : Application() {
     /** For work that outlives every screen, as long as the process does. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    lateinit var phone: ThisPhone
+        private set
     lateinit var hubs: HubRepository
         private set
     lateinit var notifier: Notifier
         private set
-    lateinit var calls: Calls
-        private set
     lateinit var appearance: Appearance
         private set
-    lateinit var archives: Archives
+    lateinit var habits: Habits
         private set
-    lateinit var signIns: SignIns
+    lateinit var drafts: Drafts
         private set
+    lateinit var questions: Questions
+        private set
+    lateinit var sshKeys: SshKeys
+        private set
+    lateinit var lock: Lock
+        private set
+    val log = ConnectionLog()
 
     override fun onCreate() {
         super.onCreate()
         appearance = Appearance(this)
-        hubs = HubRepository(MachineStore(this), scope)
-        notifier = Notifier(this, hubs, scope)
-        calls = Calls(this, hubs)
-        archives = Archives(this, hubs, scope)
-        signIns = SignIns(this, hubs, scope)
-        scope.launch { hubs.machines.collect(notifier::machinesChanged) }
+        habits = Habits(this)
+        lock = Lock(this, habits)
+        sshKeys = SshKeys(this)
+        phone = ThisPhone(this, habits.mark)
+        hubs = HubRepository(MachineStore(this), phone, sshKeys, scope, log) { it.describeStatus(resources) }
+        drafts = Drafts(this, hubs, scope)
+        questions = Questions(hubs, scope)
+        notifier = Notifier(this, hubs, habits, scope)
+        scope.launch {
+            hubs.machines.collect { machines ->
+                notifier.machinesChanged(machines)
+                questions.machinesChanged(machines)
+            }
+        }
+        scope.launch { questions.asked.collect(notifier::questionsChanged) }
+        scope.launch { hubs.asks.collect(notifier::asksChanged) }
         scope.launch {
             hubs.events.collect { event ->
                 when (event) {
                     is HubEvent.Noticed -> notifier.notice(event.machineId, event.notice)
-                    is HubEvent.ChatSeen -> notifier.chatSeen(event.bot, event.seq)
                     is HubEvent.NoticesSeen -> notifier.noticesSeen(event.machineId, event.notices)
-                    // On a call the answer is heard; a notification would only sound over it.
-                    is HubEvent.Answered -> if (!calls.current.value.isWith(event.bot)) {
-                        notifier.answered(event.bot, event.seq, hubs.chats.value[event.bot].orEmpty())
-                    }
                 }
             }
         }
@@ -58,7 +69,14 @@ class MiniphantApp : Application() {
         // network that just appeared is the reason to stop waiting.
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
             object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = hubs.reconnect()
+                override fun onAvailable(network: Network) {
+                    phone.device.networkChanged()
+                    hubs.reconnect()
+                }
+
+                override fun onLost(network: Network) = phone.device.networkChanged()
+
+                override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = phone.device.networkChanged()
             },
         )
     }

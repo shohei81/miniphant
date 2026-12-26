@@ -1,0 +1,38 @@
+{{part:status}}
+<div class="top">{{part:back}}
+  <div class="t">Connect over SSH</div><span></span>
+</div>
+<div class="body v set" style="padding-top:8px">
+  <div class="sec">Server</div>
+  <div class="cells form">
+    <div class="h" style="gap:10px">
+      <div class="grow"><label>Host</label>
+        <div class="field">studio.example.net</div>
+      </div>
+      <div style="width:84px"><label>Port</label>
+        <div class="field">22</div>
+      </div>
+    </div><label>User</label>
+    <div class="field">ann</div><label>Name · optional</label>
+    <div class="field"><span class="fg3">studio</span></div>
+  </div>
+  <div class="sec">Sign in</div>
+  <div class="cells form">
+    <div class="segs"><span class="on">Key</span><span>Password</span></div>
+    <div class="h keybox" style="gap:12px;margin-top:12px"><span class="fg2">{{key-round:20}}</span>
+      <div class="grow" style="line-height:21px">This phone's key
+        <div class="fg2 mono" style="font-size:12px;line-height:18px">SHA256:q3Xh…9vKo</div>
+      </div>
+      <div class="btn small">Change</div>
+    </div>
+    <div class="h" style="gap:8px;margin-top:12px">
+      <div class="well mono grow" style="padding:8px 12px">ssh-ed25519 AAAAC3Nz…</div>
+      <div class="btn small" style="width:44px;height:36px;padding:0">{{copy:18}}</div>
+    </div>
+  </div>
+  <div class="note">Add this line to ~/.ssh/authorized_keys there. With the password, Miniphant can do it once for you.
+  </div>
+  <span class="grow"></span>
+  <div class="btn primary" style="margin-bottom:8px">Connect</div>
+</div>
+{{part:bottom}}

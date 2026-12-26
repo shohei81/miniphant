@@ -1,0 +1,37 @@
+# omp 19.8.14: Insert mode, three lines of text
+reads Insert, input 11-14
+holds [null,{"text":"one\ntwo\nthree","about":["Scripted","5%"]}]
+cursor 14 8 bar
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+              Tip: Type `#` anywhere in your prompt for quick actions — copy the line
+                             or the whole prompt, undo, jump the cursor
+
+
+ π > INSERT > ◒ Scripted > 🗑 mph-ht/work > ⑂ main ?2 ▶──5%──────────────────────────╎────┃─────200K─
+╰─ one
+   two
+   three
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

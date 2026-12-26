@@ -1,41 +1,34 @@
 //! The bridge between a hub connection, which reports on Tokio's threads,
 //! and the app, which lives on GTK's: events go through a channel and are
-//! applied in order on the main loop. Call audio goes straight to the
-//! player instead, so that it never waits for the interface, and a
-//! browser's pictures are decoded before they get there.
+//! applied in order on the main loop.
 
-use std::sync::{Arc, Mutex};
+use mphant_client::{DeviceAdded, Machine, Notice, Observer, Route, Status, WantsIn};
+use mphant_protocol::login::Login;
+use mphant_protocol::{ChatMessage, Introduced};
 
-use gtk::{gdk, glib};
-use mphant_client::{Machine, Notice, Observer, Status};
-use mphant_protocol::{Approval, Bot, BrowserFrame, ChatMessage, PairingLink};
-
-use crate::audio::Player;
 use crate::model::MachineId;
 
 pub enum Event {
     Status(Status),
     Machine(Machine),
-    Bots(Vec<Bot>),
-    Approvals(Vec<Approval>),
     Notice(Notice),
     Chat(String, ChatMessage),
-    Answered(String),
-    Cleared(String),
-    SessionChat(String, ChatMessage),
-    SessionCleared(String),
-    /// A bot's conversation was seen on some device down to `seq`.
-    ChatSeen(String, u64),
+    ChatCleared(String),
     /// These notices were seen on some device.
     NoticesSeen(Vec<u64>),
-    /// The hub moved to the relay this link names.
-    RelayChanged(PairingLink),
-    CallEnded(Option<String>),
-    /// A picture of the browser this connection watches, decoded; `None`
-    /// when it could not be.
-    BrowserFrame(BrowserFrame, Option<gdk::Texture>),
-    /// No more pictures come from this bot's browser.
-    BrowserClosed(String),
+    /// How the hub is reached now.
+    Route(Route),
+    /// To be kept in place of the one before: the way to the hub changed.
+    Login(Login),
+    DeviceAdded(DeviceAdded),
+    /// Invitations to the user's other machines.
+    Introduced(Vec<Introduced>),
+    /// The way to a machine that was let in both ways.
+    LetBack(Introduced),
+    /// The machine that wants in there, or none any more.
+    Asked(Option<WantsIn>),
+    /// The key the hub is seen by nearby, while it is.
+    Visible(Option<String>),
 }
 
 /// An event, the machine it is about, and the connection that reported it.
@@ -45,7 +38,6 @@ pub struct Forward {
     pub machine: MachineId,
     pub generation: u64,
     pub events: async_channel::Sender<Envelope>,
-    pub player: Arc<Mutex<Option<Player>>>,
 }
 
 impl Forward {
@@ -66,73 +58,48 @@ impl Observer for Forward {
         self.post(Event::Machine(machine));
     }
 
-    fn bots_changed(&self, bots: Vec<Bot>) {
-        self.post(Event::Bots(bots));
-    }
-
-    fn approvals_changed(&self, approvals: Vec<Approval>) {
-        self.post(Event::Approvals(approvals));
-    }
-
     fn notice(&self, notice: Notice) {
         self.post(Event::Notice(notice));
     }
 
-    fn chat_message(&self, bot: String, message: ChatMessage) {
-        self.post(Event::Chat(bot, message));
-    }
-
-    fn chat_answered(&self, bot: String, _seq: u64) {
-        self.post(Event::Answered(bot));
-    }
-
-    fn chat_cleared(&self, bot: String) {
-        self.post(Event::Cleared(bot));
-    }
-
     fn session_chat_message(&self, session: String, message: ChatMessage) {
-        self.post(Event::SessionChat(session, message));
+        self.post(Event::Chat(session, message));
     }
 
     fn session_chat_cleared(&self, session: String) {
-        self.post(Event::SessionCleared(session));
-    }
-
-    fn chat_seen(&self, bot: String, seq: u64) {
-        self.post(Event::ChatSeen(bot, seq));
+        self.post(Event::ChatCleared(session));
     }
 
     fn notices_seen(&self, notices: Vec<u64>) {
         self.post(Event::NoticesSeen(notices));
     }
 
-    fn relay_changed(&self, link: PairingLink) {
-        self.post(Event::RelayChanged(link));
+    fn route_changed(&self, route: Route) {
+        self.post(Event::Route(route));
     }
 
-    fn call_audio(&self, audio: Vec<u8>) {
-        if let Some(player) = self.player.lock().unwrap().as_ref() {
-            player.play(audio);
-        }
+    fn login_changed(&self, login: Login) {
+        self.post(Event::Login(login));
     }
 
-    fn call_interrupted(&self) {
-        if let Some(player) = self.player.lock().unwrap().as_ref() {
-            player.interrupt();
-        }
+    fn device_added(&self, device: DeviceAdded) {
+        self.post(Event::DeviceAdded(device));
     }
 
-    fn call_ended(&self, reason: Option<String>) {
-        self.post(Event::CallEnded(reason));
+    fn introduced(&self, machines: Vec<Introduced>) {
+        self.post(Event::Introduced(machines));
     }
 
-    fn browser_frame(&self, frame: BrowserFrame, jpeg: Vec<u8>) {
-        let texture = gdk::Texture::from_bytes(&glib::Bytes::from_owned(jpeg)).ok();
-        self.post(Event::BrowserFrame(frame, texture));
+    fn let_back(&self, back: Introduced) {
+        self.post(Event::LetBack(back));
     }
 
-    fn browser_closed(&self, bot: String) {
-        self.post(Event::BrowserClosed(bot));
+    fn asked(&self, ask: Option<WantsIn>) {
+        self.post(Event::Asked(ask));
+    }
+
+    fn visible(&self, peer: Option<String>) {
+        self.post(Event::Visible(peer));
     }
 }
 
@@ -148,7 +115,7 @@ pub fn sentence(text: &str) -> String {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => return String::new(),
     };
-    if !out.ends_with(['.', '!', '?']) {
+    if !out.ends_with(['.', '!', '?', '。']) {
         out.push('.');
     }
     out

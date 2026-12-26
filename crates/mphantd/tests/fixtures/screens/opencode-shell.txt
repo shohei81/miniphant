@@ -1,0 +1,36 @@
+# opencode 1.19.0: a command for the shell
+reads Plain, input 14-19
+holds [null,{"text":"!ls"}]
+cursor 15 18 block
+alternate true
+title OpenCode
+---
+
+
+
+
+
+
+
+
+                                                                ▄
+                               █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█
+                               █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀
+                               ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀
+
+
+             ┃
+             ┃  ls
+             ┃
+             ┃  Shell
+             ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                                                     esc exit shell mode
+
+
+
+                  ● Tip Start a message with ! to run shell commands (e.g., !ls -la)
+
+
+
+
+  /private/tmp/mph-ht/work:main                                                             1.19.0

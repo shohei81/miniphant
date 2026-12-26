@@ -1,0 +1,31 @@
+# Grok Build 2.0.25: Vim keys on: Normal mode, with text
+reads Normal, input 18-22
+holds [null,{"text":"hello","about":["Scripted","0 / 200k"]}]
+cursor 19 10 block
+alternate true
+title grok
+---
+
+  main /p/t/mph-ht/… 0 / 200k │ [Dashboard]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+         Tight on space? Try /compact-mode
+
+  ╭───────────────────────────────────────╮
+  │ ❯ hello                               │
+  ╰──────────────────── Scripted ─NORMAL ─╯
+
+  Enter:send                      [unified]
+

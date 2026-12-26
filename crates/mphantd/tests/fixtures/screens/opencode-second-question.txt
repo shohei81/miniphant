@@ -1,0 +1,41 @@
+# opencode 1.19.0: asks the second of two questions
+reads Plain, input 20-32 dialog
+holds [null,null]
+cursor 28 13 block hidden
+alternate true
+title OC | Short title
+tab Region
+---
+  ┃
+  ┃  hi
+  ┃
+
+     Hi there. This is bold.
+
+     1. one
+     2. two
+     3. three
+
+     ▣  Build · Scripted · 618ms
+
+  ┃
+  ┃  ask two
+  ┃
+
+     → Asked 2 questions
+
+     ▣  Build · Scripted
+
+  ┃
+  ┃   Database   Region   Confirm
+  ┃
+  ┃  Which region?
+  ┃
+  ┃  1. Tokyo (Recommended)
+  ┃     Close to the users
+  ┃  2. Oregon
+  ┃     Cheaper
+  ┃  3. Type your own answer
+  ┃
+  ┃  ⇆ tab  ↑↓ select  enter confirm  esc dismiss
+  ┃

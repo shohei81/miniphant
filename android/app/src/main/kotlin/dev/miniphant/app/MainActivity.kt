@@ -6,6 +6,9 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
+import android.view.WindowManager
+import android.view.View
+import android.view.ContextThemeWrapper
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -19,14 +22,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.unit.Density
 import androidx.core.graphics.drawable.toDrawable
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import dev.miniphant.app.ui.App
+import dev.miniphant.app.ui.LocalLocked
+import dev.miniphant.app.ui.LockScreen
 import dev.miniphant.app.ui.MiniphantTheme
+import dev.miniphant.app.ui.Request
 import dev.miniphant.app.ui.Theme
 import dev.miniphant.app.ui.isDark
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -34,8 +42,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    /** Where a notification asked to go, until the UI has gone there. */
-    private var requested by mutableStateOf<Destination?>(null)
+    /** What a notification or a link asked for, until the UI has gone there. */
+    private var requested by mutableStateOf<Request?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -43,7 +51,7 @@ class MainActivity : ComponentActivity() {
         // A recreated activity restores its own screen; the intent was
         // handled the first time.
         if (savedInstanceState == null) {
-            requested = Destination.of(intent)
+            requested = requestIn(intent)
             (application as MiniphantApp).notifier.opened(intent)
         }
 
@@ -65,48 +73,101 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            val theme by app.appearance.theme.collectAsStateWithLifecycle()
-            val language by app.appearance.language.collectAsStateWithLifecycle()
+            val theme by app.appearance.theme.flow.collectAsStateWithLifecycle()
+            val language by app.appearance.language.flow.collectAsStateWithLifecycle()
+            val lightGround by app.appearance.light.flow.collectAsStateWithLifecycle()
+            val darkGround by app.appearance.dark.flow.collectAsStateWithLifecycle()
+            val points by app.appearance.textSize.flow.collectAsStateWithLifecycle()
+            val locked by app.lock.locked.collectAsStateWithLifecycle()
             val dark = theme.isDark()
             val base = LocalContext.current
+            val configuration = LocalConfiguration.current
             val tag = language.tag
-            val localized = remember(tag, base) {
+            val localized = remember(tag, base, configuration) {
                 if (tag == null) {
                     base
                 } else {
-                    val config = Configuration(base.resources.configuration).apply {
+                    val config = Configuration(configuration).apply {
                         setLocales(LocaleList.forLanguageTags(tag))
                     }
-                    base.createConfigurationContext(config)
+                    // A wrapper, so that the activity behind it is still found by what starts other activities.
+                    ContextThemeWrapper(base, R.style.Theme_Miniphant).apply { applyOverrideConfiguration(config) }
                 }
             }
+            val density = LocalDensity.current
             CompositionLocalProvider(
+                LocalDensity provides Density(density.density, density.fontScale * points / USUAL_TEXT),
                 LocalContext provides localized,
                 LocalConfiguration provides localized.resources.configuration,
                 LocalResources provides localized.resources,
             ) {
-                MiniphantTheme(dark) {
+                MiniphantTheme(if (dark) darkGround else lightGround) {
                     val background = Theme.colors.background
                     LaunchedEffect(dark, background) { dress(dark, background.toArgb()) }
-                    App(
-                        app.hubs,
-                        app.calls,
-                        app.archives,
-                        app.signIns,
-                        app.notifier,
-                        app.appearance,
-                        requested,
-                        onRequestShown = { requested = null },
-                    )
+                    CompositionLocalProvider(LocalLocked provides locked) {
+                        App(app, requested, onRequestShown = { requested = null })
+                    }
+                    if (locked) LockScreen(app.lock)
+                    LaunchedEffect(locked) { veil(locked) }
                 }
             }
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // What the list of recent apps shows of it.
+        val locks = (application as MiniphantApp).habits.locks.value
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(!locks)
+        } else if (locks) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (isChangingConfigurations) return
+        val lock = (application as MiniphantApp).lock
+        lock.left()
+        // At once, as nothing is drawn any more until the user is back.
+        veil(lock.hides)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Answers of other apps have arrived by now.
+        val lock = (application as MiniphantApp).lock
+        lock.back()
+        veil(lock.hides)
+    }
+
+    /** Hides what the window shows, for the moment until the lock's own window is over it. */
+    private fun veil(hidden: Boolean) {
+        findViewById<View>(android.R.id.content).visibility = if (hidden) View.INVISIBLE else View.VISIBLE
+    }
+
+    @Deprecated("Seen here before what asked for it is composed again; and the way to unlock before Android 11")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        val lock = (application as MiniphantApp).lock
+        lock.answered()
+        lock.answered(requestCode, resultCode)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        requested = Destination.of(intent)
+        requested = requestIn(intent)
         (application as MiniphantApp).notifier.opened(intent)
+    }
+
+    /** A code read by the phone's own camera app arrives as its link. */
+    private fun requestIn(intent: Intent): Request? {
+        if (intent.action == Intent.ACTION_VIEW) return intent.dataString?.let(Request::Link)
+        return requestedSession(intent)?.let(Request::Session)
     }
 
     /**

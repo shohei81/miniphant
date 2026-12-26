@@ -1,0 +1,16 @@
+# Claude Code 2.1.354: a command for the shell
+reads Insert, input 5-8
+holds ["Opus 5.6",{"text":"!ls"}]
+cursor 6 4 default hidden
+alternate false
+title ✳ Claude Code
+---
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/mph-ht/work
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+! ls
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- ! for shell mode                                                 ◐ medium · /effort

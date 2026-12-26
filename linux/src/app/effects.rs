@@ -1,0 +1,647 @@
+//! What the desk asks of the app, and commands to the hubs.
+
+use std::rc::Rc;
+
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib};
+use mphant_desk::{
+    AgentCommand, Choice, ChoiceKind, Effect, Folder, Found, Harness, Question, QuestionKind,
+    SessionRef, StartOptions, StepDetail, Text, TextLine, View, WindowId, palette,
+};
+use mphant_protocol::{Command, ServerMessage};
+
+use super::{App, SettingsPage};
+use crate::l10n::tr;
+use crate::{config, hub, texts};
+
+/// How many results a search asks for.
+const FOUND: u32 = 200;
+
+impl App {
+    /// Sends a command to a machine's hub; `done` gets the answer, or the
+    /// refusal or failure in words for the user.
+    pub fn call(
+        self: &Rc<Self>,
+        machine: &str,
+        command: Command,
+        done: impl FnOnce(&Rc<App>, Result<ServerMessage, String>) + 'static,
+    ) {
+        let client = self
+            .state
+            .borrow()
+            .machine(machine)
+            .and_then(|m| m.client.clone());
+        let Some(client) = client else {
+            let why = tr(
+                "The machine is not connected.",
+                "マシンに接続していません。",
+            );
+            done(self, Err(why.to_owned()));
+            return;
+        };
+        let task = self.rt.spawn(async move { client.call(command).await });
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let answer = match task.await {
+                Ok(Ok(ServerMessage::Failed { message, .. })) => Err(hub::sentence(&message)),
+                Ok(Ok(answer)) => Ok(answer),
+                Ok(Err(e)) => Err(hub::message(&e)),
+                Err(e) => Err(e.to_string()),
+            };
+            if let Some(app) = weak.upgrade() {
+                done(&app, answer);
+            }
+        });
+    }
+
+    /// A command whose failure is said in the status line.
+    pub(super) fn report(self: &Rc<Self>, machine: &str, command: Command) {
+        self.call(machine, command, |app, answer| {
+            if let Err(why) = answer {
+                app.say(&why, true);
+            }
+        });
+    }
+
+    pub(super) fn carry_out(self: &Rc<Self>, effect: Effect) {
+        match effect {
+            Effect::Pass { window, events } => self.pass(window, &events),
+            Effect::Retype { events } => self.retype(&events),
+            Effect::Drop { events } => self.drop_keys(&events),
+            Effect::Start {
+                window,
+                machine,
+                cwd,
+                harness,
+                vim,
+            } => self.start(window, machine, cwd, harness, vim),
+            Effect::Close(SessionRef { machine, session }) => {
+                self.report(&machine, Command::CloseSession { session });
+            }
+            Effect::Rename { session, name } => {
+                let command = Command::RenameSession {
+                    session: session.session,
+                    name,
+                };
+                self.report(&session.machine, command);
+            }
+            Effect::Load { window, view } => self.load(window, view),
+            Effect::Freeze { window } => {
+                if let Some(pane) = self.session_pane(window) {
+                    let (lines, line) = pane.terminal().text();
+                    let lines = lines
+                        .into_iter()
+                        .map(|text| TextLine {
+                            text,
+                            ..TextLine::default()
+                        })
+                        .collect();
+                    self.desk
+                        .borrow_mut()
+                        .set_text(window, Text { lines, line });
+                }
+            }
+            Effect::Scroll { window, by } => {
+                if let Some(conversation) = self.conversation(window) {
+                    conversation.scroll(by);
+                }
+            }
+            Effect::Reveal { window, seq } => {
+                if let Some(conversation) = self.conversation(window) {
+                    conversation.reveal(seq);
+                }
+            }
+            Effect::ListFolders { machine, path } => self.list_folders(machine, path),
+            Effect::Find {
+                ask,
+                session,
+                text,
+                query,
+            } => self.find(ask, session, text, query),
+            Effect::Send { session, text } => self.send(session, text),
+            Effect::Stop(SessionRef { machine, session }) => {
+                self.report(&machine, Command::Stop { session });
+            }
+            Effect::Press { session, keys } => {
+                let command = Command::Keys {
+                    session: session.session,
+                    keys,
+                };
+                self.report(&session.machine, command);
+            }
+            Effect::Answer {
+                session,
+                seen,
+                keys,
+                text,
+            } => {
+                let command = Command::Answer {
+                    session: session.session.clone(),
+                    seen,
+                    keys,
+                    text,
+                };
+                self.ask_question(session, command);
+            }
+            Effect::LoadStep { session, seq } => self.load_step(session, seq),
+            Effect::AskQuestion(session) => {
+                let command = Command::Question {
+                    session: session.session.clone(),
+                };
+                self.ask_question(session, command);
+            }
+            Effect::AskCommands(session) => self.ask_commands(session),
+            Effect::Attach { window } => self.choose_files(window),
+            Effect::Copy(text) => self.window.clipboard().set_text(&text),
+            Effect::OpenConfig => self.open_config(),
+            Effect::Settings => {
+                // From the sheet with the code only the relay leads here.
+                let shown = self.shown.borrow();
+                let page = match shown.as_ref().and_then(|shown| shown.sheet.as_ref()) {
+                    Some(_) => SettingsPage::Relay,
+                    None => SettingsPage::General,
+                };
+                drop(shown);
+                self.open_settings(page);
+            }
+            Effect::Invite {
+                ask,
+                machine,
+                control,
+            } => self.invite(ask, machine, control),
+            Effect::CloseInvite { machine, ticket } => self.close_invite(&machine, ticket),
+            Effect::Introduce {
+                machine,
+                ticket,
+                control,
+                machines,
+            } => self.introduce(machine, ticket, control, machines),
+            Effect::FindMachines => self.find_machines(),
+            Effect::Ask { ask, peer } => self.ask(ask, &peer),
+            Effect::SshAdd { ask, host } => self.ssh_add(ask, host),
+            Effect::Paste { ask, link } => self.paste_link(ask, link),
+            Effect::AcceptAsk { ask, both } => self.accept_ask(ask, both),
+            Effect::CancelAdd { ask } => self.cancel_add(ask),
+            // Which command it is was said when the need for it was.
+            Effect::RunInTerminal {
+                ask,
+                window,
+                machine,
+                ..
+            } => self.run_in_terminal(ask, window, machine),
+            Effect::AnswerAsk {
+                machine,
+                id,
+                answer,
+            } => self.answer_ask(&machine, id, answer),
+            Effect::Quit => self.window.close(),
+        }
+    }
+
+    fn start(
+        self: &Rc<Self>,
+        window: WindowId,
+        machine: String,
+        cwd: String,
+        harness: Option<String>,
+        vim: bool,
+    ) {
+        let frame = self
+            .desk
+            .borrow()
+            .shown()
+            .windows
+            .iter()
+            .find(|w| w.id == window)
+            .map(|w| w.frame);
+        let chat = harness.is_some() && self.desk.borrow().options().chat;
+        let command = Command::NewSession {
+            cwd,
+            harness,
+            text: None,
+            viewport: frame.map(|frame| {
+                let (width, height) = (frame.width as i32, frame.height as i32);
+                let size = self.terminal_size(width, height, chat);
+                mphant_protocol::Viewport {
+                    cols: size.cols,
+                    rows: size.rows,
+                    dark: palette::palette(&self.colors.borrow()).dark,
+                }
+            }),
+            vim,
+        };
+        let of = machine.clone();
+        self.call(&machine, command, move |app, answer| {
+            match answer {
+                Ok(ServerMessage::SessionOpened { session, .. }) => {
+                    let session = SessionRef {
+                        machine: of,
+                        session,
+                    };
+                    app.desk.borrow_mut().opened(window, session);
+                }
+                Ok(_) => {}
+                Err(why) => app.desk.borrow_mut().failed(window, &why),
+            }
+            app.changed();
+        });
+    }
+
+    fn send(self: &Rc<Self>, session: SessionRef, text: String) {
+        let command = Command::Prompt {
+            session: session.session.clone(),
+            text: text.clone(),
+        };
+        let of = session.clone();
+        self.call(&session.machine, command, move |app, answer| {
+            if let Err(why) = answer {
+                app.desk.borrow_mut().unsent(&of, &text, &why);
+                app.changed();
+            }
+        });
+    }
+
+    /// Runs a command that says what the agent asks now, or that it asks
+    /// nothing any more.
+    fn ask_question(self: &Rc<Self>, session: SessionRef, command: Command) {
+        let of = session.clone();
+        self.call(&session.machine, command, move |app, answer| {
+            let question = match answer {
+                Ok(ServerMessage::Question { question, .. }) => question,
+                // The answer was given.
+                Ok(_) => None,
+                Err(why) => {
+                    app.desk.borrow_mut().say(&why, true);
+                    None
+                }
+            };
+            app.desk.borrow_mut().set_question(&of, question.map(asked));
+            app.changed();
+        });
+    }
+
+    /// Reads what went into a step and what came out.
+    fn load_step(self: &Rc<Self>, session: SessionRef, seq: u64) {
+        let command = Command::StepDetail {
+            session: session.session.clone(),
+            seq,
+        };
+        let of = session.clone();
+        self.call(&session.machine, command, move |app, answer| {
+            let detail = match answer {
+                Ok(ServerMessage::StepDetail {
+                    input, output, cut, ..
+                }) => Some(StepDetail { input, output, cut }),
+                _ => None,
+            };
+            app.desk.borrow_mut().set_step_detail(&of, seq, detail);
+            app.changed();
+        });
+    }
+
+    fn ask_commands(self: &Rc<Self>, session: SessionRef) {
+        let command = Command::AgentCommands {
+            session: session.session.clone(),
+        };
+        let of = session.clone();
+        self.call(&session.machine, command, move |app, answer| {
+            let commands = match answer {
+                Ok(ServerMessage::AgentCommands { commands, .. }) => commands,
+                _ => Vec::new(),
+            };
+            let commands = commands
+                .into_iter()
+                .map(|command| AgentCommand {
+                    name: command.name,
+                    detail: command.detail,
+                })
+                .collect();
+            app.desk.borrow_mut().set_agent_commands(&of, commands);
+            app.changed();
+        });
+    }
+
+    /// The composer's text or cursor changed. The answer may change them
+    /// again, which the field takes only once it is through with this
+    /// change; before the next key.
+    pub(super) fn written(self: &Rc<Self>, window: WindowId, text: &str, cursor: u32) {
+        let (weak, text) = (Rc::downgrade(self), text.to_owned());
+        glib::idle_add_local_full(glib::Priority::HIGH, move || {
+            if let Some(app) = weak.upgrade() {
+                let response = app.desk.borrow_mut().written(window, &text, cursor);
+                app.respond(response);
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn choose_files(self: &Rc<Self>, window: WindowId) {
+        let dialog = gtk::FileDialog::builder()
+            .title(tr("Attach files", "ファイルを添付"))
+            .accept_label(tr("Attach", "添付"))
+            .build();
+        let weak = Rc::downgrade(self);
+        dialog.open_multiple(Some(&self.window), gio::Cancellable::NONE, move |chosen| {
+            if let (Some(app), Ok(files)) = (weak.upgrade(), chosen) {
+                let files = files.iter::<gio::File>().filter_map(Result::ok).collect();
+                app.give_files(window, files);
+            }
+        });
+    }
+
+    /// Files of this computer for the message in a window.
+    pub(super) fn give_files(self: &Rc<Self>, window: WindowId, files: Vec<gio::File>) {
+        for file in files {
+            let name = file
+                .basename()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let weak = Rc::downgrade(self);
+            glib::spawn_future_local(async move {
+                let read = file.load_contents_future().await;
+                let Some(app) = weak.upgrade() else { return };
+                match read {
+                    Ok((bytes, _)) => app.upload(window, name, bytes.to_vec()),
+                    Err(e) => app.say(&format!("{name}: {}", e.message()), true),
+                }
+            });
+        }
+    }
+
+    /// A picture that is no file, as a screenshot is pasted.
+    pub(super) fn give_picture(self: &Rc<Self>, window: WindowId, picture: &gdk::Texture) {
+        let name = tr("picture.png", "画像.png").to_owned();
+        self.upload(window, name, picture.save_to_png_bytes().to_vec());
+    }
+
+    /// Puts a file on the machine of the window's session, for its agent to
+    /// read.
+    fn upload(self: &Rc<Self>, window: WindowId, name: String, data: Vec<u8>) {
+        let client = self.session_pane(window).and_then(|pane| {
+            let state = self.state.borrow();
+            state.machine(&pane.session.machine)?.client.clone()
+        });
+        let Some(client) = client else { return };
+        let task = self.rt.spawn({
+            let name = name.clone();
+            async move { client.upload(name, data).await }
+        });
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let uploaded = match task.await {
+                Ok(Ok(uploaded)) => uploaded.map_err(|why| hub::sentence(&why)),
+                Ok(Err(e)) => Err(hub::message(&e)),
+                Err(e) => Err(e.to_string()),
+            };
+            let Some(app) = weak.upgrade() else { return };
+            match uploaded {
+                Ok(path) => app.desk.borrow_mut().attached(window, &name, &path),
+                Err(why) => app.desk.borrow_mut().say(&why, true),
+            }
+            app.changed();
+        });
+    }
+
+    fn load(self: &Rc<Self>, window: WindowId, view: View) {
+        let (session, command) = match view {
+            View::Files { session, path } => {
+                let of = session.session.clone();
+                (session, Command::Files { session: of, path })
+            }
+            View::File { session, path } => {
+                let of = session.session.clone();
+                (session, Command::ReadFile { session: of, path })
+            }
+            View::Diff { session, turn } => {
+                let of = session.session.clone();
+                (session, Command::Diff { session: of, turn })
+            }
+            // Steps come with the conversation.
+            View::Empty | View::Session { .. } | View::Execution { .. } | View::Help => return,
+        };
+        let turn = match &command {
+            Command::Diff { turn, .. } => *turn,
+            _ => None,
+        };
+        self.call(&session.machine, command, move |app, answer| {
+            let text = match answer {
+                Ok(ServerMessage::Files {
+                    path,
+                    entries,
+                    truncated,
+                    ..
+                }) => Ok(texts::folder(&path, &entries, truncated)),
+                Ok(ServerMessage::FileText { size, body, .. }) => Ok(texts::file(size, &body)),
+                Ok(ServerMessage::Diff { files, turns, .. }) => {
+                    Ok(texts::diff(&files, &turns, turn))
+                }
+                Ok(_) => return,
+                Err(why) => Err(why),
+            };
+            {
+                let mut desk = app.desk.borrow_mut();
+                match text {
+                    Ok(text) => desk.set_text(window, text),
+                    Err(why) => desk.failed(window, &why),
+                }
+            }
+            app.changed();
+        });
+    }
+
+    fn list_folders(self: &Rc<Self>, machine: String, path: String) {
+        let command = Command::Folders { path: path.clone() };
+        let of = machine.clone();
+        self.call(&machine, command, move |app, answer| {
+            // One that cannot be listed has none to offer; starting there
+            // says why.
+            let folders = match answer {
+                Ok(ServerMessage::Folders { folders, .. }) => {
+                    folders.into_iter().map(|folder| folder.name).collect()
+                }
+                _ => Vec::new(),
+            };
+            app.desk.borrow_mut().set_folders(&of, &path, folders);
+            app.changed();
+        });
+    }
+
+    fn find(self: &Rc<Self>, ask: u32, session: SessionRef, text: bool, query: String) {
+        let of = session.session;
+        let command = if text {
+            Command::FindText {
+                session: of,
+                query,
+                limit: FOUND,
+            }
+        } else {
+            Command::FindFiles {
+                session: of,
+                query,
+                limit: FOUND,
+            }
+        };
+        self.call(&session.machine, command, move |app, answer| {
+            let found = match answer {
+                Ok(ServerMessage::FoundFiles { files, .. }) => files
+                    .into_iter()
+                    .map(|path| Found {
+                        path,
+                        line: None,
+                        text: String::new(),
+                    })
+                    .collect(),
+                Ok(ServerMessage::FoundText { matches, .. }) => matches
+                    .into_iter()
+                    .map(|found| Found {
+                        path: found.path,
+                        line: Some(found.line),
+                        text: found.text,
+                    })
+                    .collect(),
+                Ok(_) => Vec::new(),
+                Err(why) => {
+                    app.desk.borrow_mut().say(&why, true);
+                    Vec::new()
+                }
+            };
+            app.desk.borrow_mut().set_found(ask, found);
+            app.changed();
+        });
+    }
+
+    /// Asks every machine what sessions can be started with there.
+    pub(super) fn load_start_options(self: &Rc<Self>) {
+        let machines: Vec<String> = self
+            .state
+            .borrow()
+            .machines
+            .iter()
+            .filter(|m| m.connected() && m.control)
+            .map(|m| m.id.clone())
+            .collect();
+        for machine in machines {
+            let of = machine.clone();
+            self.call(&machine, Command::StartOptions, move |app, answer| {
+                let Ok(ServerMessage::StartOptions {
+                    home,
+                    harnesses,
+                    folders,
+                    ..
+                }) = answer
+                else {
+                    return;
+                };
+                let options = StartOptions {
+                    home,
+                    harnesses: harnesses
+                        .into_iter()
+                        .filter(|harness| harness.installed)
+                        .map(|harness| Harness {
+                            name: harness.name,
+                            title: harness.title,
+                        })
+                        .collect(),
+                    folders: folders
+                        .into_iter()
+                        .map(|folder| Folder {
+                            path: folder.path,
+                            used_at: folder.used_at,
+                        })
+                        .collect(),
+                };
+                app.desk.borrow_mut().set_start_options(&of, options);
+                app.changed();
+            });
+        }
+    }
+
+    /// Asks every machine how much of its agents' limits is used.
+    pub(super) fn load_usage(self: &Rc<Self>) {
+        let machines: Vec<String> = self
+            .state
+            .borrow()
+            .machines
+            .iter()
+            .filter(|m| m.connected())
+            .map(|m| m.id.clone())
+            .collect();
+        for machine in machines {
+            let of = machine.clone();
+            self.call(&machine, Command::Usage, move |app, answer| {
+                if let Ok(ServerMessage::Usage { engines, .. }) = answer
+                    && let Some(machine) = app.state.borrow_mut().machine_mut(&of)
+                {
+                    machine.usage = engines;
+                }
+                app.changed();
+            });
+        }
+    }
+
+    pub fn open_config(self: &Rc<Self>) {
+        let path = match config::ensure() {
+            Ok(path) => path,
+            Err(e) => {
+                let why = tr(
+                    format!("The configuration file cannot be made: {e}"),
+                    format!("設定ファイルを作れません: {e}"),
+                );
+                self.say(&why, true);
+                return;
+            }
+        };
+        // The file may be new, or a link to elsewhere now.
+        self.watch_config();
+        let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(&path)));
+        let weak = Rc::downgrade(self);
+        launcher.launch(Some(&self.window), gio::Cancellable::NONE, move |opened| {
+            if let (Err(e), Some(app)) = (opened, weak.upgrade())
+                && !e.matches(gtk::DialogError::Dismissed)
+            {
+                let path = path.display();
+                let why = tr(
+                    format!("No editor opened {path}: {}", e.message()),
+                    format!("{path}をエディタで開けません: {}", e.message()),
+                );
+                app.say(&why, true);
+            }
+        });
+    }
+
+    /// Tells the hub that a notice was seen here.
+    pub(super) fn seen_notice(self: &Rc<Self>, machine: &str, notice: u64) {
+        self.call(machine, Command::SeenNotice { notice }, |_, _| {});
+    }
+}
+
+/// What an agent asks, as the desk takes it.
+fn asked(question: mphant_protocol::Question) -> Question {
+    use mphant_protocol::{ChoiceKind as Picks, QuestionKind as Asks};
+    Question {
+        kind: match question.kind {
+            Asks::Approval => QuestionKind::Approval,
+            Asks::Question => QuestionKind::Question,
+        },
+        title: question.title,
+        text: question.text,
+        code: question.code,
+        choices: question
+            .choices
+            .into_iter()
+            .map(|choice| Choice {
+                label: choice.label,
+                detail: choice.detail,
+                kind: match choice.kind {
+                    Picks::Allow => ChoiceKind::Allow,
+                    Picks::AllowMore => ChoiceKind::AllowMore,
+                    Picks::Deny => ChoiceKind::Deny,
+                    Picks::Pick => ChoiceKind::Pick,
+                },
+                keys: choice.keys,
+                writes: choice.writes,
+            })
+            .collect(),
+        seen: question.seen,
+    }
+}

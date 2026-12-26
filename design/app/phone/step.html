@@ -1,0 +1,43 @@
+{{part:status}}
+<div class="top">{{part:back}}
+  <div class="t">
+    <div>Execution</div><small>miniphant · 14 steps</small>
+  </div><span></span>
+</div>
+<div class="body v" data-scrolls>
+  <div class="filter" style="padding:4px 0"><span class="on">All</span><span>{{terminal}}Ran</span><span>{{file-pen}}Edited</span><span>{{file-text}}Read</span><span>{{list-filter}}</span></div>
+</div>
+<div class="shade"></div>
+<div class="pull" style="top:{{ios:110|92}}px">
+  <div class="hd"><span class="del">{{terminal:20}}</span><span class="grow">Bash</span><span
+      class="fg2">{{share:20}}</span><span class="fg2" style="margin-left:10px">{{x:20}}</span></div>
+  <div class="in grow" style="min-height:0">
+    <div class="h num" style="gap:14px;font-size:14px;line-height:20px;margin-top:-6px"><span class="del">exit 101</span><span class="fg2">31 s</span><span class="fg3">began at 10:52:07</span></div>
+    <div class="sec" style="padding:4px 0 0">Command<span class="grow"></span>{{copy:18}}</div>
+    <div class="well mono" style="margin-top:-4px">cargo test --workspace</div>
+    <div class="sec" style="padding:4px 0 0">Output<span class="grow"></span>{{copy:18}}</div>
+    <div class="well mono grow" style="margin-top:-4px;overflow:hidden;font-size:12px;line-height:18px" data-scrolls>
+      <pre>running 41 tests
+test pieces::math_in_code ... ok
+test svg::follows_the_palette ... ok
+test svg::text_in_japanese ... FAILED
+
+failures:
+
+---- svg::text_in_japanese ----
+thread panicked at tests/svg.rs:88:
+no font has請
+
+failures:
+    svg::text_in_japanese
+
+test result: FAILED. 40 passed;
+1 failed; finished in 2.03s
+
+error: test failed, to rerun pass
+`-p mphant-render --test svg`</pre>
+    </div>
+    <div class="fg3" style="font-size:13px;line-height:18px">The last 64 KB. Earlier output was cut.</div>
+  </div>
+  {{part:bottom}}
+</div>

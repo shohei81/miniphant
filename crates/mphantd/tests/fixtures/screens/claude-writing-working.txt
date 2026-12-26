@@ -1,0 +1,37 @@
+# Claude Code 2.1.354: writes its answer to a prompt with a blank line
+reads Insert, input 24-27
+holds ["Opus 5.6",{"about":["auto mode on"],"activity":"Germinating… 2s · ↓ 13 tokens"}]
+cursor 25 2 default hidden
+alternate false
+title ◐ Claude Code
+bands 5=0 15=0 16=0 17=0
+writes nothing
+---
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/mph-ht/work
+
+
+❯ hi
+
+⏺ Hi there. This is bold.
+
+  1. one
+  2. two
+  3. three
+
+✻ Churned for 0s · done 7:39 PM
+
+❯ go slow
+
+  second part
+
+⏺
+
+✢ Germinating… (2s · ↓ 13 tokens)
+  ⎿  Tip: Use /permissions to pre-approve and pre-deny bash, edit, and MCP tools
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents              ◐ medium · /effort

@@ -1,8 +1,9 @@
-import LayoutRules
 import MphantFFI
 import SwiftUI
 
 // One implementation of each piece of docs/visual-design.md, used everywhere.
+
+// MARK: - Marks
 
 /// What a row's one trailing slot holds: the first that applies.
 enum Mark: Equatable {
@@ -15,16 +16,16 @@ enum Mark: Equatable {
 
     var label: String {
         switch self {
-        case .working: "working"
-        case .attention: "waits for you"
-        case .unseen: "finished"
+        case .working: String(localized: "working")
+        case .attention: String(localized: "waits for you")
+        case .unseen: String(localized: "finished")
         case .age, .none: ""
         }
     }
 
-    /// The mark of a session in `status`, else the age of its last activity.
+    /// The mark of a session by its status, else the age of its last activity.
     static func of(_ session: Session, now: Date = .now) -> Mark {
-        switch session.state {
+        switch session.status {
         case .working: .working
         case .blocked: .attention
         case .done: .unseen
@@ -35,21 +36,45 @@ enum Mark: Equatable {
     /// The age of something last active at `activeAt` (Unix seconds).
     static func age(_ activeAt: UInt64?, now: Date = .now) -> Mark {
         guard let activeAt else { return .none }
-        return .age(Age.text(seconds: now.timeIntervalSince1970 - Double(activeAt)))
+        return .age(ageText(seconds: now.timeIntervalSince1970 - Double(activeAt)))
     }
 }
 
+/// How long ago something was, in one short unit.
+func ageText(seconds: Double) -> String {
+    let minutes = Int(max(seconds, 0)) / 60
+    return switch minutes {
+    case 0: String(localized: "now")
+    case ..<60: String(localized: "\(minutes) min")
+    case ..<(24 * 60): String(localized: "\(minutes / 60) h")
+    case ..<(7 * 24 * 60): String(localized: "\(minutes / (24 * 60)) d")
+    default: String(localized: "\(minutes / (7 * 24 * 60)) w")
+    }
+}
+
+/// A turning ring, the one thing that moves.
 struct Spinner: View {
+    var size: CGFloat = 14
+    @Environment(\.accessibilityReduceMotion) private var still
+
     var body: some View {
-        ProgressView()
-            .controlSize(.small)
-            .tint(Theme.ink)
-            .accessibilityLabel("Working")
+        TimelineView(.animation(paused: still)) { context in
+            let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9)
+            ZStack {
+                Circle().stroke(Theme.fillPressed, lineWidth: 1.75)
+                Circle().trim(from: 0, to: 0.27)
+                    .stroke(Theme.secondary, style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
+                    .rotationEffect(.degrees(turn / 0.9 * 360))
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityElement()
+        .accessibilityLabel("Working")
     }
 }
 
 struct Dot: View {
-    var color: Color = Theme.ink
+    var color = Theme.ink
 
     var body: some View {
         Circle().fill(color).frame(width: Size.dot, height: Size.dot)
@@ -65,63 +90,134 @@ struct MarkView: View {
             case .working: Spinner()
             case .attention: Dot(color: Theme.attention)
             case .unseen: Dot()
-            case .age(let text): Text(text).font(.caption13).foregroundStyle(Theme.tertiary)
-            case .none: Color.clear
+            case .age(let text): Text(text).type(.caption).foregroundStyle(Theme.tertiary)
+            case .none: Color.clear.frame(height: 1)
             }
         }
-        .frame(width: Size.slot, alignment: .trailing)
+        .frame(minWidth: Size.slot, alignment: .trailing)
     }
 }
 
-/// One line: the name and one trailing slot. 52 tall in every state.
+/// An agent's mark on a square of its own, at the head of a session's row.
+struct AgentTile: View {
+    let agent: String?
+
+    var body: some View {
+        AgentMark(agent: agent, size: 20)
+            .foregroundStyle(Theme.ink)
+            .frame(minWidth: Size.tile, minHeight: Size.tile)
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Radius.field))
+    }
+}
+
+/// A large icon on a tile, over what a page or a card is about.
+struct Badge: View {
+    let symbol: Symbol
+    let size: CGFloat
+    var color = Theme.ink
+
+    var body: some View {
+        Icon(symbol, size: size / 2)
+            .foregroundStyle(color)
+            .frame(minWidth: size, minHeight: size)
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Radius.panel))
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Rows
+
+/// The name, one trailing slot, and what else is known on a second line,
+/// after an icon where there is one.
 struct Row: View {
+    var symbol: Symbol?
     let name: String
-    let mark: Mark
+    var detail: String?
+    var note: String?
 
     var body: some View {
         HStack(spacing: Space.x12) {
-            Text(name)
-                .font(.content)
-                .foregroundStyle(Theme.ink)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            if let symbol { Icon(symbol).foregroundStyle(Theme.secondary) }
+            VStack(alignment: .leading, spacing: Space.x2) {
+                Text(verbatim: name).type(.content).foregroundStyle(Theme.ink)
+                    .truncationMode(.middle)
+                if let detail {
+                    Text(verbatim: detail).type(.caption).foregroundStyle(Theme.secondary)
+                        .truncationMode(.head)
+                }
+            }
+            .lineLimit(1)
             Spacer(minLength: 0)
-            MarkView(mark: mark)
+            if let note {
+                Text(verbatim: note).type(.caption).foregroundStyle(Theme.tertiary)
+            }
         }
+        .padding(.vertical, Space.x8)
         .frame(minHeight: Size.row)
         .padding(.horizontal, Space.x16)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityValue(mark.label)
     }
 }
 
-/// A section header in the lists: tertiary, shown only when more than one
-/// machine is paired; `name · offline` for a machine that is not connected.
-struct SectionHeader: View {
+/// The name of a group of cards or rows, quiet, above it.
+struct SectionHeader<Trailing: View>: View {
     let text: String
+    @ViewBuilder let trailing: Trailing
 
     var body: some View {
-        Text(text)
-            .font(.caption13)
-            .foregroundStyle(Theme.tertiary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Space.x16)
-            .padding(.top, Space.x16)
-            .padding(.bottom, Space.x4)
+        HStack(spacing: Space.x8) {
+            Text(verbatim: text).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            trailing
+        }
+        .type(.caption)
+        .foregroundStyle(Theme.secondary)
+    }
+}
+
+extension SectionHeader where Trailing == EmptyView {
+    init(_ text: String) {
+        self.init(text: text) { EmptyView() }
     }
 }
 
 /// An empty list: one short line of secondary text.
 struct EmptyLine: View {
-    let text: String
+    let text: LocalizedStringResource
 
     var body: some View {
         Text(text)
-            .font(.control)
+            .type(.control)
             .foregroundStyle(Theme.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(Space.x16)
+    }
+}
+
+/// A page with nothing on it yet: what is missing, and what to do about it.
+struct EmptyPage<Actions: View>: View {
+    let symbol: Symbol
+    let title: LocalizedStringResource
+    var detail: String?
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        VStack(spacing: Space.x12) {
+            Icon(symbol, size: 40).foregroundStyle(Theme.tertiary).padding(.bottom, Space.x4)
+            VStack(spacing: Space.x6) {
+                Text(title).type(.headline).foregroundStyle(Theme.ink)
+                if let detail {
+                    Text(verbatim: detail).type(.detail).foregroundStyle(Theme.secondary)
+                        .padding(.horizontal, Space.x12)
+                }
+            }
+            .multilineTextAlignment(.center)
+            actions.padding(.top, Space.x4)
+        }
+        .padding(.horizontal, Space.x16)
+        .padding(.bottom, 40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -131,34 +227,53 @@ struct ErrorLine: View {
 
     var body: some View {
         Text(text)
-            .font(.control)
+            .type(.control)
             .foregroundStyle(Theme.danger)
             .frame(maxWidth: .infinity, alignment: .leading)
             .textSelection(.enabled)
     }
 }
 
-/// Exact text on a fill: an approval's input, a code block, a command.
+/// A spinner leading the line it belongs to.
+struct LoadingLine: View {
+    private let text: Text
+
+    init(text: LocalizedStringResource) { self.text = Text(text) }
+
+    /// What a program says it does, in its own words.
+    init(verbatim: String) { text = Text(verbatim: verbatim) }
+
+    var body: some View {
+        HStack(spacing: Space.x8) {
+            Spinner()
+            text.type(.control).foregroundStyle(Theme.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Exact text on a surface of its own, such as a command or an error in a
+/// program's words.
 struct Well: View {
     let text: String
-    /// For text a machine wrote, such as an error: its lines wrap at the
-    /// well's width instead of scrolling sideways.
+    /// Its lines wrap at the well's width instead of scrolling sideways.
     var wraps = false
 
     var body: some View {
-        if wraps {
-            line.frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Radius.control))
-        } else {
-            ScrollView(.horizontal, showsIndicators: false) { line }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Radius.control))
+        Group {
+            if wraps {
+                line
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) { line }
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.code, in: RoundedRectangle(cornerRadius: Radius.control))
     }
 
     private var line: some View {
-        Text(text)
-            .font(.code)
+        Text(verbatim: text)
+            .type(.mono)
             .foregroundStyle(Theme.ink)
             .textSelection(.enabled)
             .padding(.horizontal, Space.x12)
@@ -166,120 +281,462 @@ struct Well: View {
     }
 }
 
-/// A hairline card with radius 20: approvals, questions.
-struct Card<Content: View>: View {
-    @ViewBuilder let content: Content
+// MARK: - Panels and cards
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.x12) { content }
-            .padding(Space.x16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(RoundedRectangle(cornerRadius: Radius.card).stroke(Theme.line, lineWidth: 1))
+private struct Panel: ViewModifier {
+    let surface: Theme.Token
+    let floats: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.panel)
+        content.clipShape(shape)
+            // Of the surface alone, or every word on it had a shadow too.
+            .background {
+                shape.fill(surface)
+                    .shadow(color: floats ? Theme.shadow(scheme) : .clear, radius: 12, y: 4)
+            }
+            .overlay(shape.stroke(Theme.line, lineWidth: Size.hairline))
     }
 }
 
-struct CardTitle: View {
-    let title: String
-    let detail: String
+extension View {
+    /// The one kind of panel: raised, a hairline around it, and a shadow only
+    /// where it floats over other content.
+    func panel(_ surface: Theme.Token = Theme.raised, floats: Bool = false) -> some View {
+        modifier(Panel(surface: surface, floats: floats))
+    }
+}
+
+/// A card of rows, split by hairlines that begin where the rows' words do.
+/// Each row draws the one under itself; the last one's falls outside the
+/// card and is cut off.
+struct CardGroup<Content: View>: View {
+    @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.x2) {
-            Text(title).font(.title14).foregroundStyle(Theme.ink)
-            Text(detail).font(.caption13).foregroundStyle(Theme.secondary)
+        VStack(spacing: 0) { content }
+            .padding(.bottom, -Size.hairline)
+            .panel(Theme.card)
+    }
+}
+
+/// A row of a card: an icon, what it is, a second line where there is more
+/// to say, and one control or value at the right.
+struct CardRow<Control: View>: View {
+    var symbol: Symbol?
+    let title: String
+    var detail: String?
+    /// It ends or removes something.
+    var destructive = false
+    @ViewBuilder let control: Control
+
+    var body: some View {
+        HStack(spacing: Space.x14) {
+            if let symbol {
+                Icon(symbol).foregroundStyle(destructive ? Theme.danger : Theme.secondary)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: title).type(.content).foregroundStyle(destructive ? Theme.danger : Theme.ink)
+                if let detail {
+                    Text(verbatim: detail).type(.caption).foregroundStyle(Theme.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            control
+        }
+        .padding(.vertical, 9)
+        .frame(minHeight: Size.row)
+        .overlay(alignment: .bottom) {
+            Hairline().padding(.leading, symbol == nil ? 0 : 20 + Space.x14)
+                .padding(.trailing, -Space.x14)
+        }
+        .padding(.leading, Space.x16)
+        .padding(.trailing, Space.x14)
+        .contentShape(Rectangle())
+    }
+}
+
+extension CardRow where Control == EmptyView {
+    init(symbol: Symbol? = nil, title: String, detail: String? = nil, destructive: Bool = false) {
+        self.init(symbol: symbol, title: title, detail: detail, destructive: destructive) {
+            EmptyView()
         }
     }
 }
 
-/// Rounded-rectangle buttons, 44 tall, radius 12, label 14 medium.
-struct PillStyle: ButtonStyle {
-    enum Kind {
-        case standard, primary, danger, plain
-    }
+/// The value of a row that leads to a page of its own, and the sign that it
+/// does.
+struct Leads: View {
+    var value: String?
 
-    var kind = Kind.standard
-    var fullWidth = false
+    var body: some View {
+        HStack(spacing: Space.x6) {
+            if let value {
+                Text(verbatim: value).type(.detail).foregroundStyle(Theme.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            Icon(.chevronRight, size: 18).foregroundStyle(Theme.tertiary)
+        }
+    }
+}
+
+/// The check on the row that is chosen among a few.
+struct Chosen: View {
+    let chosen: Bool
+
+    var body: some View {
+        Icon(.check).foregroundStyle(Theme.accent).opacity(chosen ? 1 : 0)
+    }
+}
+
+/// A row of a card that can be pressed.
+struct CardButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.controlMedium)
-            .lineLimit(1)
-            .foregroundStyle(foreground)
-            .padding(.horizontal, Space.x16)
-            .frame(minHeight: Size.button)
-            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .opacity(enabled ? 1 : 0.5)
+            .background(configuration.isPressed ? Theme.fillPressed : Theme.clear)
+    }
+}
+
+/// A row in a panel: the panel's own surface until it is pressed.
+struct RowStyle: ButtonStyle {
+    /// It is what Return would take.
+    var chosen = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, Space.x10)
+            .frame(minHeight: Size.row)
             .background(
-                background(configuration.isPressed),
-                in: RoundedRectangle(cornerRadius: Radius.control)
+                configuration.isPressed || chosen ? Theme.fillPressed : Theme.clear,
+                in: RoundedRectangle(cornerRadius: Radius.field)
             )
             .opacity(enabled ? 1 : 0.5)
-            .contentShape(RoundedRectangle(cornerRadius: Radius.control))
+            .contentShape(Rectangle())
+    }
+}
+
+/// A page of cards that scrolls.
+struct CardPage<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.x20) { content }
+                .padding(.horizontal, Space.x16)
+                .padding(.top, Space.x8)
+                .padding(.bottom, Space.x24)
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+}
+
+/// Cards under a quiet name, and under them what there is to know about them.
+struct CardSection<Content: View>: View {
+    var title: String?
+    var footer: String?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.x8) {
+            if let title { SectionHeader(title).padding(.horizontal, Space.x16) }
+            content
+            if let footer {
+                Text(verbatim: footer).type(.caption).foregroundStyle(Theme.secondary)
+                    .padding(.horizontal, Space.x16)
+            }
+        }
+    }
+}
+
+// MARK: - Controls
+
+/// Rounded-rectangle buttons, 48 tall, or small beside something.
+struct PillStyle: ButtonStyle {
+    enum Kind {
+        case standard, primary, danger
     }
 
-    private var foreground: Color {
-        switch kind {
+    var kind = Kind.standard
+    var height = Size.button
+    var fullWidth = true
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .type(height < Size.field ? .controlStrong : .button)
+            .multilineTextAlignment(.center)
+            .foregroundStyle(foreground)
+            .padding(.horizontal, height < Size.field ? Space.x12 : Space.x16)
+            .padding(.vertical, Space.x6)
+            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: height)
+            .background(
+                background(configuration.isPressed),
+                in: RoundedRectangle(cornerRadius: Radius.field)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: Radius.field))
+    }
+
+    private var foreground: Theme.Token {
+        guard enabled else { return Theme.tertiary }
+        return switch kind {
         case .standard: Theme.ink
-        case .primary: Theme.onInk
-        case .danger: .white
-        case .plain: Theme.secondary
+        case .primary: Theme.onAccent
+        case .danger: Theme.danger
         }
     }
 
-    private func background(_ pressed: Bool) -> Color {
-        switch kind {
-        case .standard: pressed ? Theme.fillPressed : Theme.fill
-        case .primary: pressed ? Theme.ink.opacity(0.85) : Theme.ink
-        case .danger: pressed ? Theme.danger.opacity(0.85) : Theme.danger
-        case .plain: pressed ? Theme.fill : .clear
-        }
+    private func background(_ pressed: Bool) -> some ShapeStyle {
+        kind == .primary && enabled
+            ? Theme.accent.opacity(pressed ? 0.85 : 1)
+            : (pressed ? Theme.fillPressed : Theme.fill).opacity(1)
     }
 }
 
 extension ButtonStyle where Self == PillStyle {
     static var pill: PillStyle { PillStyle() }
-    static func pill(_ kind: PillStyle.Kind, fullWidth: Bool = false) -> PillStyle {
-        PillStyle(kind: kind, fullWidth: fullWidth)
+    static func pill(_ kind: PillStyle.Kind, height: CGFloat = Size.button) -> PillStyle {
+        PillStyle(kind: kind, height: height)
     }
+    /// As wide as its words, beside something else.
+    static var smallPill: PillStyle { PillStyle(height: Size.smallButton, fullWidth: false) }
 }
 
-/// The two-line title of a pushed screen: the name, then its details.
-struct TwoLineTitle: View {
-    let name: String
-    let detail: String
+extension ButtonStyle where Self == CardButtonStyle {
+    static var cardRow: CardButtonStyle { CardButtonStyle() }
+}
+
+/// Icons side by side on one capsule: what a page's header holds at its ends.
+struct Capsules<Content: View>: View {
+    @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(spacing: 0) {
-            Text(name).font(.title14).foregroundStyle(Theme.ink).lineLimit(1)
-            Text(detail).font(.caption13).foregroundStyle(Theme.secondary).lineLimit(1)
-                .truncationMode(.tail)
-        }
-        .accessibilityElement(children: .combine)
+        HStack(spacing: -Space.x2) { content }
+            .background(Theme.fill, in: Capsule())
     }
 }
 
-/// Text tabs; the selected one on a fill, radius 12, medium weight, 36 tall.
-struct TextTabs<Value: Hashable>: View {
-    let tabs: [(value: Value, label: String)]
+/// An icon to press, as large as a finger needs.
+struct IconButton: View {
+    let symbol: Symbol
+    let label: LocalizedStringKey
+    var size: CGFloat = 22
+    let action: () -> Void
+
+    init(_ symbol: Symbol, _ label: LocalizedStringKey, size: CGFloat = 22, action: @escaping () -> Void) {
+        self.symbol = symbol
+        self.label = label
+        self.size = size
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) { IconSpot(symbol: symbol, size: size) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+    }
+}
+
+/// The icon of a button or a menu in the place a finger needs.
+struct IconSpot: View {
+    let symbol: Symbol
+    var size: CGFloat = 22
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Icon(symbol, size: size)
+            .foregroundStyle(enabled ? Theme.ink : Theme.tertiary)
+            .frame(width: Size.iconButton, height: Size.iconButton)
+            .contentShape(Rectangle())
+    }
+}
+
+/// A choice between two or three things that fill the page below it.
+struct Segments<Value: Hashable>: View {
+    let options: [(value: Value, label: String)]
     @Binding var selection: Value
 
     var body: some View {
-        HStack(spacing: Space.x4) {
-            ForEach(tabs, id: \.value) { tab in
-                let selected = tab.value == selection
-                Button(tab.label) { selection = tab.value }
-                    .font(selected ? .controlMedium : .control)
-                    .foregroundStyle(selected ? Theme.ink : Theme.secondary)
-                    .frame(maxWidth: .infinity, minHeight: Size.tab)
-                    .background(
-                        selected ? Theme.fill : .clear,
-                        in: RoundedRectangle(cornerRadius: Radius.control)
-                    )
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+        HStack(spacing: 0) {
+            ForEach(options, id: \.value) { option in
+                let selected = option.value == selection
+                Button {
+                    selection = option.value
+                } label: {
+                    Text(verbatim: option.label)
+                        .type(selected ? .controlStrong : .control)
+                        .lineLimit(1)
+                        .foregroundStyle(selected ? Theme.ink : Theme.secondary)
+                        .frame(maxWidth: .infinity, minHeight: Size.control)
+                        .background(
+                            selected ? Theme.fillPressed : Theme.clear,
+                            in: RoundedRectangle(cornerRadius: Radius.control)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(.horizontal, Space.x16)
-        .padding(.vertical, Space.x8)
+        .padding(Space.x4)
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Radius.field))
+        .sensoryFeedback(.selection, trigger: selection)
+    }
+}
+
+/// What narrows a list, outlined until it is chosen.
+struct ChipLabel: View {
+    var label: String?
+    var symbol: Symbol?
+    var leads: Symbol?
+    let selected: Bool
+
+    var body: some View {
+        HStack(spacing: Space.x6) {
+            if let symbol { Icon(symbol, size: 16) }
+            if let label { Text(verbatim: label).type(selected ? .controlStrong : .control).lineLimit(1) }
+            if let leads { Icon(leads, size: 14) }
+        }
+        .foregroundStyle(selected ? Theme.ink : Theme.secondary)
+        .padding(.horizontal, label == nil ? Space.x10 : Space.x12)
+        .frame(minHeight: Size.control)
+        .background(selected ? Theme.fill : Theme.clear, in: Capsule())
+        .overlay(Capsule().strokeBorder(selected ? Theme.clear : Theme.line, lineWidth: 1))
+        // As tall as a finger needs, drawn or not.
+        .padding(.vertical, Space.x6)
+        .contentShape(Rectangle())
+        .padding(.vertical, -Space.x6)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct Chip: View {
+    let label: String
+    var symbol: Symbol?
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { ChipLabel(label: label, symbol: symbol, selected: selected) }
+            .buttonStyle(.plain)
+    }
+}
+
+/// A one-line field on a fill, with a glass when it searches and a cross to
+/// empty it.
+struct FieldBox: View {
+    let placeholder: LocalizedStringResource
+    @Binding var text: String
+    var searches = false
+    var submit: () -> Void = {}
+
+    var body: some View {
+        HStack(spacing: Space.x10) {
+            if searches { Icon(.search, size: 18).foregroundStyle(Theme.tertiary) }
+            TextField(text: $text) { Text(placeholder).foregroundStyle(Theme.tertiary) }
+                .type(.content)
+                .foregroundStyle(Theme.ink)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(searches ? .search : .done)
+                .onSubmit(submit)
+            if searches, !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Icon(.x, size: 16).foregroundStyle(Theme.tertiary)
+                        .frame(width: 28, height: Size.field).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear")
+            }
+        }
+        .padding(.horizontal, Space.x12)
+        .frame(minHeight: Size.field)
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Radius.field))
+    }
+}
+
+/// A field of a form, its name quiet above it.
+struct LabelledField<Field: View>: View {
+    let label: LocalizedStringKey
+    @ViewBuilder let field: Field
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.x6) {
+            Text(label).type(.caption).foregroundStyle(Theme.secondary).accessibilityHidden(true)
+            field
+                .accessibilityLabel(label)
+                .type(.content)
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, Space.x12)
+                .frame(minHeight: Size.field)
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Radius.field))
+        }
+    }
+}
+
+/// A switch in the app's accent.
+struct Switch: View {
+    let label: String
+    @Binding var isOn: Bool
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        Toggle(isOn: $isOn) { Text(verbatim: label) }
+            .labelsHidden()
+            .tint(Color(hex: palette.accent))
+    }
+}
+
+struct CopyButton: View {
+    let text: String
+    var label: LocalizedStringKey = "Copy"
+    @ViewState private var copied = false
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = text
+            copied = true
+        } label: {
+            HStack(spacing: Space.x6) {
+                Icon(copied ? .check : .copy, size: 16)
+                Text(copied ? "Copied" : label)
+            }
+            .frame(minHeight: Size.control)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.success, trigger: copied) { _, now in now }
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(2))
+            copied = false
+        }
+    }
+}
+
+/// `+N −N`, for a file, a step or a whole tree.
+struct Counts: View {
+    let added: UInt32
+    let removed: UInt32
+
+    var body: some View {
+        HStack(spacing: Space.x4) {
+            if added > 0 || removed == 0 {
+                Text(verbatim: "+\(added)").foregroundStyle(Theme.addedText)
+            }
+            if removed > 0 { Text(verbatim: "−\(removed)").foregroundStyle(Theme.removedText) }
+        }
+        .type(.caption)
+        .monospacedDigit()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(Int(added)) added, \(Int(removed)) removed")
     }
 }
 
@@ -290,11 +747,142 @@ struct Hairline: View {
     }
 }
 
-extension View {
-    /// The screen's surface under a navigation bar of the same colour.
-    func screen() -> some View {
-        background(Theme.background)
-            .toolbarBackground(Theme.background, for: .navigationBar)
+/// The arrow back to where the page came from, or the cross that leaves it.
+struct BackButton: View {
+    var symbol = Symbol.chevronLeft
+    /// Where it leads when that is not the page before.
+    var goBack: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Capsules { IconButton(symbol, "Back") { if let goBack { goBack() } else { dismiss() } } }
+    }
+}
+
+/// The app's own arrow in place of the system's switches the swipe from the
+/// edge off with it; this switches it on again.
+private struct SwipesBack: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    final class Controller: UIViewController, UIGestureRecognizerDelegate {
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            navigationController?.interactivePopGestureRecognizer?.delegate = self
+        }
+
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            // On the first page there is nowhere to go, and trying hangs.
+            (navigationController?.viewControllers.count ?? 0) > 1
+        }
+
+        /// Not only once nothing below wants the touch any more.
+        func gestureRecognizer(
+            _ gesture: UIGestureRecognizer,
+            shouldBeRequiredToFailBy other: UIGestureRecognizer
+        ) -> Bool { true }
+    }
+}
+
+private struct Page<Title: View>: ViewModifier {
+    /// `nil` on the first pages.
+    let back: Symbol?
+    let goBack: (() -> Void)?
+    let title: Title
+    @Environment(\.palette) private var palette
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { Rectangle().fill(Theme.background).ignoresSafeArea() }
+            .background { SwipesBack().frame(width: 0, height: 0).accessibilityHidden(true) }
+            .toolbarBackground(Color(hex: palette.background), for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden()
+            .toolbar {
+                if let back { HeaderItem(.topBarLeading) { BackButton(symbol: back, goBack: goBack) } }
+                ToolbarItem(placement: .principal) { title }
+            }
+    }
+}
+
+extension View {
+    /// A page on the app's ground, under a header of the same colour.
+    func page<Title: View>(
+        back: Symbol? = .chevronLeft, goBack: (() -> Void)? = nil, @ViewBuilder title: () -> Title
+    ) -> some View {
+        modifier(Page(back: back, goBack: goBack, title: title()))
+    }
+
+    func page(_ title: String, detail: String? = nil, back: Symbol? = .chevronLeft) -> some View {
+        page(back: back) { PageTitle(name: title, detail: detail) }
+    }
+}
+
+/// What a page shows and, under it, of what; an agent's mark before a
+/// session's name.
+struct PageTitle: View {
+    /// `.some(nil)` is a shell's.
+    var agent: String??
+    let name: String
+    var detail: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: Space.x6) {
+                if let agent { AgentMark(agent: agent, size: 16) }
+                Text(verbatim: name).type(.title)
+            }
+            .foregroundStyle(Theme.ink)
+            if let detail {
+                Text(verbatim: detail).type(.caption).foregroundStyle(Theme.secondary)
+            }
+        }
+        .lineLimit(1)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// What a page's header holds at one of its ends, on a surface of its own:
+/// newer systems would put another one under it.
+struct HeaderItem<Content: View>: ToolbarContent {
+    let placement: ToolbarItemPlacement
+    let content: Content
+
+    init(_ placement: ToolbarItemPlacement, @ViewBuilder content: () -> Content) {
+        self.placement = placement
+        self.content = content()
+    }
+
+    var body: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: placement) { content }.sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: placement) { content }
+        }
+    }
+}
+
+extension View {
+    /// A menu's label as it is drawn, without the room and the tint a button
+    /// of the system's puts around it.
+    func plainMenu() -> some View { menuStyle(.button).buttonStyle(.plain) }
+}
+
+/// The one thing a page is for, at its bottom, where a thumb is.
+struct BottomButton<Label: View>: View {
+    var kind = PillStyle.Kind.primary
+    let action: () -> Void
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        Button(action: action) { HStack(spacing: Space.x8) { label } }
+            .buttonStyle(.pill(kind))
+            .padding(.horizontal, Space.x16)
+            .padding(.vertical, Space.x8)
+            .background(Theme.background)
     }
 }

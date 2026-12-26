@@ -1,0 +1,38 @@
+# Claude Code 2.1.354: writes its answer, with another prompt queued
+reads Insert, input 25-28
+holds [null,{"about":["auto mode on"],"activity":"Germinating… 3s · ↓ 18 tokens"}]
+cursor 26 2 default hidden faint
+alternate false
+title ◑ Claude Code
+bands 3=0 13=0 14=0 15=0 19=0
+writes nothing
+---
+ ▝▝   ▝▝   /private/tmp/mph-ht/work
+
+
+❯ hi
+
+⏺ Hi there. This is bold.
+
+  1. one
+  2. two
+  3. three
+
+✻ Churned for 0s · done 7:39 PM
+
+❯ go slow
+
+  second part
+
+⏺
+
+❯ later
+  ⎿  Queued · ctrl+enter to send now
+
+✻ Germinating… (3s · ↓ 18 tokens)
+  ⎿  Tip: Use /permissions to pre-approve and pre-deny bash, edit, and MCP tools
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Press up to edit queued messages
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle)                             ◐ medium · /effort

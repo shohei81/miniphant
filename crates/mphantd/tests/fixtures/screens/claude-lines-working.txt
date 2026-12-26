@@ -1,0 +1,38 @@
+# Claude Code 2.1.354: writes a long answer
+reads Insert, input 25-28
+holds [null,{"about":["auto mode on"]}]
+cursor 26 2 default hidden
+alternate false
+title ◐ Claude Code
+bands 6=0
+writes 8-22
+---
+  1. one
+  2. two
+  3. three
+
+✻ Baked for 0s · done 7:42 PM
+
+❯ go lines
+
+⏺ Line 1 of it.
+
+  Line 2 of it.
+
+  Line 3 of it.
+
+  Line 4 of it.
+
+  Line 5 of it.
+
+  Line 6 of it.
+
+  Line 7 of it.
+
+  Line 8 of it.
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents              ◐ medium · /effort

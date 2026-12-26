@@ -4,10 +4,10 @@
 #   flatpak-builder --user --install-deps-from=flathub --repo=repo build linux/dev.miniphant.Miniphant.yml
 #   flatpak build-bundle repo Miniphant.flatpak dev.miniphant.Miniphant
 #
-# The hub and `mph` are not in it: the hub runs coding agents and harnesses
-# of the machine it is on, as a service of its own (packaging/install.sh).
-# The app reaches the hub and herdr of this computer outside the sandbox,
-# through `flatpak-spawn --host`.
+# The hub and `mph` are not in it: the hub runs the coding agents of the
+# machine it is on, as a service of its own (packaging/install.sh). The app
+# pairs with the hub of this computer outside the sandbox, through
+# `flatpak-spawn --host`.
 id: dev.miniphant.Miniphant
 runtime: org.gnome.Platform
 runtime-version: "51"
@@ -20,14 +20,21 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
-  # The hubs the app is paired with.
+  # The hubs of other machines, and looking for those nearby.
   - --share=network
-  # Calls: the microphone and the speaker.
+  # Machines of ~/.ssh/config: ssh runs here with the user's agent, and
+  # shares the connection a terminal on the host has signed in with.
+  - --socket=ssh-auth
+  - --filesystem=xdg-run/mph:create
+  # The sounds the user chose for a session that waits or is done.
   - --socket=pulseaudio
-  # herdr (a local session's terminal) and mphd (pairing with the hub on
-  # this computer) run on the host. Pairing links go to the keyring and
-  # notifications to the desktop through their portals, which need no
-  # permission.
+  # Those sounds' files, and Ghostty's key bindings.
+  - --filesystem=home:ro
+  # The configuration file, shared with everything outside the sandbox.
+  - --filesystem=xdg-config/miniphant:create
+  # mphd (the hub on this computer) and the user's editor run on the host.
+  # Logins go to the keyring and notifications to the
+  # desktop through their portals, which need no permission.
   - --talk-name=org.freedesktop.Flatpak
 modules:
   # The terminal widget for GTK 4; the runtime has none.
@@ -49,6 +56,10 @@ modules:
       - install -Dm644 linux/data/dev.miniphant.Miniphant.desktop -t /app/share/applications
       - install -Dm644 linux/data/dev.miniphant.Miniphant.metainfo.xml -t /app/share/metainfo
       - install -Dm644 linux/data/dev.miniphant.Miniphant.png -t /app/share/icons/hicolor/512x512/apps
+      # What is no crate, then the crates; for most of these it is the Apache
+      # License, in LICENSE.
+      - install -Dm644 LICENSE packaging/linux/THIRD_PARTY_NOTICES.txt -t /app/share/licenses/dev.miniphant.Miniphant
+      - python3 packaging/notices.py linux $FLATPAK_ARCH >>/app/share/licenses/dev.miniphant.Miniphant/THIRD_PARTY_NOTICES.txt
     sources:
       # The app and the client crates it builds on.
       - type: dir

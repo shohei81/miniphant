@@ -1,0 +1,37 @@
+# Claude Code 2.1.354: the menu of files under @
+reads Insert, input 5-14 open
+holds ["Opus 5.6",{"text":"@n"}]
+cursor 6 4 default hidden
+alternate false
+title ✳ Claude Code
+---
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/mph-ht/work
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ @n
+────────────────────────────────────────────────────────────────────────────────────────────────────
+    + notes.txt
+    * general-purpose (agent)     General-purpose agent for researching complex questions, se…
+    * Plan (agent)                Software architect agent for designing implementation plans…
+    * statusline-setup (agent)    Use this agent to configure the user's Claude Code status l…
+    * claude (agent)              Catch-all for any task that doesn't fit a more specific age…
+    * Explore (agent)             Fast read-only search agent for locating code. Use it to fi…
+    * claude-code-guide (agent)   Use this agent when the user asks questions ("Can Claude...…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

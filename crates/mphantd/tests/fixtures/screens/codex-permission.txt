@@ -1,0 +1,37 @@
+# codex-cli 0.178.0: asks whether it may run a command
+reads Plain, input 16-29 dialog
+holds [null,null]
+cursor 29 99 bar hidden
+alternate true
+title [ . ] Action Required | go slow | work
+---
+› hello
+• Hi there. This is bold.
+
+  1. one
+  2. two
+  3. three
+
+  Worked for <1s • 17:24
+
+
+› run it
+
+
+    ▸ Running touch /tmp/mph-ht/work/made.txt
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Make a file?
+
+  $ touch /tmp/mph-ht/work/made.txt
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `touch /tmp/mph-ht/work/made.txt` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

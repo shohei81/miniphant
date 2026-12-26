@@ -1,0 +1,40 @@
+# Claude Code 2.1.354: asks whether it may change a file
+reads Plain, input 17-32 dialog
+holds [null,null]
+cursor 27 1 default hidden
+alternate false
+title ✳ Claude Code
+---
+ ▝▝   ▝▝   /private/tmp/ht3/work
+
+
+❯ hi
+
+⏺ Hi there. This is bold.
+
+  1. one
+  2. two
+  3. three
+
+✻ Crunched for 0s · done 10:00 PM
+
+❯ edit it
+
+⏺ Write(new.txt)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Create file
+ new.txt
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  1 one
+  2 two
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to create new.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this
+      session (shift+tab)
+   3. No
+
+ tab to amend · esc to cancel

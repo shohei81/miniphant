@@ -15,21 +15,32 @@ name = "miniphant"
 path = "src/main.rs"
 
 [dependencies]
-mphant-client = { path = "../crates/mphant-client" }
+mphant-client = { path = "../crates/mphant-client", features = ["nearby", "openssh"] }
+mphant-desk = { path = "../crates/mphant-desk" }
 mphant-protocol = { path = "../crates/mphant-protocol" }
+mphant-render = { path = "../crates/mphant-render" }
+# Only what a terminal shows and how keys are written to it.
+mphant-term = { path = "../crates/mphant-term", default-features = false }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_18"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
-vte = { package = "vte4", version = "0.10" }
+vte = { package = "vte4", version = "0.10", features = ["v0_80"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "time", "sync", "macros"] }
 async-channel = "2.5.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 oo7 = { version = "0.7", default-features = false, features = ["tokio", "native_crypto"] }
-libpulse-binding = "2.30"
-libpulse-simple-binding = "2.29"
 pulldown-cmark = { version = "0.13", default-features = false }
 qrcode = { version = "0.15", default-features = false }
 getrandom = "0.4"
+unicode-segmentation = "1"
+unicode-width = "0.2"
 
 [build-dependencies]
 glib-build-tools = "0.22"
+
+# As in the repository's workspace.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

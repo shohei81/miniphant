@@ -1,0 +1,1013 @@
+//! The state both apps draw, and what changes it.
+
+mod compose;
+mod connect;
+mod keys;
+mod pick;
+mod read;
+mod run;
+mod show;
+mod talk;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::{self, Config, Options};
+use crate::key::Key;
+use crate::keymap::Keymap;
+use crate::layout::{HEAD, Layout, Space};
+use crate::pending::Commands;
+use crate::picker::Picker;
+use crate::reader::{Reader, Search};
+use crate::{
+    AgentCommand, Block, CommandInfo, Effect, Found, JoinRequest, Line, Machine, Message, Nearby,
+    Position, Question, Response, SessionInfo, SessionRef, SshHost, StartOptions, Status,
+    StepDetail, Target, TerminalInfo, Text, Typing, View, WindowId,
+};
+use compose::{Draft, SavedDraft};
+use connect::{Adding, Invite};
+use keys::{Hold, Sequence};
+
+/// How long an error stays at least, however fast the user types on.
+const ERROR_STAYS: Duration = Duration::from_secs(4);
+/// How long a command that ends work can be confirmed.
+const CONFIRM: Duration = Duration::from_secs(5);
+
+/// One app window's worth of tabs, windows and keys.
+pub struct Desk {
+    layout: Layout,
+    /// What each window of the layout shows.
+    panes: HashMap<WindowId, Pane>,
+    config: Config,
+    /// From the terminal's configuration.
+    always: Vec<(Key, String)>,
+    keymap: Keymap,
+    japanese: bool,
+    /// Keys are drawn as on a Mac.
+    mac: bool,
+
+    machines: Vec<Machine>,
+    start_options: HashMap<String, StartOptions>,
+    terminals: HashMap<SessionRef, Terminal>,
+    blocks: HashMap<SessionRef, Vec<Block>>,
+    /// What was read of single steps.
+    details: HashMap<SessionRef, HashMap<u64, StepDetail>>,
+
+    sidebar: Sidebar,
+    over: Option<Over>,
+    sequence: Option<Sequence>,
+    hold: Option<Hold>,
+    search: Option<Search>,
+    /// What was searched is marked until `<Esc>`.
+    marks: bool,
+    message: Option<(Message, Instant)>,
+    /// A command that would end work waits to be given again.
+    confirm: Option<(SessionRef, Instant)>,
+    /// The number of the last [`Effect::Find`].
+    asks: u32,
+    /// When the picker's query changed, until it is searched for.
+    find_since: Option<Instant>,
+
+    /// Whether the user wants a session as a conversation.
+    chats: HashMap<SessionRef, bool>,
+    /// The shell that belongs to a session, for `terminal.toggle`.
+    shells: HashMap<SessionRef, SessionRef>,
+    /// Sessions on their way.
+    starts: Vec<Start>,
+    /// The sessions the user was in, the last one first.
+    recent: Vec<SessionRef>,
+    /// The harness started last.
+    harness: Option<String>,
+    /// The window that had the keyboard when the last call ended.
+    focused: WindowId,
+
+    /// What is written to each agent and not sent.
+    drafts: HashMap<SessionRef, Draft>,
+    /// Written for a session that did not start, for the next one.
+    spare: Option<Draft>,
+    agent_commands: HashMap<SessionRef, Vec<AgentCommand>>,
+    /// What can be added, as the app found it.
+    nearby: Vec<Nearby>,
+    ssh_hosts: Vec<SshHost>,
+    adding: Option<Adding>,
+    /// The number of the last invitation or machine that was asked for.
+    requested: u32,
+    /// Machines that want in and to where, at most one for each hub, the
+    /// first one on show.
+    joining: Vec<(String, JoinRequest)>,
+    /// The user has paused since the first of them came up: keys are meant
+    /// for it.
+    joining_armed: bool,
+    /// Since when the first of them is on show.
+    joining_since: Option<Instant>,
+    last_key: Option<Instant>,
+    /// When text was last typed in a composer: a question that comes up
+    /// meanwhile must not take it for an answer.
+    typed_at: Option<Instant>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum Content {
+    #[default]
+    Empty,
+    /// Its terminal, or its conversation too: see [`Desk::is_chat`].
+    Session(SessionRef),
+    /// Every other view.
+    Text(View),
+}
+
+impl Content {
+    fn session(&self) -> Option<&SessionRef> {
+        match self {
+            Self::Session(session)
+            | Self::Text(
+                View::Files { session, .. }
+                | View::File { session, .. }
+                | View::Diff { session, .. }
+                | View::Execution { session },
+            ) => Some(session),
+            _ => None,
+        }
+    }
+
+    /// The session whose steps it shows.
+    fn steps_of(&self) -> Option<&SessionRef> {
+        match self {
+            Self::Text(View::Execution { session }) => Some(session),
+            _ => None,
+        }
+    }
+
+    /// The app hands in its lines, or the desk writes them.
+    fn has_lines(&self) -> bool {
+        matches!(self, Self::Text(_)) && self.steps_of().is_none()
+    }
+}
+
+/// Where the cursor goes when a text arrives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Land {
+    /// From 0.
+    Line(u32),
+    /// On the line that opens this: where the user came from.
+    On(Target),
+}
+
+impl Land {
+    /// On a line as people number them.
+    fn at(number: u32) -> Self {
+        Self::Line(number.saturating_sub(1))
+    }
+}
+
+/// A window, apart from where it stands.
+#[derive(Debug, Clone, Default)]
+struct Pane {
+    content: Content,
+    /// The session a text stands over: closing the text goes back to it.
+    under: Option<SessionRef>,
+    /// What the session was called while an agent ran in it, to say what
+    /// has ended.
+    agent: Option<String>,
+    /// The session was opened a moment ago; its machine need not list it
+    /// yet.
+    fresh: bool,
+    starting: bool,
+    problem: Option<String>,
+    /// What stood here before a session was started, in case it fails.
+    before: Option<Box<Pane>>,
+    /// The messages of a conversation have the keyboard, not the terminal
+    /// below them.
+    reading: bool,
+    frozen: bool,
+    text: Option<Reader>,
+    land: Option<Land>,
+    /// The cursor's block in a conversation; none for the last one, also
+    /// when more follow.
+    block: Option<u64>,
+    /// The step of it the cursor is on.
+    step: Option<u64>,
+    unfolded: Vec<u64>,
+    /// Steps whose input and output are on show.
+    opened: Vec<u64>,
+    /// Those of them that show all lines.
+    whole: Vec<u64>,
+    /// `j` or `k` scrolled on from the end of some steps: the cursor stays on
+    /// that one until the scrolling leaves them.
+    leaving: bool,
+    /// How many lines fit, once the app said so.
+    rows: Option<u32>,
+    /// The title of the agent that was started here.
+    harness: Option<String>,
+    /// What is written to it before it is there.
+    draft: Option<Box<Draft>>,
+    /// The text in the agent's own field was taken into the composer, or
+    /// there was none.
+    adopted: bool,
+    /// The user opened the agent's own screen; and pressed `<Esc>` in it
+    /// last.
+    dialog: bool,
+    escaped: bool,
+    /// The user wants the agent's own dialog rather than the question card.
+    by_hand: bool,
+    /// The user closed the popup; it stays so until there is another reason
+    /// for one.
+    hidden: bool,
+}
+
+/// Where the cursor is in a conversation, and what is unfolded there.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Place {
+    block: Option<u64>,
+    step: Option<u64>,
+    unfolded: Vec<u64>,
+}
+
+impl Pane {
+    fn place(&self) -> Place {
+        Place {
+            block: self.block,
+            step: self.step,
+            unfolded: self.unfolded.clone(),
+        }
+    }
+
+    fn go_back_to(&mut self, place: Place) {
+        self.block = place.block;
+        self.step = place.step;
+        self.unfolded = place.unfolded;
+    }
+
+    fn showing(content: Content) -> Self {
+        Self {
+            content,
+            ..Self::default()
+        }
+    }
+}
+
+/// What is known of a session's terminal beside its content.
+#[derive(Debug, Default)]
+struct Terminal {
+    /// Who reads what is typed, as the hub said last.
+    said: Option<Typing>,
+    /// A key that leads into Insert mode was passed on; the hub has not
+    /// said so yet.
+    assumed: Option<Instant>,
+    commands: Commands,
+    info: TerminalInfo,
+    /// Since when the agent shows no place to write, though it does not
+    /// work; and whether that lasts.
+    blank_since: Option<Instant>,
+    blank: bool,
+    /// The agent wants to know something, as far as its screen tells.
+    asks: bool,
+    /// The hub says that it waits for an answer, which may come later than
+    /// its dialog.
+    blocked: bool,
+    /// The question was asked for; and when it is to be asked for again.
+    asked: bool,
+    ask_again: Option<Instant>,
+    /// The question answered last, by its `seen`, until it is known what
+    /// follows; and how often that was asked for.
+    answered: Option<String>,
+    tries: u32,
+    /// Its answer is on its way.
+    awaited: bool,
+    question: Option<Question>,
+    chosen: u32,
+    /// The user writes his own words for the chosen answer.
+    writing: bool,
+    /// Those words, also while he looks at the other answers.
+    own: Option<Box<Draft>>,
+}
+
+#[derive(Debug)]
+struct Start {
+    window: WindowId,
+    /// The session whose shell it will be.
+    parent: Option<SessionRef>,
+}
+
+#[derive(Debug)]
+struct Sidebar {
+    visible: bool,
+    focused: bool,
+    cursor: Option<SessionRef>,
+    filter: String,
+}
+
+/// What stands over the windows, with a native field mostly.
+#[derive(Debug)]
+enum Over {
+    Prompt(Prompt),
+    Picker(Box<Picker>),
+    /// The code for another device; it has no field.
+    Invite(Box<Invite>),
+}
+
+#[derive(Debug)]
+struct Prompt {
+    asks: Asks,
+    text: String,
+}
+
+#[derive(Debug)]
+enum Asks {
+    Search {
+        back: bool,
+        /// Where the cursor was, in a text or in a conversation.
+        from: Position,
+        place: Place,
+        before: Option<Search>,
+    },
+    /// The sidebar's filter, with what it was before.
+    Filter {
+        before: String,
+    },
+    Name(SessionRef),
+}
+
+/// What [`Desk::save`] writes.
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    version: u32,
+    layout: Layout,
+    panes: BTreeMap<WindowId, SavedPane>,
+    chats: Vec<(SessionRef, bool)>,
+    shells: Vec<(SessionRef, SessionRef)>,
+    recent: Vec<SessionRef>,
+    harness: Option<String>,
+    sidebar: bool,
+    #[serde(default)]
+    drafts: Vec<(SessionRef, SavedDraft)>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct SavedPane {
+    content: Content,
+    under: Option<SessionRef>,
+    agent: Option<String>,
+}
+
+const SAVED_VERSION: u32 = 1;
+
+impl Desk {
+    /// With the tabs and windows [`save`](Self::save) wrote, or one empty
+    /// window.
+    pub fn new(saved: Option<&str>) -> Self {
+        let saved = saved
+            .and_then(|saved| serde_json::from_str::<Saved>(saved).ok())
+            .filter(|saved| saved.version == SAVED_VERSION && saved.layout.is_sound())
+            .unwrap_or_else(|| Saved {
+                version: SAVED_VERSION,
+                layout: Layout::default(),
+                panes: BTreeMap::new(),
+                chats: Vec::new(),
+                shells: Vec::new(),
+                recent: Vec::new(),
+                harness: None,
+                sidebar: true,
+                drafts: Vec::new(),
+            });
+        let Saved {
+            layout, mut panes, ..
+        } = saved;
+        let panes = (0..layout.tab_count())
+            .flat_map(|tab| layout.windows_of(tab))
+            .map(|window| {
+                let saved = panes.remove(&window).unwrap_or_default();
+                let pane = Pane {
+                    content: saved.content,
+                    under: saved.under,
+                    agent: saved.agent,
+                    ..Pane::default()
+                };
+                (window, pane)
+            })
+            .collect();
+        let mut desk = Self {
+            focused: layout.focus(),
+            layout,
+            panes,
+            config: Config::default(),
+            always: Vec::new(),
+            keymap: Keymap::new(&Config::default(), &[]),
+            japanese: false,
+            machines: Vec::new(),
+            start_options: HashMap::new(),
+            terminals: HashMap::new(),
+            blocks: HashMap::new(),
+            details: HashMap::new(),
+            mac: cfg!(target_os = "macos"),
+            sidebar: Sidebar {
+                visible: saved.sidebar,
+                focused: false,
+                cursor: None,
+                filter: String::new(),
+            },
+            over: None,
+            sequence: None,
+            hold: None,
+            search: None,
+            marks: false,
+            message: None,
+            confirm: None,
+            asks: 0,
+            find_since: None,
+            chats: saved.chats.into_iter().collect(),
+            shells: saved.shells.into_iter().collect(),
+            starts: Vec::new(),
+            recent: saved.recent,
+            harness: saved.harness,
+            drafts: saved
+                .drafts
+                .into_iter()
+                .map(|(session, draft)| (session, draft.into()))
+                .collect(),
+            spare: None,
+            agent_commands: HashMap::new(),
+            nearby: Vec::new(),
+            ssh_hosts: Vec::new(),
+            adding: None,
+            requested: 0,
+            joining: Vec::new(),
+            joining_armed: false,
+            joining_since: None,
+            last_key: None,
+            typed_at: None,
+        };
+        desk.write_help();
+        desk
+    }
+
+    /// The tabs and windows, to open with the next time.
+    pub fn save(&self) -> String {
+        let panes = self.panes.iter().map(|(window, pane)| {
+            // A session that never started leaves what was there before.
+            let pane = pane.before.as_deref().unwrap_or(pane);
+            let info = pane
+                .content
+                .session()
+                .and_then(|session| self.info(session));
+            let saved = SavedPane {
+                content: pane.content.clone(),
+                under: pane.under.clone(),
+                agent: info.map_or_else(|| pane.agent.clone(), agent_label),
+            };
+            (*window, saved)
+        });
+        let pairs = |pairs: &HashMap<SessionRef, SessionRef>| {
+            let mut pairs: Vec<_> = pairs
+                .iter()
+                .map(|(of, shell)| (of.clone(), shell.clone()))
+                .collect();
+            pairs.sort_by(|(a, _), (b, _)| (&a.machine, &a.session).cmp(&(&b.machine, &b.session)));
+            pairs
+        };
+        let mut chats: Vec<_> = self
+            .chats
+            .iter()
+            .map(|(session, chat)| (session.clone(), *chat))
+            .collect();
+        chats.sort_by(|(a, _), (b, _)| (&a.machine, &a.session).cmp(&(&b.machine, &b.session)));
+        let mut drafts: Vec<_> = self
+            .drafts
+            .iter()
+            .filter_map(|(session, draft)| Some((session.clone(), draft.saved()?)))
+            .collect();
+        drafts.sort_by(|(a, _), (b, _)| (&a.machine, &a.session).cmp(&(&b.machine, &b.session)));
+        let saved = Saved {
+            version: SAVED_VERSION,
+            layout: self.layout.clone(),
+            panes: panes.collect(),
+            chats,
+            shells: pairs(&self.shells),
+            recent: self.recent.clone(),
+            harness: self.harness.clone(),
+            sidebar: self.sidebar.visible,
+            drafts,
+        };
+        serde_json::to_string(&saved).expect("the layout is plain data")
+    }
+
+    /// Takes the user's configuration file and says, a sentence each, what
+    /// in it is wrong; that keeps its default, the rest counts. A file that
+    /// cannot be read at all changes nothing.
+    pub fn configure(&mut self, toml: &str) -> Vec<String> {
+        let (config, problems) = config::read(toml, self.japanese);
+        if let Some(config) = config {
+            self.config = config;
+            self.map_keys();
+            self.tidy();
+        }
+        problems
+    }
+
+    pub fn options(&self) -> &Options {
+        &self.config.options
+    }
+
+    /// Keys that work everywhere, with their commands, which the app found in
+    /// the terminal's own configuration. Those of the configuration file win.
+    /// A command there is none of is left out.
+    pub fn set_always(&mut self, keys: &[(Key, String)]) {
+        self.always = keys.to_vec();
+        self.map_keys();
+    }
+
+    fn map_keys(&mut self) {
+        self.keymap = Keymap::new(&self.config, &self.always);
+        self.sequence = None;
+        self.write_help();
+    }
+
+    /// How keys are drawn: as on a Mac, or as elsewhere.
+    pub fn set_symbols(&mut self, mac: bool) {
+        self.mac = mac;
+    }
+
+    /// Titles and messages in Japanese rather than English.
+    pub fn set_japanese(&mut self, japanese: bool) {
+        self.japanese = japanese;
+        self.write_help();
+        self.refresh_picker();
+    }
+
+    /// The space for the windows, and a character's size in the terminals,
+    /// in points: a window grows and shrinks by characters.
+    pub fn set_area(&mut self, width: f64, height: f64, cell_width: f64, cell_height: f64) {
+        self.layout.set_space(Space {
+            width: width.max(1.0),
+            height: height.max(1.0),
+            cell_width: cell_width.max(1.0),
+            cell_height: cell_height.max(1.0),
+        });
+        self.tidy();
+    }
+
+    // ── What the app knows ─────────────────────────────────────────────
+
+    /// The paired machines and their sessions, whenever something in them
+    /// changed. Windows whose session has ended close or become empty; texts
+    /// of a machine that has just connected are asked for.
+    pub fn set_machines(&mut self, machines: Vec<Machine>) -> Response {
+        let mut out = Vec::new();
+        let before = std::mem::replace(&mut self.machines, machines);
+        for pane in self.panes.values_mut() {
+            let Some(session) = pane.content.session() else {
+                continue;
+            };
+            let now = info_in(&self.machines, session);
+            pane.fresh &= now.is_none();
+            if let Some(info) = now.or_else(|| info_in(&before, session)) {
+                pane.agent = agent_label(info);
+            }
+        }
+        let gone = |session: &SessionRef, fresh: bool| -> bool {
+            match self.machines.iter().find(|m| m.id == session.machine) {
+                Some(machine) => {
+                    machine.connected
+                        && !fresh
+                        && machine.sessions.iter().all(|s| s.id != session.session)
+                }
+                // It was unpaired, if it was there at all.
+                None => before.iter().any(|m| m.id == session.machine),
+            }
+        };
+        let fresh: HashSet<SessionRef> = self
+            .panes
+            .values()
+            .filter(|pane| pane.fresh)
+            .filter_map(|pane| pane.content.session().cloned())
+            .collect();
+        let gone = |session: &SessionRef| gone(session, fresh.contains(session));
+        self.terminals.retain(|session, _| !gone(session));
+        self.blocks.retain(|session, _| !gone(session));
+        self.details.retain(|session, _| !gone(session));
+        self.chats.retain(|session, _| !gone(session));
+        self.drafts.retain(|session, _| !gone(session));
+        self.agent_commands.retain(|session, _| !gone(session));
+        self.shells
+            .retain(|session, shell| !gone(session) && !gone(shell));
+        self.recent.retain(|session| !gone(session));
+        self.confirm.take_if(|(session, _)| gone(session));
+
+        let mut ended = Vec::new();
+        for (window, pane) in &mut self.panes {
+            pane.under.take_if(|session| gone(session));
+            if let Some(before) = &mut pane.before {
+                before.under.take_if(|session| gone(session));
+                if before.content.session().is_some_and(&gone) {
+                    pane.before = None;
+                }
+            }
+            // A text that was read before its session ended stays.
+            if pane.content.session().is_some_and(&gone) && (pane.text.is_none() || pane.frozen) {
+                ended.push(*window);
+            }
+        }
+        ended.sort_unstable();
+        for window in ended {
+            self.ended(window);
+        }
+
+        let connected: Vec<&str> = self
+            .machines
+            .iter()
+            .filter(|machine| machine.connected)
+            .filter(|machine| {
+                before
+                    .iter()
+                    .all(|old| old.id != machine.id || !old.connected)
+            })
+            .map(|machine| machine.id.as_str())
+            .collect();
+        let mut unread: Vec<_> = self
+            .panes
+            .iter()
+            .filter(|(_, pane)| pane.text.is_none() && pane.content.has_lines())
+            .filter_map(
+                |(window, pane)| match (&pane.content, pane.content.session()) {
+                    (Content::Text(view), Some(session))
+                        if connected.contains(&session.machine.as_str()) =>
+                    {
+                        Some(Effect::Load {
+                            window: *window,
+                            view: view.clone(),
+                        })
+                    }
+                    _ => None,
+                },
+            )
+            .collect();
+        unread.sort_by_key(|effect| match effect {
+            Effect::Load { window, .. } => *window,
+            _ => 0,
+        });
+        out.append(&mut unread);
+        self.drop_joining();
+        // What they ask is told in the sidebar, whether they are open or not.
+        let waiting: Vec<_> = self
+            .sessions()
+            .filter(|(_, info)| info.status == Status::Blocked && info.agent.is_some())
+            .map(|(session, _)| session)
+            .collect();
+        for session in waiting {
+            self.terminals.entry(session).or_default();
+        }
+        let sessions: Vec<_> = self.terminals.keys().cloned().collect();
+        for session in sessions {
+            self.watch_agent(&session);
+        }
+        self.settle_popup(&mut out);
+        self.refresh_picker();
+        self.respond(true, out)
+    }
+
+    /// The session of a window has ended.
+    fn ended(&mut self, window: WindowId) {
+        let Some(pane) = self.panes.get_mut(&window) else {
+            return;
+        };
+        let agent = pane.agent.take();
+        if let (Content::Session(_), Some(agent)) = (&pane.content, agent) {
+            let problem = if self.japanese {
+                format!("{agent}は終了しました")
+            } else {
+                format!("{agent} has ended")
+            };
+            *pane = Pane {
+                problem: Some(problem),
+                rows: pane.rows,
+                ..Pane::default()
+            };
+        } else {
+            self.close_window(window);
+        }
+    }
+
+    pub fn set_start_options(&mut self, machine: &str, options: StartOptions) {
+        self.start_options.insert(machine.into(), options);
+        self.start_options_changed(machine);
+    }
+
+    /// Answers [`crate::Effect::ListFolders`]: the names of the folders in
+    /// `path`.
+    pub fn set_folders(&mut self, machine: &str, path: &str, folders: Vec<String>) {
+        self.folders_listed(machine, path, folders);
+    }
+
+    /// Answers [`crate::Effect::Find`].
+    pub fn set_found(&mut self, ask: u32, found: Vec<Found>) {
+        if ask == self.asks {
+            self.found(found);
+        }
+    }
+
+    /// Where a window's text stands on the screen: the first line on show and
+    /// how many whole lines fit. To be told after the window was laid out and
+    /// after the wheel scrolled it; the cursor is taken along when it would
+    /// leave the view. Until then a line counts as high as a terminal's.
+    pub fn set_view(&mut self, window: WindowId, top: u32, rows: u32) {
+        if let Some(pane) = self.panes.get_mut(&window) {
+            pane.rows = Some(rows);
+            if let Some(text) = &mut pane.text {
+                text.set_view(top, rows);
+            }
+        }
+    }
+
+    /// What a session's terminal shows changed, or who reads what is typed.
+    /// Settles whose the held keys are.
+    pub fn set_terminal(&mut self, session: &SessionRef, info: TerminalInfo) -> Response {
+        let mut out = Vec::new();
+        self.terminal_said(session, info, &mut out);
+        self.watch_agent(session);
+        self.settle_popup(&mut out);
+        self.respond(true, out)
+    }
+
+    /// Answers [`crate::Effect::Load`] and [`crate::Effect::Freeze`]. Not to
+    /// be called when the window has got another view since.
+    pub fn set_text(&mut self, window: WindowId, text: Text) {
+        let rows = self.rows(window);
+        let Some(pane) = self.panes.get_mut(&window) else {
+            return;
+        };
+        match &pane.content {
+            Content::Session(_) if pane.frozen => pane.text = Some(Reader::at_end(text, rows)),
+            content if content.has_lines() => {
+                let mut reader = Reader::new(text, rows);
+                let line = match pane.land.take() {
+                    Some(Land::Line(line)) => Some(Position { line, column: 0 }),
+                    Some(Land::On(target)) => reader
+                        .find_line(|line| line.target.as_ref() == Some(&target))
+                        .map(|line| Position { line, column: 0 }),
+                    // It was loaded again: the user stays where he was.
+                    None => pane.text.as_ref().and_then(Reader::cursor),
+                };
+                if let Some(line) = line {
+                    if let Some(old) = &pane.text {
+                        reader.set_view(old.top(), rows);
+                    }
+                    reader.go_to(line);
+                }
+                pane.text = Some(reader);
+                pane.problem = None;
+            }
+            // The user went on before it came.
+            _ => {}
+        }
+    }
+
+    /// The conversation of a session, whichever windows show it: as
+    /// [`View::Session`] with `chat`, or [`View::Execution`].
+    pub fn set_blocks(&mut self, session: &SessionRef, blocks: Vec<Block>) -> Response {
+        let mut out = Vec::new();
+        self.blocks_said(session, blocks, &mut out);
+        self.respond(true, out)
+    }
+
+    /// Answers [`crate::Effect::LoadStep`], with none when it could not be
+    /// read.
+    pub fn set_step_detail(&mut self, session: &SessionRef, seq: u64, detail: Option<StepDetail>) {
+        self.step_read(session, seq, detail);
+    }
+
+    /// What went into a step and what came out, once it was read; to draw
+    /// below the steps in [`crate::Window::opened`].
+    pub fn step_detail(&self, session: &SessionRef, seq: u64) -> Option<&StepDetail> {
+        self.details.get(session)?.get(&seq)
+    }
+
+    /// The block in the middle of the window's conversation, or the step when
+    /// its steps are on show, after the wheel scrolled it, or
+    /// [`crate::Effect::Scroll`] by lines or pages: the cursor follows. Not
+    /// after `Top`, `Bottom` and [`crate::Effect::Reveal`], where the cursor
+    /// went ahead.
+    pub fn scrolled(&mut self, window: WindowId, seq: u64) {
+        self.talk_scrolled(window, seq);
+    }
+
+    /// Answers [`crate::Effect::Start`]: the window shows the session now.
+    pub fn opened(&mut self, window: WindowId, session: SessionRef) {
+        let Some(at) = self.starts.iter().position(|start| start.window == window) else {
+            return;
+        };
+        if let Some(parent) = self.starts.remove(at).parent {
+            self.shells.insert(parent, session.clone());
+        }
+        let listed = self.info(&session).is_some();
+        // The user may have started another one here since.
+        let is_last = self.starts.iter().all(|start| start.window != window);
+        if let Some(pane) = self.panes.get_mut(&window)
+            && pane.starting
+            && is_last
+        {
+            if let Some(draft) = pane.draft.take() {
+                self.drafts.insert(session.clone(), *draft);
+            }
+            *pane = Pane {
+                fresh: !listed,
+                rows: pane.rows,
+                harness: pane.harness.take(),
+                ..Pane::showing(Content::Session(session))
+            };
+        }
+        self.tidy();
+    }
+
+    /// The same when it did not start, and when what
+    /// [`crate::Effect::Load`] asked for could not be loaded.
+    pub fn failed(&mut self, window: WindowId, problem: &str) {
+        self.starts.retain(|start| start.window != window);
+        let Some(pane) = self.panes.get_mut(&window) else {
+            return self.say(problem, true);
+        };
+        if let Some(draft) = pane.draft.take().filter(|draft| !draft.is_empty()) {
+            self.spare = Some(*draft);
+        }
+        if pane.starting
+            && let Some(before) = pane.before.take()
+        {
+            *pane = *before;
+            self.say(problem, true);
+        } else if pane.starting || pane.text.is_none() && matches!(pane.content, Content::Text(_)) {
+            pane.starting = false;
+            pane.problem = Some(problem.into());
+        } else {
+            self.say(problem, true);
+        }
+    }
+
+    /// Says something in the status line, e.g. that a command to the hub
+    /// failed.
+    pub fn say(&mut self, text: &str, error: bool) {
+        let message = Message {
+            text: text.into(),
+            error,
+        };
+        self.message = Some((message, Instant::now()));
+    }
+
+    // ── What the app draws ─────────────────────────────────────────────
+
+    /// `count` lines from `first` of a window's text.
+    pub fn lines(&self, window: WindowId, first: u32, count: u32) -> Vec<Line> {
+        let search = self.search.as_ref().filter(|_| self.marks);
+        let is_list = self
+            .panes
+            .get(&window)
+            .is_some_and(|pane| matches!(pane.content, Content::Text(View::Files { .. })));
+        self.panes
+            .get(&window)
+            .and_then(|pane| pane.text.as_ref())
+            .map_or_else(Vec::new, |text| text.drawn(first, count, search, is_list))
+    }
+
+    /// Every command with its keys, for menus and settings.
+    pub fn commands(&self) -> Vec<CommandInfo> {
+        self.keymap.commands(self.japanese, self.mac)
+    }
+
+    // ── What everything here needs ─────────────────────────────────────
+
+    fn tr<'a>(&self, english: &'a str, japanese: &'a str) -> &'a str {
+        if self.japanese { japanese } else { english }
+    }
+
+    fn info(&self, session: &SessionRef) -> Option<&SessionInfo> {
+        info_in(&self.machines, session)
+    }
+
+    fn machine(&self, id: &str) -> Option<&Machine> {
+        self.machines.iter().find(|machine| machine.id == id)
+    }
+
+    /// The window with the keyboard. Every window of the layout has a pane.
+    fn pane(&self) -> &Pane {
+        &self.panes[&self.layout.focus()]
+    }
+
+    fn pane_mut(&mut self) -> &mut Pane {
+        self.panes.entry(self.layout.focus()).or_default()
+    }
+
+    /// Whether the window shows its session as a conversation: the user
+    /// wants it so, and the hub has one.
+    fn is_chat(&self, pane: &Pane) -> bool {
+        let Content::Session(session) = &pane.content else {
+            return false;
+        };
+        let has_one = match self.info(session) {
+            Some(info) => info.chat,
+            // Its machine has not listed it yet.
+            None => pane.fresh && pane.harness.is_some(),
+        };
+        !pane.frozen
+            && has_one
+            && self
+                .chats
+                .get(session)
+                .copied()
+                .unwrap_or(self.config.options.chat)
+    }
+
+    /// How many lines of text a window has room for.
+    fn rows(&self, window: WindowId) -> u32 {
+        let by_frame = || {
+            let frame = self.layout.frame(window).height;
+            let head = if self.layout.has_heads(window) {
+                HEAD
+            } else {
+                0.0
+            };
+            ((frame - head) / self.layout.space().cell_height) as u32
+        };
+        self.panes
+            .get(&window)
+            .and_then(|pane| pane.rows)
+            .unwrap_or_else(by_frame)
+            .max(1)
+    }
+
+    /// Ends every call that may have changed something.
+    fn respond(&mut self, consumed: bool, mut effects: Vec<Effect>) -> Response {
+        self.ask_questions(&mut effects);
+        self.send_waiting(&mut effects);
+        self.tidy();
+        Response {
+            consumed,
+            effects,
+            wait_ms: self.wait(),
+        }
+    }
+
+    /// What follows from where the keyboard is now.
+    fn tidy(&mut self) {
+        self.tidy_composers();
+        let focus = self.layout.focus();
+        let left = [
+            (self.focused != focus).then_some(self.focused),
+            self.sidebar.focused.then_some(focus),
+        ];
+        for window in left.into_iter().flatten() {
+            if let Some(pane) = self.panes.get_mut(&window) {
+                // What a shell runs is to be seen from elsewhere too.
+                if pane.frozen {
+                    pane.frozen = false;
+                    pane.text = None;
+                }
+                if let Some(text) = &mut pane.text {
+                    text.unselect();
+                }
+            }
+        }
+        self.focused = focus;
+        if let Content::Session(session) = &self.panes[&focus].content
+            && self.recent.first() != Some(session)
+        {
+            let session = session.clone();
+            self.recent.retain(|other| *other != session);
+            self.recent.insert(0, session);
+        }
+        for window in self.layout.windows_of(self.layout.current()) {
+            let rows = self.rows(window);
+            if let Some(pane) = self.panes.get_mut(&window)
+                && pane.rows.is_none()
+                && let Some(text) = &mut pane.text
+            {
+                text.set_view(text.top(), rows);
+            }
+        }
+    }
+}
+
+fn info_in<'a>(machines: &'a [Machine], session: &SessionRef) -> Option<&'a SessionInfo> {
+    machines
+        .iter()
+        .find(|machine| machine.id == session.machine)?
+        .sessions
+        .iter()
+        .find(|info| info.id == session.session)
+}
+
+/// `omp  miniphant`; a shell's name says `shell`.
+fn label(info: &SessionInfo) -> String {
+    format!(
+        "{}  {}",
+        info.agent.as_deref().unwrap_or("shell"),
+        info.name
+    )
+}
+
+/// The same while an agent runs in it.
+fn agent_label(info: &SessionInfo) -> Option<String> {
+    info.agent.is_some().then(|| label(info))
+}
+
+#[cfg(test)]
+mod tests;

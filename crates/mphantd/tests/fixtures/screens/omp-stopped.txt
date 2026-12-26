@@ -1,0 +1,37 @@
+# omp 19.8.14: a turn stopped with Escape, Normal mode
+reads Normal, input 17-18
+holds [null,{"about":["Scripted","5%"]}]
+cursor 18 3 block
+alternate false
+title π > Short title
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+              Tip: Hit a Codex rate limit? `/usage reset` spends a saved reset credit
+                                 to immediately restore your quota
+
+
+ go slow
+
+
+ word word word word word word word word word word word word
+
+                                                                                         Short title
+ π > NORMAL > ◒ Scripted > 🗑 mph-ht/work > ⑂ main ?2 ▶──5%──────────────────────────╎────┃─────200K─
+╰─
+
+
+
+
+
+
+
+
+
+
+

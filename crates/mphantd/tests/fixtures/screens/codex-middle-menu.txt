@@ -1,0 +1,37 @@
+# codex-cli 0.178.0: the menu of commands, further down
+reads Insert, input 17-29 open
+holds [null,{"text":"/","about":["scripted default"]}]
+cursor 26 3 bar
+alternate true
+title work
+---
+
+  >_ OpenAI Codex (v0.178.0)
+     /private/tmp/mph-ht/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  /approve       approve one retry of a recent auto-review denial
+  /memories      configure memory use and generation
+  /skills        use skills to improve how Codex performs specific tasks
+  /import        import setup, this project, and recent chats from Claude Code
+  /hooks         view and manage lifecycle hooks
+  /review        review my current changes and find issues
+  /rename        rename the current thread
+› /new           start a new chat during a conversation
+
+› /
+
+  scripted default · /private/tmp/mph-ht/work
+                                                                                             INSERT

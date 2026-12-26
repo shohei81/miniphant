@@ -1,0 +1,104 @@
+#!/bin/bash
+# A stand-in for Claude Code: it draws its text field between two rules,
+# writes its transcript, and does what the line it is given says.
+
+id=none
+while [ $# -gt 0 ]; do
+  if [ "$1" = --session-id ]; then
+    id=$2
+    shift
+  fi
+  shift
+done
+folder="$HOME/.claude/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"
+mkdir -p "$folder"
+transcript="$folder/$id.jsonl"
+count=0
+
+note() { # role, content
+  count=$((count + 1))
+  printf '{"type":"%s","uuid":"u%s","parentUuid":%s,"timestamp":"2026-12-25T00:00:00Z","message":{"role":"%s","content":[{"type":"text","text":"%s"}]}}\n' \
+    "$1" "$count" "$([ "$count" = 1 ] && echo null || echo "\"u$((count - 1))\"")" "$1" "$2" >>"$transcript"
+}
+
+entry() { # role, content
+  count=$((count + 1))
+  printf '{"type":"%s","uuid":"u%s","parentUuid":"u%s","timestamp":"2026-12-25T00:00:0%sZ","message":{"role":"%s","content":[%s]}}\n' \
+    "$1" "$count" "$((count - 1))" "$3" "$1" "$2" >>"$transcript"
+}
+
+rule='────────────────────────────────────────'
+field() {
+  printf '%s\n❯ \n%s\n  ? for shortcuts' "$rule" "$rule"
+  printf '\033[2A\r\033[2C'
+}
+below() { printf '\033[2B\r\n'; }
+
+# One that starts slowly: it shows its field before it reads from it, throws
+# away what was typed until then, and draws it once more.
+if [ -e slow ]; then
+  sleep 1
+  printf '\033[?1049h\033[H\033[2JClaude Code stand-in\n\n'
+  field
+  read -rs -t 1 -d '' _
+fi
+
+# One with a question of its own, which it puts over its field.
+if [ -e curious ]; then
+  printf '\033[?1049h\033[H\033[2J'
+  field
+  sleep 0.1
+  printf '\033[H\033[2J%s\n  Do you want a tour?\n\n  ❯ 1. Yes\n    2. No\n\n  enter to confirm · esc to decline' "$rule"
+  IFS= read -rsn1 key
+  printf 'tour %s\n' "$key" >>tour
+fi
+
+trap 'below; echo interrupted; field' INT
+printf '\033[?1049h\033[H\033[2JClaude Code stand-in\n\n'
+field
+while IFS= read -r line; do
+  below
+  case $line in
+  '') ;;
+  quit) break ;;
+  permit)
+    printf '\033[H\033[2J%s\nBash command\n\n  rm -rf target\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel\n' "$rule"
+    IFS= read -rsn1 key
+    printf '\033[H\033[2Jpicked %s\n' "$key"
+    ;;
+  list)
+    note user "$line"
+    entry assistant '{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}' 0
+    entry user '{"type":"tool_result","tool_use_id":"t1","content":"file.txt"}' 2
+    note assistant "listed"
+    echo "⏺ listed"
+    ;;
+  ask)
+    dialog() { # the answer in words, and the hints
+      printf '\033[H\033[2J%s\n  Ask · Colour\n\n  Which one?\n\n    1. Red\n       Like a rose\n  ❯ 2. %s\n\n  %s' "$rule" "$1" "$2"
+    }
+    dialog 'Type something else' 'esc to cancel'
+    IFS= read -rsn1 key
+    dialog '' 'enter to submit'
+    printf '\033[2A\033[8G'
+    IFS= read -r words
+    printf '\033[H\033[2Jpicked %s, wrote %s\n' "$key" "$words"
+    ;;
+  work)
+    note user "$line"
+    printf '✻ Working… (esc to interrupt)\n'
+    sleep 2 || continue
+    echo two >>file.txt
+    printf '\033[H\033[2J'
+    note assistant "worked"
+    echo '⏺ worked'
+    ;;
+  *)
+    note user "$line"
+    note assistant "you said $line"
+    echo "⏺ you said $line"
+    ;;
+  esac
+  field
+done
+printf '\033[?1049l'

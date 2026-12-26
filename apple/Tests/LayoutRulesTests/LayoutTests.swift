@@ -3,7 +3,7 @@ import Testing
 @testable import LayoutRules
 
 @Test func columnFollowsTheCentreBetweenItsBounds() {
-    #expect(Layout.column(centre: 900) == 680)
+    #expect(Layout.column(centre: 900) == 700)
     #expect(Layout.column(centre: 1200) == 768)
     #expect(Layout.column(centre: 2000) == 880)
 }
@@ -26,14 +26,4 @@ import Testing
     #expect(Age.text(seconds: 2 * 86400 + 10) == "2d")
     #expect(Age.text(seconds: 22 * 86400) == "3w")
     #expect(Age.text(seconds: -5) == "now")
-}
-
-@Test func theRightPaneKeepsWithinItsBoundsAndLeavesTheCentre() {
-    #expect(Layout.pane(share: 0.45, width: 1200) == 540)
-    #expect(Layout.pane(share: 0.1, width: 1200) == 300)
-    // At most 70 %, and the centre keeps 400.
-    #expect(Layout.pane(share: 0.9, width: 2000) == 1400)
-    #expect(Layout.pane(share: 0.9, width: 1000) == 600)
-    // A narrow session still gets the least pane.
-    #expect(Layout.pane(share: 0.45, width: 600) == 300)
 }

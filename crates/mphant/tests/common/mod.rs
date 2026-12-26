@@ -1,21 +1,28 @@
 //! A fake hub for `mph`'s tests. It speaks the real handshake: TLS 1.3
-//! pinned to its certificate through the pairing code, the WebSocket upgrade
+//! pinned to its certificate through the login, the WebSocket upgrade
 //! with the device's secret, and then whatever the test has it send, a
 //! well-formed welcome or not, and whatever the test has it answer.
 
 // Each test crate that includes this module uses a part of it.
 #![allow(dead_code)]
 
+pub mod pty;
+
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command as Process, Output, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
-use mphant_protocol::{PROTOCOL_VERSION, PairingCode, PairingLink, Request, ServerMessage};
+use mphant_protocol::login::{Login, Reach};
+use mphant_protocol::{PROTOCOL_VERSION, Request, ServerMessage, hex};
 use mphantd::identity::Identity;
-use tokio::net::TcpListener;
+use serde_json::Value;
+use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
+use tokio_rustls::server::TlsStream;
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{
     ErrorResponse, Request as Upgrade, Response,
@@ -46,17 +53,29 @@ impl Home {
         Self(dir)
     }
 
-    /// Runs `mph` with this home, failing the test if it is still running
-    /// after [`PATIENCE`].
-    pub fn mph(&self, args: &[&str]) -> Output {
-        let mut child = Process::new(env!("CARGO_BIN_EXE_mph"))
-            .args(args)
+    /// `mph` with this home, outside of any session.
+    pub fn command(&self, args: &[&str]) -> Process {
+        let mut mph = Process::new(env!("CARGO_BIN_EXE_mph"));
+        mph.args(args)
             .env("MPHANT_HOME", self.0.join("client"))
             .env("HOME", &self.0)
             .env("CARGO_HOME", real_home_dir("CARGO_HOME", ".cargo"))
             .env("RUSTUP_HOME", real_home_dir("RUSTUP_HOME", ".rustup"))
-            .env("HERDR_SOCKET_PATH", self.0.join("herdr.sock"))
-            .stdin(Stdio::null())
+            .env_remove("MPHANT_SESSION")
+            .env_remove("MPHANT_TERMINAL_SOCKET")
+            .stdin(Stdio::null());
+        mph
+    }
+
+    /// Runs `mph` with this home, failing the test if it is still running
+    /// after [`PATIENCE`].
+    pub fn mph(&self, args: &[&str]) -> Output {
+        self.finish(self.command(args))
+    }
+
+    /// Runs a [`command`](Self::command) to its end, within [`PATIENCE`].
+    pub fn finish(&self, mut command: Process) -> Output {
+        let mut child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -78,7 +97,7 @@ impl Home {
             if Instant::now() >= deadline {
                 let _ = child.kill();
                 let _ = child.wait();
-                panic!("mph {args:?} still ran after {PATIENCE:?}");
+                panic!("{command:?} still ran after {PATIENCE:?}");
             }
             std::thread::sleep(Duration::from_millis(20));
         };
@@ -96,6 +115,25 @@ impl Home {
         assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
         assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
         String::from_utf8(out.stderr).unwrap()
+    }
+}
+
+impl Home {
+    /// The one JSON value `args` print, after checking they succeeded.
+    pub fn json(&self, args: &[&str]) -> Value {
+        let out = self.mph(args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(text.lines().count(), 1, "{args:?}: {text}");
+        serde_json::from_str(&text).unwrap()
+    }
+
+    /// What `args` print, after checking they succeeded without an error.
+    pub fn ok(&self, args: &[&str]) -> String {
+        let out = self.mph(args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
     }
 }
 
@@ -133,36 +171,32 @@ impl Step {
 pub fn welcome() -> Step {
     Step::send(&ServerMessage::Welcome {
         control: true,
-        herdr_socket: String::new(),
         protocol: PROTOCOL_VERSION,
-        features: vec![],
     })
 }
 
-/// Starts a fake hub and logs the device in to it. Each connection gets
-/// `greeting` once it is upgraded, then what `answer` gives for each
-/// request, until a step ends it.
-pub async fn start_fake_hub(
-    home: &Home,
-    greeting: fn() -> Vec<Step>,
-    answer: fn(Request) -> Vec<Step>,
-) {
+pub type Socket = WebSocketStream<TlsStream<TcpStream>>;
+
+/// Starts a fake hub and logs the device in to it. Each connection, once it
+/// is upgraded, is `serve`'s.
+pub async fn start_hub<F>(home: &Home, serve: impl Fn(Socket) -> F + Send + Sync + 'static)
+where
+    F: Future<Output = ()> + Send + 'static,
+{
     let identity = Identity::load_or_create(&home.0.join("hub")).unwrap();
     let acceptor = TlsAcceptor::from(identity.server_config().unwrap());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let link = PairingLink {
-        addr: listener.local_addr().unwrap().to_string(),
-        relay: None,
-        code: PairingCode {
-            fingerprint: identity.fingerprint(),
-            secret: SECRET.into(),
-        },
+    let login = Login {
+        reach: Reach::Local(listener.local_addr().unwrap()),
+        fingerprint: identity.fingerprint(),
+        secret: hex::decode(SECRET).unwrap().try_into().unwrap(),
     };
-    std::fs::write(home.0.join("client/login"), link.to_string()).unwrap();
+    std::fs::write(home.0.join("client/login"), login.to_string()).unwrap();
+    let serve = Arc::new(serve);
     tokio::spawn(async move {
         loop {
             let (tcp, _) = listener.accept().await.unwrap();
-            let acceptor = acceptor.clone();
+            let (acceptor, serve) = (acceptor.clone(), serve.clone());
             tokio::spawn(async move {
                 let tls = acceptor.accept(tcp).await.unwrap();
                 let check = |upgrade: &Upgrade, response: Response| {
@@ -174,38 +208,54 @@ pub async fn start_fake_hub(
                     *refusal.status_mut() = StatusCode::UNAUTHORIZED;
                     Err(refusal)
                 };
-                let mut ws = tokio_tungstenite::accept_hdr_async(tls, check)
+                let ws = tokio_tungstenite::accept_hdr_async(tls, check)
                     .await
                     .unwrap();
-                let mut steps = greeting();
-                loop {
-                    for step in steps {
-                        let sent = match step {
-                            Step::Send(text) => ws.send(Message::text(text)).await,
-                            Step::Close(reason) => {
-                                let frame = CloseFrame {
-                                    code: CloseCode::Normal,
-                                    reason: reason.into(),
-                                };
-                                let _ = ws.close(Some(frame)).await;
-                                return;
-                            }
-                            Step::HangUp => return,
-                        };
-                        if sent.is_err() {
-                            return;
-                        }
-                    }
-                    let request = loop {
-                        match ws.next().await {
-                            Some(Ok(Message::Text(text))) => break text,
-                            Some(Ok(_)) => {}
-                            Some(Err(_)) | None => return,
-                        }
-                    };
-                    steps = answer(serde_json::from_str(&request).unwrap());
-                }
+                serve(ws).await;
             });
         }
     });
+}
+
+/// Starts a fake hub whose connections each get `greeting`, then what
+/// `answer` gives for each request, until a step ends it.
+pub async fn start_fake_hub(
+    home: &Home,
+    greeting: fn() -> Vec<Step>,
+    answer: impl Fn(Request) -> Vec<Step> + Clone + Send + Sync + 'static,
+) {
+    start_hub(home, move |mut ws| {
+        let answer = answer.clone();
+        async move {
+            let mut steps = greeting();
+            loop {
+                for step in steps {
+                    let sent = match step {
+                        Step::Send(text) => ws.send(Message::text(text)).await,
+                        Step::Close(reason) => {
+                            let frame = CloseFrame {
+                                code: CloseCode::Normal,
+                                reason: reason.into(),
+                            };
+                            let _ = ws.close(Some(frame)).await;
+                            return;
+                        }
+                        Step::HangUp => return,
+                    };
+                    if sent.is_err() {
+                        return;
+                    }
+                }
+                let request = loop {
+                    match ws.next().await {
+                        Some(Ok(Message::Text(text))) => break text,
+                        Some(Ok(_)) => {}
+                        Some(Err(_)) | None => return,
+                    }
+                };
+                steps = answer(serde_json::from_str(&request).unwrap());
+            }
+        }
+    })
+    .await;
 }

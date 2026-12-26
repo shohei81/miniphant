@@ -1,0 +1,37 @@
+# opencode 1.19.0: the picker of /models
+reads Plain, input 9-28 dialog
+holds [null,null]
+cursor 11 24 block
+alternate true
+title OpenCode
+---
+
+
+
+
+
+
+
+
+
+                        Select model                                     esc
+
+                        Search
+
+                        Step 5 Preview Free                             Free
+             ┃          Muse Spark 1.3 Free                             Free
+             ┃  Ask     Ling 3.0 Flash Fin Free                         Free
+             ┃          Nemotron 3.5 Lightning Free                     Free
+             ┃  Buil    Nemotron 3 Ultra Free                           Free
+             ╹▀▀▀▀▀▀    Big Pickle                                      Free    ▀▀▀▀▀▀▀▀
+                                                                                commands
+                        Local
+                      ● Scripted
+
+                        Connect provider ctrl+a  Favorite ctrl+f                n
+
+
+
+
+  /private/tmp/mph-ht/work:main                                                             1.19.0
+

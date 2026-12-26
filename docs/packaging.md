@@ -55,16 +55,39 @@ Mac app opens without Gatekeeper's question. The hub's service is a launch
 agent `dev.miniphant.hub` on a Mac, skipped when the app's own
 `dev.miniphant.app.hub` is installed, and a systemd user unit on Linux.
 The launch agent names `HOME` and `PATH` itself, so a run with a temporary
-`HOME` (and `--app-dir`, `--listen` on another port, `--vault file`) tries
-everything without touching the user's hub, app or Keychain.
+`HOME` (and `--app-dir`) tries everything without touching the user's hub or
+app; beside a hub that runs, add `--no-service`, as both would want the same
+port.
+
+### Updating while sessions run
+
+The terminals are held by a process of their own
+([terminals.md](terminals.md#the-host)), which must not end with the hub:
+
+- **launchd** ends the processes of the job's process group. The host is in a
+  session, and so a group, of its own and goes on; checked on macOS with a
+  throwaway launch agent, whose child in a session of its own outlived
+  `launchctl bootout` while one in the job's group did not. The launch agents
+  need no setting for it.
+- **systemd** ends everything in the unit's control group, whatever session
+  it is in, so the unit has `KillMode=process`: stopping or restarting it
+  ends `mphd` alone. `systemctl` then notes that a process is left running,
+  which is the point. Logging out ends the user's service manager and with it
+  the sessions, unless lingering is on (`loginctl enable-linger`), which the
+  installer mentions.
+- **Homebrew services** on a Mac use launchd. On Linux they write a unit
+  without `KillMode`; use the installer there.
+
+Removing Miniphant therefore leaves running sessions behind. Every way to
+remove it starts with `mphd terminals stop`
+([install.md](install.md#updating-and-removing)).
 
 ## The Mac app
 
 `macos/build-app.sh` builds the app and puts release builds of `mphd` and
 `mph` in `Contents/Helpers`. Every piece of code in the bundle is signed
 with the hardened runtime, inside out, so what runs on a developer's Mac is
-what a notarized build runs. The app's only entitlement is the microphone
-(`com.apple.security.device.audio-input`), for voice calls; libghostty,
+what a notarized build runs. The app has no entitlements; libghostty,
 the Rust client core and the hub need no exception from the hardened
 runtime (no JIT, no unsigned libraries, no library validation exemption).
 
@@ -95,8 +118,8 @@ want of an identity ([releasing.md](releasing.md) says how to get one).
   with a double click. The first time, the user opens it from System
   Settings › Privacy & Security › Open Anyway (or Control-clicks it and
   chooses Open), and confirms.
-- **The Keychain asks after every update.** The app keeps its pairing links
-  in the login keychain, and the hub keeps app secrets there. The Keychain
+- **The Keychain asks after every update.** The app keeps its logins
+  in the login keychain. The Keychain
   lets the program that stored an item read it without asking, and an
   ad-hoc signature changes with every build. After an update, macOS
   therefore asks for the login password once per item ("Miniphant wants to
@@ -111,8 +134,8 @@ With no machine paired, the app offers to run a hub on this Mac. It copies
 `mphd` and `mph` to `~/Library/Application Support/<bundle id>/bin` and
 installs a launch agent `<bundle id>.hub` in `~/Library/LaunchAgents`
 (`dev.miniphant.app.hub` for the released app) that starts at login and
-restarts the hub if it fails. Then it pairs itself with the hub through the
-bundled `mphd pair` and puts the link straight into the Keychain.
+restarts the hub if it fails. Then it gets a login of its own from the bundled
+`mphd join` and puts it straight into the Keychain.
 
 - **Why not `SMAppService`.** It works for an ad-hoc signed app: tried on
   macOS 27 with a test bundle, its agent registered without a prompt, kept
@@ -126,18 +149,19 @@ bundled `mphd pair` and puts the link straight into the Keychain.
   with the copies. If they differ it puts the new ones in place and starts
   the hub again.
 - **A hub the user runs.** If no agent is installed but the hub's
-  directory says a hub listens and something answers there, the app pairs
-  with that hub and leaves it alone: it does not start a second one.
-- **Uninstall** (Settings › General) stops the hub and removes the agent,
-  the copies, the hub's log and the command line links. `~/.mphant`, with
-  the bots and their conversations, stays.
+  directory says a hub listens and something answers there, the app connects
+  to that hub and leaves it alone: it does not start a second one.
+- **Uninstall** (Settings › Machines) says how many sessions still run and offers to end
+  them, stops the hub and removes the agent, the copies, the hub's log and
+  the command line links. `~/.mphant` stays.
 - **The command line**, on request, is two symbolic links in
   `/usr/local/bin` when that is writable, otherwise in `~/.local/bin`. A file
   that is already there is never replaced.
 
-The address the hub listens on is a choice in Settings › General: this Mac
-only (`127.0.0.1:4747`), or this Mac's Tailscale address when Tailscale is
-on. Pair a phone (Settings › Devices) explains which one a phone can reach.
+The hub listens on this Mac only (`127.0.0.1:4747`); other devices come in
+through iroh ([design.md](design.md#connections)). With macOS's firewall on,
+an ad-hoc signed `mphd` is asked about once, and an update at the same path is
+not.
 
 ### Updates
 
@@ -183,30 +207,14 @@ Homebrew installs from taps only, so each release's `miniphant.rb` and
 service was not started.
 
 On Linux, `install.sh` runs the hub as a systemd user service
-(`~/.config/systemd/user/mphd.service`). `--listen` sets the address,
-`--vault secret-service` keeps app secrets in the desktop's keyring instead
-of a file.
+(`~/.config/systemd/user/mphd.service`).
 
 `packaging/linux/test/try.sh <dir>` tries this in a Debian 13 container
 with systemd as init, from a directory with an archive and `SHA256SUMS`
 served the way GitHub serves a release: `install.sh` installs the programs,
-writes and starts the unit, the hub keeps a provider's key in GNOME
-Keyring, a herdr server runs a stand-in agent, and the hub is published on
-the Mac at `127.0.0.1:4790`. Tried on arm64: the CLI on the Mac paired
-with that hub, listed and prompted the session, chatted with a bot on a
-scripted provider, and systemd restarted the hub after it was killed. On
-x86_64, `cargo test` and `cargo clippy` ran with the programs built on
-arm64 for x86_64 and run by Docker's emulator, which cannot run `rustc`
-itself; two hub tests fail there and only there, because the emulator
-reports a missing program as one that started and exited 127. The
-service has not run on x86_64.
-
-0.1.0's archives, the files that were published, were tried: the arm64
-one through `try.sh` (the unit ran the archive's `mphd`, and the Mac's
-`mph` from the macOS archive paired with it and listed its bots and
-sessions), and both Linux ones by hand in Debian containers, x86_64 under
-emulation: the hub started, `mphd pair` paired `mph`, and `mph bots`
-answered.
+writes and starts the unit, `mph` pairs and starts a stand-in agent, and the
+same agent must still run after the hub was restarted and after the installer
+ran again. It leaves the hub running and says how to pair a device with it.
 
 ## The Linux app
 
@@ -225,36 +233,28 @@ flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakr
     repo Miniphant.flatpak dev.miniphant.Miniphant
 ```
 
-The hub and `mph` are not in it. The hub runs the coding agents and
-harnesses of its machine and stays up without the app, which a sandboxed
-program cannot do; `install.sh` installs it. What the Flatpak may do:
+The hub and `mph` are not in it. The hub runs the coding agents of its
+machine and stays up without the app, which a sandboxed program cannot do;
+`install.sh` installs it. What the Flatpak may do:
 
 | Permission | For |
 | --- | --- |
 | `--share=network` | The hubs it is paired with. |
-| `--socket=pulseaudio` | Calls: the microphone and the speaker. |
-| `--talk-name=org.freedesktop.Flatpak` | Running `herdr agent attach` (a session's terminal) and `mphd` (pairing with the hub here, its devices) on the host, through `flatpak-spawn --host`. This is the same as running any program as the user. |
+| `--socket=pulseaudio` | The sounds you chose for a session that waits or is done. |
+| `--filesystem=home:ro` | Those sounds' files, and Ghostty's key bindings. |
+| `--filesystem=xdg-config/miniphant:create` | The [configuration file](keys.md#the-configuration-file), the same one as outside the sandbox. |
+| `--talk-name=org.freedesktop.Flatpak` | Running `mphd` (pairing with the hub here, its devices) and your editor on the host, through `flatpak-spawn --host`. This is the same as running any program as the user. |
 | `--socket=wayland`, `--socket=fallback-x11`, `--device=dri`, `--share=ipc` | The window. |
 
 Pairing links go to the keyring through the secret portal and
 notifications through the notification portal, neither of which needs a
-permission. The app finds `herdr` and `mphd` on the host's `PATH`, then
-in `~/.local/bin`, `~/.cargo/bin` and `/usr/local/bin`, as it does outside a
-sandbox.
+permission. The app finds `mphd` on the host's `PATH`, then in
+`~/.local/bin`, `~/.cargo/bin` and `/usr/local/bin`, as it does outside a
+sandbox. The terminals need no program on the host: they arrive over the
+app's connection to the hub.
 
-Tried on arm64, in a Debian 13 container (`linux/test/Dockerfile`) with
-the same session as the app's other tests (`linux/test/session.sh`, with
-`xdg-desktop-portal` and its GTK and GNOME Keyring backends): the
-manifest built, the bundle installed with `flatpak install --user`, and
-the app paired with a hub in another container by a typed link (kept
-through the secret portal) and showed its bots. An approval's
-notification went through the portal, and Allow on it sent the mail. A
-call played and recorded through PulseAudio (null sinks), with Speaking,
-Muted and End. With a hub and herdr on the same machine, **Use the hub on
-this computer** paired through the host's `mphd`, and a local session's
-terminal attached through `flatpak-spawn --host`. The release workflow
-builds the x86_64 bundle on an x86_64 runner; on an arm64 machine
-`packaging/linux/flatpak-x86_64.sh` builds it (see below).
+The release workflow builds the x86_64 bundle on an x86_64 runner; on an
+arm64 machine `packaging/linux/flatpak-x86_64.sh` builds it (see below).
 
 The x86_64 bundle, built that way, was tried in an x86_64 Debian 13
 container on the Mac's Docker, that is under emulation
@@ -263,8 +263,8 @@ install --user --bundle`, and the app opened its window (No machines yet,
 Add machine) in the session of `linux/test/session.sh`. The emulator
 cannot create namespaces and flatpak's seccomp filter only allows x86_64
 system calls, so that container sandboxes the app with the arm64 `bwrap`,
-without the filter. Pairing, calls and terminals have not been tried in
-it, nor the bundle on an x86_64 computer.
+without the filter. Pairing and terminals have not been tried in it, nor the
+bundle on an x86_64 computer.
 
 ## The Android app
 
@@ -334,8 +334,13 @@ described under [The Linux app](#the-linux-app) and leaves
 `linux/target/flatpak-x86_64/screenshot.png`.
 
 Each archive is a directory `miniphant-hub-<version>-<os>-<arch>` holding
-`mphd`, `mph`, `LICENSE` and `README.md`, packed by `packaging/pack-hub.sh`
-without the `._` files macOS's tar would add. The source archive is
+`mphd`, `mph`, `LICENSE`, `README.md` and `THIRD_PARTY_NOTICES.txt`, packed by
+`packaging/pack-hub.sh` without the `._` files macOS's tar would add. The
+notices name every crate in the two programs with its terms:
+`packaging/notices.py` takes them from the crates as it packs, and stops when a
+crate says none. The Mac app and the Flatpaks get theirs from it in the same
+way, after a file of their own for what is no crate, such as the icons, fonts
+and Ghostty. The source archive is
 `git archive --prefix=miniphant-<version>/` of the commit, and
 `packaging/homebrew/fill.sh` fills in the formula from it and the cask from
 the disk image. `install.sh` is `packaging/install.sh`, and `SHA256SUMS`

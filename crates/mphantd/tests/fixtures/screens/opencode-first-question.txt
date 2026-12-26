@@ -1,0 +1,41 @@
+# opencode 1.19.0: asks the first of two questions
+reads Plain, input 20-32 dialog
+holds [null,null]
+cursor 32 98 block hidden
+alternate true
+title OC | Short title
+tab Database
+---
+  ┃
+  ┃  hi
+  ┃
+
+     Hi there. This is bold.
+
+     1. one
+     2. two
+     3. three
+
+     ▣  Build · Scripted · 618ms
+
+  ┃
+  ┃  ask two
+  ┃
+
+     → Asked 2 questions
+
+     ▣  Build · Scripted
+
+  ┃
+  ┃   Database   Region   Confirm
+  ┃
+  ┃  Which database?
+  ┃
+  ┃  1. Postgres
+  ┃     The one in production
+  ┃  2. SQLite
+  ┃     Simpler
+  ┃  3. Type your own answer
+  ┃
+  ┃  ⇆ tab  ↑↓ select  enter confirm  esc dismiss
+  ┃

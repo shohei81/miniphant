@@ -1,0 +1,26 @@
+# Claude Code 2.1.354: asks the first of two questions
+reads Plain, input 7-17 dialog
+holds [null,null]
+cursor 11 2 default hidden
+alternate false
+title ✳ Claude Code
+tab Database
+---
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/ht3/work
+
+
+❯ ask two
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Database   Region   Submit
+
+  Which database?
+  ❯ 1. Postgres
+       The one in production
+    2. SQLite
+       Simpler
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

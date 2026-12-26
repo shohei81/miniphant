@@ -1,0 +1,366 @@
+package dev.miniphant.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
+import dev.miniphant.app.Answer
+import dev.miniphant.app.R
+import dev.miniphant.app.isPicture
+import kotlin.math.abs
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import uniffi.mphant_ffi.ChatBlock
+import uniffi.mphant_ffi.ChatMessage
+import uniffi.mphant_ffi.ChatRole
+import uniffi.mphant_ffi.StepLine
+import uniffi.mphant_ffi.chatBlocks
+import uniffi.mphant_ffi.stepsSummary
+
+/**
+ * A conversation, newest at the bottom: what was said, what was done, what
+ * the user [answered] here, and below the newest message the [below] entries
+ * [newest] adds, such as what the agent does now. While the user follows it,
+ * it moves along with what is added and with [moved]; further up it is left
+ * alone, until something is [sent]: how often that was. [search] looks
+ * through the messages. The steps of a finished turn fold into one line
+ * unless [stepsOpen]; [onStep] shows all of one.
+ */
+@Composable
+fun Conversation(
+    messages: List<ChatMessage>,
+    search: Search,
+    list: LazyListState,
+    empty: String,
+    modifier: Modifier = Modifier,
+    below: Int = 0,
+    moved: Any? = null,
+    sent: Int = 0,
+    running: Boolean = false,
+    /** The step the agent waits for an answer about. */
+    asked: ChatMessage? = null,
+    stepsOpen: Boolean = false,
+    answered: List<Answer> = emptyList(),
+    onStep: (ChatMessage) -> Unit = {},
+    newest: LazyListScope.() -> Unit = {},
+) {
+    // The list keeps showing the entry the user is at, which is the newest
+    // one only until something is added below it. So while they follow the
+    // conversation the list is moved along, and further up it is left alone.
+    // Which of the two it is, is settled when a scroll ends: afterwards,
+    // added entries look the same as having scrolled away from them.
+    var following by remember { mutableStateOf(true) }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling) following = !list.canScrollBackward
+        }
+    }
+    val query = search.looking
+    LaunchedEffect(messages.lastOrNull(), below, moved) {
+        if (following && query == null) list.scrollToItem(0)
+    }
+    // The message arrives here only after it was sent, so the list has to follow from then on.
+    val sentBefore = remember { sent }
+    LaunchedEffect(sent) {
+        if (sent == sentBefore) return@LaunchedEffect
+        following = true
+        list.scrollToItem(0)
+    }
+
+    // How many matches each message has, oldest first, and so where the current one is.
+    val counts = remember(messages, query) { if (query == null) emptyList() else messages.map { it.matches(query) } }
+    val total = counts.sum()
+    SideEffect { search.total = total }
+    val current = if (query == null) -1 else search.current
+    // The message holding the current match, and how many matches come before it.
+    val (holder, before) = remember(counts, current) {
+        var skipped = 0
+        var at = -1
+        for ((index, count) in counts.withIndex()) {
+            if (current < skipped + count) {
+                at = index
+                break
+            }
+            skipped += count
+        }
+        at to skipped
+    }
+    // Steps of a finished turn fold into one line; those turned the other way than [stepsOpen], by their first step.
+    val japanese = isJapanese()
+    val folds = remember(messages, running, japanese) { folds(messages, running, japanese) }
+    val answers = remember(messages, answered, folds) { answersAfter(messages, answered, folds) }
+    val opened = rememberSaveable(stepsOpen, saver = openedSaver) { mutableStateMapOf() }
+    val scope = rememberCoroutineScope()
+    // Opening or folding steps keeps their summary line, and so everything
+    // above it, where it was: the list is moved by however far the line went.
+    fun toggle(first: Long, open: Boolean) {
+        fun offset() = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == first }?.offset
+        val before = offset()
+        opened[first] = !open
+        if (before == null) return
+        scope.launch {
+            snapshotFlow { list.layoutInfo }.drop(1).first()
+            val after = offset() ?: return@launch
+            list.scrollBy((after - before).toFloat())
+        }
+    }
+    LaunchedEffect(holder, current) {
+        // A match among folded steps opens them.
+        folds[holder]?.takeIf { it.folds }?.let { opened[messages[it.start].seq.toLong()] = true }
+        // The list stands on its newest entry, after what is below the messages.
+        if (holder >= 0) {
+            list.scrollToItem(below + messages.lastIndex - holder)
+            following = !list.canScrollBackward
+        }
+    }
+
+    if (messages.isEmpty() && below == 0) {
+        EmptyState(empty, modifier)
+        return
+    }
+    // Laid out from the bottom, so a reply that is still being
+    // written grows upwards and its last line stays in view.
+    val newestFirst = messages.asReversed()
+    LazyColumn(
+        modifier.fillMaxWidth(),
+        state = list,
+        contentPadding = PaddingValues(horizontal = Theme.space.x16, vertical = Theme.space.x12),
+        reverseLayout = true,
+        verticalArrangement = Arrangement.Bottom,
+    ) {
+        newest()
+        itemsIndexed(newestFirst, key = { _, message -> message.seq.toLong() }) { index, message ->
+            // The steps of one run stand together as one timeline.
+            val earlier = newestFirst.getOrNull(index + 1)
+            val at = messages.lastIndex - index
+            val joined = message.isStep && earlier?.isStep == true && at - 1 !in answers
+            val gap = if (joined || earlier == null) Theme.size.none else Theme.space.x14
+            val highlight = query?.let {
+                Highlight(it, if (at == holder) current - before else -1)
+            }
+            val fold = folds[at]
+            Column(Modifier.padding(top = gap)) {
+                if (fold == null) {
+                    Message(message, highlight = highlight)
+                } else {
+                    val first = messages[fold.start].seq.toLong()
+                    val open = !fold.folds || (opened[first] ?: stepsOpen)
+                    if (at == fold.start && fold.folds) FoldLine(fold.summary, open) { toggle(first, open) }
+                    if (open) StepRow(message, waits = message.seq == asked?.seq, onOpen = { onStep(message) }, highlight = highlight)
+                }
+                for (answer in answers[at].orEmpty()) AnsweredLine(answer, Modifier.padding(top = Theme.space.x14))
+            }
+        }
+    }
+}
+
+/** Where the lines of what was answered stand: after the last message that was there by then, or after the steps it is among. */
+private fun answersAfter(messages: List<ChatMessage>, answered: List<Answer>, folds: Map<Int, Fold>): Map<Int, List<Answer>> =
+    answered.groupBy { answer ->
+        // What came within the same second came because of it.
+        val at = messages.indexOfLast { it.at < answer.at }
+        folds[at]?.takeIf { it.folds }?.let { it.end - 1 } ?: at
+    }
+
+/** A run of steps, messages [start] until [end]; it [folds] into the line [summary] once its turn is over. */
+private class Fold(val start: Int, val end: Int, val folds: Boolean, val summary: String)
+
+/** The run of steps each message is in, by its index, by the rule every app shows a conversation by. */
+private fun folds(messages: List<ChatMessage>, running: Boolean, japanese: Boolean): Map<Int, Fold> {
+    val lines = messages.map { StepLine(role = it.role, done = it.done, failed = it.failed, at = it.at) }
+    val folds = HashMap<Int, Fold>()
+    for (block in chatBlocks(lines, running)) {
+        val fold = when (block) {
+            is ChatBlock.Message -> continue
+            is ChatBlock.Steps -> Fold(block.start.toInt(), block.end.toInt(), folds = false, summary = "")
+            is ChatBlock.Folded -> {
+                val steps = messages.subList(block.start.toInt(), block.end.toInt())
+                Fold(block.start.toInt(), block.end.toInt(), folds = true, stepsSummary(steps, block.seconds * 1000u, japanese))
+            }
+        }
+        for (index in fold.start until fold.end) folds[index] = fold
+    }
+    return folds
+}
+
+private val openedSaver = listSaver<SnapshotStateMap<Long, Boolean>, Long>(
+    // The step's number, negative for those folded by hand. Numbers start at 0, so each is moved by one.
+    save = { opened -> opened.map { (seq, open) -> if (open) seq + 1 else -(seq + 1) } },
+    restore = { saved -> SnapshotStateMap<Long, Boolean>().apply { for (kept in saved) put(abs(kept) - 1, kept > 0) } },
+)
+
+/** What a turn's steps did, in one line: `Read 2 files, ran 3 commands · 18 s`. Tapping it opens the steps in place. */
+@Composable
+private fun FoldLine(summary: String, open: Boolean, onToggle: () -> Unit) {
+    val action = stringResource(if (open) R.string.steps_fold else R.string.steps_open)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClickLabel = action, onClick = onToggle)
+            .padding(vertical = Theme.space.x4),
+        horizontalArrangement = Arrangement.spacedBy(Theme.space.x4),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(summary, Modifier.weight(1f, fill = false), style = Theme.type.second, color = Theme.colors.secondary)
+        Icon(
+            painterResource(if (open) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right),
+            null,
+            Modifier.size(Theme.size.smallIcon),
+            tint = Theme.colors.tertiary,
+        )
+    }
+}
+
+/** Something the agent did. */
+private val ChatMessage.isStep: Boolean get() = role == ChatRole.ACTION
+
+/** How many times [query] is in what this message shows. */
+private fun ChatMessage.matches(query: String): Int =
+    when (role) {
+        ChatRole.AGENT -> markdownMatches(text, query)
+        ChatRole.ACTION -> occurrences(said, query).size
+        else -> occurrences(text, query).size
+    }
+
+/** One entry of the conversation, with what is searched for in it [highlight]ed. */
+@Composable
+private fun Message(message: ChatMessage, modifier: Modifier = Modifier, highlight: Highlight? = null) {
+    when (message.role) {
+        ChatRole.USER -> Said(message.text, modifier, highlight)
+
+        // A long press offers Copy: an answer is often something to copy.
+        ChatRole.AGENT -> Reply(message.text, modifier, highlight)
+
+        // Steps are rows of a timeline: [StepRow].
+        ChatRole.ACTION -> {}
+
+        ChatRole.PROBLEM -> Text(
+            highlighted(AnnotatedString(message.text), highlight),
+            modifier.fillMaxWidth(),
+            style = Theme.type.body,
+            color = Theme.colors.danger,
+        )
+
+        ChatRole.STOPPED -> Text(
+            stringResource(R.string.chat_stopped),
+            modifier.fillMaxWidth(),
+            style = Theme.type.label,
+            color = Theme.colors.tertiary,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/** A reply. A long press offers Copy, which copies it as Markdown. */
+@Composable
+private fun Reply(text: String, modifier: Modifier, highlight: Highlight?) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    var offering by remember { mutableStateOf(false) }
+    val copy = stringResource(R.string.copy)
+    Box(modifier) {
+        MarkdownText(
+            text,
+            Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    interactionSource = null,
+                    indication = null,
+                    onLongClickLabel = copy,
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        offering = true
+                    },
+                    onClick = {},
+                ),
+            highlight = highlight,
+        )
+        Menu(offering, onDismiss = { offering = false }) {
+            MenuItem(
+                copy,
+                onClick = {
+                    offering = false
+                    context.copy(copy, text)
+                },
+                icon = R.drawable.ic_copy,
+            )
+        }
+    }
+}
+
+/** Something the user said; pictures they attached show in place of the paths that stand for them. */
+@Composable
+private fun Said(text: String, modifier: Modifier = Modifier, highlight: Highlight? = null) {
+    val (pictures, words) = remember(text) { attachedPictures(text) }
+    Column(
+        modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(Theme.space.x6),
+        horizontalAlignment = Alignment.End,
+    ) {
+        for (path in pictures) Picture(path, "", Modifier.fillMaxWidth(PICTURE_SHARE))
+        if (words.isEmpty()) return@Column
+        Box(
+            Modifier
+                .fillMaxWidth(Theme.BUBBLE_SHARE)
+                .wrapContentWidth(Alignment.End)
+                .clip(RoundedCornerShape(Theme.radius.panel))
+                .background(Theme.colors.bubble)
+                .padding(horizontal = Theme.space.x14, vertical = Theme.space.x10),
+        ) {
+            SelectionContainer { Text(highlighted(AnnotatedString(words), highlight), style = Theme.type.body) }
+        }
+    }
+}
+
+/** How much of the width a picture the user attached may take. */
+private const val PICTURE_SHARE = 0.6f
+
+/** The pictures at the start of a prompt, a path a line as the composer puts them, and what was said about them. */
+internal fun attachedPictures(text: String): Pair<List<String>, String> {
+    val lines = text.trimStart().lines()
+    val pictures = lines.takeWhile { it.startsWith('/') && isPicture(it.trim()) }
+    if (pictures.isEmpty()) return emptyList<String>() to text
+    return pictures.map(String::trim) to lines.drop(pictures.size).joinToString("\n").trim()
+}

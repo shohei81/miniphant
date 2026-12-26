@@ -1,0 +1,38 @@
+# Claude Code 2.1.354: writes an answer that is longer than the screen
+reads Insert, input 25-28
+holds [null,{"about":["auto mode on"]}]
+cursor 26 2 default hidden
+alternate false
+title ◐ Claude Code
+bands
+writes 0-22
+---
+  Line 9 of it.
+
+  Line 10 of it.
+
+  Line 11 of it.
+
+  Line 12 of it.
+
+  Line 13 of it.
+
+  Line 14 of it.
+
+  Line 15 of it.
+
+  Line 16 of it.
+
+  Line 17 of it.
+
+  Line 18 of it.
+
+  Line 19 of it.
+
+  Line 20 of it.
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle)

@@ -1,0 +1,31 @@
+# omp 19.8.14: Normal mode, with text
+reads Normal, input 8-9
+holds [null,{"text":"hello","about":["5%"]}]
+cursor 9 7 block
+alternate false
+title π > work
+---
+
+       ████████████
+          ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+          ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+          ▒▒  ██                  █
+              ██       v19.8.14
+
+
+ π > NORMAL > 🗑 …/work ▶─5%─────────╎─┃─200K─
+╰─ hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+

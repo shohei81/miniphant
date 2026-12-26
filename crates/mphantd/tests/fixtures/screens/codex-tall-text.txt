@@ -1,0 +1,36 @@
+# codex-cli 0.178.0: a text that fills the screen, Insert mode
+reads Insert, input 10-28
+holds [null,{"text":"line 29\nline 30\nline 31\nline 32\nline 33\nline 34\nline 35\nline 36\nline 37\nline 38\nline 39\nline 40\nline 41\nline 42\nline 43\nline 44\nline 45\nline 46"}]
+cursor 28 9 bar
+alternate true
+title work
+---
+
+  >_ OpenAI Codex (v0.178.0)
+     /private/tmp/mph-ht/work
+
+
+
+
+
+
+
+
+› line 29                                                                                          ↑
+  line 30
+  line 31
+  line 32
+  line 33
+  line 34
+  line 35
+  line 36
+  line 37
+  line 38
+  line 39
+  line 40
+  line 41
+  line 42
+  line 43
+  line 44
+  line 45
+  line 46

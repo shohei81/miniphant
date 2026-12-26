@@ -1,40 +1,20 @@
-/* Miniphant: black on white, or white on black. Every fill and line is the
-   ink at a low opacity. Two colours exist and both are signals: attention
-   (it waits for you, only ever a dot) and danger (it failed, or it ends
-   something). The dark theme's values are in style-dark.css, which
-   libadwaita loads over this one while the app is dark. */
+@import url("desk.css");
+
+/* Miniphant (docs/visual-design.md). No colour is written here: they come
+   from the terminal's theme while the app runs, as the variables that
+   src/desk/theme.rs sets. */
 
 :root {
-  --bg: #ffffff;
-  --ink: #0d0d0d;
-  --secondary: rgb(13 13 13 / 0.56);
-  --tertiary: rgb(13 13 13 / 0.36);
-  --fill: rgb(13 13 13 / 0.05);
-  --fill-pressed: rgb(13 13 13 / 0.09);
-  --line: rgb(13 13 13 / 0.10);
-  --attention: #ff9500;
-  --danger: #ff3b30;
-  --on-danger: #ffffff;
-  /* The ink at 2.5 % over the background. */
-  --sidebar: #f9f9f9;
-  /* The composer and sheets. */
-  --raised: #ffffff;
-  /* Inside the diff view only. */
-  --diff-added: #1a7f37;
-  --diff-added-line: rgb(230 244 231);
-  --diff-removed: #cf222e;
-  --diff-removed-line: rgb(252 230 226);
-
-  /* libadwaita draws with these; they are the two inks here too. */
-  --accent-color: var(--ink);
-  --accent-bg-color: var(--ink);
-  --accent-fg-color: var(--bg);
+  /* libadwaita draws with these; they are the same colours here. */
+  --accent-color: var(--accent);
+  --accent-bg-color: var(--accent);
+  --accent-fg-color: var(--on-accent);
   --destructive-color: var(--danger);
   --destructive-bg-color: var(--danger);
-  --destructive-fg-color: var(--on-danger);
+  --destructive-fg-color: var(--on-accent);
   --error-color: var(--danger);
   --error-bg-color: var(--danger);
-  --error-fg-color: var(--on-danger);
+  --error-fg-color: var(--on-accent);
   --warning-color: var(--ink);
   --success-color: var(--ink);
   --window-bg-color: var(--bg);
@@ -45,11 +25,11 @@
   --headerbar-fg-color: var(--ink);
   --headerbar-border-color: var(--line);
   --headerbar-backdrop-color: var(--bg);
-  --sidebar-bg-color: var(--sidebar);
+  --sidebar-bg-color: var(--bg);
   --sidebar-fg-color: var(--ink);
-  --sidebar-backdrop-color: var(--sidebar);
+  --sidebar-backdrop-color: var(--bg);
   --sidebar-border-color: var(--line);
-  --card-bg-color: var(--bg);
+  --card-bg-color: var(--card);
   --card-fg-color: var(--ink);
   --dialog-bg-color: var(--raised);
   --dialog-fg-color: var(--ink);
@@ -58,16 +38,15 @@
   --border-color: var(--line);
 }
 
-/* Radius by height: 4 under 20, 8 for 20-31, 12 for 32-44, 16 tiles,
-   20 cards and groups, 28 composer and sheets; only the send button is
-   round. Lines are hairlines: the thinnest pixel GTK draws. */
+/* One ground, and one kind of panel on it: raised, a hairline, radius 16.
+   Rows, buttons and fields have radius 8, keys and code in text 4. Lines are
+   hairlines: the thinnest pixel GTK draws. */
 
 window.background {
   background-color: var(--bg);
   color: var(--ink);
 }
 
-dialog-host>dialog,
 popover>contents {
   background-color: var(--raised);
   color: var(--ink);
@@ -75,35 +54,80 @@ popover>contents {
 
 popover>contents {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 8px;
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
 }
 
-popover modelbutton {
-  border-radius: 8px;
-  min-height: 28px;
-  font-size: 13px;
+popover.menu>contents {
+  padding: 6px;
+  border-radius: 16px;
 }
 
-popover modelbutton:hover {
-  background: var(--fill);
+popover.menu button.row {
+  min-width: 180px;
+  font-size: 14px;
+}
+
+popover.menu button.row:focus-visible {
+  background: var(--fill-pressed);
+  outline: none;
+}
+
+button.row.danger,
+button.row.danger desk-icon {
+  color: var(--danger);
+}
+
+/* An icon has the colour of the text around it; beside a name it is
+   quieter. */
+
+.row desk-icon,
+.settings-row desk-icon,
+desk-icon.spinner {
+  color: var(--secondary);
+}
+
+.row .desk-keys desk-icon {
+  color: inherit;
+}
+
+.row.selected desk-icon {
+  color: var(--ink);
+}
+
+.row.selected desk-icon.spinner {
+  color: var(--secondary);
+}
+
+desk-icon.attention {
+  color: var(--attention);
+}
+
+desk-icon.error {
+  color: var(--danger);
 }
 
 selection,
 text selection,
 label selection {
-  background-color: var(--fill-pressed);
+  background-color: var(--accent-soft);
   color: var(--ink);
 }
 
 *:focus-visible {
+  outline-color: var(--accent);
+}
+
+/* The keyboard is in a dialog, not on it. */
+floating-sheet>sheet:focus-visible {
   outline-color: var(--line);
 }
 
 /* The regions of the window. */
 
 .sidebar {
-  background-color: var(--sidebar);
+  background-color: var(--bg);
+  padding: 0 10px 10px 10px;
 }
 
 /* The sidebar's hairline, which is also where it is dragged wider. */
@@ -115,21 +139,112 @@ paned.sidebar-split>separator {
 }
 
 .strip {
-  min-height: 52px;
+  min-height: 44px;
+}
+
+/* Over the windows: the tabs, and the desktop's buttons. */
+.strip.top {
+  min-height: 36px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.strip.top .desk-tabs {
+  border: none;
+}
+
+.strip.top .detail {
+  padding-left: 8px;
+}
+
+windowcontrols {
+  min-height: 0;
+}
+
+/* How much of the agents' limits is used. */
+.usage {
+  padding: 8px 10px 14px 10px;
+}
+
+.usage desk-icon {
+  color: var(--tertiary);
+}
+
+progressbar>trough {
+  min-height: 3px;
+  min-width: 0;
+  border: none;
+  border-radius: 2px;
+  background: var(--fill-pressed);
+  box-shadow: none;
+}
+
+progressbar>trough>progress {
+  min-height: 3px;
+  min-width: 0;
+  border: none;
+  border-radius: 2px;
+  background: var(--secondary);
+}
+
+/* The windows, and the lines between them. */
+
+area {
+  background: var(--bg);
+}
+
+area:focus-visible {
+  outline: none;
+}
+
+vte-terminal {
+  padding: 0;
+}
+
+.divider.upright>.rule {
+  min-width: 1px;
+}
+
+/* The text an input method composes at a terminal's cursor. */
+.preedit {
+  background: var(--raised);
+  font-family: var(--mono);
+}
+
+/* A sentence over a window, e.g. that its machine is not reached. */
+.note {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--secondary);
+}
+
+.note desk-icon {
+  color: var(--secondary);
+}
+
+.note.trouble desk-icon {
+  color: var(--danger);
+}
+
+.welcome {
+  background: var(--bg);
+}
+
+/* A conversation's blocks, the one with the cursor marked at its left. */
+
+.block {
+  padding: 0 12px;
+}
+
+.block.cursor {
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .row .slot {
   min-width: 28px;
-}
-
-.pane-name {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.pane-detail {
-  font-size: 13px;
-  color: var(--secondary);
 }
 
 /* The text levels. Hierarchy comes from weight and colour, not size. */
@@ -154,15 +269,25 @@ paned.sidebar-split>separator {
 
 .chat {
   font-size: 14px;
-  line-height: 1.3;
+  line-height: 1.28;
 }
 
-.step {
+/* An error that ended a turn, and where the user ended one. */
+.problem {
+  color: var(--danger);
+}
+
+.stopped {
   font-size: 13px;
-  color: var(--secondary);
+  color: var(--tertiary);
 }
 
-.step.failed,
+/* What the user said, over the steps that came of it. */
+.turn-said {
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .error {
   color: var(--danger);
 }
@@ -171,20 +296,9 @@ paned.sidebar-split>separator {
   font-size: 12px;
 }
 
-.error.chat {
-  font-size: 14px;
-}
-
 .title {
   font-size: 18px;
   font-weight: 600;
-}
-
-.mono,
-.well,
-terminal-text {
-  font-family: monospace;
-  font-size: 12px;
 }
 
 .quiet {
@@ -192,20 +306,17 @@ terminal-text {
   color: var(--tertiary);
 }
 
-.heading {
-  font-weight: 600;
-}
-
 .dimmed {
   opacity: 0.5;
 }
 
-/* Rows: one line, a name and one trailing slot. */
+/* Rows: a mark, a name and one trailing slot; a session's has a second line
+   while something matters now. */
 
 button.row {
   background: none;
-  border-radius: 12px;
-  padding: 0 12px;
+  border-radius: 8px;
+  padding: 0 10px;
   min-height: 32px;
   box-shadow: none;
   font-weight: normal;
@@ -224,37 +335,31 @@ button.row:active {
   background: var(--fill-pressed);
 }
 
+button.row.two {
+  min-height: 48px;
+}
+
+.row .now {
+  font-size: 12px;
+  color: var(--secondary);
+  margin: 0 0 2px 28px;
+}
+
+/* The keyboard's place in the sidebar. */
+button.row.cursor {
+  background: var(--fill-pressed);
+}
+
+/* Its words stand under the names of the rows. */
 .list-note {
-  padding: 6px 10px;
+  padding: 6px 10px 6px 38px;
 }
 
 .section-header {
+  min-height: 26px;
   font-size: 12px;
-  color: var(--secondary);
-  padding: 6px 10px 4px 10px;
-}
-
-/* Tabs: text, the selected one on a fill. */
-
-button.tab {
-  background: none;
-  border-radius: 8px;
-  min-height: 28px;
-  padding: 0 12px;
-  font-size: 13px;
-  font-weight: normal;
-  color: var(--secondary);
-  box-shadow: none;
-}
-
-button.tab:hover {
-  color: var(--ink);
-}
-
-button.tab.selected {
-  background: var(--fill);
-  color: var(--ink);
-  font-weight: 500;
+  color: var(--tertiary);
+  padding: 10px 10px 0 10px;
 }
 
 .dot {
@@ -268,23 +373,12 @@ button.tab.selected {
   background: var(--ink);
 }
 
-.mark {
-  min-width: 14px;
-  min-height: 14px;
-}
-
-spinner {
-  color: var(--secondary);
-  min-width: 13px;
-  min-height: 13px;
-}
-
 /* Buttons: rounded rectangles. One primary per view. */
 
 button.pill {
   background: var(--fill);
   color: var(--ink);
-  border-radius: 12px;
+  border-radius: 8px;
   min-height: 32px;
   padding: 0 16px;
   font-size: 13px;
@@ -303,45 +397,25 @@ button.pill.small {
 }
 
 button.pill.primary {
-  background: var(--ink);
-  color: var(--bg);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 button.pill.primary:active {
-  background: rgb(from var(--ink) r g b / 0.8);
+  background: rgb(from var(--accent) r g b / 0.8);
 }
 
 button.pill.danger {
   background: var(--danger);
-  color: var(--on-danger);
-}
-
-button.pill.plain {
-  background: none;
-  color: var(--secondary);
-  padding: 0 4px;
-}
-
-button.pill.plain:hover {
-  color: var(--ink);
-}
-
-button.pill.outline {
-  background: var(--bg);
-  box-shadow: inset 0 0 0 1px var(--line);
-  min-height: 36px;
-}
-
-button.pill.outline:hover,
-button.pill.outline:active {
-  background: var(--fill);
+  color: var(--on-accent);
 }
 
 button.pill:disabled {
   opacity: 0.5;
 }
 
-button.icon {
+button.icon,
+menubutton.icon>button {
   background: none;
   min-width: 28px;
   min-height: 28px;
@@ -351,12 +425,8 @@ button.icon {
   box-shadow: none;
 }
 
-button.icon:hover {
-  background: var(--fill);
-  color: var(--ink);
-}
-
-button.icon.on {
+button.icon:hover,
+menubutton.icon>button:hover {
   background: var(--fill);
   color: var(--ink);
 }
@@ -365,71 +435,10 @@ button.icon:disabled {
   opacity: 0.5;
 }
 
-button.send {
-  background: var(--ink);
-  color: var(--bg);
-  min-width: 32px;
-  min-height: 32px;
-  padding: 0;
-  border-radius: 16px;
-  box-shadow: none;
-}
-
-button.send:disabled {
-  background: var(--fill);
-  color: var(--tertiary);
-  opacity: 1;
-}
-
-/* Cards and wells. */
-
-.card {
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  padding: 16px 18px;
-  background: var(--bg);
-  box-shadow: none;
-}
-
-.card-title {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.card-detail {
-  font-size: 12px;
-  color: var(--secondary);
-}
-
-.well {
-  background: var(--fill);
-  border-radius: 12px;
-  padding: 12px 14px;
-  line-height: 1.35;
-}
-
-.bot-warning {
-  background: var(--fill);
-  border-radius: 12px;
-  padding: 8px 8px 8px 14px;
-}
-
 .bubble {
-  background: var(--fill);
-  border-radius: 20px;
+  background: var(--bubble);
+  border-radius: 16px;
   padding: 8px 14px;
-}
-
-.code {
-  background: var(--fill);
-  border-radius: 12px;
-  padding: 10px 14px;
-}
-
-.quote {
-  border-left: 2px solid var(--line);
-  padding-left: 12px;
-  color: var(--secondary);
 }
 
 .rule {
@@ -437,106 +446,31 @@ button.send:disabled {
   background: var(--line);
 }
 
-/* A bot's browser above its conversation: the page on a well, and a
-   hairline between the two that can be dragged. */
-
-.browser .stage {
-  background: var(--fill);
-  border-radius: 12px;
-}
-
-.browser .stage picture:focus-visible {
-  outline: none;
-}
-
-paned.browser-split>separator {
-  min-height: 1px;
-  background: var(--line);
-  background-image: none;
-  box-shadow: none;
-}
-
-/* The composer and a call's bar: one raised card at the bottom, with the
-   lift shadow; its 0.5 px ring is the only outline. */
-
-.composer {
-  border-radius: 28px;
-  background: var(--raised);
-  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.10), 0 2px 6px rgb(0 0 0 / 0.03),
-    0 10px 28px rgb(0 0 0 / 0.03);
-  margin: 0 0 4px 0;
-}
-
-.call-bar {
-  padding: 6px 6px 6px 16px;
-  min-height: 32px;
-}
-
-/* The field: 14 / 24 text, padding 14 / 18. */
-.composer-field {
-  padding: 14px 18px 6px 18px;
-}
-
-.composer textview text {
-  line-height: 24px;
-}
-
-/* The control row: 32 tall, radius 12, secondary, a fill on hover. */
-.composer-controls {
-  padding: 0 8px 8px 8px;
-}
-
-button.composer-control,
-menubutton.composer-control>button {
-  min-height: 32px;
-  min-width: 32px;
-  padding: 0 10px;
-  border-radius: 12px;
-  background: none;
-  box-shadow: none;
-  color: var(--secondary);
-  font-weight: normal;
-}
-
-menubutton.composer-control>button:hover {
-  background: var(--fill);
-  color: var(--ink);
-}
-
-menubutton.composer-control>button:active,
-menubutton.composer-control>button:checked {
-  background: var(--fill-pressed);
-}
-
-.menu-list {
-  padding: 4px;
-}
-
-.menu-header {
-  padding: 6px 10px;
-}
-
-button.menu-item {
-  font-weight: normal;
-  border-radius: 8px;
-}
-
-button.menu-item.on {
-  background: var(--fill);
-}
-
-/* Finished steps folded into one line, a hairline under it or, open,
-   under the last step. */
+/* A turn's steps in one line, which opens to all of them. */
 button.fold {
-  padding: 0 0 6px 0;
-  min-height: 0;
+  padding: 0;
+  min-height: 20px;
   background: none;
   box-shadow: none;
+  font-size: 13px;
   font-weight: normal;
+  color: var(--secondary);
 }
 
-.folded {
-  border-bottom: 1px solid var(--line);
+button.fold.cursor {
+  margin-left: -12px;
+  padding-left: 12px;
+  border-radius: 0;
+  color: var(--ink);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+button.fold desk-icon {
+  color: var(--tertiary);
+}
+
+button.fold:hover {
+  color: var(--ink);
 }
 
 /* A reply's Copy: drawn only while the pointer is over it. */
@@ -549,167 +483,72 @@ button.copy:focus-visible {
   opacity: 1;
 }
 
-.composer textview,
-.composer textview text {
-  background: none;
-  color: var(--ink);
-  font-size: 14px;
-}
-
-.placeholder {
-  color: var(--tertiary);
-}
-
 /* Settings: hairline groups of rows. */
 
 .settings-list {
-  padding: 0 0 12px 12px;
+  padding: 16px 10px;
+  border-right: 1px solid var(--line);
+}
+
+.settings-page {
+  padding: 16px 16px 24px 24px;
 }
 
 /* The settings sheet: 840 × 660 at most, radius 28, raised, on a scrim. */
 .scrim {
-  background: rgb(0 0 0 / 0.25);
+  background: var(--scrim);
 }
 
 .settings-sheet {
-  border-radius: 28px;
+  border-radius: 16px;
   background: var(--raised);
   box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.10), 0 16px 48px rgb(0 0 0 / 0.16);
 }
 
-.settings-header {
-  min-height: 60px;
-  padding: 0 16px 0 24px;
+button.theme-tile {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  font-weight: normal;
+  color: var(--secondary);
 }
 
-.settings-heading {
-  font-size: 15px;
+.theme-face {
+  min-height: 64px;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 17px;
   font-weight: 600;
 }
 
-.theme-tiles {
-  padding: 12px;
+.theme-face.light {
+  background: #ffffff;
+  color: #0f1115;
 }
 
-button.theme-tile {
-  padding: 14px 8px;
-  border-radius: 16px;
-  background: var(--fill);
-  box-shadow: none;
-  font-weight: normal;
+.theme-face.dark {
+  background: #151517;
+  color: #f5f7fa;
 }
 
-button.theme-tile:hover {
-  background: var(--fill-pressed);
+.theme-face.system {
+  background: linear-gradient(115deg, #ffffff 50%, #151517 50.3%);
+  color: var(--accent);
 }
 
 button.theme-tile.selected {
-  background: var(--fill-pressed);
-  box-shadow: inset 0 0 0 1px var(--ink);
-}
-
-.theme-preview {
-  min-width: 64px;
-  min-height: 40px;
-  border-radius: 4px;
-  box-shadow: 0 0 0 1px var(--line);
-}
-
-.mini-window {
-  border-radius: 4px;
-}
-
-.theme-preview.halves .mini-window.light {
-  border-radius: 4px 0 0 4px;
-}
-
-.theme-preview.halves .mini-window.dark {
-  border-radius: 0 4px 4px 0;
-}
-
-.theme-preview.halves .mini-window.dark .mini-sidebar {
-  min-width: 0;
-  padding: 0;
-}
-
-.theme-preview.halves .mini-window.dark .mini-sidebar>box {
-  min-width: 0;
-}
-
-.mini-window.light {
-  background: #ffffff;
-}
-
-.mini-window.dark {
-  background: #151517;
-}
-
-.mini-window.light .mini-sidebar {
-  background: #f9f9f9;
-}
-
-.mini-window.dark .mini-sidebar {
-  background: #1b1b1d;
-}
-
-.mini-sidebar {
-  min-width: 16px;
-  padding: 4px;
-  border-radius: 4px 0 0 4px;
-}
-
-.mini-row,
-.mini-row-on {
-  min-height: 3px;
-  min-width: 10px;
-  border-radius: 2px;
-}
-
-.mini-centre {
-  padding: 5px;
-}
-
-.mini-bubble {
-  min-height: 4px;
-  min-width: 18px;
-  border-radius: 2px;
-}
-
-.mini-composer {
-  min-height: 8px;
-  border-radius: 3px;
-}
-
-.mini-window.light .mini-row,
-.mini-window.light .mini-composer {
-  background: rgb(13 13 13 / 0.10);
-}
-
-.mini-window.light .mini-row-on,
-.mini-window.light .mini-bubble {
-  background: rgb(13 13 13 / 0.12);
-}
-
-.mini-window.dark .mini-row,
-.mini-window.dark .mini-composer {
-  background: rgb(245 245 245 / 0.12);
-}
-
-.mini-window.dark .mini-row-on,
-.mini-window.dark .mini-bubble {
-  background: rgb(245 245 245 / 0.16);
-}
-
-/* The selects above a new session's composer: on the fill, in ink. */
-menubutton.composer-control.filled>button {
-  background: var(--fill);
   color: var(--ink);
-  padding: 0 12px;
+  font-weight: 500;
+}
+
+button.theme-tile.selected .theme-face {
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 
 .group {
+  background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: 16px;
 }
 
 .group>.settings-row:not(:first-child) {
@@ -717,46 +556,16 @@ menubutton.composer-control.filled>button {
 }
 
 .settings-row {
-  min-height: 52px;
+  min-height: 56px;
   padding: 0 16px;
-}
-
-/* A settings row pressed as a whole, such as a role to start from. */
-
-button.choice {
-  background: none;
-  box-shadow: none;
-  border-radius: 0;
-  font-weight: normal;
-}
-
-button.choice:hover {
-  background: var(--fill);
-}
-
-button.choice:active {
-  background: var(--fill-pressed);
-}
-
-.group>button.choice:first-child {
-  border-top-left-radius: 19px;
-  border-top-right-radius: 19px;
-}
-
-.group>button.choice:last-child {
-  border-bottom-left-radius: 19px;
-  border-bottom-right-radius: 19px;
 }
 
 /* Fields: a hairline box, the prompt in tertiary. */
 
-entry,
-passwordentry,
-spinbutton,
-.field {
+entry {
   background: none;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 8px;
   min-height: 32px;
   box-shadow: none;
   color: var(--ink);
@@ -764,33 +573,35 @@ spinbutton,
   outline: none;
 }
 
-entry:focus-within,
-passwordentry:focus-within,
-.field:focus-within {
-  border-color: var(--secondary);
+entry:focus-within {
+  border-color: var(--accent);
 }
 
-entry text placeholder,
-textview text placeholder {
+entry text placeholder {
   color: var(--tertiary);
 }
 
-.field textview,
-.field textview text {
-  background: none;
-  font-size: 13px;
+/* A choice between a few things. */
+.segments {
+  background: var(--fill);
+  border-radius: 8px;
+  padding: 2px;
 }
 
-dropdown>button,
-menubutton.select>button {
-  background: none;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+.segments button {
   min-height: 28px;
+  padding: 0 14px;
+  border-radius: 6px;
+  background: none;
   box-shadow: none;
   font-size: 13px;
-  font-weight: normal;
-  padding: 0 10px;
+  font-weight: 500;
+  color: var(--secondary);
+}
+
+.segments button:checked {
+  background: var(--bg);
+  color: var(--ink);
 }
 
 switch {
@@ -799,7 +610,7 @@ switch {
 }
 
 switch:checked {
-  background: var(--ink);
+  background: var(--accent);
 }
 
 switch slider {
@@ -808,20 +619,121 @@ switch slider {
   border: none;
 }
 
-/* A search of a pane: a box over its top right corner. */
-
-.search {
-  background: var(--raised);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 2px 4px 2px 12px;
-  box-shadow: 0 2px 10px rgb(0 0 0 / 0.08);
+button.settings-row.act,
+button.settings-row.choice {
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  font-weight: 400;
+  color: var(--accent);
 }
 
-.search entry {
-  border: none;
-  min-height: 26px;
-  padding: 0;
+button.settings-row.choice {
+  color: var(--ink);
+}
+
+.radio {
+  min-width: 14px;
+  min-height: 14px;
+  border: 1px solid var(--tertiary);
+  border-radius: 8px;
+}
+
+.radio.on {
+  min-width: 6px;
+  min-height: 6px;
+  border: 5px solid var(--accent);
+}
+
+/* Under the words of its choice. */
+.own-relay {
+  border-top: none;
+  padding: 0 16px 12px 44px;
+}
+
+button.settings-row.choice:hover,
+button.settings-row.act:hover {
+  background: var(--fill);
+}
+
+/* The sheet with a code to scan. It keeps its size in every state. */
+.invite-sheet {
+  min-width: 440px;
+  min-height: 120px;
+  border-radius: 16px;
+  background: var(--raised);
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.10), 0 16px 48px rgb(0 0 0 / 0.16);
+}
+
+.invite {
+  min-height: 550px;
+  padding: 0 24px 20px 24px;
+}
+
+.invite-head {
+  min-height: 56px;
+  margin-right: -8px;
+}
+
+/* Black on white in every theme; the white around it belongs to the code. */
+.invite-code {
+  border-radius: 16px;
+  background: #ffffff;
+  color: #000000;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.invite-say {
+  padding: 14px 24px 2px 24px;
+}
+
+.invite-group {
+  margin-top: 10px;
+}
+
+.invite-copy {
+  margin-top: 10px;
+}
+
+.invite-foot {
+  margin-top: 10px;
+}
+
+.invite-badge {
+  margin: 28px 0 16px 0;
+}
+
+.invite-done {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.invite-question {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.invite-names {
+  margin: 2px 0 20px 0;
+}
+
+desk-icon.added {
+  color: var(--added);
+}
+
+button.link,
+button.link label {
+  text-decoration: none;
+}
+
+button.link {
+  min-height: 24px;
+  padding: 0 4px;
+  background: none;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--accent);
 }
 
 /* Dialogs ("sheets"). */
@@ -835,145 +747,12 @@ switch slider {
   font-weight: 600;
 }
 
-terminal-box {
-  background: var(--bg);
-}
-
 scrollbar {
   background: none;
   border: none;
 }
 
 scrollbar slider {
-  background: var(--fill-pressed);
+  background-color: var(--fill-pressed);
   min-width: 6px;
-}
-
-/* How loud a call is: six bars, the newest last. */
-.level {
-  background: var(--ink);
-  border-radius: 2px;
-  min-width: 3px;
-}
-
-/* How far a transfer is: ink on a fill. */
-
-progressbar trough {
-  background: var(--fill);
-  border-radius: 2px;
-  min-height: 4px;
-}
-
-progressbar progress {
-  background: var(--ink);
-  border-radius: 2px;
-  min-height: 4px;
-}
-
-/* A session's right pane: Terminal, Files and Diff, a hairline on its
-   left edge that is also where it is dragged. */
-
-paned.pane-split>separator {
-  min-width: 1px;
-  background: var(--line);
-  background-image: none;
-  box-shadow: none;
-}
-
-.side-pane {
-  background-color: var(--bg);
-}
-
-.tertiary {
-  color: var(--tertiary);
-}
-
-button.crumb {
-  background: none;
-  box-shadow: none;
-  min-height: 24px;
-  padding: 0 2px;
-  font-weight: normal;
-  color: var(--secondary);
-}
-
-button.crumb.current,
-button.crumb.current:disabled {
-  color: var(--ink);
-}
-
-button.file-row {
-  background: none;
-  box-shadow: none;
-  border-radius: 12px;
-  min-height: 32px;
-  padding: 0 12px;
-  font-weight: normal;
-}
-
-button.file-row:hover {
-  background: var(--fill);
-}
-
-.preview {
-  background: none;
-}
-
-/* Inside the diff view only: the green and red of added and removed
-   lines. */
-
-.diff-bar {
-  min-height: 52px;
-}
-
-.diff-added {
-  color: var(--diff-added);
-  font-size: 12px;
-}
-
-.diff-removed {
-  color: var(--diff-removed);
-  font-size: 12px;
-}
-
-button.file-header {
-  background: none;
-  box-shadow: none;
-  border-radius: 0;
-  min-height: 40px;
-  padding: 0 16px;
-}
-
-.file-path {
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.diff-line {
-  min-height: 20px;
-}
-
-.diff-line .diff-num {
-  color: var(--tertiary);
-}
-
-.diff-line.hunk {
-  background: var(--fill);
-  color: var(--tertiary);
-}
-
-.diff-line.add {
-  background: var(--diff-added-line);
-}
-
-.diff-line.add .diff-mark {
-  color: var(--diff-added);
-}
-
-.diff-line.del {
-  background: var(--diff-removed-line);
-}
-
-.diff-line.del .diff-mark {
-  color: var(--diff-removed);
 }

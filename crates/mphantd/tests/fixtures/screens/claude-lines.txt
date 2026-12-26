@@ -1,0 +1,37 @@
+# Claude Code 2.1.354: Insert mode, three lines of text
+reads Insert, input 5-10
+holds ["Opus 5.6",{"text":"one\ntwo\nthree","about":["manual mode on"]}]
+cursor 8 7 default hidden
+alternate false
+title ✳ Claude Code
+---
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/mph-ht/work
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ one
+  two
+  three
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- ⏸ manual mode on                                              ctrl+g to edit in Vim
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

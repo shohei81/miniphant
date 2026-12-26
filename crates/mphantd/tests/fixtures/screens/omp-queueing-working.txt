@@ -1,0 +1,39 @@
+# omp 19.8.14: writes its answer, with another prompt queued
+reads Insert, input 28-29
+holds [null,{"about":["Scripted","0.0%"],"activity":"Working… 3s"}]
+cursor 29 3 bar
+alternate false
+title π ⠇ Short title
+bands 4=0 5=0 6=0 15=0 16=0 17=0 18=0 19=0
+writes 21-21
+---
+
+                          Tip: Spaghetti code? Try complaining with /omfg
+
+
+
+ hi
+
+
+ Hi there. This is bold.
+
+ 1. one
+ 2. two
+ 3. three
+ ⏱️ 32ms · 15 tok this turn
+
+
+ go slow
+
+ second part
+
+
+ word word word word word word word word word word word word word word
+
+ Steering · 1
+   1. later
+   └ ⌥↑ to edit
+
+  ⎋ Working…                                                                             Short title
+ ⠇ 3s > INSERT > ◒ Scripted > 🗑️ mph-ht/work > ⑂ main ?3 ▶─0.0%───────────────────────╎──┃─────200K─
+╰─

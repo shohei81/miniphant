@@ -1,5 +1,4 @@
-//! A paired machine: its name, the relay it is reached through, and a check
-//! of the connection to it.
+//! A machine: its name, and a check of the connection to it.
 
 use std::rc::Rc;
 
@@ -9,7 +8,7 @@ use mphant_client::Route;
 use mphant_client::check::{Checked, Hint};
 
 use crate::app::App;
-use crate::connectors;
+use crate::l10n::tr;
 use crate::widgets::{self, Pill, Sheet};
 
 pub fn rename(app: &Rc<App>, machine: &str) {
@@ -20,15 +19,20 @@ pub fn rename(app: &Rc<App>, machine: &str) {
         .and_then(|m| m.custom_name.clone())
         .unwrap_or_default();
     let sheet = Sheet::new(
-        "Rename machine",
-        "The name is only used in this app. Leave it empty to use the hub's name.",
+        tr("Rename machine", "マシンの名前を変更"),
+        tr(
+            "The name is only used in this app. Leave it empty to use the hub's name.",
+            "名前はこのアプリの中だけで使います。空にするとハブの名前になります。",
+        ),
         380,
     );
     let name = widgets::entry("");
     name.set_text(&current);
-    sheet.content.append(&widgets::field("Name", &name, None));
-    sheet.cancel("Cancel");
-    let button = widgets::pill("Rename", Pill::Primary);
+    sheet
+        .content
+        .append(&widgets::field(tr("Name", "名前"), &name, None));
+    sheet.cancel(tr("Cancel", "キャンセル"));
+    let button = widgets::pill(tr("Rename", "変更"), Pill::Primary);
     let (weak, dialog, id) = (Rc::downgrade(app), sheet.dialog.clone(), machine.to_owned());
     let renaming = name.clone();
     button.connect_clicked(move |_| {
@@ -42,82 +46,28 @@ pub fn rename(app: &Rc<App>, machine: &str) {
     sheet.present(&app.window);
 }
 
-/// The relay this computer reaches a machine through when its address does
-/// not answer: the one its hub names, or one chosen here.
-pub fn relay(app: &Rc<App>, machine: &str) {
-    let (current, hubs) = app
-        .state
-        .borrow()
-        .machine(machine)
-        .map(|m| (m.relay.clone(), m.hub_relay.clone()))
-        .unwrap_or_default();
-    let sheet = Sheet::new(
-        "Relay",
-        "Its hub tells this computer which relay it uses. If it moved to another one while this computer could not reach it, give that one here. Leave it empty to follow the hub again.",
-        420,
-    );
-    let host = widgets::entry(hubs.as_deref().unwrap_or("relay.example.workers.dev"));
-    host.set_text(current.as_deref().unwrap_or_default());
-    let note = match &hubs {
-        Some(hubs) => format!("The hub's: {hubs}"),
-        None => "The hub names no relay.".to_owned(),
-    };
-    sheet
-        .content
-        .append(&widgets::field("Relay host", &host, Some(note.as_str())));
-    let error = widgets::error_line("");
-    error.set_visible(false);
-    sheet.content.append(&error);
-    sheet.cancel("Cancel");
-    let button = widgets::pill("Save", Pill::Primary);
-    let (weak, dialog, id) = (Rc::downgrade(app), sheet.dialog.clone(), machine.to_owned());
-    let typed = host.clone();
-    button.connect_clicked(move |_| {
-        let Some(app) = weak.upgrade() else { return };
-        match app.set_relay(&id, &typed.text()) {
-            Ok(()) => {
-                dialog.close();
-            }
-            Err(why) => {
-                error.set_text(&why);
-                error.set_visible(true);
-            }
-        }
-    });
-    widgets::submits(&button, &[host.upcast_ref()]);
-    sheet.actions.append(&button);
-    sheet.present(&app.window);
-}
-
 /// Connects to a machine once from the network this computer is on now and
 /// says whether that reached the paired hub, by which route and with what
 /// access, or what to check.
 pub fn check(app: &Rc<App>, machine: &str) {
-    let Some((name, address, relay)) = app.state.borrow().machine(machine).map(|m| {
-        (
-            m.name(),
-            m.address.clone().unwrap_or_default(),
-            m.relay
-                .clone()
-                .or_else(|| m.hub_relay.clone())
-                .unwrap_or_default(),
-        )
-    }) else {
+    let Some(name) = app.state.borrow().machine(machine).map(|m| m.name()) else {
         return;
     };
-    let sheet = Sheet::new(&format!("Connection to “{name}”"), "", 440);
+    let sheet = Sheet::new(
+        &tr(
+            format!("Connection to “{name}”"),
+            format!("「{name}」への接続"),
+        ),
+        "",
+        440,
+    );
     // What the check found comes in after the sheet opened.
-    connectors::growing(&sheet, 440);
+    sheet.grows(440);
     let body = widgets::vbox(12);
     sheet.content.append(&body);
-    sheet.cancel("Done");
-    let again = widgets::pill("Check again", Pill::Normal);
+    sheet.cancel(tr("Done", "閉じる"));
+    let again = widgets::pill(tr("Check again", "もう一度確認"), Pill::Normal);
     sheet.actions.prepend(&again);
-    let place = Place {
-        name,
-        address,
-        relay,
-    };
     // Weak: the button's own handler holds this.
     let run: Rc<dyn Fn()> = Rc::new({
         let (weak, id) = (Rc::downgrade(app), machine.to_owned());
@@ -132,22 +82,24 @@ pub fn check(app: &Rc<App>, machine: &str) {
                 body.remove(&child);
             }
             let Some(checking) = app.check_connection(&id) else {
-                body.append(&widgets::error_line(
-                    "This machine has no pairing link to check.",
-                ));
+                body.append(&widgets::error_line(tr(
+                    "There is no login for this machine to check.",
+                    "このマシンに接続するためのログインがありません。",
+                )));
                 return;
             };
-            body.append(&widgets::loading_line(
+            body.append(&widgets::loading_line(tr(
                 "Connecting from the network this computer is on now…",
-            ));
+                "このコンピュータの今のネットワークから接続しています…",
+            )));
             again.set_sensitive(false);
-            let (body, again, place) = (body.clone(), again.clone(), place.clone());
+            let (body, again, name) = (body.clone(), again.clone(), name.clone());
             glib::spawn_future_local(async move {
                 let checked = checking.await;
                 while let Some(child) = body.first_child() {
                     body.remove(&child);
                 }
-                for line in check_lines(&checked, &place) {
+                for line in check_lines(&checked, &name) {
                     body.append(&line);
                 }
                 again.set_sensitive(true);
@@ -162,60 +114,66 @@ pub fn check(app: &Rc<App>, machine: &str) {
     sheet.present(&app.window);
 }
 
-/// The machine a check is about, as its sheet names it.
-#[derive(Clone)]
-struct Place {
-    name: String,
-    address: String,
-    relay: String,
-}
-
-fn check_lines(checked: &Checked, place: &Place) -> Vec<gtk::Widget> {
+fn check_lines(checked: &Checked, name: &str) -> Vec<gtk::Widget> {
     let wrapped =
         |text: &str, classes: &[&str]| widgets::text(text, classes).upcast::<gtk::Widget>();
     match checked {
         Checked::Reached { route, control } => {
             let route = match route {
-                Route::Direct => format!("Direct, at {}", place.address),
-                Route::Relay => format!("Through the relay {}", place.relay),
+                Route::Local => tr("On this computer", "このパソコンの中"),
+                Route::Peer { relayed: false } => tr("Direct", "直接"),
+                Route::Peer { relayed: true } => tr("Through a relay", "中継経由"),
+                Route::Ssh => "SSH",
             };
             let access = if *control {
-                "Control: this computer can type into sessions and manage bots."
+                tr(
+                    "This computer may type in its sessions and start them.",
+                    "このパソコンからセッションを操作し、新しく始められます。",
+                )
             } else {
-                "Read-only: this computer can watch and read, not type."
+                tr(
+                    "This computer may only watch.",
+                    "このパソコンからは表示だけができます。",
+                )
             };
             vec![
                 wrapped(
-                    &format!(
-                        "Reached “{}”: the same hub this computer was paired with, by the certificate it showed.",
-                        place.name
+                    &tr(
+                        format!("Reached {name}: the same hub this computer was added to."),
+                        format!("{name}につながりました。追加したときと同じハブです。"),
                     ),
                     &["body"],
                 ),
-                widgets::field("Route", &widgets::text(&route, &["body"]), None).upcast(),
-                widgets::field("Access", &widgets::text(access, &["body"]), None).upcast(),
-                wrapped(
-                    &format!(
-                        "To end this computer's access, revoke it on “{}” in Settings › Devices.",
-                        place.name
-                    ),
-                    &["detail"],
-                ),
+                widgets::field(
+                    tr("How it is reached", "接続方法"),
+                    &widgets::text(route, &["body"]),
+                    None,
+                )
+                .upcast(),
+                widgets::field(
+                    tr("In the sessions", "セッションでできること"),
+                    &widgets::text(access, &["body"]),
+                    None,
+                )
+                .upcast(),
             ]
         }
         Checked::Unreached(unreached) => {
             let hints = unreached.hints();
-            let mut lines = if hints == [Hint::Revoked] {
-                vec![widgets::error_line(&hint_text(Hint::Revoked, place)).upcast()]
+            let mut lines = if let [hint @ (Hint::Revoked | Hint::Outdated)] = hints[..] {
+                vec![widgets::error_line(&hint_text(hint, name)).upcast()]
             } else {
                 let mut lines: Vec<gtk::Widget> = vec![
-                    widgets::error_line(&format!("Could not reach “{}”. Check:", place.name))
-                        .upcast(),
+                    widgets::error_line(&tr(
+                        format!("Could not reach {name}. Check:"),
+                        format!("{name}につながりませんでした。次を確認してください:"),
+                    ))
+                    .upcast(),
                 ];
                 lines.extend(
                     hints
                         .iter()
-                        .map(|hint| wrapped(&format!("• {}", hint_text(*hint, place)), &["body"])),
+                        .map(|hint| wrapped(&format!("• {}", hint_text(*hint, name)), &["body"])),
                 );
                 lines
             };
@@ -225,36 +183,44 @@ fn check_lines(checked: &Checked, place: &Place) -> Vec<gtk::Widget> {
     }
 }
 
-/// What to check, for one hint of a failed check. None says to pair again
-/// or to trust another certificate.
-fn hint_text(hint: Hint, place: &Place) -> String {
-    let Place {
-        name,
-        address,
-        relay,
-    } = place;
-    match hint {
-        Hint::Revoked => {
-            format!("“{name}” no longer admits this computer: it was revoked there in Settings › Devices.")
-        }
-        Hint::OtherHub => format!(
-            "Who answers at {address}. It is not the paired hub, and nothing was sent to it."
+/// What to check, for one hint of a failed check. None says to trust another
+/// certificate.
+fn hint_text(hint: Hint, name: &str) -> String {
+    let (english, japanese) = match hint {
+        Hint::Revoked => (
+            format!("{name} does not let this computer in any more: it was removed there in Settings › Devices."),
+            format!("{name}はこのパソコンの接続を受け付けません。そのマシンの設定 › デバイスで削除されています。"),
         ),
-        Hint::HubAwake => format!("That “{name}” is awake and its hub is running."),
-        Hint::NoRelay => "That a relay is set. Away from the machine's network nothing else leads to it: set one on the machine, or here with Relay.".to_owned(),
-        Hint::RelayReachable => {
-            format!("That the relay {relay} is right and reachable from this network.")
-        }
-        Hint::HubOnRelay => format!(
-            "That the hub on “{name}” uses this relay. The relay is up but has not heard from it."
+        Hint::Outdated => (
+            format!("Miniphant on {name} is too old for this app. Update it there."),
+            format!("{name}のMiniphantが古すぎます。そのマシンで更新してください。"),
         ),
-        Hint::NotAdmitted => format!(
-            "That this computer is still listed in Settings › Devices on “{name}”. The relay does not let it through."
+        Hint::OtherHub => (
+            "Who answers in its place. It is not the hub this computer was added to, and nothing was sent to it.".to_owned(),
+            "応答している相手。追加したときのハブではないため、何も送っていません。".to_owned(),
         ),
-        Hint::RelayBusy => {
-            "That the relay is within its limits. It is busy now; try again later.".to_owned()
-        }
-    }
+        Hint::HubAwake => (
+            format!("That {name} is awake and its hub is running."),
+            format!("{name}がスリープしておらず、ハブが動いていること。"),
+        ),
+        Hint::NoRelay => (
+            format!("The relay of {name}. It uses none, so only its own network leads to it: choose one there in Settings › Relay."),
+            format!("{name}の中継。使わない設定のため、同じネットワークからしかつながりません。そのマシンの設定 › 中継で選べます。"),
+        ),
+        Hint::Offline => (
+            "That this computer is online, on a network that lets it out.".to_owned(),
+            "このパソコンがインターネットにつながっていること。".to_owned(),
+        ),
+        Hint::RelayReachable => (
+            format!("That the relay of {name} is up and reachable from this network."),
+            format!("{name}の中継が動いていて、このネットワークから届くこと。"),
+        ),
+        Hint::NotAdmitted => (
+            format!("The token of the relay. It does not let this computer in: set it on {name} in Settings › Relay."),
+            format!("中継のトークン。中継がこのパソコンを通していません。{name}の設定 › 中継で設定してください。"),
+        ),
+    };
+    tr(english, japanese)
 }
 
 #[cfg(test)]
@@ -262,36 +228,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn what_a_failed_check_says_never_asks_to_pair_again_or_to_trust_another_certificate() {
-        let place = Place {
-            name: "studio".into(),
-            address: "192.168.1.20:47186".into(),
-            relay: "relay.example".into(),
-        };
+    fn what_a_failed_check_says_never_asks_to_add_again_or_to_trust_another_certificate() {
         for hint in [
             Hint::Revoked,
+            Hint::Outdated,
             Hint::OtherHub,
             Hint::HubAwake,
             Hint::NoRelay,
+            Hint::Offline,
             Hint::RelayReachable,
-            Hint::HubOnRelay,
             Hint::NotAdmitted,
-            Hint::RelayBusy,
         ] {
-            let text = hint_text(hint, &place).to_lowercase();
-            for advice in [
-                "pair again",
-                "pair it again",
-                "re-pair",
-                "new pairing",
-                "certificate",
-                "turn off",
-                "disable",
-            ] {
+            let text = hint_text(hint, "studio").to_lowercase();
+            for advice in ["add it again", "pair", "certificate", "turn off", "disable"] {
                 assert!(!text.contains(advice), "{hint:?}: {text}");
             }
         }
-        assert!(hint_text(Hint::RelayReachable, &place).contains("relay.example"));
-        assert!(hint_text(Hint::OtherHub, &place).contains("192.168.1.20:47186"));
     }
 }

@@ -1,46 +1,79 @@
+import MphantFFI
 import SwiftUI
 import UIKit
 
-/// The tokens of docs/visual-design.md, per theme. No colour literal exists
-/// outside this file. The phone takes Android's sizes where the desktop's
-/// differ: 16 content, 14 controls, 13 captions, 44 buttons, 52 rows.
+/// The tokens of docs/visual-design.md. Each takes its value from the ground
+/// the user chose for light or dark (`Look`), through the palette all the
+/// apps share. No colour literal is written in any view.
 enum Theme {
-    private static func pair(_ light: UIColor, _ dark: UIColor) -> Color {
-        Color(UIColor { $0.userInterfaceStyle == .dark ? dark : light })
+    /// One colour of the palette, looked up where it is drawn.
+    struct Token: ShapeStyle {
+        fileprivate let value: @Sendable (ColorPalette) -> UInt32?
+
+        func resolve(in environment: EnvironmentValues) -> Color {
+            value(environment.palette).map { Color(uiColor: uiColor($0)) } ?? .clear
+        }
     }
 
-    private static func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> UIColor {
-        UIColor(
-            red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
-            blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
-    }
-
-    private static let inkLight: UInt32 = 0x0D0D0D
-    private static let inkDark: UInt32 = 0xF5F5F5
-
-    /// The ink at an opacity per theme.
-    private static func ink(_ light: CGFloat, _ dark: CGFloat) -> Color {
-        pair(rgb(inkLight, light), rgb(inkDark, dark))
-    }
-
-    static let background = pair(rgb(0xFFFFFF), rgb(0x151517))
-    static let ink = pair(rgb(inkLight), rgb(inkDark))
-    static let secondary = ink(0.56, 0.60)
-    static let tertiary = ink(0.36, 0.40)
-    static let fill = ink(0.05, 0.09)
-    static let fillPressed = ink(0.09, 0.15)
-    static let line = ink(0.10, 0.15)
-    static let raised = pair(rgb(0xFFFFFF), rgb(0x222224))
-    static let attention = pair(rgb(0xFF9500), rgb(0xFF9F0A))
-    static let danger = pair(rgb(0xFF3B30), rgb(0xFF453A))
-    static let addedText = pair(rgb(0x1A7F37), rgb(0x3FB950))
-    static let addedLine = pair(rgb(0xE6F4E7), rgb(0x1F3124))
-    static let removedText = pair(rgb(0xCF222E), rgb(0xF85149))
-    static let removedLine = pair(rgb(0xFCE6E2), rgb(0x3C1F1B))
-    /// The label on an ink button.
+    /// The ground of everything, terminals too.
+    static let background = Token { $0.background }
+    static let ink = Token { $0.ink }
+    static let secondary = Token { $0.secondary }
+    static let tertiary = Token { $0.tertiary }
+    /// Panels.
+    static let raised = Token { $0.raised }
+    /// Cards in a page: settings, machines, agents to start.
+    static let card = Token { $0.card }
+    static let code = Token { $0.code }
+    static let fill = Token { $0.fill }
+    static let fillPressed = Token { $0.pressed }
+    static let line = Token { $0.line }
+    /// Your message.
+    static let bubble = Token { $0.bubble }
+    /// The primary button, links, what is switched on.
+    static let accent = Token { $0.accent }
+    static let onAccent = Token { $0.onAccent }
+    static let accentSoft = Token { $0.accentSoft }
+    /// It waits for you.
+    static let attention = Token { $0.attention }
+    static let danger = Token { $0.danger }
+    static let addedText = Token { $0.added }
+    static let addedLine = Token { $0.addedLine }
+    static let removedText = Token { $0.removed }
+    static let removedLine = Token { $0.removedLine }
+    /// The label on what is ink.
     static let onInk = background
-    /// The composer's lift.
-    static let shadow = pair(UIColor(white: 0, alpha: 0.06), UIColor(white: 0, alpha: 0.30))
+    static let clear = Token { _ in nil }
+
+    /// Under what floats over other content.
+    static func shadow(_ scheme: ColorScheme) -> Color {
+        Color(white: 0, opacity: scheme == .dark ? 0.30 : 0.10)
+    }
+
+    /// The colours of drawings, each `0xRRGGBBAA`.
+    static func drawing(on ground: Ground) -> RenderPalette {
+        func opaque(_ color: UInt32) -> UInt32 { color << 8 | 0xFF }
+        let (palette, ansi) = (ground.palette, ground.terminal.ansi)
+        return RenderPalette(
+            fg: opaque(palette.ink), muted: opaque(palette.secondary), border: opaque(palette.line),
+            surface: opaque(palette.code), accent: opaque(palette.accent),
+            success: opaque(palette.added), warning: opaque(palette.attention),
+            error: opaque(palette.danger),
+            // The terminal theme's blue, yellow, green, magenta, cyan and red.
+            series: [ansi[4], ansi[3], ansi[2], ansi[5], ansi[6], ansi[1]].map(opaque))
+    }
+}
+
+/// The colour `0xRRGGBB`, as terminals and the palette name them.
+func uiColor(_ hex: UInt32) -> UIColor {
+    UIColor(
+        red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+        blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+}
+
+extension Color {
+    /// For the few places that take no token, such as marked-up text.
+    init(hex: UInt32) { self.init(uiColor: uiColor(hex)) }
 }
 
 enum Space {
@@ -54,44 +87,117 @@ enum Space {
     static let x16: CGFloat = 16
     static let x20: CGFloat = 20
     static let x24: CGFloat = 24
-    static let x28: CGFloat = 28
-    static let x32: CGFloat = 32
-    static let x48: CGFloat = 48
 }
 
 enum Radius {
+    /// Keys, inline code.
     static let small: CGFloat = 4
-    static let tab: CGFloat = 8
-    static let control: CGFloat = 12
-    static let group: CGFloat = 16
-    static let card: CGFloat = 20
-    static let composer: CGFloat = 24
+    /// Rows, keys of the row, code blocks.
+    static let control: CGFloat = 8
+    /// Buttons, fields, segments, the tile an agent's mark is on.
+    static let field: CGFloat = 12
+    /// Panels, cards, your message.
+    static let panel: CGFloat = 16
 }
 
 enum Size {
     static let row: CGFloat = 52
-    static let button: CGFloat = 44
+    static let button: CGFloat = 48
+    static let smallButton: CGFloat = 36
+    static let field: CGFloat = 44
+    /// A session in the list.
+    static let session: CGFloat = 60
+    static let key: CGFloat = 40
+    /// A step in its line; close to each other, as they are read, not aimed at.
+    static let step: CGFloat = 36
     static let iconButton: CGFloat = 44
     static let tab: CGFloat = 36
     static let send: CGFloat = 36
     static let control: CGFloat = 32
+    static let tile: CGFloat = 40
     static let dot: CGFloat = 8
     static let slot: CGFloat = 28
     static var hairline: CGFloat { 1 / max(UITraitCollection.current.displayScale, 1) }
-    /// Your message's widest share of the column.
-    static let bubbleShare: CGFloat = 0.84
+    /// What your message leaves free at the left at least.
+    static let bubbleIndent: CGFloat = 56
 }
 
-extension Font {
+/// The sizes text has. All of them grow with the text size of the phone, or
+/// the one chosen in Settings.
+enum TextRole {
     /// Messages, row names, settings rows.
-    static let content = Font.system(size: 16)
-    /// Controls, buttons, steps, header details.
-    static let control = Font.system(size: 14)
-    static let controlMedium = Font.system(size: 14, weight: .medium)
+    case content
+    case contentStrong
+    /// Buttons.
+    case button
+    /// What explains a question; steps.
+    case detail
+    /// Controls, buttons, steps.
+    case control
+    case controlStrong
     /// Second lines, captions, ages, section headers.
-    static let caption13 = Font.system(size: 13)
-    /// Header name, card title, settings section label.
-    static let title14 = Font.system(size: 14, weight: .semibold)
-    static let pageTitle = Font.system(size: 18, weight: .semibold)
-    static let code = Font.system(size: 12, design: .monospaced)
+    case caption
+    case captionStrong
+    /// The title of a page.
+    case title
+    /// The one sentence of an empty page.
+    case headline
+    case code
+    /// A command or a path among words.
+    case mono
+
+    /// What stands between two lines, for lines as tall as the design has them.
+    private var leading: CGFloat {
+        switch self {
+        case .content, .contentStrong: 4
+        case .detail, .mono, .code: 3
+        case .control, .caption: 2.5
+        default: 0
+        }
+    }
+
+    private var look: (size: CGFloat, weight: Font.Weight, design: Font.Design) {
+        switch self {
+        case .content: (16, .regular, .default)
+        case .contentStrong: (16, .semibold, .default)
+        case .button: (16, .medium, .default)
+        case .detail: (15, .regular, .default)
+        case .control: (14, .regular, .default)
+        case .controlStrong: (14, .medium, .default)
+        case .caption: (13, .regular, .default)
+        case .captionStrong: (13, .semibold, .default)
+        case .title: (17, .semibold, .default)
+        case .headline: (20, .semibold, .default)
+        case .code: (12, .regular, .monospaced)
+        case .mono: (13, .regular, .monospaced)
+        }
+    }
+
+    func font(_ environment: EnvironmentValues) -> Font {
+        .system(size: environment.scaled(look.size), weight: look.weight, design: look.design)
+    }
+
+    func lineSpacing(_ environment: EnvironmentValues) -> CGFloat { environment.scaled(leading) }
+
+    /// `size` points as they are at the text size `type`.
+    static func scaled(_ size: CGFloat, _ type: DynamicTypeSize) -> CGFloat {
+        guard type != .large else { return size }
+        return UIFontMetrics(forTextStyle: .body).scaledValue(
+            for: size,
+            compatibleWith: UITraitCollection(
+                preferredContentSizeCategory: UIContentSizeCategory(type)))
+    }
+}
+
+private struct TextRoleModifier: ViewModifier {
+    let role: TextRole
+    @Environment(\.self) private var environment
+
+    func body(content: Content) -> some View {
+        content.font(role.font(environment)).lineSpacing(role.lineSpacing(environment))
+    }
+}
+
+extension View {
+    func type(_ role: TextRole) -> some View { modifier(TextRoleModifier(role: role)) }
 }

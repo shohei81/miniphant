@@ -1,0 +1,51 @@
+# Miniphant's settings: ~/.config/miniphant/config.toml, the same for the Mac
+# and Linux apps. A change counts as soon as the file is saved. Take the "# "
+# away to change a line; what is not set keeps the value shown here.
+
+# The key the app's own commands start with: any key, or a chord such as "ctrl+a".
+# leader = "space"
+
+# How long to hesitate, in milliseconds, before the keys that may follow show.
+# hint_ms = 400
+
+[agents]
+# Vim's modes in the text field, the app's and the agents' own. Agents get
+# theirs only from Miniphant; their own settings stay as they are.
+# vim = true
+
+# How an agent opens: "chat" for the conversation, or "terminal".
+# view = "chat"
+
+[appearance]
+# "terminal" takes the colours of your terminal's theme, "miniphant" the app's own.
+# colors = "terminal"
+
+# "system", "light" or "dark".
+# theme = "system"
+
+[shell]
+# What <Esc> does at a shell's prompt: "normal" gives the keyboard to the app,
+# "program" passes the key on to the shell.
+# esc = "normal"
+
+[sound]
+# Sounds to play when a session waits for an answer and when one is done.
+# None are played by default.
+# waiting = "~/sounds/request.mp3"
+# done = "~/sounds/done.mp3"
+
+# Keys, each with the name of a command. The app's list of keys (<leader>?) has
+# all names. "" takes a default away.
+
+# While the app's keys work.
+[keys.normal]
+# "<leader>wl" = "window.right"
+# "<C-w>x" = ""
+
+# Everywhere, also in an agent's text and in an editor.
+[keys.always]
+# "cmd+l" = "window.right"
+
+# In a text or a conversation.
+[keys.reading]
+# "J" = "read.next_message"

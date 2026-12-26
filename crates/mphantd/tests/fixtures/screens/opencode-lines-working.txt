@@ -1,0 +1,38 @@
+# opencode 1.19.0: writes a long answer
+reads Plain, input 23-28
+holds [null,{"about":["Build","Scripted Local","0%"]}]
+cursor 24 5 block
+alternate true
+title OC | Short title
+bands 0=0 1=0 23=0 24=0 25=0 26=0
+writes 3-19
+---
+  ┃  go lines
+  ┃
+
+     Line 1 of it.
+
+     Line 2 of it.
+
+     Line 3 of it.
+
+     Line 4 of it.
+
+     Line 5 of it.
+
+     Line 6 of it.
+
+     Line 7 of it.
+
+     Line 8 of it.
+
+     Line
+
+     ▣  Build · Scripted
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Scripted Local
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ■■■⬝⬝⬝⬝⬝  esc interrupt                                                15 (0%)  ctrl+p commands

@@ -26,6 +26,16 @@ private func clock(_ date: Date) -> String {
     #expect(line == "5h 15% left until @1797000000 · Week 0% left")
 }
 
+@Test func theLineReadsInJapaneseToo() {
+    let meters = [
+        UsageMeter(minutes: 300, usedPercent: 85, resetsAt: 1_797_000_000),
+        UsageMeter(minutes: 10_080, models: "Opus", usedPercent: 40),
+    ]
+    #expect(
+        usageLine(meters, words: .japanese, time: clock)
+            == "5時間 残り15%（@1797000000まで） · Opus 週 残り60%")
+}
+
 @Test func enginesAndOddWindowsHaveNames() {
     #expect(usageEngineName("claude") == "Claude")
     #expect(usageEngineName("gemini") == "Gemini")

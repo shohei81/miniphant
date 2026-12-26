@@ -1,0 +1,26 @@
+# Claude Code 2.1.354: working, with a message queued
+reads Insert, input 14-18
+holds ["Opus 5.6",{"about":["auto mode on"],"activity":"Unraveling… 2s · ↓ 15 tokens"}]
+cursor 15 2 default hidden faint
+alternate false
+title ◐ Claude Code
+---
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/mph-ht/work
+
+
+❯ go slow
+
+⏺
+
+❯ later
+  ⎿  Queued · ctrl+enter to send now
+
+✢ Unraveling… (2s · ↓ 15 tokens)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Press up to edit queued messages
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+                                    scroll wheel is sending arrow keys · pageup/pagedown to scroll

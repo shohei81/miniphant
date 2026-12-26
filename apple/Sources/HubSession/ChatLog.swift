@@ -1,8 +1,8 @@
 import MphantFFI
 import Observation
 
-/// One bot's conversation as far as this device has seen it: the end of the
-/// hub's history with live messages applied on top, in `seq` order.
+/// A session's conversation as far as this device has seen it: the end of
+/// the hub's history with live messages applied on top, in `seq` order.
 @MainActor
 @Observable
 public final class ChatLog {
@@ -13,19 +13,15 @@ public final class ChatLog {
     public private(set) var failure: String?
     /// True once the chat was opened: its history is fetched again on every
     /// reconnect.
-    @ObservationIgnored public var followed = false
+    @ObservationIgnored var followed = false
     /// Live messages that arrived while a history request was under way.
     @ObservationIgnored private var arrivedWhileLoading: [ChatMessage]?
-    /// Problems whose fix was applied on this device since they were shown:
-    /// the key was stored, or the bot got another engine. Trying again can
-    /// work now, whatever the hub said when it wrote them.
-    public private(set) var fixed: Set<UInt64> = []
 
     public init() {}
 
-    /// The newest thing the bot itself said, or why it could not answer.
+    /// The newest thing the agent itself said, or what ended its turn.
     public var lastReply: ChatMessage? {
-        messages.last { $0.role == .bot || $0.role == .problem }
+        messages.last { $0.role == .agent || $0.role == .problem }
     }
 
     /// A live message: new, or replacing the one with the same `seq`.
@@ -36,24 +32,7 @@ public final class ChatLog {
 
     public func clear() {
         messages = []
-        fixed = []
         if arrivedWhileLoading != nil { arrivedWhileLoading = [] }
-    }
-
-    /// A key was stored under `secret`: what failed for want of it can be
-    /// tried again.
-    public func keyStored(_ secret: String) {
-        markFixed { $0.fix == .addKey && $0.secret == secret }
-    }
-
-    /// The bot was given another engine or model.
-    public func engineChanged() {
-        markFixed { $0.fix == .changeEngine }
-    }
-
-    private func markFixed(where applies: (Problem) -> Bool) {
-        let seqs = messages.filter { $0.problem.map(applies) == true }.map(\.seq)
-        if !fixed.isSuperset(of: seqs) { fixed.formUnion(seqs) }
     }
 
     public func beginLoading() {

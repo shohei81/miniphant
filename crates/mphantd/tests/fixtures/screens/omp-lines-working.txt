@@ -1,0 +1,39 @@
+# omp 19.8.14: writes a long answer
+reads Insert, input 28-29
+holds [null,{"about":["Scripted","0.0%"],"activity":"Working… 2s"}]
+cursor 29 3 bar
+alternate false
+title π ⢰ Short title
+bands 5=0 6=0 7=0
+writes 9-25
+---
+ 1. one
+ 2. two
+ 3. three
+ ⏱️ 78ms · 15 tok this turn
+
+
+ go lines
+
+
+ Line 1 of it.
+
+ Line 2 of it.
+
+ Line 3 of it.
+
+ Line 4 of it.
+
+ Line 5 of it.
+
+ Line 6 of it.
+
+ Line 7 of it.
+
+ Line 8 of it.
+
+ Line 9
+
+  ⎋ Working…                                                                             Short title
+ ⡆ 2s > INSERT > ◒ Scripted > 🗑️ mph-ht/work > ⑂ main ?3 ▶─0.0%───────────────────────╎──┃─────200K─
+╰─

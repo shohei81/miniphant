@@ -4,36 +4,27 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- To hear that the network is back and reconnect at once. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- From Android 17 on, reaching a hub on the same Wi-Fi or Ethernet
-         network needs the user's consent; connections through a VPN such as
-         Tailscale do not. -->
+    <!-- From Android 17 on, reaching a machine directly on the same Wi-Fi or
+         Ethernet network needs the user's consent; the way through a relay
+         does not. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- To ask who is holding the phone, for those who lock the app. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <!-- Android 14 and later start a connectedDevice foreground service only
          for apps holding one of a few connectivity permissions; this is the
          one that applies to devices reached over the network. -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
-    <!-- Voice calls with bots: the microphone, also while the app is in
-         the background; sending the bot's voice to the speaker or the
-         earpiece; and keeping a call going with the screen off. -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Keeps the job that catches up with the machines scheduled after the
          phone restarts. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Scanning is optional: a pairing link can also be pasted. -->
+    <!-- Scanning is optional: a link can also be pasted. -->
     <uses-feature
         android:name="android.hardware.camera.any"
-        android:required="false" />
-
-    <uses-feature
-        android:name="android.hardware.microphone"
         android:required="false" />
 
     <application
@@ -55,6 +46,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- The code a machine shows to be added, read by the phone's own
+                 camera app. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mphant" android:host="pair" />
+            </intent-filter>
         </activity>
 
         <receiver
@@ -64,18 +63,17 @@
         <service
             android:name=".HubService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice|microphone" />
+            android:foregroundServiceType="connectedDevice" />
 
-        <!-- Hands an exported bot archive to the app the user shares it
-             with, for the moment it reads it. -->
+        <!-- Where the camera app puts the photo it was asked for. -->
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.archives"
+            android:authorities="${applicationId}.photos"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/archive_paths" />
+                android:resource="@xml/photo_paths" />
         </provider>
 
         <service

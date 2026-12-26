@@ -1,0 +1,38 @@
+# Grok Build 2.0.25: writes its answer to a prompt with a blank line
+reads Plain, input 24-28
+holds [null,{"about":["Scripted","auto-review","15 / 200k"],"activity":"Responding… 2.6s"}]
+cursor 25 6 default
+alternate true
+title ⠙ - Responding - hi - grok
+bands 3=0 4=0 5=0 6=0 7=0
+writes 9-9
+---
+
+  main /p/t/mph-ht/work                                                    15 / 200k │ [Dashboard]
+
+
+     ❯ go slow                                                                           7:39 PM
+
+       second part
+
+
+     word word word word word word word word word word word                              7:39 PM
+
+
+
+
+
+
+
+
+
+
+
+
+   ⠙ Responding… 2.6s                                                              2.7s ⇣15 [stop]
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                            │
+  ╰───────────────────────────────────────────────────────────────────── Scripted · auto-review ─╯
+
+  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts                                  [unified]

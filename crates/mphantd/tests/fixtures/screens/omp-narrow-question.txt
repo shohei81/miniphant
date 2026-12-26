@@ -1,0 +1,31 @@
+# omp 19.8.14: asks a question of its own (ask)
+reads Plain, input 12-23 dialog
+holds [null,null]
+cursor 23 0 bar hidden
+alternate false
+title π ! Short title
+---
+╭─── Making a file ─────────────────────────╮
+│   ✎ touch /tmp/mph-ht/work/made.txt       │
+├─── Output ────────────────────────────────┤
+│ Tool call denied by user: bash            │
+╰───────────────────────────────────────────╯
+
+ All done here.
+ ⏱ 2.5s · 30 tok this turn
+
+
+ ask me
+
+╭─ Ask ─────────────────────────────────────╮
+│ Which database?                           │
+│ ❯ ○ Postgres — The one in production      │
+│   ○ SQLite — Simpler                      │
+│   ○ Other: type your own                  │
+│                                           │
+│   Submit                                  │
+╰───────────────────────────────────────────╯
+
+  ⎋ Asking                        Short title
+ ❓ 2s > INSERT > 🗑 …/work ▶─0.0%────╎┃─200K─
+╰─

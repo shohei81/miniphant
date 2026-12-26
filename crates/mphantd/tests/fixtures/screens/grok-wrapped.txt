@@ -1,0 +1,36 @@
+# Grok Build 2.0.25: a text longer than a row
+reads Plain, input 23-28
+holds [null,{"text":"alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu.","about":["Scripted","auto-review","0 / 200k"]}]
+cursor 25 83 default
+alternate true
+title grok
+---
+
+  main /p/t/mph-ht/work                                                     0 / 200k │ [Dashboard]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november    │
+  │   oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu.              │
+  ╰───────────────────────────────────────────────────────────────────── Scripted · auto-review ─╯
+
+  Enter:send  │  Opt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+x:shortcuts               [unified]

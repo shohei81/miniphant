@@ -1,0 +1,119 @@
+package dev.miniphant.app
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
+import android.content.res.Resources
+import dev.miniphant.app.terminal.RowKey
+import java.util.UUID
+import org.json.JSONArray
+
+/** How the user starts sessions, works in them and hears about them on this phone. */
+class Habits(context: Context) {
+    private val stored: SharedPreferences = context.getSharedPreferences("habits", Context.MODE_PRIVATE)
+
+    // ---- agents
+
+    /** What a new session runs: an agent, empty for a shell; null for what was started last. */
+    val agent = stored.text("default-agent")
+
+    /** Where a new session starts; null for where the last one did. */
+    val folder = stored.text("default-folder")
+
+    /** What the last session started here ran, as [agent]. */
+    val lastAgent = stored.text("agent")
+
+    /** Whether agents started here open their text field in Vim mode. */
+    val vim = stored.flag("vim", true)
+
+    /** The prompts the user keeps at hand; null while they are the app's own, which speak the app's language. */
+    val quickPrompts = Setting<List<QuickPrompt>?>(
+        stored,
+        { getString(PROMPTS, null)?.let(::decodePrompts) },
+        { putString(PROMPTS, JSONArray(it.orEmpty().map { prompt -> JSONArray(listOf(prompt.name, prompt.text)) }).toString()) },
+    )
+
+    // ---- conversation
+
+    /** Whether the steps of a finished turn stand open instead of folded into one line. */
+    val stepsOpen = stored.flag("steps-open", false)
+
+    /** Whether the end of a working agent's terminal shows under the conversation. */
+    val liveOutput = stored.flag("live-output", true)
+
+    /** Whether Return on the keyboard sends instead of starting a line. */
+    val returnSends = stored.flag("return-sends", false)
+
+    // ---- terminal
+
+    /** Whether terminals take this phone's size while they are on screen. */
+    val fits = stored.flag("fit", true)
+
+    /** The size of text in terminals that take this phone's size, in points. */
+    val terminalText = Setting(stored, { getFloat(TEXT, USUAL_TERMINAL_TEXT) }, { putFloat(TEXT, it) })
+
+    /** The keys over the keyboard, in the order they stand. */
+    val rowKeys = Setting(
+        stored,
+        { list(KEYS)?.mapNotNull(RowKey::named) ?: RowKey.usual },
+        { putString(KEYS, JSONArray(it.map(RowKey::id)).toString()) },
+    )
+
+    /** Whether the screen stays on while a terminal is on it. */
+    val keepsScreenOn = stored.flag("keep-screen-on", false)
+
+    // ---- notifications and security
+
+    val tellsWaiting = stored.flag("tell-waiting", true)
+    val tellsFinished = stored.flag("tell-finished", true)
+    val tellsNotices = stored.flag("tell-notices", true)
+
+    /** The machines nothing is told about, by their ids on this phone. */
+    val silentMachines = stored.names("silent-machines")
+
+    /** Whether notifications say only that there is something. */
+    val hidesContent = stored.flag("hide-content", false)
+
+    /** Whether opening the app asks who is holding the phone. */
+    val locks = stored.flag("lock", false)
+
+    // ---- machines over SSH
+
+    /** `user@host:port` of the last machine asked for over SSH, to begin the next form with. */
+    val lastSsh = stored.text("last-ssh")
+
+    /** Four characters that tell this phone from another of the same name. */
+    val mark: String by lazy {
+        stored.getString(MARK, null) ?: UUID.randomUUID().toString().take(4).also { stored.edit { putString(MARK, it) } }
+    }
+
+    private companion object {
+        const val MARK = "device"
+        const val PROMPTS = "quick-prompts"
+        const val TEXT = "terminal-points"
+        const val KEYS = "row-keys"
+
+        fun SharedPreferences.list(key: String): List<String>? =
+            getString(key, null)?.let { JSONArray(it) }?.let { saved -> List(saved.length(), saved::getString) }
+
+        fun decodePrompts(json: String): List<QuickPrompt> {
+            val saved = JSONArray(json)
+            return List(saved.length()) { saved.getJSONArray(it).let { pair -> QuickPrompt(pair.getString(0), pair.getString(1)) } }
+        }
+    }
+}
+
+/** Something the user asks often: what it is called, and what goes to the agent. */
+data class QuickPrompt(val name: String, val text: String)
+
+/** The app's own quick prompts, until the user edits them. */
+fun defaultQuickPrompts(resources: Resources): List<QuickPrompt> = listOf(
+    R.string.quick_prompt_1 to R.string.quick_prompt_1_text,
+    R.string.quick_prompt_2 to R.string.quick_prompt_2_text,
+    R.string.quick_prompt_3 to R.string.quick_prompt_3_text,
+    R.string.quick_prompt_4 to R.string.quick_prompt_4_text,
+).map { (name, text) -> QuickPrompt(resources.getString(name), resources.getString(text)) }
+
+/** The text of terminals in points: what can be chosen, and what is usual. */
+val terminalPoints = 8f..20f
+const val USUAL_TERMINAL_TEXT = 12f

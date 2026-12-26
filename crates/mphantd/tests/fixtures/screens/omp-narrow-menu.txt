@@ -1,0 +1,31 @@
+# omp 19.8.14: the menu of commands under /
+reads Insert, input 8-19 open
+holds [null,{"text":"/","about":["5%"]}]
+cursor 9 4 bar
+alternate false
+title π > work
+---
+
+       ████████████
+          ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+          ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+          ▒▒  ██                  █
+              ██       v19.8.14
+
+
+ π > INSERT > 🗑 …/work ▶─5%─────────╎─┃─200K─
+╰─ /
+❯ ✚  new               Start a new session  █
+  ⬢  model             Model:               │
+                       local/scripted       │
+  🎛  settings          Open settings menu   │
+  🛡  security          Plan, run, inspect,  │
+                       import, and compar…  │
+  ⚙  setup             Open provider setup  │
+  🗺  plan              Plan: off            │
+  🗺  plan-review       Plan review: plan    │
+                       mode inactive        │
+
+
+
+

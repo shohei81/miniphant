@@ -3,7 +3,8 @@
 # simulator on Apple silicon, packs the two static libraries into
 # ios/Generated/MphantFFI.xcframework, and regenerates the Swift bindings.
 # Run before generating the Xcode project; everything it writes is
-# git-ignored.
+# git-ignored. Of the core's features the phone needs `mobile`: terminals the
+# app draws itself, not the desktop's desk and pipes.
 #
 # Needs: rustup, and Xcode with the iOS SDK. The targets themselves install
 # without Xcode, but crates/mphant-client's TLS (rustls on aws-lc-rs)
@@ -55,17 +56,14 @@ cd "$repo"
 # rust-objcopy that some rustup toolchains cannot start.
 for target in $targets; do
     CARGO_PROFILE_RELEASE_STRIP=false cargo build --locked --release \
-        --package mphant-ffi --target "$target"
+        --package mphant-ffi --no-default-features --features mobile --target "$target"
 done
 
 # uniffi-bindgen reads the interface from a library's symbol table; a host
 # build of the same sources stands in for the iOS archives.
-cargo build --locked --package mphant-ffi
 rm -rf "$generated"
-mkdir -p "$generated/bindgen" "$generated/MphantFFI" "$generated/include" "$generated/headers"
-cargo run --locked --quiet --package mphant-ffi --bin uniffi-bindgen -- generate \
-    --library "$target_dir/debug/libmphant_ffi.dylib" \
-    --language swift --out-dir "$generated/bindgen"
+mkdir -p "$generated/MphantFFI" "$generated/include" "$generated/headers"
+"$repo/scripts/client-bindings.sh" mobile swift "$generated/bindgen"
 mv "$generated/bindgen/mphant_ffi.swift" "$generated/MphantFFI/"
 # The C module the bindings import, found through SWIFT_INCLUDE_PATHS
 # (project.yml). The XCFramework carries the header only, so no second
@@ -73,7 +71,7 @@ mv "$generated/bindgen/mphant_ffi.swift" "$generated/MphantFFI/"
 cp "$generated/bindgen/mphant_ffiFFI.h" "$generated/include/"
 mv "$generated/bindgen/mphant_ffiFFI.modulemap" "$generated/include/module.modulemap"
 mv "$generated/bindgen/mphant_ffiFFI.h" "$generated/headers/"
-rmdir "$generated/bindgen"
+rm -r "$generated/bindgen"
 
 xcodebuild -create-xcframework \
     -library "$target_dir/aarch64-apple-ios/release/libmphant_ffi.a" -headers "$generated/headers" \

@@ -1,0 +1,60 @@
+{{part:sidebar:miniphant}}
+<div class="main">
+  <div class="tabbar">
+    <div class="tab on">{{@claude:14}}miniphant</div>
+    <div class="tab">{{@codex:14}}api<i class="dot att"></i></div>
+  </div>
+  <div class="windows">
+    <div class="v" style="flex:1">
+      <div class="whead on">{{@claude:14}}<b>miniphant</b><span class="what">main</span><span class="grow"></span>
+        <div class="ibtn">{{columns-2:14}}</div>
+        <div class="ibtn">{{rows-2:14}}</div>
+        <div class="ibtn">{{x:14}}</div>
+      </div>
+      <div class="talk">
+        <div class="col">
+          <div class="you">Close the socket when a device hangs up, and add a test for it.</div>
+          <div class="v" style="gap:6px">
+            <div class="fold">Searched once, read 1 file, edited 2 files · 1 min 12 s{{chevron-down:14}}</div>
+            <div class="steps">
+              <div class="st">{{search}}Search<code>hang_up</code><span>6 files</span></div>
+              <div class="st">{{file-text}}Read<code>crates/mphantd/src/link.rs</code><span>0.1 s</span></div>
+              <div class="st">{{file-pen}}Update<code>crates/mphantd/src/link.rs</code><span><span class="add">+6</span>
+                  <span class="del">−2</span></span></div>
+              <div class="st">{{file-pen}}Update<code>crates/mphantd/tests/hub.rs</code><span><span
+                    class="add">+5</span> <span class="del">−2</span></span></div>
+            </div>
+          </div>
+          <div class="reply">Done. The hub closes the socket before it drops the link, in <code>link.rs</code>, and a
+            new test checks it.</div>
+          <div class="panel compose">
+            <div>Now the REA<i class="caret"></i></div>
+            <div class="foot">{{@claude:14}}<span class="grow cut">Claude Code · Opus 5.6 · auto mode on</span>
+              <div class="ibtn">{{paperclip:18}}</div>
+              <div class="ibtn go">{{arrow-up:18}}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="v split" style="flex:1">
+      <div class="v" style="flex:1.5">
+        <div class="whead">{{@claude:14}}<b>miniphant</b><span class="what">changes</span></div>
+        <div class="fhead">{{file-code}}<b>crates/mphantd/src/link.rs</b><span class="grow"></span><span
+            class="mono add">+6</span><span class="mono del">−2</span></div>
+        <div class="grow" style="overflow:hidden" data-scrolls>{{diff:link}}</div>
+      </div>
+      <div class="v below" style="flex:1">
+        <div class="whead">{{@shell:14}}<b>miniphant</b><span class="what">zsh</span></div>
+        <div class="term grow" style="padding:8px"><span><span class="b">~/src/miniphant</span> <span class="q">main*</span></span>
+<span>❯ git status --short</span>
+<span><span class="del"> M</span> crates/mphantd/src/link.rs</span>
+<span><span class="del"> M</span> crates/mphantd/tests/hub.rs</span>
+<span>❯ <span class="block away"> </span></span></div>
+      </div>
+    </div>
+  </div>
+  <div class="statusline"><span class="mode insert">INSERT</span><span>{{@claude:14}}<span class="fg">miniphant</span></span><span>{{git-branch:14}}main</span><span><span
+        class="add">+11</span><span class="del">−4</span></span><span class="grow"></span><span><i
+        class="dot att"></i>1</span><span>Bot</span></div>
+</div>

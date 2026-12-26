@@ -1,0 +1,325 @@
+import HubSession
+import LayoutRules
+import MphantFFI
+import SwiftUI
+
+/// Beside the sidebar: the tabs, the windows of the current one with the
+/// lines between them, and the status line, as the desk lays them out.
+struct WindowsView: View {
+    let model: AppModel
+
+    var body: some View {
+        Group {
+            if model.machines.isEmpty {
+                NoMachineView(model: model)
+            } else {
+                desk
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(KeyboardHolderView(holder: model.desk.keyboard))
+    }
+
+    @ViewBuilder private var desk: some View {
+        let desk = model.desk
+        let shown = desk.shown
+        VStack(spacing: 0) {
+            if shown.tabs.count > 1 {
+                DeskTabBar(
+                    tabs: shown.tabs, onSelect: { desk.click(.tab(index: UInt32($0))) },
+                    onClose: { desk.click(.closeTab(index: UInt32($0))) })
+            }
+            GeometryReader { area in
+                ZStack(alignment: .topLeading) {
+                    ForEach(shown.windows, id: \.id) { window in
+                        WindowView(model: model, window: window)
+                            .frame(width: window.frame.width, height: window.frame.height)
+                            .clipped()
+                            .offset(x: window.frame.x, y: window.frame.y)
+                        if let head = window.head {
+                            DeskHeadView(
+                                head: head, focused: window.focused,
+                                onFocus: {
+                                    desk.click(.window(window: window.id, part: window.part))
+                                },
+                                onSplit: { below in
+                                    if below {
+                                        desk.click(.window(window: window.id, part: window.part))
+                                        desk.run("window.split")
+                                    } else {
+                                        desk.click(.split(window: window.id))
+                                    }
+                                },
+                                onClose: { desk.click(.closeWindow(window: window.id)) }
+                            )
+                            .frame(width: head.frame.width, height: head.frame.height)
+                            .offset(x: head.frame.x, y: head.frame.y)
+                        }
+                    }
+                    ForEach(shown.dividers, id: \.id) { divider in
+                        DividerView(desk: desk, divider: divider)
+                    }
+                }
+                .frame(
+                    width: area.size.width, height: area.size.height, alignment: .topLeading
+                )
+                .coordinateSpace(.named(DividerView.space))
+                .onChange(of: area.size, initial: true) { desk.setArea(area.size) }
+            }
+            .overlay(alignment: .bottom) {
+                if !shown.hints.isEmpty { DeskHintsView(hints: shown.hints) }
+            }
+            DeskStatusView(
+                status: shown.status, mode: shown.mode, prompt: shown.prompt,
+                detailIcon: shown.windows.first(where: \.focused)?.view.icon,
+                onType: desk.typed, onWaiting: { desk.run("agent.waiting") })
+        }
+    }
+}
+
+private struct KeyboardHolderView: NSViewRepresentable {
+    let holder: KeyboardHolder
+
+    func makeNSView(context: Context) -> KeyboardHolder { holder }
+    func updateNSView(_ view: KeyboardHolder, context: Context) {}
+}
+
+/// The line between two windows: a hairline to see, wider to grab. A double
+/// click shares the space evenly.
+private struct DividerView: View {
+    static let space = "windows"
+
+    let desk: DeskModel
+    let divider: DeskDivider
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let frame = divider.frame
+        let upright = divider.upright
+        let width = upright ? max(Size.dividerGrip, frame.width) : frame.width
+        let height = upright ? frame.height : max(Size.dividerGrip, frame.height)
+        ZStack {
+            Color.clear.contentShape(Rectangle())
+            Rectangle()
+                .fill(theme.line)
+                .frame(width: upright ? Size.line : nil, height: upright ? nil : Size.line)
+        }
+        .frame(width: width, height: height)
+        .offset(
+            x: frame.x + (frame.width - width) / 2, y: frame.y + (frame.height - height) / 2
+        )
+        .onHover { inside in
+            if inside {
+                (upright ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push()
+            } else {
+                NSCursor.pop()
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.space))
+                .onChanged { drag in
+                    let area = divider.area
+                    let extent = upright ? area.width : area.height
+                    let at = upright ? drag.location.x - area.x : drag.location.y - area.y
+                    guard extent > 0 else { return }
+                    desk.click(.divider(id: divider.id, ratio: at / extent))
+                }
+        )
+        .onTapGesture(count: 2) { desk.click(.equalize) }
+        .accessibilityHidden(true)
+    }
+}
+
+/// One window: a session's terminal or conversation, a text, or the keys
+/// that start something.
+private struct WindowView: View {
+    let model: AppModel
+    let window: DeskWindow
+    @Environment(\.appLanguage) private var lang
+
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var content: some View {
+        if window.starting, window.composer != nil {
+            // What to do can be written while the agent is on its way.
+            StartingWindow(model: model, window: window)
+        } else if window.starting || window.problem != nil {
+            empty
+        } else {
+            switch window.view {
+            case .empty:
+                empty
+            case .session(let session, let chat):
+                if window.frozen {
+                    text(
+                        lang.t("The terminal's text", "ターミナルのテキスト"),
+                        face: SessionRef(session).flatMap {
+                            model.desk.terminal(of: window.id, session: $0)?.face
+                        })
+                } else {
+                    SessionWindow(model: model, window: window, session: session, chat: chat)
+                }
+            case .files: text(lang.t("Files", "ファイル"))
+            case .file(_, let path): text(path)
+            case .diff: text(lang.t("Changes", "差分"))
+            case .execution(let session):
+                ExecutionWindow(model: model, window: window, session: session)
+            case .help: text(lang.t("Commands and keys", "コマンドとキー"))
+            }
+        }
+    }
+
+    private func text(_ label: String, face: TerminalFace? = nil) -> some View {
+        let desk = model.desk
+        return DeskTextView(
+            count: Int(window.lines), top: Int(window.top), cursor: window.cursor,
+            focused: window.focused, revision: desk.revision,
+            lines: { desk.lines(window.id, $0) },
+            onClick: { line, column, extend in
+                desk.click(
+                    .text(
+                        window: window.id, line: UInt32(clamping: line),
+                        column: UInt32(clamping: column), extend: extend))
+            },
+            onView: { desk.setView(window.id, top: $0, rows: $1) }, label: label, face: face)
+    }
+
+    /// What a window without anything in it offers, with its keys.
+    private static let offered = [
+        "agent.new", "terminal.new", "session.find", "agent.waiting", "help.keys",
+    ]
+
+    private var empty: some View {
+        let desk = model.desk
+        let commands = Self.offered.compactMap { name in
+            desk.commands.first { $0.name == name && !$0.keys.isEmpty }
+        }
+        return DeskEmptyView(
+            // The picker is what one looks at while it is open.
+            keys: desk.shown.picker != nil
+                ? [] : commands.map { (keys: $0.shown[0], title: $0.title) },
+            starting: window.starting, problem: window.problem
+        ) { index in
+            desk.click(.window(window: window.id, part: .reading))
+            desk.run(commands[index].name)
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            TapGesture().onEnded { desk.click(.window(window: window.id, part: .reading)) })
+    }
+}
+
+/// Before there is any machine: the hub on this Mac, or another machine.
+private struct NoMachineView: View {
+    let model: AppModel
+    @Environment(\.appLanguage) private var lang
+
+    var body: some View {
+        if model.localHub.available {
+            FirstRunView(model: model)
+        } else {
+            EmptyNote(text: lang.t("No machines yet", "マシンがありません")) {
+                Button(lang.t("Add a machine", "マシンを追加")) { model.desk.run("machine.add") }
+                    .buttonStyle(.pill)
+            }
+        }
+    }
+}
+
+/// Shown while a machine's hub has not been reached yet.
+struct ConnectingView: View {
+    @Environment(\.appLanguage) private var lang
+    let model: AppModel
+    let machine: HubSession
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(spacing: Space.x8) {
+            LoadingLine(text: lang.t("Connecting to “\(machine.name)”", "「\(machine.name)」に接続中"))
+            if let trouble = model.trouble(of: machine, in: lang) {
+                Text(trouble)
+                    .text(.body)
+                    .foregroundStyle(theme.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: Size.sheet)
+            }
+            MachineRemedy(model: model, machine: machine)
+        }
+        .padding(Space.x24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Why a machine's hub connection ended for good, and what to do about it.
+struct StoppedMachineView: View {
+    @Environment(\.appLanguage) private var lang
+    let model: AppModel
+    let machine: HubSession
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        switch machine.state {
+        case .untrusted(let reason):
+            // No button here on purpose: connecting again without checking
+            // the hub would accept whatever answered in its place.
+            VStack(spacing: Space.x8) {
+                ErrorLine(
+                    message: lang.t(
+                        "“\(machine.name)” is not the machine you added",
+                        "「\(machine.name)」は追加したマシンと異なります"))
+                Text(
+                    lang.t(
+                        "It shows another certificate than when it was added: its identity was reset, or something sits between this Mac and it. Check Miniphant on that machine first. Only if you reset it yourself, add it again.\n\n\(reason)",
+                        "追加したときと証明書が異なります。識別情報がリセットされたか、通信が傍受されている可能性があります。まず接続先でMiniphantを確認してください。ご自身でリセットした場合のみ、もう一度追加してください。\n\n\(reason)"
+                    )
+                )
+                .text(.body)
+                .foregroundStyle(theme.secondary)
+                .textSelection(.enabled)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: Size.sheet)
+            .padding(Space.x24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .connecting, .connected, .retrying, .outdated, .hubStopped, .needsPerson:
+            EmptyView()
+        case .rejected, .loginMissing, .loginOutdated, .hostRefused, .hostKeyChanged,
+            .signInRefused:
+            EmptyNote(text: model.trouble(of: machine, in: lang) ?? "") {
+                MachineRemedy(model: model, machine: machine)
+            }
+        }
+    }
+}
+
+/// The button that does something about a machine that is out of reach, when
+/// there is something to do here.
+struct MachineRemedy: View {
+    let model: AppModel
+    let machine: HubSession
+    @Environment(\.appLanguage) private var lang
+
+    var body: some View {
+        Group {
+            switch machine.state {
+            case .rejected, .loginMissing, .loginOutdated:
+                Button(lang.t("Connect again", "もう一度接続")) { model.connectAgain(machine) }
+            case .needsPerson(let command):
+                Button(lang.t("Open a terminal", "ターミナルを開く")) {
+                    model.settings = nil
+                    model.desk.signIn(to: machine, with: command)
+                }
+            case .hubStopped:
+                Button(lang.t("Start it", "起動")) { model.desk.start(machine) }
+            case .connecting, .connected, .retrying, .outdated, .untrusted,
+                .hostKeyChanged, .signInRefused, .hostRefused:
+                EmptyView()
+            }
+        }
+        .buttonStyle(.pill)
+    }
+}

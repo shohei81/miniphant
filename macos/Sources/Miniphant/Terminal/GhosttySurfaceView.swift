@@ -8,15 +8,13 @@ import GhosttyKit
 final class GhosttySurfaceView: NSView {
     /// Called once when the command's process ends.
     var onExit: (() -> Void)?
-    /// Asked to act on the panes by a keybind the app did not take before
-    /// the terminal saw it; `false` when nothing came of it.
-    var onPaneCommand: ((PaneCommand) -> Bool)?
-    /// What the search of this terminal's text has found.
-    let search = TerminalSearch()
+    /// Called when the size of a character, or how many fit, changed.
+    var onGrid: (() -> Void)?
+    /// Called before a click reaches the program.
+    var onMouseDown: (() -> Void)?
 
     private let runtime: GhosttyRuntime
     private let command: String
-    private let environment: [String: String]
     /// Freed in `deinit`, which is why it is readable off the main actor.
     private nonisolated(unsafe) var surface: ghostty_surface_t?
     private var exited = false
@@ -32,10 +30,9 @@ final class GhosttySurfaceView: NSView {
     private var pointer = NSCursor.iBeam
     private var windowObservers: [NSObjectProtocol] = []
 
-    init(runtime: GhosttyRuntime, command: String, environment: [String: String]) {
+    init(runtime: GhosttyRuntime, command: String) {
         self.runtime = runtime
         self.command = command
-        self.environment = environment
         super.init(frame: .zero)
     }
 
@@ -80,27 +77,11 @@ final class GhosttySurfaceView: NSView {
             nsview: Unmanaged.passUnretained(self).toOpaque())
         config.userdata = Unmanaged.passUnretained(self).toOpaque()
         config.scale_factor = window.backingScaleFactor
-        // Keep the last output on screen after the process ends, so an error
-        // from the command stays readable.
+        // The last output stays on screen until another `mph` draws it anew.
         config.wait_after_command = true
-        // The C strings only have to outlive ghostty_surface_new, which copies them.
-        let variables = environment.map { (key: strdup($0.key), value: strdup($0.value)) }
-        defer {
-            for variable in variables {
-                free(variable.key)
-                free(variable.value)
-            }
-        }
-        var entries = variables.map {
-            ghostty_env_var_s(key: UnsafePointer($0.key), value: UnsafePointer($0.value))
-        }
-        surface = entries.withUnsafeMutableBufferPointer { entries in
-            config.env_vars = entries.baseAddress
-            config.env_var_count = entries.count
-            return command.withCString { command in
-                config.command = command
-                return ghostty_surface_new(app, &config)
-            }
+        surface = command.withCString { command in
+            config.command = command
+            return ghostty_surface_new(app, &config)
         }
         guard let surface else {
             childDidExit()
@@ -108,6 +89,7 @@ final class GhosttySurfaceView: NSView {
         }
         updateColorScheme()
         updateDisplay()
+        updateOcclusion()
         updateSize()
         ghostty_surface_set_focus(surface, focused)
     }
@@ -138,28 +120,23 @@ final class GhosttySurfaceView: NSView {
             let text = String(
                 decoding: UnsafeRawBufferPointer(start: bytes, count: Int(request.len)),
                 as: UTF8.self)
-            guard let url = URL(string: text), url.scheme != nil else { return false }
-            NSWorkspace.shared.open(url)
+            // True for the others, too: libghostty would open them itself.
+            if let url = URL(string: text), WebLink.allows(url) {
+                NSWorkspace.shared.open(url)
+            } else {
+                NSSound.beep()
+            }
             return true
         case GHOSTTY_ACTION_RING_BELL:
             NSSound.beep()
             return true
-        case GHOSTTY_ACTION_START_SEARCH:
-            search.asked(for: action.action.start_search.needle.map { String(cString: $0) } ?? "")
-            return true
-        case GHOSTTY_ACTION_END_SEARCH:
-            search.ended()
-            return true
-        case GHOSTTY_ACTION_SEARCH_TOTAL:
-            let total = action.action.search_total.total
-            search.found(total: total >= 0 ? total : nil)
-            return true
-        case GHOSTTY_ACTION_SEARCH_SELECTED:
-            let selected = action.action.search_selected.selected
-            search.showing(selected >= 0 ? selected : nil)
+        case GHOSTTY_ACTION_CELL_SIZE:
+            // Told while the surface is being made or sized, too.
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.gridChanged() }
+            }
             return true
         default:
-            if let command = PaneCommand(action) { return onPaneCommand?(command) ?? false }
             return false
         }
     }
@@ -169,6 +146,7 @@ final class GhosttySurfaceView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         removeWindowObservers()
+        updateOcclusion()
         guard let window else { return }
         let center = NotificationCenter.default
         windowObservers = [
@@ -228,10 +206,56 @@ final class GhosttySurfaceView: NSView {
         updateSize()
     }
 
+    /// Takes the frame it was just given, at once: what `grid` says next is
+    /// of this size.
+    func fitNow() {
+        startIfReady()
+        updateSize()
+    }
+
     private func updateSize() {
         guard let surface, bounds.width > 0, bounds.height > 0 else { return }
         let backing = convertToBacking(bounds)
         ghostty_surface_set_size(surface, UInt32(backing.width), UInt32(backing.height))
+        gridChanged()
+    }
+
+    /// How the characters lie in the view, in points.
+    struct Grid: Equatable {
+        var columns = 0
+        var rows = 0
+        var cell = CGSize.zero
+    }
+
+    private(set) var grid = Grid()
+
+    private func gridChanged() {
+        guard let surface, let window, bounds.width > 0 else { return }
+        let size = ghostty_surface_size(surface)
+        guard size.cell_width_px > 0, size.cell_height_px > 0 else { return }
+        let scale = window.backingScaleFactor
+        let cell = CGSize(
+            width: CGFloat(size.cell_width_px) / scale, height: CGFloat(size.cell_height_px) / scale
+        )
+        let next = Grid(columns: Int(size.columns), rows: Int(size.rows), cell: cell)
+        guard next != grid else { return }
+        grid = next
+        onGrid?()
+    }
+
+    /// The terminal's font as it draws it.
+    var font: CTFont? {
+        guard let surface, grid.cell.width > 0,
+            let raw = ghostty_surface_quicklook_font(surface)
+        else { return nil }
+        let font = Unmanaged<CTFont>.fromOpaque(raw).takeRetainedValue()
+        // Its size may count device pixels; the cell says how large it is.
+        var glyph = CTFontGetGlyphWithName(font, "zero" as CFString)
+        let advance = CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, nil, 1)
+        let scale = window?.backingScaleFactor ?? 1
+        let inPixels = abs(advance / scale - grid.cell.width) < abs(advance - grid.cell.width)
+        return CTFontCreateCopyWithAttributes(
+            font, CTFontGetSize(font) / (inPixels ? scale : 1), nil, nil)
     }
 
     private func updateDisplay() {
@@ -242,9 +266,15 @@ final class GhosttySurfaceView: NSView {
         ghostty_surface_set_display_id(surface, number.uint32Value)
     }
 
+    /// Whether any of it is on show where it stands.
+    var onShow = true { didSet { if oldValue != onShow { updateOcclusion() } } }
+
+    /// A surface nobody sees, in another tab or a covered window, does not
+    /// render; what its program prints is still taken in.
     private func updateOcclusion() {
-        guard let surface, let window else { return }
-        ghostty_surface_set_occlusion(surface, window.occlusionState.contains(.visible))
+        guard let surface else { return }
+        ghostty_surface_set_occlusion(
+            surface, onShow && window?.occlusionState.contains(.visible) == true)
     }
 
     /// Lets a `light:…,dark:…` theme follow the app's appearance.
@@ -275,6 +305,17 @@ final class GhosttySurfaceView: NSView {
     }
 
     // MARK: - Keyboard
+
+    /// Sends a key as it is on a Latin layout, without asking the input
+    /// method: an agent in Normal mode takes commands, not text.
+    func press(latin event: NSEvent) {
+        let flags = event.modifierFlags
+        let text = LatinKeys.shared.text(
+            event.keyCode, shift: flags.contains(.shift), caps: flags.contains(.capsLock))
+        sendKey(
+            event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS, event: event,
+            translationFlags: flags.subtracting(.option), text: text)
+    }
 
     override func keyDown(with event: NSEvent) {
         guard let surface else {
@@ -331,13 +372,15 @@ final class GhosttySurfaceView: NSView {
 
         if let committed = keyTextAccumulator, !committed.isEmpty {
             for text in committed {
-                sendKey(action, event: event, translationEvent: translationEvent, text: text)
+                sendKey(
+                    action, event: event, translationFlags: translationEvent.modifierFlags,
+                    text: text)
             }
         } else {
             // A key that only changed or cancelled the composition (backspace
             // in the middle of kana input) must not be encoded as a key press.
             sendKey(
-                action, event: event, translationEvent: translationEvent,
+                action, event: event, translationFlags: translationEvent.modifierFlags,
                 text: Self.text(of: translationEvent),
                 composing: markedText.length > 0 || hadMarkedText)
         }
@@ -462,13 +505,13 @@ final class GhosttySurfaceView: NSView {
     private func sendKey(
         _ action: ghostty_input_action_e,
         event: NSEvent,
-        translationEvent: NSEvent? = nil,
+        translationFlags: NSEvent.ModifierFlags? = nil,
         text: String? = nil,
         composing: Bool = false
     ) -> Bool {
         guard let surface else { return false }
         var key = Self.keyEvent(
-            event, action: action, translationFlags: translationEvent?.modifierFlags)
+            event, action: action, translationFlags: translationFlags)
         key.composing = composing
         // libghostty encodes control characters itself from the key code.
         if let text, let first = text.utf8.first, first >= 0x20 {
@@ -493,7 +536,9 @@ final class GhosttySurfaceView: NSView {
         key.consumed_mods = mods(
             (translationFlags ?? event.modifierFlags).subtracting([.control, .command]))
         if event.type == .keyDown || event.type == .keyUp,
-            let scalar = event.characters(byApplyingModifiers: [])?.unicodeScalars.first
+            let scalar =
+                (LatinKeys.shared.text(event.keyCode, shift: false)
+                ?? event.characters(byApplyingModifiers: []))?.unicodeScalars.first
         {
             key.unshifted_codepoint = scalar.value
         }
@@ -562,6 +607,8 @@ final class GhosttySurfaceView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        onMouseDown?()
+        window?.makeFirstResponder(self)
         mouseButton(GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, event)
     }
 
@@ -717,14 +764,17 @@ final class GhosttySurfaceView: NSView {
         guard let surface, let window else { return }
         let alert = NSAlert()
         if request == GHOSTTY_CLIPBOARD_REQUEST_PASTE {
-            alert.messageText = "Paste this text into the terminal?"
-            alert.addButton(withTitle: "Paste")
+            alert.messageText = L10n.now.t(
+                "Paste this text into the terminal?", "このテキストをターミナルに貼り付けますか？")
+            alert.addButton(withTitle: L10n.now.t("Paste", "貼り付け"))
         } else {
-            alert.messageText = "Let the program in the terminal read the clipboard?"
-            alert.addButton(withTitle: "Allow")
+            alert.messageText = L10n.now.t(
+                "Let the program in the terminal read the clipboard?",
+                "ターミナルのプログラムにクリップボードの読み取りを許可しますか？")
+            alert.addButton(withTitle: L10n.now.t("Allow", "許可"))
         }
         alert.informativeText = Self.preview(contents)
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: L10n.now.t("Cancel", "キャンセル"))
         nonisolated(unsafe) let state = state
         alert.beginSheetModal(for: window) { [weak self] response in
             // The request belongs to the surface it came from.
@@ -749,10 +799,12 @@ final class GhosttySurfaceView: NSView {
             return
         }
         let alert = NSAlert()
-        alert.messageText = "Let the program in the terminal write to the clipboard?"
+        alert.messageText = L10n.now.t(
+            "Let the program in the terminal write to the clipboard?",
+            "ターミナルのプログラムにクリップボードへの書き込みを許可しますか？")
         alert.informativeText = Self.preview(contents)
-        alert.addButton(withTitle: "Allow")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: L10n.now.t("Allow", "許可"))
+        alert.addButton(withTitle: L10n.now.t("Cancel", "キャンセル"))
         alert.beginSheetModal(for: window) { response in
             if response == .alertFirstButtonReturn { write() }
         }
@@ -810,17 +862,58 @@ final class GhosttySurfaceView: NSView {
 
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
-    override func accessibilityLabel() -> String? { "Terminal" }
+    override func accessibilityLabel() -> String? { L10n.now.t("Terminal", "ターミナル") }
 
     /// The visible screen, so assistive technology can read the terminal.
     override func accessibilityValue() -> Any? {
+        text(in: GHOSTTY_POINT_VIEWPORT)
+    }
+
+    /// The lines above the screen, as the program wrote them.
+    var scrolledAway: [String] {
+        guard let text = text(in: GHOSTTY_POINT_SURFACE), !text.isEmpty else { return [] }
+        return Self.lines(text)
+    }
+
+    /// The rows of the screen, wherever the user scrolled to.
+    var screenRows: [String] {
+        (0..<grid.rows).map { row in
+            let end = { (column: Int) in
+                ghostty_point_s(
+                    tag: GHOSTTY_POINT_ACTIVE, coord: GHOSTTY_POINT_COORD_EXACT,
+                    x: UInt32(column), y: UInt32(row))
+            }
+            return Self.lines(text(from: end(0), to: end(grid.columns - 1)) ?? "")[0]
+        }
+    }
+
+    /// The row of the screen the cursor is in.
+    var cursorRow: Int {
+        guard let surface, grid.cell.height > 0 else { return 0 }
+        var (x, y, width, height) = (0.0, 0.0, 0.0, 0.0)
+        // The foot of the cursor's cell.
+        ghostty_surface_ime_point(surface, &x, &y, &width, &height)
+        let row = Int((CGFloat(y) / grid.cell.height).rounded()) - 1
+        return min(max(0, row), max(0, grid.rows - 1))
+    }
+
+    private static func lines(_ text: String) -> [String] {
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map {
+            String($0.replacing(/\s+$/, with: ""))
+        }
+        if lines.count > 1, lines.last?.isEmpty == true { lines.removeLast() }
+        return lines
+    }
+
+    private func text(in area: ghostty_point_tag_e) -> String? {
+        text(
+            from: ghostty_point_s(tag: area, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
+            to: ghostty_point_s(tag: area, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0))
+    }
+
+    private func text(from start: ghostty_point_s, to end: ghostty_point_s) -> String? {
         guard let surface else { return nil }
-        let selection = ghostty_selection_s(
-            top_left: ghostty_point_s(
-                tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
-            bottom_right: ghostty_point_s(
-                tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
-            rectangle: false)
+        let selection = ghostty_selection_s(top_left: start, bottom_right: end, rectangle: false)
         var text = ghostty_text_s()
         guard ghostty_surface_read_text(surface, selection, &text) else { return nil }
         defer { ghostty_surface_free_text(surface, &text) }

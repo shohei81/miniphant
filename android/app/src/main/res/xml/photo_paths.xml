@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Only the folder photos to attach are taken into. -->
+    <cache-path
+        name="photos"
+        path="photos/" />
+</paths>

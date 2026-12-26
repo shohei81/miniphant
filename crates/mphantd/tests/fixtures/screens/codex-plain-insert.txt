@@ -1,0 +1,37 @@
+# codex-cli 0.178.0: without Vim mode, idle
+reads Plain, input 25-29
+holds [null,{"about":["scripted default"]}]
+cursor 26 2 default faint
+alternate true
+title work
+---
+
+  >_ OpenAI Codex (v0.178.0)
+     /private/tmp/mph-ht/work
+
+
+                                             ⢀⣀⣀⣀⣀
+                                          ⣠⣴⣾⣿⣿⣿⣿⣿⣿⣷⣦⣠⣤⣤⣤⣤⣄
+                                        ⢀⣾⣿⣿⡿⠛⠋⠉⠉⣹⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣄
+                                        ⣾⣿⣿⠋ ⢀⣤⣶⣿⣿⣿⠿⠋⠁   ⠉⠻⢿⣿⣿⣧
+                                    ⢀⣴⣾⣿⣿⣿⡏ ⢸⣿⣿⣿⠟⠋ ⣠⣴⣾⣿⣿⣶⣤⣀⠈⢻⣿⣿⡇
+                                   ⣰⣿⣿⣿⢿⣿⣿⡇ ⢸⣿⣿⢀⣠⣶⣿⣿⣿⠿⠛⠿⣿⣿⣿⣷⣮⣿⣿⡷
+                                  ⢰⣿⣿⡟⠁⢸⣿⣿⡇ ⢸⣿⣿⣿⣿⡿⢿⣿⣿⣷⣦⣄⡀⠉⠻⠿⣿⣿⣿⣧⡀
+                                  ⣾⣿⣿⠃ ⢸⣿⣿⡇ ⢸⣿⣿⠋⠁  ⠈⠙⢻⣿⣿⣿⣶⣤⡀⠈⠻⣿⣿⣷⡄
+                                  ⢸⣿⣿⣇ ⠸⣿⣿⣷⣦⣼⣿⣿      ⢸⣿⣿⠻⢿⣿⣿⡇ ⠘⣿⣿⣿
+                                  ⠈⢿⣿⣿⣦⡀⠈⠙⠿⣿⣿⣿⣿⣄⡀  ⢀⣠⣼⣿⣿  ⣿⣿⡇  ⣿⣿⣿⠇
+                                    ⢻⣿⣿⣿⣷⣦⣀ ⠙⠻⢿⣿⣿⣶⣶⣿⣿⣿⣿⣿  ⣿⣿⡇ ⣠⣿⣿⣿
+                                    ⢸⣿⣿⡟⢿⣿⣿⣿⣶⣤⣶⣿⣿⣿⡿⠟⠉⢸⣿⣿  ⣿⣿⣷⣴⣿⣿⣿⠃
+                                    ⠘⣿⣿⣷⡀⠈⠙⠿⣿⣿⣿⠟⠋⠁⢀⣠⣶⣿⣿⣿  ⣿⣿⣿⣿⣿⠟⠁
+                                     ⠹⣿⣿⣿⣦⣀  ⠉ ⣠⣴⣾⣿⣿⣿⠿⠛⠁ ⣼⣿⣿⡟⠉
+                                      ⠈⠻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣛⠋  ⣀⣠⣾⣿⣿⡟
+                                         ⠉⠙⠛⠛⠛⠛⠿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⠋
+                                                 ⠉⠛⠛⠛⠛⠛⠋⠁
+
+
+
+
+› Ask Codex to do anything
+
+  scripted default · /private/tmp/mph-ht/work
+  ← for agents · ? for shortcuts

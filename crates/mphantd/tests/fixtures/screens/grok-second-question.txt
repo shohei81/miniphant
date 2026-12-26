@@ -1,0 +1,40 @@
+# Grok Build 2.0.25: asks the second of two questions
+reads Plain, input 21-32 dialog
+holds [null,null]
+cursor 19 5 default hidden
+alternate true
+title ⠧ - Waiting for answers: 2 questions… - ask two - grok
+---
+
+  main /p/t/ht3/work                                                       15 / 200k │ [Dashboard]
+
+
+     ❯ ask two                                                                           9:58 PM
+
+
+     ◆ Other
+     ◆ Ask 2 questions
+
+
+
+
+
+
+
+
+
+
+   ◆ Waiting for answers: 2 questions…                                             0.2s ⇣15 [stop]
+
+  ┃
+  ┃  Which region?
+  ┃
+  ┃
+  ┃  1 (○) Tokyo
+  ┃  2 (○) Oregon
+  ┃  z (○) Type your answer here
+  ┃
+  ┃  [2/2] ↑/↓ navigate · ←/→ question · y copy                                   Enter:submit
+  ┃
+
+  Tab:next answer  │  Esc:scrollback  │  Shift+x:dismiss                                 [unified]

@@ -1,0 +1,37 @@
+# opencode 1.19.0: the menu of commands under /
+reads Plain, input 4-19 open
+holds [null,{"text":"/","about":["Build","Scripted Local"]}]
+cursor 15 17 block
+alternate true
+title OpenCode
+---
+
+
+
+
+             ┃ /agents     Switch agent                                                ┃
+             ┃ /connect    Connect provider                                            ┃
+             ┃ /debug      View debug info                                             ┃
+             ┃ /diff       Open diff viewer                                            ┃
+             ┃ /editor     Open editor                                                 ┃
+             ┃ /exit       Exit the app                                                ┃
+             ┃ /help       Help                                                        ┃
+             ┃ /init       guided AGENTS.md setup                                      ┃
+             ┃ /mcps       Toggle MCPs                                                 ┃
+             ┃ /models     Switch model                                                ┃
+             ┃
+             ┃  /
+             ┃
+             ┃  Build · Scripted Local
+             ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                                             tab agents  ctrl+p commands
+
+
+
+                    ● Tip Run opencode debug config to troubleshoot configuration
+
+
+
+
+  /private/tmp/mph-ht/work:main                                                             1.19.0
+

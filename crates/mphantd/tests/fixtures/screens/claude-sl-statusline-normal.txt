@@ -1,0 +1,37 @@
+# Claude Code 2.1.354: Normal mode with a status line of the user's own
+reads Normal, input 5-10
+holds ["Opus 5.6",{"text":"hello","about":["manual mode on"]}]
+cursor 6 6 default hidden
+alternate false
+title ✳ Claude Code
+---
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/mph-ht/work
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ hello
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  my status                                                                     ◐ medium · /effort
+  second row
+  ⏸ manual mode on
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

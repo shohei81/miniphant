@@ -1,0 +1,41 @@
+# omp 19.8.14: asks whether to send the answers
+reads Plain, input 19-33 dialog
+holds [null,null]
+cursor 33 0 bar hidden
+alternate false
+title π ! Short title
+---
+
+              Tip: Press ←← to drill into a running or finished agent and inspect its
+                                     tool calls and transcript
+
+
+
+ hi
+
+
+ Hi there. This is bold.
+
+ 1. one
+ 2. two
+ 3. three
+ ⏱️ 63ms · 15 tok this turn
+
+
+ ask two
+
+╭─ Ask · 2 of 2 answered ──────────────────────────────────────────────────────────────────────────╮
+│ ✓ Which database?                                                                                │
+│    Postgres — The one…   ✓ SQLite — Simpler                                                      │
+│                                                                                                  │
+│ ✓ Which region?                                                                                  │
+│    Tokyo (Recommended)…   Oregon — Cheaper   ✓ Other: a please                                   │
+│                                                                                                  │
+│ ❯ Submit                                                                                         │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  ⎋ Asking                                                                               Short title
+ ❓ 4s > INSERT > ◒ Scripted > 🗑️ ht3/work > ⑂ main ?1 ▶─0.0%────────────────────────╎───┃─────200K─
+╰─

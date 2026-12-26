@@ -1,0 +1,37 @@
+# omp 19.8.14: without Vim mode, with text
+reads Plain, input 11-12
+holds [null,{"text":"hello","about":["Scripted","5%"]}]
+cursor 12 8 default
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+               Tip: Start your prompt with `$ ` to run Python — `$$ ` runs it without
+                                    adding the output to context
+
+
+ π > ◒ Scripted > 🗑 mph-ht/work > ⑂ main ?2 ▶───5%────────────────────────────────╎─────┃──────200K─
+╰─ hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

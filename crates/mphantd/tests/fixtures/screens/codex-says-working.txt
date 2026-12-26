@@ -1,0 +1,37 @@
+# codex-cli 0.178.0: says what it does
+reads Insert, input 25-29
+holds [null,{"about":["scripted default"],"activity":"Working 0s"}]
+cursor 26 2 bar faint
+alternate true
+title ⠙ run it | work
+---
+
+  >_ OpenAI Codex (v0.178.0)
+     /private/tmp/mph-ht/work
+
+
+› run it
+
+
+    ▸ Running touch /tmp/mph-ht/work/made.txt
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (0s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  scripted default · /private/tmp/mph-ht/work · run it
+  ← for agents · ? for shortcuts                                  INSERT · ⚠ 1 warning · f2 to view

@@ -1,7 +1,6 @@
 import Foundation
 
-/// What this Mac's own network says: whether something answers at an
-/// address, and whether the Mac is on a tailnet.
+/// What this Mac's own network says.
 enum LocalNetwork {
     /// Whether a TCP connection to `host:port` is accepted within a second.
     /// On this Mac's own addresses the answer is immediate either way.
@@ -11,30 +10,6 @@ enum LocalNetwork {
                 continuation.resume(returning: connects(address))
             }
         }
-    }
-
-    /// This Mac's address on its tailnet, if Tailscale is on: Tailscale
-    /// gives every device one from 100.64.0.0/10, on a tunnel interface.
-    static var tailscaleAddress: String? {
-        var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0 else { return nil }
-        defer { freeifaddrs(list) }
-        var next = list
-        while let interface = next {
-            defer { next = interface.pointee.ifa_next }
-            guard let address = interface.pointee.ifa_addr,
-                address.pointee.sa_family == sa_family_t(AF_INET),
-                interface.pointee.ifa_flags & UInt32(IFF_UP) != 0
-            else { continue }
-            let v4 = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
-                $0.pointee.sin_addr
-            }
-            // The first ten bits of 100.64.0.0.
-            let bits = UInt32(bigEndian: v4.s_addr)
-            guard bits >> 22 == 100 << 2 | 1 else { continue }
-            return (0..<4).map { String(bits >> (24 - 8 * $0) & 0xff) }.joined(separator: ".")
-        }
-        return nil
     }
 
     private static func connects(_ address: String) -> Bool {

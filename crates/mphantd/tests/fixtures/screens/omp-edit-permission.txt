@@ -1,0 +1,41 @@
+# omp 19.8.14: asks whether it may change a file
+reads Plain, input 24-33 dialog
+holds [null,null]
+cursor 33 3 bar
+alternate false
+title π ! Short title
+---
+
+
+
+ hi
+
+
+ Hi there. This is bold.
+
+ 1. one
+ 2. two
+ 3. three
+ ⏱️ 38ms · 15 tok this turn
+
+
+ edit it
+
+
+╭─── Write: 🗒️ /private/tmp/ht3/work/new.txt ──────────────────────────────────────────────────────╮
+│   1 one                                                                                          │
+│   2 two                                                                                          │
+│   3                                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  ⎋ Writing                                                                              Short title
+╭─ Allow tool: write ──────────────────────────────────────────────────────────────────────────────╮
+│ Path: /private/tmp/ht3/work/new.txt · Content: one …                                             │
+│ ❯ Approve                                                                                        │
+│   Approve write for this session                                                                 │
+│   Deny                                                                                           │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ ↑/↓ choose · ⏎ select · ⌃⏎/⌃Q approve · ⎋ deny · ⌃O details · type to deny and steer             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ⣠ 1s > INSERT > ◒ Scripted > 🗑️ ht3/work > ⑂ main ?1 ▶─0.0%─────────────────────────╎───┃─────200K─
+╰─

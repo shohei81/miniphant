@@ -1,0 +1,41 @@
+# omp 19.8.14: asks the second of two questions
+reads Plain, input 19-33 dialog
+holds [null,null]
+cursor 33 0 bar hidden
+alternate false
+title π ! Short title
+---
+
+              Tip: Press ←← to drill into a running or finished agent and inspect its
+                                     tool calls and transcript
+
+
+
+ hi
+
+
+ Hi there. This is bold.
+
+ 1. one
+ 2. two
+ 3. three
+ ⏱️ 63ms · 15 tok this turn
+
+
+ ask two
+
+╭─ Ask · 1 of 2 answered ──────────────────────────────────────────────────────────────────────────╮
+│ ✓ Which database?                                                                                │
+│    Postgres — The one…   ✓ SQLite — Simpler                                                      │
+│                                                                                                  │
+│ Which region?                                                                                    │
+│ ❯ ○ Tokyo (Recommended) — Close to the users                                                     │
+│   ○ Oregon — Cheaper                                                                             │
+│   ○ Other: type your own                                                                         │
+│                                                                                                  │
+│   Submit                                                                                         │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  ⎋ Asking                                                                               Short title
+ ❓ 1s > INSERT > ◒ Scripted > 🗑️ ht3/work > ⑂ main ?1 ▶─0.0%────────────────────────╎───┃─────200K─
+╰─

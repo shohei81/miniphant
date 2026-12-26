@@ -83,7 +83,6 @@ want() {
 }
 want Cargo.toml "version = \"$version\""
 want linux/Cargo.toml "version = \"$version\""
-want relay/package.json "\"version\": \"$version\""
 want ios/project.yml "MARKETING_VERSION: \"$version\""
 want linux/data/dev.miniphant.Miniphant.metainfo.xml "<release version=\"$version\""
 want site/index.html "/releases/download/$tag/Miniphant-$version.dmg"
@@ -93,6 +92,7 @@ need() {
 }
 need just "brew install just"
 need git ""
+need python3 "xcode-select --install"
 need ruby "macOS has one"
 need cargo "https://rustup.rs"
 need rustup "https://rustup.rs"
@@ -158,8 +158,8 @@ else
 fi
 
 step "just check"
-# A herdr session's socket would reach the tests that start their own.
-env -u HERDR_SOCKET_PATH just check
+# The marks of a Miniphant terminal would reach the tests that start their own.
+env -u MPHANT_SESSION -u MPHANT_TERMINAL_SOCKET just check
 
 if $dry; then
     mkdir -p "$out"

@@ -1,32 +1,28 @@
-//! The dialogs over the window: pairing, a bot's definition, its routines,
-//! a key a problem asks for, a problem's details, and the confirmations.
+//! The dialogs over the window: what is set for a machine or a device, and
+//! the confirmations.
 
-mod bot;
-mod bot_field;
 mod confirm;
 mod machine;
-mod pairing;
-mod problem;
-mod routine;
 
 use std::rc::Rc;
 
 use adw::prelude::*;
 
 use crate::app::App;
+use crate::l10n::tr;
 use crate::widgets::{self, Pill, Sheet};
 
-pub use bot::bot_sheet;
-pub use confirm::{forget_browser, new_conversation, remove_bot, remove_machine, revoke_device};
-pub use machine::{check, relay, rename};
-pub use pairing::{pair_phone, pairing};
-pub use problem::{add_key, problem_detail};
-pub use routine::new_routine;
+pub use confirm::{remove_device, remove_machine, rename_device};
+pub use machine::{check, rename};
 
 /// A hub's refusal or failure, in its own words, for an action that has no
 /// form to show it in.
 pub fn failure(app: &Rc<App>, message: &str) {
-    let sheet = Sheet::new("The hub did not do that", "", 380);
+    let sheet = Sheet::new(
+        tr("The hub did not do that", "ハブが実行できませんでした"),
+        "",
+        380,
+    );
     sheet.content.append(&widgets::error_line(message));
     let ok = widgets::pill("OK", Pill::Primary);
     let dialog = sheet.dialog.clone();

@@ -1,87 +1,147 @@
 # Miniphant for iOS
 
-The phone app, in SwiftUI, after the Android app and the phone layouts of
-[docs/visual-design.md](../docs/visual-design.md). Unsigned: it runs on the
-simulator, and on a phone with a free personal team.
+The phone app, in SwiftUI, with the features and the structure of the Android
+app and the look of [docs/visual-design.md](../docs/visual-design.md).
+Unsigned: it is meant for the simulator, and for a phone with a free personal
+team.
 
-It has not been built with Xcode yet. What could be checked without Xcode,
-and how, is under [Without Xcode](#without-xcode).
+**The app has never been built with Xcode, and never been run on a phone or
+in a simulator.** There is no Xcode on the Mac it was written on. What was
+done instead:
+
+- `just ios-typecheck` type-checks the sources and the tests against Mac
+  Catalyst, and `just ios-check` runs the unit tests there, except those of
+  the Keychain, which nothing has ever run.
+- Its pages were drawn at the size of an iPhone as a Mac Catalyst process,
+  over made-up machines, and compared with the pictures of
+  [design/app](../design/app), light and dark, and once more in Japanese.
+
+Never tried: a touch, a gesture, the keyboard (Japanese or attached), the
+menus, a sheet at the height iOS gives it, scrolling, VoiceOver, the camera
+and the photo library, a notification and its buttons, Face ID, and a real
+machine at the other end, with a code or over SSH.
+See [Without Xcode](#without-xcode).
 
 ## What it does
 
-- **Pairing** by scanning the QR code of a pairing link with the camera
-  (AVFoundation), or by pasting the link. The link goes to the Keychain under
-  the service `dev.miniphant.ios.pairing-link`, this device only, never
-  synced or restored to another phone; the Mac app uses a service of its own.
-- **Sessions, Bots and Inbox** tabs, a section per machine when more than one
-  is paired, rows with one trailing mark (spinner, attention dot, unseen
-  dot, or age).
-- **A session**: its conversation where the hub follows one, else its
-  terminal as text with a row of keys; the composer, with Model and Effort
-  where the harness lets the app set them; the question it waits on, as a
-  card. The pane icon pushes the **right pane's screen**: Terminal, Files
-  (breadcrumb and list, a file's text) and Diff (all changes or one turn, per
-  file, with `+N −N`).
-- **A bot**: its conversation with finished steps folded into one line
-  (`chatBlocks`, as every app), the two-row composer with its permission
-  switch and Stop, its approvals as cards, Try again on a problem and its
-  Details (the error the hub kept, keys removed, selectable, with Copy),
-  New chat.
-- **Inbox**: approvals (Deny / Allow in equal halves) and the questions of
-  waiting sessions, from every machine.
-- **Check connection** per machine, with the hub's hints and, before them,
-  the local-network permission when the machine's address may be on the
-  local network and did not answer.
-- **Settings**: appearance (Light / Dark / System), machines (name, relay,
-  Check connection, Pair again, Remove), the six kinds of notification.
+It has the pages, the order and the words of the Android app. One icon family
+(`design/icons`, Lucide with our own additions) and the agents' own marks.
+
+- **Sessions**, first *Needs you*: what waits, as a card that can be answered
+  there, the next ones folded under it. Then every machine's sessions, with a
+  search field, the filters All, Waiting, Working and Finished, and one mark
+  each (spinner, unseen dot, or age). A swipe or a long press opens the
+  terminal or the changes, renames or closes.
+- **Machines**: each with its state, its agents' usage and a switch that
+  leaves it out. Its page checks the connection, says how the machine is
+  reached (directly, through a relay, over SSH), opens a shell, begins a
+  session in a folder used last, renames and removes.
+- **Adding a machine**: one scan, without a name or an address to type.
+  - *The code* a computer shows (*Add a phone*, or `mphd pair`), read with the
+    app, whose camera starts with *Scan* and only then asks whether it may;
+    or with the camera app, since `mphant://pair/…` opens Miniphant. A link
+    that comes from outside the app is taken only after the user agreed: any
+    web page can open one. A copied link can be pasted. *Connected* then
+    lists the machine, and the others as the computer's user gives them to the
+    phone: only what was sealed with the key in the scanned code is taken, for
+    ten minutes, so that no hub can add a machine by itself. A machine that is
+    here already is known by its hub's certificate, never by its name.
+  - *SSH*, without a code: host, port, user, and a key or a password. The machine's own key
+    is shown before the first connection and has to be trusted; one that
+    changed stops everything. With a password, the phone can put its own key
+    there and forget the password. A machine without Miniphant gives the line
+    that installs it, and a plain terminal over SSH meanwhile.
+- **Another machine that asks**: when a computer on the same network wants to
+  connect to one of the machines, a card with six digits comes over whatever
+  is on screen, to be compared with the other screen, and is allowed, allowed
+  both ways or refused. Behind another app, a notification leads to it.
+- **New session**: machine, agent (or a shell), and folder: one used last, a
+  search over those the machine knows, a path, or browsing.
+- **A session** is its conversation: Markdown with tables, code, mathematics,
+  SVG and pictures; what the agent did as a timeline, one line when the turn
+  is over, each step with its input and output on a sheet; a search. A
+  picture on the web is only loaded when asked for, so that a message cannot
+  tell anyone that it was read. Its menu has the terminal, *Execution*,
+  files, changes, a new shell in the folder, Rename, Stop and Close.
+- **Execution**: every step of the conversation by turn, the newest first and
+  what runs now on top, narrowed to commands, edits, reads and other kinds.
+- **The composer**: a field, the agent's model and mode as a chip that opens
+  the agent's settings and commands, and a plus for the camera, photos, files,
+  commands and quick prompts. Files are put on the machine first; their paths
+  go in front of the text. Photos become JPEGs of at most 2048 pixels. A text
+  that begins with `/` brings up the agent's commands.
+- **While the agent works**, what it says it does and, under it, the rows of
+  its terminal where the answer is being written.
+- **When the agent asks**, one card everywhere, in the conversation, in *Needs
+  you* and as the buttons of a notification: an approval with its command and
+  its answers as buttons, a question with its answers to choose from, or in
+  own words. The hub looks at the screen once more before it presses
+  anything. A dialog the card cannot show comes as a sheet with its live
+  terminal and a row of keys.
+- **The terminal**, full screen: live, drawn with CoreText from the client
+  core's `LiveScreen`, with its scrollback; a row of keys the user chooses
+  and orders in Settings; attached keyboards with their modifiers; Japanese
+  composed at the cursor; a pinch for the text size; a long press for Copy
+  and Paste. In Vim's Normal mode the keyboard is one of Latin letters.
+- **Files** to browse, search and read; **Changes** of the working tree or of
+  one turn.
+- **Settings**: Appearance (automatic, light or dark, on White, Paper,
+  Graphite, Midnight or Black, terminals included; the text's size), Agents,
+  Quick prompts, Conversation, Terminal and its keys, Notifications,
+  Security, SSH keys, About with licences and a connection log.
 - **Notifications while the app runs**, local, decided by the same
-  `NotificationPlanner` as the Mac's: approvals with Allow and Deny,
-  waiting sessions with their keys, finished sessions, replies, routines and
-  notices; withdrawn when seen on any device.
+  `NotificationPlanner` as the Mac's, withdrawn when seen on any device. An
+  answer from one needs the phone unlocked; with the app lock on there are
+  none to give there. Settings can leave what is asked out of them.
 
-Not here yet, compared with Android: calls, the bot's browser, connectors,
-new sessions and bots, routines, archives, notes, search.
+Behind another app the connections stay for as long as iOS lets this one run,
+about half a minute; then every machine is told goodbye, and they are made
+again when the app is back.
 
-**Push** needs APNs, which needs a paid Apple Developer Program membership
-and a signed app. Its design, and the owner's steps, are in
-[docs/relay.md](../docs/relay.md), section 4, "On iOS".
+**What is secret** is in the Keychain, this device only, neither synced nor
+restored to another phone: the login on each machine
+(`dev.miniphant.ios.pairing-link`), the key machines know this phone by
+(`….device-key`; lost, every machine has to be connected again), SSH keys (`….ssh-key`) and the passwords that were to be kept
+(`….ssh-password`). Settings › Security locks the app: it then opens with
+Face ID, Touch ID or the passcode, and its content is covered whenever it is
+not in front; nothing under the cover takes the keyboard.
+
+**There is no push**: only a server that holds this project's key at Apple
+could send one, and the project runs none
+([docs/design.md](../docs/design.md), Notifications).
 
 ## How it is put together
 
 | Path | What |
 | --- | --- |
 | `project.yml` | The Xcode project, for XcodeGen. |
-| `Miniphant/` | The app: `Model/` (connections, Keychain, notifications), `Views/`. |
-| `MiniphantTests/` | Unit tests that run in the simulator (Keychain, notification targets, Markdown). |
-| `build-rust.sh` | The client core for `aarch64-apple-ios` and `aarch64-apple-ios-sim`, as `Generated/MphantFFI.xcframework`, and its Swift bindings. |
-| `typecheck.sh` | The type check without Xcode. |
-| `../apple/` | The Swift package of rules shared with the Mac app, and `Sources/HubSession`, the hub connection both apps build. |
+| `Miniphant/` | The app: `Model/` (connections, questions, SSH keys, drafts, Markdown, notifications), `Views/` (`Pieces.swift` and `Theme.swift` are what all pages are made of). |
+| `Miniphant/Assets.xcassets/Icons` | Made by `design/icons/build.py`; never edited here. |
+| `Miniphant/*.xcstrings` | Its strings in English and Japanese, and those of `Info.plist`. |
+| `MiniphantTests/` | Unit tests of what needs no screen. |
+| `build-rust.sh` | The client core with its `mobile` feature for `aarch64-apple-ios` and `aarch64-apple-ios-sim`, as `Generated/MphantFFI.xcframework`, and its Swift bindings. |
+| `typecheck.sh` | The type check without Xcode, and with `--test` the unit tests. |
+| `without-capture/` | What stands in for `Miniphant/Views/Capture.swift` (the camera and the photo library) where the tests run on a Mac. |
+| `../apple/` | The rules shared with the Mac app, and `Sources/HubSession`, the hub connection both apps build. |
 
 **XcodeGen, not a SwiftPM app.** SwiftPM cannot describe an iOS application
 (no Info.plist, entitlements, app icon or test host) outside Xcode's own
 `.swiftpm` app format, which only Xcode and Swift Playgrounds open and which
 `xcodebuild` cannot test on a named simulator. XcodeGen keeps a short
 reviewable spec in git, the generated `.xcodeproj` and `Info.plist` out of it,
-and gives `xcodebuild test` a scheme. The spec was checked by generating the
-project with XcodeGen 2.49.1 on this Mac; the project was not built.
+and gives `xcodebuild test` a scheme.
 
-**What is shared with the Mac, and what is not.** The platform-neutral rules
-moved from `macos/` to the package `apple/`, which both apps depend on:
-`NotificationRules`, `CodeRules`, `SessionRules`, `ImportRules`,
-`UsageRules`, `LayoutRules` (for a row's age) and the new `ConnectionRules`
-(hub addresses and Check connection's advice).
+**HubSession** (one paired machine's connection, what its hub reports, and
+every command) needs the client core's bindings, which each app generates for
+itself, so it is not a product of the `apple/` package: `project.yml` builds
+it as a framework over this app's `MphantFFI`, `typecheck.sh` as a module.
+What the apps do differently is the small `HubSessionDelegate` each passes
+in, here `Miniphant/Model/PhoneSession.swift`.
 
-The hub connection is shared too: `apple/Sources/HubSession` holds
-`HubSession` (one paired machine's connection, what its hub reports, and every
-command), its conversations (`ChatLog`), the bot's browser and the relay of
-hub events to the main actor. It needs the client core's bindings, which each
-app generates for itself, so it is not a product of the `apple/` package:
-`project.yml` builds it as a framework over this app's `MphantFFI`,
-`typecheck.sh` as a module, and the Mac's package as a target of its own (a
-link to the same folder). What the apps do differently is the small
-`HubSessionDelegate` each passes in, here `Miniphant/Model/PhoneSession.swift`:
-where a moved pairing link is kept, and how a refusal names the device. The
-phone does not use the calls, connectors, archives or the browser yet.
+**Strings** are written in English where they are used and looked up in
+`Localizable.xcstrings`. A new one needs its Japanese there: `typecheck.sh`
+fails for one that has none, and for one no longer used. Words shared with
+the Android app are the same in both (`android/app/src/main/res/values*`).
 
 ## Without Xcode
 
@@ -89,13 +149,19 @@ With the Command Line Tools alone:
 
 ```sh
 just apple-test      # the shared rules: swift test in apple/
-just ios-typecheck   # the iOS sources and tests, type-checked against Mac Catalyst
+just ios-typecheck   # the iOS sources, tests and strings
+just ios-check       # the same, and runs the unit tests
 ```
 
 `typecheck.sh` uses the Catalyst frameworks inside the macOS SDK
-(`System/iOSSupport`): UIKit, SwiftUI and AVFoundation with their iOS API. It
-links and runs nothing. An API that differs between iOS and Catalyst could
-slip either way, so it is a type check, not an iOS build.
+(`System/iOSSupport`): UIKit, SwiftUI and AVFoundation with their iOS API. An API that differs
+between iOS and Catalyst could slip either way, so it is a type check, not an
+iOS build.
+
+With `--test` the tests run as a Catalyst app of their own that the system
+starts, so that nothing the terminal is allowed to do passes on to it, and
+without a line of code that reaches the camera or the photo library:
+`Views/Capture.swift` has all of it, is type-checked, and is left out there.
 
 `rustup target add aarch64-apple-ios aarch64-apple-ios-sim` works without
 Xcode; `cargo build` for those targets does not: `aws-lc-sys` (rustls's
@@ -141,9 +207,15 @@ xcrun simctl install booted ios/build/Build/Products/Debug-iphonesimulator/Minip
 xcrun simctl launch booted dev.miniphant.ios
 ```
 
-The simulator has no camera: copy a link from `mphd pair <name>`, put it on
+The simulator has no camera: copy the link `mphd pair` prints, put it on
 the simulator's pasteboard with `pbpaste | xcrun simctl pbcopy booted`, and
-use Paste on the pairing screen.
+use *Paste a link* under *Add a machine*.
+
+What to look at first, since none of it was ever tried: typing Japanese and
+with an attached keyboard into the terminal, its scrolling with the keyboard
+up, the header's menus, the heights of the sheets, answering from a
+notification, a machine added by a code and those that come along, another
+network meanwhile, and a machine over SSH.
 
 ### On a phone, with a free personal team
 
@@ -173,4 +245,4 @@ use Paste on the pairing screen.
    after that.
 
 The first connection to a machine on the local network makes iOS ask for
-Local Network access. If it was refused, Check connection says so first.
+Local Network access. If it was refused, *Check the connection* says so first.

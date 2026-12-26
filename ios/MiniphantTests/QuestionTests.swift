@@ -1,0 +1,102 @@
+import Foundation
+import MphantFFI
+import NotificationRules
+import Testing
+import UserNotifications
+
+@testable import Miniphant
+
+private func choice(_ label: String, _ kind: ChoiceKind = .pick, detail: String? = nil, writes: Bool = false)
+    -> Choice
+{
+    Choice(label: label, detail: detail, kind: kind, keys: [label], writes: writes)
+}
+
+private func approval(_ text: String = "", code: String?, _ choices: [Choice] = []) -> Question {
+    Question(kind: .approval, title: nil, text: text, code: code, choices: choices, seen: "x")
+}
+
+struct QuestionTests {
+    @Test(arguments: [
+        ("npm install --save-dev vite", false),
+        ("git commit -m 'x'\n- one more", false),
+        ("@@ -1,2 +1,2 @@\n-old\n+new", true),
+        ("41   fn drop() {\n42 - old();\n42 + new();", true),
+        ("+new\n-old", true),
+        ("ls -la", false),
+    ])
+    func aChangeIsToldFromACommand(code: String, patch: Bool) {
+        #expect(Question.isPatch(code) == patch)
+    }
+
+    @Test func theAgentsOwnAskingIsLeftOut() {
+        let whole = "Fetches a page\nDo you want to proceed?"
+        #expect(approval(whole, code: "curl a").explanation == "Fetches a page")
+        #expect(approval("Do you want to proceed?", code: "curl a").explanation == nil)
+        // Without a command it is all that says what this is about.
+        #expect(approval("Read outside the folder?", code: nil).explanation == "Read outside the folder?")
+    }
+
+    @Test func anApprovalsButtonsBeginWithWhatAllowsOnce() {
+        let question = approval(
+            code: "ls",
+            [choice("No", .deny), choice("Other"), choice("Always", .allowMore), choice("Yes", .allow)])
+        #expect(question.buttons.map(\.label) == ["Yes", "Always", "Other", "No"])
+    }
+
+    @Test func aRecommendationIsATagAndNotPartOfTheName() {
+        #expect(choice("Opus (recommended)").isRecommended)
+        #expect(choice("Opus (Recommended)").name == "Opus")
+        #expect(choice("Opus", detail: "The best (recommended)").explanation == "The best")
+        #expect(!choice("The recommended one").isRecommended)
+    }
+}
+
+@MainActor
+struct NotificationAnswerTests {
+    private let question = approval(
+        code: "ls",
+        [
+            choice("No, and tell it why", .deny, writes: true), choice("Yes", .allow),
+            choice("Yes, but", .pick, writes: true),
+        ])
+
+    /// The buttons stand in another order than the agent's list; a press has
+    /// to give the answer that is written on it.
+    @Test func aButtonGivesTheAnswerWrittenOnIt() throws {
+        for action in Notifier.category("c", question).actions {
+            let response = try #require(Notifier.response(to: action.identifier, words: nil))
+            guard case .answer(let index, _) = response else {
+                Issue.record("\(action.title) answers nothing")
+                continue
+            }
+            #expect(question.choices[index].name == action.title)
+        }
+    }
+
+    @Test func aRefusalIsOneTapAndOwnWordsAreAskedFor() {
+        let actions = Notifier.category("c", question).actions
+        #expect(actions.map(\.title) == ["Yes", "Yes, but", "No, and tell it why"])
+        #expect(actions.map { $0 is UNTextInputNotificationAction } == [false, true, false])
+        // Nobody answers for the user from a locked phone.
+        #expect(actions.allSatisfy { $0.options.contains(.authenticationRequired) })
+    }
+
+    @Test func atMostFourAnswersFit() {
+        let many = Question(
+            kind: .question, title: nil, text: "Which?", code: nil,
+            choices: (1...6).map { choice("\($0)") }, seen: "x")
+        #expect(Notifier.category("c", many).actions.map(\.title) == ["1", "2", "3", "4"])
+    }
+
+    /// Whoever holds the phone could answer past the app's own lock.
+    @Test func withTheAppLockThereIsNothingToAnswerWith() throws {
+        let name = "NotificationAnswerTests"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let preferences = Preferences(defaults)
+        #expect(AppModel.answerable(question, .answer, preferences) == question)
+        preferences.locksApp = true
+        #expect(AppModel.answerable(question, .answer, preferences) == nil)
+    }
+}

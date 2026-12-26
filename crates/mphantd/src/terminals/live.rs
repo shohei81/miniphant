@@ -1,0 +1,967 @@
+//! One terminal as the hub follows it: its screen, the agent that runs in
+//! it, and what both say of the session.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use mphant_protocol::{Question, Session, SessionStatus, TerminalState, Typing};
+use mphant_term::{Fed, Held, Host, Screen};
+use serde::{Deserialize, Serialize};
+
+use super::commands::{Reading, Source};
+use super::window::Window;
+use super::{SCROLLBACK, SETTLED, STARTUP, folder_name, unix_now};
+use crate::agents::{self, Known};
+use crate::git::Place;
+use crate::question;
+use crate::status::{self, Changes, Doing, Status};
+use crate::transcript::{self, AgentSession, Roots, Writer};
+use crate::typing::{self, Field};
+use crate::worktree::Turns;
+
+/// The labels a terminal has for a later hub: the name the user gave it,
+/// the harness it was started with, until that runs, and the id that was
+/// told to use, that it is shown dark on light, its status, and the agent in
+/// it.
+pub(super) const NAME: &str = "name";
+pub(super) const GIVEN: &str = "given";
+pub(super) const LIGHT: &str = "light";
+pub(super) const TOLD: &str = "told";
+const AGENT: &str = "agent";
+
+/// Output after which the host is given a new checkpoint.
+const CHECKPOINT: u64 = 1 << 20;
+/// How long an agent is looked for again after a program came to the
+/// foreground: a wrapper starts it, or a shell becomes it.
+const STARTING: Duration = Duration::from_secs(5);
+/// How often it is, and how often one that was found is seen to.
+const PROBE: Duration = Duration::from_millis(300);
+/// How long a program that says it is in the middle of drawing is left to
+/// finish. One that was ended there never does.
+const DRAWS: Duration = Duration::from_millis(150);
+/// How often the screen of an agent is read whose own signs are unknown.
+const GUESS: Duration = Duration::from_millis(400);
+/// How often the devices hear what an agent says it does, which counts the
+/// seconds and the words.
+const TELLS: Duration = Duration::from_millis(500);
+/// How long such an agent prints nothing once it takes input.
+const QUIET: Duration = Duration::from_millis(700);
+
+pub(super) struct Live {
+    pub screen: Screen,
+    /// Where the next output starts, in all it ever printed.
+    offset: u64,
+    checkpointed: u64,
+    pub checkpoint_due: bool,
+    /// The devices that show it.
+    pub windows: Vec<Arc<Window>>,
+    /// The one whose size it has.
+    pub owner: Option<Weak<Window>>,
+    /// It is shown dark on light.
+    pub light: bool,
+    /// Its first program: the shell, also one a harness was started from.
+    first: u32,
+    /// Who leads the group in the foreground, and since when.
+    front: u32,
+    fronted: Instant,
+    probed: Option<Instant>,
+    pub name: Option<String>,
+    pub cwd: Option<String>,
+    pub agent: Option<Agent>,
+    /// The one before it, which comes back when the user had only stopped
+    /// it (Ctrl-Z).
+    parked: Option<Agent>,
+    /// What an earlier hub knew of the agent.
+    noted: Option<Noted>,
+    /// The harness the hub started, until it runs, and the id it gave it.
+    given: Option<(String, Option<String>)>,
+    pub field: Field,
+    pub status: Status,
+    /// Since when it asks something.
+    pub asking: Option<Instant>,
+    /// When the session last did something, in seconds since the epoch.
+    active: u64,
+    pub turns: Turns,
+    /// When a device last typed into it, and when last Enter was among
+    /// that.
+    typed: Option<Instant>,
+    /// When its agent left the terminal to the shell.
+    ended: Option<Instant>,
+    sent: Option<SystemTime>,
+    /// What the devices were last told.
+    pub shown: TerminalState,
+    told: Instant,
+    /// Its agent's menu is read right now.
+    pub reading: Option<Reading>,
+    /// When it last printed, and since when that is unread.
+    printed: Option<Instant>,
+    pub unread: Option<Instant>,
+    /// Since when it is in the middle of drawing.
+    drawing: Option<Instant>,
+    labelled: HashMap<&'static str, String>,
+}
+
+/// A coding agent in a terminal's foreground.
+pub(super) struct Agent {
+    known: &'static Known,
+    pid: u32,
+    started: SystemTime,
+    tty: Option<String>,
+    /// Its Vim mode was seen to be on.
+    vim: bool,
+    /// The model it uses, as it said last.
+    model: Option<String>,
+    /// It repeats the prompts it is sent in a way the hub knows, so that one
+    /// that does not show has scrolled away.
+    repeats: bool,
+    /// It showed where it takes input at least once.
+    ready: bool,
+    /// The hub was there when it started.
+    watched: bool,
+    /// The hub started it, so that it has nothing to do until it is told.
+    ours: bool,
+    /// The id it was told to keep its conversation under.
+    given: Option<String>,
+    /// The one its own hook reported last.
+    hooked: Option<String>,
+    found: Option<AgentSession>,
+    /// When its latest turn began.
+    turn: Option<SystemTime>,
+    /// It was seen to take up a prompt.
+    took: bool,
+    changes: Changes,
+}
+
+/// An [`Agent`] as a label keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Noted {
+    name: String,
+    pid: u32,
+    /// In milliseconds since the epoch.
+    started: u64,
+    vim: bool,
+    model: Option<String>,
+    given: Option<String>,
+    hooked: Option<String>,
+    found: Option<(String, String)>,
+}
+
+fn millis(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
+}
+
+impl Agent {
+    fn new(running: agents::Running, watched: bool) -> Option<Self> {
+        let process = agents::process(running.pid)?;
+        Some(Self {
+            known: running.agent,
+            pid: running.pid,
+            started: process.started,
+            tty: process.tty,
+            vim: false,
+            model: None,
+            repeats: false,
+            ready: false,
+            watched,
+            ours: false,
+            given: None,
+            hooked: None,
+            found: None,
+            turn: None,
+            took: false,
+            changes: Changes::default(),
+        })
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.known.name
+    }
+
+    /// Whether the hub reads its conversation.
+    pub fn chats(&self) -> bool {
+        transcript::AGENTS.contains(&self.known.name)
+    }
+
+    /// The conversation it has now, once that is known.
+    pub fn conversation(&self) -> Option<AgentSession> {
+        let hooked = self.hooked.as_ref().map(|id| AgentSession {
+            agent: self.known.name.to_owned(),
+            kind: "id".to_owned(),
+            value: id.clone(),
+        });
+        hooked.or_else(|| self.found.clone())
+    }
+
+    fn note(&self) -> Noted {
+        Noted {
+            name: self.known.name.to_owned(),
+            pid: self.pid,
+            started: millis(self.started),
+            vim: self.vim,
+            model: self.model.clone(),
+            given: self.given.clone(),
+            hooked: self.hooked.clone(),
+            found: self.found.clone().map(|found| (found.kind, found.value)),
+        }
+    }
+
+    /// Goes on from what an earlier hub noted, if that was this agent.
+    fn recall(&mut self, noted: &Noted) -> bool {
+        if (noted.pid, noted.started) != (self.pid, millis(self.started)) {
+            return false;
+        }
+        self.vim = noted.vim;
+        self.model.clone_from(&noted.model);
+        self.ready = true;
+        self.given.clone_from(&noted.given);
+        self.hooked.clone_from(&noted.hooked);
+        self.found = noted.found.clone().map(|(kind, value)| AgentSession {
+            agent: noted.name.clone(),
+            kind,
+            value,
+        });
+        true
+    }
+}
+
+/// What came of [`Live::look`].
+pub(super) struct Look {
+    pub told: Option<Told>,
+    /// Something happened that the keeper has to look into.
+    pub stirs: bool,
+    /// What the devices must hear.
+    pub state: Option<TerminalState>,
+    /// When to look again although nothing is printed.
+    pub again: Option<Duration>,
+}
+
+/// The session has another status than before.
+pub(super) struct Told {
+    pub from: SessionStatus,
+    pub to: SessionStatus,
+}
+
+impl Live {
+    /// A terminal the host holds, and what its program still waits to hear.
+    pub fn new(held: Held) -> (Self, Vec<u8>) {
+        let label = |name: &str| held.labels.get(name).cloned();
+        let light = held.labels.contains_key(LIGHT);
+        let mut screen = Screen::new(held.size, SCROLLBACK, !light);
+        let (answered, fresh) = held.replay.split_at(held.replay.len() - held.fresh);
+        screen.feed(answered);
+        let answer = screen.feed(fresh).answer;
+        let (status, active) = label(TOLD)
+            .and_then(|told| {
+                let (status, active) = told.split_once(' ')?;
+                let status = serde_json::from_value(status.into()).ok()?;
+                Some((status, active.parse().ok()?))
+            })
+            .unwrap_or((SessionStatus::Idle, held.started_at));
+        let now = Instant::now();
+        let mut noted: Option<Noted> =
+            label(AGENT).and_then(|noted| serde_json::from_str(&noted).ok());
+        // It may have reported another one while no hub was there.
+        if let (Some(noted), Some(hooked)) = (&mut noted, label(super::CLAUDE_SESSION))
+            && noted.given.is_some()
+        {
+            noted.hooked = Some(hooked);
+        }
+        let given = label(GIVEN).map(|given| match given.split_once(' ') {
+            Some((name, id)) => (name.to_owned(), Some(id.to_owned())),
+            None => (given, None),
+        });
+        let mut live = Self {
+            screen,
+            offset: held.offset,
+            checkpointed: held.offset.saturating_sub(held.replay.len() as u64),
+            checkpoint_due: false,
+            windows: Vec::new(),
+            owner: None,
+            light,
+            first: held.pid,
+            front: held.pid,
+            fronted: now,
+            probed: None,
+            name: label(NAME),
+            cwd: None,
+            agent: None,
+            parked: None,
+            noted,
+            given,
+            field: Field::default(),
+            status: Status::new(status),
+            asking: None,
+            active,
+            turns: Turns::default(),
+            typed: None,
+            ended: None,
+            sent: None,
+            shown: TerminalState::default(),
+            told: now,
+            reading: None,
+            // What is replayed was printed long ago.
+            printed: (held.offset > 0).then(|| now.checked_sub(QUIET).unwrap_or(now)),
+            unread: None,
+            drawing: None,
+            labelled: labelled(&held.labels),
+        };
+        live.shown = live.state();
+        (live, answer)
+    }
+
+    /// Takes what the program printed, and hands it on to the devices.
+    pub fn feed(&mut self, bytes: &[u8], offset: u64) -> Fed {
+        let fed = self.screen.feed(bytes);
+        for window in &self.windows {
+            window.output(&fed.shown);
+        }
+        self.printed = Some(Instant::now());
+        self.offset = offset + bytes.len() as u64;
+        self.checkpoint_due |= self.offset - self.checkpointed >= CHECKPOINT;
+        fed
+    }
+
+    pub fn checkpoint(&mut self, host: &Host, id: u64) {
+        host.checkpoint(id, self.offset, self.screen.checkpoint(SCROLLBACK));
+        self.checkpointed = self.offset;
+        self.checkpoint_due = false;
+    }
+
+    /// What a device that shows it knows of it now.
+    pub fn state(&self) -> TerminalState {
+        let size = self.screen.size();
+        // What the hub types to read the agent's menu is nothing to them.
+        let field = self.reading.as_ref().map_or(&self.field, |r| &r.before);
+        let mut agent = field.agent.clone();
+        if let Some(says) = &mut agent {
+            says.writing
+                .take_if(|_| self.status.told() != SessionStatus::Working);
+            let model = self.agent.as_ref().and_then(|agent| agent.model.clone());
+            says.about.splice(0..0, model);
+            says.activity
+                .take_if(|_| self.status.told() != SessionStatus::Working);
+        }
+        TerminalState {
+            cols: size.cols,
+            rows: size.rows,
+            typing: field.typing,
+            input: field.area,
+            agent,
+        }
+    }
+
+    /// `bytes` are typed into it.
+    pub fn types(&mut self, bytes: &[u8]) {
+        self.typed = Some(Instant::now());
+        // As it is, or in the kitty protocol.
+        if bytes.contains(&b'\r') || bytes.windows(4).any(|key| key == b"\x1b[13") {
+            self.sent = Some(SystemTime::now());
+        }
+    }
+
+    /// Another process leads the foreground.
+    pub fn foreground(&mut self, pid: u32) {
+        if self.front != pid {
+            self.front = pid;
+            self.fronted = Instant::now();
+            self.probed = None;
+        }
+    }
+
+    /// The agent's own hook reported its session.
+    pub fn hooked(&mut self, id: String) {
+        // Only the harness the hub started has the hook.
+        if let Some(agent) = &mut self.agent {
+            if agent.given.is_some() {
+                agent.hooked = Some(id);
+            }
+        } else if let Some((name, given)) = &mut self.given
+            && name == "claude"
+        {
+            *given = Some(id);
+        }
+    }
+
+    /// Something was printed, and it is all there.
+    pub fn printed(&self) -> bool {
+        self.printed.is_some_and(|at| at.elapsed() >= SETTLED)
+    }
+
+    /// The agent waits for an answer.
+    pub fn asks(&self) -> bool {
+        self.agent.is_some()
+            && self.status.told() != SessionStatus::Working
+            && self.does() == Doing::Asks
+    }
+
+    /// What it does at this moment, steady or not.
+    pub fn does(&self) -> Doing {
+        self.doing(&typing::Look::at(&self.screen), Instant::now())
+    }
+
+    /// The agent has nothing to do and nothing in its text field, which has
+    /// the keyboard.
+    pub fn rests(&self) -> bool {
+        self.agent.as_ref().is_some_and(|agent| agent.ready)
+            && !status::in_turn(self.status.told())
+            && self.field.area.is_some_and(|area| !area.open)
+            && self.field.text() == Some("")
+            && self.does() == Doing::Nothing
+    }
+
+    /// The harness that was started does not take input yet. One that shows
+    /// nothing the hub knows for as long as a start may take counts as
+    /// started.
+    pub fn starts(&self) -> bool {
+        match &self.agent {
+            Some(agent) => {
+                let young = agent.started.elapsed().is_ok_and(|age| age < STARTUP);
+                agent.watched && young && !self.ready()
+            }
+            None => self.given.is_some() && !self.left(),
+        }
+    }
+
+    /// Its agent ended so lately that who writes may not know of it yet.
+    pub fn just_ended(&self) -> bool {
+        const NEWS: Duration = Duration::from_secs(5);
+        self.agent.is_none() && self.ended.is_some_and(|at| at.elapsed() < NEWS)
+    }
+
+    /// Something was sent to its agent before.
+    pub fn was_told(&self) -> bool {
+        let agent = self.agent.as_ref();
+        agent.is_some_and(|agent| agent.took || agent.turn.is_some() || !agent.watched)
+    }
+
+    /// Its agent was seen to take up a prompt.
+    pub fn took_prompt(&mut self) {
+        if let Some(agent) = &mut self.agent {
+            agent.took = true;
+        }
+    }
+
+    /// The agent took up `prompt`, which its text field no longer shows: it
+    /// works, or repeats it. A quick answer may have scrolled that away.
+    pub fn took_up(&self, prompt: &str) -> bool {
+        // More than a prompt and its answer take, seconds after it was sent.
+        const LINES: usize = 500;
+        let row = prompt.lines().map(str::trim).find(|row| !row.is_empty());
+        // What fits into a row of a narrow terminal.
+        let begin: String = row.unwrap_or_default().chars().take(16).collect();
+        self.does() == Doing::Working || self.screen.text(LINES).contains(&begin)
+    }
+
+    /// The hub knows its agent's text field: it was there before.
+    pub fn shows_field(&self) -> bool {
+        self.agent.as_ref().is_some_and(|agent| agent.ready)
+    }
+
+    /// When someone last typed into it.
+    pub fn typed(&self) -> Option<Instant> {
+        self.typed
+    }
+
+    /// Whose commands its agent offers, if the hub can read its menu.
+    pub fn source(&self) -> Option<Source> {
+        let agent = self.agent.as_ref()?.name();
+        status::tells(agent).then_some((agent, self.cwd.clone()?))
+    }
+
+    /// The menu its agent has open.
+    pub fn menu(&self) -> typing::Menu {
+        let look = typing::Look::at(&self.screen);
+        let agent = self.agent.as_ref().map_or("", Agent::name);
+        typing::menu(agent, &look, &self.read(&look))
+    }
+
+    /// The harness the hub started takes input or asks something, or it
+    /// ended and left a shell behind.
+    pub fn ready(&self) -> bool {
+        match &self.agent {
+            Some(agent) if status::tells(agent.known.name) => agent.ready || self.asks(),
+            Some(_) => self.printed.is_some_and(|at| at.elapsed() >= QUIET),
+            None => self.left(),
+        }
+    }
+
+    /// Whether the shell that starts a harness has become the one that is
+    /// left behind.
+    fn left(&self) -> bool {
+        self.front == self.first && !agents::starts(self.first)
+    }
+
+    /// What the agent waits for.
+    pub fn question(&self) -> Option<Question> {
+        if self.status.told() != SessionStatus::Blocked {
+            return None;
+        }
+        let look = typing::Look::at(&self.screen);
+        let field = self.read(&look);
+        let agent = self.agent.as_ref().map_or("", Agent::name);
+        question::read(agent, &look, &field)
+    }
+
+    /// An answer in words was picked, and it takes them now.
+    pub fn takes_words(&self) -> bool {
+        let look = typing::Look::at(&self.screen);
+        let agent = self.agent.as_ref().map_or("", Agent::name);
+        question::takes_words(agent, &look)
+    }
+
+    fn read(&self, look: &typing::Look) -> Field {
+        match &self.agent {
+            Some(agent) => typing::read(agent.known.name, look, agent.vim),
+            None => Field {
+                typing: if look.alternate {
+                    Typing::Program
+                } else {
+                    Typing::Shell
+                },
+                ..Field::default()
+            },
+        }
+    }
+
+    fn doing(&self, look: &typing::Look, now: Instant) -> Doing {
+        let Some(agent) = &self.agent else {
+            // What a shell runs because someone told it to, and not a
+            // program one works in, such as an editor.
+            let told = self.typed.is_some() || self.status.in_turn();
+            return match told && self.front != self.first && !look.alternate {
+                true => Doing::Working,
+                false => Doing::Nothing,
+            };
+        };
+        let field = self.read(look);
+        // What it asks before it ever took input is its own question too.
+        let working = self.status.in_turn() || !agent.ready;
+        match status::doing(agent.known.name, look, &field, working) {
+            // Its signs turn while it starts up, too.
+            Doing::Working if agent.ours && self.sent.is_none() => Doing::Nothing,
+            Doing::Nothing if !status::tells(agent.known.name) => agent.changes.doing(now),
+            doing => doing,
+        }
+    }
+
+    /// Reads the screen and the system at `now`.
+    pub fn look(&mut self, now: Instant) -> Look {
+        let quiet = self
+            .printed
+            .is_none_or(|at| now.duration_since(at) >= SETTLED);
+        self.unread = None;
+        let drawing = self.screen.updating();
+        if !drawing {
+            self.drawing = None;
+        } else if now.duration_since(*self.drawing.get_or_insert(now)) < DRAWS {
+            return Look {
+                told: None,
+                stirs: false,
+                state: None,
+                again: Some(SETTLED),
+            };
+        }
+        let settled = quiet && !drawing;
+        let changed = self.find_agent(now);
+        let look = typing::Look::at(&self.screen);
+        let mut field = self.read(&look);
+        let shell = self.agent.is_none();
+        if let Some(agent) = &mut self.agent {
+            if let Some(vim) = field.vim {
+                agent.vim = vim;
+            }
+            if field.model.is_some() {
+                agent.model.clone_from(&field.model);
+            }
+            agent.ready |= field.area.is_some_and(|area| !area.dialog);
+            if !status::tells(agent.known.name) {
+                agent.changes.see(&look.rows, self.typed, now);
+            }
+        }
+        // Half a frame may look like Normal mode, which would take keys from
+        // the agent. It is read again in a moment.
+        let guess = field.typing == Typing::Normal && self.field.typing != Typing::Normal;
+        if guess && !settled {
+            field.typing = match self.field.typing {
+                Typing::Shell | Typing::Program => Typing::Plain,
+                before => before,
+            };
+        }
+        self.field = field;
+
+        let doing = self.doing(&look, now);
+        self.asking = (doing == Doing::Asks).then(|| self.asking.unwrap_or(now));
+        let from = self.status.told();
+        let told = self.status.see(doing, shell, now).then(|| Told {
+            from,
+            to: self.status.told(),
+        });
+        if let Some(told) = &told {
+            self.active = unix_now();
+            if !status::in_turn(told.from)
+                && status::in_turn(told.to)
+                && let Some(agent) = &mut self.agent
+            {
+                agent.turn = Some(SystemTime::now());
+            }
+        }
+        if self.status.told() == SessionStatus::Working
+            && let Some(agent) = &mut self.agent
+        {
+            let grounds = typing::grounds(&self.screen);
+            let (prompt, rows) = typing::writing(agent.known.name, &look, &self.field, grounds);
+            agent.repeats |= prompt;
+            if let Some(says) = &mut self.field.agent {
+                says.writing = rows.filter(|_| agent.repeats);
+            }
+        }
+        let place = self.agent.as_ref().map_or(self.front, |agent| agent.pid);
+        let cwd = agents::folder(place).map(|folder| folder.to_string_lossy().into_owned());
+        let moved = cwd.is_some() && cwd != self.cwd;
+        if moved {
+            self.cwd = cwd;
+        }
+
+        let mut state = Some(self.state()).filter(|state| *state != self.shown);
+        let mut tell = None;
+        if let Some(new) = &state {
+            let early = TELLS.saturating_sub(now.duration_since(self.told));
+            if !early.is_zero() && only_does(&self.shown, new) {
+                tell = Some(early);
+                state = None;
+            } else {
+                self.shown.clone_from(new);
+                self.told = now;
+            }
+        }
+        let guesses = self.agent.as_ref().map(|a| !status::tells(a.known.name));
+        let sent = self
+            .sent
+            .is_some_and(|sent| sent.elapsed().is_ok_and(|since| since < STARTING));
+        let starts = shell && now.duration_since(self.fronted) < STARTING;
+        let again = [
+            self.status.wait(shell, now),
+            guesses.unwrap_or(false).then_some(GUESS),
+            starts.then_some(PROBE),
+            (!quiet).then_some(SETTLED),
+            tell,
+        ];
+        Look {
+            stirs: changed || moved || sent || told.is_some() || self.status.in_turn(),
+            told,
+            state,
+            again: again.into_iter().flatten().min(),
+        }
+    }
+
+    /// Finds out which agent runs in the foreground now. Returns whether it
+    /// is another one than before.
+    fn find_agent(&mut self, now: Instant) -> bool {
+        // The host looks only now and then.
+        if let Some(front) = agents::foreground(self.first) {
+            self.foreground(front);
+        }
+        if self.probed.is_some_and(|at| now.duration_since(at) < PROBE) {
+            return false;
+        }
+        self.probed = Some(now);
+        let running = agents::running(self.front);
+        let same = |agent: &Agent| {
+            running.is_some_and(|running| running.pid == agent.pid)
+                && agents::process(agent.pid).is_some_and(|p| p.started == agent.started)
+        };
+        if self.agent.as_ref().map_or(running.is_none(), same) {
+            return false;
+        }
+        let before = self.agent.take();
+        // One that is stopped may come back, one that is over does not.
+        let parked = before.or_else(|| self.parked.take());
+        self.parked = parked.filter(|agent| {
+            agents::process(agent.pid).is_some_and(|process| process.started == agent.started)
+        });
+        let Some(running) = running else {
+            self.ended = Some(Instant::now());
+            return true;
+        };
+        if self
+            .parked
+            .as_ref()
+            .is_some_and(|agent| agent.pid == running.pid)
+        {
+            self.agent = self.parked.take();
+            return true;
+        }
+        let watched = self.noted.is_none() && self.printed.is_some();
+        let Some(mut agent) = Agent::new(running, watched) else {
+            return false;
+        };
+        let recalled = self.noted.take().is_some_and(|noted| agent.recall(&noted));
+        if !recalled
+            && let Some((name, id)) = self.given.take()
+            && name == agent.known.name
+        {
+            agent.watched = true;
+            agent.ours = true;
+            agent.given = id;
+        }
+        self.agent = Some(agent);
+        true
+    }
+
+    /// The labels that must be written again.
+    pub fn labels(&mut self) -> Vec<(&'static str, Option<String>)> {
+        let agent = self
+            .agent
+            .as_ref()
+            .or(self.parked.as_ref())
+            .map(|agent| serde_json::to_string(&agent.note()).expect("notes serialize"));
+        let given = self.given.as_ref().map(|(name, id)| match id {
+            Some(id) => format!("{name} {id}"),
+            None => name.clone(),
+        });
+        // Until the agent that was there is found again, its note stands.
+        let agent = agent.or_else(|| {
+            self.noted
+                .as_ref()
+                .map(|noted| serde_json::to_string(noted).expect("notes serialize"))
+        });
+        let mut changed = Vec::new();
+        for (key, value) in [
+            (AGENT, agent),
+            (GIVEN, given),
+            (TOLD, Some(self.told_label())),
+        ] {
+            if self.labelled.get(key) != value.as_ref() {
+                match &value {
+                    Some(value) => self.labelled.insert(key, value.clone()),
+                    None => self.labelled.remove(key),
+                };
+                changed.push((key, value));
+            }
+        }
+        changed
+    }
+
+    pub fn told_label(&self) -> String {
+        let status = serde_json::to_value(self.status.told()).expect("a status serializes");
+        format!("{} {}", status.as_str().unwrap_or("idle"), self.active)
+    }
+
+    /// Whether a turn of the agent began or ended with this change of its
+    /// status: its number, and which of the two.
+    pub fn boundary(
+        &mut self,
+        from: SessionStatus,
+        to: SessionStatus,
+        now: u64,
+    ) -> Option<(u32, bool)> {
+        match (status::in_turn(from), status::in_turn(to)) {
+            (false, true) if self.agent.is_some() => Some((self.turns.begin(now), true)),
+            (true, false) => self.turns.end().map(|number| (number, false)),
+            _ => None,
+        }
+    }
+
+    /// What to look for to learn the agent's conversation, if the hub does
+    /// not hear it from the agent itself.
+    pub fn search(&self) -> Option<Search> {
+        let agent = self.agent.as_ref()?;
+        if !agent.chats() || agent.hooked.is_some() {
+            return None;
+        }
+        Some(Search {
+            agent: agent.known.name,
+            pid: agent.pid,
+            started: agent.started,
+            tty: agent.tty.clone(),
+            given: agent.given.clone(),
+            turn: agent.turn,
+            sent: self.sent.filter(|sent| *sent >= agent.started),
+            watched: agent.watched,
+            title: self.screen.title().unwrap_or_default().to_owned(),
+            cwd: agents::folder(agent.pid)?,
+            current: agent.found.clone(),
+        })
+    }
+
+    /// What came of [`Search::find`].
+    pub fn found(&mut self, search: &Search, found: Option<AgentSession>) {
+        if let Some(agent) = &mut self.agent
+            && agent.pid == search.pid
+            && found.is_some()
+        {
+            agent.found = found;
+        }
+    }
+
+    /// The session as every device sees it.
+    pub fn session(&self, id: u64, user: &Path, places: &HashMap<String, Place>) -> Session {
+        let agent = self.agent.as_ref();
+        let place = self.cwd.as_ref().and_then(|cwd| places.get(cwd));
+        let folder = || {
+            let cwd = self.cwd.as_deref()?;
+            Some(folder_name(cwd, user))
+        };
+        Session {
+            id: id.to_string(),
+            agent: agent.map(|agent| agent.known.name.to_owned()),
+            name: self
+                .name
+                .clone()
+                .or_else(folder)
+                .unwrap_or_else(|| id.to_string()),
+            status: self.status.told(),
+            title: self
+                .screen
+                .title()
+                .and_then(|title| clean(title, agent.map(|agent| agent.known))),
+            cwd: self.cwd.clone(),
+            chat: agent.is_some_and(Agent::chats),
+            repo: place.map(|place| place.repo.clone()),
+            branch: place.and_then(|place| place.branch.clone()),
+            // Counted beside it.
+            changes: None,
+            active_at: Some(self.active),
+        }
+    }
+}
+
+/// Whether nothing changed but what the agent says it does.
+fn only_does(before: &TerminalState, now: &TerminalState) -> bool {
+    let (Some(was), Some(is)) = (&before.agent, &now.agent) else {
+        return false;
+    };
+    was.activity.is_some()
+        && is.activity.is_some()
+        && (&was.text, &was.about) == (&is.text, &is.about)
+        && (before.cols, before.rows, before.typing, before.input)
+            == (now.cols, now.rows, now.typing, now.input)
+}
+
+/// The labels there are, to write only those that change.
+fn labelled(labels: &BTreeMap<String, String>) -> HashMap<&'static str, String> {
+    [AGENT, GIVEN, TOLD]
+        .into_iter()
+        .filter_map(|key| Some((key, labels.get(key)?.clone())))
+        .collect()
+}
+
+/// A program's title without the signs that turn while it works, which
+/// would change the list many times a second, and without what only names
+/// the agent. None when nothing is left.
+fn clean(title: &str, agent: Option<&Known>) -> Option<String> {
+    let title = title.trim();
+    let title = match agent.map(|agent| agent.name) {
+        None => title.to_owned(),
+        // `π > folder`
+        Some("omp") => unsigned(title.strip_prefix("π ").unwrap_or(title)).to_owned(),
+        // `[ ! ] Action Required | conversation | folder`
+        Some("codex") => {
+            let title = unsigned(title);
+            let asks = title.split_once("] Action Required | ");
+            asks.map_or(title, |(_, rest)| rest).to_owned()
+        }
+        // `OC | conversation`
+        Some("opencode") => title.strip_prefix("OC | ").unwrap_or(title).to_owned(),
+        // `⚠ Action required - ⠸ - what it does - conversation - grok`
+        Some("grok") => {
+            let mut parts: Vec<&str> = title.split(" - ").collect();
+            parts.pop_if(|part| *part == "grok");
+            if let Some(turns) = parts.iter().position(|part| unsigned(part).is_empty()) {
+                parts.drain(..parts.len().min(turns + 2));
+            }
+            parts.join(" - ")
+        }
+        Some(_) => unsigned(title).to_owned(),
+    };
+    let names = |known: &Known| {
+        [known.title, known.name]
+            .iter()
+            .any(|name| title.eq_ignore_ascii_case(name))
+    };
+    (!title.is_empty() && !agent.is_some_and(names)).then_some(title)
+}
+
+/// `title` without the signs at its start.
+fn unsigned(title: &str) -> &str {
+    title.trim_start_matches(|c: char| {
+        !c.is_alphanumeric() && !matches!(c, '~' | '/' | '.' | '(' | '[' | '"' | '\'')
+    })
+}
+
+/// An agent whose conversation is looked for.
+pub(super) struct Search {
+    agent: &'static str,
+    pid: u32,
+    started: SystemTime,
+    tty: Option<String>,
+    given: Option<String>,
+    turn: Option<SystemTime>,
+    sent: Option<SystemTime>,
+    watched: bool,
+    title: String,
+    cwd: PathBuf,
+    current: Option<AgentSession>,
+}
+
+impl Search {
+    /// Blocks while it reads the harness's folders.
+    pub fn find(&self, roots: &Roots, taken: &HashSet<String>) -> Option<AgentSession> {
+        let writer = Writer {
+            agent: self.agent,
+            pid: self.pid,
+            cwd: &self.cwd,
+            started: self.started,
+            tty: self.tty.as_deref(),
+            given: self.given.as_deref(),
+            turn: self.turn,
+            sent: self.sent,
+            watched: self.watched,
+            title: &self.title,
+        };
+        transcript::find(roots, &writer, self.current.as_ref(), taken)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_that_turns_while_the_agent_works_stays_the_same_on_the_list() {
+        let clean = |title: &str, agent: &str| clean(title, agents::named(agent));
+        for (title, agent, shown) in [
+            ("π ⠸ Fix the build", "omp", Some("Fix the build")),
+            ("π ! Fix the build", "omp", Some("Fix the build")),
+            ("π > work", "omp", Some("work")),
+            ("◐ Claude Code", "claude", None),
+            ("✳ Fix the build", "claude", Some("Fix the build")),
+            ("⠸ go | work", "codex", Some("go | work")),
+            (
+                "[ ! ] Action Required | go | work",
+                "codex",
+                Some("go | work"),
+            ),
+            ("⠼ - Responding - grok", "grok", None),
+            ("⠼ - Responding - run it - grok", "grok", Some("run it")),
+            (
+                "⚠ Action required - ⠸ - Remove a folder… - run it - grok",
+                "grok",
+                Some("run it"),
+            ),
+            ("run it - grok", "grok", Some("run it")),
+            ("grok", "grok", None),
+            ("OpenCode", "opencode", None),
+            ("OC | Fix the build", "opencode", Some("Fix the build")),
+        ] {
+            assert_eq!(clean(title, agent).as_deref(), shown, "{title}");
+        }
+        assert_eq!(
+            super::clean("~/src — zsh", None).as_deref(),
+            Some("~/src — zsh")
+        );
+    }
+}

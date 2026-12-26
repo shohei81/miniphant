@@ -1,0 +1,351 @@
+import MphantFFI
+import SwiftUI
+
+/// The picker over the windows: a field for the query, and what it finds.
+/// The desk moves the choice; a click takes a row, one beside the panel
+/// closes it.
+struct DeskPickerView: View {
+    let picker: DeskPicker
+    let onType: (String) -> Void
+    let onPick: (Int) -> Void
+    let onAway: () -> Void
+    let onConnect: (DeskConnectAnswer) -> Void
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.theme) private var theme
+
+    private static let width: CGFloat = 640
+    private static let rows = 12
+
+    var body: some View {
+        GeometryReader { area in
+            ZStack(alignment: .top) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onAway)
+                    .accessibilityHidden(true)
+                panel(height: area.size.height)
+                    .frame(width: min(Self.width, max(0, area.size.width - Space.x24 * 2)))
+                    // Its top stays while the list under it grows and shrinks.
+                    .padding(.top, max(Space.x24, area.size.height * 0.14))
+            }
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
+    }
+
+    private func panel(height: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(picker.title)
+                .text(.label, .semibold)
+                .foregroundStyle(theme.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, Space.x16)
+                .padding(.top, Space.x12)
+                .accessibilityAddTraits(.isHeader)
+            if let connect = picker.connect, connect.state != .connecting {
+                ConnectView(connect: connect, answer: onConnect)
+            } else {
+                choices(height: height)
+            }
+        }
+        .panel(floats: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(picker.title)
+        .accessibilityAddTraits(.isModal)
+    }
+
+    private func choices(height: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            query
+                .padding(.horizontal, Space.x16)
+                .frame(height: Size.query)
+            if !picker.rows.isEmpty || picker.looking != nil {
+                Line()
+                list(height: height)
+            } else if !picker.busy, !picker.query.isEmpty {
+                Line()
+                Text(lang.t("Nothing found", "見つかりません"))
+                    .text(.body)
+                    .foregroundStyle(theme.secondary)
+                    .padding(.horizontal, Space.x16)
+                    .frame(height: Size.query)
+            }
+        }
+    }
+
+    private var query: some View {
+        HStack(spacing: Space.x8) {
+            if picker.lead.isEmpty {
+                Icon(.search).foregroundStyle(theme.tertiary)
+            } else {
+                HStack(spacing: Space.x6) {
+                    if let icon = picker.leadIcon { AgentMark(icon: icon, size: Size.smallIcon) }
+                    Text(picker.lead)
+                        .font(TextStyle.body.font(.medium))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                .foregroundStyle(theme.ink)
+                .padding(.horizontal, Space.x8)
+                .frame(height: Size.tab - Space.x4)
+                .background(theme.fill, in: RoundedRectangle(cornerRadius: Radius.row))
+                // The chip stands around the rail of the title.
+                .padding(.leading, -Space.x4)
+            }
+            DeskField(
+                text: picker.query, ghost: picker.ghost, placeholder: picker.placeholder,
+                label: picker.title, onType: onType)
+            Spinner()
+                .opacity(picker.busy ? 1 : 0)
+                .accessibilityHidden(!picker.busy)
+        }
+    }
+
+    private func list(height: CGFloat) -> some View {
+        let marked = picker.rows.contains { $0.status != nil }
+        let connecting = picker.connect?.state == .connecting
+        let whole = contentHeight
+        return ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if let looking = picker.looking {
+                        LookingRow(row: looking)
+                    }
+                    ForEach(picker.rows.indices, id: \.self) { index in
+                        let row = picker.rows[index]
+                        let chosen = index == Int(picker.chosen)
+                        if let group = group(before: index) {
+                            GroupName(name: group, first: index == 0 && picker.looking == nil)
+                        }
+                        PickerRowView(
+                            row: row, chosen: chosen, marked: marked,
+                            connecting: chosen && connecting
+                        ) {
+                            onPick(index)
+                        }
+                        .equatable()
+                    }
+                }
+                .padding(.vertical, Space.x6)
+            }
+            .scrollIndicators(.never)
+            .frame(
+                height: min(
+                    whole, CGFloat(Self.rows) * Size.row + Space.x6 * 2,
+                    // Room for the panel's head and the space around it.
+                    max(3 * Size.row, height * 0.86 - 150))
+            )
+            .onAppear { scroll.scrollTo(Int(picker.chosen)) }
+            .onChange(of: picker.chosen) { _, chosen in scroll.scrollTo(Int(chosen)) }
+            .onChange(of: picker.query) { scroll.scrollTo(Int(picker.chosen)) }
+        }
+    }
+
+    /// The group that begins with a row, if one does.
+    private func group(before index: Int) -> String? {
+        let group = picker.rows[index].group
+        let last = index > 0 ? picker.rows[index - 1].group : picker.looking?.group ?? ""
+        return group.isEmpty || group == last ? nil : group
+    }
+
+    private var contentHeight: CGFloat {
+        let names = picker.rows.indices.filter { group(before: $0) != nil }.count
+        var height = CGFloat(picker.rows.count) * Size.row + CGFloat(names) * GroupName.height
+        if picker.looking != nil { height += LookingRow.height }
+        // The first name of all stands closer to the line.
+        if names > 0, picker.looking == nil { height += GroupName.firstHeight - GroupName.height }
+        return height + Space.x6 * 2
+    }
+}
+
+/// What a few rows have in common.
+private struct GroupName: View {
+    static let height: CGFloat = 32
+    static let firstHeight: CGFloat = 24
+
+    let name: String
+    let first: Bool
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Text(name)
+            .text(.label)
+            .foregroundStyle(theme.tertiary)
+            .lineLimit(1)
+            .padding(.horizontal, Space.x16)
+            .padding(.bottom, Space.x4)
+            .frame(height: first ? Self.firstHeight : Self.height, alignment: .bottomLeading)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Machines nearby are looked for. macOS does not say when it keeps the app
+/// from it, so after a while without any this says where that is allowed.
+private struct LookingRow: View {
+    static let height = GroupName.firstHeight + 2 * Size.row
+
+    let row: DeskPickerRow
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.theme) private var theme
+    @ViewState private var long = false
+
+    private static let settings = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            GroupName(name: row.group, first: true)
+            HStack(spacing: Space.x8) {
+                Spinner().frame(width: Size.icon)
+                Text(row.text)
+                    .text(.name)
+                    .foregroundStyle(theme.secondary)
+            }
+            .padding(.horizontal, Space.x16)
+            .frame(height: Size.row)
+            Group {
+                if long {
+                    Button {
+                        NSWorkspace.shared.open(Self.settings)
+                    } label: {
+                        Text(
+                            lang.t(
+                                "None found? Miniphant needs Local Network in System Settings › Privacy & Security.",
+                                "見つからないときは、「システム設定」›「プライバシーとセキュリティ」›「ローカルネットワーク」でMiniphantを許可してください。"
+                            )
+                        )
+                        .text(.detail)
+                        .foregroundStyle(theme.accent)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Color.clear
+                }
+            }
+            .padding(.leading, Space.x16 + Size.icon + Space.x8)
+            .padding(.trailing, Space.x16)
+            .frame(height: Size.row, alignment: .top)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task {
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { long = true }
+        }
+    }
+}
+
+private struct PickerRowView: View, Equatable {
+    let row: DeskPickerRow
+    let chosen: Bool
+    /// Some row has a status: every row keeps the place of its mark.
+    let marked: Bool
+    /// This machine is being added.
+    let connecting: Bool
+    let pick: () -> Void
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.theme) private var theme
+    @ViewState private var hovered = false
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.row == b.row && a.chosen == b.chosen && a.marked == b.marked
+            && a.connecting == b.connecting
+    }
+
+    var body: some View {
+        Button(action: pick) {
+            HStack(spacing: Space.x8) {
+                if connecting {
+                    Spinner().frame(width: Size.icon)
+                } else if let icon = row.icon {
+                    AgentMark(icon: icon)
+                        .foregroundStyle(chosen ? theme.ink : theme.secondary)
+                }
+                Text(row.shown(ink: theme.ink, quiet: theme.secondary))
+                    .font(TextStyle.name.font())
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !row.detail.isEmpty {
+                    AtMost(width: 260) {
+                        Text(row.detail)
+                            .font(TextStyle.detail.font())
+                            .foregroundStyle(theme.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .layoutPriority(1)
+                }
+                if marked { MarkView(mark: Mark(row.status)) }
+            }
+            .frame(height: Size.row)
+            .rowFace(selected: hovered, chosen: chosen)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, Space.x6)
+        .onHover { hovered = $0 }
+        .accessibilityLabel(row.detail.isEmpty ? row.text : "\(row.text), \(row.detail)")
+        .accessibilityValue(Mark(row.status).label(in: lang))
+        .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+extension DeskPickerRow {
+    /// The letters that matched stand out of the others, by weight and level.
+    func shown(ink: Color, quiet: Color) -> AttributedString {
+        guard !matched.isEmpty else {
+            var plain = AttributedString(text)
+            plain.foregroundColor = ink
+            return plain
+        }
+        let matched = Set(matched.map(Int.init))
+        var shown = AttributedString()
+        var part = ""
+        var strong = matched.contains(0)
+        func end() {
+            var run = AttributedString(part)
+            run.foregroundColor = strong ? ink : quiet
+            if strong { run.font = TextStyle.name.font(.semibold) }
+            shown += run
+            part = ""
+        }
+        for (index, character) in text.enumerated() {
+            if matched.contains(index) != strong {
+                end()
+                strong.toggle()
+            }
+            part.append(character)
+        }
+        end()
+        return shown
+    }
+}
+
+/// As wide as its content, up to a limit.
+private struct AtMost: Layout {
+    let width: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews[0].sizeThatFits(
+            .init(width: min(width, proposal.width ?? width), height: proposal.height))
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        subviews[0].place(at: bounds.origin, proposal: .init(bounds.size))
+    }
+}
+
+extension Mark {
+    /// As the sidebar marks a session.
+    init(_ status: DeskStatus?) {
+        switch status {
+        case .working: self = .working
+        case .blocked: self = .attention
+        case .done: self = .unseen
+        case .idle, .unknown, nil: self = .none
+        }
+    }
+}

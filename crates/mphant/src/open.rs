@@ -1,0 +1,177 @@
+//! `mph new` and `mph attach`: starting a session, and this terminal as a
+//! window onto one.
+
+use std::fs;
+use std::io::IsTerminal;
+use std::path::{Component, Path};
+
+use anyhow::{Context, Result, bail};
+use mphant_client::replies;
+use mphant_client::tty::{self, Ended};
+use mphant_protocol::Command;
+
+use crate::explain::misuse;
+use crate::login::{self, connect};
+use crate::{own_session, reply};
+
+/// What `mph new` was asked for.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct New {
+    harness: Option<String>,
+    folder: Option<String>,
+    text: Option<String>,
+    no_vim: bool,
+    attach: bool,
+}
+
+/// Whether a word names a folder rather than a harness: it is written as a
+/// path, as `./claude` is and `claude` is not.
+fn is_path(word: &str) -> bool {
+    word.contains('/') || matches!(word, "." | ".." | "~")
+}
+
+fn parse(args: &[&str]) -> Result<New> {
+    let mut new = New::default();
+    let mut args = args.iter().copied();
+    while let Some(arg) = args.next() {
+        match arg {
+            "--text" => {
+                let text = args.next().ok_or_else(|| misuse("--text needs a value"))?;
+                new.text = Some(text.to_owned());
+            }
+            "--no-vim" => new.no_vim = true,
+            "--attach" => new.attach = true,
+            option if option.starts_with("--") => {
+                return Err(misuse(format!("unknown option `{option}`")));
+            }
+            word if new.folder.is_some() => return Err(misuse(format!("unexpected `{word}`"))),
+            word if new.harness.is_some() || is_path(word) => new.folder = Some(word.to_owned()),
+            word => new.harness = Some(word.to_owned()),
+        }
+    }
+    Ok(new)
+}
+
+/// `folder` as the hub takes it: absolute, or starting with `~`. A relative
+/// one is meant from here. A folder that is not on this machine is passed
+/// on as written, as the hub may be on another.
+fn absolute(folder: &str) -> Result<String> {
+    let path = Path::new(folder);
+    if folder == "~" || folder.starts_with("~/") {
+        return Ok(folder.to_owned());
+    }
+    let climbs = path.components().any(|c| c == Component::ParentDir);
+    let path = if path.is_absolute() && !climbs {
+        path.to_owned()
+    } else {
+        fs::canonicalize(path)
+            .or_else(|_| std::path::absolute(path))
+            .context("cannot tell the current folder")?
+    };
+    path.into_os_string()
+        .into_string()
+        .map_err(|path| anyhow::anyhow!("{} is not UTF-8", path.display()))
+}
+
+/// `new [harness] [folder] [--text T] [--no-vim] [--attach]`, given the
+/// words after `new`. Prints the new session's number, for scripts, unless
+/// it is shown here.
+pub async fn new(args: &[&str]) -> Result<()> {
+    let new = parse(args)?;
+    if new.attach {
+        // Before there is a session nobody sees.
+        needs_terminal()?;
+    }
+    let start = Command::NewSession {
+        cwd: absolute(new.folder.as_deref().unwrap_or("."))?,
+        vim: new.harness.is_some() && !new.no_vim,
+        harness: new.harness,
+        text: new.text,
+        viewport: None,
+    };
+    let opened = {
+        let mut hub = connect().await?;
+        reply(replies::opened(hub.call(start).await?))?
+    };
+    let shown = if new.attach {
+        show(&opened.session).await
+    } else {
+        println!("{}", opened.session);
+        Ok(())
+    };
+    // After the terminal was shown, which would have wiped it away.
+    if let Some(why) = opened.unsent {
+        eprintln!("mph: the text was not sent: {why}");
+    }
+    shown
+}
+
+/// `attach <session>`
+pub async fn attach(session: &str) -> Result<()> {
+    needs_terminal()?;
+    if own_session().as_deref() == Some(session) {
+        bail!(
+            "this terminal is session {session} itself; if yours is on another machine, unset MPHANT_SESSION first"
+        );
+    }
+    show(session).await
+}
+
+fn needs_terminal() -> Result<()> {
+    if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        return Ok(());
+    }
+    bail!("attaching needs a terminal; `mph read <session>` prints one")
+}
+
+async fn show(session: &str) -> Result<()> {
+    let (login, device) = login::login()?;
+    let place = login::place(&login);
+    // Shown while it fails, a complaint would only spoil the screen; the next
+    // command says the same.
+    let store = |login| drop(login::store(&login));
+    let ended = tty::attach(login, device, session.to_owned(), store)
+        .await
+        .context(place)?;
+    match ended {
+        Ended::Detached => eprintln!("[left session {session}, which goes on]"),
+        Ended::Closed(None) => eprintln!("[session {session} ended]"),
+        Ended::Closed(Some(reason)) => bail!("session {session}: {reason}"),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lone_word_is_a_harness_and_a_path_a_folder() {
+        let new = |args: &[&str]| parse(args).unwrap();
+        let of = |harness: Option<&str>, folder: Option<&str>| New {
+            harness: harness.map(str::to_owned),
+            folder: folder.map(str::to_owned),
+            ..New::default()
+        };
+        assert_eq!(new(&[]), of(None, None));
+        assert_eq!(new(&["claude"]), of(Some("claude"), None));
+        assert_eq!(new(&["./claude"]), of(None, Some("./claude")));
+        assert_eq!(new(&[".."]), of(None, Some("..")));
+        assert_eq!(new(&["~"]), of(None, Some("~")));
+        assert_eq!(new(&["codex", "src"]), of(Some("codex"), Some("src")));
+    }
+
+    #[test]
+    fn a_folder_is_sent_absolute() {
+        let here = fs::canonicalize(".").unwrap();
+        assert_eq!(absolute(".").unwrap(), here.to_str().unwrap());
+        assert_eq!(
+            absolute("src/..").unwrap(),
+            here.to_str().unwrap(),
+            "no `..` reaches the hub"
+        );
+        assert_eq!(absolute("~/src").unwrap(), "~/src");
+        // Not on this machine, perhaps on the hub's.
+        assert_eq!(absolute("/no/such/place").unwrap(), "/no/such/place");
+    }
+}

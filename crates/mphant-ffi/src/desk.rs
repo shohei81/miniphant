@@ -1,0 +1,1821 @@
+//! How the macOS app is worked: the mirror of `mphant_desk`, whose
+//! documentation is the one to read.
+
+use std::sync::{Mutex, MutexGuard};
+
+use mphant_client::{StepDetail, WantsIn};
+use mphant_protocol::{
+    AgentCommand, AgentField, AskAnswer, Choice, ChoiceKind, DeviceKind, InputArea, Question,
+    QuestionKind, RowSpan, SessionStatus, StepKind, TerminalState, Typing,
+};
+
+use crate::session::WorkingChanges;
+
+pub type DeskBlock = mphant_desk::Block;
+pub type DeskCardChoice = mphant_desk::CardChoice;
+pub type DeskClick = mphant_desk::Click;
+pub type DeskCode = mphant_desk::key::Code;
+pub type DeskCommand = mphant_desk::CommandInfo;
+pub type DeskComposer = mphant_desk::Composer;
+pub type DeskConnect = mphant_desk::Connect;
+pub type DeskConnectAnswer = mphant_desk::ConnectAnswer;
+pub type DeskConnectState = mphant_desk::ConnectState;
+pub type DeskDivider = mphant_desk::Divider;
+pub type DeskEffect = mphant_desk::Effect;
+pub type DeskFolder = mphant_desk::Folder;
+pub type DeskFound = mphant_desk::Found;
+pub type DeskHarness = mphant_desk::Harness;
+pub type DeskHead = mphant_desk::Head;
+pub type DeskHeld = mphant_desk::Held;
+pub type DeskHint = mphant_desk::Hint;
+pub type DeskInviteSheet = mphant_desk::InviteSheet;
+pub type DeskInviteState = mphant_desk::InviteState;
+pub type DeskInvitedMachine = mphant_desk::InvitedMachine;
+pub type DeskInvitedState = mphant_desk::InvitedState;
+pub type DeskKey = mphant_desk::key::Key;
+pub type DeskLine = mphant_desk::Line;
+pub type DeskLineKind = mphant_desk::LineKind;
+pub type DeskListed = mphant_desk::Listed;
+pub type DeskMachine = mphant_desk::Machine;
+pub type DeskMessage = mphant_desk::Message;
+pub type DeskMode = mphant_desk::Mode;
+pub type DeskNearby = mphant_desk::Nearby;
+pub type DeskOffers = mphant_desk::Offers;
+pub type DeskOptions = mphant_desk::config::Options;
+pub type DeskPart = mphant_desk::Part;
+pub type DeskPicker = mphant_desk::Picker;
+pub type DeskPickerRow = mphant_desk::PickerRow;
+pub type DeskPopup = mphant_desk::Popup;
+pub type DeskPosition = mphant_desk::Position;
+pub type DeskPrompt = mphant_desk::Prompt;
+pub type DeskQuestionCard = mphant_desk::QuestionCard;
+pub type DeskRect = mphant_desk::Rect;
+pub type DeskRequestCard = mphant_desk::RequestCard;
+pub type DeskResponse = mphant_desk::Response;
+pub type DeskRows = mphant_desk::Rows;
+pub type DeskScroll = mphant_desk::Scroll;
+pub type DeskSession = mphant_desk::SessionInfo;
+pub type DeskSessionRef = mphant_desk::SessionRef;
+pub type DeskSheet = mphant_desk::Sheet;
+pub type DeskSheetAction = mphant_desk::SheetAction;
+pub type DeskShown = mphant_desk::Shown;
+pub type DeskSidebar = mphant_desk::Sidebar;
+pub type DeskSshHost = mphant_desk::SshHost;
+pub type DeskStartOptions = mphant_desk::StartOptions;
+pub type DeskStatusLine = mphant_desk::StatusLine;
+pub type DeskStep = mphant_desk::Step;
+pub type DeskTab = mphant_desk::Tab;
+pub type DeskTarget = mphant_desk::Target;
+pub type DeskText = mphant_desk::Text;
+pub type DeskTextLine = mphant_desk::TextLine;
+pub type DeskTheme = mphant_desk::config::Theme;
+pub type DeskView = mphant_desk::View;
+pub type DeskWindow = mphant_desk::Window;
+
+/// A type of the desk that is one of the hub's in all but name: the app has
+/// only the hub's.
+trait Same<Hub> {
+    fn hub(self) -> Hub;
+    fn desk(hub: Hub) -> Self;
+}
+
+macro_rules! same {
+    ($desk:ident, $hub:ident) => {
+        uniffi::custom_type!($desk, $hub, {
+            remote,
+            lower: |desk| desk.hub(),
+            try_lift: |hub| Ok(<$desk>::desk(hub)),
+        });
+    };
+    ($desk:ident, $hub:ident, { $($variant:ident),+ }) => {
+        impl Same<$hub> for $desk {
+            fn hub(self) -> $hub {
+                match self { $(Self::$variant => $hub::$variant),+ }
+            }
+            fn desk(hub: $hub) -> Self {
+                match hub { $($hub::$variant => Self::$variant),+ }
+            }
+        }
+        same!($desk, $hub);
+    };
+    ($desk:ident, $hub:ident, ( $($field:ident),+ )) => {
+        impl Same<$hub> for $desk {
+            fn hub(self) -> $hub {
+                $hub { $($field: self.$field),+ }
+            }
+            fn desk(hub: $hub) -> Self {
+                Self { $($field: hub.$field),+ }
+            }
+        }
+        same!($desk, $hub);
+    };
+}
+
+pub type DeskStatus = mphant_desk::Status;
+same!(DeskStatus, SessionStatus, { Working, Blocked, Done, Idle, Unknown });
+
+pub type DeskTyping = mphant_desk::Typing;
+same!(DeskTyping, Typing, { Shell, Plain, Insert, Normal, Program });
+
+pub type DeskStepKind = mphant_desk::StepKind;
+same!(DeskStepKind, StepKind, {
+    Run, Read, Edit, Search, Web, Agent, Plan, Ask, Compact, Tool
+});
+
+pub type DeskDeviceKind = mphant_desk::DeviceKind;
+same!(DeskDeviceKind, DeviceKind, { Phone, Tablet, Computer });
+
+pub type DeskJoinAnswer = mphant_desk::JoinAnswer;
+same!(DeskJoinAnswer, AskAnswer, { Refuse, Allow, AllowBoth });
+
+pub type DeskJoinRequest = mphant_desk::JoinRequest;
+same!(DeskJoinRequest, WantsIn);
+
+impl Same<WantsIn> for DeskJoinRequest {
+    fn hub(self) -> WantsIn {
+        WantsIn {
+            ask: self.id,
+            name: self.name,
+            kind: self.kind.hub(),
+            number: self.number,
+            both: self.both,
+        }
+    }
+
+    fn desk(ask: WantsIn) -> Self {
+        Self {
+            id: ask.ask,
+            name: ask.name,
+            kind: DeskDeviceKind::desk(ask.kind),
+            number: ask.number,
+            both: ask.both,
+        }
+    }
+}
+
+pub type DeskQuestionKind = mphant_desk::QuestionKind;
+same!(DeskQuestionKind, QuestionKind, { Approval, Question });
+
+pub type DeskChoiceKind = mphant_desk::ChoiceKind;
+same!(DeskChoiceKind, ChoiceKind, { Allow, AllowMore, Deny, Pick });
+
+pub type DeskStepDetail = mphant_desk::StepDetail;
+same!(DeskStepDetail, StepDetail, (input, output, cut));
+
+pub type DeskChanges = mphant_desk::Changes;
+same!(DeskChanges, WorkingChanges, (files, added, removed));
+
+pub type DeskAgentCommand = mphant_desk::AgentCommand;
+same!(DeskAgentCommand, AgentCommand, (name, detail));
+
+pub type DeskTerminalInfo = mphant_desk::TerminalInfo;
+same!(DeskTerminalInfo, TerminalState);
+
+impl Same<TerminalState> for DeskTerminalInfo {
+    fn hub(self) -> TerminalState {
+        let cells = |n: u32| u16::try_from(n).unwrap_or(u16::MAX);
+        TerminalState {
+            cols: cells(self.cols),
+            rows: cells(self.rows),
+            typing: self.typing.hub(),
+            input: self.input.map(|area| InputArea {
+                top: cells(area.top),
+                bottom: cells(area.bottom),
+                open: area.open,
+                dialog: area.dialog,
+            }),
+            agent: self.agent.map(|agent| AgentField {
+                text: agent.text,
+                about: agent.about,
+                activity: agent.activity,
+                writing: agent.writing.map(|rows| RowSpan {
+                    top: cells(rows.top),
+                    bottom: cells(rows.bottom),
+                }),
+            }),
+        }
+    }
+
+    fn desk(state: TerminalState) -> Self {
+        Self {
+            typing: DeskTyping::desk(state.typing),
+            cols: state.cols.into(),
+            rows: state.rows.into(),
+            input: state.input.map(|area| mphant_desk::InputArea {
+                top: area.top.into(),
+                bottom: area.bottom.into(),
+                open: area.open,
+                dialog: area.dialog,
+            }),
+            agent: state.agent.map(|agent| mphant_desk::AgentField {
+                text: agent.text,
+                about: agent.about,
+                activity: agent.activity,
+                writing: agent.writing.map(|rows| mphant_desk::Rows {
+                    top: rows.top.into(),
+                    bottom: rows.bottom.into(),
+                }),
+            }),
+        }
+    }
+}
+
+pub type DeskQuestion = mphant_desk::Question;
+same!(DeskQuestion, Question);
+
+impl Same<Question> for DeskQuestion {
+    fn hub(self) -> Question {
+        let choice = |choice: mphant_desk::Choice| Choice {
+            label: choice.label,
+            detail: choice.detail,
+            kind: choice.kind.hub(),
+            keys: choice.keys,
+            writes: choice.writes,
+        };
+        Question {
+            kind: self.kind.hub(),
+            title: self.title,
+            text: self.text,
+            code: self.code,
+            choices: self.choices.into_iter().map(choice).collect(),
+            seen: self.seen,
+        }
+    }
+
+    fn desk(question: Question) -> Self {
+        let choice = |choice: Choice| mphant_desk::Choice {
+            label: choice.label,
+            detail: choice.detail,
+            kind: DeskChoiceKind::desk(choice.kind),
+            keys: choice.keys,
+            writes: choice.writes,
+        };
+        Self {
+            kind: DeskQuestionKind::desk(question.kind),
+            title: question.title,
+            text: question.text,
+            code: question.code,
+            choices: question.choices.into_iter().map(choice).collect(),
+            seen: question.seen,
+        }
+    }
+}
+
+/// A key's character, as a string of that one; of a longer one the first
+/// counts.
+pub type DeskChar = char;
+
+uniffi::custom_type!(DeskChar, String, {
+    remote,
+    lower: |char| char.to_string(),
+    try_lift: |text| Ok(text.chars().next().unwrap_or('\0')),
+});
+
+/// Columns of a line, in characters: from `start` up to but not including
+/// `end`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct DeskSpan {
+    pub start: u32,
+    pub end: u32,
+}
+
+pub type DeskColumns = (u32, u32);
+
+uniffi::custom_type!(DeskColumns, DeskSpan, {
+    remote,
+    lower: |span| DeskSpan { start: span.0, end: span.1 },
+    try_lift: |span| Ok((span.start, span.end)),
+});
+
+/// A key that runs a command everywhere, for [`Desk::set_always`].
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DeskBinding {
+    pub key: DeskKey,
+    /// A [`DeskCommand::name`].
+    pub command: String,
+}
+
+/// A session of a paired machine. `machine` is the app's own id for the
+/// machine, `session` the hub's for the session.
+#[uniffi::remote(Record)]
+pub struct DeskSessionRef {
+    pub machine: String,
+    pub session: String,
+}
+
+/// What a window shows.
+#[uniffi::remote(Enum)]
+pub enum DeskView {
+    /// Nothing yet: the app says which keys start something.
+    Empty,
+    /// A session. As a conversation (`chat`), its messages are drawn over
+    /// the part of its terminal where the agent takes input; otherwise the
+    /// terminal has the whole window.
+    Session { session: DeskSessionRef, chat: bool },
+    /// A folder in the session's working folder; empty for that one itself.
+    Files {
+        session: DeskSessionRef,
+        path: String,
+    },
+    /// A file in the session's working folder.
+    File {
+        session: DeskSessionRef,
+        path: String,
+    },
+    /// What changed there: against `HEAD`, or during a turn.
+    Diff {
+        session: DeskSessionRef,
+        turn: Option<u32>,
+    },
+    /// Everything the agent did in this session: the steps of its
+    /// conversation alone, always unfolded, the newest last.
+    Execution { session: DeskSessionRef },
+    /// The commands and their keys.
+    Help,
+}
+
+/// What a key means depends on it; the status line names it.
+#[uniffi::remote(Enum)]
+pub enum DeskMode {
+    /// The app's keys work: beside an agent's own Normal mode, or in a text
+    /// or the sidebar.
+    Normal,
+    Visual,
+    VisualLine,
+    /// What is typed is text for an agent or a shell.
+    Insert,
+    /// Every key goes to a program.
+    Program,
+    /// A search or a new name is typed in the app's native field.
+    Prompt,
+    /// The picker is open; its query is typed in the app's native field.
+    Pick,
+}
+
+/// The part of a window with the keyboard.
+#[uniffi::remote(Enum)]
+pub enum DeskPart {
+    /// The terminal.
+    Terminal,
+    /// The conversation or the text.
+    Reading,
+    /// The app's own field under a conversation, or the question in its
+    /// place.
+    Composer,
+}
+
+/// A paired machine, in the order the sidebar lists them.
+#[uniffi::remote(Record)]
+pub struct DeskMachine {
+    pub id: String,
+    pub name: String,
+    /// Its hub answers, and `sessions` is what it has now.
+    pub connected: bool,
+    /// Whether this device may type and start sessions there.
+    pub control: bool,
+    /// It is the computer the app runs on.
+    pub here: bool,
+    /// Whether a phone or a tablet is paired with it; none until the app
+    /// knows.
+    pub has_phone: Option<bool>,
+    /// By number.
+    pub sessions: Vec<DeskSession>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskSession {
+    /// The hub's number for it.
+    pub id: String,
+    /// The harness; none for a shell.
+    pub agent: Option<String>,
+    pub name: String,
+    pub title: Option<String>,
+    pub cwd: Option<String>,
+    pub branch: Option<String>,
+    pub status: DeskStatus,
+    /// Whether it can be shown as a conversation.
+    pub chat: bool,
+    /// Of its working tree; none outside of a repository.
+    pub changes: Option<DeskChanges>,
+}
+
+/// What sessions can be started with on a machine.
+#[uniffi::remote(Record)]
+pub struct DeskStartOptions {
+    /// The home folder there, shown as `~`.
+    pub home: String,
+    /// The installed harnesses.
+    pub harnesses: Vec<DeskHarness>,
+    /// The likeliest first.
+    pub folders: Vec<DeskFolder>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskHarness {
+    /// e.g. `claude`.
+    pub name: String,
+    /// e.g. `Claude Code`.
+    pub title: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskFolder {
+    /// Absolute.
+    pub path: String,
+    /// When a session was last started in it, in seconds since the Unix
+    /// epoch.
+    pub used_at: Option<u64>,
+}
+
+/// The text of a window that shows [`DeskView::Files`], [`DeskView::File`],
+/// [`DeskView::Diff`] or a shell's frozen terminal. [`DeskView::Help`] the desk
+/// writes itself.
+#[uniffi::remote(Record)]
+pub struct DeskText {
+    pub lines: Vec<DeskTextLine>,
+    /// The line the cursor starts on, from 0; the last one when beyond it.
+    pub line: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskTextLine {
+    /// Without a line end. A tab reaches to the next fourth cell.
+    pub text: String,
+    /// What stands left of the text and is no part of it, e.g. its number.
+    pub gutter: String,
+    pub kind: DeskLineKind,
+    /// What `<CR>` and `gf` open from here.
+    pub target: Option<DeskTarget>,
+    /// Quiet, at the right edge, and no part of the text, e.g. a file's size.
+    pub detail: String,
+    /// Lines a file's changes add and remove, for its heading; not in `text`.
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeskLineKind {
+    Plain,
+    Added,
+    Removed,
+    /// The head of a hunk: where `]c` and `[c` go.
+    Hunk,
+    /// The head of a file's changes: where `]]` and `[[` go.
+    Heading,
+    /// Quiet: a hint, or something left out.
+    Quiet,
+}
+
+/// Paths are relative to the session's working folder.
+#[uniffi::remote(Enum)]
+pub enum DeskTarget {
+    Folder {
+        path: String,
+    },
+    /// `line` from 1.
+    File {
+        path: String,
+        line: Option<u32>,
+    },
+}
+
+/// A piece of a conversation the cursor stands on: a message, or the steps
+/// an agent took in a row. The line that stands for folded steps is
+/// [`DeskBlock::summary`].
+#[uniffi::remote(Record)]
+pub struct DeskBlock {
+    /// The number of its first message; stays the same while it grows.
+    pub seq: u64,
+    /// What the user said: where `{` and `}` go.
+    pub user: bool,
+    /// What `y` copies and `/` looks in: Markdown as written. Empty for
+    /// steps, which have their own.
+    pub text: String,
+    /// What the agent did, in order; none for a message.
+    pub steps: Vec<DeskStep>,
+    /// The steps can be folded, and are at first. Not while their turn runs:
+    /// then they are always on show.
+    pub folds: bool,
+    /// How long all of the steps took, when known.
+    pub took_ms: Option<u64>,
+    /// The code blocks in it, for `yc`.
+    pub code: Vec<String>,
+}
+
+/// Something an agent did.
+#[uniffi::remote(Record)]
+pub struct DeskStep {
+    /// The number of its message; no two in a conversation have the same.
+    pub seq: u64,
+    pub kind: DeskStepKind,
+    /// What did it, in the harness's own word, e.g. `Bash`.
+    pub title: String,
+    /// What it was done to: a command, a query, a path relative to the
+    /// session's working folder.
+    pub target: Option<String>,
+    /// Lines an edit added and removed.
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+    pub took_ms: Option<u64>,
+    pub failed: bool,
+    pub running: bool,
+}
+
+/// A result of an [`DeskEffect::Find`].
+#[uniffi::remote(Record)]
+pub struct DeskFound {
+    pub path: String,
+    /// From 1; none for a file found by its name.
+    pub line: Option<u32>,
+    /// The line's text.
+    pub text: String,
+}
+
+/// A machine on the same network that can be asked to let this one in.
+#[uniffi::remote(Record)]
+pub struct DeskNearby {
+    /// Its key, which [`DeskEffect::Ask`] names.
+    pub peer: String,
+    pub name: String,
+    /// Of its Miniphant.
+    pub version: String,
+}
+
+/// A host of the user's SSH configuration.
+#[uniffi::remote(Record)]
+pub struct DeskSshHost {
+    /// As the configuration names it, which [`DeskEffect::SshAdd`] gives
+    /// back.
+    pub name: String,
+    /// Quieter: user and address.
+    pub detail: String,
+}
+
+/// Something the mouse did.
+#[uniffi::remote(Enum)]
+pub enum DeskClick {
+    /// In a window: that part gets the keyboard.
+    Window {
+        window: u32,
+        part: DeskPart,
+    },
+    /// On a character of a window's text, or dragging to one: selects as in
+    /// Visual mode when `extend`.
+    Text {
+        window: u32,
+        line: u32,
+        /// In characters (grapheme clusters).
+        column: u32,
+        extend: bool,
+    },
+    /// On a block of a conversation; `fold` when on its fold line.
+    Block {
+        window: u32,
+        seq: u64,
+        fold: bool,
+    },
+    /// On a step of a conversation; `open` does what `<CR>` does there: shows
+    /// its input and output, then all lines when there are more, then hides
+    /// them.
+    Step {
+        window: u32,
+        seq: u64,
+        open: bool,
+    },
+    /// On a link in a conversation to a file of the session's working
+    /// folder, `path` relative to it: opens it as `gf` does in a text.
+    /// `line` from 1.
+    File {
+        window: u32,
+        path: String,
+        line: Option<u32>,
+    },
+    /// On a character of the composer while the native field is not editing;
+    /// `at` in Unicode scalar values. Selects up to there when `extend`.
+    Compose {
+        window: u32,
+        at: u32,
+        extend: bool,
+    },
+    /// On an offer over the composer.
+    Offer {
+        window: u32,
+        index: u32,
+    },
+    /// On an answer to the question.
+    Choice {
+        window: u32,
+        index: u32,
+    },
+    /// On the composer's button: sends, or stops the agent while it works
+    /// and the field is empty.
+    Send {
+        window: u32,
+    },
+    /// To choose files for the message.
+    Attach {
+        window: u32,
+    },
+    /// Takes a file away from it.
+    Detach {
+        window: u32,
+        index: u32,
+    },
+    CloseWindow {
+        window: u32,
+    },
+    /// On the button in a window's head: splits it, side by side.
+    Split {
+        window: u32,
+    },
+    Tab {
+        index: u32,
+    },
+    CloseTab {
+        index: u32,
+    },
+    /// On a session in the sidebar; opened beside the focused window with
+    /// `split`.
+    Session {
+        session: DeskSessionRef,
+        split: bool,
+    },
+    /// On the sidebar's ground.
+    Sidebar,
+    /// On a row of the picker.
+    Pick {
+        index: u32,
+    },
+    /// Beside the picker or the sheet: closes it.
+    Away,
+    /// On a button of the sheet.
+    Sheet {
+        action: DeskSheetAction,
+    },
+    /// On the buttons of a picker that connects ([`DeskPicker::connect`]).
+    /// One that goes on counts only once it has been on show for half a
+    /// second, as `<CR>` does.
+    Connect {
+        answer: DeskConnectAnswer,
+    },
+    /// On an answer to [`DeskShown::request`], with what its card said when it
+    /// was drawn: when another one has taken its place meanwhile, the click
+    /// was not meant for that. Counts only once the card has been on show for
+    /// half a second.
+    Request {
+        /// [`DeskRequestCard::hub`].
+        hub: String,
+        /// [`DeskRequestCard::id`].
+        id: u64,
+        answer: DeskJoinAnswer,
+    },
+    /// The line between two windows was dragged to `ratio` of the space both
+    /// share.
+    Divider {
+        id: u32,
+        ratio: f64,
+    },
+    /// It was double-clicked: the space is shared evenly.
+    Equalize,
+}
+
+/// What the sheet with the code can do, and its key.
+#[uniffi::remote(Enum)]
+pub enum DeskSheetAction {
+    /// `<Esc>`, `q`; `<CR>` once a device is connected.
+    Close,
+    /// `<CR>` while [`DeskInviteState::Connected`] asks: gives the device the
+    /// other machines too. Counts only once the question has been on show for
+    /// half a second, so that the user has seen who came.
+    Give,
+    /// `<Esc>`, `n` while it asks: the device gets no other machine.
+    NotNow,
+    /// `n`, and `<CR>` once the code is out of date or there is none.
+    NewCode,
+    /// `c`, `y`.
+    CopyLink,
+    /// `w`: whether the device may type or only watch. Makes a new code.
+    Control,
+    /// `r`: opens the settings, for the relay.
+    Relay,
+}
+
+/// What the user says to a machine that is being added.
+#[uniffi::remote(Enum)]
+pub enum DeskConnectAnswer {
+    /// `<Esc>`.
+    Stop,
+    /// `<CR>`.
+    Go,
+    /// `b`: also lets the other machine in to this computer. Only when it
+    /// asks for that, [`DeskConnectState::Digits`] says so.
+    GoBothWays,
+}
+
+/// What came of a key, a command or a click.
+#[uniffi::remote(Record)]
+pub struct DeskResponse {
+    /// The key did its work here, or is held until it is known whose it is
+    /// ([`DeskEffect::Pass`]). Otherwise it belongs to the terminal or the
+    /// native field that has the keyboard.
+    pub consumed: bool,
+    /// To carry out in this order.
+    pub effects: Vec<DeskEffect>,
+    /// Call [`Desk::timeout`] when this many milliseconds passed. Every
+    /// response takes the place of the one before it: its wait counts, and
+    /// none means there is nothing to wait for.
+    pub wait_ms: Option<u32>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeskEffect {
+    /// Hands the key events held under these numbers ([`Desk::key`]) to the
+    /// terminal of this window, in this order. Right after `<Esc>` it takes
+    /// the hub a moment to tell that the agent is in Normal mode; keys typed
+    /// in it wait here rather than reach the wrong reader.
+    Pass { window: u32, events: Vec<u64> },
+    /// Takes the key events held under these numbers as if they were pressed
+    /// now, in this order: each goes to [`Desk::key`] under a new number and,
+    /// when that does not take it, to the field that has the keyboard, input
+    /// method included. First give the keyboard to what [`Desk::shown`] says.
+    /// They were typed while an agent's popup closed.
+    Retype { events: Vec<u64> },
+    /// Forgets the key events held under these numbers.
+    Drop { events: Vec<u64> },
+    /// Starts a session, then [`Desk::opened`] or [`Desk::failed`] with the
+    /// same `window`. `harness` none for a shell.
+    Start {
+        window: u32,
+        machine: String,
+        cwd: String,
+        harness: Option<String>,
+        /// Start the harness's text field in its Vim mode.
+        vim: bool,
+    },
+    /// Ends the session.
+    Close(DeskSessionRef),
+    Rename {
+        session: DeskSessionRef,
+        name: Option<String>,
+    },
+    /// Loads what the window shows and hands it in with [`Desk::set_text`].
+    /// Also asked for again by `r`.
+    Load { window: u32, view: DeskView },
+    /// Hands in a shell's text, scrollback included, with
+    /// [`Desk::set_text`]; the window shows it in place of the live terminal
+    /// while [`DeskWindow::frozen`]. Every row of the screen is a line, empty
+    /// ones at its end too, so that nothing jumps; [`DeskText::line`] is the
+    /// row of the terminal's cursor.
+    Freeze { window: u32 },
+    /// Scrolls the conversation of a window; the place of every other text
+    /// is in [`DeskWindow::top`].
+    Scroll { window: u32, by: DeskScroll },
+    /// Brings a block of the conversation into view.
+    Reveal { window: u32, seq: u64 },
+    /// Lists the folders in `path` of the machine, then
+    /// [`Desk::set_folders`].
+    ListFolders { machine: String, path: String },
+    /// Searches the session's folder, then [`Desk::set_found`] with the same
+    /// `ask`. One that comes back after a later one is ignored.
+    Find {
+        ask: u32,
+        session: DeskSessionRef,
+        /// The files' text, not their names.
+        text: bool,
+        query: String,
+    },
+    /// Sends a message, a command or attachments' paths to the agent, in
+    /// place of what stands in its own field. When that fails:
+    /// [`Desk::unsent`].
+    Send {
+        session: DeskSessionRef,
+        text: String,
+    },
+    /// Stops what the agent does now.
+    Stop(DeskSessionRef),
+    /// Presses keys in the session's terminal, written as the protocol
+    /// writes them, e.g. `shift+tab`.
+    Press {
+        session: DeskSessionRef,
+        keys: Vec<String>,
+    },
+    /// Answers the question `seen` by pressing a choice's keys.
+    Answer {
+        session: DeskSessionRef,
+        seen: String,
+        keys: Vec<String>,
+        /// The user's own words, typed after the keys.
+        text: Option<String>,
+    },
+    /// Reads what went into a step and what came out, then
+    /// [`Desk::set_step_detail`].
+    LoadStep { session: DeskSessionRef, seq: u64 },
+    /// Asks for the agent's commands, then [`Desk::set_agent_commands`].
+    AskCommands(DeskSessionRef),
+    /// Asks what the agent wants to know, then [`Desk::set_question`], with
+    /// none when there is no question or the hub cannot say.
+    AskQuestion(DeskSessionRef),
+    /// Lets the user choose files, uploads them to the machine of the
+    /// window's session, then [`Desk::attached`] for each.
+    Attach { window: u32 },
+    /// Puts text on the system's clipboard.
+    Copy(String),
+    /// Opens the configuration file in the user's editor.
+    OpenConfig,
+    /// Opens the app's own settings.
+    Settings,
+    /// Asks the machine's hub to invite a device, then [`Desk::invited`] or
+    /// [`Desk::invite_failed`] with the same `ask`.
+    Invite {
+        ask: u32,
+        machine: String,
+        control: bool,
+    },
+    /// Takes back an invitation nobody used.
+    CloseInvite { machine: String, ticket: u64 },
+    /// The user gives a new device the other machines too: asks each of
+    /// `machines` for an invitation and hands them, sealed, to the device that
+    /// used the invitation `ticket` of `machine` ([`crate::Hub::introduce`]).
+    /// Then [`Desk::introduced`].
+    Introduce {
+        machine: String,
+        ticket: u64,
+        control: bool,
+        machines: Vec<String>,
+    },
+    /// The picker *Add a machine* has opened: look for machines nearby and
+    /// read the SSH configuration, then [`Desk::set_nearby`] and
+    /// [`Desk::set_ssh_hosts`], again when they change.
+    FindMachines,
+    /// Asks a machine nearby to let this one in. Of this, `SshAdd` and
+    /// `Paste` tell with [`Desk::connecting`], and in the end with
+    /// [`Desk::machine_added`], each with the same `ask`.
+    Ask { ask: u32, peer: String },
+    /// Adds the machine of a host of the SSH configuration, or of one the
+    /// user typed, such as `user@box`, without asking the user anything.
+    SshAdd { ask: u32, host: String },
+    /// Adds the machine a link leads to; without one, the link on the
+    /// system's clipboard.
+    Paste { ask: u32, link: Option<String> },
+    /// The user has compared the digits, and the other side allows it:
+    /// finish what `Ask` began. Only with `both` does the other machine get
+    /// into this computer.
+    AcceptAsk { ask: u32, both: bool },
+    /// Gives up adding a machine.
+    CancelAdd { ask: u32 },
+    /// Starts a terminal on `machine`, this computer, that does what
+    /// `SshAdd` could not without the user, or with `install` puts Miniphant
+    /// on the host first. Then [`Desk::opened`] or [`Desk::failed`] with the
+    /// same `window`, and later as after `SshAdd`.
+    RunInTerminal {
+        ask: u32,
+        window: u32,
+        machine: String,
+        host: String,
+        install: bool,
+    },
+    /// Answers a [`WantsIn`].
+    AnswerAsk {
+        machine: String,
+        id: u64,
+        answer: DeskJoinAnswer,
+    },
+    /// Leaves the app. Sessions go on.
+    Quit,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeskScroll {
+    /// Lines of text, down when positive.
+    Lines(i32),
+    /// Halves of what is on show, down when positive.
+    HalfPages(i32),
+    Top,
+    Bottom,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskShown {
+    pub mode: DeskMode,
+    /// All of them; drawn when there are two or more.
+    pub tabs: Vec<DeskTab>,
+    /// The current tab's windows, from the top left to the bottom right; the
+    /// focused one alone while it is zoomed.
+    pub windows: Vec<DeskWindow>,
+    pub dividers: Vec<DeskDivider>,
+    pub sidebar: DeskSidebar,
+    pub status: DeskStatusLine,
+    pub prompt: Option<DeskPrompt>,
+    pub picker: Option<DeskPicker>,
+    pub sheet: Option<DeskSheet>,
+    /// Another machine wants in. Drawn over everything; `y` allows it, `b`
+    /// allows both ways, `n` refuses.
+    pub request: Option<DeskRequestCard>,
+    /// What may follow the keys typed so far. Empty until the user
+    /// hesitates ([`DeskOptions::hint_ms`]).
+    pub hints: Vec<DeskHint>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskTab {
+    pub title: String,
+    /// The mark of the session its focused window is about.
+    pub icon: Option<String>,
+    pub current: bool,
+    /// A session in it waits for the user.
+    pub waiting: bool,
+    /// Every session a window of this tab shows, or goes back to when its
+    /// text is closed. Their terminals stay alive, on show or not.
+    pub held: Vec<DeskHeld>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskHeld {
+    pub window: u32,
+    pub session: DeskSessionRef,
+}
+
+/// In points, from the top left of the area given to [`Desk::set_area`].
+#[uniffi::remote(Record)]
+pub struct DeskRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskWindow {
+    pub id: u32,
+    /// Of what it shows, without its head.
+    pub frame: DeskRect,
+    /// The line on top of it, when its tab has two windows or more.
+    pub head: Option<DeskHead>,
+    pub view: DeskView,
+    /// It has the keyboard, unless the sidebar, the prompt or the picker
+    /// does.
+    pub focused: bool,
+    pub part: DeskPart,
+    /// A session starts here ([`DeskEffect::Start`]).
+    pub starting: bool,
+    /// Why there is nothing to see: the session did not start or has ended,
+    /// or the text could not be loaded.
+    pub problem: Option<String>,
+    /// The block the cursor is on in a conversation, by its `seq`.
+    pub block: Option<u64>,
+    /// The step of that block the cursor is on, by its `seq`; none when it is
+    /// on the block itself.
+    pub step: Option<u64>,
+    /// The blocks that are unfolded, by their `seq`. Those that cannot be
+    /// folded are not among them.
+    pub unfolded: Vec<u64>,
+    /// The steps whose input and output show below them, by their `seq`:
+    /// [`Desk::step_detail`].
+    pub opened: Vec<u64>,
+    /// Those of them that show all lines, not only [`steps::STEP_LINES`].
+    pub whole: Vec<u64>,
+    /// A shell shows its text, not the live terminal.
+    pub frozen: bool,
+    /// How many lines [`Desk::lines`] has for it.
+    pub lines: u32,
+    /// The first of them on show; see [`Desk::set_view`].
+    pub top: u32,
+    /// Where the cursor is in them, when it is drawn.
+    pub cursor: Option<DeskPosition>,
+    /// The field under a conversation.
+    pub composer: Option<DeskComposer>,
+    /// Stands in the composer's place.
+    pub question: Option<DeskQuestionCard>,
+    /// What the agent does, while it works.
+    pub activity: Option<String>,
+    /// The last rows of the answer it is writing, to show under the messages.
+    pub live: Option<DeskRows>,
+    /// The agent's terminal over the conversation.
+    pub popup: Option<DeskPopup>,
+}
+
+/// What a window shows, in one line.
+#[uniffi::remote(Record)]
+pub struct DeskHead {
+    pub frame: DeskRect,
+    /// The harness, for two letters where there is no mark for it.
+    pub agent: Option<String>,
+    /// The mark of the agent, or of a shell.
+    pub icon: Option<String>,
+    /// The session's name.
+    pub name: String,
+    /// Quieter: its title, or which file or view of it this is.
+    pub detail: String,
+    pub branch: Option<String>,
+}
+
+/// The app's own text field for an agent. Offsets count Unicode scalar
+/// values.
+#[uniffi::remote(Record)]
+pub struct DeskComposer {
+    pub text: String,
+    /// Grew when the desk changed text or cursor; only then set the native
+    /// field to them.
+    pub revision: u32,
+    pub cursor: u32,
+    /// From, and up to but not including.
+    pub selected: Option<DeskColumns>,
+    /// The native field has the keyboard; else draw a block cursor.
+    pub insert: bool,
+    pub placeholder: String,
+    /// The names of the files that go with the message.
+    pub attachments: Vec<String>,
+    /// The agent's title, then what it says of itself.
+    pub about: Vec<String>,
+    /// The agent works: the button stops it while the field is empty.
+    pub working: bool,
+    pub offers: Option<DeskOffers>,
+}
+
+/// The agent's commands, or files, over the composer.
+#[uniffi::remote(Record)]
+pub struct DeskOffers {
+    pub rows: Vec<DeskPickerRow>,
+    pub chosen: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskQuestionCard {
+    /// The title of the agent that asks, and its mark.
+    pub agent: String,
+    pub agent_icon: String,
+    pub kind: DeskQuestionKind,
+    pub icon: String,
+    pub title: Option<String>,
+    pub text: String,
+    pub code: Option<String>,
+    pub choices: Vec<DeskCardChoice>,
+    pub chosen: u32,
+    /// The user writes his own words for the chosen answer:
+    /// [`DeskWindow::composer`] is the field for them, below it.
+    pub writing: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskCardChoice {
+    pub label: String,
+    pub detail: Option<String>,
+    pub kind: DeskChoiceKind,
+    /// Choosing it opens a field for the user's own words.
+    pub writes: bool,
+}
+
+/// Rows of a terminal, from 0, both ends included.
+#[uniffi::remote(Record)]
+pub struct DeskRows {
+    pub top: u32,
+    pub bottom: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskPopup {
+    /// The agent's.
+    pub title: String,
+    pub rows: DeskRows,
+    /// It takes the whole screen.
+    pub whole: bool,
+}
+
+/// A place in a text: a line, and a column in characters (grapheme
+/// clusters), both from 0.
+#[uniffi::remote(Record)]
+pub struct DeskPosition {
+    pub line: u32,
+    pub column: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskDivider {
+    pub id: u32,
+    /// The windows are side by side and the line is upright.
+    pub upright: bool,
+    /// The line itself.
+    pub frame: DeskRect,
+    /// The space the windows on both sides share.
+    pub area: DeskRect,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskSidebar {
+    pub visible: bool,
+    pub focused: bool,
+    /// The session the cursor is on; the focused window's while the sidebar
+    /// does not have the keyboard.
+    pub cursor: Option<DeskSessionRef>,
+    /// Only what matches is listed; the prompt edits it.
+    pub filter: String,
+    pub listed: Vec<DeskListed>,
+    /// No phone is paired yet: a row that runs `device.add`.
+    pub add_phone: bool,
+}
+
+/// A row of the sidebar.
+#[uniffi::remote(Record)]
+pub struct DeskListed {
+    pub session: DeskSessionRef,
+    /// The session's number, when another one of the same machine has the same
+    /// name and agent: it tells the two apart.
+    pub mark: Option<String>,
+    /// Of its agent, or of a shell.
+    pub icon: String,
+    /// A second line for what matters now: what a waiting session asks, what
+    /// a working one does.
+    pub note: Option<String>,
+    /// Lines changed in its working tree; none when there are none.
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskStatusLine {
+    /// `NORMAL`, `INSERT`, `SEARCH`, …; [`DeskShown::mode`] tells its colour.
+    pub mode: String,
+    /// Of the session of the focused window, as in its [`DeskHead`].
+    pub agent: Option<String>,
+    pub icon: Option<String>,
+    pub name: String,
+    pub detail: String,
+    pub branch: Option<String>,
+    /// Lines changed in its working tree; none when there are none.
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+    /// The keys typed so far, in symbols.
+    pub pending: String,
+    /// `12,4  38%` in a text; `2 of 7` while a search is typed; else empty.
+    pub ruler: String,
+    /// Sessions that wait for the user, on all machines.
+    pub waiting: u32,
+    pub message: Option<DeskMessage>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskMessage {
+    pub text: String,
+    pub error: bool,
+}
+
+/// One line typed at the bottom, in the app's native field: a search, the
+/// sidebar's filter or a session's new name.
+#[uniffi::remote(Record)]
+pub struct DeskPrompt {
+    /// `/`, `?`, or a word such as `Name`.
+    pub label: String,
+    /// What the field starts with; from then on the field has the text and
+    /// [`Desk::typed`] tells of it.
+    pub text: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskPicker {
+    pub title: String,
+    /// What stands before the query and is no part of it: the agent a new
+    /// session runs, e.g. `omp`.
+    pub lead: String,
+    /// The agent's mark.
+    pub lead_icon: Option<String>,
+    /// The field's text. The app sets it when it differs from what the
+    /// field has: `<Tab>` completes and `<C-w>` takes a folder away.
+    pub query: String,
+    /// The rest of the likeliest completion, drawn quietly behind the query.
+    pub ghost: String,
+    pub placeholder: String,
+    pub rows: Vec<DeskPickerRow>,
+    pub chosen: u32,
+    /// Results are on their way.
+    pub busy: bool,
+    /// Drawn before the rows, under its group like them, but quiet and not to
+    /// be chosen: that machines nearby are still looked for.
+    pub looking: Option<DeskPickerRow>,
+    /// A machine is being added. In [`DeskConnectState::Connecting`] the field
+    /// and the rows stay, with a spinner in place of the icon of the `chosen`
+    /// one; every other state is drawn instead of them.
+    pub connect: Option<DeskConnect>,
+}
+
+/// A machine that is being added.
+#[uniffi::remote(Record)]
+pub struct DeskConnect {
+    /// The machine's name, or `Link`.
+    pub name: String,
+    pub icon: String,
+    pub state: DeskConnectState,
+    /// In [`DeskConnectState::NeedsTerminal`] and
+    /// [`DeskConnectState::NotInstalled`] the chosen of the two answers: 0
+    /// goes on, 1 is *Not now*. `<CR>` takes it, `1` and `2` take theirs.
+    pub chosen: u32,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeskConnectState {
+    Connecting,
+    /// Its screen shows these digits too. Somebody there has to allow it, and
+    /// then the user has to say with `<CR>` that they are the same.
+    Digits {
+        /// Shown in two groups of three.
+        number: String,
+        /// The other side allows it: only now can the user go on.
+        allowed: bool,
+        /// It wants to type in the sessions of this computer as well, known
+        /// once it allows. The user may choose that with `b`; `<CR>` leaves
+        /// it out.
+        both: bool,
+        /// The user has gone on. The desk fills it in.
+        confirmed: bool,
+    },
+    /// SSH wants a password or an answer, which is given in a terminal.
+    NeedsTerminal {
+        /// What `ssh` said, else the command that is run.
+        line: String,
+    },
+    /// There is no Miniphant on it. It is installed in a terminal.
+    NotInstalled {
+        /// The command that does it.
+        line: String,
+    },
+    /// Why not, in a sentence. `<CR>` tries again.
+    Failed {
+        problem: String,
+    },
+}
+
+/// Something of the app's own that stands over the windows.
+#[uniffi::remote(Enum)]
+pub enum DeskSheet {
+    /// Add a phone or a computer.
+    Invite(DeskInviteSheet),
+}
+
+/// A code to scan. What its buttons do: [`DeskSheetAction`].
+#[uniffi::remote(Record)]
+pub struct DeskInviteSheet {
+    /// The name of the machine the code leads to.
+    pub machine: String,
+    pub state: DeskInviteState,
+    /// The device may type and start sessions, not only watch.
+    pub control: bool,
+    /// The names of the other machines this app controls, those not
+    /// reachable now too: those the question is about.
+    pub others: Vec<String>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeskInviteState {
+    /// The code is on its way.
+    Preparing,
+    Waiting {
+        /// What the code holds.
+        link: String,
+        /// In seconds since the Unix epoch.
+        until: u64,
+    },
+    Connected {
+        name: String,
+        kind: DeskDeviceKind,
+        icon: String,
+        /// The one the code leads to first, then those the user gave it.
+        machines: Vec<DeskInvitedMachine>,
+        /// Asks whether it gets [`DeskInviteSheet::others`] too, with
+        /// [`DeskSheetAction::Give`] and [`DeskSheetAction::NotNow`].
+        asks: bool,
+    },
+    OutOfDate,
+    /// Why there is no code, in a sentence.
+    Failed {
+        problem: String,
+    },
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskInvitedMachine {
+    pub name: String,
+    pub icon: String,
+    /// It is the computer the app runs on.
+    pub here: bool,
+    pub state: DeskInvitedState,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeskInvitedState {
+    /// The device has it.
+    Added,
+    /// It is on its way.
+    Coming,
+    /// It could not be reached, and needs a code of its own.
+    Missed,
+}
+
+/// See [`WantsIn`].
+#[uniffi::remote(Record)]
+pub struct DeskRequestCard {
+    /// The hub that says so, by the app's own id, and its number there, for
+    /// [`DeskClick::Request`].
+    pub hub: String,
+    pub id: u64,
+    /// Who asks.
+    pub name: String,
+    pub kind: DeskDeviceKind,
+    pub icon: String,
+    /// In two groups of three.
+    pub number: String,
+    /// Whether [`AskAnswer::AllowBoth`] is on offer.
+    pub both: bool,
+    /// The name of the machine it wants in to.
+    pub machine: String,
+    /// How many more wait behind it.
+    pub more: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskPickerRow {
+    /// What heads this row and those after it that have the same; drawn where
+    /// it changes. Empty for none.
+    pub group: String,
+    pub text: String,
+    /// Quieter, at the right.
+    pub detail: String,
+    /// The characters of `text` that matched.
+    pub matched: Vec<u32>,
+    /// A session's, drawn as the sidebar draws it.
+    pub status: Option<DeskStatus>,
+    pub icon: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeskHint {
+    /// Only what is still to be typed, as Vim writes keys, e.g. `<C-w>`.
+    pub keys: String,
+    /// The same in symbols, to draw.
+    pub shown: String,
+    /// The command's title, or the group's name when more keys follow.
+    pub text: String,
+    pub group: bool,
+    /// Of the command or the group; none for what moves through a text.
+    pub icon: Option<String>,
+}
+
+/// A line of a window's text as it is drawn.
+#[uniffi::remote(Record)]
+pub struct DeskLine {
+    pub text: String,
+    pub gutter: String,
+    pub kind: DeskLineKind,
+    /// Selected characters: from, and up to but not including.
+    pub selected: Option<DeskColumns>,
+    /// What the search found in it, likewise.
+    pub found: Vec<DeskColumns>,
+    /// In a list of files, and at the heading of a file's changes.
+    pub icon: Option<String>,
+    /// See [`DeskTextLine::detail`].
+    pub detail: String,
+    /// See [`DeskTextLine::added`].
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+}
+
+/// A key press. A character has the shift already in it: `A`, not shift and
+/// `a`. It is the key's character on a Latin layout, whatever input method
+/// is on, so the app's keys work while the user writes Japanese.
+#[uniffi::remote(Record)]
+pub struct DeskKey {
+    pub code: DeskCode,
+    pub ctrl: bool,
+    pub alt: bool,
+    /// Only with keys that are no characters.
+    pub shift: bool,
+    /// Command on a Mac, Super elsewhere.
+    pub cmd: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeskCode {
+    Char(DeskChar),
+    Enter,
+    Esc,
+    Tab,
+    Backspace,
+    Delete,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    /// `F1` to `F24`.
+    F(u8),
+}
+
+/// What the file says, defaults filled in, apart from the keys.
+#[uniffi::remote(Record)]
+pub struct DeskOptions {
+    /// How long the user hesitates before the hints show, in milliseconds.
+    pub hint_ms: u32,
+    /// Whether agents start with their text field's Vim mode on, and the
+    /// app's own field has one.
+    pub vim: bool,
+    /// Whether an agent opens as a conversation.
+    pub chat: bool,
+    /// Whether `<Esc>` at a shell's prompt gives the keyboard to the app.
+    pub shell_esc: bool,
+    /// Files to play, as written, `~` included.
+    pub sound_waiting: Option<String>,
+    pub sound_done: Option<String>,
+    /// Take the colours of the user's terminal when it has a theme, rather
+    /// than Miniphant's own.
+    pub terminal_colors: bool,
+    pub theme: DeskTheme,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeskTheme {
+    /// As the system is.
+    System,
+    Light,
+    Dark,
+}
+
+/// A command, for menus, settings and the palette.
+#[uniffi::remote(Record)]
+pub struct DeskCommand {
+    pub name: String,
+    pub title: String,
+    /// The keys that run it now, as Vim writes them, the first one the one
+    /// to show.
+    pub keys: Vec<String>,
+    /// The same in symbols, to draw.
+    pub shown: Vec<String>,
+    pub icon: Option<String>,
+}
+
+/// The state of one app window, and what changes it: see
+/// [`mphant_desk::Desk`]. Call it on the main thread.
+#[derive(uniffi::Object)]
+pub struct Desk(Mutex<mphant_desk::Desk>);
+
+impl Desk {
+    fn desk(&self) -> MutexGuard<'_, mphant_desk::Desk> {
+        self.0.lock().expect("desk lock")
+    }
+}
+
+#[uniffi::export]
+impl Desk {
+    /// With the tabs and windows [`save`](Self::save) wrote, or one empty
+    /// window.
+    #[uniffi::constructor]
+    pub fn new(saved: Option<String>) -> Self {
+        Self(Mutex::new(mphant_desk::Desk::new(saved.as_deref())))
+    }
+
+    /// The tabs and windows, to open with the next time.
+    pub fn save(&self) -> String {
+        self.desk().save()
+    }
+
+    /// Takes the user's configuration file and says, a sentence each, what
+    /// in it is wrong; that keeps its default, the rest counts.
+    pub fn configure(&self, toml: String) -> Vec<String> {
+        self.desk().configure(&toml)
+    }
+
+    pub fn options(&self) -> DeskOptions {
+        self.desk().options().clone()
+    }
+
+    /// Keys that work everywhere, with their commands, which the app found in
+    /// the terminal's own configuration. Those of the configuration file win.
+    pub fn set_always(&self, keys: Vec<DeskBinding>) {
+        let keys: Vec<_> = keys.into_iter().map(|b| (b.key, b.command)).collect();
+        self.desk().set_always(&keys);
+    }
+
+    /// Keys are drawn with the symbols of a Mac.
+    pub fn set_symbols(&self, mac: bool) {
+        self.desk().set_symbols(mac);
+    }
+
+    /// Titles and messages in Japanese rather than English.
+    pub fn set_japanese(&self, japanese: bool) {
+        self.desk().set_japanese(japanese);
+    }
+
+    /// The space for the windows, and a character's size in the terminals,
+    /// in points: a window grows and shrinks by characters.
+    pub fn set_area(&self, width: f64, height: f64, cell_width: f64, cell_height: f64) {
+        self.desk().set_area(width, height, cell_width, cell_height);
+    }
+
+    /// The paired machines and their sessions, whenever something in them
+    /// changed. Windows whose session has ended close or become empty; texts
+    /// of a machine that has just connected are asked for.
+    pub fn set_machines(&self, machines: Vec<DeskMachine>) -> DeskResponse {
+        self.desk().set_machines(machines)
+    }
+
+    pub fn set_start_options(&self, machine: String, options: DeskStartOptions) {
+        self.desk().set_start_options(&machine, options);
+    }
+
+    /// Answers [`DeskEffect::ListFolders`]: the names of the folders in
+    /// `path`.
+    pub fn set_folders(&self, machine: String, path: String, folders: Vec<String>) {
+        self.desk().set_folders(&machine, &path, folders);
+    }
+
+    /// Answers [`DeskEffect::Find`].
+    pub fn set_found(&self, ask: u32, found: Vec<DeskFound>) {
+        self.desk().set_found(ask, found);
+    }
+
+    /// Where a window's text stands on the screen: the first line on show and
+    /// how many whole lines fit. To be told after the window was laid out and
+    /// after the wheel scrolled it; the cursor is taken along when it would
+    /// leave the view. Until then a line counts as high as a terminal's.
+    pub fn set_view(&self, window: u32, top: u32, rows: u32) {
+        self.desk().set_view(window, top, rows);
+    }
+
+    /// What the hub says of a session's terminal changed.
+    pub fn set_terminal(&self, session: DeskSessionRef, info: DeskTerminalInfo) -> DeskResponse {
+        self.desk().set_terminal(&session, info)
+    }
+
+    /// Answers [`DeskEffect::AskCommands`].
+    pub fn set_agent_commands(&self, session: DeskSessionRef, commands: Vec<DeskAgentCommand>) {
+        self.desk().set_agent_commands(&session, commands);
+    }
+
+    /// Answers [`DeskEffect::AskQuestion`]; none when it waits for nothing.
+    pub fn set_question(&self, session: DeskSessionRef, question: Option<DeskQuestion>) {
+        self.desk().set_question(&session, question);
+    }
+
+    /// The native field of the composer changed, by typing, an input method,
+    /// the mouse or a paste. Offsets count Unicode scalar values.
+    pub fn written(&self, window: u32, text: String, cursor: u32) -> DeskResponse {
+        self.desk().written(window, &text, cursor)
+    }
+
+    /// A file the user pasted, dropped or chose is on the hub's machine.
+    pub fn attached(&self, window: u32, name: String, path: String) {
+        self.desk().attached(window, &name, &path);
+    }
+
+    /// An [`DeskEffect::Send`] failed: the text comes back into the
+    /// composer.
+    pub fn unsent(&self, session: DeskSessionRef, text: String, problem: String) {
+        self.desk().unsent(&session, &text, &problem);
+    }
+
+    /// Answers [`DeskEffect::Load`] and [`DeskEffect::Freeze`].
+    pub fn set_text(&self, window: u32, text: DeskText) {
+        self.desk().set_text(window, text);
+    }
+
+    /// The conversation of a session, whichever windows show it.
+    pub fn set_blocks(&self, session: DeskSessionRef, blocks: Vec<DeskBlock>) -> DeskResponse {
+        self.desk().set_blocks(&session, blocks)
+    }
+
+    /// What went into a step and came out, as [`DeskEffect::LoadStep`] asked;
+    /// none when
+    /// it could not be read.
+    pub fn set_step_detail(
+        &self,
+        session: DeskSessionRef,
+        seq: u64,
+        detail: Option<DeskStepDetail>,
+    ) {
+        self.desk().set_step_detail(&session, seq, detail);
+    }
+
+    /// The input and output to draw below an opened step.
+    pub fn step_detail(&self, session: DeskSessionRef, seq: u64) -> Option<DeskStepDetail> {
+        self.desk().step_detail(&session, seq).cloned()
+    }
+
+    /// The block in the middle of the window's conversation, after the user
+    /// or [`DeskEffect::Scroll`] scrolled it: the cursor follows.
+    pub fn scrolled(&self, window: u32, seq: u64) {
+        self.desk().scrolled(window, seq);
+    }
+
+    /// Answers [`DeskEffect::Start`]: the window shows the session now.
+    pub fn opened(&self, window: u32, session: DeskSessionRef) {
+        self.desk().opened(window, session);
+    }
+
+    /// The same when it did not start, and when what
+    /// [`DeskEffect::Load`] asked for could not be loaded.
+    pub fn failed(&self, window: u32, problem: String) {
+        self.desk().failed(window, &problem);
+    }
+
+    /// Answers [`DeskEffect::Invite`]; `until` in seconds since the Unix
+    /// epoch.
+    pub fn invited(
+        &self,
+        ask: u32,
+        machine: String,
+        ticket: u64,
+        link: String,
+        until: u64,
+    ) -> DeskResponse {
+        self.desk().invited(ask, &machine, ticket, &link, until)
+    }
+
+    /// The same when there is no invitation.
+    pub fn invite_failed(&self, ask: u32, problem: String) {
+        self.desk().invite_failed(ask, &problem);
+    }
+
+    /// A device was added to a machine, with the invitation `ticket` when it
+    /// was one: for every one the hub tells of, also a second one with the
+    /// same ticket.
+    pub fn device_added(
+        &self,
+        machine: String,
+        name: String,
+        kind: DeskDeviceKind,
+        ticket: Option<u64>,
+    ) -> DeskResponse {
+        self.desk().device_added(&machine, &name, kind, ticket)
+    }
+
+    /// Answers [`DeskEffect::Introduce`] with the ids of the machines the
+    /// device got.
+    pub fn introduced(&self, machine: String, ticket: u64, machines: Vec<String>) {
+        self.desk().introduced(&machine, ticket, &machines);
+    }
+
+    /// The system opened the app with this link: the picker shows it and waits
+    /// for the user. Nothing is added by itself.
+    pub fn offer_link(&self, link: String) -> DeskResponse {
+        self.desk().offer_link(&link)
+    }
+
+    /// The machines on this network that can be asked, without those this
+    /// app has already.
+    pub fn set_nearby(&self, nearby: Vec<DeskNearby>) {
+        self.desk().set_nearby(nearby);
+    }
+
+    /// The hosts of the user's SSH configuration, likewise.
+    pub fn set_ssh_hosts(&self, hosts: Vec<DeskSshHost>) {
+        self.desk().set_ssh_hosts(hosts);
+    }
+
+    /// How far adding a machine has got.
+    pub fn connecting(&self, ask: u32, state: DeskConnectState) -> DeskResponse {
+        self.desk().connecting(ask, state)
+    }
+
+    /// The machine is there, and this app has it. With `both` it may control
+    /// this computer too.
+    pub fn machine_added(&self, ask: u32, name: String, both: bool) {
+        self.desk().machine_added(ask, &name, both);
+    }
+
+    /// The machine that wants in to `machine`, or none once it was answered
+    /// elsewhere, gave up or waited too long: what
+    /// [`crate::HubObserver::asked`] says.
+    pub fn set_join_request(&self, machine: String, request: Option<DeskJoinRequest>) {
+        self.desk().set_join_request(&machine, request);
+    }
+
+    /// Says something in the status line, e.g. that a command to the hub
+    /// failed.
+    pub fn say(&self, text: String, error: bool) {
+        self.desk().say(&text, error);
+    }
+
+    /// A key was pressed. `event` is the app's number for it, for
+    /// [`DeskEffect::Pass`]. While an input method composes, its keys are
+    /// its own and do not come here.
+    pub fn key(&self, key: DeskKey, event: u64) -> DeskResponse {
+        self.desk().key(key, event)
+    }
+
+    /// [`DeskResponse::wait_ms`] passed without another key.
+    pub fn timeout(&self) -> DeskResponse {
+        self.desk().timeout()
+    }
+
+    /// The text of the native field of the prompt or the picker changed.
+    pub fn typed(&self, text: String) -> DeskResponse {
+        self.desk().typed(&text)
+    }
+
+    /// Runs a command by its name, for menus and buttons.
+    pub fn run(&self, command: String) -> DeskResponse {
+        self.desk().run(&command)
+    }
+
+    pub fn click(&self, click: DeskClick) -> DeskResponse {
+        self.desk().click(click)
+    }
+
+    /// Opens a session, e.g. from a notification: goes to the window that
+    /// shows it, in whichever tab, or shows it in the focused one.
+    pub fn open(&self, session: DeskSessionRef) -> DeskResponse {
+        self.desk().open(session)
+    }
+
+    pub fn shown(&self) -> DeskShown {
+        self.desk().shown()
+    }
+
+    /// `count` lines from `first` of a window's text.
+    pub fn lines(&self, window: u32, first: u32, count: u32) -> Vec<DeskLine> {
+        self.desk().lines(window, first, count)
+    }
+
+    /// Every command with its keys, for menus and settings.
+    pub fn commands(&self) -> Vec<DeskCommand> {
+        self.desk().commands()
+    }
+}
+
+/// The configuration file as it is made for a user who has none.
+#[uniffi::export]
+pub fn config_template() -> String {
+    mphant_desk::config::TEMPLATE.to_owned()
+}
+
+/// Reads keys as the configuration writes them (`<C-w>v`, `super+shift+d`);
+/// none for what names no key.
+#[uniffi::export]
+pub fn parse_keys(text: String) -> Option<Vec<DeskKey>> {
+    mphant_desk::key::parse(&text)
+}
+
+/// The line that stands for folded steps, e.g.
+/// `Read 2 files, ran 3 commands · 18 s`.
+#[uniffi::export]
+pub fn desk_steps_summary(steps: Vec<DeskStep>, took_ms: Option<u64>, japanese: bool) -> String {
+    mphant_desk::steps::summary(&steps, took_ms, japanese)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_desk_hears_all_the_hub_says_of_a_terminal() {
+        let state = TerminalState {
+            cols: 100,
+            rows: 30,
+            typing: Typing::Normal,
+            input: Some(InputArea {
+                top: 24,
+                bottom: 28,
+                open: true,
+                dialog: false,
+            }),
+            agent: Some(AgentField {
+                text: "draft".into(),
+                about: vec!["Opus 5.6".into()],
+                activity: Some("Catapulting… 2s".into()),
+                writing: Some(RowSpan { top: 3, bottom: 20 }),
+            }),
+        };
+        let info = DeskTerminalInfo::desk(state.clone());
+        let writing = info.agent.as_ref().unwrap().writing.unwrap();
+        assert_eq!((writing.top, writing.bottom), (3, 20));
+        assert_eq!(info.hub(), state);
+    }
+
+    #[test]
+    fn a_question_reaches_the_desk_whole() {
+        let question = Question {
+            kind: QuestionKind::Approval,
+            title: Some("Bash command".into()),
+            text: "Run this command?".into(),
+            code: Some("rm -r build".into()),
+            choices: vec![
+                Choice {
+                    label: "Yes, always".into(),
+                    detail: Some("In this folder".into()),
+                    kind: ChoiceKind::AllowMore,
+                    keys: vec!["down".into(), "enter".into()],
+                    writes: false,
+                },
+                Choice {
+                    label: "No, and say why".into(),
+                    detail: None,
+                    kind: ChoiceKind::Deny,
+                    keys: vec!["3".into()],
+                    writes: true,
+                },
+            ],
+            seen: "s".into(),
+        };
+        assert_eq!(DeskQuestion::desk(question.clone()).hub(), question);
+    }
+}

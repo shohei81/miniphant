@@ -8,8 +8,9 @@ mod common;
 use std::sync::Arc;
 
 use common::{Hub, WAIT, done, request, send};
-use mphant_client::{Client, Machine, Notice, Observer, Status};
-use mphant_protocol::{Approval, Bot, ChatMessage, Command, Role, ServerMessage};
+use mphant_client::{Client, DeviceAdded, Machine, Notice, Observer, Route, Status};
+use mphant_protocol::login::Login;
+use mphant_protocol::{ChatMessage, Command, Introduced, Role, ServerMessage};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
@@ -28,6 +29,7 @@ fn fence() -> Command {
     Command::Notify {
         title: "t".into(),
         body: "b".into(),
+        session: None,
     }
 }
 
@@ -50,12 +52,11 @@ fn message(seq: u64, text: &str, done: bool) -> ChatMessage {
     ChatMessage {
         seq,
         at: 0,
-        role: Role::Bot,
+        role: Role::Agent,
         text: text.into(),
         done,
         failed: false,
-        problem: None,
-        mark: None,
+        step: None,
     }
 }
 
@@ -79,21 +80,21 @@ impl Observer for Recorder {
         let _ = self.0.send(seen);
     }
     fn machine_changed(&self, _: Machine) {}
-    fn bots_changed(&self, _: Vec<Bot>) {}
-    fn approvals_changed(&self, _: Vec<Approval>) {}
     fn notice(&self, _: Notice) {}
-    fn chat_message(&self, _: String, _: ChatMessage) {}
-    fn chat_answered(&self, _: String, _: u64) {}
-    fn chat_cleared(&self, _: String) {}
     fn session_chat_message(&self, _: String, message: ChatMessage) {
         let _ = self.0.send(Seen::Message(message));
     }
     fn session_chat_cleared(&self, _: String) {
         let _ = self.0.send(Seen::Cleared);
     }
-    fn call_audio(&self, _: Vec<u8>) {}
-    fn call_interrupted(&self) {}
-    fn call_ended(&self, _: Option<String>) {}
+    fn notices_seen(&self, _: Vec<u64>) {}
+    fn route_changed(&self, _: Route) {}
+    fn login_changed(&self, _: Login) {}
+    fn device_added(&self, _: DeviceAdded) {}
+    fn introduced(&self, _: Vec<Introduced>) {}
+    fn asked(&self, _: Option<mphant_client::WantsIn>) {}
+    fn let_back(&self, _: mphant_protocol::Introduced) {}
+    fn visible(&self, _: Option<String>) {}
 }
 
 /// What the observer heard about the session until the client was
@@ -125,7 +126,7 @@ fn heard(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Vec<Seen> {
 async fn a_reconnect_has_a_followed_sessions_history_read_once() {
     let hub = Hub::start().await;
     let (events, mut seen) = mpsc::unbounded_channel();
-    let client = Client::start(hub.link.clone(), Arc::new(Recorder(events)));
+    let client = Client::start(hub.login.clone(), None, Arc::new(Recorder(events)));
 
     // The app follows the session.
     let mut ws = hub.accept().await;

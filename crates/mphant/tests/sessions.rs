@@ -1,0 +1,469 @@
+//! What `mph` sends for each command about a session and prints of the
+//! answer, against a hub with a shell, a waiting agent and a working one.
+
+mod common;
+
+use std::sync::{Arc, Mutex};
+
+use common::{Home, Step, start_fake_hub, welcome};
+use mphant_protocol::{
+    AgentCommand, Command, EngineUsage, FileBody, FileDiff, FileEntry, FileKind, Hunk, Request,
+    ServerMessage, Session, UsageWindow,
+};
+use serde_json::{Value, json};
+
+fn sessions() -> Vec<Session> {
+    serde_json::from_value(json!([
+        { "id": "1", "name": "api", "status": "idle", "cwd": "/src/api" },
+        { "id": "3", "agent": "claude", "name": "web", "status": "blocked",
+          "title": "fix tests", "cwd": "/src/web", "repo": "web", "branch": "main" },
+        { "id": "4", "agent": "codex", "name": "docs", "status": "blocked" },
+    ]))
+    .unwrap()
+}
+
+fn greeting() -> Vec<Step> {
+    let sessions = ServerMessage::Sessions {
+        machine: "testbox".into(),
+        sessions: sessions(),
+    };
+    vec![welcome(), Step::send(&sessions)]
+}
+
+/// What the waiting agent's terminal shows.
+const SCREEN: &str = "Edit src/lib.rs?\n  1. Yes\n  2. No\n\n";
+
+fn answer(Request { id, command }: Request) -> Vec<Step> {
+    let failed = |message: &str| ServerMessage::Failed {
+        id,
+        message: message.into(),
+    };
+    let answer = match command {
+        Command::Read { session, .. } if session == "3" => ServerMessage::Text {
+            id,
+            text: SCREEN.into(),
+        },
+        Command::Read { .. } => failed("the session ended"),
+        Command::NewSession { text, .. } => ServerMessage::SessionOpened {
+            id,
+            session: "5".into(),
+            unsent: text.map(|_| "it asks something first".into()),
+        },
+        Command::AgentCommands { session } => {
+            let command = |name: &str, detail: &str| AgentCommand {
+                name: name.into(),
+                detail: detail.into(),
+            };
+            let commands = match session.as_str() {
+                "3" => vec![
+                    command("/clear", "Start over"),
+                    command("/a-command-whose-name-is-very-long", "Lines up with none"),
+                    command("/model", "Set the model"),
+                    command("/x", ""),
+                ],
+                _ => vec![],
+            };
+            ServerMessage::AgentCommands {
+                id,
+                session,
+                commands,
+            }
+        }
+        Command::Files { path, .. } if path.is_empty() => ServerMessage::Files {
+            id,
+            path,
+            entries: vec![
+                FileEntry {
+                    name: "src".into(),
+                    kind: FileKind::Folder,
+                    size: None,
+                },
+                FileEntry {
+                    name: "a.txt".into(),
+                    kind: FileKind::File,
+                    size: Some(3),
+                },
+            ],
+            truncated: false,
+        },
+        Command::Files { .. } => failed("not a folder"),
+        Command::ReadFile { path, .. } if path == "a.txt" => ServerMessage::FileText {
+            id,
+            path,
+            size: 3,
+            body: FileBody::Text {
+                text: "hi\n".into(),
+            },
+        },
+        Command::ReadFile { path, .. } if path == "logo.png" => ServerMessage::FileText {
+            id,
+            path,
+            size: 9,
+            body: FileBody::Binary,
+        },
+        Command::ReadFile { .. } => failed("no such file"),
+        Command::Diff { .. } => ServerMessage::Diff {
+            id,
+            files: vec![FileDiff {
+                path: "a.txt".into(),
+                old_path: None,
+                added: 1,
+                removed: 0,
+                binary: false,
+                too_large: false,
+                hunks: vec![Hunk {
+                    old_start: 0,
+                    new_start: 1,
+                    context: String::new(),
+                    lines: vec!["+hi".into()],
+                }],
+            }],
+            turns: vec![],
+        },
+        Command::Usage => ServerMessage::Usage {
+            id,
+            engines: vec![EngineUsage {
+                engine: "claude".into(),
+                as_of: 1_700_000_000,
+                windows: vec![UsageWindow {
+                    minutes: 300,
+                    models: None,
+                    used_percent: 42,
+                    resets_at: Some(1_700_003_600),
+                }],
+            }],
+        },
+        Command::Notify {
+            title,
+            body,
+            session,
+        } => {
+            let notice = |id, session| {
+                Step::send(&ServerMessage::Notice {
+                    id,
+                    session,
+                    title: title.trim().into(),
+                    body: body.clone(),
+                })
+            };
+            // Another device's notice with the same words comes first, and
+            // this one's only after the answer.
+            return vec![
+                notice(7, None),
+                Step::send(&ServerMessage::Done {
+                    id,
+                    notice: Some(8),
+                }),
+                notice(8, session),
+            ];
+        }
+        _ => ServerMessage::Done { id, notice: None },
+    };
+    vec![Step::send(&answer)]
+}
+
+/// Starts the hub; the commands it gets are kept.
+async fn start(test: &str) -> (Home, Arc<Mutex<Vec<Command>>>) {
+    let home = Home::new("sessions", test);
+    let got = Arc::new(Mutex::new(Vec::new()));
+    let heard = got.clone();
+    start_fake_hub(&home, greeting, move |request| {
+        heard.lock().unwrap().push(request.command.clone());
+        answer(request)
+    })
+    .await;
+    (home, got)
+}
+
+fn last(got: &Mutex<Vec<Command>>) -> Command {
+    got.lock().unwrap().pop().expect("the hub got no command")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn listings_print_every_session_and_the_waiting_ones() {
+    let (home, _) = start("lists").await;
+    assert_eq!(
+        home.ok(&["sessions"]),
+        "testbox\n  \
+         1 [idle] shell (api)\n  \
+         3 [blocked] claude (web) main  fix tests\n  \
+         4 [blocked] codex (docs)\n"
+    );
+    assert_eq!(
+        home.ok(&["status"]),
+        "testbox: 3 sessions, 2 wait for an answer: `mph inbox`\n  \
+         3 claude (web)\n  4 codex (docs)\n"
+    );
+
+    let listed = home.json(&["sessions", "--json"]);
+    let shell = json!({
+        "session": "1", "agent": null, "name": "api", "title": null, "status": "idle",
+        "cwd": "/src/api", "repo": null, "branch": null,
+    });
+    let web = json!({
+        "session": "3", "agent": "claude", "name": "web", "title": "fix tests",
+        "status": "blocked", "cwd": "/src/web", "repo": "web", "branch": "main",
+    });
+    assert_eq!(listed["machine"], "testbox");
+    assert_eq!(listed["sessions"][0], shell);
+    assert_eq!(listed["sessions"][1], web);
+    assert_eq!(home.json(&["status", "--json"])["waiting"][0], web);
+
+    // A screen is the session with the end of its terminal, or why not.
+    let mut screen = web;
+    screen["screen"] = json!(SCREEN.trim_end());
+    screen["error"] = Value::Null;
+    assert_eq!(home.json(&["read", "3", "--json"]), screen);
+    let inbox = home.json(&["inbox", "--json"]);
+    assert_eq!(inbox["waiting"][0], screen);
+    assert_eq!(inbox["waiting"][1]["screen"], Value::Null);
+    assert_eq!(inbox["waiting"][1]["error"], "the session ended");
+    let text = home.ok(&["inbox"]);
+    assert!(
+        text.contains("── 3 · claude (web) ──\nEdit src/lib.rs?"),
+        "{text}"
+    );
+    assert!(text.contains("(cannot read: the session ended)"), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_session_starts_here_and_prints_its_number() {
+    let (home, got) = start("new").await;
+    let here = std::fs::canonicalize(".").unwrap();
+    let here = here.to_str().unwrap();
+    let new = |cwd: &str, harness: Option<&str>, vim| Command::NewSession {
+        cwd: cwd.into(),
+        harness: harness.map(str::to_owned),
+        text: None,
+        viewport: None,
+        vim,
+    };
+
+    // A shell has no text field to give a Vim mode.
+    assert_eq!(home.ok(&["new"]), "5\n");
+    assert_eq!(last(&got), new(here, None, false));
+    home.ok(&["new", "claude"]);
+    assert_eq!(last(&got), new(here, Some("claude"), true));
+    home.ok(&["new", "codex", "src", "--no-vim"]);
+    assert_eq!(
+        last(&got),
+        new(&format!("{here}/src"), Some("codex"), false)
+    );
+    home.ok(&["new", "~/web"]);
+    assert_eq!(last(&got), new("~/web", None, false));
+
+    // It is open, so its number is printed even when the text was not sent.
+    let out = home.mph(&["new", "claude", "--text", "fix it"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"5\n");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        said,
+        "mph: the text was not sent: it asks something first\n"
+    );
+    let sent = last(&got);
+    assert!(
+        matches!(&sent, Command::NewSession { text: Some(text), .. } if text == "fix it"),
+        "{sent:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_name_the_session_they_are_for() {
+    let (home, got) = start("commands").await;
+    let session = || "3".to_owned();
+    for (args, command) in [
+        (
+            &["close", "3"][..],
+            Command::CloseSession { session: session() },
+        ),
+        (&["stop", "3"], Command::Stop { session: session() }),
+        (
+            &["rename", "3", "big", "fix"],
+            Command::RenameSession {
+                session: session(),
+                name: Some("big fix".into()),
+            },
+        ),
+        (
+            &["rename", "3"],
+            Command::RenameSession {
+                session: session(),
+                name: None,
+            },
+        ),
+        (
+            &["prompt", "3", "run", "the tests"],
+            Command::Prompt {
+                session: session(),
+                text: "run the tests".into(),
+            },
+        ),
+        (
+            &["keys", "3", "esc", "1"],
+            Command::Keys {
+                session: session(),
+                keys: vec!["esc".into(), "1".into()],
+            },
+        ),
+    ] {
+        assert_eq!(home.ok(args), "", "{args:?}");
+        assert_eq!(last(&got), command, "{args:?}");
+    }
+    let said = home.failed(&["close", "9"]);
+    assert_eq!(said, "mph: no session `9`; see `mph sessions`\n");
+    assert!(got.lock().unwrap().is_empty(), "nothing was closed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_commands_are_listed_in_its_own_order() {
+    let (home, _) = start("agent-commands").await;
+    assert_eq!(
+        home.ok(&["commands", "3"]),
+        "/clear  Start over\n\
+         /a-command-whose-name-is-very-long  Lines up with none\n\
+         /model  Set the model\n\
+         /x\n"
+    );
+    let listed = home.json(&["commands", "3", "--json"]);
+    assert_eq!(
+        listed["commands"][0],
+        json!({ "name": "/clear", "detail": "Start over" })
+    );
+    assert_eq!(listed["commands"][3], json!({ "name": "/x", "detail": "" }));
+    // A shell has none, which is no failure.
+    assert_eq!(
+        home.ok(&["commands", "1"]),
+        "There are no commands to read now.\n"
+    );
+    assert_eq!(
+        home.json(&["commands", "1", "--json"]),
+        json!({ "commands": [] })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_lists_a_folder_or_prints_a_file_and_diff_a_patch() {
+    let (home, got) = start("files").await;
+    assert_eq!(home.ok(&["files", "3"]), "src/\na.txt\n");
+    assert_eq!(home.ok(&["files", "3", "a.txt"]), "hi\n");
+    assert_eq!(
+        home.json(&["files", "3", "--json"]),
+        json!({ "path": "", "truncated": false, "entries": [
+            { "name": "src", "kind": "folder", "size": null },
+            { "name": "a.txt", "kind": "file", "size": 3 },
+        ]})
+    );
+    assert_eq!(
+        home.json(&["files", "3", "a.txt", "--json"]),
+        json!({ "path": "a.txt", "size": 3, "text": "hi\n" })
+    );
+    assert_eq!(home.failed(&["files", "3", "gone"]), "mph: no such file\n");
+    assert_eq!(
+        home.failed(&["files", "3", "logo.png"]),
+        "mph: logo.png is not a text file\n"
+    );
+
+    assert_eq!(
+        home.ok(&["diff", "3", "2"]),
+        "diff --git a/a.txt b/a.txt\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1,1 @@\n+hi\n"
+    );
+    assert_eq!(
+        last(&got),
+        Command::Diff {
+            session: "3".into(),
+            turn: Some(2),
+        }
+    );
+    let diff = home.json(&["diff", "3", "--json"]);
+    assert_eq!(diff["files"][0]["path"], "a.txt");
+    assert_eq!(diff["files"][0]["hunks"][0]["lines"], json!(["+hi"]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn usage_prints_each_window() {
+    let (home, _) = start("usage").await;
+    let text = home.ok(&["usage"]);
+    assert!(text.starts_with("claude (as of Nov "), "{text}");
+    assert!(
+        text.contains("\n   42%  5 hours, starts over Nov "),
+        "{text}"
+    );
+    assert_eq!(
+        home.json(&["usage", "--json"]),
+        json!({ "usage": [{ "agent": "claude", "as_of": 1_700_000_000, "windows": [
+            { "minutes": 300, "models": null, "used_percent": 42, "resets_at": 1_700_003_600 },
+        ]}]})
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_notice_is_about_the_session_it_is_sent_from() {
+    let (home, got) = start("notify").await;
+    let notify = |args: &[&str], session: Option<&str>| {
+        let mut mph = home.command(args);
+        if let Some(session) = session {
+            mph.env("MPHANT_SESSION", session);
+        }
+        let out = home.finish(mph);
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let sent = |session: Option<&str>| Command::Notify {
+        title: "Build".into(),
+        body: "done in 4m".into(),
+        session: session.map(str::to_owned),
+    };
+    assert_eq!(
+        notify(&["notify", "Build", "done", "in", "4m"], Some("3")),
+        ""
+    );
+    assert_eq!(last(&got), sent(Some("3")));
+    notify(&["notify", "Build", "done in 4m"], None);
+    assert_eq!(last(&got), sent(None));
+
+    // Its own notice, not the other device's with the same words.
+    let printed = notify(&["notify", "--json", "Build", "done in 4m"], Some("3"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&printed).unwrap(),
+        json!({ "notice": { "id": 8, "session": "3", "title": "Build", "body": "done in 4m" } })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notices_prints_each_as_it_comes_until_the_hub_goes() {
+    let home = Home::new("sessions", "notices");
+    fn notices() -> Vec<Step> {
+        let notice = |id, session: Option<&str>| {
+            Step::send(&ServerMessage::Notice {
+                id,
+                session: session.map(str::to_owned),
+                title: "Build".into(),
+                body: "done".into(),
+            })
+        };
+        vec![
+            welcome(),
+            notice(1, Some("3")),
+            notice(2, None),
+            Step::Close("bye"),
+        ]
+    }
+    start_fake_hub(&home, notices, |request| panic!("{request:?}")).await;
+    let out = home.mph(&["notices"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(out.stdout, b"[3] Build: done\n[device] Build: done\n");
+    let out = home.mph(&["notices", "--json"]);
+    let lines: Vec<Value> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            json!({ "notice": { "id": 1, "session": "3", "title": "Build", "body": "done" } }),
+            json!({ "notice": { "id": 2, "session": null, "title": "Build", "body": "done" } }),
+        ]
+    );
+}

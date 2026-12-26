@@ -11,8 +11,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -21,21 +23,22 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,11 +48,13 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicSecureTextField
@@ -59,11 +64,14 @@ import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -83,22 +91,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.node.Ref
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
@@ -109,30 +115,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import dev.miniphant.app.ApprovalKey
-import dev.miniphant.app.BrowserAsk
-import dev.miniphant.app.browserAsk
-import dev.miniphant.app.HubRepository
-import dev.miniphant.app.MachineState
 import dev.miniphant.app.R
 import dev.miniphant.app.age
-import dev.miniphant.app.describeStatus
-import dev.miniphant.app.offline
-import dev.miniphant.app.looksLikeJpeg
-import dev.miniphant.app.pictureSampleSize
-import android.graphics.BitmapFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import uniffi.mphant_ffi.Approval
-import uniffi.mphant_ffi.ApprovalPicture
 import uniffi.mphant_ffi.HubException
-import uniffi.mphant_ffi.Status
 
 /**
  * Sends a screen's commands to a hub. When the hub refuses one, its own
@@ -184,8 +176,10 @@ fun rememberCommands(): Commands {
     return remember(scope) { Commands(scope) }
 }
 
-private val Control = RoundedCornerShape(Theme.radius.control)
-private val Round = RoundedCornerShape(Theme.radius.ROUND)
+internal val Control = RoundedCornerShape(Theme.radius.control)
+internal val FieldShape = RoundedCornerShape(Theme.radius.field)
+internal val PanelShape = RoundedCornerShape(Theme.radius.panel)
+internal val Round = RoundedCornerShape(Theme.radius.ROUND)
 
 // ---------------------------------------------------------------- screens
 
@@ -213,48 +207,86 @@ fun Page(
     )
 }
 
-/** The bar of a home destination: its name, and what can be started from it. */
+/**
+ * What stands over a screen: something at the left, the title in the middle
+ * of the screen as long as it fits there, and something at the right.
+ */
 @Composable
-fun TopBar(title: String, actions: @Composable RowScope.() -> Unit = {}) {
-    Bar(startPadding = Theme.space.x20, actions = actions) {
-        Text(
-            title,
-            Modifier.weight(1f).semantics { heading() },
-            style = Theme.type.screenTitle,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+fun Header(
+    leading: @Composable () -> Unit,
+    trailing: @Composable () -> Unit = {},
+    title: @Composable () -> Unit = {},
+) {
+    Layout(
+        contents = listOf(leading, title, trailing),
+        modifier = Modifier
+            .fillMaxWidth()
+            // What is scrolled goes away under it.
+            .background(Theme.colors.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .heightIn(min = Theme.size.topBar)
+            .padding(horizontal = Theme.space.x16, vertical = Theme.space.x6),
+    ) { (leads, titles, trails), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val lead = leads.firstOrNull()?.measure(loose)
+        val trail = trails.firstOrNull()?.measure(loose)
+        val gap = Theme.space.x8.roundToPx()
+        val left = lead?.let { it.width + gap } ?: 0
+        val right = trail?.let { it.width + gap } ?: 0
+        val name = titles.firstOrNull()?.measure(loose.copy(maxWidth = (constraints.maxWidth - left - right).coerceAtLeast(0)))
+        val height = maxOf(constraints.minHeight, lead?.height ?: 0, trail?.height ?: 0, name?.height ?: 0)
+        layout(constraints.maxWidth, height) {
+            lead?.placeRelative(0, (height - lead.height) / 2)
+            trail?.placeRelative(constraints.maxWidth - trail.width, (height - trail.height) / 2)
+            if (name != null) {
+                val x = ((constraints.maxWidth - name.width) / 2).coerceIn(left, maxOf(left, constraints.maxWidth - right - name.width))
+                name.placeRelative(x, (height - name.height) / 2)
+            }
+        }
     }
 }
 
-/** The bar of a screen reached from somewhere: the way back, what it is, and what can be done with it. */
+/** Buttons that belong together, in one capsule. */
+@Composable
+fun Capsule(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    Row(modifier.clip(Round).background(Theme.colors.fill), verticalAlignment = Alignment.CenterVertically, content = content)
+}
+
+/** The way back, alone in its capsule. */
+@Composable
+fun BackButton(onBack: () -> Unit, @DrawableRes icon: Int = R.drawable.ic_arrow_left) {
+    Capsule { IconAction(icon, stringResource(R.string.back), onBack) }
+}
+
+/** The bar of a screen reached from somewhere: the way back, what it is, and what can be done with it in a capsule. */
 @Composable
 fun DetailBar(
     title: String,
     onBack: () -> Unit,
     second: String? = null,
-    onTitle: Pair<String, () -> Unit>? = null,
-    actions: @Composable RowScope.() -> Unit = {},
+    @DrawableRes backIcon: Int = R.drawable.ic_arrow_left,
+    mark: (@Composable () -> Unit)? = null,
+    actions: (@Composable RowScope.() -> Unit)? = null,
 ) {
-    Bar(startPadding = Theme.space.x4, actions = actions) {
-        IconAction(R.drawable.ic_back, stringResource(R.string.back), onBack)
-        // With [onTitle], the title leads on: its label says where.
-        Column(
-            Modifier.weight(1f).then(
-                if (onTitle == null) Modifier else Modifier.clickable(onClickLabel = onTitle.first, onClick = onTitle.second),
-            ),
-        ) {
-            Text(
-                title,
-                Modifier.semantics { heading() },
-                style = Theme.type.barTitle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    Header(
+        leading = { BackButton(onBack, backIcon) },
+        trailing = { if (actions != null) Capsule(content = actions) },
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Theme.space.x6), verticalAlignment = Alignment.CenterVertically) {
+                mark?.invoke()
+                Text(
+                    title,
+                    Modifier.semantics { heading() },
+                    style = Theme.type.barTitle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (!second.isNullOrEmpty()) {
                 Text(
                     second,
-                    style = Theme.type.barSecond,
+                    style = Theme.type.label,
                     color = Theme.colors.secondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -264,19 +296,73 @@ fun DetailBar(
     }
 }
 
+/** Two pages behind one switch of icons; exactly one is shown. */
 @Composable
-private fun Bar(startPadding: Dp, actions: @Composable RowScope.() -> Unit, content: @Composable RowScope.() -> Unit) {
+fun <T> IconSwitch(entries: List<T>, selected: T, onSelect: (T) -> Unit, icon: (T) -> Int, label: @Composable (T) -> String) {
     Row(
-        Modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .heightIn(min = Theme.size.topBar)
-            .padding(start = startPadding, end = Theme.space.x8, top = Theme.space.x6, bottom = Theme.space.x6),
-        horizontalArrangement = Arrangement.spacedBy(Theme.space.x4),
-        verticalAlignment = Alignment.CenterVertically,
+        Modifier.clip(Round).background(Theme.colors.fill).padding(Theme.space.x4).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(Theme.space.x2),
     ) {
-        content()
-        actions()
+        for (entry in entries) {
+            val chosen = entry == selected
+            val name = label(entry)
+            Box(
+                Modifier
+                    .size(Theme.size.switchIcon, Theme.size.send)
+                    .clip(Round)
+                    .background(if (chosen) Theme.colors.fillPressed else Color.Transparent)
+                    .selectable(chosen, role = Role.Tab) { onSelect(entry) }
+                    .semantics { contentDescription = name },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(icon(entry)),
+                    null,
+                    Modifier.size(Theme.size.rowIcon),
+                    tint = if (chosen) Theme.colors.ink else Theme.colors.tertiary,
+                )
+            }
+        }
+    }
+}
+
+/** A few words to choose between, as wide as the page. */
+@Composable
+fun <T> Segments(entries: List<T>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier, label: @Composable (T) -> String) {
+    val haptics = LocalHapticFeedback.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .clip(FieldShape)
+            .background(Theme.colors.fill)
+            .padding(Theme.space.x4)
+            .selectableGroup(),
+    ) {
+        for (entry in entries) {
+            val chosen = entry == selected
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .heightIn(min = Theme.size.switchPart)
+                    .clip(Control)
+                    .background(if (chosen) Theme.colors.fillPressed else Color.Transparent)
+                    .selectable(chosen, role = Role.Tab) {
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        onSelect(entry)
+                    }
+                    .padding(horizontal = Theme.space.x8, vertical = Theme.space.x6),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label(entry),
+                    style = if (chosen) Theme.type.buttonSmall else Theme.type.second,
+                    color = if (chosen) Theme.colors.ink else Theme.colors.secondary,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
     }
 }
 
@@ -284,14 +370,14 @@ private fun Bar(startPadding: Dp, actions: @Composable RowScope.() -> Unit, cont
 @Composable
 private fun Refusals(commands: Commands) {
     SnackbarHost(commands.refusals) { refusal ->
-        val shape = RoundedCornerShape(Theme.radius.control)
+        val shape = RoundedCornerShape(Theme.radius.panel)
         Text(
             refusal.visuals.message,
             Modifier
-                .padding(Theme.space.x12)
+                .padding(Theme.space.x16)
                 .fillMaxWidth()
                 .clip(shape)
-                .background(Theme.colors.background)
+                .background(Theme.colors.raised)
                 .border(Theme.size.line, Theme.colors.line, shape)
                 .padding(horizontal = Theme.space.x16, vertical = Theme.space.x12)
                 .semantics { liveRegion = LiveRegionMode.Polite },
@@ -366,91 +452,72 @@ fun Spinner(modifier: Modifier = Modifier) {
     }
 }
 
-/** How much of something long is done, as a share of a track. */
-@Composable
-fun ProgressBar(fraction: Float, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(Theme.radius.ROUND)
-    Box(modifier.fillMaxWidth().height(Theme.size.progress).clip(shape).background(Theme.colors.fillPressed)) {
-        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().clip(shape).background(Theme.colors.ink))
-    }
-}
-
 // ---------------------------------------------------------------- lists
 
-/** A name, a second line, and at most one mark. The same height in every state. */
+/**
+ * A name, a second line, and one trailing slot, holding the mark or, when
+ * there is none, the age of the last activity. [leading] is what the row
+ * begins with.
+ */
 @Composable
 fun ListRow(
     title: String,
-    second: String,
+    second: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     mark: Mark = Mark.None,
+    activeAt: ULong? = null,
+    strong: Boolean = false,
+    onLongClick: Pair<String, () -> Unit>? = null,
+    leading: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = Theme.size.row)
-            .clickable(onClick = onClick)
-            .padding(horizontal = Theme.space.x20, vertical = Theme.space.x10),
-        horizontalArrangement = Arrangement.spacedBy(Theme.space.x14),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = Theme.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                second,
-                style = Theme.type.second,
-                color = Theme.colors.secondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            .heightIn(min = Theme.size.sessionRow)
+            .combinedClickable(
+                onLongClickLabel = onLongClick?.first,
+                onLongClick = onLongClick?.second,
+                onClick = onClick,
             )
-        }
-        MarkSlot(mark)
-    }
-}
-
-/**
- * A row of a list: the name on one line and one trailing slot, holding the
- * mark or, when there is none, the age of the last activity.
- */
-@Composable
-fun ItemRow(
-    title: String,
-    activeAt: ULong?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    mark: Mark = Mark.None,
-) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .height(Theme.size.itemRow)
-            .clickable(onClick = onClick)
-            .padding(horizontal = Theme.space.x20),
-        horizontalArrangement = Arrangement.spacedBy(Theme.space.x14),
+            .padding(horizontal = Theme.space.x16, vertical = Theme.space.x8),
+        horizontalArrangement = Arrangement.spacedBy(Theme.space.x12),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, Modifier.weight(1f), style = Theme.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        leading?.invoke()
+        Column(Modifier.weight(1f)) {
+            Text(title, style = if (strong) Theme.type.strong else Theme.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!second.isNullOrEmpty()) {
+                Text(
+                    second,
+                    style = Theme.type.second,
+                    color = Theme.colors.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (mark == Mark.None && activeAt != null) {
             Text(
-                age(System.currentTimeMillis() / 1000 - activeAt.toLong()),
-                style = Theme.type.second,
+                LocalResources.current.age(System.currentTimeMillis() / 1000 - activeAt.toLong()),
+                style = Theme.type.label,
                 color = Theme.colors.tertiary,
                 maxLines = 1,
             )
-        } else {
+        } else if (mark != Mark.None) {
             MarkSlot(mark)
         }
     }
 }
 
+/** The name of a section of a page, quiet, on the rail of the text in its cards. */
 @Composable
 fun SectionHeader(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         modifier
             .fillMaxWidth()
-            .padding(start = Theme.space.x20, end = Theme.space.x20, top = Theme.space.x16, bottom = Theme.space.x4)
+            .padding(start = Theme.space.x16, end = Theme.space.x16, bottom = Theme.space.x8)
             .semantics { heading() },
         style = Theme.type.label,
         color = Theme.colors.secondary,
@@ -458,63 +525,11 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * What stands above a machine's rows. Its name only where there is more than
- * one machine to tell apart; and whatever keeps the machine from being
- * current, said in a sentence. With [herdr], herdr not running counts.
- */
-@Composable
-fun MachineHeader(
-    machine: MachineState,
-    named: Boolean,
-    herdr: Boolean = false,
-    onPairAgain: (() -> Unit)? = null,
-    onLocalNetworkSettings: (() -> Unit)? = null,
-) {
-    val resources = LocalResources.current
-    val down = machine.status !is Status.Connected || (herdr && machine.offline)
-    Column {
-        if (named) {
-            SectionHeader(if (down) stringResource(R.string.machine_named_offline, machine.name) else machine.name)
-        }
-        when (machine.status) {
-            Status.Connecting -> Loading(machine.describeStatus(resources))
-            Status.Connected -> if (herdr && machine.offline) Problem(machine.describeStatus(resources))
-            // Android refused the local network: the cure is in the app's settings.
-            is Status.Retrying -> if (onLocalNetworkSettings != null) {
-                Problem(stringResource(R.string.local_network_refused))
-                PillButton(
-                    stringResource(R.string.open_settings),
-                    onLocalNetworkSettings,
-                    Modifier.padding(horizontal = Theme.space.x20, vertical = Theme.space.x4),
-                    small = true,
-                )
-            } else {
-                Problem(machine.describeStatus(resources))
-            }
-            is Status.Untrusted -> Problem(machine.describeStatus(resources))
-            // Only where pairing again is the cure. A certificate that
-            // changed needs a look at the machine first.
-            Status.Rejected -> {
-                Problem(machine.describeStatus(resources))
-                if (onPairAgain != null) {
-                    PillButton(
-                        stringResource(R.string.pair_again),
-                        onPairAgain,
-                        Modifier.padding(horizontal = Theme.space.x20, vertical = Theme.space.x4),
-                        small = true,
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
  * A line of lesser text: a hint, or that there is nothing. It stands on the rail of
  * the rows unless [rail] says where the text around it stands.
  */
 @Composable
-fun Note(text: String, modifier: Modifier = Modifier, rail: Dp = Theme.space.x20) {
+fun Note(text: String, modifier: Modifier = Modifier, rail: Dp = Theme.space.x16) {
     Text(
         text,
         modifier.fillMaxWidth().padding(horizontal = rail, vertical = Theme.space.x8),
@@ -525,7 +540,7 @@ fun Note(text: String, modifier: Modifier = Modifier, rail: Dp = Theme.space.x20
 
 /** What failed, in one sentence, under the thing that failed. */
 @Composable
-fun Problem(text: String, modifier: Modifier = Modifier, rail: Dp = Theme.space.x20) {
+fun Problem(text: String, modifier: Modifier = Modifier, rail: Dp = Theme.space.x16) {
     Text(
         text,
         modifier.fillMaxWidth().padding(horizontal = rail, vertical = Theme.space.x8),
@@ -536,9 +551,9 @@ fun Problem(text: String, modifier: Modifier = Modifier, rail: Dp = Theme.space.
 
 /** A line that is being waited for, with the spinner leading it. */
 @Composable
-fun Loading(text: String, modifier: Modifier = Modifier, rail: Dp = Theme.space.x20) {
+fun Loading(text: String, modifier: Modifier = Modifier, rail: Dp = Theme.space.x16, tight: Boolean = false) {
     Row(
-        modifier.fillMaxWidth().padding(horizontal = rail, vertical = Theme.space.x8),
+        modifier.fillMaxWidth().padding(horizontal = rail, vertical = if (tight) Theme.size.none else Theme.space.x8),
         horizontalArrangement = Arrangement.spacedBy(Theme.space.x8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -547,64 +562,40 @@ fun Loading(text: String, modifier: Modifier = Modifier, rail: Dp = Theme.space.
     }
 }
 
-/**
- * Why something could not be done, in the sentence written for it, and
- * beneath it what can be done about it: having it done again, the one
- * [fix] the sentence names, and the technical detail for whoever wants it.
- * None of them is the primary button: a problem is not what the user came
- * for. [waiting] says that it is being done again right now.
- */
-@Composable
-fun ProblemMessage(
-    text: String,
-    modifier: Modifier = Modifier,
-    style: TextStyle = Theme.type.body,
-    enabled: Boolean = true,
-    waiting: Boolean = false,
-    onRetry: (() -> Unit)? = null,
-    fix: String? = null,
-    onFix: () -> Unit = {},
-    onDetails: (() -> Unit)? = null,
-    highlight: Highlight? = null,
-) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
-        Text(highlighted(AnnotatedString(text), highlight), style = style, color = Theme.colors.danger)
-        if (onRetry != null || fix != null || onDetails != null) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(Theme.space.x8),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (onRetry != null) {
-                    PillButton(stringResource(R.string.try_again), onRetry, enabled = enabled, small = true)
-                }
-                if (fix != null) PillButton(fix, onFix, enabled = enabled, small = true)
-                if (onDetails != null) {
-                    PillButton(stringResource(R.string.details), onDetails, kind = ButtonKind.Plain, small = true)
-                }
-                if (waiting) Spinner()
-            }
-        }
-    }
-}
-
 /** Why the controls next to it are switched off. */
 @Composable
-fun ReadOnlyLine(modifier: Modifier = Modifier, rail: Dp = Theme.space.x20) {
+fun ReadOnlyLine(modifier: Modifier = Modifier, rail: Dp = Theme.space.x16) {
     Note(stringResource(R.string.read_only), modifier, rail)
 }
 
-/** Nothing here: one short line, and at most one thing to do about it. */
+/** Nothing here: one short line, what to do about it, and at most one button that does. */
 @Composable
-fun EmptyState(text: String, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
+fun EmptyState(
+    text: String,
+    modifier: Modifier = Modifier,
+    hint: String? = null,
+    @DrawableRes icon: Int? = null,
+    action: (@Composable () -> Unit)? = null,
+) {
     Column(
         modifier.fillMaxSize().padding(Theme.space.x32),
-        verticalArrangement = Arrangement.spacedBy(Theme.space.x16, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(Theme.space.x12, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(text, style = Theme.type.second, color = Theme.colors.secondary, textAlign = TextAlign.Center)
+        if (icon != null) Icon(painterResource(icon), null, Modifier.size(Theme.size.emptyIcon), tint = Theme.colors.tertiary)
+        if (hint != null) {
+            Text(text, style = Theme.type.strong, textAlign = TextAlign.Center)
+            Text(hint, style = Theme.type.second, color = Theme.colors.secondary, textAlign = TextAlign.Center)
+        } else {
+            Text(text, style = Theme.type.second, color = Theme.colors.secondary, textAlign = TextAlign.Center)
+        }
         action?.invoke()
     }
 }
+
+/** As wide as [width] is for text of the usual size: it grows with the text in it. */
+@Composable
+fun Modifier.textWidth(width: Dp): Modifier = width(width * LocalDensity.current.fontScale)
 
 @Composable
 fun Line(modifier: Modifier = Modifier) {
@@ -617,10 +608,10 @@ enum class ButtonKind {
     /** On a fill. */
     Default,
 
-    /** In ink: the one thing the user most likely came to do. At most one per view. */
+    /** On the accent: the one thing the user most likely came to do. At most one per view. */
     Primary,
 
-    /** It ends or deletes something. Only ever the confirm button of a confirmation, or the end of a call. */
+    /** It ends, deletes or refuses something: on a fill, said in danger. */
     Danger,
 
     /** Something lesser that can also be done: the label alone, in the colour of second lines. */
@@ -628,8 +619,9 @@ enum class ButtonKind {
 }
 
 /**
- * A button with a label; or, with [icon], one that shows the icon alone and
- * has [text] as its name. Switched off, it keeps its colours at half strength.
+ * A button with a label, led by [icon] where it has one. Long labels wrap:
+ * some are an agent's own words. Switched off, it keeps its colours at half
+ * strength.
  */
 @Composable
 fun PillButton(
@@ -639,21 +631,23 @@ fun PillButton(
     kind: ButtonKind = ButtonKind.Default,
     enabled: Boolean = true,
     small: Boolean = false,
+    height: Dp = if (small) Theme.size.buttonSmall else Theme.size.button,
     spoken: String? = null,
     @DrawableRes icon: Int? = null,
 ) {
     val colors = Theme.colors
-    val (container, content) = when (kind) {
+    val (container, content) = if (!enabled) {
+        (if (kind == ButtonKind.Plain) Color.Transparent else colors.fill) to colors.tertiary
+    } else when (kind) {
+        ButtonKind.Plain -> Color.Transparent to colors.secondary
         ButtonKind.Default -> colors.fill to colors.ink
         ButtonKind.Primary -> colors.accent to colors.onAccent
-        ButtonKind.Danger -> colors.danger to colors.onDanger
-        ButtonKind.Plain -> Color.Transparent to colors.secondary
+        ButtonKind.Danger -> colors.fill to colors.danger
     }
-    Box(
+    Row(
         modifier
-            .alpha(if (enabled) 1f else Theme.DIMMED)
-            .height(if (small) Theme.size.buttonSmall else Theme.size.button)
-            .clip(Control)
+            .heightIn(min = height)
+            .clip(FieldShape)
             .background(container)
             .clickable(
                 interactionSource = null,
@@ -662,22 +656,19 @@ fun PillButton(
                 role = Role.Button,
                 onClick = onClick,
             )
-            .padding(horizontal = if (kind == ButtonKind.Plain) Theme.size.none else Theme.space.x12)
+            .padding(horizontal = if (kind == ButtonKind.Plain) Theme.space.x6 else Theme.space.x16, vertical = Theme.space.x8)
             .then(if (spoken != null) Modifier.semantics { contentDescription = spoken } else Modifier),
-        contentAlignment = Alignment.Center,
+        horizontalArrangement = Arrangement.spacedBy(Theme.space.x8, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) {
-            Icon(painterResource(icon), text, Modifier.size(Theme.size.smallIcon), tint = content)
-        } else {
-            Text(
-                text,
-                Modifier.padding(horizontal = Theme.space.x4),
-                style = if (small) Theme.type.buttonSmall else Theme.type.button,
-                color = content,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        if (icon != null) Icon(painterResource(icon), null, Modifier.size(if (small) Theme.size.stepIcon else Theme.size.rowIcon), tint = content)
+        Text(
+            text,
+            Modifier.weight(1f, fill = false),
+            style = if (small) Theme.type.buttonSmall else Theme.type.button,
+            color = content,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -694,75 +685,51 @@ fun IconAction(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     dimmed: Boolean = false,
+    tint: Color = Theme.colors.ink,
+    small: Boolean = false,
 ) {
     Box(
         modifier
             .size(Theme.size.iconButton)
-            .clip(Control)
+            .clip(Round)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             painterResource(icon),
             label,
-            Modifier.size(Theme.size.icon),
-            tint = if (enabled && !dimmed) Theme.colors.ink else Theme.colors.tertiary,
+            Modifier.size(if (small) Theme.size.stepIcon else Theme.size.icon),
+            tint = if (enabled && !dimmed) tint else Theme.colors.tertiary,
         )
     }
 }
 
-/** One of a few things to choose between, as text. The chosen one sits on a fill. */
+/** One of a few things to narrow a list down with. The chosen one sits on a fill. */
 @Composable
 fun Chip(
-    text: String,
+    text: String?,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    role: Role = Role.Tab,
-    enabled: Boolean = true,
-) {
-    val shape = RoundedCornerShape(Theme.radius.tab)
-    Box(
-        modifier
-            .height(Theme.size.tab)
-            .clip(shape)
-            .background(if (selected) Theme.colors.activeTab else Color.Transparent)
-            .then(if (selected) Modifier.border(0.5.dp, Theme.colors.borderStrong, shape) else Modifier)
-            .then(if (selected) Modifier.tactileGrain(Theme.colors.dark, alpha = 0.022f) else Modifier)
-            .selectable(selected, enabled = enabled, role = role, onClick = onClick)
-            .padding(horizontal = Theme.space.x14),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text,
-            style = if (selected) Theme.type.buttonSmall else Theme.type.second,
-            color = if (selected) Theme.colors.ink else Theme.colors.secondary,
-            maxLines = 1,
-        )
-    }
-}
-
-/** Text tabs: exactly one of [entries] is chosen. */
-@Composable
-fun <T> Tabs(
-    entries: List<T>,
-    selected: T,
-    onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier,
-    label: @Composable (T) -> String,
+    @DrawableRes icon: Int? = null,
+    @DrawableRes trailing: Int? = null,
+    spoken: String? = null,
 ) {
     Row(
         modifier
-            .clip(RoundedCornerShape(Theme.radius.control))
-            .background(Theme.colors.tabTray)
-            .tactileGrain(Theme.colors.dark, alpha = 0.018f)
-            .padding(3.dp)
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(Theme.space.x2),
+            .heightIn(min = Theme.size.chip)
+            .clip(Round)
+            .then(if (selected) Modifier.background(Theme.colors.fill) else Modifier.border(Theme.size.outline, Theme.colors.line, Round))
+            .selectable(selected, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = Theme.space.x12, vertical = Theme.space.x4)
+            .then(if (spoken != null) Modifier.semantics { contentDescription = spoken } else Modifier),
+        horizontalArrangement = Arrangement.spacedBy(Theme.space.x6),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        for (entry in entries) {
-            Chip(label(entry), selected = entry == selected, onClick = { onSelect(entry) })
-        }
+        val color = if (selected) Theme.colors.ink else Theme.colors.secondary
+        if (icon != null) Icon(painterResource(icon), null, Modifier.size(Theme.size.smallIcon), tint = color)
+        if (text != null) Text(text, style = if (selected) Theme.type.buttonSmall else Theme.type.second, color = color, maxLines = 1)
+        if (trailing != null) Icon(painterResource(trailing), null, Modifier.size(Theme.space.x14), tint = color)
     }
 }
 
@@ -774,14 +741,14 @@ fun Toggle(checked: Boolean, modifier: Modifier = Modifier) {
             .size(Theme.size.switchWidth, Theme.size.switchHeight)
             .clip(Round)
             .background(if (checked) Theme.colors.accent else Theme.colors.fillPressed)
-            .padding(Theme.space.x2),
+            .then(if (checked) Modifier else Modifier.border(Theme.size.chosenLine, Theme.colors.tertiary, Round))
+            .padding(horizontal = if (checked) Theme.space.x4 else Theme.space.x8),
         contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
         Box(
             Modifier
-                .size(Theme.size.knob)
-                .shadow(Theme.size.knobShadow, CircleShape)
-                .background(if (checked) Theme.colors.onAccent else Theme.colors.onDanger, CircleShape),
+                .size(if (checked) Theme.size.knob else Theme.size.knobOff)
+                .background(if (checked) Theme.colors.onAccent else Theme.colors.tertiary, CircleShape),
         )
     }
 }
@@ -793,14 +760,16 @@ fun Menu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    offset: DpOffset = DpOffset.Zero,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     DropdownMenu(
-        expanded = expanded,
+        expanded = expanded && !LocalLocked.current,
         onDismissRequest = onDismiss,
-        modifier = modifier,
-        shape = RoundedCornerShape(Theme.radius.control),
-        containerColor = Theme.colors.background,
+        modifier = modifier.widthIn(min = Theme.size.menu),
+        offset = offset,
+        shape = RoundedCornerShape(Theme.radius.panel),
+        containerColor = Theme.colors.raised,
         tonalElevation = Theme.size.none,
         shadowElevation = Theme.size.menuShadow,
         border = BorderStroke(Theme.size.line, Theme.colors.line),
@@ -808,8 +777,18 @@ fun Menu(
     )
 }
 
+/** What a menu offers, led by its icon; [danger] is for what ends something. */
 @Composable
-fun MenuItem(text: String, onClick: () -> Unit, enabled: Boolean = true, second: String? = null) {
+fun MenuItem(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    second: String? = null,
+    @DrawableRes icon: Int? = null,
+    danger: Boolean = false,
+    chosen: Boolean = false,
+    value: (@Composable () -> Unit)? = null,
+) {
     DropdownMenuItem(
         text = {
             Column {
@@ -817,11 +796,22 @@ fun MenuItem(text: String, onClick: () -> Unit, enabled: Boolean = true, second:
                 if (second != null) Text(second, style = Theme.type.label, color = Theme.colors.secondary)
             }
         },
+        leadingIcon = icon?.let { { Icon(painterResource(it), null, Modifier.size(Theme.size.rowIcon)) } },
+        trailingIcon = if (chosen) {
+            { Icon(painterResource(R.drawable.ic_check), stringResource(R.string.chosen), Modifier.size(Theme.size.rowIcon)) }
+        } else {
+            value
+        },
         onClick = onClick,
+        modifier = Modifier.heightIn(min = Theme.size.menuItem),
         enabled = enabled,
+        contentPadding = PaddingValues(horizontal = Theme.space.x18),
         colors = MenuDefaults.itemColors(
-            textColor = Theme.colors.ink,
+            textColor = if (danger) Theme.colors.danger else Theme.colors.ink,
+            leadingIconColor = if (danger) Theme.colors.danger else Theme.colors.secondary,
+            trailingIconColor = Theme.colors.ink,
             disabledTextColor = Theme.colors.tertiary,
+            disabledLeadingIconColor = Theme.colors.tertiary,
         ),
     )
 }
@@ -837,48 +827,26 @@ fun MenuLabel(text: String) {
     )
 }
 
-/**
- * Shows the chosen one of several and opens the list of them. Small at the
- * end of a settings row; [wide] as a field of a form.
- */
+/** A row of a card that opens a menu to choose from; it shows what is chosen. */
 @Composable
-fun Select(
-    text: String,
-    expanded: Boolean,
-    onExpanded: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-    wide: Boolean = false,
-    enabled: Boolean = true,
-    content: @Composable ColumnScope.() -> Unit,
+fun SelectRow(
+    label: String,
+    value: String,
+    @DrawableRes icon: Int,
+    second: String? = null,
+    mark: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
-    val shape = RoundedCornerShape(if (wide) Theme.radius.control else Theme.radius.control)
-    Box(modifier.alpha(if (enabled) 1f else Theme.DIMMED)) {
-        Row(
-            Modifier
-                .then(if (wide) Modifier.fillMaxWidth() else Modifier)
-                .heightIn(min = if (wide) Theme.size.field else Theme.size.select)
-                .clip(shape)
-                .border(Theme.size.line, Theme.colors.line, shape)
-                .clickable(enabled = enabled, role = Role.DropdownList) { onExpanded(true) }
-                .padding(start = if (wide) Theme.space.x14 else Theme.space.x10, end = Theme.space.x8),
-            horizontalArrangement = Arrangement.spacedBy(Theme.space.x6),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text,
-                if (wide) Modifier.weight(1f) else Modifier,
-                style = if (wide) Theme.type.body else Theme.type.second,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Icon(
-                painterResource(R.drawable.ic_chevron_down),
-                contentDescription = null,
-                Modifier.size(Theme.size.smallIcon),
-                tint = Theme.colors.secondary,
-            )
+    var open by remember { mutableStateOf(false) }
+    SettingsRow(label, icon = icon, second = second, onClick = { open = true }) {
+        Box {
+            Row(horizontalArrangement = Arrangement.spacedBy(Theme.space.x6), verticalAlignment = Alignment.CenterVertically) {
+                mark?.invoke()
+                Text(value, Modifier.widthIn(max = Theme.size.value), style = Theme.type.step, color = Theme.colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(painterResource(R.drawable.ic_chevrons_up_down), null, Modifier.size(Theme.size.smallIcon), tint = Theme.colors.tertiary)
+            }
+            Menu(open, onDismiss = { open = false }) { content { open = false } }
         }
-        Menu(expanded, onDismiss = { onExpanded(false) }, content = content)
     }
 }
 
@@ -893,7 +861,7 @@ fun Form(padding: PaddingValues, content: @Composable ColumnScope.() -> Unit) {
             .padding(padding)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = Theme.space.x16, vertical = Theme.space.x12),
-        verticalArrangement = Arrangement.spacedBy(Theme.space.x16),
+        verticalArrangement = Arrangement.spacedBy(Theme.space.x20),
         content = content,
     )
 }
@@ -903,8 +871,8 @@ fun Form(padding: PaddingValues, content: @Composable ColumnScope.() -> Unit) {
 fun FormText(text: String, modifier: Modifier = Modifier, problem: Boolean = false) {
     Text(
         text,
-        modifier.padding(horizontal = Theme.space.x4),
-        style = Theme.type.second,
+        modifier.padding(horizontal = Theme.space.x16),
+        style = Theme.type.label,
         color = if (problem) Theme.colors.danger else Theme.colors.secondary,
     )
 }
@@ -919,34 +887,23 @@ fun Labelled(
     field: @Composable () -> Unit,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Theme.space.x6)) {
-        Text(
-            label,
-            Modifier.padding(horizontal = Theme.space.x4),
-            style = Theme.type.label,
-            color = Theme.colors.secondary,
-        )
+        Text(label, style = Theme.type.label, color = Theme.colors.secondary)
         field()
         (problem ?: hint)?.let {
-            Text(
-                it,
-                Modifier.padding(horizontal = Theme.space.x4),
-                style = Theme.type.label,
-                color = if (problem != null) Theme.colors.danger else Theme.colors.secondary,
-            )
+            Text(it, style = Theme.type.label, color = if (problem != null) Theme.colors.danger else Theme.colors.secondary)
         }
     }
 }
 
 @Composable
-private fun FieldBox(content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(Theme.radius.control)
+private fun FieldBox(minHeight: Dp = Theme.size.field, content: @Composable () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = Theme.size.field)
-            .border(Theme.size.line, Theme.colors.line, shape)
-            .padding(horizontal = Theme.space.x14, vertical = Theme.space.x12),
-        contentAlignment = Alignment.CenterStart,
+            .heightIn(min = minHeight)
+            .background(Theme.colors.fill, FieldShape)
+            .padding(horizontal = Theme.space.x12, vertical = Theme.space.x10),
+        contentAlignment = if (minHeight > Theme.size.field) Alignment.TopStart else Alignment.CenterStart,
     ) {
         content()
     }
@@ -977,7 +934,7 @@ fun Field(
             textStyle = Theme.type.body.copy(color = Theme.colors.ink),
             keyboardOptions = keyboardOptions,
             lineLimits = if (singleLine) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(minLines),
-            cursorBrush = SolidColor(Theme.colors.ink),
+            cursorBrush = SolidColor(Theme.colors.accent),
             decorator = TextFieldDecorator { inner ->
                 FieldBox {
                     if (state.text.isEmpty() && placeholder != null) {
@@ -996,7 +953,7 @@ fun Field(
  * a message was sent, replaces what was typed.
  */
 @Composable
-private fun rememberText(value: String, onValueChange: (String) -> Unit): TextFieldState {
+internal fun rememberText(value: String, onValueChange: (String) -> Unit): TextFieldState {
     val state = remember { TextFieldState(value) }
     val report by rememberUpdatedState(onValueChange)
     // What the screen was last told, and what it was told that has yet to
@@ -1025,70 +982,39 @@ private fun rememberText(value: String, onValueChange: (String) -> Unit): TextFi
     return state
 }
 
-/** A field for something secret: it shows dots and is typed as a password. */
+/** A field that looks for something in the list under it, with the way to empty it. */
 @Composable
-fun SecretField(
-    state: TextFieldState,
-    label: String,
-    modifier: Modifier = Modifier,
-    hint: String? = null,
-    problem: String? = null,
-) {
-    Labelled(label, modifier, hint, problem) {
-        BasicSecureTextField(
-            state = state,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
-            textStyle = Theme.type.body.copy(color = Theme.colors.ink),
-            cursorBrush = SolidColor(Theme.colors.ink),
-            decorator = TextFieldDecorator { inner -> FieldBox { inner() } },
-        )
-    }
-}
-
-/**
- * Where something is said to a bot or typed to an agent: one raised card
- * with the lift shadow. On top the field; under it the control row: `+`
- * with [more] at the left, then [leading] (a permission switch), [trailing]
- * (model and effort) at the right, and the round button. It sends; while a
- * turn runs and there is nothing to send, [onStop] is given and it stops
- * the turn instead, in the same place and size. A [compact] one, such as a
- * browser's address, is the field and the button on one row.
- */
-@Composable
-fun Composer(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    onSend: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    onStop: (() -> Unit)? = null,
-    maxLines: Int = 10,
-    compact: Boolean = false,
-    more: List<ComposerAction> = emptyList(),
-    leading: @Composable RowScope.() -> Unit = {},
-    trailing: @Composable RowScope.() -> Unit = {},
-) {
-    val colors = Theme.colors
+fun SearchField(value: String, onValueChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
     val state = rememberText(value, onValueChange)
-    val shape = RoundedCornerShape(Theme.radius.composer)
-    val stops = onStop != null && value.isBlank()
-    val ready = enabled && (stops || value.isNotBlank())
-    val field = @Composable { fieldModifier: Modifier ->
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = Theme.size.field)
+            .clip(FieldShape)
+            .background(Theme.colors.fill)
+            .padding(start = Theme.space.x12),
+        horizontalArrangement = Arrangement.spacedBy(Theme.space.x10),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_search), null, Modifier.size(Theme.size.stepIcon), tint = Theme.colors.tertiary)
         BasicTextField(
             state = state,
-            modifier = fieldModifier,
-            enabled = enabled,
-            textStyle = Theme.type.body.copy(color = colors.ink),
-            lineLimits = if (maxLines == 1) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(maxHeightInLines = maxLines),
-            cursorBrush = SolidColor(colors.ink),
+            modifier = Modifier.weight(1f).semantics { contentDescription = placeholder },
+            textStyle = Theme.type.body.copy(color = Theme.colors.ink),
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = false,
+                imeAction = ImeAction.Search,
+            ),
+            lineLimits = TextFieldLineLimits.SingleLine,
+            cursorBrush = SolidColor(Theme.colors.accent),
             decorator = TextFieldDecorator { inner ->
                 Box {
                     if (state.text.isEmpty()) {
                         Text(
                             placeholder,
                             style = Theme.type.body,
-                            color = colors.tertiary,
+                            color = Theme.colors.tertiary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1097,154 +1023,97 @@ fun Composer(
                 }
             },
         )
-    }
-    val send = @Composable {
-        Box(
-            Modifier
-                .size(Theme.size.send)
-                .clip(CircleShape)
-                .background(if (ready) colors.accent else colors.fill)
-                .clickable(
-                    interactionSource = null,
-                    indication = ripple(color = colors.onAccent),
-                    enabled = ready,
-                    role = Role.Button,
-                    onClick = { if (stops) onStop() else onSend() },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painterResource(if (stops) R.drawable.ic_stop else R.drawable.ic_up),
-                stringResource(if (stops) R.string.stop else R.string.send),
-                Modifier.size(Theme.size.smallIcon),
-                tint = if (ready) colors.onAccent else colors.tertiary,
-            )
-        }
-    }
-    val card = modifier
-        .padding(start = Theme.space.x12, end = Theme.space.x12, top = Theme.space.x4, bottom = Theme.space.x8)
-        .alpha(if (enabled) 1f else Theme.DIMMED)
-        .fillMaxWidth()
-        .heightIn(min = Theme.size.composer)
-        // The lift: soft in light, deeper in dark, and its ring the only outline.
-        .dropShadow(shape, Shadow(radius = if (colors.dark) 24.dp else 12.dp, color = Color.Black, alpha = if (colors.dark) 0.30f else 0.06f, offset = DpOffset(0.dp, if (colors.dark) 8.dp else 4.dp)))
-        .background(colors.raised, shape)
-        .border(Theme.size.line, if (colors.dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f), shape)
-    if (compact) {
-        Row(
-            card.padding(start = Theme.space.x16, end = Theme.space.x6),
-            horizontalArrangement = Arrangement.spacedBy(Theme.space.x8),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            field(Modifier.weight(1f).padding(vertical = Theme.space.x12))
-            send()
-        }
-        return
-    }
-    Column(card) {
-        field(Modifier.fillMaxWidth().padding(start = Theme.space.x16, end = Theme.space.x16, top = Theme.space.x14, bottom = Theme.space.x4))
-        Row(
-            Modifier.fillMaxWidth().padding(start = Theme.space.x6, end = Theme.space.x6, bottom = Theme.space.x6),
-            horizontalArrangement = Arrangement.spacedBy(Theme.space.x4),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (more.isNotEmpty()) ComposerMore(more, enabled)
-            leading()
-            Spacer(Modifier.weight(1f))
-            trailing()
-            send()
-        }
+        if (value.isNotEmpty()) IconAction(R.drawable.ic_x, stringResource(R.string.search_clear), onClick = { onValueChange("") })
     }
 }
 
-/** Something the composer's `+` offers: a call, a command. */
-class ComposerAction(val label: String, val onClick: () -> Unit)
-
+/** A field without a label; its [placeholder] says what it takes. */
 @Composable
-private fun ComposerMore(actions: List<ComposerAction>, enabled: Boolean) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Box(
-            Modifier
-                .size(Theme.size.send)
-                .clip(Control)
-                .clickable(enabled = enabled, role = Role.Button, onClick = { open = true }),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painterResource(R.drawable.ic_plus),
-                stringResource(R.string.composer_more),
-                Modifier.size(Theme.size.smallIcon),
-                tint = Theme.colors.secondary,
-            )
-        }
-        Menu(open, onDismiss = { open = false }) {
-            for (action in actions) {
-                MenuItem(action.label, onClick = {
-                    open = false
-                    action.onClick()
-                })
-            }
-        }
-    }
-}
-
-/**
- * A control of the composer's lower row that opens a menu: [title] in
- * secondary with a `⌄`; [label] says what it chooses. [menu] gets a
- * function that closes the menu.
- */
-@Composable
-fun ComposerSelect(
-    title: String,
-    label: String,
-    enabled: Boolean = true,
-    menu: @Composable ColumnScope.(close: () -> Unit) -> Unit,
+fun PlainField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    minHeight: Dp = Theme.size.field,
+    singleLine: Boolean = true,
+    mono: Boolean = false,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
-    var open by remember { mutableStateOf(false) }
-    Box {
+    val state = rememberText(value, onValueChange)
+    BasicTextField(
+        state = state,
+        modifier = modifier.semantics { contentDescription = placeholder },
+        textStyle = (if (mono) Theme.type.code else Theme.type.body).copy(color = Theme.colors.ink),
+        keyboardOptions = keyboardOptions,
+        lineLimits = if (singleLine) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(maxHeightInLines = 8),
+        cursorBrush = SolidColor(Theme.colors.accent),
+        decorator = TextFieldDecorator { inner ->
+            FieldBox(minHeight) {
+                if (state.text.isEmpty()) Text(placeholder, style = Theme.type.body, color = Theme.colors.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                inner()
+            }
+        },
+    )
+}
+
+/** A field for something secret: it shows dots and is typed as a password. [end] stands in it at the right. */
+@Composable
+fun SecretField(
+    state: TextFieldState,
+    label: String,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null,
+    problem: String? = null,
+    enabled: Boolean = true,
+    end: (@Composable () -> Unit)? = null,
+) {
+    Labelled(label, modifier.alpha(if (enabled) 1f else Theme.DIMMED), problem = problem) {
         Row(
-            Modifier
-                .height(Theme.size.send)
-                .clip(Control)
-                .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = { open = true })
-                .padding(horizontal = Theme.space.x8)
-                .semantics { contentDescription = "$label: $title" },
-            horizontalArrangement = Arrangement.spacedBy(Theme.space.x4),
+            Modifier.fillMaxWidth().heightIn(min = Theme.size.field).background(Theme.colors.fill, FieldShape),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(title, style = Theme.type.second, color = Theme.colors.secondary, maxLines = 1)
-            Icon(painterResource(R.drawable.ic_chevron_down), null, Modifier.size(Theme.space.x12), tint = Theme.colors.secondary)
+            BasicSecureTextField(
+                state = state,
+                modifier = Modifier.weight(1f).semantics { contentDescription = label },
+                enabled = enabled,
+                textStyle = Theme.type.body.copy(color = Theme.colors.ink),
+                cursorBrush = SolidColor(Theme.colors.accent),
+                decorator = TextFieldDecorator { inner ->
+                    Box(Modifier.padding(horizontal = Theme.space.x12, vertical = Theme.space.x10)) {
+                        if (state.text.isEmpty() && placeholder != null) Text(placeholder, style = Theme.type.body, color = Theme.colors.tertiary, maxLines = 1)
+                        inner()
+                    }
+                },
+            )
+            end?.invoke()
         }
-        Menu(open, onDismiss = { open = false }) { menu { open = false } }
     }
 }
 
 // ---------------------------------------------------------------- cards
 
-/** Something that asks for an answer: an outline around a title, the exact thing in question, and the answers. */
+/**
+ * What stands apart from the page: the composer, a question, what is offered,
+ * an agent's dialog. One that [floats] over other content has a shadow.
+ */
 @Composable
-fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(Theme.radius.card)
+fun Panel(
+    modifier: Modifier = Modifier,
+    floats: Boolean = false,
+    color: Color = Theme.colors.raised,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(Theme.radius.panel)
+    val alpha = if (Theme.colors.dark) 0.4f else 0.14f
     Column(
-        modifier.fillMaxWidth().border(Theme.size.cardLine, Theme.colors.line, shape).padding(Theme.space.x16),
-        verticalArrangement = Arrangement.spacedBy(Theme.space.x14),
+        modifier
+            .fillMaxWidth()
+            .then(if (floats) Modifier.dropShadow(shape, Shadow(radius = 24.dp, color = Color.Black, alpha = alpha, offset = DpOffset(0.dp, 6.dp))) else Modifier)
+            .clip(shape)
+            .background(color)
+            .border(Theme.size.line, Theme.colors.line, shape),
         content = content,
     )
-}
-
-/** What a card is about and who asks. With [onOpen], tapping it leads to where the question came from. */
-@Composable
-fun CardHeader(title: String, second: String, onOpen: (() -> Unit)? = null) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(Theme.radius.control))
-            .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier),
-    ) {
-        Text(title, style = Theme.type.strong)
-        Text(second, style = Theme.type.label, color = Theme.colors.secondary)
-    }
 }
 
 /**
@@ -1259,149 +1128,30 @@ fun Well(
     maxHeight: Dp = Dp.Unspecified,
     selectable: Boolean = true,
     wraps: Boolean = false,
+    /** Whether it wraps where commands and paths may; keys and fingerprints do anywhere. */
+    command: Boolean = true,
     highlight: Highlight? = null,
+    style: TextStyle = Theme.type.code,
 ) {
     Box(
         modifier
             .fillMaxWidth()
             .heightIn(max = maxHeight)
-            .clip(RoundedCornerShape(Theme.radius.control))
-            .background(Theme.colors.fill),
+            .clip(Control)
+            .background(Theme.colors.code),
     ) {
         val body = @Composable {
             Text(
-                highlighted(AnnotatedString(text), highlight),
+                highlighted(AnnotatedString(if (wraps && command && highlight == null) breaking(text) else text), highlight),
                 Modifier
                     .then(if (maxHeight != Dp.Unspecified) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                     .then(if (wraps) Modifier else Modifier.horizontalScroll(rememberScrollState()))
                     .padding(horizontal = Theme.space.x12, vertical = Theme.space.x10),
-                style = Theme.type.code,
+                style = style,
                 softWrap = wraps,
             )
         }
-        if (selectable) SelectionContainer(content = body) else body()
-    }
-}
-
-/**
- * Something a bot, or a device, wants to do and may only do once the user
- * allows it. [approval]'s detail is what exactly would be done, so it is
- * shown in full, in a block that scrolls; for the bot's browser, as the
- * page, the element and what was typed into the form, with [onBrowser]
- * leading to the browser while it is open. [onOpen] leads to the bot's chat.
- */
-@Composable
-fun ApprovalCard(
-    hubs: HubRepository,
-    machine: MachineState,
-    approval: Approval,
-    commands: Commands,
-    modifier: Modifier = Modifier,
-    onOpen: (() -> Unit)? = null,
-    onBrowser: (() -> Unit)? = null,
-) {
-    val bot = machine.bots?.find { it.name == approval.bot }
-    val asker = bot?.title
-        ?: approval.bot
-        ?: stringResource(R.string.approval_from_device)
-    val key = ApprovalKey(machine.id, approval.id)
-    val browser = remember(approval.title, approval.detail) { browserAsk(approval.title, approval.detail) }
-    Card(modifier) {
-        // Where it would act, unless the browser's page below says so.
-        val destination = approval.destination?.takeIf { browser == null }
-        CardHeader(
-            approval.title,
-            if (destination != null) {
-                stringResource(R.string.approval_asks_at, asker, destination)
-            } else {
-                stringResource(R.string.approval_asks, asker)
-            },
-            onOpen,
-        )
-        approval.picture?.let { ApprovalPictureView(it) }
-        if (browser != null) {
-            BrowserAskParts(browser)
-            if (onBrowser != null && bot?.browser == true) {
-                PillButton(stringResource(R.string.browser_watch), onBrowser, kind = ButtonKind.Plain, small = true)
-            }
-        } else if (approval.detail.isNotEmpty()) {
-            Well(approval.detail, maxHeight = Theme.size.wellMax)
-        }
-        if (machine.readOnly) {
-            // As in its notification: what cannot be answered from this phone offers no answers.
-            Text(stringResource(R.string.read_only), style = Theme.type.label, color = Theme.colors.secondary)
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(Theme.space.x8)) {
-                val enabled = machine.controllable && !commands.busy
-                PillButton(
-                    stringResource(R.string.deny),
-                    onClick = { commands.send { hubs.decide(key, allow = false) } },
-                    Modifier.weight(1f),
-                    enabled = enabled,
-                )
-                PillButton(
-                    stringResource(R.string.allow),
-                    onClick = { commands.send { hubs.decide(key, allow = true) } },
-                    Modifier.weight(1f),
-                    kind = ButtonKind.Primary,
-                    enabled = enabled,
-                )
-            }
-        }
-    }
-}
-
-/** The longest side a decoded approval picture keeps, in pixels. */
-private const val PICTURE_MAX_PX = 1600
-
-/** [picture]'s JPEG as a bitmap, smaller when large; null when it is not one that decodes. */
-private fun decodePicture(picture: ApprovalPicture): ImageBitmap? {
-    val jpeg = picture.jpeg
-    if (!looksLikeJpeg(jpeg)) return null
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
-    val sample = pictureSampleSize(bounds.outWidth, bounds.outHeight, PICTURE_MAX_PX)
-    if (sample == 0) return null
-    val options = BitmapFactory.Options().apply { inSampleSize = sample }
-    return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, options)?.asImageBitmap()
-}
-
-/** What an approval would act on, as the hub pictured it; nothing when it does not decode. */
-@Composable
-private fun ApprovalPictureView(picture: ApprovalPicture) {
-    val bitmap = remember(picture) { decodePicture(picture) } ?: return
-    val label = stringResource(R.string.approval_picture)
-    Image(
-        bitmap,
-        contentDescription = label,
-        Modifier
-            .fillMaxWidth()
-            .heightIn(max = Theme.size.pictureMax)
-            .clip(RoundedCornerShape(Theme.radius.control)),
-        alignment = Alignment.CenterStart,
-        contentScale = ContentScale.Fit,
-    )
-}
-
-/** The page, the element and the form's values of something a bot asks to do in its browser. */
-@Composable
-private fun BrowserAskParts(ask: BrowserAsk) {
-    @Composable
-    fun Part(label: String, text: String) {
-        Column {
-            Text(label, style = Theme.type.label, color = Theme.colors.secondary)
-            SelectionContainer { Text(text, style = Theme.type.second) }
-        }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(Theme.space.x10)) {
-        Part(stringResource(R.string.browser_page), ask.page)
-        ask.element?.let { Part(stringResource(R.string.browser_element), it) }
-        ask.form?.let {
-            Column(verticalArrangement = Arrangement.spacedBy(Theme.space.x4)) {
-                Text(stringResource(R.string.browser_typed), style = Theme.type.label, color = Theme.colors.secondary)
-                Well(it, maxHeight = Theme.size.wellMax)
-            }
-        }
+        if (selectable) Selectable(body) else body()
     }
 }
 
@@ -1416,50 +1166,86 @@ class SettingsRows {
     }
 }
 
-/** Settings that belong together: a label where they need one, and one outline around rows split by lines. */
+/** Rows that belong together: a name where they need one, and one card split by lines. [footer] explains them all. */
 @Composable
-fun SettingsGroup(label: String?, modifier: Modifier = Modifier, rows: SettingsRows.() -> Unit) {
-    val shape = RoundedCornerShape(Theme.radius.card)
+fun SettingsGroup(
+    label: String?,
+    modifier: Modifier = Modifier,
+    footer: String? = null,
+    /** Where the lines between the rows begin: at their text, beside the icons. */
+    inset: Dp = Theme.space.x50,
+    rows: SettingsRows.() -> Unit,
+) {
     Column(modifier) {
-        if (label != null) {
+        if (label != null) SectionHeader(label)
+        CardOf {
+            for ((index, row) in SettingsRows().apply(rows).rows.withIndex()) {
+                if (index > 0) Line(Modifier.padding(start = inset))
+                row()
+            }
+        }
+        if (footer != null) {
             Text(
-                label,
-                Modifier
-                    .padding(start = Theme.space.x4, end = Theme.space.x4, bottom = Theme.space.x8)
-                    .semantics { heading() },
+                footer,
+                Modifier.padding(start = Theme.space.x16, end = Theme.space.x16, top = Theme.space.x8),
                 style = Theme.type.label,
                 color = Theme.colors.secondary,
             )
         }
-        Column(Modifier.fillMaxWidth().clip(shape).border(Theme.size.line, Theme.colors.line, shape)) {
-            for ((index, row) in SettingsRows().apply(rows).rows.withIndex()) {
-                if (index > 0) Line()
-                row()
-            }
-        }
     }
 }
 
-/** One setting: what it is, optionally a second line or what is wrong with it, and one control at the right. */
+/** A card in a page. */
+@Composable
+fun CardOf(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(Theme.radius.panel)
+    Column(
+        modifier.fillMaxWidth().clip(shape).background(Theme.colors.card).border(Theme.size.line, Theme.colors.line, shape),
+        content = content,
+    )
+}
+
+/**
+ * One row of a card: its icon, what it is, optionally a second line, what is
+ * chosen now ([value]), and one [control] at the right. One that leads on
+ * ([onClick]) and has no control ends in a chevron.
+ */
 @Composable
 fun SettingsRow(
     label: String,
     modifier: Modifier = Modifier,
+    @DrawableRes icon: Int? = null,
     second: String? = null,
+    value: String? = null,
     problem: String? = null,
     secondLines: Int = Int.MAX_VALUE,
-    control: @Composable () -> Unit = {},
+    danger: Boolean = false,
+    /** The row does something here and now, and says so in the accent. */
+    action: Boolean = false,
+    enabled: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
+    control: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = Theme.size.settingsRow)
-            .padding(horizontal = Theme.space.x14, vertical = Theme.space.x8),
-        horizontalArrangement = Arrangement.spacedBy(Theme.space.x12),
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
+            .alpha(if (enabled) 1f else Theme.DIMMED)
+            .heightIn(min = Theme.size.row)
+            .padding(start = Theme.space.x16, end = Theme.space.x14, top = Theme.space.x8, bottom = Theme.space.x8),
+        horizontalArrangement = Arrangement.spacedBy(Theme.space.x14),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        leading?.invoke()
+        val tint = when {
+            danger -> Theme.colors.danger
+            action -> Theme.colors.accent
+            else -> null
+        }
+        if (icon != null) Icon(painterResource(icon), null, Modifier.size(Theme.size.rowIcon), tint = tint ?: Theme.colors.secondary)
         Column(Modifier.weight(1f)) {
-            Text(label, style = Theme.type.body)
+            Text(label, style = Theme.type.body, color = tint ?: Theme.colors.ink)
             if (second != null) {
                 Text(
                     second,
@@ -1471,7 +1257,108 @@ fun SettingsRow(
             }
             if (problem != null) Text(problem, style = Theme.type.label, color = Theme.colors.danger)
         }
-        control()
+        if (value != null) {
+            Text(
+                value,
+                Modifier.widthIn(max = Theme.size.value),
+                style = Theme.type.step,
+                color = Theme.colors.secondary,
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (control != null) {
+            control()
+        } else if (onClick != null && !danger && !action) {
+            Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(Theme.size.stepIcon), tint = Theme.colors.tertiary)
+        }
+    }
+}
+
+/** What stands at the end of a row in place of its chevron. */
+@Composable
+fun EndIcon(@DrawableRes icon: Int, tint: Color = Theme.colors.tertiary) {
+    Icon(painterResource(icon), null, Modifier.size(Theme.size.stepIcon), tint = tint)
+}
+
+/** A setting that is on or off; the whole row switches it. */
+@Composable
+fun SwitchRow(
+    label: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    @DrawableRes icon: Int? = null,
+    second: String? = null,
+    enabled: Boolean = true,
+    leading: (@Composable () -> Unit)? = null,
+) {
+    val haptics = LocalHapticFeedback.current
+    SettingsRow(
+        label,
+        Modifier.toggleable(checked, enabled = enabled, role = Role.Switch) {
+            haptics.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+            onChange(it)
+        },
+        icon = icon,
+        second = second,
+        enabled = enabled,
+        leading = leading,
+    ) { Toggle(checked) }
+}
+
+/** One of several to choose from in a card; the chosen one has a check. */
+@Composable
+fun ChoiceRow(
+    label: String,
+    chosen: Boolean,
+    onChoose: () -> Unit,
+    second: String? = null,
+    leading: (@Composable () -> Unit)? = null,
+) {
+    SettingsRow(label, Modifier.selectable(chosen, role = Role.RadioButton, onClick = onChoose), second = second, leading = leading) {
+        if (chosen) Icon(painterResource(R.drawable.ic_check), null, Modifier.size(Theme.size.rowIcon), tint = Theme.colors.accent)
+    }
+}
+
+/**
+ * Something over the lower part of the screen, pulled away with a finger: a
+ * step, an agent's modes, a server's key. [title] stands on top.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LowerSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    if (LocalLocked.current) return
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
+        shape = RoundedCornerShape(topStart = Theme.radius.panel, topEnd = Theme.radius.panel),
+        containerColor = Theme.colors.raised,
+        contentColor = Theme.colors.ink,
+        tonalElevation = Theme.size.none,
+        dragHandle = {
+            Box(
+                Modifier
+                    .padding(top = Theme.space.x8, bottom = Theme.space.x4)
+                    .size(Theme.size.handle, Theme.size.handleHeight)
+                    .background(Theme.colors.fillPressed, Round),
+            )
+        },
+        content = content,
+    )
+}
+
+/** What a [LowerSheet] is about, led by its icon; what can be done with it stands at the right. */
+@Composable
+fun SheetTitle(title: String, leading: (@Composable () -> Unit)? = null, trailing: @Composable RowScope.() -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = Theme.size.button).padding(start = Theme.space.x16, end = Theme.space.x6),
+        horizontalArrangement = Arrangement.spacedBy(Theme.space.x10),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        leading?.invoke()
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = Theme.type.barTitle)
+        Row(content = trailing)
     }
 }
 
@@ -1491,15 +1378,16 @@ fun Sheet(
     buttons: @Composable RowScope.() -> Unit,
     content: (@Composable () -> Unit)? = null,
 ) {
+    if (LocalLocked.current) return
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = !flush)) {
-        val shape = RoundedCornerShape(Theme.radius.sheet)
+        val shape = RoundedCornerShape(Theme.radius.panel)
         val sides = Modifier.padding(horizontal = Theme.space.x20)
         Column(
             Modifier
                 .then(if (flush) Modifier.padding(horizontal = Theme.space.x16) else Modifier)
                 .widthIn(max = Theme.size.sheet)
                 .clip(shape)
-                .background(Theme.colors.background)
+                .background(Theme.colors.raised)
                 .border(Theme.size.line, Theme.colors.line, shape)
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = Theme.space.x20),
@@ -1513,7 +1401,7 @@ fun Sheet(
     }
 }
 
-/** Asks before something is ended or deleted. The only place the button that does it is red. */
+/** Asks before something is ended or deleted. */
 @Composable
 fun ConfirmDialog(
     title: String,
@@ -1661,30 +1549,22 @@ fun SearchBar(search: Search, placeholder: String) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val total = search.total
-    Bar(
-        startPadding = Theme.space.x4,
-        actions = {
-            IconAction(
-                R.drawable.ic_chevron_up,
-                stringResource(R.string.search_previous),
-                search::previous,
-                enabled = total > 0,
-            )
-            IconAction(
-                R.drawable.ic_chevron_down,
-                stringResource(R.string.search_next),
-                search::next,
-                enabled = total > 0,
-            )
-        },
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .heightIn(min = Theme.size.topBar)
+            .padding(horizontal = Theme.space.x8, vertical = Theme.space.x6),
+        horizontalArrangement = Arrangement.spacedBy(Theme.space.x4),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconAction(R.drawable.ic_back, stringResource(R.string.search_close), search::close)
+        IconAction(R.drawable.ic_arrow_left, stringResource(R.string.search_close), search::close)
         Row(
             Modifier
                 .weight(1f)
-                .heightIn(min = Theme.size.searchField)
-                .border(Theme.size.line, colors.line, Control)
-                .padding(horizontal = Theme.space.x14),
+                .heightIn(min = Theme.size.field)
+                .background(colors.fill, FieldShape)
+                .padding(horizontal = Theme.space.x12),
             horizontalArrangement = Arrangement.spacedBy(Theme.space.x8),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1696,7 +1576,7 @@ fun SearchBar(search: Search, placeholder: String) {
                 // From the newest match, the keyboard's own button goes further back.
                 onKeyboardAction = { search.previous() },
                 lineLimits = TextFieldLineLimits.SingleLine,
-                cursorBrush = SolidColor(colors.ink),
+                cursorBrush = SolidColor(colors.accent),
                 decorator = TextFieldDecorator { inner ->
                     Box {
                         if (state.text.isEmpty()) {
@@ -1725,5 +1605,7 @@ fun SearchBar(search: Search, placeholder: String) {
                 )
             }
         }
+        IconAction(R.drawable.ic_chevron_up, stringResource(R.string.search_previous), search::previous, enabled = total > 0)
+        IconAction(R.drawable.ic_chevron_down, stringResource(R.string.search_next), search::next, enabled = total > 0)
     }
 }

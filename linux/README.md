@@ -1,141 +1,98 @@
 # Miniphant for Linux
 
-The desktop app for Linux: the same screens and behaviour as the Mac app,
-in the same black-and-white design, on GTK. This file is the design; what
-was built and tried is at the end.
+The desktop app for Linux: the coding agents and shells of every paired
+machine in one window, worked from the keyboard, with the same keys and the
+same configuration file as the Mac app. This file is the design; what was
+tried is at the end.
 
 ## Decisions
 
 | Area | Decision | Why, and what else was weighed |
 | --- | --- | --- |
-| Toolkit | GTK 4 with libadwaita, through gtk4-rs (`gtk4` 0.11, `libadwaita` 0.9, built against GTK 4.18 and libadwaita 1.7 as in Debian 13). | The app is Rust like the hub, so it uses `crates/mphant-client` directly: no UniFFI layer, the same `Client` and `Observer` the FFI wraps. GTK is the toolkit of GNOME and works on every other desktop; libadwaita brings the adaptive dialogs, the colour scheme switch and a CSS variable for every colour it draws, which this app sets to its own two inks. Qt has no maintained Rust binding of the same depth; a web view would leave the terminal without a native widget. |
-| Look | One stylesheet (`src/style.css`) over every piece, and two short ones for the colours of each theme (`light.css`, `dark.css`). The pieces are the Mac app's: rows, tabs on a fill pill, pill buttons (one primary per view), cards, wells, the composer pill, the attention dot, the spinner. | Black on white or white on black; orange only as the attention dot, red only for what failed or what ends something. libadwaita's accent, selection, focus and card colours are set to the ink and its fills, so no blue appears anywhere. The font is the desktop's (`gtk-font-name`); the sizes and line heights are the Mac app's. |
-| Terminal | VTE 2.91 for GTK 4 (`vte4` 0.10, VTE 0.80), running `herdr agent attach <pane>` for a session on this machine, with herdr's socket from the hub. Its own search covers the scrollback. | libghostty is what the Mac app embeds, but on Linux it is not a widget today: `libghostty-vt` 1.0 (November 2026) is the terminal engine without a renderer, and Ghostty's GTK surface is part of the Ghostty application, not a library. A widget on top of `libghostty-vt` would mean writing the rendering, input, selection and accessibility that VTE has. Revisit when a GTK widget built on it exists. |
-| Sessions elsewhere | The hub's view, as on the Mac: the terminal's text read once a second, a composer and the answer keys. | The same as the Mac app does for a machine that is not this one. |
-| Notifications | `GNotification` through `GApplication`: GIO sends it through the notification portal in a Flatpak, and to the desktop's notification server otherwise. An approval's notification carries Allow and Deny. | One API for both; no libnotify. A notification that names something on screen in the focused window is not sent. |
-| Keyring | Pairing links (credentials) go to the Secret Service through `oo7`, which uses the secret portal inside a Flatpak and GNOME Keyring or KWallet over D-Bus outside one. The list of machines and the settings are a JSON file in `$XDG_CONFIG_HOME/miniphant`. | The Mac app keeps links in the Keychain for the same reason. `oo7` is pure Rust, which keeps libsecret out of the build. |
-| Calls | PulseAudio's simple API (`libpulse-simple`): one stream records and one plays raw audio at 24 kHz, mono, 16-bit little-endian, the hub's format, so neither side resamples; the sound server does it. PipeWire serves that API through `pipewire-pulse`, which every current desktop runs. | A sound server converts rates and devices itself. ALSA directly would need resampling here; the PipeWire API would tie the app to PipeWire. |
-| Packaging | A Flatpak (`dev.miniphant.Miniphant.yml`, GNOME 51 runtime, VTE built in the manifest), without the hub: the hub runs the agents of its machine as a service of its own and is installed by `packaging/install.sh`. Inside the sandbox herdr and `mphd` run on the host through `flatpak-spawn --host` (`src/host.rs`), so the terminal of a local session is the host's and the app pairs with the host's hub. | Flatpak is how GTK apps reach every distribution, with the portals for notifications and secrets. An AppImage would have to carry GTK, libadwaita and VTE and still depend on the host's GLib. |
+| Toolkit | GTK 4 with libadwaita, through gtk4-rs (`gtk4` 0.11, `libadwaita` 0.9, built against GTK 4.18 and libadwaita 1.7 as in Debian 13). | The app is Rust like the hub, so it uses the crates it shares with the Mac app directly, without UniFFI: `mphant-desk` for windows, keys, commands and pickers, `mphant-client` for the connection, `mphant-render` for formulas and SVG. GTK is the toolkit of GNOME and works on every other desktop. Qt has no maintained Rust binding of the same depth; a web view would leave the terminal without a native widget. |
+| Who decides | `mphant_desk::Desk`. The app hands it every key, click and piece of news (`src/app.rs`), draws what `Desk::shown` says and carries out the effects it asks for (`src/app/effects.rs`). | Both apps behave alike, and what a key means is tested without a display. |
+| Terminal | VTE 2.91 for GTK 4 (`vte4` 0.10, VTE 0.80) as a screen only: no program runs in it. It is fed what the hub sends (`src/terminal.rs`), is always as large as the hub says the terminal is, and what is typed goes back to the hub. | libghostty is what the Mac app embeds, but on Linux it is not a widget: `libghostty-vt` is the terminal engine without a renderer. Revisit when a GTK widget built on it exists. |
+| Keys to a program | Written by `mphant_term::keys`, not by VTE. | VTE does not know the kitty keyboard protocol, by which agents tell Shift+Enter from Enter. |
+| Input methods | One `GtkIMMulticontext` of the app's own (`src/input.rs`), off while an agent's text field is in Normal mode and wherever the app has the keyboard. | VTE's own cannot be switched off, nor asked whether it composes. On Wayland an input method gets the keys before the app does, so Normal mode only works with it off. Keys are read on a Latin layout: one the user has, or else the US one. |
+| Conversation | The app's own field for every agent (`src/desk/talk.rs`), a native text view with the desk's Vim keys over it. What the agent opens itself is its real terminal, the same VTE widget clipped to those rows (`Clip` in `src/panes.rs`), in a popup over the conversation. | One field in the app's design, whatever the agent's looks like, with nothing of the agent's lost. The terminal has the size of the popup's inside, so a popup never cuts a row. |
+| Colours | The terminal's theme, from Ghostty's configuration (`src/ghostty.rs`) or the app's own; `mphant_desk::palette` makes the app's colours from it, and `src/desk/theme.rs` sets them as variables of the stylesheets. | Panels and terminals are one, with any theme (`docs/visual-design.md`). libadwaita's own colours are set to the same variables. |
+| Icons | One family, `design/icons`, written into `data/icons` as outlines by `design/icons/build.py` and drawn by `src/desk/icon.rs` in the colour of the text beside them. `build.rs` puts them into the program. | The agents' marks and the lines are the same in every Miniphant app. An icon theme's icons would be others on every desktop. |
+| Notifications | `GNotification` through `GApplication`: GIO sends it through the notification portal in a Flatpak, and to the desktop's notification server otherwise. | One API for both. What is on screen in the focused window is not announced. |
+| Sounds | `GtkMediaFile`, for the files the configuration names. | GTK plays them through GStreamer, which the GNOME runtime and every distribution's GTK have; no sound library of our own. |
+| Keyring | The logins of the machines and the key this computer is known by (credentials) go to the Secret Service through `oo7`, which uses the secret portal inside a Flatpak and GNOME Keyring or KWallet over D-Bus outside one. The list of machines and the state of the window are `app.json` beside the configuration file. | `oo7` is pure Rust, which keeps libsecret out of the build. |
+| Other machines | `mphant-client` finds the way to them (`docs/relay.md`), looks for those nearby and runs the system's `ssh`; `src/app/adding.rs` carries out what the desk asks for on the way. What `ssh` needs a person for runs in a shell on this computer that ends once it is through. | No address, port or firewall rule to type, and the user's own SSH configuration, keys and agent. mDNS is spoken by the app itself, so neither Avahi nor a permission is needed. |
+| Packaging | A Flatpak (`dev.miniphant.Miniphant.yml`, GNOME 51 runtime, VTE built in the manifest), without the hub, which `packaging/install.sh` installs. `mphd` of this computer runs on the host through `flatpak-spawn --host` (`src/host.rs`), to be let in and to choose its relay. | An AppImage would have to carry GTK, libadwaita and VTE and still depend on the host's GLib. |
 
-## Layout and behaviour
+## The window
 
-As the Mac app (`macos/`, `design/app/mac.html`):
+- **Sidebar**: New session, a row like the others, then every session under
+  its machine (named only when there are several), with its agent's mark in
+  front, what the agent does or asks on a second line, and one sign at the
+  end: the spinner while it works, the orange dot while it waits for you, a
+  dot in ink when it finished unseen, and else its age. Ctrl and a click
+  open a session beside the window with the keyboard. At the bottom the
+  agents' usage and the settings.
+- **Windows**: a session's terminal, its conversation, its steps alone
+  (Execution), a folder, a file, the changes, the keys. Lines between them
+  can be dragged. With several windows each has a head that names what it
+  shows; the one with the keyboard has a line in the accent colour. Above
+  them the tabs, or with one tab what the window with the keyboard shows.
+- **Steps**: a line for each, with its icon, what it worked on, the lines it
+  added and removed and how long it took. Return or a click opens what went
+  in and came out below it: the lines that matter, then all of them.
+- **Questions**: an agent's question or approval is a card over the text
+  field, answered with a digit, Return or a click, or in your own words.
+- **Status line**: the mode on its own colour, the session, what is shown or
+  the branch with its changes, keys typed so far, how many sessions wait,
+  and the place in a text.
+- **Settings**: General (theme, colours, the configuration file and what is
+  wrong in it), Machines (how each is reached, check, name, remove, and
+  whether others nearby see this computer), Devices (what may reach the
+  machines, on all of them), Relay (of the hub on this computer), About.
+- **A phone or computer is let in** with a code to scan, or its link. Once
+  it is there, the app asks whether it gets the other machines too. While there is no phone, a row in the
+  sidebar opens that sheet.
+- **A machine is added** in a picker: those nearby, where both screens show
+  the same six digits, the hosts of `~/.ssh/config`, or a link, pasted or
+  opened with the app (`miniphant mphant://pair/…`), which waits for Return.
+  A machine is known by its hub's certificate, never by its name. The hub on
+  this computer takes one button. A machine that wants in here is a card over everything.
 
-- **Sidebar**: the `+` menu (New bot, Add machine), the tabs Sessions, Bots
-  and Inbox (with the dot when something waits), the chosen tab's list
-  grouped by machine when there are several, and Settings at the bottom.
-  A row has a name, a second line and one mark: the spinner while working,
-  the dot while waiting for you, a dot in ink for a finished session not
-  yet seen.
-- **Session**: the real terminal for a session on this machine; the hub's
-  view, a composer and the answer keys for any other. Ctrl+F searches.
-  When the hub reads the session's conversation (`Session.chat`, protocol
-  2), Chat and Terminal switch between that view and the conversation,
-  drawn as a bot's chat is (Terminal first, as on the Mac). While the agent
-  waits for an answer, the end of its terminal and the answer keys stand
-  over the composer (#28).
-- **New bot** (#35): what do you want help with (the hub's roles, then
-  Something else in a few words, and Blank last for the form), the role's
-  connectors with Add, what it will do by itself with a switch each, and
-  Start: the hub makes the bot, chooses what answers and has it do its
-  first thing, and its chat opens on it. Only where nothing on the machine
-  can answer does it list the engines and what each needs.
-- **Bot**: the header with the title and what it does next by itself,
-  Call, the bot's page and the menu (New conversation, Export, Remove);
-  neither the row nor the header names an engine. The page says what it
-  knows about you, what it does by itself, what it may touch (a switch per
-  connector, Add for one the machine lacks), its instructions, and under
-  More what answers, its folder, Export and Remove. The conversation in one
-  column: your message in a fill bubble, the bot's Markdown, tool steps as
-  quiet lines, "Now answered by …" as a centred quiet line (#12), a problem
-  with Try again, Add key, Change engine and Details (#8), approvals as
-  cards with Deny and Allow, and the composer, whose round button sends or
-  stops. Ctrl+F searches the conversation (#13).
-- **Connectors** (#17): Settings › Connectors per machine, those in use
-  first with what each still needs, then the rest of the catalogue. A
-  connector's sheet adds it, stores its keys in the machine's vault, signs
-  in (the browser opens here; for a machine elsewhere the app takes the
-  browser's way back on the same port and hands it to the hub, or the
-  address is pasted), checks it and removes it, optionally forgetting its
-  keys and sign-in. The bot form chooses what a bot may use. A read-only
-  device sees the list only.
-- **Export, import, memory** (#21): a bot's page has What it remembers (its
-  `MEMORY.md`, read and saved whole) and Export (a save dialog, then the
-  archive in pieces with a progress bar); `+` has Import bot (an open
-  dialog, the machine, an optional new name, Replace, and the hub's trust
-  question with Trust and import); Settings › General › About you edits
-  each hub's `USER.md`.
-- **Seen elsewhere** (#33): a chat on screen at its end with the window
-  in front tells the hub (`Seen`), an opened notice or one shown in its
-  bot's chat too (`SeenNotice`); what other devices saw withdraws the
-  reply and notice notifications here.
-- **A bot's browser** (#44): while it is open (`Bot.browser`), the bot's
-  header has Watch, which puts the browser's pictures above the
-  conversation, each confirmed once painted; leaving the chat stops them.
-  Take over (control devices) gives the picture the pointer, the wheel and
-  the keyboard (text through the input method, Ctrl+V types the
-  clipboard) in the picture's pixels, and an address field; Hand back, or
-  leaving, gives it back. The bot's page has Sign in to a site for this
-  bot (a take-over that opens the browser) and Forget this browser.
-  Browser approvals show the page, the element and the form's values, with
-  Watch. A hub too old for it refuses, and the view says so.
-- **Inbox**: approvals and sessions waiting for an answer, as cards.
-- **Settings**: General (theme: follow the system, light or dark;
-  machines), Voice (the speech-to-speech model of a machine), Devices (what
-  this computer is paired with, and pairing a phone with a hub on this
-  computer).
-- **Pairing**: a `mphant://` link pasted into the Add machine dialog, or
-  opened with the app (`miniphant mphant://…`).
+Keys and commands are the desk's: `docs/keys.md`. Beside them a terminal
+keeps what terminals on Linux have: Ctrl+Shift+C and Ctrl+Shift+V for the
+clipboard, Shift+PageUp and Shift+PageDown for the scrollback, Ctrl and a
+click on a link. When Ghostty is installed or configured, its keys for
+splits work everywhere, its defaults and the user's own, and its colours and
+font are the app's.
+
+The configuration file is `~/.config/miniphant/config.toml`; it is read
+again whenever it changes.
 
 ## Building and trying
 
 ```sh
 cd linux
-cargo build --release            # needs GTK 4.18, libadwaita 1.7, VTE 0.80 (gtk4), libpulse
+cargo build --release            # needs GTK 4.18, libadwaita 1.7, VTE 0.80 (gtk4)
 target/release/miniphant
 ```
 
-Debian and Ubuntu: `libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev
-libpulse-dev`.
+Debian and Ubuntu: `libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev`, and
+`libgtk-4-media-gstreamer gstreamer1.0-plugins-good` to hear sounds.
 
-## Tried, and not yet
+Without a Linux desktop, in a container:
 
-Built and run in Debian 13 containers on arm64 (`test/Dockerfile`), under
-Xvfb at twice the window's size: `test/session.sh` makes the desktop
-session (session bus, unlocked GNOME Keyring, accessibility bus, the
-portals, `test/notifications.py` as the notification server, PulseAudio
-with null sinks for a speaker and a microphone), `test/drive.py` presses
-controls through AT-SPI, and `test/scene.sh` fills a hub started by
-`packaging/linux/test/try.sh` with sessions, bots, an approval, problems,
-a change of engine and a scripted voice model. Tried that way:
+```sh
+just linux-check                          # format, clippy, tests
+linux/test/container.sh cargo build       # or any command, in linux/
+linux/test/container.sh test/scene.sh     # screenshots in linux/target/scene
+docker volume rm miniphant-linux-target; docker rmi miniphant-linux
+```
 
-- pairing with the hub on this computer from the first screen, and with a
-  hub elsewhere through Add machine, submitted with Return or the Add
-  button;
-- a session's conversation under Chat (#28), against a stand-in herdr
-  serving a recorded omp transcript: the history, a blocked step with the
-  terminal's question and the keys, the answer by a key, a prompt from the
-  composer, the spinner while the session works and the reply as it is
-  written;
-- Memory and About you read and saved, a bot exported to a file, and an
-  archive whose engine is an outside address imported after the trust
-  question (#21);
-- the real terminal of a local session (VTE attached through
-  `herdr agent attach`; it takes the keyboard when it comes on screen,
-  and typing reaches the agent), and the hub's view of a remote session;
-- a bot's chat with Markdown, tool steps and an approval card, the inbox,
-  the settings pages, the dialogs, light and dark;
-- the `+` and `…` menus, whose items are pressed by their names through
-  AT-SPI, as a screen reader would;
-- notifications: an approval with Deny and Allow (Allow on the
-  notification sends the mail), a bot's reply, a session waiting for an
-  answer;
-- search in a conversation, a terminal and a remote session's text;
-- a call: Listening while the microphone is heard, Speaking while the
-  voice model's audio plays, Working while the bot's engine does what the
-  call handed over, and End;
-- the Flatpak (see `docs/packaging.md`).
-
-Not done yet: a call with a real microphone and a real voice model, and
-the x86_64 Flatpak on an x86_64 computer (it has only run under
-emulation, see `docs/packaging.md`).
+`test/session.sh` makes a desktop session (session bus, unlocked GNOME
+Keyring, accessibility bus, `test/notifications.py` as the notification
+server, a silent speaker, Xvfb), `test/hub.sh` a hub with a stand-in for
+Claude Code (`test/claude.py`), and `test/scene.sh` goes through the app
+with the keyboard, checks what reached the agent and what the app says to a
+screen reader (`test/drive.py`), and photographs it: in the light theme, or
+`test/scene.sh dark`, or `test/scene.sh tokyo` with the colours of a Ghostty
+configuration.

@@ -20,10 +20,7 @@ repo=$(dirname "$here")
 . "$repo/scripts/cargo-target.sh"
 cd "$here"
 android=$(pwd)
-# shellcheck disable=SC2154 # cargo_target is set by the sourced file
-target_dir=$cargo_target
 jni_libs="$android/app/src/main/jniLibs"
-bindings="$android/app/src/bindings/kotlin"
 
 # Homebrew keeps rustup out of PATH because it conflicts with its own Rust,
 # which has no Android targets.
@@ -36,14 +33,10 @@ command -v rustup >/dev/null || {
 }
 
 if [ -z "${ANDROID_HOME:-}" ]; then
-    for sdk in "$HOME/Library/Android/sdk" "$HOME/Android/Sdk" \
-        /opt/homebrew/share/android-commandlinetools; do
-        if [ -d "$sdk/ndk" ]; then
-            ANDROID_HOME=$sdk
-            break
-        fi
-    done
-    [ -n "${ANDROID_HOME:-}" ] || {
+    # shellcheck source=find-sdk.sh
+    # shellcheck disable=SC1091
+    . "$android/find-sdk.sh"
+    ANDROID_HOME=$(find_sdk ndk) || {
         echo "build-rust.sh: set ANDROID_HOME to an Android SDK that has an NDK" >&2
         exit 1
     }
@@ -61,27 +54,23 @@ PATH="$(dirname "$(rustup which --toolchain stable cargo)"):$PATH"
 export PATH
 
 # The .so files are replaced as a set so a dropped ABI cannot linger.
-rm -rf "$jni_libs" "$bindings"
+rm -rf "$jni_libs"
 
 ndk_targets=""
 for abi in $abis; do
     ndk_targets="$ndk_targets --target $abi"
 done
+# Optimised as a whole and for size: a third smaller than cargo's release build.
+export CARGO_PROFILE_RELEASE_STRIP=symbols CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
+    CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 # shellcheck disable=SC2086
-CARGO_PROFILE_RELEASE_STRIP=symbols cargo ndk $ndk_targets --platform "$min_sdk" \
+cargo ndk $ndk_targets --platform "$min_sdk" \
     --output-dir "$jni_libs" \
-    build --manifest-path "$repo/Cargo.toml" --package mphant-ffi --release
+    build --manifest-path "$repo/Cargo.toml" --package mphant-ffi \
+    --no-default-features --features mobile --release
 
-# uniffi-bindgen reads the interface from a library's symbol table, which the
-# stripped Android libraries no longer have; a host build of the same sources
-# stands in for them.
-cd "$repo"
-cargo build --package mphant-ffi
-case "$(uname -s)" in
-Darwin) host_lib=$target_dir/debug/libmphant_ffi.dylib ;;
-*) host_lib=$target_dir/debug/libmphant_ffi.so ;;
-esac
-cargo run --package mphant-ffi --bin uniffi-bindgen -- generate "$host_lib" \
-    --language kotlin --no-format \
-    --config "$android/uniffi.toml" \
-    --out-dir "$bindings"
+# iroh also builds as a library of its own, twice, which is copied along; the
+# client core holds what it needs of them.
+find "$jni_libs" -name '*.so' ! -name libmphant_ffi.so -delete
+
+"$android/build-bindings.sh"

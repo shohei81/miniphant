@@ -4,36 +4,65 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
-# The gate to pass before every push: every check below; stops at the first failure.
-check: rust-check linux-check scripts-test relay-test apple-test
+# The gate to pass before every push: every check below that this system can
+# run, which on a Mac is all of them. Stops at the first failure; at the end
+# one line per part says how long it took.
+[doc("Run every check: the gate before a push.")]
+check:
+    @scripts/check.sh "{{just_executable()}}" {{checks}}
+
+checks := "rust-check scripts-test icons-check android-check linux-check" + if os() == "macos" { " apple-test ios-check mac-check" } else { "" }
 
 # Format, lint and test the Rust workspace.
-rust-check:
+rust-check: && feature-check
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --workspace
 
-# Check the Linux app (its own Cargo workspace): formatting everywhere; lint
-# only on Linux with the GTK 4.18, libadwaita 1.7, VTE and libpulse headers;
-# tests there too, given a display or xvfb-run (one test starts GTK).
+# Lint the client core as the apps build it: the desktop's features alone, the
+# phones' alone, and the terminal's screen without the host of terminals. The
+# workspace builds all of them together, which hides what one lacks.
+[doc("Lint the client core with each app's features alone.")]
+feature-check:
+    cargo clippy --locked -p mphant-ffi --no-default-features --features desktop --lib -- -D warnings
+    cargo clippy --locked -p mphant-ffi --no-default-features --features mobile --lib -- -D warnings
+    cargo clippy --locked -p mphant-term --no-default-features --lib -- -D warnings
+
+# Check the Linux app (its own Cargo workspace): formatting, lint and tests.
+# On Linux with the GTK 4.18, libadwaita 1.7 and VTE headers, and a display
+# or xvfb-run for the tests; without them formatting alone. On a Mac in a
+# container, for which Docker Desktop runs as long as needed.
+[doc("Format, lint and test the Linux app; on a Mac in a container.")]
 linux-check:
     #!/usr/bin/env bash
     set -euo pipefail
-    cd linux
-    cargo fmt --all --check
-    if [[ "$(uname -s)" == Linux ]] && command -v pkg-config >/dev/null \
-        && pkg-config --exists 'gtk4 >= 4.18' 'libadwaita-1 >= 1.7' vte-2.91-gtk4 libpulse; then
-        cargo clippy --all-targets -- -D warnings
-        if [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]]; then
-            cargo test
-        elif command -v xvfb-run >/dev/null; then
-            xvfb-run -a cargo test
-        else
-            echo "linux-check: skipping tests of linux/ (they need a display or xvfb-run)"
-        fi
-    else
-        echo "linux-check: skipping clippy and tests of linux/ (they need Linux with GTK 4.18, libadwaita 1.7, VTE and libpulse)"
+    if [[ "$(uname -s)" != Linux ]]; then
+        exec linux/test/container.sh
     fi
+    if ! command -v pkg-config >/dev/null \
+        || ! pkg-config --exists 'gtk4 >= 4.18' 'libadwaita-1 >= 1.7' vte-2.91-gtk4; then
+        (cd linux && cargo fmt --all --check)
+        echo "linux-check: skipping clippy and tests of linux/ (they need GTK 4.18, libadwaita 1.7 and VTE)"
+        echo "linux-check: linux/test/container.sh runs them in a container"
+    else
+        linux/test/check.sh
+    fi
+
+# Build the Mac app without a bundle, and run its tests; Command Line Tools suffice.
+mac-check:
+    macos/check.sh
+
+# Test, lint and build the Android app without its native libraries; needs a JDK and an Android SDK.
+android-check:
+    android/check.sh
+
+# Check the iOS app without Xcode: types, strings, and the unit tests in a Mac Catalyst process.
+ios-check:
+    ios/typecheck.sh --test
+
+# Compare what the apps have of the icons with design/icons.
+icons-check:
+    python3 design/icons/build.py --check
 
 # Run every scripts/*.test.sh.
 scripts-test:
@@ -44,16 +73,12 @@ scripts-test:
         "$t"
     done
 
-# Test the relay; installs its packages first when node_modules is missing or
-# older than package-lock.json.
-relay-test:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    cd relay
-    if [[ ! -f node_modules/.package-lock.json || package-lock.json -nt node_modules/.package-lock.json ]]; then
-        npm ci
-    fi
-    npm test
+# Look for known vulnerabilities in the crates both workspaces lock (deny.toml).
+# Not part of check: it needs the network, and fails without a change of ours.
+[doc("Look for known vulnerabilities in the crates we use; needs cargo-deny and the network.")]
+advisories:
+    cargo deny --locked --all-features check advisories
+    cargo deny --locked --all-features --manifest-path linux/Cargo.toml --config deny.toml check advisories
 
 # Format the Rust workspace and the Linux app.
 fmt:
@@ -61,26 +86,10 @@ fmt:
     cd linux && cargo fmt --all
 
 # Test the Swift rules the macOS and iOS apps share; Command Line Tools suffice.
-# Skipped, with a note, off macOS.
 apple-test:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if [[ "$(uname -s)" != Darwin ]]; then
-        echo "apple-test: skipped, the apple package needs macOS"
-        exit 0
-    fi
-    cd apple
-    # With the Command Line Tools alone, swift test does not always find the
-    # Swift Testing macros; name their folder then. Xcode finds them itself.
-    flags=()
-    swift_bin="$(dirname "$(xcrun --find swift)")"
-    plugins="$swift_bin/../lib/swift/host/plugins/testing"
-    if [[ "$swift_bin" == /Library/Developer/CommandLineTools/* && -d "$plugins" ]]; then
-        flags=(-Xswiftc -plugin-path -Xswiftc "$plugins")
-    fi
-    swift test ${flags[@]+"${flags[@]}"}
+    cd apple && ../scripts/swift-test.sh
 
-# Type-check the iOS app against Mac Catalyst, without Xcode (see ios/typecheck.sh).
+# Only the types and strings of ios-check, which is quicker.
 ios-typecheck:
     ios/typecheck.sh
 

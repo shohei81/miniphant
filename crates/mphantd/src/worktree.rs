@@ -3,7 +3,7 @@
 //! index or its refs; a snapshot only adds objects to the repository, as
 //! `git stash create` does.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, bail};
 use mphant_protocol::{
-    DiffTurn, FileBody, FileDiff, FileEntry, FileKind, Hunk, MAX_FILE_BYTES, MAX_FOLDER_ENTRIES,
+    Changes, DiffTurn, FileBody, FileDiff, FileEntry, FileKind, Hunk, MAX_FILE_BYTES,
+    MAX_FOLDER_ENTRIES,
 };
 
 /// How much of a diff is read; the files past it read as too large.
@@ -53,6 +54,156 @@ pub fn inside(cwd: &str, path: &str) -> Result<PathBuf> {
     Ok(target)
 }
 
+/// What a device may read by path.
+#[derive(Clone)]
+pub struct Reader {
+    /// The hub's own folder, with the keys that open this machine and others.
+    /// Nobody reads there.
+    hub: PathBuf,
+    user: PathBuf,
+    /// The system's folders for secrets, but for the user's own.
+    system: Vec<PathBuf>,
+    /// Without it a device sees the work and nothing beside it.
+    control: bool,
+}
+
+/// Where a system keeps what is nobody's work.
+const SYSTEM: [&str; 3] = ["/etc", "/root", "/var/root"];
+
+/// Where a Mac keeps the files of iCloud Drive and the like, which may be
+/// somebody's work, in the folder that is otherwise for settings.
+const CLOUD: [&str; 2] = ["Library/Mobile Documents", "Library/CloudStorage"];
+
+impl Reader {
+    pub fn new(hub: &Path, user: &Path, control: bool) -> Self {
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let user = real(user);
+        // Root's own home is a home like others.
+        let system = SYSTEM.iter().map(|folder| real(Path::new(folder)));
+        Self {
+            hub: real(hub),
+            system: system.filter(|folder| !user.starts_with(folder)).collect(),
+            user,
+            control,
+        }
+    }
+
+    /// The folder `cwd` of a session, links resolved, when its files may be
+    /// read.
+    pub fn root(&self, cwd: &str) -> Result<PathBuf> {
+        let root = inside(cwd, "")?;
+        self.not_the_hubs(&root)?;
+        if self.control {
+            return Ok(root);
+        }
+        if self.user.starts_with(&root) || self.hub.starts_with(&root) {
+            bail!(
+                "this device may only watch: it sees no files of a session that works in the home folder"
+            );
+        }
+        // `~/.ssh`, `~/.config/gh`, `~/Library`: where programs keep what
+        // they know.
+        let hidden = root.strip_prefix(&self.user).is_ok_and(|below| {
+            let first = below.as_os_str().as_encoded_bytes();
+            let library = cfg!(target_os = "macos")
+                && below.starts_with("Library")
+                && !CLOUD.iter().any(|cloud| below.starts_with(cloud));
+            first.starts_with(b".") || library
+        });
+        if hidden || self.system.iter().any(|folder| root.starts_with(folder)) {
+            bail!(
+                "this device may only watch: it sees no files of a session that works in a folder for settings"
+            );
+        }
+        if in_git(&root) {
+            bail!("this device may only watch: it sees nothing of git's own files");
+        }
+        Ok(root)
+    }
+
+    /// `path` in the session's folder `cwd`, as [`inside`] says.
+    pub fn path(&self, cwd: &str, path: &str) -> Result<PathBuf> {
+        let root = self.root(cwd)?;
+        let target = inside(cwd, path)?;
+        self.not_the_hubs(&target)?;
+        if !self.control {
+            // As they are left out where files are listed.
+            if in_git(&target) {
+                bail!("this device may only watch: it sees nothing of git's own files");
+            }
+            if is_ignored(&root, &target) {
+                bail!("this device may only watch: it sees no files that git ignores");
+            }
+        }
+        Ok(target)
+    }
+
+    /// The file at the absolute `path`, for a device that may read any.
+    pub fn anywhere(&self, path: &str) -> Result<PathBuf> {
+        if !self.control {
+            bail!("this device is paired read-only; it reads only files in the session's folder");
+        }
+        let target = Path::new(path)
+            .canonicalize()
+            .with_context(|| format!("cannot read `{path}`"))?;
+        // What devices put there themselves.
+        if !target.starts_with(self.hub.join("uploads")) {
+            self.not_the_hubs(&target)?;
+        }
+        Ok(target)
+    }
+
+    fn not_the_hubs(&self, path: &Path) -> Result<()> {
+        if self.is_hubs(path) {
+            bail!("the hub's own folder is read by nobody");
+        }
+        Ok(())
+    }
+
+    pub fn is_hubs(&self, path: &Path) -> bool {
+        path.starts_with(&self.hub)
+    }
+}
+
+fn in_git(path: &Path) -> bool {
+    path.components()
+        .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
+}
+
+fn in_repository(folder: &Path) -> bool {
+    folder.ancestors().any(|above| above.join(".git").exists())
+}
+
+/// Whether git ignores `target`, or a folder it is in, below `root`: by the
+/// rules of each repository on the way. So it is, too, where git cannot tell.
+fn is_ignored(root: &Path, target: &Path) -> bool {
+    let mut below = target;
+    let within = in_repository(root);
+    for folder in target.ancestors().skip(1) {
+        if !folder.starts_with(root) {
+            break;
+        }
+        let asked = match folder == root {
+            true => within,
+            false => folder.join(".git").exists(),
+        };
+        if !asked {
+            continue;
+        }
+        let status = git_in(folder)
+            .args(["check-ignore", "-q", "--"])
+            .arg(below)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if !status.is_ok_and(|status| status.code() == Some(1)) {
+            return true;
+        }
+        below = folder;
+    }
+    false
+}
+
 /// `~` or `~/...` as the user's home, which some sessions record instead of
 /// its path.
 fn expand_home(path: &str) -> PathBuf {
@@ -70,9 +221,9 @@ fn expand_home(path: &str) -> PathBuf {
 
 /// Lists the folder `path` in `cwd`, as [`mphant_protocol::Command::Files`]
 /// says, and whether it held more than was listed.
-pub fn list(cwd: &str, path: &str) -> Result<(Vec<FileEntry>, bool)> {
-    let root = inside(cwd, "")?;
-    let folder = inside(cwd, path)?;
+pub fn list(reader: &Reader, cwd: &str, path: &str) -> Result<(Vec<FileEntry>, bool)> {
+    let root = reader.root(cwd)?;
+    let folder = reader.path(cwd, path)?;
     if !folder.is_dir() {
         bail!("`{path}` is not a folder");
     }
@@ -108,7 +259,11 @@ pub fn list(cwd: &str, path: &str) -> Result<(Vec<FileEntry>, bool)> {
         };
         entries.push(FileEntry { name, kind, size });
     }
-    let ignored = ignored(&folder, &entries);
+    let ignored = match ignored(&folder, &entries) {
+        Some(ignored) => ignored,
+        None if reader.control || !in_repository(&folder) => HashSet::new(),
+        None => bail!("git cannot tell what it ignores here"),
+    };
     entries.retain(|e| !ignored.contains(&e.name));
     entries.sort_by(|a, b| {
         (a.kind != FileKind::Folder)
@@ -131,9 +286,9 @@ fn kind_of(path: &Path) -> (FileKind, Option<u64>) {
     }
 }
 
-/// The names among `entries` of `folder` that git ignores; none outside a
-/// repository.
-fn ignored(folder: &Path, entries: &[FileEntry]) -> std::collections::HashSet<String> {
+/// The names among `entries` of `folder` that git ignores. `None` when it
+/// cannot tell, as outside a repository.
+fn ignored(folder: &Path, entries: &[FileEntry]) -> Option<HashSet<String>> {
     let run = || -> Option<Vec<u8>> {
         let mut child = git_in(folder)
             .args(["check-ignore", "-z", "--stdin"])
@@ -151,19 +306,20 @@ fn ignored(folder: &Path, entries: &[FileEntry]) -> std::collections::HashSet<St
         let writer = std::thread::spawn(move || stdin.write_all(&names));
         let output = child.wait_with_output().ok()?;
         let _ = writer.join();
-        Some(output.stdout)
+        matches!(output.status.code(), Some(0 | 1)).then_some(output.stdout)
     };
-    run()
-        .unwrap_or_default()
-        .split(|b| *b == 0)
-        .filter(|name| !name.is_empty())
-        .map(|name| String::from_utf8_lossy(name).into_owned())
-        .collect()
+    let names = run()?;
+    let names = names.split(|b| *b == 0).filter(|name| !name.is_empty());
+    Some(
+        names
+            .map(|name| String::from_utf8_lossy(name).into_owned())
+            .collect(),
+    )
 }
 
 /// Reads the file `path` in `cwd`: its size and its text, or why not.
-pub fn read(cwd: &str, path: &str) -> Result<(u64, FileBody)> {
-    let file = inside(cwd, path)?;
+pub fn read(reader: &Reader, cwd: &str, path: &str) -> Result<(u64, FileBody)> {
+    let file = reader.path(cwd, path)?;
     let size = std::fs::metadata(&file)?.len();
     if !file.is_file() {
         bail!("`{path}` is not a file");
@@ -300,14 +456,35 @@ pub fn count(cwd: &str, from: &str, to: &str) -> Result<u32> {
     Ok(names.split('\0').filter(|n| !n.is_empty()).count() as u32)
 }
 
-/// What changed under `cwd` from the tree `from` to the tree `to`.
-pub fn diff(cwd: &str, from: &str, to: &str) -> Result<Vec<FileDiff>> {
+/// The files changed under `cwd` from the tree `from` to the tree `to`, with
+/// their counts and without their hunks.
+fn numstat(cwd: &str, from: &str, to: &str) -> Result<Vec<FileDiff>> {
     let numstat = git(
         cwd,
         None,
         &["diff", "--numstat", "-z", "-M", "--relative", from, to],
     )?;
-    let mut files = parse_numstat(&numstat);
+    Ok(parse_numstat(&numstat))
+}
+
+/// How much changed in `files`.
+pub fn sum(files: &[FileDiff]) -> Changes {
+    files.iter().fold(Changes::default(), |sum, file| Changes {
+        files: sum.files + 1,
+        added: sum.added.saturating_add(file.added),
+        removed: sum.removed.saturating_add(file.removed),
+    })
+}
+
+/// How much the working tree of `cwd` has changed against `HEAD`, when
+/// `tree` is its [`snapshot`].
+pub fn changes(cwd: &str, tree: &str) -> Result<Changes> {
+    Ok(sum(&numstat(cwd, &head(cwd)?, tree)?))
+}
+
+/// What changed under `cwd` from the tree `from` to the tree `to`.
+pub fn diff(cwd: &str, from: &str, to: &str) -> Result<Vec<FileDiff>> {
+    let mut files = numstat(cwd, from, to)?;
     let mut child = git_in(Path::new(cwd))
         .args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"])
         .args(["-M", "-U3", "--relative", from, to])
@@ -516,15 +693,14 @@ impl Turns {
     }
 }
 
-/// Whether an agent in herdr status `status` is in the middle of a turn: at
-/// work, or waiting on a question within it.
-pub fn in_turn(status: &str) -> bool {
-    matches!(status, "working" | "blocked")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A device with control, on a machine whose hub is elsewhere.
+    fn any() -> Reader {
+        Reader::new(Path::new("/no/hub"), Path::new("/no/home"), true)
+    }
 
     fn repo(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("mphd-worktree-{name}-{}", std::process::id()));
@@ -563,10 +739,104 @@ mod tests {
         }
         std::os::unix::fs::symlink("/etc", dir.join("out")).unwrap();
         assert!(inside(cwd, "out/hosts").is_err());
-        let (entries, _) = list(cwd, "").unwrap();
+        let (entries, _) = list(&any(), cwd, "").unwrap();
         let out = entries.iter().find(|e| e.name == "out").unwrap();
         assert_eq!(out.kind, FileKind::Link);
-        assert!(read(cwd, "out").is_err());
+        assert!(read(&any(), cwd, "out").is_err());
+    }
+
+    #[test]
+    fn nobody_reads_the_hubs_own_folder_and_all_may_what_was_uploaded() {
+        let user = repo("hubs");
+        write(&user, ".mphant/device-key", "key\n");
+        write(&user, ".mphant/uploads/a.png", "png\n");
+        write(&user, "notes.txt", "hi\n");
+        std::os::unix::fs::symlink(".mphant", user.join("way")).unwrap();
+        let hub = user.join(".mphant");
+        let reader = Reader::new(&hub, &user, true);
+        let cwd = user.to_str().unwrap();
+        assert!(read(&reader, cwd, "notes.txt").is_ok());
+        for path in [".mphant/device-key", "way/device-key", ".mphant"] {
+            assert!(reader.path(cwd, path).is_err(), "{path}");
+        }
+        assert!(reader.root(hub.to_str().unwrap()).is_err());
+        let absolute = |path: &str| reader.anywhere(hub.join(path).to_str().unwrap());
+        assert!(absolute("device-key").is_err());
+        assert!(absolute("uploads/../device-key").is_err());
+        assert!(absolute("uploads/a.png").is_ok());
+        std::fs::remove_dir_all(user).unwrap();
+    }
+
+    #[test]
+    fn a_device_that_may_only_watch_reads_what_is_listed_and_no_home() {
+        let user = std::env::temp_dir().join(format!("mphd-worktree-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&user);
+        let project = user.join("proj");
+        write(&project, ".gitignore", ".env\nbuild/\n");
+        git(project.to_str().unwrap(), None, &["init", "-q"]).unwrap();
+        write(&project, ".env", "SECRET=1\n");
+        write(&project, "src/main.rs", "fn main() {}\n");
+        // A repository of its own in what the outer one ignores.
+        write(&project, "build/dep/readme", "hi\n");
+        git(
+            project.join("build/dep").to_str().unwrap(),
+            None,
+            &["init", "-q"],
+        )
+        .unwrap();
+        write(&user, ".ssh/id_ed25519", "key\n");
+        std::os::unix::fs::symlink(".env", project.join("env")).unwrap();
+
+        let hub = user.join(".mphant");
+        let watch = Reader::new(&hub, &user, false);
+        let control = Reader::new(&hub, &user, true);
+        let cwd = project.to_str().unwrap();
+        assert!(read(&watch, cwd, "src/main.rs").is_ok());
+        for path in [
+            ".env",
+            "env",
+            ".git/config",
+            ".git",
+            "build",
+            "build/dep/readme",
+        ] {
+            assert!(watch.path(cwd, path).is_err(), "{path}");
+            assert!(control.path(cwd, path).is_ok(), "{path}");
+        }
+        assert!(list(&watch, cwd, "build").is_err());
+        for above in [&user, user.parent().unwrap()] {
+            assert!(watch.root(above.to_str().unwrap()).is_err());
+        }
+        assert!(
+            control
+                .path(user.to_str().unwrap(), ".ssh/id_ed25519")
+                .is_ok()
+        );
+        for secret in [user.join(".ssh"), "/etc".into(), "/etc/ssh".into()] {
+            let secret = secret.to_str().unwrap();
+            assert!(watch.root(secret).is_err(), "{secret}");
+            assert!(control.root(secret).is_ok(), "{secret}");
+        }
+        if cfg!(target_os = "macos") {
+            write(&user, "Library/Keychains/login", "key\n");
+            write(&user, "Library/Mobile Documents/proj/a.md", "hi\n");
+            let library = |folder: &str| user.join("Library").join(folder);
+            for secret in ["", "Keychains"] {
+                assert!(watch.root(library(secret).to_str().unwrap()).is_err());
+            }
+            let work = library("Mobile Documents/proj");
+            assert!(watch.root(work.to_str().unwrap()).is_ok());
+        }
+        // Root works in its own home, though that is one of the system's.
+        let root = Reader::new(&hub, Path::new("/etc"), false);
+        assert!(root.root("/etc/ssh").is_ok());
+
+        // A repository git cannot read hides everything.
+        write(&project, ".git/config", "[core\n");
+        assert!(watch.path(cwd, "src/main.rs").is_err());
+        assert!(list(&watch, cwd, "").is_err());
+        assert!(list(&control, cwd, "").is_ok());
+        std::fs::remove_dir_all(user).unwrap();
     }
 
     #[test]
@@ -578,7 +848,7 @@ mod tests {
         write(&dir, "run.log", "");
         write(&dir, "src/main.rs", "fn main() {}\n");
         write(&dir, "README.md", "hi\n");
-        let (entries, more) = list(cwd, "").unwrap();
+        let (entries, more) = list(&any(), cwd, "").unwrap();
         let names: Vec<_> = entries.iter().map(|e| (e.name.as_str(), e.kind)).collect();
         assert_eq!(
             names,
@@ -589,7 +859,7 @@ mod tests {
             ]
         );
         assert!(!more);
-        let (inner, _) = list(cwd, "src").unwrap();
+        let (inner, _) = list(&any(), cwd, "src").unwrap();
         assert_eq!(inner[0].size, Some(13));
     }
 
@@ -601,7 +871,7 @@ mod tests {
         std::fs::write(dir.join("b.bin"), [0x89, b'P', 0, 1]).unwrap();
         std::fs::write(dir.join("big"), vec![b'x'; MAX_FILE_BYTES as usize + 1]).unwrap();
         assert_eq!(
-            read(cwd, "a.txt").unwrap(),
+            read(&any(), cwd, "a.txt").unwrap(),
             (
                 7,
                 FileBody::Text {
@@ -609,9 +879,9 @@ mod tests {
                 }
             )
         );
-        assert_eq!(read(cwd, "b.bin").unwrap().1, FileBody::Binary);
-        assert_eq!(read(cwd, "big").unwrap().1, FileBody::TooLarge);
-        assert!(read(cwd, "").is_err());
+        assert_eq!(read(&any(), cwd, "b.bin").unwrap().1, FileBody::Binary);
+        assert_eq!(read(&any(), cwd, "big").unwrap().1, FileBody::TooLarge);
+        assert!(read(&any(), cwd, "").is_err());
     }
 
     #[test]
@@ -709,7 +979,7 @@ mod tests {
         std::fs::write(dir.join("a.txt"), "a").unwrap();
         std::fs::write(dir.join("sub/b.txt"), "b").unwrap();
         let cwd = dir.to_str().unwrap();
-        let (entries, _) = list(cwd, "").unwrap();
+        let (entries, _) = list(&any(), cwd, "").unwrap();
         let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["sub", "a.txt"]);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -723,7 +993,7 @@ mod tests {
         std::fs::write(dir.join("ok.txt"), "ok").unwrap();
         std::os::unix::fs::symlink(dir.join("missing"), dir.join("broken")).unwrap();
         let cwd = dir.to_str().unwrap();
-        let (entries, _) = list(cwd, "").unwrap();
+        let (entries, _) = list(&any(), cwd, "").unwrap();
         assert!(entries.iter().any(|e| e.name == "ok.txt"));
         let broken = entries.iter().find(|e| e.name == "broken").unwrap();
         assert_eq!(broken.kind, FileKind::Link);

@@ -1,0 +1,277 @@
+//! Every key press comes here first, before the widget with the keyboard:
+//! the desk says whether it is the app's.
+
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use gtk::prelude::*;
+use gtk::{gdk, glib};
+use mphant_desk::{Code, Key, Mode, WindowId};
+
+use super::App;
+use crate::input::Input;
+use crate::keys::Press;
+use crate::terminal::Terminal;
+
+/// The last key presses, by the numbers the desk knows them by: it may hand
+/// some back for the terminal.
+#[derive(Default)]
+pub(super) struct Held {
+    last: u64,
+    presses: VecDeque<(u64, Press)>,
+}
+
+impl Held {
+    /// The desk holds a few keys for a moment, never this many.
+    const MOST: usize = 64;
+
+    fn put(&mut self, press: Press) -> u64 {
+        self.last += 1;
+        if self.presses.len() == Self::MOST {
+            self.presses.pop_front();
+        }
+        self.presses.push_back((self.last, press));
+        self.last
+    }
+
+    fn take(&mut self, number: u64) -> Option<Press> {
+        let at = self.presses.iter().position(|(n, _)| *n == number)?;
+        Some(self.presses.remove(at)?.1)
+    }
+}
+
+/// Key presses that are taken again, one after the other.
+#[derive(Default)]
+pub(super) struct Retyping {
+    on: bool,
+    waiting: VecDeque<gdk::Event>,
+    /// The one that is taken now.
+    now: Option<gdk::Event>,
+}
+
+impl Retyping {
+    /// Whether `event` has to wait for those typed before it.
+    fn holds(&mut self, event: &gdk::Event) -> bool {
+        let now = self.now.as_ref().map(gdk::Event::as_ptr);
+        let waits = self.on && now != Some(event.as_ptr());
+        if waits {
+            self.waiting.push_back(event.clone());
+        }
+        waits
+    }
+}
+
+impl App {
+    pub(super) fn listen_to_keys(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let input = Input::new(move || {
+            if let Some(app) = weak.upgrade() {
+                app.place_preedit();
+            }
+        });
+        let _ = self.input.set(input);
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |keys, _, _, _| {
+            match (weak.upgrade(), keys.current_event()) {
+                (Some(app), Some(event)) => app.key_pressed(event),
+                _ => glib::Propagation::Proceed,
+            }
+        });
+        let weak = Rc::downgrade(self);
+        keys.connect_key_released(move |keys, _, _, _| {
+            // Some input methods act on it, such as one that a key alone
+            // switches on.
+            if let (Some(app), Some(event)) = (weak.upgrade(), keys.current_event())
+                && let Some(input) = app.input.get()
+            {
+                input.filter(&event);
+            }
+        });
+        self.window.add_controller(keys);
+    }
+
+    fn key_pressed(self: &Rc<Self>, event: gdk::Event) -> glib::Propagation {
+        use glib::Propagation::{Proceed, Stop};
+        if self.retyping.borrow_mut().holds(&event) {
+            return Stop;
+        }
+        // A sheet, the settings and a menu have the keyboard to themselves.
+        let on = gtk::prelude::GtkWindowExt::focus(&self.window);
+        let in_menu = on
+            .as_ref()
+            .is_some_and(|on| on.ancestor(gtk::Popover::static_type()).is_some());
+        if self.is_covered() || in_menu {
+            return Proceed;
+        }
+        let ui = self.ui();
+        let input = self.input.get().expect("built");
+        // While an input method composes, its keys are its own.
+        if input.composing() && input.filter(&event) {
+            return Stop;
+        }
+        let (writing, inserts) = {
+            let shown = self.shown.borrow();
+            let writing = shown.as_ref().and_then(|shown| self.composer(shown));
+            let inserts = shown.as_ref().is_some_and(|s| s.mode == Mode::Insert);
+            (writing, inserts)
+        };
+        if ui.picker.composing()
+            || ui.status.composing()
+            || writing.as_ref().is_some_and(|talk| talk.composing())
+        {
+            return Proceed;
+        }
+        let Some(press) = Press::new(event) else {
+            return Proceed;
+        };
+        // The welcome is a page of buttons.
+        if ui.welcome.is_visible()
+            && matches!(
+                press.key,
+                Some(Key {
+                    code: Code::Tab | Code::Enter | Code::Char(' '),
+                    ..
+                })
+            )
+        {
+            return Proceed;
+        }
+        // Switches an input method on and off, which the field knows.
+        if writing.is_some() && inserts && press.key.is_some_and(|key| key == Key::ctrl(' ')) {
+            return Proceed;
+        }
+        if let Some(key) = press.key {
+            let number = self.held.borrow_mut().put(press.clone());
+            let response = self.desk.borrow_mut().key(key, number);
+            let consumed = response.consumed;
+            if !consumed {
+                self.held.borrow_mut().take(number);
+            }
+            self.respond(response);
+            if consumed {
+                return Stop;
+            }
+        }
+        let (terminal, composer, mode) = {
+            let shown = self.shown.borrow();
+            let Some(shown) = shown.as_ref() else {
+                return Proceed;
+            };
+            (self.typing_into(shown), self.composer(shown), shown.mode)
+        };
+        // The native field has it.
+        if matches!(mode, Mode::Pick | Mode::Prompt) {
+            return Proceed;
+        }
+        if let Some(talk) = composer {
+            if mode == Mode::Insert {
+                return Proceed;
+            }
+            // The clipboard's keys work in every mode.
+            if press.key.is_some_and(pastes) {
+                talk.paste();
+            }
+            return Stop;
+        }
+        if let Some(terminal) = terminal
+            && !of_the_window(&terminal, &press)
+        {
+            terminal.type_key(&press, input);
+        }
+        Stop
+    }
+
+    /// Hands keys the desk held to a window's terminal.
+    pub(super) fn pass(&self, window: WindowId, events: &[u64]) {
+        let Some(pane) = self.session_pane(window) else {
+            return;
+        };
+        let terminal = pane.terminal();
+        let input = self.input.get().expect("built");
+        for number in events {
+            let press = self.held.borrow_mut().take(*number);
+            if let Some(press) = press {
+                terminal.type_key(&press, input);
+            }
+        }
+    }
+
+    /// Takes keys the desk held as if they were pressed now.
+    pub(super) fn retype(self: &Rc<Self>, events: &[u64]) {
+        let mut retyping = self.retyping.borrow_mut();
+        for number in events {
+            let press = self.held.borrow_mut().take(*number);
+            retyping.waiting.extend(press.map(|press| press.event));
+        }
+        if !retyping.on && !retyping.waiting.is_empty() {
+            retyping.on = true;
+            self.retype_soon();
+        }
+    }
+
+    /// The next one, once the one before it and the text it wrote are dealt
+    /// with: both come before an idle of this priority.
+    fn retype_soon(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+            if let Some(app) = weak.upgrade() {
+                app.retype_next();
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn retype_next(self: &Rc<Self>) {
+        let event = {
+            let mut retyping = self.retyping.borrow_mut();
+            let event = retyping.waiting.pop_front();
+            retyping.on = event.is_some();
+            retyping.now.clone_from(&event);
+            event
+        };
+        let Some(event) = event else { return };
+        // The keyboard goes to what is on show now.
+        self.show();
+        // Nothing else has a key go the whole way again, through the input
+        // method and the field's own keys.
+        #[allow(deprecated)]
+        if let Some(display) = event.display() {
+            display.put_event(&event);
+        }
+        self.retype_soon();
+    }
+
+    pub(super) fn drop_keys(&self, events: &[u64]) {
+        let mut held = self.held.borrow_mut();
+        for number in events {
+            held.take(*number);
+        }
+    }
+}
+
+/// Ctrl+V, Ctrl+Shift+V: the system's paste.
+fn pastes(key: Key) -> bool {
+    key.ctrl && !key.alt && !key.cmd && matches!(key.code, Code::Char('v' | 'V'))
+}
+
+/// The keys every terminal on Linux keeps for itself: the clipboard's, and
+/// the scrollback's. True when this was one.
+fn of_the_window(terminal: &Rc<Terminal>, press: &Press) -> bool {
+    let Some(key) = press.key else { return false };
+    if key.alt || key.cmd {
+        return false;
+    }
+    match (key.code, key.ctrl, key.shift) {
+        (Code::Char('V'), true, _) => terminal.paste(),
+        (Code::Char('C'), true, _) => {
+            terminal.copy();
+        }
+        // A program with the whole screen has no scrollback.
+        (Code::PageUp, false, true) => terminal.scroll(-1.0),
+        (Code::PageDown, false, true) => terminal.scroll(1.0),
+        _ => return false,
+    }
+    true
+}

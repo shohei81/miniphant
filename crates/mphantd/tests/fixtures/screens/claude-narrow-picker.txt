@@ -1,0 +1,31 @@
+# Claude Code 2.1.354: the picker of /model
+reads Plain, input 2-22 dialog
+holds [null,null]
+cursor 7 2 default hidden
+alternate false
+title ✳ Claude Code
+---
+❯ /model
+
+─────────────────────────────────────────────
+  Select model
+  Your pick is the default for new
+  sessions. For other models, use --model.
+
+  ❯ 1. Default              ✔  Use the
+       (recommended)           default
+                               model
+                               (currently
+                               Opus 5.6)
+    2. Opus                    Opus 5.6
+    3. Fable                   Fable 5.2
+    4. Sonnet                  Sonnet 5.6
+    5. Haiku                   Haiku 5.5
+
+  $4/$20 per Mtok
+
+  ◐ Medium effort (default) ←/→ to adjust
+
+  s to use this session only · enter to
+  save · esc to cancel
+

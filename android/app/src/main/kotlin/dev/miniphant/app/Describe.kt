@@ -1,100 +1,180 @@
 package dev.miniphant.app
 
 import android.content.res.Resources
-import androidx.annotation.StringRes
-import dev.miniphant.app.call.CallPhase
-import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.time.format.TextStyle as JavaTextStyle
+import java.time.temporal.ChronoUnit
+import java.util.Locale
 import uniffi.mphant_ffi.Question
+import uniffi.mphant_ffi.QuestionKind
+import uniffi.mphant_ffi.Route
 import uniffi.mphant_ffi.Session
+import uniffi.mphant_ffi.SessionStatus
 import uniffi.mphant_ffi.Status
 
-/** The states herdr reports for an agent. */
-enum class SessionStatus {
-    Working,
-
-    /** The agent is waiting for the user. */
-    Blocked,
-    Idle,
-
-    /** Finished, and not looked at since. */
-    Done,
-    Unknown,
+/** What people call an agent the hub names `claude`; the hub's own word for one this app does not know. */
+fun agentName(agent: String): String = when (agent) {
+    "claude" -> "Claude Code"
+    "codex" -> "Codex"
+    "gemini" -> "Gemini CLI"
+    "grok" -> "Grok"
+    "opencode" -> "OpenCode"
+    "omp" -> "omp"
+    "copilot" -> "GitHub Copilot"
+    "cursor" -> "Cursor"
+    "amp" -> "Amp"
+    else -> agent
 }
 
-/** What a session is called: its terminal's title, else the directory it works in, else where herdr has it. */
-val Session.name: String
-    get() = title?.takeIf { it.isNotEmpty() }
-        ?: cwd?.takeIf { it.isNotEmpty() }?.let { File(it).name.ifEmpty { it } }
-        ?: paneId
+/** What runs in the session: its agent, or a shell. */
+fun Session.runs(resources: Resources): String = agent?.let(::agentName) ?: resources.getString(R.string.shell)
 
-/** How long ago something happened, for a row's trailing slot: `now`, `4m`, `3h`, `2d`, `3w`. */
-fun age(seconds: Long): String {
+/** Where the session works: its repository and branch, else its folder; null when the hub cannot tell. */
+val Session.place: String?
+    get() = repo?.let { repo -> listOfNotNull(repo, branch).joinToString(" · ") } ?: cwd?.takeIf { it.isNotEmpty() }?.let(::folderName)
+
+/** The last part of a path, and the path itself for `/` and `~`. */
+fun folderName(path: String): String = path.trimEnd('/').substringAfterLast('/').ifEmpty { path }
+
+/** An age in the largest whole unit, for a row's trailing slot. */
+enum class AgeUnit { Now, Minutes, Hours, Days, Weeks }
+
+/** How long ago something happened: how many of which unit. */
+fun age(seconds: Long): Pair<AgeUnit, Int> {
     val minutes = seconds.coerceAtLeast(0) / 60
     return when {
-        minutes < 1 -> "now"
-        minutes < 60 -> "${minutes}m"
-        minutes < 24 * 60 -> "${minutes / 60}h"
-        minutes < 7 * 24 * 60 -> "${minutes / (24 * 60)}d"
-        else -> "${minutes / (7 * 24 * 60)}w"
+        minutes < 1 -> AgeUnit.Now to 0
+        minutes < 60 -> AgeUnit.Minutes to minutes.toInt()
+        minutes < 24 * 60 -> AgeUnit.Hours to (minutes / 60).toInt()
+        minutes < 7 * 24 * 60 -> AgeUnit.Days to (minutes / (24 * 60)).toInt()
+        else -> AgeUnit.Weeks to (minutes / (7 * 24 * 60)).toInt()
     }
 }
 
-
-
-val CallPhase.label: Int
-    @StringRes get() = when (this) {
-        CallPhase.Connecting -> R.string.call_connecting
-        CallPhase.Listening -> R.string.call_listening
-        CallPhase.Speaking -> R.string.call_speaking
-        CallPhase.Working -> R.string.call_working
-        CallPhase.Muted -> R.string.call_muted
-        CallPhase.Paused -> R.string.call_paused
-        CallPhase.Ended -> R.string.call_ended
+/** `now`, `4m`, `3h`, `2d`, `3w`. */
+fun Resources.age(seconds: Long): String {
+    val (unit, count) = dev.miniphant.app.age(seconds)
+    return when (unit) {
+        AgeUnit.Now -> getString(R.string.age_now)
+        AgeUnit.Minutes -> getString(R.string.age_minutes, count)
+        AgeUnit.Hours -> getString(R.string.age_hours, count)
+        AgeUnit.Days -> getString(R.string.age_days, count)
+        AgeUnit.Weeks -> getString(R.string.age_weeks, count)
     }
+}
 
-/** A blocked session's question as its card shows it: the question, then its choices a line each. */
-val Question.shown: String
-    get() = buildString {
-        append(text)
-        if (choices.isNotEmpty()) append('\n')
-        for (choice in choices) append("\n${choice.key}. ${choice.label}")
+/** What an approval asks in plain words, by what it is about; for a question its first line. */
+fun Question.heading(resources: Resources): String = when (kind) {
+    QuestionKind.APPROVAL -> resources.getString(
+        when {
+            code == null -> R.string.approve_other
+            isPatch(code.orEmpty()) -> R.string.approve_change
+            else -> R.string.approve_command
+        },
+    )
+    QuestionKind.QUESTION -> text.trim().lineSequence().first().ifEmpty { title ?: resources.getString(R.string.waiting_for_answer) }
+}
+
+/** What stands under the [heading]: what the agent says about it, then the command or change. */
+val Question.body: String
+    get() = listOfNotNull(said, code?.trim('\n')).filter { it.isNotEmpty() }.joinToString("\n")
+
+/** Which sessions Home lists. */
+enum class SessionFilter {
+    All,
+    Waiting,
+    Working,
+    Finished,
+    ;
+
+    fun takes(session: Session): Boolean = when (this) {
+        All -> true
+        Waiting -> session.status == SessionStatus.BLOCKED
+        Working -> session.status == SessionStatus.WORKING
+        Finished -> session.status == SessionStatus.DONE
     }
+}
 
-/** The keys a question's card offers: one for each choice, then esc; enter as well where the screen offers none. */
-val Question.answerKeys: List<String>
-    get() = choices.map { it.key }.ifEmpty { listOf("enter") } + "esc"
+/** Whether every word of [query] is in the session's name, agent, title, folder, repository or branch. */
+fun Session.matches(query: String): Boolean {
+    val words = query.split(' ', '　').filter { it.isNotEmpty() }
+    if (words.isEmpty()) return true
+    val said = listOfNotNull(name, agent, agent?.let(::agentName), title, cwd, repo, branch)
+    return words.all { word -> said.any { it.contains(word, ignoreCase = true) } }
+}
 
-val Session.kind: SessionStatus
-    get() = when (status) {
-        "working" -> SessionStatus.Working
-        "blocked" -> SessionStatus.Blocked
-        "idle" -> SessionStatus.Idle
-        "done" -> SessionStatus.Done
-        else -> SessionStatus.Unknown
-    }
-
-/** The sessions on this machine whose agent waits for the user. */
-val MachineState.blocked: List<Session>
-    get() = sessions.filter { it.kind == SessionStatus.Blocked }
-
-/** How many things wait for the user on these machines: agents with a question, and approvals. */
+/** How many sessions on these machines wait for the user. */
 val List<MachineState>.waiting: Int
-    get() = sumOf { it.blocked.size + it.approvals.size }
+    get() = sumOf { machine -> machine.sessions.count { it.status == SessionStatus.BLOCKED } }
 
-/** True when herdr is not running next to the hub. */
-val MachineState.offline: Boolean
-    get() = status is Status.Connected && snapshot?.online == false
-
-/** True when the machine shows nothing until the user does something about it. */
-val MachineState.troubled: Boolean
-    get() = status is Status.Rejected || status is Status.Untrusted || offline
-
-fun MachineState.describeStatus(resources: Resources): String =
-    when (val status = status) {
+/** The machine's state in a few words, for its card. */
+fun MachineState.state(resources: Resources): String {
+    if (!on) return resources.getString(R.string.machine_off)
+    if (pairAgain) return resources.getString(R.string.machine_pair_again)
+    val since = awaySince
+    return when (status) {
         Status.Connecting -> resources.getString(R.string.machine_connecting)
-        Status.Connected ->
-            resources.getString(if (offline) R.string.machine_offline else R.string.machine_connected)
+        Status.Connected -> resources.getString(R.string.machine_connected)
+        is Status.Retrying -> if (since == null) {
+            resources.getString(R.string.machine_unreachable)
+        } else {
+            resources.getString(R.string.machine_unreachable_since, since(since, System.currentTimeMillis()))
+        }
+        Status.Outdated -> resources.getString(R.string.machine_old)
+        Status.Rejected -> resources.getString(R.string.machine_unpaired)
+        is Status.Untrusted -> resources.getString(R.string.machine_certificate)
+        Status.HubStopped -> resources.getString(R.string.machine_hub_stopped)
+        is Status.HostKeyChanged -> resources.getString(R.string.host_key_changed_title)
+        Status.SignInRefused -> resources.getString(R.string.machine_refused)
+        // Only computers sign in with the system's own ssh.
+        is Status.NeedsPerson, Status.HostRefused -> resources.getString(R.string.machine_unreachable)
+    }
+}
+
+/** A moment as people name it: its time today, its weekday this week, else its date. */
+fun since(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
+    val then = Instant.ofEpochMilli(at).atZone(zone)
+    val days = ChronoUnit.DAYS.between(then.toLocalDate(), Instant.ofEpochMilli(now).atZone(zone).toLocalDate())
+    return when {
+        days < 1 -> DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(then)
+        days < 7 -> then.dayOfWeek.getDisplayName(JavaTextStyle.FULL, locale)
+        else -> DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).format(then)
+    }
+}
+
+/** The machine's state in a sentence that says what is wrong. */
+fun MachineState.describeStatus(resources: Resources): String {
+    if (pairAgain) return resources.getString(R.string.machine_pair_again_hint)
+    return when (val status = status) {
+        Status.Connecting -> resources.getString(R.string.machine_connecting)
+        Status.Connected -> state(resources)
         is Status.Retrying -> resources.getString(R.string.machine_retrying, status.reason)
+        Status.Outdated -> resources.getString(R.string.machine_outdated)
         Status.Rejected -> resources.getString(R.string.machine_rejected)
         is Status.Untrusted -> resources.getString(R.string.machine_untrusted)
+        Status.HubStopped -> resources.getString(R.string.machine_hub_stopped_hint)
+        is Status.HostKeyChanged -> resources.getString(R.string.host_key_changed_body, ssh.orEmpty().substringAfter('@'))
+        Status.SignInRefused -> resources.getString(R.string.ssh_refused, ssh.orEmpty().substringAfter('@'))
+        is Status.NeedsPerson, Status.HostRefused -> state(resources)
     }
+}
+
+/** How the machine is reached now, in a word or two; null while it is not. */
+fun MachineState.reached(resources: Resources): String? {
+    if (ssh != null) return resources.getString(R.string.route_ssh)
+    return route?.let { reachedBy(it, resources) }
+}
+
+fun reachedBy(route: Route, resources: Resources): String = resources.getString(
+    when (route) {
+        Route.Ssh -> R.string.route_ssh
+        Route.Local -> R.string.route_direct
+        is Route.Peer -> if (route.relayed) R.string.route_relay else R.string.route_direct
+    },
+)
+
+/** Six digits as two groups of three, which are easier to compare. */
+fun grouped(number: String): String = number.chunked(3).joinToString(" ")

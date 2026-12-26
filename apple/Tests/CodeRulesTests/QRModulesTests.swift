@@ -3,15 +3,13 @@ import Testing
 
 @testable import CodeRules
 
-private let fingerprint = String(repeating: "0123456789abcdef", count: 4)
-private let secret = String(repeating: "fedcba9876543210", count: 4)
-
-@Test(arguments: [
-    "mphant://100.64.0.7:4747/mph1.\(fingerprint).\(secret)",
-    "mphant://192.168.1.20:4747/mph1.\(fingerprint).\(secret)?relay=relay.example:8443",
-    "mphant:///mph1.\(fingerprint).\(secret)?relay=relay.example",
-])
-func theCodeReadsBackAsTheExactPairingLink(link: String) throws {
+/// An invitation with a relay and four addresses is about 250 characters
+/// long, one with the user's own relay and a long token up to 600.
+@Test(arguments: [110, 250, 600])
+func theCodeReadsBackAsTheExactInvitation(length: Int) throws {
+    let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+    let held = String((0..<length).map { alphabet[($0 * 37 + $0 / 64) % 64] })
+    let link = "mphant://pair/\(held)"
     let modules = qrModules(of: link)
     try #require(!modules.isEmpty)
     // Square, with the finder pattern's dark corner where a scanner looks for it.

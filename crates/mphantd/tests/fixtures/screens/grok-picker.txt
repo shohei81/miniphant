@@ -1,0 +1,37 @@
+# Grok Build 2.0.25: the picker of /model
+reads Plain, input 21-28 dialog
+holds [null,null]
+cursor 25 13 default faint
+alternate true
+title grok
+---
+
+  main /p/t/mph-ht/work                                                     0 / 200k │ [Dashboard]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ──────────────────────────────────────────────────────────────────────────────────────────────1─
+    ❯ Scripted (current)
+  ────────────────────────────────────────────────────────────────────────────────────────────────
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ /model <model> [window] [effort]                                                           │
+  ╰─────────────────────────────────────────────────────────────────────────────────── Scripted ─╯
+
+  Enter:send  │  Opt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+x:shortcuts               [unified]
+

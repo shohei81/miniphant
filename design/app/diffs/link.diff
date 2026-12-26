@@ -1,0 +1,16 @@
+@@ -212,6 +212,10 @@ impl Link {
+     pub async fn hang_up(&mut self) -> Result<()> {
+         self.state = State::Ending;
+-        self.device.close().await
++        self.device.close().await?;
++        if let Some(mut socket) = self.socket.take() {
++            socket.close(CloseCode::Normal).await?;
++        }
++        Ok(())
+     }
+ 
+@@ -240,7 +244,7 @@ impl Link {
+     fn wait(tries: u32) -> Duration {
+-        Duration::from_secs(5)
++        Duration::from_secs((1 << tries.min(5)).min(30))
+     }

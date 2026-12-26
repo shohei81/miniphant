@@ -1,0 +1,37 @@
+# opencode 1.19.0: with text
+reads Plain, input 14-19
+holds [null,{"text":"hello","about":["Build","Scripted Local"]}]
+cursor 15 21 block
+alternate true
+title OpenCode
+---
+
+
+
+
+
+
+
+
+                                                                ▄
+                               █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█
+                               █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀
+                               ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀
+
+
+             ┃
+             ┃  hello
+             ┃
+             ┃  Build · Scripted Local
+             ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                                             tab agents  ctrl+p commands
+
+
+
+                    ● Tip Run opencode debug config to troubleshoot configuration
+
+
+
+
+  /private/tmp/mph-ht/work:main                                                             1.19.0
+

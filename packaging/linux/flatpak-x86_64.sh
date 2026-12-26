@@ -58,6 +58,7 @@ cp linux/vte.yml "$work/"
       - install -Dm644 dev.miniphant.Miniphant.desktop -t /app/share/applications
       - install -Dm644 dev.miniphant.Miniphant.metainfo.xml -t /app/share/metainfo
       - install -Dm644 dev.miniphant.Miniphant.png -t /app/share/icons/hicolor/512x512/apps
+      - install -Dm644 LICENSE THIRD_PARTY_NOTICES.txt -t /app/share/licenses/dev.miniphant.Miniphant
     sources:
       - type: dir
         path: app
@@ -92,7 +93,9 @@ export PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_SYSROOT_DIR="$sysroot" \
 export CARGO_TARGET_DIR=/root/target
 cargo build --release --locked --manifest-path linux/Cargo.toml --target "$target"
 cp "$CARGO_TARGET_DIR/$target/release/miniphant" linux/data/dev.miniphant.Miniphant.desktop \
-    linux/data/dev.miniphant.Miniphant.metainfo.xml linux/data/dev.miniphant.Miniphant.png "$work/app/"
+    linux/data/dev.miniphant.Miniphant.metainfo.xml linux/data/dev.miniphant.Miniphant.png \
+    LICENSE packaging/linux/THIRD_PARTY_NOTICES.txt "$work/app/"
+packaging/notices.py linux x86_64 >>"$work/app/THIRD_PARTY_NOTICES.txt"
 
 # 3. The Flatpak, VTE from flatpak-builder's cache.
 builder --repo="$work/repo"

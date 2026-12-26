@@ -1,0 +1,37 @@
+# Claude Code 2.1.354: the menu of commands under /
+reads Insert, input 5-22 open
+holds ["Opus 5.6",{"text":"/"}]
+cursor 6 3 default hidden
+alternate false
+title ✳ Claude Code
+---
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/mph-ht/work
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ❯ /add-dir                    Add a working directory
+    /autocompact                Set how full the context gets before auto-summarizing
+    /background                 Send this session to the background and free the terminal
+    /branch                     Create a branch of the current conversation at this point
+    /btw                        Ask a side question without interrupting Claude
+    /bug                        Report a bug or share your session
+    /cd                         Move this session to a new working directory
+    /changelog                  View release notes
+    /clear                      Start a new session with empty context; loops carry over, and the…
+    /color                      Set the prompt bar color for this session
+    /compact                    Free up context by summarizing the conversation so far
+    /config                     Open settings
+    /context                    Show what fills the context
+    /copy                       Copy the last response to clipboard (/copy 2 for the one before)
+    ↓ 65 more
+
+
+
+
+
+
+

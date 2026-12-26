@@ -1,0 +1,542 @@
+//! Sessions: what they are, starting and ending them, and talking to their
+//! agents.
+
+use std::sync::Arc;
+
+use mphant_client::{Answered, Folders, Opened, StartOptions, StepDetail};
+use mphant_protocol::{
+    AgentCommand, AgentField, ChatMessage, Choice, ChoiceKind, EngineUsage, FolderEntry, Harness,
+    InputArea, KnownFolder, Question, QuestionKind, RowSpan, Session, SessionStatus, Step,
+    StepKind, TerminalState, Typing, UsageWindow, Viewport,
+};
+
+use crate::hub::{Hub, HubError, reply};
+
+/// A terminal the hub keeps on its machine: a coding agent's, or a shell's.
+#[uniffi::remote(Record)]
+pub struct Session {
+    /// Its number on the machine, counting up from 1 and never given again.
+    pub id: String,
+    /// The harness running in it, e.g. `claude`, also when the user started
+    /// it by hand in a shell. None for a shell.
+    pub agent: Option<String>,
+    /// What a list calls it: the name the user gave it, else its folder's.
+    pub name: String,
+    pub status: SessionStatus,
+    /// The title the program in it set.
+    pub title: Option<String>,
+    /// Where it works now.
+    pub cwd: Option<String>,
+    /// Whether [`Hub::follow_session`] shows its conversation as messages.
+    pub chat: bool,
+    /// The git repository `cwd` is in, by name, and its branch; absent
+    /// outside a repository.
+    pub repo: Option<String>,
+    pub branch: Option<String>,
+    /// When it last did something, in seconds since the Unix epoch.
+    pub active_at: Option<u64>,
+    /// What its working tree has changed; absent outside a repository.
+    pub changes: Option<WorkingChanges>,
+}
+
+pub type WorkingChanges = mphant_protocol::Changes;
+
+/// How much a working tree differs from its last commit.
+#[uniffi::remote(Record)]
+pub struct WorkingChanges {
+    pub files: u32,
+    /// In lines.
+    pub added: u32,
+    pub removed: u32,
+}
+
+/// What a session is doing.
+#[uniffi::remote(Enum)]
+pub enum SessionStatus {
+    /// The agent works on a turn, or the shell runs a command.
+    Working,
+    /// The agent waits for the user's answer: [`Hub::question`].
+    Blocked,
+    /// It stopped working, and nobody has looked since: [`Hub::seen`].
+    Done,
+    /// It waits to be told what to do.
+    Idle,
+    /// A status added after this version.
+    Unknown,
+}
+
+/// The part of a device's screen a terminal is shown in.
+#[uniffi::remote(Record)]
+pub struct Viewport {
+    pub cols: u16,
+    pub rows: u16,
+    /// Terminals are shown light on dark.
+    pub dark: bool,
+}
+
+/// What a device that shows a terminal knows of it beside its content.
+#[uniffi::remote(Record)]
+pub struct TerminalState {
+    /// The size it has: this device's, or the one another device gave it.
+    pub cols: u16,
+    pub rows: u16,
+    /// Who reads what is typed now.
+    pub typing: Typing,
+    /// Where an agent takes input, when the hub can tell.
+    pub input: Option<InputArea>,
+    /// What the agent's own text field and status rows say; none for a
+    /// shell, or when it cannot be read.
+    pub agent: Option<AgentField>,
+}
+
+/// What an agent shows around its text field.
+#[uniffi::remote(Record)]
+pub struct AgentField {
+    /// What is written in the agent's own field and not sent. A proposal or
+    /// a placeholder is none.
+    pub text: String,
+    /// What it says of itself, short, in its words: model, mode, context.
+    pub about: Vec<String>,
+    /// What it says it does, while it works, e.g. `Catapulting… 2s`.
+    pub activity: Option<String>,
+    /// The rows of its terminal with what it has written since the last
+    /// prompt; none when there is nothing yet or the hub cannot tell.
+    pub writing: Option<RowSpan>,
+}
+
+/// Rows of a terminal's screen, counted from 0 at the top, both ends
+/// included.
+#[uniffi::remote(Record)]
+pub struct RowSpan {
+    pub top: u16,
+    pub bottom: u16,
+}
+
+/// A slash command of an agent.
+#[uniffi::remote(Record)]
+pub struct AgentCommand {
+    /// As typed, with its `/`.
+    pub name: String,
+    pub detail: String,
+}
+
+/// Who reads what is typed into a terminal now.
+#[uniffi::remote(Enum)]
+pub enum Typing {
+    /// A shell at its prompt, or a program that goes line by line.
+    Shell,
+    /// An agent's text field without Vim's modes.
+    Plain,
+    /// An agent's text field in Vim's Insert mode.
+    Insert,
+    /// An agent's text field in Vim's Normal or Visual mode: keys are
+    /// commands, not text.
+    Normal,
+    /// A program that has the whole screen, such as an editor.
+    Program,
+}
+
+/// The rows of an agent's terminal where it takes input, with the menu,
+/// picker or question it shows there; counted from 0 at the top of the
+/// screen, both ends included.
+#[uniffi::remote(Record)]
+pub struct InputArea {
+    pub top: u16,
+    pub bottom: u16,
+    /// More than the text field is open: a menu, a picker or a question.
+    pub open: bool,
+    /// A picker, settings or a question stands in place of the text field;
+    /// `open` is true too.
+    pub dialog: bool,
+}
+
+/// What sessions can be started with on a machine.
+#[uniffi::remote(Record)]
+pub struct StartOptions {
+    /// The home folder there, which `~` stands for.
+    pub home: String,
+    /// The harnesses the hub knows, the installed ones first.
+    pub harnesses: Vec<Harness>,
+    /// The folders sessions were last started in, the latest first, then
+    /// those the hub knows from elsewhere, the likeliest first.
+    pub folders: Vec<KnownFolder>,
+}
+
+/// A coding agent the hub can start.
+#[uniffi::remote(Record)]
+pub struct Harness {
+    /// What [`Hub::new_session`] and [`Session::agent`] call it, e.g.
+    /// `claude`.
+    pub name: String,
+    /// What people call it, e.g. `Claude Code`.
+    pub title: String,
+    /// Whether its program is on the machine.
+    pub installed: bool,
+}
+
+/// A folder the hub proposes for a new session.
+#[uniffi::remote(Record)]
+pub struct KnownFolder {
+    /// Absolute.
+    pub path: String,
+    /// When a session was last started in it, in seconds since the Unix
+    /// epoch; absent for one the hub knows from elsewhere.
+    pub used_at: Option<u64>,
+}
+
+/// The folders in one of the machine.
+#[uniffi::remote(Record)]
+pub struct Folders {
+    /// The folder listed, absolute.
+    pub path: String,
+    /// By name.
+    pub folders: Vec<FolderEntry>,
+    /// It held more than these.
+    pub truncated: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct FolderEntry {
+    pub name: String,
+    /// It is the top of a git repository.
+    pub repo: bool,
+}
+
+pub type OpenedSession = Opened;
+
+/// A session [`Hub::new_session`] opened.
+#[uniffi::remote(Record)]
+pub struct OpenedSession {
+    pub session: String,
+    /// Why the first message was not sent, when it was not; e.g. the
+    /// harness asks something first.
+    pub unsent: Option<String>,
+}
+
+/// What a blocked session asks, as its terminal shows it.
+#[uniffi::remote(Record)]
+pub struct Question {
+    pub kind: QuestionKind,
+    /// What it is about in a word or two, e.g. `Bash command`.
+    pub title: Option<String>,
+    /// The question and what explains it, without title and code.
+    pub text: String,
+    /// The command or change it is about.
+    pub code: Option<String>,
+    /// The answers the screen offers, in order; empty when the hub makes
+    /// out none.
+    pub choices: Vec<Choice>,
+    /// Stands for this question as shown, for [`Hub::answer`].
+    pub seen: String,
+}
+
+#[uniffi::remote(Enum)]
+pub enum QuestionKind {
+    /// Whether the agent may do something.
+    Approval,
+    Question,
+}
+
+/// One answer a question offers.
+#[uniffi::remote(Record)]
+pub struct Choice {
+    /// What the screen calls it, e.g. `Yes, and don't ask again`.
+    pub label: String,
+    /// What explains it.
+    pub detail: Option<String>,
+    pub kind: ChoiceKind,
+    /// Pressing them in order picks it: [`Hub::answer`].
+    pub keys: Vec<String>,
+    /// It takes own words: hand them to [`Hub::answer`] as `text`.
+    pub writes: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ChoiceKind {
+    /// Allows it this once.
+    Allow,
+    /// Allows more than this: for the session, or always.
+    AllowMore,
+    Deny,
+    /// An answer to a question.
+    Pick,
+}
+
+/// What became of [`Hub::answer`].
+#[uniffi::remote(Enum)]
+pub enum Answered {
+    Pressed,
+    /// Nothing was pressed; the session asks this now, or nothing.
+    Changed {
+        question: Option<Question>,
+    },
+}
+
+pub type ChatRole = mphant_protocol::Role;
+
+/// Who a [`ChatMessage`] is from, or what it is.
+#[uniffi::remote(Enum)]
+pub enum ChatRole {
+    User,
+    Agent,
+    /// Something the agent did, e.g. a command it ran or a file it changed.
+    Action,
+    /// An error that ended the turn, in the harness's words.
+    Problem,
+    /// The user stopped the turn here.
+    Stopped,
+}
+
+/// One entry of a session's conversation.
+#[uniffi::remote(Record)]
+pub struct ChatMessage {
+    /// Position in the conversation, growing with every message.
+    pub seq: u64,
+    /// Seconds since the Unix epoch.
+    pub at: i64,
+    pub role: ChatRole,
+    pub text: String,
+    /// False while the agent is still writing or the action still runs.
+    pub done: bool,
+    /// The action did not succeed. Only actions fail.
+    pub failed: bool,
+    /// What the action was, for [`ChatRole::Action`].
+    pub step: Option<Step>,
+}
+
+/// Something an agent did.
+#[uniffi::remote(Record)]
+pub struct Step {
+    pub kind: StepKind,
+    /// In a word or two, in the harness's terms, e.g. `Bash`.
+    pub title: String,
+    /// A command, a path relative to the working folder, a query.
+    pub target: Option<String>,
+    /// Lines, for an edit, when the transcript says.
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+    pub took_ms: Option<u64>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum StepKind {
+    Run,
+    Read,
+    Edit,
+    Search,
+    Web,
+    /// Work given to another agent.
+    Agent,
+    Plan,
+    Ask,
+    /// The conversation was made shorter.
+    Compact,
+    /// Any other tool.
+    Tool,
+}
+
+/// What went into a step and what came out.
+#[uniffi::remote(Record)]
+pub struct StepDetail {
+    /// The command, or the arguments as a person reads them; a patch for an
+    /// edit.
+    pub input: String,
+    /// None while the step runs, or when the transcript has none.
+    pub output: Option<String>,
+    /// `output` is only the end of it.
+    pub cut: bool,
+}
+
+/// One usage window of an engine's account, e.g. Claude's five hours.
+#[uniffi::remote(Record)]
+pub struct UsageWindow {
+    /// How long the window runs: 300 for five hours, 10080 for a week.
+    pub minutes: u32,
+    /// The models it alone counts, e.g. `Opus`; absent when it counts all.
+    pub models: Option<String>,
+    /// How much of it is used, in percent from 0 to 100.
+    pub used_percent: u8,
+    /// Unix seconds when it starts over, when known.
+    pub resets_at: Option<u64>,
+}
+
+/// What an engine last recorded of its account's usage windows.
+#[uniffi::remote(Record)]
+pub struct EngineUsage {
+    /// As in [`Session::agent`], e.g. `claude` or `codex`.
+    pub engine: String,
+    /// Unix seconds when the engine recorded these numbers.
+    pub as_of: u64,
+    /// Shortest window first.
+    pub windows: Vec<UsageWindow>,
+}
+
+/// Implemented by the app for one session's chat, passed to
+/// [`Hub::follow_session`]. Called on a background thread.
+#[uniffi::export(with_foreign)]
+pub trait SessionChatListener: Send + Sync {
+    /// A message in the session's conversation: new, or replacing the one
+    /// with the same `seq` (a step that finished, a reply that grew).
+    fn message(&self, message: ChatMessage);
+    /// The session went on in another conversation, e.g. it was started
+    /// over in the terminal: drop its messages; the new ones follow.
+    fn cleared(&self);
+}
+
+#[uniffi::export]
+impl Hub {
+    /// What sessions can be started with on the machine.
+    pub async fn start_options(&self) -> Result<StartOptions, HubError> {
+        reply(self.client.start_options().await)
+    }
+
+    /// The folders in `path`, an absolute folder of the machine or `~`.
+    /// Needs control access.
+    pub async fn folders(&self, path: String) -> Result<Folders, HubError> {
+        reply(self.client.folders(path).await)
+    }
+
+    /// Opens a terminal in `cwd`, running `harness` ([`Harness::name`]) or a
+    /// shell without one, and submits `text` to it first. Returns once it
+    /// takes input or asks something. With `vim`, the harness's text field
+    /// starts in its Vim mode, this once. The terminal has the size of
+    /// `viewport` until a device shows it with another.
+    pub async fn new_session(
+        &self,
+        cwd: String,
+        harness: Option<String>,
+        text: Option<String>,
+        viewport: Option<Viewport>,
+        vim: bool,
+    ) -> Result<OpenedSession, HubError> {
+        reply(
+            self.client
+                .new_session(cwd, harness, text, viewport, vim)
+                .await,
+        )
+    }
+
+    /// Ends the session: its terminal and every program in it.
+    pub async fn close_session(&self, session: String) -> Result<(), HubError> {
+        reply(self.client.close_session(session).await)
+    }
+
+    /// Gives the session a name, or takes it back without one.
+    pub async fn rename_session(
+        &self,
+        session: String,
+        name: Option<String>,
+    ) -> Result<(), HubError> {
+        reply(self.client.rename_session(session, name).await)
+    }
+
+    /// Says the session was on screen here, with the app in front: one that
+    /// is `Done` becomes idle on every device.
+    pub async fn seen(&self, session: String) -> Result<(), HubError> {
+        reply(self.client.seen(session).await)
+    }
+
+    /// Submits a prompt to the session's agent, in place of what stands in
+    /// its own text field, or a command line to a shell. A text that begins
+    /// with `/` or `!` is a command. Refused while the agent asks something.
+    pub async fn prompt(&self, session: String, text: String) -> Result<(), HubError> {
+        reply(self.client.prompt(session, text).await)
+    }
+
+    /// Presses keys in the session's terminal, e.g. `enter`, `esc`,
+    /// `shift+tab`, `1`.
+    pub async fn keys(&self, session: String, keys: Vec<String>) -> Result<(), HubError> {
+        reply(self.client.keys(session, keys).await)
+    }
+
+    /// The slash commands the session's agent knows, as its own menu lists
+    /// them, its custom ones and skills included. Empty when there is
+    /// nothing to read now: ask again later.
+    pub async fn agent_commands(&self, session: String) -> Result<Vec<AgentCommand>, HubError> {
+        reply(self.client.agent_commands(session).await)
+    }
+
+    /// Stops what the session's agent does now, the way its harness wants
+    /// it.
+    pub async fn stop(&self, session: String) -> Result<(), HubError> {
+        reply(self.client.stop(session).await)
+    }
+
+    /// What a blocked session asks, read from its terminal now. `None` when
+    /// it waits for nothing.
+    pub async fn question(&self, session: String) -> Result<Option<Question>, HubError> {
+        reply(self.client.question(session).await)
+    }
+
+    /// Presses `keys` in the session's terminal if it still asks the
+    /// question `seen` ([`Question::seen`]), which the hub reads again
+    /// first, then types `text` and sends it, for a choice that takes own
+    /// words ([`Choice::writes`]). Otherwise nothing is pressed, and the
+    /// answer is what it asks now.
+    pub async fn answer(
+        &self,
+        session: String,
+        seen: String,
+        keys: Vec<String>,
+        text: Option<String>,
+    ) -> Result<Answered, HubError> {
+        reply(self.client.answer(session, seen, keys, text).await)
+    }
+
+    /// The last `lines` lines of the session's terminal, as plain text.
+    pub async fn read(&self, session: String, lines: u32) -> Result<String, HubError> {
+        reply(self.client.read(session, lines).await)
+    }
+
+    /// The last `limit` messages of a session's conversation, oldest first,
+    /// as its harness wrote them into its transcript. Only for a session
+    /// whose [`Session::chat`] is true. From then on `listener` hears what
+    /// changes, until [`leave_session`](Self::leave_session). On each new
+    /// connection the client follows it again by itself: `listener` hears
+    /// `cleared` and the conversation anew, or, when this is called again
+    /// there first, the call returns it; a call after that returns the
+    /// conversation as it stands, read once either way. Replace the messages
+    /// with what it returns (numbers start over with each call). A message
+    /// that is not `done` is a step still running, or one waiting for the
+    /// user while the session's status is `Blocked`.
+    pub async fn follow_session(
+        &self,
+        session: String,
+        limit: u32,
+        listener: Arc<dyn SessionChatListener>,
+    ) -> Result<Vec<ChatMessage>, HubError> {
+        self.listeners
+            .lock()
+            .expect("listeners lock")
+            .insert(session.clone(), listener);
+        let followed = reply(self.client.follow_session(session.clone(), limit).await);
+        if followed.is_err() {
+            self.listeners
+                .lock()
+                .expect("listeners lock")
+                .remove(&session);
+        }
+        followed
+    }
+
+    /// The whole of a step in a session's conversation, by its
+    /// [`ChatMessage::seq`].
+    pub async fn step_detail(&self, session: String, seq: u64) -> Result<StepDetail, HubError> {
+        reply(self.client.step_detail(session, seq).await)
+    }
+
+    /// Stops following a session's conversation.
+    pub async fn leave_session(&self, session: String) -> Result<(), HubError> {
+        self.listeners
+            .lock()
+            .expect("listeners lock")
+            .remove(&session);
+        reply(self.client.leave_session(session).await)
+    }
+
+    /// How much of each engine's usage windows is used, as the engines last
+    /// recorded it on the machine; only engines that recorded any.
+    pub async fn usage(&self) -> Result<Vec<EngineUsage>, HubError> {
+        reply(self.client.usage().await)
+    }
+}

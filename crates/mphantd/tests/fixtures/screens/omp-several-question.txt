@@ -1,0 +1,31 @@
+# omp 19.8.14: asks for several answers
+reads Plain, input 12-23 dialog
+holds [null,null]
+cursor 23 0 bar hidden
+alternate false
+title π ! Short title
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                 Tip: Type `/` at the start of your prompt to browse every command
+
+
+ ask many
+
+╭─ Ask ────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Which database?                                                                                  │
+│ ❯ ☐ Postgres — The one in production                                                             │
+│   ☐ SQLite — Simpler                                                                             │
+│   ☐ Other: type your own                                                                         │
+│                                                                                                  │
+│   Submit                                                                                         │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  ⎋ Asking                                                                               Short title
+ ❓ 5s > INSERT > ◒ Scripted > 🗑️ mph-ht/work > ⑂ main ?2 ▶─0.0%──────────────────────╎───┃────200K─
+╰─

@@ -1,535 +1,374 @@
 # Miniphant design
 
-## Problem
-
-Moving between models, harnesses, and apps is the main cost of working with
-agents today. Personal assistants and coding agents live in separate tools, and
-each device shows a different slice of the work.
-
 ## Goal
 
-One place where every bot and every session on every machine is visible and
-controllable, from a Mac, an Android phone, or a terminal. Roughly: herdr plus
-Grok Bot.
+A place to run coding agents for people whose hands know Vim: agents, shells,
+files and changes in windows and tabs, every action a key away, on every
+machine you own. Vim is the way it is worked, not something to rebuild: there
+is no editor in it, only one text field to write to agents.
+
+From a phone the same sessions can be read, answered and started, by touch.
 
 ## Decisions
 
 | Area | Decision |
 | --- | --- |
-| Transport | TLS 1.3 WebSocket. The hub holds a self-signed certificate; clients pin its SHA-256, learned from the pairing code. No certificate authority, no plaintext mode. A device that cannot reach the hub's address goes through a relay, which carries the same pinned session as opaque bytes ([relay.md](relay.md)). |
-| Auth | Each device pairs once and gets a pairing code: certificate fingerprint plus a bearer secret, sent in the WebSocket upgrade. The hub stores only the secret's SHA-256. Devices are control or read-only. Revoking closes open connections. |
-| Runtime | herdr owns agent terminals. Miniphant depends on it through the socket API and never forks it. |
-| Bots | The hub owns the conversation, memory, routines, apps and approvals. What answers is pluggable per bot: a harness over the Agent Client Protocol, or a model provider's API with the hub running the tool loop. Bots do not run in herdr. |
-| Hub | `mphd`, one per machine, written in Rust, single binary, SQLite and plain files. Runs next to herdr because the herdr socket is local. |
-| Machines | Local, remote (HTTPS and WebSocket, Tailscale as the documented path), SSH, cloud. A cloud host is just another machine. |
-| Client core | Rust library shared by all native clients, exposed to Swift and Kotlin through UniFFI. Shares protocol types with the hub. |
-| macOS client | Swift. Embeds libghostty; each terminal view runs `herdr agent attach <target>`. |
-| Android client | Kotlin, Jetpack Compose. Chat view instead of a terminal. Keeps its own connection to the hub for notifications. |
-| CLI | `mph`. |
+| Agents | Any coding agent that runs in a terminal. It always runs in its own interface there. The apps keep no list of any agent's menus, models or commands: they ask the hub, which reads the agent's screen, and show the real terminal for the rest. |
+| Terminals | The hub's own. A small process holds them, so agents outlive the hub, its updates and every app ([terminals.md](terminals.md)). |
+| Hub | `mphd`, one per machine, Rust, one binary, plain files. Everything devices know comes from it. |
+| Keyboard | One model for both desktop apps, in Rust (`crates/mphant-desk`): windows, tabs, keys, commands, pickers, texts with a cursor. The apps draw what it says ([keys.md](keys.md)). |
+| Writing to an agent | One text field in all agents' conversations, with Vim's modes, in the app's own design. The hub puts what is sent into the agent's field. |
+| Whose keys | In an agent's terminal its text field has its own Vim mode. While that is in Normal mode the app takes only what starts with the leader or `Ctrl-w`; everything else is the agent's. |
+| Configuration | `~/.config/miniphant/config.toml`, the same file on macOS and Linux. The agents' own files are never changed. |
+| Conversation | How an agent opens. Read from its own transcript, with its questions, commands and state from its screen ([session-view.md](session-view.md)). |
+| Look | One ground and one set of colours, made from the terminal's theme ([visual-design.md](visual-design.md)). |
+| Changes | Read only: diffs against `HEAD` and per turn. Staging and committing are left to the agent or a shell. |
+| Transport | [iroh](https://www.iroh.computer) between machines, which finds the way by itself, directly or through a relay ([relay.md](relay.md)); a loopback socket on the same machine; [SSH](#over-ssh) where the user prefers it. Inside, always the same session: TLS 1.3 pinned to the hub's certificate, then a WebSocket. No certificate authority, no plaintext mode, no address or port to give. |
+| Devices | Each is paired once, by a code that lets in one device, or gets its login over SSH. A login is where the hub is, its certificate's fingerprint and a secret; from another machine the device's own key counts with it. The hub stores only the secret's SHA-256. A device has control or is read-only. Removing one closes its connections at once. |
+| Client core | One Rust library for all apps (`crates/mphant-client`), given to Swift and Kotlin through UniFFI (`crates/mphant-ffi`). |
 | License | Apache-2.0. |
-| Voice | A call connects the device's microphone and speaker to a speech-to-speech model, through the hub: device ⇄ hub over the existing TLS connection as raw audio, hub ⇄ provider over the provider's realtime WebSocket. The key stays in the hub's vault. For the length of the call that model is the bot: same instructions and memory, same tools and approval rules, plus a tool that hands work to the bot's engine and returns its answer. Transcripts of both sides go into the bot's chat, and the engine is told what was said before its next turn. The provider is pluggable: anything that speaks the Realtime protocol. |
-| Archives | A bot leaves and enters a hub as one zip file of plain files, over the connection a device already has, in pieces the device asks for or sends one at a time. Zip because every desktop and phone opens it, and because its directory lets the hub judge every entry before unpacking any. The hub reads and writes zip itself, the plain subset only, so what it accepts is exactly what is written down here. |
 
-## Model
-
-- **Machine**: a host running `mphd` and herdr.
-- **Bot**: a named assistant with a conversation. Instructions, memory,
-  routines, apps, and the engine that answers. The engine can change; the
-  rest stays.
-- **Session**: a coding agent in a herdr terminal on a machine. Started by
-  hand or by herdr, discovered from herdr, shown as a live terminal.
-
-Bots are for talking to; sessions are for watching and steering agents at
-work. A bot can look at sessions and instruct them.
-
-### Conversations and engines
-
-The hub owns each bot's conversation. A device says something
-(`Command::Say`); the hub appends it to the transcript, hands it to the bot's
-engine, and relays what the engine does as chat messages to every device.
-Messages are numbered; one that is still being written is sent again with
-the same number as it grows, so clients replace rather than append and a
-reconnect only needs the history. One message is answered at a time;
-routines enter the same queue.
-
-An engine is one of:
-
-- **Harness over ACP.** The hub starts the harness's ACP server as a child
-  process (`opencode acp`, `npx @agentclientprotocol/codex-acp`, ...), opens a
-  session in the bot's working directory, and sends prompts. Text chunks
-  become the bot's message, tool calls become action lines, and
-  `session/request_permission` becomes an approval on the user's devices. The
-  first prompt of a session carries the bot's instructions, since ACP has no
-  system prompt. The session id is kept so the conversation survives the
-  harness being stopped when idle. The hub offers the harness neither its
-  file system nor a terminal. One protocol covers every harness, and the
-  harness keeps its own sign-in, so subscriptions work.
-- **Provider.** The hub calls an OpenAI-compatible chat completions API and
-  runs the tool loop itself. The model gets the bot's instructions as the
-  system prompt and a fixed set of tools: remember, notify, routines, read
-  and (with approval) instruct coding sessions, and the tools of the
-  configured apps under the usual approval rules. It has no shell and no
-  files, so those rules cannot be bypassed. What a model thinks before it
-  answers, where the provider sends that apart (`reasoning_content`: DeepSeek,
-  GLM, Kimi), is never shown; it is kept with the model's message and
-  returned to the same provider, which DeepSeek requires once tools are
-  offered.
-
-The engine can change under a conversation. The hub keeps what answered
-last (`engine.json`: engine name, and model for a provider) and compares it
-before every turn, after an edit from a device and on every routine tick, so
-an edit by hand is seen too. On a change the old engine's own memory, the
-harness session id and the provider context, is dropped: the new engine
-could not read it. The chat gets one line, "Now answered by …", an `action`
-message marked `engine_changed` so that clients can show it quietly.
-
-An engine that starts without a memory of the conversation is handed it from
-the transcript, in front of the message it is to answer: a harness in a new
-session, a model with no context. That covers every change of engine or
-model, and also a harness that cannot load its earlier session. The newest
-messages go word for word (8,000 characters, at most 2,000 of one message),
-older ones as the opening of each thing said (2,000 characters), still older
-ones are counted as left out. Turns that failed and their problems are not
-part of it. The size is fixed and small because the hub has no tokenizer for
-the engine it hands to: about 2,500 tokens of English, under 10,000 of the
-densest scripts. No model is called to summarise, so handing over cannot
-fail or cost a turn. A harness that loads its own session for the same
-engine name still does, and is told nothing twice.
-
-A turn that fails ends in a `problem` message. Its text is one of a closed
-set of plain sentences, chosen by kind; the message carries the kind, whether
-sending the same message again can help, and the one other thing that does
-(install, sign in, add a key, change the engine). The kind is read from what
-actually happened: the harness could not be started, ACP's "authentication
-required", the provider's HTTP status and error body (402 and 429 are told
-apart by the provider's error code, since some use 429 for an empty account),
-a broken or silent connection, the finish or stop reason, a stop request.
-The error itself goes to `problems.jsonl`, with keys and tokens removed, and
-is read with `Command::ProblemDetail`. A long error keeps at most its last
-4,000 characters, where errors say why, starting at a line, else a word,
-within 200 characters after the cut, led by a count of what was dropped:
-`[…1,234 earlier characters cut] `. Keys are removed before the cut, so
-none survives as a fragment.
-`Command::Retry` gives the engine the failed turn's input again; the record
-keeps that input, so a routine or a
-task handed over from a call is retried as it was given. Voice calls report
-through the same message, without a retry.
+## The parts
 
 ```
-<home>/USER.md      facts about the user, shared by every bot
-<home>/transfers/   archives on their way to or from a device
-<home>/bots/<name>/
-  bot.toml          title, role, engine, model, working directory, connectors
-  BOT.md            role and instructions, written by the user
-  MEMORY.md         what this bot learned, written by the bot
-  routines.toml     what, when, act or report, until
-  chat.jsonl        the conversation; older ones in chats/
-  problems.jsonl    the details behind this conversation's problems
-  session           the harness's id for the conversation
-  context.json      what a provider's model is shown again
-  engine.json       what answered last, to notice a change
-  engine.log        what the harness wrote to its error stream
-  .mphant/          the bot's own login to the hub
-  (anything else)   what the bot gathered
+crates/mphant-protocol   wire types, shared by everything below
+crates/mphant-term       the terminal host, what a terminal shows, keys
+crates/mphantd           the hub, mphd
+crates/mphant-client     the client core: connection, reconnection, attaching
+crates/mphant            the command line, mph
+crates/mphant-desk       how the desktop apps are worked
+crates/mphant-render     SVG and formulas as pictures
+crates/mphant-ffi        the client core, the desk and the pictures for Swift and Kotlin
+macos  linux             the desktop apps
+ios  android             the phone apps
 ```
 
-### Taking a bot out and bringing one in
+- **Machine**: a computer with a hub. **Session**: a terminal the hub keeps,
+  with an agent or a shell in it. A session has a number, a name (its folder's
+  unless you give one), a status, and a conversation when the hub can read the
+  agent's transcript.
+- **Window, tab**: how a desktop app shows sessions and texts. They belong to
+  the app and its window, not to the hub: closing one ends nothing.
 
-An archive is the bot's directory minus what belongs to the hub, plus a
-label and readable copies of the conversations:
+### The desk
 
-```
-README.md           what the files are
-miniphant.toml      format = 1, name, exported (time), machine, left_out
-bot.toml  BOT.md  MEMORY.md  routines.toml
-chat.jsonl          the conversation as stored
-chat.md             the same, as Markdown
-chats/<time>.jsonl  earlier conversations, and each as .md
-files/…             everything else in the directory
-```
+`Desk` is a state machine without a toolkit. The app hands in every key press
+as the character on a Latin layout, whatever input method is on; the desk
+answers whether it took the key and what to do (start a session, load a file,
+send, scroll, copy). In the composer's Insert mode a native text field writes,
+input methods included, and tells the desk what is in it; Normal and Visual
+mode are the desk's. After each answer the app draws `Desk::shown()`: tabs,
+windows with their frames, sidebar, status line, picker, hints. So both apps
+behave the same, and the behaviour is tested without a window.
 
-Left behind on export: `session`, `context.json`, `engine.json`,
-`engine.log`, `problems.jsonl`, `routines.state.json`, `.mphant/`, links
-(never followed; counted in `left_out`), `USER.md`, the vault, and a working
-directory outside the bot's own. A conversation therefore moves as a
-transcript, not as engine context: the engine that answers on the new hub
-starts without a memory of its own and is handed the conversation so far,
-as after a change of engine. Problems in the transcript keep their sentence;
-their details and the ability to try them again stay behind.
+In its terminal an agent needs a moment to go from Insert to Normal after
+`Esc`, and the hub a moment to see it. Keys typed in between are held until it
+is known whose they are, rather than reach the wrong reader. The same holds
+after an `Esc` or `Enter` that may close what the agent opened over its
+conversation; keys that turn out to be the composer's are given to the app
+again, in order (`Effect::Retype`).
 
-On the wire (protocol version 1, announced in `Welcome`; a client does not
-send these commands to a hub that announced less):
+## The protocol
 
-- **Out.** `ExportBot` has the hub pack the archive into
-  `<home>/transfers/` beside the connection and answers `Transfer` with a
-  handle and the size. The device then asks for one piece at a time with
-  `Pull { transfer, offset }`; the answer is `Chunk` followed immediately by
-  one binary message with at most 256 KiB. `EndTransfer` deletes the hub's
-  copy; so does the end of the connection or a newer transfer on it.
-- **In.** `Upload { bytes }` opens a transfer, each `Push` is followed
-  immediately by one binary message, and `ImportBot { transfer, name,
-  replace, trust }` checks the archive, unpacks it next to the upload and
-  moves it into place in one rename. The answer is `Imported` with notes for
-  the user, or `Untrusted` with what the archive asks for. When the name is
-  taken and `replace` was not asked, it is `Failed` with
-  `refusal: NameTaken { name }` beside the sentence (protocol 6; older hubs
-  send only the sentence), so an app offers another name or replacing.
+JSON text messages for commands and events, binary messages for terminals and
+files, on one connection; the types and their meaning are in
+`crates/mphant-protocol/src/lib.rs`. The rules that hold for all of it:
 
-Binary messages are call audio unless the text message right before them
-said otherwise, which keeps a call and a transfer apart on one connection.
-One piece per round trip is the flow control: nothing queues on either
-side, and every other message fits in between. Limits: 256 KiB a piece, 256
-MiB an archive, 10,000 files and 1 GiB unpacked, 256 KiB for `BOT.md`,
-`MEMORY.md` and `USER.md`, 32 MiB a conversation on import. The hub's cost
-is one piece of memory and one temporary file per connection.
+- A device sends requests with an `id`; the hub answers each exactly once,
+  and sends events of its own accord: the session list whenever it changes,
+  notices, the state of terminals on show.
+- When a command changes the session list, the device that sent it hears the
+  new list before the answer.
+- A message is at most 1 MiB. Unknown fields are ignored; unknown values of a
+  status or kind read as "unknown".
+- The hub says its version in `Welcome`. This is protocol **17**. It speaks to
+  17 and later only: a client that meets an older hub says that Miniphant must
+  be updated there, and tries again slowly.
+- Read-only devices can see everything a session shows. What types, starts,
+  ends, renames, or looks at folders beyond the sessions' own needs control.
 
-Import treats the archive as hostile. The zip directory is read first and
-every entry judged (path inside the bot, ordinary file, no duplicates,
-sizes within the limits) before one is unpacked; an entry is cut off at the
-size the directory announced, which bounds what a zip bomb can write.
-`bot.toml`, routines and conversations are parsed and written anew, files
-are created owner-only and never executable, and names of the hub's own
-files are refused among the gathered ones. What makes the hub run or
-contact something of the archive's choosing needs the user's word
-(`trust`): a `command`, a `base_url`, and files placed where a harness
-works, since harnesses read permissions, hooks and tool servers from their
-working directory. A bot's connection cannot give that word.
+### What the hub reads for a device
 
-Memory is also reachable without an export: `Memory`/`SetMemory` read and
-replace a bot's `MEMORY.md`, `UserNotes`/`SetUserNotes` the hub's `USER.md`.
-Reading, like exporting, is open to read-only devices, as conversations and
-instructions are; replacing and importing need control.
+- **Files**: by a relative path only inside the session's working folder; paths
+  are resolved, so neither `..` nor a link leads out. Lists and searches leave
+  out what git ignores, and `.git` always. A file is shown as text up to 256 KiB
+  and carried whole, for pictures, up to 32 MiB. A device with control may also
+  read what a list leaves out and fetch a file by an absolute path. Nobody reads
+  in the hub's own folder, where the keys are, except what was uploaded.
+- **For a device that may only watch** what a list leaves out cannot be read by
+  name either. It gets no files, searches or changes at all of a session that
+  works in the home folder or above it, in a dot folder of it such as `~/.ssh`,
+  in a Mac's `~/Library` outside its cloud folders, or in the system's `/etc`
+  and `/root`. Where git fails, everything counts as ignored. It does see every
+  terminal and conversation, with whatever is shown there.
+- **Search**: file names loosely, text by line, at most 500 results, stopped
+  when the device asks anew.
+- **Changes**: `git diff` against `HEAD`, untracked files included, or what
+  changed during one of the agent's last turns, from snapshots the hub takes
+  when a turn begins and ends. How many files and lines differ from `HEAD`
+  stands with each session in the list (`Session.changes`). It is counted when
+  a turn or a command ends and when somebody looks at the session, so it can
+  lag behind an editor.
+- **Steps**: what an agent did, from its transcript, and the input and output
+  of one when asked ([session-view.md](session-view.md#steps)).
+- **Usage**: how much of an account's limits is used, as the agents recorded
+  it on that machine. Nothing is asked of their services.
+- **Uploads**: a photo or file a phone sends for an agent to read lands in the
+  hub's directory and is deleted after a week.
 
-### How a harness bot reaches the hub
+### Connections
 
-It runs the `mph` command line, the same way agents drive herdr through
-its CLI. Every harness can run a shell command, so nothing needs configuring
-per harness. Each bot is paired as its own device (`bot:<name>`) and finds its
-link through `MPHANT_HOME` in its environment, so the hub knows which bot is
-calling. A bot can notify the user's devices, look at and prompt coding
-sessions, and manage its own routines. A provider bot gets the same as tools.
+Over iroh (`crates/mphantd/src/peer.rs`, `crates/mphant-client/src/peer.rs`):
 
-- **Memory**: a plain file the bot reads and appends to. Facts in `USER.md`
-  reach every bot; facts in `MEMORY.md` stay with one.
-- **Routines**: the hub scheduler fires them. Each has four parts: what, when
-  (time of day with optional weekdays, or an interval), does (act or report
-  only), until.
-- **Connectors**: third-party services reached through MCP servers, which
-  the hub starts (stdio) or reaches over HTTP (Streamable HTTP, the
-  stateless 2026-07-28 revision where a server speaks it, the `initialize`
-  handshake otherwise). They come from a catalogue compiled into the hub
-  (`crates/mphantd/connectors.toml`), extended or overridden by
-  `<home>/connectors.toml`, and are added per hub; `connectors.json` keeps
-  which are added and why one last failed. Hand-written `apps.toml` entries
-  are connectors too, listed as custom. A harness bot calls them as MCP
-  tools of `mph mcp`, which the hub hands its harness in ACP `session/new`
-  and which runs as the bot's own login, or with `mph app call`; the hub
-  looks up the tool, applies the approval rule, and makes the call.
-  Going through the bot's own login keeps this the same for every harness
-  and lets the hub name the bot that asked.
-- **Skills**: named procedures in `SKILL.md` format under
-  `<home>/skills/<name>/`, shared across bots. A bot is told each skill's
-  name and description and reads one with the hub tool `skill_read` (a
-  harness without the hub's MCP server reads the file); `skills = [...]` in
-  `bot.toml` limits a bot to some. See [skills.md](skills.md).
-- **Per-bot connectors**: `connectors = [...]` in `bot.toml`, absent meaning
-  all (so existing bots are unchanged). The hub enforces it at the one place
-  every app call passes, for `mph` run as the bot and for the tools a
-  provider bot or a voice call is offered.
-- **Vault**: keys as `<connector>.<key>`, sign-ins as `<connector>.oauth`,
-  in the macOS Keychain, the Secret Service on Linux (by choice: a server
-  has none), or an owner-only file. They enter only the environment of a
-  connector's process or the headers of requests to its server, and are
-  taken out of anything a server answers.
-- **Sign-in (OAuth 2.1)**: the hub is the client. It finds the service's
-  authorization server from the MCP server (RFC 9728, RFC 8414) or the
-  connector names it; uses a client the user registered and typed in, or
-  registers itself (RFC 7591) where the service allows; requires PKCE
-  (S256); checks `state` and, where promised, `iss` (RFC 9207); takes each
-  answer once; asks for the token for the server's resource (RFC 8707);
-  renews it before it runs out; forgets it when the service refuses to
-  renew. The browser comes back to `http://127.0.0.1:<port>/callback` on
-  the hub's machine. A device elsewhere gets that address with the sign-in
-  and hands back the address the browser ended on (`FinishSignIn`): `mph`
-  and the apps listen on the same port on their own machine while the
-  browser is open, or the user pastes it. Where a connector asks for it and
-  the service has it, the device-code grant (RFC 8628) needs no hand-back.
-  Of the catalogue, Google's sign-in by code does not cover the Gmail,
-  Calendar and Drive scopes and GitHub is used with a token, so every
-  browser sign-in from a phone goes through the hand-back.
-- **Approvals**: paying is always refused; sending, sharing, posting,
-  publishing and deleting (by tool name or the tool's `destructiveHint`) wait
-  for the user; per-connector `allow`, `ask` and `refuse` lists adjust the
-  rest. A service that asks the user itself before acting (MCP form
-  elicitation, as Google's servers do) gets the connector's one-call choice
-  (`ALLOW_ONCE`) only after the user allowed that very call. Pending
-  approvals are pushed to every device with the exact arguments. A bot
-  cannot answer one, and a request disappears when its caller does.
-  Harness permission prompts reach the inbox separately, as the blocked state.
+- **Keys.** The hub and every device have an Ed25519 key of their own, by which
+  iroh finds and proves them. iroh is trusted with neither content nor access:
+  the pinned TLS session and the device's secret are inside, and a hub's
+  answer counts only from its certificate.
+- **The hub talks to nobody without a reason.** It opens its endpoint when a
+  device of another machine is paired, a code is open, or an app wants the
+  machine seen nearby, and closes it when nothing of that is left. For its own
+  machine it listens on loopback only, whatever `MPHANT_LISTEN` says, which
+  picks the port.
+- **Who gets in.** Only a paired device's key. While a code is open or the
+  machine is visible, strangers may connect, for ten seconds each: eight at a
+  time with a code, and eight others to ask.
+- **Limits.** One address or key has at most eight handshakes under way of 32,
+  eight of which are kept for paired keys that come through a relay. A device
+  has 24 connections, whatever keys it uses, and those that have not signed in
+  yet count too; all from other machines together 48, which leaves this
+  machine's 64 alone. A connection has 32 requests worked on at once. For a
+  device 64 MiB of files are held that it did not take yet, on all its
+  connections together.
+- **What a hub says** of its relay and addresses is checked as a link is: a
+  relay without TLS counts only on the same machine, and an odd one changes
+  nothing.
+- **One connection per device and machine**, a stream in it for each session.
+  A relay delivers to one connection per key, so `mph`, of which several run
+  at once, has a family of eight keys made from one; the hub learns all of them
+  when it is paired.
+- **Keeping up.** The hub tells connected devices when its relay or its
+  addresses change, and they store it with their login. It keeps its UDP port
+  over restarts, so that a device on the same network finds it without asking
+  anybody.
 
-### Not built yet
+**A code** holds the hub's key, its certificate's fingerprint, a ticket, the
+relay and up to four addresses. The ticket is good for ten minutes and one
+device: it is bound to the first key that comes with it, which may come again
+until the device has used its login, as the answer may have been lost. The user
+is told each time. The ticket ends when it is closed, when the device comes with
+any of its keys, when the device is removed, and when the one that made the code
+is; the hub looks at it once more
+right before it stores the device. `mphd pair` shows no code with control in a
+Miniphant terminal while a device that may only watch is paired, as that one
+would see it. Over SSH it cannot know who watches the terminal, so it says that
+first and waits for Enter.
 
-- **Relay, beyond the self-deployed pipe**: the relay that lets a device
-  reach a hub without a reachable address is built and self-deployable
-  (`relay/`, `mphd relay`); the hosted service, its push gateway and the
-  apps' display of the route are not. See [relay.md](relay.md).
-- **Computer use, beyond the bot's browser**: the hub, `mph` and the Mac,
-  Linux and Android apps have a browser of the bot's own through Playwright
-  MCP, approvals by element, watching and taking over; driving desktop
-  apps is later. See [computer-use.md](computer-use.md).
-- **Hosted sign-in broker** (with the relay, issue #5): Google signs in only
-  registered clients, and an open-source project cannot keep a client
-  secret, so today each user registers their own Google client. A broker
-  run by the project would hold one verified client, run the redirect on a
-  public address (so a phone needs no hand-back), and pass the tokens to
-  the hub end to end encrypted. It would also see who signs in to what and
-  becomes a service to operate. Open decision.
+**All machines with one code.** An app that shows a code adds a random key to
+it, which no hub gets to see. Once the user saw which device came and wants it
+to have the other machines too, the app asks those for invitations, seals them
+with that key (ChaCha20-Poly1305), and has the hub hand them to the device that
+used the ticket, whatever it is called by then. A device takes only what opens
+with the key it scanned, from the hub it scanned it for, for ten minutes, and
+only a key it scanned: one in a link another machine wrote is thrown away. So
+the hub in between can neither use these invitations nor add any: only a code
+shown by the user's own app can bring machines. The links of
+`mphd pair` have no such key: they bring one machine.
 
-## Client layout
+**When a connection breaks.** iroh notices a silent way within 15 s and takes
+another if there is one; a hub that stops says goodbye, so that devices do not
+wait. The client core also pings the hub after 20 s without a word from it and
+counts the connection as lost when 10 s more pass without an answer. It then
+connects again, waiting longer each time up to 30 s, and attaches every
+terminal on show anew. A computer that slept looks at its network as it wakes.
+A phone's app says when it goes to the background and when the network
+changes, as the system tells only the app. A refused key or secret and a
+certificate that does not match are final: the device has to be paired again.
+A device that was removed while it was away hears so when it comes back, as
+long as others are paired; without any the hub is not there to say it.
 
-A sidebar with two tabs, the same on macOS and Android.
+**What iroh brings that is left out**: asking routers to open ports, which
+sends to the whole network, its metrics, and a fast path on Apple systems that
+uses a private interface.
 
-- **Sessions**: every session on every machine, grouped by machine, with
-  status, last activity, pinning, search, and the inbox.
-- **Bots**: the roster of bots, grouped by machine. Selecting a bot opens its
-  conversation as a chat, with what it did inline and its routines beside it.
-- **Inbox**: sessions waiting for an answer and approvals waiting for a
-  decision, from every machine.
+**The firewall of macOS**, when it is on, asks once whether `mphd` may accept
+incoming connections: at the first packet from another device, so right after
+the code was scanned, not when the endpoint opens. Until it is answered, and
+after *Deny*, it drops what others send first. With a relay that costs
+nothing, not even the direct way on the same network, because the relay
+introduces both ends and the hub sends the first packet. Without a relay, or
+without internet, no device gets in. The answer belongs to the program's path;
+an update there is not asked about again. Tried on macOS 26.7 with a hub that
+was denied. By default the firewall lets signed programs through unasked, so
+this concerns builds without a developer certificate, and Macs where that is
+turned off.
 
-A bot's main pane is the same chat everywhere. A session's main pane is its
-chat; on macOS and Linux a right-hand pane beside it holds the session's
-Terminal, Files and Diff as tabs, and on Android the same tabs are a screen
-pushed from the session. How all of it looks, with tokens, sizes and every
-piece, is in [visual-design.md](visual-design.md).
+### Machines nearby
 
-## Notifications on Android
+A computer can be let in without a code when both are on one network
+(`crates/mphant-protocol/src/ask.rs`).
 
-The phone is told about six kinds of things, each in a notification channel of
-its own so that Android's settings can switch it off (Settings › Notifications
-lists them): an approval, with Allow and Deny; a session that starts waiting,
-with the end of its terminal (usually the question) and the keys 1, 2 and 3; a
-session that finishes; a bot's reply while its chat is not open; a routine's
-result; a notice (`mph notify`). Each opens what it is about. An approval and
-a waiting or finished session are withdrawn as soon as the hub reports them
-answered or looked at, from this phone or any other device; a reply, a routine
-result and a notice go away when their chat is opened here. A hub of
-protocol 4 also says when they were seen on another device ([Seen on another
-device](#seen-on-another-device)), which the app does not use yet.
+1. **Being seen.** While the app on a machine is open, and its user did not
+   turn that off, the hub announces itself with DNS-SD as `_miniphant._udp`:
+   its peer key, the machine's name and Miniphant's version, and where it is
+   reached. Phones neither look nor are seen.
+2. **Asking.** The other machine connects to that key and opens a TLS session
+   with the hub's certificate, which it does not know yet. Both show six
+   digits made from both keys, that session and a nonce from each side. The
+   asked side commits to its nonce before it sees the other's, as in
+   Bluetooth's numeric comparison, so somebody in between cannot make both
+   sides show the same digits, but for one chance in a million.
+3. **Answering.** Every app connected to the asked machine shows who asks:
+   *Allow*, *Allow both ways* or *Refuse*. Allowing gives an invitation, the
+   same as in a QR code.
+4. **Confirming.** The asking side uses it only after its user said that the
+   digits are the same there. Else anybody could announce themselves under a
+   known name and allow whoever asks.
+5. **Both ways** is a choice of both users. That the asked machine allowed it
+   shows on the asking one as a wish, *studio also wants to type in the
+   sessions of this computer*, and *Connect* leaves it at one way. Only
+   *Connect both ways* gives an invitation in return. It goes to the app on the
+   asked machine that wants its hub seen, and an app takes one only from the hub
+   on its own computer: no hub can add machines to devices elsewhere this way.
+   Links that another machine wrote, on either side, bring that machine alone:
+   a key for further ones in them is thrown away.
 
-There is no push service. Everything arrives over the one TLS connection per
-hub that `HubService`, a foreground service of type `connectedDevice`, keeps
-open in the background. A process in that state is exempt from Doze's network
-block, so as long as the service runs and the connection is alive, a
-notification is as fast asleep as awake. If Android stops the service and does
-not let it come back, a periodic job (`CatchUpJob`, every 15 minutes, with
-network) reconnects, which makes each hub report what waits, and puts the
-service back in the foreground where Android allows that. Jobs only run in
-Doze's maintenance windows, which come one, two, four and then up to six
-hours apart in deep sleep.
+One machine asks at a time, for a minute, and at most one new request comes in
+two seconds. It has two seconds to go through with the digits. Every request
+counts, also one that hung up at once or said nothing more; only those that
+were allowed do not. After five in
+ten minutes nobody is heard until the first is over, and a refused key is not
+heard for ten minutes. So somebody in between, who has the laptop's digits and
+asks the studio until it shows the same by chance, has five tries in a million
+and not thousands. The price is that somebody on the network can use up the
+five; a code still works then.
 
-Measured on the Android 17 emulator (API 37) against a test hub on the same
-Mac: the app in the background, screen off, on battery, deep Doze forced with
-`dumpsys deviceidle force-idle`; after the idle time an approval is raised with
-`mph app call` and the notification shade is polled every 0.3 s.
+The announcement is made in the hub and read in the app, by `mdns-sd`: the
+same code on macOS and Linux, and no daemon to depend on. It shares mDNS's
+port with the system's own responder, under a host name of its own; tried
+beside `mDNSResponder` (on loopback) and `avahi-daemon`, each sees what the
+other announces. iroh's own lookup was the other choice; it asks the network
+about once a second for as long as it runs. macOS asks once whether Miniphant
+may use the local network, for the app and its hub together. A refusal looks
+like an empty network.
 
-| Situation | Idle | Delay |
-| --- | --- | --- |
-| Service running | 1, 10 and 30 min | 0.4 s each |
-| Service running, standby bucket `restricted` | 10 min | 0.4 s |
-| Hub down for 60 s during the idle time | 10 min | 0.4 s (reconnected within the 30 s backoff) |
-| Process killed 30 s or 10 min into the idle time | 3, 12, 16 min | 0.4 s (Android restarted the service in the foreground) |
-| The same with the battery-optimisation exemption | 3 min | 0.4 s |
-| Service stopped 30 s into the idle time | 17 min | nothing while deep idle lasted; 3.9 s after the next maintenance window opened, through the catch-up job. Without the job (the build before it): nothing then either |
-| Battery use set to Restricted by the user, process killed | 18 min | never: not within 120 s, nor in the next maintenance window |
+### Over SSH
 
-So the exemption from battery optimisation changes nothing measurable and the
-app does not ask for it. What the emulator cannot show is the network: a real
-phone sleeps its radio, and Wi-Fi access points, carrier NAT and firewalls drop
-a TCP connection that has been quiet for minutes to hours. The connection has
-no keep-alive, so such a drop goes unnoticed until the hub next writes, the
-network changes or the app is opened; whatever happened meanwhile is reported
-on the next connection, late. The client core's keep-alive ([Seen on another
-device](#seen-on-another-device)) now notices such a drop within 30 s of
-quiet, while the service runs; it does not wake a phone in Doze. Phone makers' own battery managers, and a user
-who restricts the app's battery use, stop the service with no way back until
-the app is opened. A foreground notification for the connection is also the
-price of this way of delivering at all.
+A phone needs no code for a machine it can sign in to over SSH, and nothing of
+iroh or a relay (`crates/mphant-client/src/ssh.rs`).
 
-The real fix is push: the relay's push gateway ([relay.md](relay.md) §4)
-sends an encrypted high-priority message through FCM when the device has no
-live connection, which Android delivers from Doze and from a stopped app, with
-the content in the message so nothing has to connect first. UnifiedPush through a self-hosted ntfy is the documented alternative for
-phones without Google services; neither is built.
+1. **The machine's key.** On first contact the app shows the host key's
+   fingerprint and asks. Until the user says yes, and whenever a machine later
+   shows another key, nothing is sent to it: no name, no password, no key. A
+   changed key is an error of its own that ends the connection; the app says
+   what it can mean, and trusts the new key only when the user chooses that.
+2. **Signing in** with a key made on the phone (Ed25519), an imported key,
+   with its passphrase if it is locked, or a password. A password can put the
+   phone's key into `~/.ssh/authorized_keys` and is not needed again.
+3. **Joining.** The first time, the phone runs `mphd join --name <phone> --kind phone` there,
+   in the environment of the user's login shell, and also looks for `mphd`
+   where the installers put it. `mphd join` starts the hub unless it runs, as
+   the service it is installed as or else by itself, and prints one line of
+   JSON with a login at the hub's address as its own machine reaches it. That
+   is only the machine's word: before an app gets the login, the client connects
+   with it once, to a hub that proves the certificate named there.
+4. **From then on** the phone connects to that address through a forwarded
+   channel (`direct-tcpip`). Inside is the session every device has: TLS
+   pinned to the hub's certificate, then the device's secret. Shells opened on
+   the machine use the same SSH connection, also when it has no hub. They end
+   with that connection; the hub's sessions do not.
 
-## Seen on another device
+What this trusts:
 
-A notification is for something the user has not seen. Once they have seen
-it on any device, every device withdraws it (#33).
+- The host key stands for the machine, and through it for the hub's
+  certificate, which the phone learns from `mphd join`.
+- Whoever signs in as the user already has everything of the user's, so
+  `mphd join` asks for nothing more. The login it makes is a device like any
+  other, listed and revoked with the rest. It replaces only a login that
+  `mphd join` made under that name, never one that was paired.
+- Revoking the device ends its way to the hub, not to the machine: for that its
+  line has to go from `authorized_keys`.
+- Keys and passwords lie in the phone's secure storage. The client core keeps
+  them only while they are in use, prints them nowhere and wipes its copies.
+  russh does not wipe the ones it makes of a password as it sends it.
 
-- **A conversation is seen** down to a message when a device has it on
-  screen, scrolled to its end, with the app in front. The device says so
-  with `Command::Seen { bot, seq }` when that becomes true and again when a
-  message arrives while it stays true. Read-only devices may; bots may not.
-  The hub keeps the highest `seq` per bot (`<bot>/.mphant/seen`, never
-  beyond the conversation's last message, forgotten when it starts over)
-  and tells every device `ServerMessage::Seen { bot, seq }` when it grows,
-  and on connect. Devices withdraw the notifications of that bot's replies
-  and routine results up to `seq`.
-- **A notice is seen** when a device opened its notification, or showed it
-  while in front: `Command::SeenNotice { notice }`, with the `id` every
-  `ServerMessage::Notice` now carries (unique across restarts: it starts
-  from the clock). A bot's notices also count as seen when its conversation
-  is seen after they came. The hub tells every device
-  `ServerMessage::NoticesSeen { notices }`, and on connect the last 64.
+**From a computer** (`crates/mphant-client/src/hosts.rs`) it is the system's own
+`ssh`, with the user's configuration, keys, agent and jump hosts. The apps offer
+the names in `~/.ssh/config` and the files it includes. `mphd join` runs as from
+a phone, and the hub is reached with `ssh -W`. `ssh` is told to ask nothing. If
+it needs a person, for a password or a host key it does not know, the app runs
+it in a terminal window, where it asks in its own words; the connection it
+leaves behind, at a socket in a folder that has to be this
+user's alone, serves what follows for as
+long as it lasts, up to twelve hours after its last use. Until someone signs in
+again nothing more is tried. A changed host key is never passed over. Only plain
+names reach `ssh`, never one that begins with `-`.
 
-Both commands are protocol 4; a device does not send them to an older hub,
-whose notices carry `id` 0. In the FFI: `Hub.seen(bot, seq)`,
-`Hub.seen_notice(notice)`, `Notice.id`, and `HubObserver.chat_seen` and
-`HubObserver.notices_seen`, which every app implements.
+The phones use `russh`, in Rust, pinned to an exact version. It speaks to OpenSSH 6.5
+and later: X25519 with or without ML-KEM, ChaCha20-Poly1305 or AES-256-GCM, and
+Ed25519 or RSA keys on both sides, RSA with SHA-2 only. No ECDSA: every OpenSSH
+server has one of the others too, and it would add half a megabyte to the
+phones' library. The server has to allow forwarding (`AllowTcpForwarding`, on
+unless someone turned it off). A silent connection is noticed and made again as
+on every route.
 
-**Lists before answers.** When a command changes the bot list or the
-approvals (`Command::Decide` empties one), the device that sent it hears
-the new `ServerMessage::Bots` or `ServerMessage::Approvals` before the
-command's answer, so the list that follows an answer already holds the
-change; the hub sends a list first whenever it changed since that
-connection last heard it. Older hubs may send it after the answer.
+## Notifications
 
-**Which notice is mine.** `Command::Notify` shows the notice on every
-device, the sender included, and its `ServerMessage::Done` carries
-`notice`, the id of the notice it showed, so a device tells its own from
-another device's with the same words. The field is optional: older hubs
-leave it out and older clients ignore it. In the FFI `Hub.notify` goes
-through `mphant_client::Client::notify` and returns that id, none from an
-older hub; a refusal is `HubError::Refused`, and any other answer a
-`Protocol` error (the Linux app sends no notices); `mph notify --json`
-prints the notice with it.
+Three things are worth telling: a session waits for an answer, a session has
+finished, and a notice (`mph notify`, for agents and scripts to use).
+Something you have seen on one device is withdrawn on all of them:
 
-**Commands with an answer.** The FFI reads no reply itself: every command
-goes through a typed method of `mphant_client::Client` (`replies.rs`) that
-reads the hub's answer, from opening a session, files, diffs and skills to
-history, retries, usage, engines, voice, connectors, sign-ins, roles and
-bots made from them, and the instructions, memory and notes. A command the
-hub answers with no more than a sentence goes through `Client::run`: `None`
-when it is done, or the text it said (a warning about the bot it made or
-changed). A refusal is `HubError::Refused` in the hub's words; an answer
-of the wrong kind is always a `Protocol` error, where some commands used
-to take it for an empty list or a refusal. The FFI only turns the readings
-into its UniFFI records (`From` impls, each tested). `create_bot` and
-`edit_bot` return that warning (`bots::unasked`: the engine does not ask
-before it acts; the bot is made or changed all the same), which the Mac,
-Android and Linux apps show above the bot's conversation until dismissed;
-iOS has no bot editor. The apps keep the warning under the bot's name as
-the hub lists it (`madeBotName` in `apple/Sources/ImportRules` and
-`android/.../BotNames.kt`): the name sent when the hub's bot list has it,
-else the one bot new to the list, else the name sent. The hub sends the
-changed bot list before its answer on the asking connection, so the list
-already holds the new bot; it keeps names as sent today, so this only
-guards against a hub that one day changes a name. An edit is keyed by the
-listed name it was sent with. A warning lasts only while its bot is in the
-hub's list: each bot list drops the warnings of bots it no longer holds
-(`botWarningStands` in `apple/Sources/BotRules`, `standingWarnings` in
-`android/.../BotNames.kt`; the Linux app keeps it in the bot's chat), and
-all three apps also drop it as soon as the hub confirms the removal (Linux:
-`Machine::bot_removed`), so a bot made again under the same name never
-shows the old one. The Mac app keeps one warning per bot, keyed by machine
-and name (`BotWarnings` in `apple/Sources/BotRules`), so a warning about
-one bot never replaces another's.
+- a session that is on screen with the app in front (`Command::Seen`) goes
+  from done to idle for every device;
+- a notice that was opened or shown (`Command::SeenNotice`) is cleared
+  everywhere, also on a device that was away (`ServerMessage::NoticesSeen` on
+  connect).
 
-The readings are public (`mphant_client::replies`), each a function over
-the hub's answer, for a caller that sends through a `Connection`. Every
-`mph` command reads its answer through them, with one helper in
-`main.rs`, `reply`: a refusal is an error in the hub's words and an
-answer of another kind an error naming it ("the skills answered with
-Done"), so `mph` exits 1 for either, whatever the command. Commands
-answered with no more than a sentence go through `call`, which reads with
-`replies::ran` and `reply`. Commands whose answer is text (`read`, `bot
-details`, `bot memory`, `user`, `apps`, `app tools`, `app call`, and the
-instructions `bot engine` keeps) go through `ask`, which reads with
-`replies::said`: any other answer, `Done` included, is an error ("a reading
-answered with Done"), never an empty text. `crates/mphant/tests/stray.rs`
-runs `mph` against a fake hub that speaks the real handshake and answers
-with the wrong kind, and checks that `mph` exits 1 naming it;
-`crates/mphant/tests/broken.rs` does the same with broken traffic (a
-welcome cut short or misshapen, a reply with another id, a frame that is
-not JSON or of an unknown type, a connection closed or dropped while a
-request waits). A reply
-to a request id the connection never sent (0, or one not yet used) is a
-protocol error ("a reply to request N, which was never sent"), so `mph`
-exits 1 rather than waiting for ever. `inbox`
-reads each session's screen (`screen`): a refusal says why that screen
-cannot be read and the others are still shown; an answer of another kind
-fails the command.
+The desktop apps play a sound when the configuration names one.
 
-**Keep-alive.** `mphant_client::Client` pings the hub after 20 s without a
-word from it, and counts the connection as lost when 10 s more pass without
-an answer (`KeepAlive`): the observer hears `Retrying` with "the hub
-stopped answering" and the client connects again. A connection that a NAT
-or a Wi-Fi network dropped without a word is so noticed within 30 s of
-quiet, and the pings keep a NAT's mapping from expiring meanwhile. Every
-hub answers pings, so this needs nothing of the protocol. Checked in
-`tests/hub.rs` by cutting a connection in a stand-in network that keeps it
-open and passes nothing.
+**Android** keeps one connection per hub in a foreground service; there is no
+push service. Measured on the Android 17 emulator against a hub on the same
+Mac, screen off, on battery, deep Doze forced: a notification arrives 0.4 s
+after its cause, after 1, 10 and 30 idle minutes, and also when the process
+was killed meanwhile, because Android restarts the service. If the service is
+stopped and may not come back, a periodic job connects in Doze's maintenance
+windows, which can be hours apart. A phone whose battery use the user, or the
+maker, set to restricted hears nothing until the app is opened. An exemption
+from battery optimisation changed nothing measurable, so the app does not ask
+for one.
 
-## Verified against herdr 0.9.5
+**iOS** notifies only while the app runs. There is no push for either: only a
+server that holds this project's keys at Apple and Google could send one, and
+the project runs none.
 
-- `herdr api snapshot` returns workspaces, tabs, panes, and agents with label,
-  agent kind, status, cwd, and terminal title. Protocol version 22.
-- The agent record carries the path of the harness session log (JSONL), which
-  can drive a chat view without parsing terminal text. Seen for one harness only.
-- Machine names are not in the snapshot; herdr tracks SSH machines separately.
-- `herdr agent attach <target>` attaches to a single agent terminal.
-- `agent.start` returns while the harness is still launching; the agent record
-  then has no `agent` field and refuses prompts until `interactive_ready`.
-- `agent.read` with `source: recent` is refused for a busy full-screen agent
-  (`agent_not_idle`); `source: visible` always works.
-- A bot on opencode, driven over ACP (`opencode acp`, 1.19.6): it was told its
-  instructions in the first prompt, appended to its memory file, ran
-  `mph notify` (the notice arrived on a connected client), was interrupted
-  with `session/cancel`, and continued its session after the hub restarted
-  (`session/load`). A bot on `hermes acp` answered a prompt. The codex
-  adapter (`@agentclientprotocol/codex-acp` 2.13.0) completed the handshake
-  and refused a session because codex was not signed in on the machine; the
-  chat showed that. With opencode set to ask before shell commands, its
-  permission request arrived as an approval: allowed, the command ran;
-  denied, it did not. `omp acp`, claude and gemini are untested.
+## What lies on disk
+
+`~/.mphant`, or `MPHANT_HOME`, readable by its owner only:
+
+| | |
+| --- | --- |
+| `identity.json` | the hub's certificate and key |
+| `devices.json` | the paired devices: name, kind, access, the SHA-256 of the secret, the keys it comes with |
+| `peer-key`, `peer-port` | the hub's key in iroh, and the UDP port it had last |
+| `hub-login` | what `mphd pair` signs in to the running hub with; good on this machine only and for as long as that hub runs |
+| `terminals/` | the host's socket and log, and the next session's number |
+| `recent.json` | the folders sessions were started in |
+| `relay.toml`, `relay-state` | the choice of relay with its token, and what the running hub last said of it |
+| `login` | the login `mph` uses, from `mph login` |
+| `device-key`, `device-locks/` | the key `mph` has for hubs on other machines, and which of its family are in use |
+| `hub.log` | what a hub that `mphd join` started without a service has to say |
+
+Directories of Miniphant 0.1 that nothing reads any more stay where they are
+([upgrading.md](upgrading.md#what-went) says which).
 
 ## Risks
 
-- libghostty's embedding API is internal to Ghostty and may change. Pin the
-  version. The build needs Zig and is Apple silicon only.
-- Structured session logs may not exist for every harness; those fall back to a
-  terminal view on Android.
-- The inbox depends on herdr reporting `blocked`. An opencode permission
-  dialog was reported as `working`, so that prompt did not reach the inbox.
-  herdr's per-harness integrations (`herdr integration install`) may be needed.
-- A conversation does not move between engines losslessly: the new engine
-  gets the transcript, shortened where it is long, not the old engine's
-  context. Tool results and a harness's own notes are not in it.
-- A harness bot runs with the user's rights on the hub's machine. Approvals
-  cover what the harness asks about and what goes through apps; the harness's
-  own permission settings decide the rest. A provider bot has no such gap.
-- Whether subscription plans allow scheduled, unattended runs is unchecked.
-
-## Open
-
-- Providers whose voice API is not the Realtime protocol (Gemini Live,
-  OpenAI's newer Live API). Each needs its own dialect in the hub.
-- Sending call audio compressed. It travels as raw PCM, about 48 kB/s each
-  way, which is fine on Wi-Fi and a tailnet and heavy on a weak mobile link.
-- Wake word on Android.
-- Bot-to-bot messaging and group conversations.
-- Carrying on an interrupted transfer. A connection that drops takes its
-  transfer with it and the device starts over.
-- Exporting `USER.md` and the hub's settings, for moving a whole hub.
-- Giving a harness the apps as native tools (ACP lets a client hand MCP
-  servers to a session) instead of through the `mph` command line.
-- Images and files in a conversation.
-
-## Order of work
-
-1. Hub: herdr integration, session list, events. Done.
-2. Hub API and client core. Done.
-3. Android client: sessions, inbox, approvals, chat.
-4. macOS client with embedded terminal.
-5. Bots, routines, memory, apps, vault, approvals, skills. Done.
-6. Voice calls.
+- **Detection by screen.** Modes, input areas and statuses are read from what
+  agents draw, and agents change weekly. The terminal itself never depends on
+  it; the fixtures in `crates/mphantd/tests` are recorded from real screens, so
+  a new version is a new recording.
+- **Transcripts** are the agents' private formats. One that cannot be read
+  leaves the terminal.
+- **libghostty's embedding API** is internal to Ghostty and may change. The
+  version is pinned.
+- **A device with control is a shell** on the hub's machine. Its login is to
+  be kept like an SSH key, and a code while it is open.

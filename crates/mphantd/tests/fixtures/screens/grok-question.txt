@@ -1,0 +1,37 @@
+# Grok Build 2.0.25: asks a question of its own
+reads Plain, input 17-28 dialog
+holds [null,null]
+cursor 15 5 default hidden
+alternate true
+title ⠙ - Waiting for answers: Which database?… - Short title - grok
+---
+
+  main /p/t/mph-ht/work                                                    15 / 200k │ [Dashboard]
+
+
+     ❯ ask me                                                                            5:25 PM
+
+
+     ◆ Other
+     ◆ Ask Which database?
+
+
+
+
+
+
+   ◆ Waiting for answers: Which database?…                                         0.3s ⇣15 [stop]
+
+  ┃
+  ┃  Which database?
+  ┃
+  ┃
+  ┃  1 (○) Postgres
+  ┃  2 (○) SQLite
+  ┃  z (○) Type your answer here
+  ┃
+  ┃  ↑/↓ navigate · y copy                                                        Enter:submit
+  ┃
+
+  Tab:next answer  │  Esc:scrollback  │  Shift+x:dismiss                                 [unified]
+

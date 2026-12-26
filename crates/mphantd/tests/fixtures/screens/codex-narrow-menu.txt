@@ -1,0 +1,31 @@
+# codex-cli 0.178.0: the menu of commands under /
+reads Insert, input 4-23 open
+holds [null,{"text":"/","about":["scripted default"]}]
+cursor 20 3 bar
+alternate true
+title work
+---
+
+  >_ OpenAI Codex (v0.178.0)
+     /private/tmp/mph-ht/work
+
+› /model         choose what model and
+                 reasoning effort to use
+  /presets       run or save reusable prompts
+                 and slash commands
+  /ide           include current selection,
+                 open files, and other
+                 context from your IDE
+  /permissions   choose what Codex is allowed
+                 to do
+  /keymap        remap TUI shortcuts
+  /vim           toggle Vim mode for the
+                 composer
+  /experimental  toggle experimental features
+  /approve       approve one retry of a
+                 recent auto-review denial
+
+› /
+
+  scripted default · /private/tmp/mph-ht/work
+                                      INSERT

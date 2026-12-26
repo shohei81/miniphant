@@ -1,8 +1,6 @@
 package dev.miniphant.app.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -15,115 +13,75 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.miniphant.app.Appearance
-import dev.miniphant.app.Archives
-import dev.miniphant.app.SignIns
-import dev.miniphant.app.BotKey
-import dev.miniphant.app.Destination
-import dev.miniphant.app.HubRepository
-import dev.miniphant.app.Notifier
+import dev.miniphant.app.Asks
+import dev.miniphant.app.MachineState
+import dev.miniphant.app.MiniphantApp
 import dev.miniphant.app.SessionKey
 import dev.miniphant.app.Visible
-import dev.miniphant.app.call.Calls
-import dev.miniphant.app.permissionsToRequestOnPairing
+import uniffi.mphant_ffi.Status
+
+/** The pages of a session behind its conversation. */
+private enum class Part(val key: String) { Terminal("terminal"), Execution("execution"), Files("files"), Changes("changes") }
 
 private sealed interface Screen {
+    /** The sessions of every machine, and the machines. */
     data object Home : Screen
 
-    /** What waits for the user: agents with a question, and approvals. */
-    data object Inbox : Screen
+    /** At first on [machine] and in [folder], where the user came from one. */
+    data class NewSession(val machine: String? = null, val folder: String? = null) : Screen
 
     data class Session(val key: SessionKey) : Screen
 
-    /** A session's terminal, files and changes; on its changes with [diff]. */
-    data class Pane(val key: SessionKey, val diff: Boolean = false) : Screen
+    data class SessionPart(val part: Part, val key: SessionKey) : Screen
 
-    data class Bot(val key: BotKey) : Screen
+    data class Machine(val id: String) : Screen
 
-    /** The voice call with a bot; it lies over the bot's chat. */
-    data class Call(val bot: BotKey) : Screen
+    /** With the code a machine shows, or its link; [again] is the machine the user means to connect anew, if any. */
+    data class AddMachine(val again: String? = null) : Screen
 
-    /** [bot] is the bot being edited; null defines a new one. */
-    data class BotForm(val machineId: String, val bot: String?) : Screen
+    /** As [machine] is signed in to already, if it is given. */
+    data class OverSsh(val machine: String?) : Screen
 
-    data class NewRoutine(val bot: BotKey) : Screen
-
-    /** A new bot from a role; Blank leads on to [BotForm]. */
-    data class NewBot(val machineId: String) : Screen
-
-    /** A new session in herdr on the machine. */
-    data class NewSession(val machineId: String) : Screen
-
-    /** What the bot knows, does by itself and may touch. */
-    data class BotPage(val bot: BotKey) : Screen
-
-    /** The bot's browser, live; with [takeOver] it is taken over as the screen opens. */
-    data class Browser(val bot: BotKey, val takeOver: Boolean) : Screen
-
-    /** [replaces] is the machine being paired again, if any. */
-    data class Pairing(val replaces: String?) : Screen
+    /** [machine] was just added, where the user meant [other], if that is not null. */
+    data class Connected(val machine: String, val other: String?) : Screen
 
     data object Settings : Screen
 
-    data class Voice(val machineId: String) : Screen
+    data class Setting(val page: SettingsPage) : Screen
 
-    /** What [bot] remembers; without a bot, what the machine's bots are told about the user. */
-    data class Notes(val machineId: String, val bot: String?) : Screen
-
-    data class Connectors(val machineId: String) : Screen
-
-    data class Connector(val machineId: String, val name: String) : Screen
-
-    /** Also the screen's key for saved state. The session id comes last because it is the hub's to choose. */
+    /** Also the screen's key for saved state. What a hub chose comes last, as it may hold anything. */
     fun encode(): String =
         when (this) {
             Home -> "home"
-            Inbox -> "inbox"
+            is NewSession -> "new-session|${machine.orEmpty()}|${folder.orEmpty()}"
             Settings -> "settings"
-            is Pairing -> "pairing|${replaces.orEmpty()}"
-            is BotForm -> "bot-form|$machineId|${bot.orEmpty()}"
-            is Bot -> "bot|${key.machineId}|${key.name}"
-            is Call -> "call|${bot.machineId}|${bot.name}"
-            is Voice -> "voice|$machineId"
-            is Notes -> "notes|$machineId|${bot.orEmpty()}"
-            is Connectors -> "connectors|$machineId"
-            is Connector -> "connector|$machineId|$name"
-            is NewRoutine -> "new-routine|${bot.machineId}|${bot.name}"
-            is NewBot -> "new-bot|$machineId"
-            is NewSession -> "new-session|$machineId"
-            is BotPage -> "bot-page|${bot.machineId}|${bot.name}"
-            is Browser -> "${if (takeOver) "browser-take" else "browser"}|${bot.machineId}|${bot.name}"
+            is Setting -> "setting|${page.key}"
+            is Machine -> "machine|$id"
+            is AddMachine -> "add-machine|${again.orEmpty()}"
+            is OverSsh -> "over-ssh|${machine.orEmpty()}"
+            is Connected -> "connected|$machine|${other.orEmpty()}"
             is Session -> "session|${key.machineId}|${key.sessionId}"
-            is Pane -> "${if (diff) "pane-diff" else "pane"}|${key.machineId}|${key.sessionId}"
+            is SessionPart -> "${part.key}|${key.machineId}|${key.sessionId}"
         }
 
     companion object {
         fun decode(text: String): Screen {
             val parts = text.split('|', limit = 3)
+            fun key() = SessionKey(parts[1], parts[2])
+            Part.entries.find { it.key == parts[0] }?.let { return SessionPart(it, key()) }
             return when (parts[0]) {
-                "home" -> Home
-                "inbox" -> Inbox
+                "new-session" -> NewSession(parts[1].ifEmpty { null }, parts[2].ifEmpty { null })
                 "settings" -> Settings
-                "pairing" -> Pairing(parts[1].ifEmpty { null })
-                "bot-form" -> BotForm(parts[1], parts[2].ifEmpty { null })
-                "bot" -> Bot(BotKey(parts[1], parts[2]))
-                "call" -> Call(BotKey(parts[1], parts[2]))
-                "voice" -> Voice(parts[1])
-                "notes" -> Notes(parts[1], parts[2].ifEmpty { null })
-                "connectors" -> Connectors(parts[1])
-                "connector" -> Connector(parts[1], parts[2])
-                "new-routine" -> NewRoutine(BotKey(parts[1], parts[2]))
-                "new-bot" -> NewBot(parts[1])
-                "new-session" -> NewSession(parts[1])
-                "bot-page" -> BotPage(BotKey(parts[1], parts[2]))
-                "browser" -> Browser(BotKey(parts[1], parts[2]), takeOver = false)
-                "browser-take" -> Browser(BotKey(parts[1], parts[2]), takeOver = true)
-                "pane" -> Pane(SessionKey(parts[1], parts[2]))
-                "pane-diff" -> Pane(SessionKey(parts[1], parts[2]), diff = true)
-                else -> Session(SessionKey(parts[1], parts[2]))
+                "setting" -> SettingsPage.entries.find { it.key == parts[1] }?.let(::Setting) ?: Settings
+                "machine" -> Machine(parts[1])
+                "add-machine" -> AddMachine(parts.getOrNull(1)?.ifEmpty { null })
+                "over-ssh" -> OverSsh(parts[1].ifEmpty { null })
+                "connected" -> Connected(parts[1], parts.getOrNull(2)?.ifEmpty { null })
+                "session" -> Session(key())
+                // Also a screen an earlier version had.
+                else -> Home
             }
         }
     }
@@ -134,23 +92,23 @@ private val backStackSaver = listSaver<SnapshotStateList<Screen>, String>(
     restore = { saved -> rooted(saved.map(Screen::decode), Screen.Home).toMutableStateList() },
 )
 
-/** The whole UI: a back stack of screens over the home destinations. */
+/** What the app was opened for from outside, until the UI has gone there. */
+sealed interface Request {
+    data class Session(val key: SessionKey) : Request
+
+    /** Not a data class: `toString` must not print the link. */
+    class Link(val link: String) : Request
+}
+
+/** The whole UI: a back stack of screens over Home. */
 @Composable
-fun App(
-    hubs: HubRepository,
-    calls: Calls,
-    archives: Archives,
-    signIns: SignIns,
-    notifier: Notifier,
-    appearance: Appearance,
-    requested: Destination?,
-    onRequestShown: () -> Unit,
-) {
+fun App(app: MiniphantApp, requested: Request?, onRequestShown: () -> Unit) {
+    val hubs = app.hubs
+    val habits = app.habits
     val backStack = rememberSaveable(saver = backStackSaver) { mutableStateListOf<Screen>(Screen.Home) }
-    var tab by rememberSaveable { mutableStateOf(HomeTab.Sessions) }
+    var page by rememberSaveable { mutableStateOf(HomePage.Sessions) }
     val savedStates = rememberSaveableStateHolder()
     val machines by hubs.machines.collectAsStateWithLifecycle()
-    val showsUsage by appearance.showsUsage.collectAsStateWithLifecycle()
     val screen = backStack.last()
 
     // A screen's saved state can only be dropped for good once the screen has
@@ -174,251 +132,190 @@ fun App(
         back(to = kept)
         return true
     }
-    BackHandler(enabled = backStack.size > 1) { leave() }
 
-    LaunchedEffect(requested) {
-        if (requested != null) {
-            back(to = 1)
-            when (requested) {
-                Destination.Inbox -> backStack += Screen.Inbox
-                is Destination.Session -> backStack += Screen.Session(requested.key)
-                is Destination.Chat -> backStack += Screen.Bot(requested.bot)
-                is Destination.Call -> {
-                    backStack += Screen.Bot(requested.bot)
-                    backStack += Screen.Call(requested.bot)
-                }
-            }
-            onRequestShown()
-        }
+    fun open(next: Screen) {
+        // Two taps can arrive before the first one's screen is there.
+        if (backStack.last() != next) backStack += next
     }
 
-    LifecycleResumeEffect(screen, tab) {
-        notifier.setVisible(
+    /** The session over Home, whatever was open. */
+    fun show(session: SessionKey) {
+        back(to = 1)
+        open(Screen.Session(session))
+    }
+    BackHandler(enabled = backStack.size > 1) { leave() }
+
+
+    /** The machine that was just added over Home, whatever led there. */
+    fun connected(machine: String, meant: String?) {
+        back(to = 1)
+        page = HomePage.Sessions
+        open(Screen.Connected(machine, meant.takeIf { it != machine }))
+    }
+
+    // Like every copy of a link it stays out of saved state.
+    var offered by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(requested) {
+        when (requested) {
+            null -> return@LaunchedEffect
+            is Request.Session -> if (backStack.last() != Screen.Session(requested.key)) show(requested.key)
+            is Request.Link -> {
+                if (backStack.last() !is Screen.AddMachine) open(Screen.AddMachine())
+                offered = requested.link
+            }
+        }
+        onRequestShown()
+    }
+
+    LifecycleResumeEffect(screen, page) {
+        app.notifier.setVisible(
             when (screen) {
-                Screen.Home -> when (tab) {
-                    HomeTab.Sessions -> Visible.Sessions
-                    HomeTab.Bots -> null
-                }
-                Screen.Inbox -> Visible.Inbox
+                Screen.Home -> Visible.Sessions.takeIf { page == HomePage.Sessions }
                 is Screen.Session -> Visible.Detail(screen.key)
-                is Screen.Bot -> Visible.Chat(screen.key)
-                // The call shows the bot's replies and approvals as its chat does.
-                is Screen.Call -> Visible.Chat(screen.bot)
+                is Screen.SessionPart -> Visible.Detail(screen.key).takeIf { screen.part == Part.Terminal }
                 else -> null
             },
         )
-        onPauseOrDispose { notifier.setVisible(null) }
+        onPauseOrDispose { app.notifier.setVisible(null) }
     }
     LifecycleResumeEffect(Unit) {
-        notifier.inFront = true
-        onPauseOrDispose { notifier.inFront = false }
+        app.notifier.inFront = true
+        onPauseOrDispose { app.notifier.inFront = false }
     }
-
-    val context = LocalContext.current
-    // A pairing waiting for the permission prompts to close. Like every copy
-    // of a link it stays out of saved state.
-    var pendingPairing by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val askForPermissions =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            pendingPairing?.invoke()
-            pendingPairing = null
-        }
 
     savedStates.SaveableStateProvider(screen.encode()) {
         when (screen) {
             Screen.Home -> HomeScreen(
-                hubs = hubs,
-                calls = calls,
-                machines = machines,
-                showsUsage = showsUsage,
-                tab = tab,
-                onTab = { tab = it },
-                onOpenSession = { backStack += Screen.Session(it) },
-                onOpenPane = { key, diff -> backStack += Screen.Pane(key, diff) },
-                onOpenBot = { backStack += Screen.Bot(it) },
-                onOpenBrowser = { backStack += Screen.Browser(it, takeOver = false) },
-                onNewBot = { backStack += Screen.NewBot(it) },
-                onNewSession = { backStack += Screen.NewSession(it) },
-                onPair = { replaces -> backStack += Screen.Pairing(replaces) },
-                onOpenInbox = { backStack += Screen.Inbox },
-                onSettings = { backStack += Screen.Settings },
-            )
-
-            Screen.Inbox -> InboxTab(
-                hubs = hubs,
-                machines = machines,
-                onOpenSession = { backStack += Screen.Session(it) },
-                onOpenPane = { key, diff -> backStack += Screen.Pane(key, diff) },
-                onOpenBot = { backStack += Screen.Bot(it) },
-                onOpenBrowser = { backStack += Screen.Browser(it, takeOver = false) },
-                onBack = ::leave,
-            )
-
-            is Screen.Session -> SessionScreen(
-                hubs = hubs,
-                machine = machines.find { it.id == screen.key.machineId },
-                key = screen.key,
-                onBack = ::leave,
-                onNewSession = { backStack += Screen.NewSession(it) },
-                onPane = { backStack += Screen.Pane(screen.key) },
-            )
-
-            is Screen.Pane -> PaneScreen(
-                hubs = hubs,
-                machine = machines.find { it.id == screen.key.machineId },
-                key = screen.key,
-                startsOnDiff = screen.diff,
-                onBack = ::leave,
-            )
-
-            is Screen.Bot -> BotScreen(
-                hubs = hubs,
-                machine = machines.find { it.id == screen.key.machineId },
-                name = screen.key.name,
-                onPage = { backStack += Screen.BotPage(screen.key) },
-                onEdit = { backStack += Screen.BotForm(screen.key.machineId, screen.key.name) },
-                onBrowser = { backStack += Screen.Browser(screen.key, takeOver = false) },
-                onCall = { backStack += Screen.Call(screen.key) },
-                onVoice = { backStack += Screen.Voice(screen.key.machineId) },
-                onBack = ::leave,
-            )
-
-            is Screen.BotPage -> BotPageScreen(
-                hubs = hubs,
-                machine = machines.find { it.id == screen.bot.machineId },
-                name = screen.bot.name,
-                onAboutYou = { backStack += Screen.Notes(screen.bot.machineId, bot = null) },
-                onMemory = { backStack += Screen.Notes(screen.bot.machineId, screen.bot.name) },
-                onAddRoutine = { backStack += Screen.NewRoutine(screen.bot) },
-                onConnector = { backStack += Screen.Connector(screen.bot.machineId, it) },
-                onConnectors = { backStack += Screen.Connectors(screen.bot.machineId) },
-                onEdit = { backStack += Screen.BotForm(screen.bot.machineId, screen.bot.name) },
-                onExport = { title -> archives.export(screen.bot, title) },
-                onBrowser = { takeOver -> backStack += Screen.Browser(screen.bot, takeOver) },
-                onBack = ::leave,
+                hubs,
+                app.questions,
+                machines,
+                page,
+                { page = it },
+                HomeWays(
+                    session = { open(Screen.Session(it)) },
+                    terminal = { open(Screen.SessionPart(Part.Terminal, it)) },
+                    changes = { open(Screen.SessionPart(Part.Changes, it)) },
+                    machine = { open(Screen.Machine(it)) },
+                    newSession = { open(Screen.NewSession()) },
+                    addMachine = { open(Screen.AddMachine()) },
+                    settings = { open(Screen.Settings) },
+                ),
             )
 
             is Screen.NewSession -> NewSessionScreen(
-                hubs = hubs,
-                machine = machines.find { it.id == screen.machineId },
-                onOpened = { session ->
-                    if (leave() && session != null) backStack += Screen.Session(session)
-                },
-                onBack = ::leave,
+                hubs,
+                habits,
+                machines,
+                on = screen.machine,
+                at = screen.folder,
+                onOpened = ::show,
+                onBack = { leave() },
             )
 
-            is Screen.NewBot -> NewBotScreen(
-                hubs = hubs,
-                machine = machines.find { it.id == screen.machineId },
-                onImport = { machineId, archive ->
-                    archives.import(machineId, archive, machines.find { it.id == machineId }?.name.orEmpty())
-                },
-                onCreated = { bot ->
-                    if (leave()) backStack += Screen.Bot(bot)
-                },
-                onBack = ::leave,
+            is Screen.Session -> SessionScreen(
+                hubs,
+                app.questions,
+                habits,
+                app.drafts,
+                machines.find { it.id == screen.key.machineId },
+                screen.key,
+                SessionWays(
+                    terminal = { open(Screen.SessionPart(Part.Terminal, screen.key)) },
+                    execution = { open(Screen.SessionPart(Part.Execution, screen.key)) },
+                    files = { open(Screen.SessionPart(Part.Files, screen.key)) },
+                    changes = { open(Screen.SessionPart(Part.Changes, screen.key)) },
+                    open = ::show,
+                    quickPrompts = { open(Screen.Setting(SettingsPage.QuickPrompts)) },
+                    back = { leave() },
+                ),
             )
 
-            is Screen.Call -> CallScreen(
-                hubs = hubs,
-                calls = calls,
-                machine = machines.find { it.id == screen.bot.machineId },
-                name = screen.bot.name,
-                onEdit = { backStack += Screen.BotForm(screen.bot.machineId, screen.bot.name) },
-                onVoice = { backStack += Screen.Voice(screen.bot.machineId) },
-                onBack = ::leave,
+            is Screen.SessionPart -> SessionPart(app, machines, screen, onBack = { leave() })
+
+            is Screen.Machine -> MachineScreen(
+                hubs,
+                machines.find { it.id == screen.id },
+                MachineWays(
+                    opened = ::show,
+                    newSession = { open(Screen.NewSession(screen.id, it)) },
+                    connectAgain = { open(if (hubs.sshOf(screen.id) != null) Screen.OverSsh(screen.id) else Screen.AddMachine(screen.id)) },
+                    back = { leave() },
+                ),
             )
 
-            is Screen.BotForm -> BotFormScreen(
-                hubs = hubs,
-                machine = machines.find { it.id == screen.machineId },
-                editing = screen.bot,
-                onDone = ::leave,
-                onBack = ::leave,
+            is Screen.AddMachine -> AddMachineScreen(
+                hubs,
+                offered,
+                onOfferedShown = { offered = null },
+                onConnected = { connected(it, screen.again) },
+                onSsh = { open(Screen.OverSsh(null)) },
+                onBack = { leave() },
             )
 
-            is Screen.NewRoutine -> NewRoutineScreen(
-                hubs = hubs,
-                machine = machines.find { it.id == screen.bot.machineId },
-                bot = screen.bot.name,
-                onDone = ::leave,
-                onBack = ::leave,
+            is Screen.OverSsh -> OverSshScreen(
+                app.phone,
+                habits,
+                app.sshKeys,
+                signIn = screen.machine?.let(hubs::sshOf),
+                go = machines.find { it.id == screen.machine }?.status is Status.HubStopped,
+                onAdd = { connected(hubs.add(it.joined, it.name, it.ssh), screen.machine) },
+                onImportKey = { open(Screen.Setting(SettingsPage.ImportKey)) },
+                onBack = { leave() },
             )
 
-            is Screen.Pairing -> PairingScreen(
-                machines = machines,
-                replaces = machines.find { it.id == screen.replaces },
-                onPair = { link, name ->
-                    val pair = {
-                        hubs.pair(link, name, screen.replaces)
-                        back(to = 1)
-                    }
-                    // Asked before connecting, so that the first attempt
-                    // already has access to the local network.
-                    val permissions = context.permissionsToRequestOnPairing()
-                    if (permissions.isEmpty()) {
-                        pair()
-                    } else {
-                        pendingPairing = pair
-                        askForPermissions.launch(permissions)
-                    }
-                },
-                onBack = ::leave,
-            )
+            is Screen.Connected -> ConnectedScreen(hubs, machines, screen.machine, screen.other, onDone = { leave() })
 
-            Screen.Settings -> SettingsScreen(
-                machines = machines,
-                appearance = appearance,
-                notifier = notifier,
-                onRename = hubs::rename,
-                onRemove = hubs::remove,
-                onRelay = hubs::setRelay,
-                onCheck = hubs::checkConnection,
-                onPair = { replaces -> backStack += Screen.Pairing(replaces) },
-                onVoice = { backStack += Screen.Voice(it) },
-                onBack = ::leave,
-            )
+            Screen.Settings -> SettingsScreen(app.appearance, habits, app.sshKeys, onPage = { open(Screen.Setting(it)) }, onBack = { leave() })
 
-            is Screen.Voice -> VoiceScreen(
-                hubs = hubs,
-                machine = machines.find { it.id == screen.machineId },
-                onBack = ::leave,
-            )
-
-            is Screen.Connectors -> ConnectorsScreen(
-                hubs = hubs,
-                machine = machines.find { it.id == screen.machineId },
-                onOpen = { backStack += Screen.Connector(screen.machineId, it) },
-                onBack = ::leave,
-            )
-
-            is Screen.Connector -> ConnectorScreen(
-                hubs = hubs,
-                signIns = signIns,
-                machine = machines.find { it.id == screen.machineId },
-                name = screen.name,
-                onBack = ::leave,
-            )
-
-            is Screen.Browser -> BrowserScreen(
-                hubs = hubs,
-                machine = machines.find { it.id == screen.bot.machineId },
-                name = screen.bot.name,
-                takeOver = screen.takeOver,
-                onBack = ::leave,
-            )
-
-            is Screen.Notes -> NotesScreen(
-                hubs = hubs,
-                machine = machines.find { it.id == screen.machineId },
-                bot = screen.bot,
-                onBack = ::leave,
-            )
+            is Screen.Setting -> SettingPage(app, machines, screen.page, onPage = { open(Screen.Setting(it)) }, onBack = { leave() })
         }
     }
-    SignInSheet(signIns)
-    ArchiveSheets(archives, machines, onOpenBot = { bot ->
-        back(to = 1)
-        backStack += Screen.Bot(bot)
-    })
+
+    // One at a time. What was put away unanswered comes back only with a new number.
+    val asks by hubs.asks.collectAsStateWithLifecycle()
+    var putAway by remember { mutableStateOf(emptySet<Asks>()) }
+    val now = asks.find { it !in putAway }
+    if (now != null) {
+        AsksSheet(
+            now,
+            machine = machines.find { it.id == now.machineId }?.name.orEmpty(),
+            answer = { hubs.answerAsk(now, it) },
+            onDismiss = { putAway = putAway.filter { it in asks }.toSet() + now },
+        )
+    }
+}
+
+@Composable
+private fun SessionPart(app: MiniphantApp, machines: List<MachineState>, screen: Screen.SessionPart, onBack: () -> Unit) {
+    val hubs = app.hubs
+    val session = rememberSession(hubs, machines.find { it.id == screen.key.machineId }, screen.key, onBack) ?: return
+    when (screen.part) {
+        Part.Terminal -> TerminalScreen(
+            hubs, app.habits, app.drafts, session.machine, session.key, session.current, session.name, session.agent, rememberCommands(), onBack,
+        )
+        Part.Execution -> ExecutionScreen(hubs, session, onBack)
+        Part.Files -> FilesScreen(hubs, session, onBack)
+        Part.Changes -> ChangesScreen(hubs, session, onBack)
+    }
+}
+
+@Composable
+private fun SettingPage(app: MiniphantApp, machines: List<MachineState>, page: SettingsPage, onPage: (SettingsPage) -> Unit, onBack: () -> Unit) {
+    val habits = app.habits
+    when (page) {
+        SettingsPage.Look -> LookPage(app.appearance, onBack)
+        SettingsPage.Agents -> AgentsPage(habits, app.hubs, machines, onPage, onBack)
+        SettingsPage.Folder -> FolderPage(habits, onBack)
+        SettingsPage.QuickPrompts -> QuickPromptsPage(habits, onBack)
+        SettingsPage.Conversation -> ConversationPage(habits, onBack)
+        SettingsPage.Terminal -> TerminalPage(habits, onPage, onBack)
+        SettingsPage.Keys -> KeysPage(habits, onBack)
+        SettingsPage.Notifications -> NotificationsPage(habits, app.notifier, machines, onBack)
+        SettingsPage.Security -> SecurityPage(habits, app.sshKeys, app.lock, onPage, onBack)
+        SettingsPage.SshKeys -> SshKeysPage(app.sshKeys, app.hubs, machines, onPage, onBack)
+        SettingsPage.ImportKey -> ImportKeyPage(app.sshKeys, onBack)
+        SettingsPage.About -> AboutPage(onPage, onBack)
+        SettingsPage.Licences -> LicencesPage(onBack)
+        SettingsPage.Log -> LogPage(app.log, onBack)
+    }
 }

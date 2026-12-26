@@ -1,24 +1,15 @@
-//! `mphd doctor`: which engines known by name could answer on this
-//! machine, and how to fix the ones that cannot. It only looks: it writes
-//! nothing, not even the hub's home, unlocks no secret and reaches no
-//! network. A harness asked for its version may set up its own cache
-//! directories, as OpenCode does.
+//! `mphd doctor`: which coding agents the hub finds on this machine, and
+//! what keeps its terminals, its service or its relay from working, with a
+//! line on how to fix each. It only looks: it writes nothing, not even the
+//! hub's home, starts no terminal host and reaches no network. A harness
+//! asked for its version may set up its own cache directories, as OpenCode
+//! does. What it knows of the services also starts them, for `mphd join`
+//! alone ([`start_service`]).
 //!
-//! A harness needs its program on `PATH`. A model provider or remote agent
-//! needs its key in the hub's vault, under the engine's name; whether one is
-//! stored is told from the vault's list of names, so no secret is read.
-//!
-//! Two things a harness may run without and still be warned about: Grok
-//! Build without herdr's hook, which tells herdr the session in a pane, and
-//! a hub service — the launch agent or systemd user unit the hub was
-//! installed as — whose PATH lacks a harness this shell finds.
-//!
-//! After the engines, the relay and remote MCP as the hub's home records
-//! them: a relay the hub has not registered at, remote MCP turned on for a
-//! relay that carries none or with no client to use it, and a client left
-//! behind by a bot that is gone. Only the files are read, never the relay.
+//! A harness needs its program on `PATH`. One this shell finds may still be
+//! missing from the PATH of the hub's service, the launch agent or systemd
+//! user unit it was installed as; that is a warning.
 
-use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -26,17 +17,20 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use mphant_protocol::login::RelayAt;
+use mphant_term::Incompatible;
 use serde::Serialize;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
-use crate::engines::{HARNESSES, PROVIDERS, REMOTES};
-use crate::family::Family;
-use crate::vault::{Backend, Vault};
-use crate::{bots, mcp, oauth_server, relay};
+use crate::agents::KNOWN;
+use crate::peer;
 
 /// How long a harness has to print its version.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long launchd or systemd has to take a service on.
+const MANAGER_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Harnesses not asked for `--version`, which may do more than print it:
 /// Grok Build updates itself when it starts unless told not to, and Hermes
@@ -46,9 +40,12 @@ const NO_VERSION: &[&str] = &["grok", "hermes"];
 /// The most of a `--version` answer read.
 const VERSION_BYTES: u64 = 4096;
 
-/// The script `herdr integration install grok` writes in Grok's `hooks`
-/// directory, beside the `herdr.json` that registers it.
-const GROK_HOOK: &str = "herdr-agent-state.sh";
+/// Programs that know folders to propose for a new session, and where they
+/// come from. The hub does without them.
+const FOLDERS: &[(&str, &str)] = &[
+    ("zoxide", "https://github.com/ajeetdsouza/zoxide"),
+    ("ghq", "https://github.com/x-motemen/ghq"),
+];
 
 /// The launch agent `packaging/install.sh` writes.
 const SCRIPT_LABEL: &str = "dev.miniphant.hub";
@@ -58,47 +55,33 @@ const APP_LABEL: &str = "dev.miniphant.app.hub";
 /// The systemd user unit `packaging/install.sh` writes.
 const UNIT: &str = "mphd.service";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Kind {
-    Harness,
-    Provider,
-    Remote,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-enum Key {
-    Present,
-    Absent,
-    NotNeeded,
-}
-
-/// What was found for one engine.
+/// What was found of one harness.
 #[derive(Debug, Serialize)]
 struct Check {
     name: &'static str,
     title: &'static str,
-    kind: Kind,
     ok: bool,
-    /// The program a harness is started with.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    program: Option<&'static str>,
+    /// The program it is started with.
+    program: &'static str,
     /// Where that program was found on `PATH`.
-    #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<PathBuf>,
     /// The first line it printed for `--version`, when asked.
-    #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<String>,
-    /// Whether the vault holds the key of a provider or remote agent.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    key: Option<Key>,
     /// What is wrong, when something is.
     problem: Option<String>,
     /// One line on how to fix it.
     hint: Option<String>,
-    /// What may go wrong even though the engine could answer.
+    /// What may go wrong even though it is there.
     warnings: Vec<Warning>,
+}
+
+/// A program whose folders the hub proposes for new sessions.
+#[derive(Debug, Serialize)]
+struct Source {
+    name: &'static str,
+    path: Option<PathBuf>,
+    #[serde(skip)]
+    from: &'static str,
 }
 
 #[derive(Debug, Serialize)]
@@ -166,99 +149,109 @@ impl Service {
             ),
         }
     }
+
+    /// Has its manager start the hub; whether that took it.
+    async fn start(&self) -> bool {
+        match self.manager {
+            Manager::Launchd => {
+                // SAFETY: always succeeds, and touches no memory.
+                let domain = format!("gui/{}", unsafe { libc::getuid() });
+                let job = format!("{domain}/{}", self.name);
+                let loaded = ["kickstart".as_ref(), job.as_ref()];
+                let load = ["bootstrap".as_ref(), domain.as_ref(), self.file.as_os_str()];
+                // Loading it starts it. Neither works while the user is not
+                // logged in at the Mac itself.
+                asked("launchctl", &loaded).await || asked("launchctl", &load).await
+            }
+            Manager::Systemd => {
+                let start = ["--user".as_ref(), "start".as_ref(), self.name.as_ref()];
+                asked("systemctl", &start).await
+            }
+        }
+    }
+}
+
+async fn asked(manager: &str, args: &[&OsStr]) -> bool {
+    let mut command = Command::new(manager);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let done = tokio::time::timeout(MANAGER_TIMEOUT, command.status()).await;
+    matches!(done, Ok(Ok(status)) if status.success())
+}
+
+/// Has the hub started as the service it is installed as, if it is; whether a
+/// service manager took it on.
+pub(crate) async fn start_service() -> bool {
+    let Some(home) = var("HOME") else {
+        return false;
+    };
+    for service in services(&home, var("XDG_CONFIG_HOME").as_deref()) {
+        if service.start().await {
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Serialize)]
 struct Report {
     home: PathBuf,
-    engines: Vec<Check>,
+    harnesses: Vec<Check>,
+    folders: Vec<Source>,
+    terminals: Terminals,
     services: Vec<Service>,
-    remote: Remote,
+    relay: Relay,
 }
 
-/// The relay and remote MCP, as the files in the hub's home record them.
+/// The process that holds the terminals.
+#[derive(Debug, Default, Serialize)]
+struct Terminals {
+    /// Its process, when it runs.
+    pid: Option<u32>,
+    sessions: usize,
+    warning: Option<Warning>,
+}
+
+/// The relay, as the files in the hub's home record it.
 #[derive(Debug, Serialize)]
-struct Remote {
-    /// The relay the hub uses (`mphd relay <host>`).
+struct Relay {
+    /// `public`, `off`, or the address of one of the user's own.
     relay: Option<String>,
-    /// Whether the hub last said it is registered at that relay; none when
-    /// it has not reported on it.
-    registered: Option<bool>,
-    /// Whether remote MCP through the relay is on (`mphd relay mcp on`).
-    mcp: bool,
-    /// The remote agents allowed to call a bot's tools.
-    clients: Vec<McpClient>,
-    warnings: Vec<Warning>,
+    /// Whether the hub last said it is connected to it; none while it needs
+    /// none, or does not run.
+    connected: Option<bool>,
+    warning: Option<Warning>,
 }
 
-#[derive(Debug, Serialize)]
-struct McpClient {
-    name: String,
-    bot: String,
-    /// `token` (`mphd mcp token new`) or `oauth` (`mphd mcp oauth new`).
-    kind: &'static str,
-    /// Why the hub refuses it, as the hub's log says (`bots::bound`): its
-    /// bot is gone or another bot of that name; none while it is accepted.
-    refused: Option<String>,
-    /// The refusal in the hub's words, with the commands that make it
-    /// again for the bot there now.
-    #[serde(skip)]
-    refusal: Option<mcp::Refusal>,
-}
-
-impl McpClient {
-    /// A client as the hub sees it: refused by the very rule the hub
-    /// applies to each request, so the two never disagree.
-    #[allow(clippy::too_many_arguments)]
-    fn read(
-        home: &Path,
-        kind: &'static str,
-        name: String,
-        bot: String,
-        incarnation: Option<&str>,
-        created: u64,
-        tools: &[String],
-        redirects: &[String],
-        secret: bool,
-    ) -> Self {
-        let refusal = bots::bound(home, &bot, incarnation, created)
-            .err()
-            .map(|e| {
-                mcp::refused(
-                    home,
-                    &mcp::Registration {
-                        kind,
-                        name: &name,
-                        bot: &bot,
-                        tools,
-                        redirects,
-                        secret,
-                    },
-                    format!("{e:#}"),
-                )
-            });
-        Self {
-            refused: refusal.as_ref().map(|r| r.reason.clone()),
-            name,
-            bot,
-            kind,
-            refusal,
-        }
-    }
+/// Whether macOS's firewall is on and told to block this program. With a relay
+/// that costs nothing: there the hub sends the first packet of a direct way.
+async fn firewalled() -> bool {
+    let Ok(program) = std::env::current_exe().and_then(std::fs::canonicalize) else {
+        return false;
+    };
+    // Not there on other systems.
+    let asked = Command::new("/usr/libexec/ApplicationFirewall/socketfilterfw")
+        .args(["--getglobalstate", "--getappblocked"])
+        .arg(program)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let Ok(Ok(output)) = tokio::time::timeout(VERSION_TIMEOUT, asked).await else {
+        return false;
+    };
+    let said = String::from_utf8_lossy(&output.stdout);
+    said.contains("is enabled") && said.contains("is blocked")
 }
 
 /// What the checks look at, so the tests can bring their own.
 struct Machine {
     /// `PATH`, as the hub would search it.
     path: Option<OsString>,
-    /// The names of the secrets in the vault.
-    keys: BTreeSet<String>,
-    /// The environment variables set, of those that might hold a key. Only
-    /// their names: nothing reads their values beyond whether they are empty.
-    env: BTreeSet<String>,
     version_timeout: Duration,
-    /// Grok Build's config directory, where herdr installs its hook.
-    grok: Option<PathBuf>,
     /// The hub services installed, whose PATH is compared with `path`.
     services: Vec<Service>,
 }
@@ -289,44 +282,32 @@ pub async fn run(args: &[&str]) -> Result<()> {
         }
     }
     let home = home()?;
-    let vault = Vault {
-        home: home.clone(),
-        backend: Backend::from_env(),
-    };
-    let keys = vault
-        .names()
-        .context("cannot tell which keys the vault holds")?;
-    let env = PROVIDERS
-        .iter()
-        .map(|p| p.name)
-        .chain(REMOTES.iter().map(|r| r.name))
-        .flat_map(env_names)
-        .filter(|var| std::env::var_os(var).is_some_and(|v| !v.is_empty()))
-        .collect();
     let user_home = var("HOME");
-    // Where herdr looks for it, in its order.
-    let grok = var("GROK_CONFIG_DIR")
-        .or_else(|| var("GROK_HOME"))
-        .or_else(|| user_home.as_ref().map(|h| h.join(".grok")));
     let services = match &user_home {
         Some(user_home) => services(user_home, var("XDG_CONFIG_HOME").as_deref()),
         None => Vec::new(),
     };
     let machine = Machine {
         path: std::env::var_os("PATH"),
-        keys,
-        env,
         version_timeout: VERSION_TIMEOUT,
-        grok,
         services,
     };
-    let engines = check(&machine).await;
-    let remote = remote(&home);
+    let mut relay = relay(&home);
+    if relay.relay.as_deref() == Some("off") && firewalled().await {
+        relay.warning = Some(Warning {
+            problem: "the firewall of macOS drops what other machines send mphd, and without a relay they have no other way in"
+                .to_owned(),
+            hint: "allow incoming connections for mphd in System Settings › Network › Firewall › Options, or choose a relay with `mphd relay public`"
+                .to_owned(),
+        });
+    }
     let report = Report {
-        home,
-        engines,
+        harnesses: check(&machine).await,
+        folders: sources(machine.path.as_deref()),
+        terminals: terminals(&home).await,
         services: machine.services,
-        remote,
+        relay,
+        home,
     };
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -337,17 +318,15 @@ pub async fn run(args: &[&str]) -> Result<()> {
 }
 
 async fn check(machine: &Machine) -> Vec<Check> {
-    let harnesses = HARNESSES.iter().map(|harness| async move {
-        let program = harness.command[0];
+    let harnesses = KNOWN.iter().map(|harness| async move {
+        let program = harness.program;
         let mut check = Check {
             name: harness.name,
             title: harness.title,
-            kind: Kind::Harness,
             ok: false,
-            program: Some(program),
+            program,
             path: None,
             version: None,
-            key: None,
             problem: None,
             hint: None,
             warnings: Vec::new(),
@@ -356,14 +335,6 @@ async fn check(machine: &Machine) -> Vec<Check> {
             Found::Runnable(path) => {
                 if !NO_VERSION.contains(&harness.name) {
                     check.version = version(&path, machine.version_timeout).await;
-                }
-                if harness.name == "grok"
-                    && let Some(problem) = machine.grok.as_deref().and_then(grok_hook_problem)
-                {
-                    check.warnings.push(Warning {
-                        problem,
-                        hint: "herdr integration install grok".to_owned(),
-                    });
                 }
                 check
                     .warnings
@@ -383,218 +354,89 @@ async fn check(machine: &Machine) -> Vec<Check> {
         }
         check
     });
-    let mut checks = futures_util::future::join_all(harnesses).await;
-    let keyed = PROVIDERS
+    futures_util::future::join_all(harnesses).await
+}
+
+fn sources(path: Option<&OsStr>) -> Vec<Source> {
+    FOLDERS
         .iter()
-        .map(|p| (p.name, p.title, Kind::Provider, p.needs_key))
-        .chain(
-            REMOTES
-                .iter()
-                .map(|r| (r.name, r.title, Kind::Remote, true)),
-        );
-    checks.extend(keyed.map(|(name, title, kind, needs_key)| {
-        let key = match (needs_key, machine.keys.contains(name)) {
-            (false, _) => Key::NotNeeded,
-            (true, true) => Key::Present,
-            (true, false) => Key::Absent,
-        };
-        let (problem, hint) = match key {
-            Key::Absent => {
-                let set = env_names(name).find(|var| machine.env.contains(var));
-                let hint = match &set {
-                    // Piped, so the key is never on the command line or
-                    // the screen.
-                    Some(var) => format!(
-                        "{var} is set, but the hub reads keys from its vault only: printenv {var} | mphd vault set {name}"
-                    ),
-                    None => format!("mphd vault set {name}"),
-                };
-                (Some(format!("no key `{name}` in the vault")), Some(hint))
-            }
-            Key::Present | Key::NotNeeded => (None, None),
-        };
-        Check {
+        .map(|&(name, from)| Source {
             name,
-            title,
-            kind,
-            ok: key != Key::Absent,
-            program: None,
-            path: None,
-            version: None,
-            key: Some(key),
-            problem,
-            hint,
-            warnings: Vec::new(),
+            path: match find(path, name) {
+                Found::Runnable(path) => Some(path),
+                _ => None,
+            },
+            from,
+        })
+        .collect()
+}
+
+/// What the process that holds the terminals says of itself. None is
+/// started, and the hub keeps its hold on one that runs.
+async fn terminals(home: &Path) -> Terminals {
+    let problem = match mphant_term::running(home).await {
+        Ok(None) => return Terminals::default(),
+        Ok(Some(running)) => {
+            return Terminals {
+                pid: Some(running.pid),
+                sessions: running.terminals.len(),
+                warning: None,
+            };
         }
-    }));
-    checks
-}
-
-/// What keeps herdr's Grok hook from running, looked at as
-/// `herdr integration status` does: its script in `<grok>/hooks`, and
-/// `hooks/herdr.json` naming it for the start of a session.
-fn grok_hook_problem(grok: &Path) -> Option<String> {
-    let hooks = grok.join("hooks");
-    let script = hooks.join(GROK_HOOK);
-    if !script.is_file() {
-        return Some(format!(
-            "herdr's Grok hook is not installed (no `{}`), so herdr cannot tell the Grok session in a pane",
-            script.display()
-        ));
+        Err(e) => e,
+    };
+    let hint = if problem.is::<Incompatible>() {
+        "finish what runs in its sessions, then end them with `mphd terminals stop`; the hub starts one of its own"
+    } else {
+        "end it with `mphd terminals stop`, and every session with it; the hub starts another"
+    };
+    Terminals {
+        warning: Some(Warning {
+            problem: format!("{problem:#}"),
+            hint: hint.to_owned(),
+        }),
+        ..Terminals::default()
     }
-    let config = hooks.join("herdr.json");
-    let registered = std::fs::read(&config)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .is_some_and(|config| {
-            config["hooks"]["SessionStart"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .flat_map(|entry| entry["hooks"].as_array().into_iter().flatten())
-                .filter_map(|hook| hook["command"].as_str())
-                .any(|command| command.contains(GROK_HOOK))
-        });
-    (!registered).then(|| {
-        format!(
-            "herdr's Grok hook is not registered in `{}`, so herdr cannot tell the Grok session in a pane",
-            config.display()
-        )
-    })
 }
 
-/// What the hub's home says about its relay and its remote MCP clients,
-/// with a warning for each thing that keeps a device or a remote agent
-/// from getting through. Only reads files; the relay is not asked.
-fn remote(home: &Path) -> Remote {
-    let mut warnings = Vec::new();
-    let mut warn = |problem: String, hint: String| warnings.push(Warning { problem, hint });
-    let settings = relay::configured(home).and_then(|host| Ok((host, relay::mcp_on(home)?)));
-    let (relay_host, mcp_on) = match settings {
-        Ok(settings) => settings,
+/// What the hub's home says about its relay, with a warning when it keeps
+/// devices from getting through. Only reads files; the relay is not asked.
+fn relay(home: &Path) -> Relay {
+    let (relay, own) = match peer::relay(home) {
+        Ok(None) => ("off".to_owned(), false),
+        Ok(Some(RelayAt::Public { .. })) => ("public".to_owned(), false),
+        Ok(Some(RelayAt::Own { url, .. })) => (url, true),
         Err(error) => {
-            warn(
-                format!("{error:#}"),
-                "point the hub at its relay again with `mphd relay <host>`, or `mphd relay off`"
-                    .to_owned(),
-            );
-            (None, false)
+            return Relay {
+                relay: None,
+                connected: None,
+                warning: Some(Warning {
+                    problem: format!("{error:#}"),
+                    hint: "choose again with `mphd relay public`, `mphd relay <url>` or `mphd relay off`"
+                        .to_owned(),
+                }),
+            };
         }
     };
-    let mut clients = Vec::new();
-    let mut all_read = true;
-    match mcp::list(home) {
-        Ok(tokens) => clients.extend(tokens.into_iter().map(|c| {
-            let incarnation = c.bot_incarnation.as_deref();
-            McpClient::read(
-                home,
-                "token",
-                c.name,
-                c.bot,
-                incarnation,
-                c.created,
-                &c.tools,
-                &[],
-                false,
-            )
-        })),
-        Err(error) => {
-            all_read = false;
-            warn(
-                format!("{error:#}; no client's token is accepted while it cannot be read"),
-                "restore it from a backup, or move it away and make the tokens again with `mphd mcp token new`"
-                    .to_owned(),
-            )
-        }
-    }
-    match oauth_server::load(home) {
-        Ok(kept) => clients.extend(kept.clients.into_iter().map(|c| {
-            let incarnation = c.bot_incarnation.as_deref();
-            let secret = c.secret_sha256.is_some();
-            McpClient::read(
-                home,
-                "oauth",
-                c.name,
-                c.bot,
-                incarnation,
-                c.created,
-                &c.tools,
-                &c.redirect_uris,
-                secret,
-            )
-        })),
-        Err(error) => {
-            all_read = false;
-            warn(
-                format!("{error:#}; no OAuth client can sign in while it cannot be read"),
-                "restore it from a backup, or move it away and register the clients again with `mphd mcp oauth new`"
-                    .to_owned(),
-            )
-        }
-    }
-    let mut registered = None;
-    if let Some(host) = &relay_host {
-        let state = relay::state(home).filter(|state| state.host == *host);
-        match &state {
-            None => warn(
-                format!("the hub has not reported on the relay {host}, so devices cannot reach it there; is the hub running?"),
-                "start the hub, which follows `mphd relay <host>` within a second, then `mphd relay status`".to_owned(),
+    let state = peer::relay_state(home);
+    let warning = state
+        .as_ref()
+        .and_then(|state| state.problem.as_ref())
+        .map(|problem| Warning {
+            problem: format!(
+                "{problem}; devices of other machines reach this one only where a direct way leads to it"
             ),
-            Some(state) if !state.registered => warn(
-                format!(
-                    "the hub is not registered at {host}: {}",
-                    state.reason.as_deref().unwrap_or("no reason given")
-                ),
-                "the relay must be up and list this hub's id (`mphd relay id`) in its HUBS (relay/README.md); `mphd relay status` says since when".to_owned(),
-            ),
-            Some(state) if mcp_on && !state.mcp => warn(
-                format!("remote MCP is on, but {host} did not say when the hub registered that it is a relay you deployed yourself, so it carries no MCP"),
-                "deploy it again with relay/deploy.sh, which marks it SELF_DEPLOYED with this hub in HUBS; or `mphd relay mcp off`".to_owned(),
-            ),
-            Some(_) => {}
-        }
-        registered = state.map(|state| state.registered);
-    }
-    if mcp_on && clients.is_empty() && all_read {
-        warn(
-            "remote MCP is on, but no client has a token or an OAuth registration, so no agent can call a tool".to_owned(),
-            "make a token with `mphd mcp token new <client> --bot <bot> --tools <tool,…>`, or register a client that signs in with `mphd mcp oauth new`".to_owned(),
-        );
-    }
-    for client in &clients {
-        let Some(refusal) = &client.refusal else {
-            continue;
-        };
-        let problem = if !refusal.gone {
-            format!(
-                "the hub refuses the MCP client `{}` ({}): {}",
-                client.name, client.kind, refusal.reason
-            )
-        } else {
-            format!(
-                "the MCP client `{}` is for the bot `{}`, which no longer exists: the hub refuses its calls, and a bot made again under that name will refuse it too",
-                client.name, client.bot
-            )
-        };
-        let anew = match client.kind {
-            "oauth" => "its new client id",
-            _ => "its new token",
-        };
-        // The same fix the hub's log gives, deleted bot or not.
-        warn(
-            problem,
-            format!(
-                "to {}",
-                refusal.fix_then(&format!(", and give the agent {anew}"))
-            ),
-        );
-    }
-    Remote {
-        relay: relay_host,
-        registered,
-        mcp: mcp_on,
-        clients,
-        warnings,
+            hint: if own {
+                "the relay must be up, reachable from here and take the token given with `mphd relay <url> --token <token>`"
+            } else {
+                "this machine may be offline, or its network keep it from the relays (docs/relay.md)"
+            }
+            .to_owned(),
+        });
+    Relay {
+        relay: Some(relay),
+        connected: state.map(|state| state.connected),
+        warning,
     }
 }
 
@@ -889,22 +731,12 @@ fn systemd_words(value: &str) -> Vec<String> {
     words
 }
 
-/// The environment variables people usually keep the key of the engine
-/// `name` in: `<NAME>_API_KEY`, and Gemini's own for Google.
-fn env_names(name: &str) -> impl Iterator<Item = String> {
-    let usual = format!("{}_API_KEY", name.to_ascii_uppercase().replace('-', "_"));
-    let gemini = (name == "google").then(|| "GEMINI_API_KEY".to_owned());
-    std::iter::once(usual).chain(gemini)
-}
-
 fn install_hint(name: &str, title: &str, program: &str) -> String {
-    match (name, program) {
-        (_, "npx") => format!(
-            "install Node.js, which brings npx; the hub fetches {title}'s ACP adapter with it"
-        ),
-        ("opencode", _) => "npm install -g opencode-ai".to_owned(),
-        ("gemini", _) => "npm install -g @google/gemini-cli".to_owned(),
-        ("kimi", _) => "uv tool install kimi-cli".to_owned(),
+    match name {
+        "claude" => "npm install -g @anthropic-ai/claude-code".to_owned(),
+        "codex" => "npm install -g @openai/codex".to_owned(),
+        "opencode" => "npm install -g opencode-ai".to_owned(),
+        "gemini" => "npm install -g @google/gemini-cli".to_owned(),
         _ => format!("install {title} and put `{program}` on the PATH the hub runs with"),
     }
 }
@@ -946,27 +778,36 @@ pub(crate) fn find(path: Option<&std::ffi::OsStr>, program: &str) -> Found {
 /// The first line `program --version` prints, if it answers in time and
 /// succeeds. Whatever it started is killed with it.
 async fn version(program: &Path, timeout: Duration) -> Option<String> {
-    let mut command = Command::new(program);
-    command
+    let mut child = Command::new(program)
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut family = Family::spawn(&mut command).ok()?;
-    let mut stdout = family.child.stdout.take()?.take(VERSION_BYTES);
-    let mut stderr = family.child.stderr.take()?.take(VERSION_BYTES);
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    let group = i32::try_from(child.id()?).ok()?;
+    let mut stdout = child.stdout.take()?.take(VERSION_BYTES);
+    let mut stderr = child.stderr.take()?.take(VERSION_BYTES);
     let answer = async {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let (read_out, read_err) =
             tokio::join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err));
         read_out.ok()?;
         read_err.ok()?;
-        if !family.child.wait().await.ok()?.success() {
+        if !child.wait().await.ok()?.success() {
             return None;
         }
         first_line(&out).or_else(|| first_line(&err))
     };
-    tokio::time::timeout(timeout, answer).await.ok().flatten()
+    let answered = tokio::time::timeout(timeout, answer).await;
+    if answered.is_err() {
+        // SAFETY: the group's leader was not waited for, so its number is
+        // still this group's.
+        unsafe { libc::killpg(group, libc::SIGKILL) };
+    }
+    answered.ok().flatten()
 }
 
 /// The first line with something on it, without control characters, which
@@ -988,46 +829,56 @@ fn text(report: &Report) -> String {
     use std::fmt::Write;
 
     let mut out = format!(
-        "Engines on this machine (hub home {})\n",
+        "Coding agents on this machine (hub home {})\n",
         report.home.display()
     );
-    for (kind, heading) in [
-        (Kind::Harness, "Harnesses: the program on PATH"),
-        (
-            Kind::Provider,
-            "Model providers: the key in the hub's vault",
-        ),
-        (Kind::Remote, "Remote agents: the key in the hub's vault"),
-    ] {
-        let _ = write!(out, "\n{heading}\n");
-        for check in report.engines.iter().filter(|c| c.kind == kind) {
-            let state = match (check.ok, check.warnings.is_empty()) {
-                (false, _) => "missing",
-                (true, true) => "ok",
-                (true, false) => "warn",
-            };
-            let detail = match (&check.problem, &check.path, check.key) {
-                (Some(problem), _, _) => problem.clone(),
-                (None, Some(path), _) => match &check.version {
-                    Some(version) => format!("{} ({version})", path.display()),
-                    None => path.display().to_string(),
-                },
-                (None, None, Some(Key::NotNeeded)) => "needs no key".to_owned(),
-                (None, None, _) => "key present".to_owned(),
-            };
+    for check in &report.harnesses {
+        let state = match (check.ok, check.warnings.is_empty()) {
+            (false, _) => "missing",
+            (true, true) => "ok",
+            (true, false) => "warn",
+        };
+        let detail = match (&check.problem, &check.path, &check.version) {
+            (Some(problem), _, _) => problem.clone(),
+            (None, Some(path), Some(version)) => format!("{} ({version})", path.display()),
+            (None, Some(path), None) => path.display().to_string(),
+            (None, None, _) => String::new(),
+        };
+        let _ = writeln!(
+            out,
+            "  {state:<8} {:<10} {:<14} {detail}",
+            check.name, check.title
+        );
+        if let Some(hint) = &check.hint {
+            let _ = writeln!(out, "  {:<8} fix: {hint}", "");
+        }
+        for warning in &check.warnings {
+            warned(&mut out, warning);
+        }
+    }
+    out.push_str("\nFolders proposed for a new session, beside the recent ones\n");
+    for source in &report.folders {
+        let _ = match &source.path {
+            Some(path) => writeln!(out, "  {:<8} {:<10} {}", "ok", source.name, path.display()),
+            None => writeln!(
+                out,
+                "  {:<8} {:<10} not on PATH; optional: {}",
+                "-", source.name, source.from
+            ),
+        };
+    }
+    out.push_str("\nTerminals: the process that keeps the sessions, apart from the hub\n");
+    let terminals = &report.terminals;
+    match (terminals.pid, &terminals.warning) {
+        (_, Some(warning)) => warned(&mut out, warning),
+        (Some(pid), None) => {
             let _ = writeln!(
                 out,
-                "  {state:<8} {:<14} {:<22} {detail}",
-                check.name, check.title
+                "  {:<8} process {pid}, sessions: {}",
+                "ok", terminals.sessions
             );
-            if let Some(hint) = &check.hint {
-                let _ = writeln!(out, "  {:<8} fix: {hint}", "");
-            }
-            for warning in &check.warnings {
-                let _ = writeln!(out, "  {:<8} warning: {}", "", warning.problem);
-                let _ = writeln!(out, "  {:<8} fix: {}", "", warning.hint);
-            }
         }
+        (None, None) => out.push_str("  -        not running; the hub starts it\n"),
     }
     if report.services.is_empty() {
         out.push_str(
@@ -1054,44 +905,30 @@ fn text(report: &Report) -> String {
         };
         let _ = writeln!(out, "  {:<8} {detail}", "");
     }
-    remote_text(&mut out, &report.remote);
+    out.push_str("\nRelay\n");
+    let relay = &report.relay;
+    let connected = match relay.connected {
+        None => "",
+        Some(true) => ": connected",
+        Some(false) if relay.warning.is_none() => ": connecting",
+        Some(false) => ": not connected",
+    };
+    let _ = writeln!(
+        out,
+        "  {}{connected}",
+        relay.relay.as_deref().unwrap_or("unknown")
+    );
+    if let Some(warning) = &relay.warning {
+        warned(&mut out, warning);
+    }
     out
 }
 
-fn remote_text(out: &mut String, remote: &Remote) {
+fn warned(out: &mut String, warning: &Warning) {
     use std::fmt::Write;
 
-    if remote.relay.is_none() && remote.clients.is_empty() && remote.warnings.is_empty() {
-        out.push_str("\nRelay and remote MCP: none set up\n");
-        return;
-    }
-    out.push_str("\nRelay and remote MCP\n");
-    let relay = match (&remote.relay, remote.registered) {
-        (None, _) => "none".to_owned(),
-        (Some(host), None) => format!("{host}: not reported on by the hub"),
-        (Some(host), Some(false)) => format!("{host}: not registered"),
-        (Some(host), Some(true)) => format!("{host}: registered"),
-    };
-    let _ = writeln!(out, "  {:<8} {relay}", "relay");
-    let mcp = if remote.mcp { "on" } else { "off" };
-    let _ = writeln!(out, "  {:<8} through the relay: {mcp}", "mcp");
-    let clients = match remote.clients.is_empty() {
-        true => "none".to_owned(),
-        false => remote
-            .clients
-            .iter()
-            .map(|c| match c.refused {
-                None => format!("{} ({}, bot {})", c.name, c.kind, c.bot),
-                Some(_) => format!("{} ({}, bot {}, refused)", c.name, c.kind, c.bot),
-            })
-            .collect::<Vec<_>>()
-            .join(", "),
-    };
-    let _ = writeln!(out, "  {:<8} {clients}", "clients");
-    for warning in &remote.warnings {
-        let _ = writeln!(out, "  {:<8} warning: {}", "", warning.problem);
-        let _ = writeln!(out, "  {:<8} fix: {}", "", warning.hint);
-    }
+    let _ = writeln!(out, "  {:<8} warning: {}", "", warning.problem);
+    let _ = writeln!(out, "  {:<8} fix: {}", "", warning.hint);
 }
 
 #[cfg(test)]
@@ -1154,13 +991,10 @@ mod tests {
         dir
     }
 
-    fn machine(path: &[&Path], keys: &[&str], env: &[&str]) -> Machine {
+    fn machine(path: &[&Path]) -> Machine {
         Machine {
             path: Some(std::env::join_paths(path).unwrap()),
-            keys: keys.iter().map(|k| (*k).to_owned()).collect(),
-            env: env.iter().map(|k| (*k).to_owned()).collect(),
-            version_timeout: Duration::from_millis(500),
-            grok: None,
+            version_timeout: Duration::from_secs(20),
             services: Vec::new(),
         }
     }
@@ -1168,22 +1002,6 @@ mod tests {
     fn write(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
-    }
-
-    /// What `herdr integration install grok` (herdr 0.9.5) writes in the
-    /// directory `grok`.
-    fn install_grok_hook(grok: &Path) {
-        let script = grok.join("hooks").join(GROK_HOOK);
-        write(
-            &script,
-            "#!/bin/sh\n# installed by herdr\n# HERDR_INTEGRATION_ID=grok\n",
-        );
-        let config = serde_json::json!({"hooks": {"SessionStart": [{"hooks": [{
-            "command": format!("sh '{}' session", script.display()),
-            "timeout": 10,
-            "type": "command",
-        }]}]}});
-        write(&grok.join("hooks/herdr.json"), &config.to_string());
     }
 
     /// A launch agent as `install.sh` writes it, with `path` for its PATH.
@@ -1194,63 +1012,6 @@ mod tests {
         format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>Label</key>\n\t<string>{label}</string>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>HOME</key>\n\t\t<string>/home/ann</string>\n{path}\t\t<key>MPHANT_LISTEN</key>\n\t\t<string>127.0.0.1:7777</string>\n\t</dict>\n\t<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>\n</dict>\n</plist>\n"
         )
-    }
-
-    #[tokio::test]
-    async fn grok_on_path_without_herdrs_hook_is_warned_about() {
-        let bin = temp("grok-bin");
-        let grok = temp("grok-dir");
-        script(&bin, "grok", "exit 1", 0o755);
-        let mut machine = machine(&[&bin], &[], &[]);
-        machine.grok = Some(grok.clone());
-
-        let checks = check(&machine).await;
-        let grok_check = get(&checks, "grok");
-        assert!(grok_check.ok);
-        assert_eq!(grok_check.warnings.len(), 1);
-        assert!(
-            grok_check.warnings[0].problem.contains("not installed"),
-            "{:?}",
-            grok_check.warnings
-        );
-        assert_eq!(
-            grok_check.warnings[0].hint,
-            "herdr integration install grok"
-        );
-        let text = text(&Report {
-            home: grok.clone(),
-            engines: checks,
-            services: Vec::new(),
-            remote: remote(&grok),
-        });
-        assert!(text.contains("  warn     grok "), "{text}");
-        assert!(
-            text.contains("fix: herdr integration install grok"),
-            "{text}"
-        );
-
-        // The script without its registration is what herdr calls in need
-        // of repair: still not running.
-        write(&grok.join("hooks").join(GROK_HOOK), "#!/bin/sh\n");
-        write(&grok.join("hooks/herdr.json"), "{}");
-        let checks = check(&machine).await;
-        let warnings = &get(&checks, "grok").warnings;
-        assert!(
-            warnings[0].problem.contains("not registered"),
-            "{warnings:?}"
-        );
-
-        install_grok_hook(&grok);
-        assert!(get(&check(&machine).await, "grok").warnings.is_empty());
-
-        // Without Grok on PATH there is no hook to want.
-        std::fs::remove_dir_all(grok.join("hooks")).unwrap();
-        machine.path = Some(OsString::new());
-        let checks = check(&machine).await;
-        let grok_check = get(&checks, "grok");
-        assert!(!grok_check.ok && grok_check.warnings.is_empty());
-        std::fs::remove_dir_all(bin).unwrap();
-        std::fs::remove_dir_all(grok).unwrap();
     }
 
     #[test]
@@ -1324,8 +1085,8 @@ mod tests {
         let service_bin = temp("service-bin");
         let home = temp("service-home");
         script(&shell, "omp", "echo 1", 0o755);
-        script(&shell, "kimi", "echo 1", 0o755);
-        script(&service_bin, "kimi", "echo 1", 0o755);
+        script(&shell, "claude", "echo 1", 0o755);
+        script(&service_bin, "claude", "echo 1", 0o755);
         let plist = home.join("Library/LaunchAgents/dev.miniphant.hub.plist");
         write(
             &plist,
@@ -1337,17 +1098,18 @@ mod tests {
         );
         let unit = home.join(".config/systemd/user/mphd.service");
         write(&unit, "[Service]\nExecStart=/bin/mphd\n");
-        let mut machine = machine(&[&shell], &[], &[]);
+        let mut machine = machine(&[&shell]);
         machine.services = services(&home, None);
         assert_eq!(machine.services.len(), 3);
 
         let checks = check(&machine).await;
         // On the service's PATH too: nothing to say about the agent.
-        let kimi = get(&checks, "kimi");
-        assert!(kimi.ok);
-        assert_eq!(kimi.warnings.len(), 2, "{:?}", kimi.warnings);
+        let claude = get(&checks, "claude");
+        assert!(claude.ok);
+        assert_eq!(claude.warnings.len(), 2, "{:?}", claude.warnings);
         assert!(
-            kimi.warnings
+            claude
+                .warnings
                 .iter()
                 .all(|w| w.problem.contains("sets no PATH"))
         );
@@ -1385,9 +1147,11 @@ mod tests {
 
         let report = Report {
             home: home.clone(),
-            engines: checks,
+            harnesses: checks,
+            folders: sources(machine.path.as_deref()),
+            terminals: Terminals::default(),
             services: machine.services,
-            remote: remote(&home),
+            relay: relay(&home),
         };
         let value: serde_json::Value = serde_json::to_value(&report).unwrap();
         assert_eq!(value["services"][0]["manager"], "launchd");
@@ -1427,12 +1191,12 @@ mod tests {
             "printf '\\n  opencode 1.2.3\\033[0m\\n'",
             0o755,
         );
-        script(&second, "npx", "echo 10.9.2 >&2", 0o755);
+        script(&second, "codex", "echo 10.9.2 >&2", 0o755);
         // Grok is never asked: its version would fail the test.
         script(&second, "grok", "exit 1", 0o755);
         script(&second, "omp", "exit 3", 0o755);
-        script(&first, "kimi", "echo 1", 0o600);
-        let checks = check(&machine(&[&first, &second], &[], &[])).await;
+        script(&first, "claude", "echo 1", 0o600);
+        let checks = check(&machine(&[&first, &second])).await;
 
         let opencode = get(&checks, "opencode");
         assert!(opencode.ok);
@@ -1441,27 +1205,18 @@ mod tests {
             Some(second.join("opencode").as_path())
         );
         assert_eq!(opencode.version.as_deref(), Some("opencode 1.2.3[0m"));
-        for npx in ["codex", "claude"] {
-            assert_eq!(get(&checks, npx).version.as_deref(), Some("10.9.2"));
-        }
+        assert_eq!(get(&checks, "codex").version.as_deref(), Some("10.9.2"));
         let grok = get(&checks, "grok");
         assert!(grok.ok && grok.version.is_none());
         // On PATH but its version failed: usable all the same.
         let omp = get(&checks, "omp");
         assert!(omp.ok && omp.version.is_none());
 
-        let kimi = get(&checks, "kimi");
-        assert!(!kimi.ok);
+        let claude = get(&checks, "claude");
+        assert!(!claude.ok);
         assert_eq!(
-            kimi.hint.as_deref(),
-            Some(format!("chmod +x {}", first.join("kimi").display()).as_str())
-        );
-        let gemini = get(&checks, "gemini");
-        assert!(!gemini.ok && gemini.path.is_none());
-        assert_eq!(gemini.problem.as_deref(), Some("`gemini` is not on PATH"));
-        assert_eq!(
-            gemini.hint.as_deref(),
-            Some("npm install -g @google/gemini-cli")
+            claude.hint.as_deref(),
+            Some(format!("chmod +x {}", first.join("claude").display()).as_str())
         );
         std::fs::remove_dir_all(first).unwrap();
         std::fs::remove_dir_all(second).unwrap();
@@ -1472,7 +1227,9 @@ mod tests {
         let dir = temp("hang");
         script(&dir, "opencode", "sleep 30", 0o755);
         let started = std::time::Instant::now();
-        let checks = check(&machine(&[&dir], &[], &[])).await;
+        let mut machine = machine(&[&dir]);
+        machine.version_timeout = Duration::from_millis(500);
+        let checks = check(&machine).await;
         assert!(started.elapsed() < Duration::from_secs(5));
         let opencode = get(&checks, "opencode");
         assert!(opencode.ok && opencode.version.is_none());
@@ -1480,551 +1237,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn keys_are_told_present_or_absent_from_the_vault_only() {
-        let checks = check(&machine(
-            &[],
-            &["openai", "openai-agents"],
-            &["ANTHROPIC_API_KEY", "GEMINI_API_KEY"],
-        ))
-        .await;
-
-        let openai = get(&checks, "openai");
-        assert!(openai.ok && openai.problem.is_none());
-        assert_eq!(openai.key, Some(Key::Present));
-        assert_eq!(get(&checks, "openai-agents").key, Some(Key::Present));
-        assert_eq!(get(&checks, "openai-agents").kind, Kind::Remote);
-        let ollama = get(&checks, "ollama");
-        assert!(ollama.ok);
-        assert_eq!(ollama.key, Some(Key::NotNeeded));
-
-        // In the environment only: still absent, the hub does not read it.
-        let anthropic = get(&checks, "anthropic");
-        assert!(!anthropic.ok);
-        assert_eq!(anthropic.key, Some(Key::Absent));
-        assert_eq!(
-            anthropic.hint.as_deref(),
-            Some(
-                "ANTHROPIC_API_KEY is set, but the hub reads keys from its vault only: printenv ANTHROPIC_API_KEY | mphd vault set anthropic"
-            )
-        );
-        assert!(
-            get(&checks, "google")
-                .hint
-                .as_deref()
-                .unwrap()
-                .starts_with("GEMINI_API_KEY is set")
-        );
-        let zhipu = get(&checks, "zhipu-cn");
-        assert_eq!(
-            zhipu.problem.as_deref(),
-            Some("no key `zhipu-cn` in the vault")
-        );
-        assert_eq!(zhipu.hint.as_deref(), Some("mphd vault set zhipu-cn"));
-    }
-
-    #[tokio::test]
-    async fn every_engine_is_reported_once() {
-        let checks = check(&machine(&[], &[], &[])).await;
-        let names: BTreeSet<_> = checks.iter().map(|c| c.name).collect();
-        assert_eq!(names.len(), checks.len());
-        assert_eq!(
-            checks.len(),
-            HARNESSES.len() + PROVIDERS.len() + REMOTES.len()
-        );
-        assert!(checks.iter().all(|c| c.ok || c.hint.is_some()));
-    }
-
-    #[tokio::test]
-    async fn the_report_shows_presence_never_a_key() {
-        let dir = temp("report");
-        let vault = Vault {
-            home: dir.clone(),
-            backend: Backend::File,
-        };
-        vault.set("openai", "sk-doctor-secret-value").unwrap();
-        let mut machine = machine(&[], &[], &[]);
-        machine.keys = vault.names().unwrap();
-        let report = Report {
-            home: dir.clone(),
-            engines: check(&machine).await,
-            services: Vec::new(),
-            remote: remote(&dir),
-        };
-        let json = serde_json::to_string(&report).unwrap();
-        let text = text(&report);
-        for shown in [&json, &text] {
-            assert!(!shown.contains("sk-doctor"), "{shown}");
+    async fn every_harness_is_reported_once_and_a_missing_one_with_a_fix() {
+        let checks = check(&machine(&[])).await;
+        assert_eq!(checks.len(), KNOWN.len());
+        for check in &checks {
+            let problem = format!("`{}` is not on PATH", check.program);
+            assert_eq!(check.problem.as_deref(), Some(problem.as_str()));
+            assert!(!check.ok && check.hint.is_some(), "{check:?}");
         }
-        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        let openai = value["engines"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|e| e["name"] == "openai")
-            .unwrap();
-        assert_eq!(openai["key"], "present");
-        assert!(text.contains("openai         OpenAI                 key present"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn relay_and_remote_mcp_problems_are_read_from_the_home() {
-        let home = temp("remote");
-        let problems = |home: &Path| {
-            remote(home)
-                .warnings
-                .into_iter()
-                .map(|w| w.problem)
-                .collect::<Vec<_>>()
-        };
-        let nothing = remote(&home);
-        assert!(nothing.relay.is_none() && nothing.clients.is_empty());
-        assert!(nothing.warnings.is_empty());
-        let mut out = String::new();
-        remote_text(&mut out, &nothing);
-        assert_eq!(out, "\nRelay and remote MCP: none set up\n");
-
-        // On for a relay the hub has not reported on: neither devices nor
-        // agents get through, and no agent could anyway.
-        write(
-            &home.join("relay.toml"),
-            "host = \"relay.example\"\nmcp = true\n",
+    fn a_relay_that_keeps_devices_out_is_read_from_the_home() {
+        let home = temp("relay");
+        let quiet = relay(&home);
+        assert_eq!(
+            (quiet.relay.as_deref(), quiet.connected),
+            (Some("public"), None)
         );
-        let found = problems(&home);
-        assert_eq!(found.len(), 2, "{found:?}");
-        assert!(found[0].contains("has not reported on the relay relay.example"));
-        assert!(found[1].contains("no client has a token"));
-        // What the hub said about another relay does not count.
+        assert!(quiet.warning.is_none());
+
+        peer::set_relay(&home, Some(&peer::own("relay.example", None).unwrap())).unwrap();
         let state = home.join("relay-state");
-        write(&state, "old.example\tregistered\t100\tmcp");
-        assert!(problems(&home)[0].contains("has not reported"));
+        write(
+            &state,
+            r#"{"connected":false,"problem":"the relay does not answer","since":100}"#,
+        );
+        let down = relay(&home);
+        assert_eq!(down.relay.as_deref(), Some("https://relay.example"));
+        assert_eq!(down.connected, Some(false));
+        let warning = down.warning.unwrap();
+        assert!(warning.problem.starts_with("the relay does not answer"));
+        assert!(warning.hint.contains("--token"));
 
         write(
             &state,
-            "relay.example\twaiting\t100\tthe relay did not answer",
+            r#"{"url":"https://relay.example","connected":true,"problem":null,"since":100}"#,
         );
-        let waiting = remote(&home);
-        assert_eq!(waiting.registered, Some(false));
-        assert!(
-            waiting.warnings[0]
-                .problem
-                .ends_with("not registered at relay.example: the relay did not answer")
-        );
-        // Registered at a relay that is not the owner's own: no MCP there.
-        write(&state, "relay.example\tregistered\t100");
-        assert!(problems(&home)[0].contains("carries no MCP"));
-        write(&state, "relay.example\tregistered\t100\tmcp");
-        assert_eq!(problems(&home).len(), 1);
+        let up = relay(&home);
+        assert!(up.connected == Some(true) && up.warning.is_none());
 
-        // A client of each kind; one bot goes away and leaves its client.
-        for bot in ["pal", "gone"] {
-            write(&home.join("bots").join(bot).join("bot.toml"), "");
-        }
-        mcp::new_token(&home, "grok", "pal", &["remember".to_owned()]).unwrap();
-        mcp::new_oauth_client(
-            &home,
-            "chatgpt",
-            "gone",
-            &["remember".to_owned()],
-            &["https://chatgpt.com/callback".to_owned()],
-            false,
-        )
-        .unwrap();
-        assert!(remote(&home).warnings.is_empty());
-        std::fs::remove_dir_all(home.join("bots/gone")).unwrap();
-        let report = remote(&home);
-        assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
-        assert!(
-            report.warnings[0].problem.contains(
-                "bot `gone`, which no longer exists: the hub refuses its calls, and a bot made again under that name will refuse it too"
-            ),
-            "{:?}",
-            report.warnings
-        );
-        assert_eq!(
-            report.warnings[0].hint,
-            "to remove it if the bot `gone` is not coming back: `mphd mcp oauth revoke chatgpt`; or, to bring the bot back, make the bot `gone` again, then make the client again: `mphd mcp oauth revoke chatgpt`, then `mphd mcp oauth new chatgpt --bot gone --tools remember --redirect https://chatgpt.com/callback`, and give the agent its new client id"
-        );
-        let mut out = String::new();
-        remote_text(&mut out, &report);
-        assert!(
-            out.contains("relay    relay.example: registered\n"),
-            "{out}"
-        );
-        assert!(out.contains("mcp      through the relay: on\n"), "{out}");
-        assert!(
-            out.contains("clients  grok (token, bot pal), chatgpt (oauth, bot gone, refused)\n"),
-            "{out}"
-        );
-        let value = serde_json::to_value(&report).unwrap();
-        assert_eq!(value["registered"], true);
-        assert_eq!(value["clients"][1]["kind"], "oauth");
-        assert_eq!(value["clients"][0]["refused"], serde_json::Value::Null);
-        assert_eq!(
-            value["clients"][1]["refused"],
-            "its bot `gone` no longer exists"
-        );
-        // A bot made again under the name does not take the client.
-        write(&home.join("bots/gone/bot.toml"), "");
-        let again = remote(&home);
-        assert!(again.clients[1].refused.is_some());
-        assert!(
-            again.warnings[0]
-                .problem
-                .starts_with("the hub refuses the MCP client `chatgpt` (oauth): its bot `gone` was removed or replaced"),
-            "{:?}",
-            again.warnings
-        );
-
-        // Unreadable files are said so, without a claim that no client exists.
-        write(&home.join("mcp-clients.json"), "not json");
-        std::fs::remove_file(home.join("mcp-oauth.json")).unwrap();
-        let found = problems(&home);
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert!(found[0].contains("no client's token is accepted"));
-        write(&home.join("relay.toml"), "host = 3\n");
-        let broken = remote(&home);
-        assert!(broken.relay.is_none() && !broken.mcp);
-        assert!(broken.warnings[0].problem.contains("relay.toml"));
-        std::fs::remove_dir_all(home).unwrap();
-    }
-
-    /// Whether the hub itself would take each client doctor lists: doctor
-    /// must say refused exactly when the hub refuses.
-    fn agrees_with_the_hub(home: &Path, report: &Remote) {
-        let tokens = mcp::list(home).unwrap();
-        let oauth = oauth_server::load(home).unwrap().clients;
-        for client in &report.clients {
-            let hub = match client.kind {
-                "token" => {
-                    let c = tokens.iter().find(|c| c.name == client.name).unwrap();
-                    let incarnation = c.bot_incarnation.as_deref();
-                    mcp::bound(home, "token", &c.name, &c.bot, incarnation, c.created)
-                }
-                _ => oauth
-                    .iter()
-                    .find(|c| c.name == client.name)
-                    .unwrap()
-                    .bound(home),
-            };
-            assert_eq!(client.refused.is_none(), hub, "{client:?}");
-        }
-    }
-
-    #[test]
-    fn clients_of_a_bot_replaced_by_hand_are_refused_with_how_to_make_them_again() {
-        let home = temp("replaced");
-        write(&home.join("bots/pal/bot.toml"), "");
-        mcp::new_token(&home, "grok", "pal", &["remember".to_owned()]).unwrap();
-        mcp::new_oauth_client(
-            &home,
-            "chatgpt",
-            "pal",
-            &["remember".to_owned()],
-            &["https://chatgpt.com/cb?a=1&b=it's".to_owned()],
-            true,
-        )
-        .unwrap();
-        let fine = remote(&home);
-        assert!(fine.warnings.is_empty(), "{:?}", fine.warnings);
-        agrees_with_the_hub(&home, &fine);
-
-        // Deleted and made again by hand: the same name, another bot.
-        std::fs::remove_dir_all(home.join("bots/pal")).unwrap();
-        write(&home.join("bots/pal/bot.toml"), "");
-        let replaced = remote(&home);
-        agrees_with_the_hub(&home, &replaced);
-        assert!(replaced.clients.iter().all(|c| c.refused.is_some()));
-        assert_eq!(replaced.warnings.len(), 2, "{:?}", replaced.warnings);
-        let reason =
-            "its bot `pal` was removed or replaced since, and the bot of that name now is another";
-        assert_eq!(
-            replaced.warnings[0].problem,
-            format!("the hub refuses the MCP client `grok` (token): {reason}")
-        );
-        assert_eq!(
-            replaced.warnings[0].hint,
-            "to let it use the bot `pal` there now, make it again: `mphd mcp token revoke grok`, \
-             then `mphd mcp token new grok --bot pal --tools remember`, and give the agent its new token"
-        );
-        assert_eq!(
-            replaced.warnings[1].problem,
-            format!("the hub refuses the MCP client `chatgpt` (oauth): {reason}")
-        );
-        assert_eq!(
-            replaced.warnings[1].hint,
-            "to let it use the bot `pal` there now, make it again: `mphd mcp oauth revoke chatgpt`, \
-             then `mphd mcp oauth new chatgpt --bot pal --tools remember \
-             --redirect 'https://chatgpt.com/cb?a=1&b=it'\\''s' --secret`, and give the agent its new client id"
-        );
-        let value = serde_json::to_value(&replaced).unwrap();
-        assert_eq!(value["clients"][0]["refused"], reason);
-        assert_eq!(value["clients"][1]["refused"], reason);
-        assert!(value["clients"][0].get("remake").is_none());
-        let mut out = String::new();
-        remote_text(&mut out, &replaced);
-        assert!(
-            out.contains(
-                "clients  grok (token, bot pal, refused), chatgpt (oauth, bot pal, refused)\n"
-            ),
-            "{out}"
-        );
-
-        // The new bot getting an incarnation of its own does not help.
-        bots::incarnation(&home, "pal").unwrap();
-        let still = remote(&home);
-        agrees_with_the_hub(&home, &still);
-        assert_eq!(still.warnings.len(), 2, "{:?}", still.warnings);
-
-        // Made again as the hint says, it is taken.
-        mcp::revoke(&home, "grok").unwrap();
-        mcp::new_token(&home, "grok", "pal", &["remember".to_owned()]).unwrap();
-        let remade = remote(&home);
-        agrees_with_the_hub(&home, &remade);
-        assert_eq!(remade.warnings.len(), 1, "{:?}", remade.warnings);
-        assert!(remade.warnings[0].problem.contains("`chatgpt` (oauth)"));
-        std::fs::remove_dir_all(home).unwrap();
-    }
-
-    #[test]
-    fn legacy_clients_are_refused_where_their_bot_is_newer_than_they_are() {
-        let home = temp("legacy");
-        write(&home.join("bots/pal/bot.toml"), "");
-        let token = |name: &str, created: u64| {
-            serde_json::json!({
-                "name": name, "bot": "pal", "tools": ["remember"],
-                "token_sha256": "00", "created": created,
-            })
-        };
-        let oauth = |name: &str, created: u64| {
-            serde_json::json!({
-                "name": name, "client_id": format!("mph_client_{name}"), "bot": "pal",
-                "tools": ["remember"], "redirect_uris": ["https://example.com/cb"],
-                "created": created,
-            })
-        };
-        // Made long after the bot was: the bot was there for them.
-        let later = crate::unix_now() + 3600;
-        write(
-            &home.join("mcp-clients.json"),
-            &serde_json::json!([token("old", later)]).to_string(),
-        );
-        write(
-            &home.join("mcp-oauth.json"),
-            &serde_json::json!({"clients": [oauth("web", later)]}).to_string(),
-        );
-        let kept = remote(&home);
-        agrees_with_the_hub(&home, &kept);
-        assert!(kept.warnings.is_empty(), "{:?}", kept.warnings);
-        assert!(kept.clients.iter().all(|c| c.refused.is_none()));
-
-        // Made before the bot of that name now: another bot's clients.
-        write(
-            &home.join("mcp-clients.json"),
-            &serde_json::json!([token("old", 0)]).to_string(),
-        );
-        write(
-            &home.join("mcp-oauth.json"),
-            &serde_json::json!({"clients": [oauth("web", 0)]}).to_string(),
-        );
-        let refused = remote(&home);
-        agrees_with_the_hub(&home, &refused);
-        assert_eq!(refused.warnings.len(), 2, "{:?}", refused.warnings);
-        let reason = "it was made before Miniphant told bots of one name apart, and the bot `pal` \
-                      was made after it, so it is not the client's";
-        assert_eq!(
-            refused.warnings[0].problem,
-            format!("the hub refuses the MCP client `old` (token): {reason}")
-        );
-        assert_eq!(
-            refused.warnings[0].hint,
-            "to let it use the bot `pal` there now, make it again: `mphd mcp token revoke old`, \
-             then `mphd mcp token new old --bot pal --tools remember`, and give the agent its new token"
-        );
-        assert_eq!(
-            refused.warnings[1].problem,
-            format!("the hub refuses the MCP client `web` (oauth): {reason}")
-        );
-        assert!(
-            refused.warnings[1].hint.contains(
-                "`mphd mcp oauth revoke web`, then `mphd mcp oauth new web --bot pal --tools remember \
-                 --redirect https://example.com/cb`, and give"
-            ),
-            "{}",
-            refused.warnings[1].hint
-        );
-        let value = serde_json::to_value(&refused).unwrap();
-        assert_eq!(value["clients"][0]["refused"], reason);
-        assert_eq!(value["clients"][1]["refused"], reason);
-
-        // Their bot gone, they are orphans, not replaced.
-        std::fs::remove_dir_all(home.join("bots/pal")).unwrap();
-        let gone = remote(&home);
-        agrees_with_the_hub(&home, &gone);
-        assert!(gone.warnings[0].problem.contains("which no longer exists"));
-        assert!(gone.warnings[0].hint.contains(
-            "make the bot `pal` again, then make the client again: `mphd mcp token revoke old`, then `mphd mcp token new old --bot pal"
-        ));
-        assert!(gone.warnings[1].hint.contains(
-            "make the bot `pal` again, then make the client again: `mphd mcp oauth revoke web`, then `mphd mcp oauth new web --bot pal"
-        ));
-        std::fs::remove_dir_all(home).unwrap();
-    }
-
-    /// The commands in the hub's log line refusing `client`, read from the
-    /// registries as the hub reads them.
-    fn hub_commands(home: &Path, client: &McpClient) -> String {
-        hub_line(home, client)
-            .rsplit_once("again: ")
-            .unwrap()
-            .1
-            .to_owned()
-    }
-
-    /// The line the hub's log gives when it refuses `client`.
-    fn hub_line(home: &Path, client: &McpClient) -> String {
-        let (incarnation, created) = match client.kind {
-            "token" => {
-                let c = mcp::list(home).unwrap();
-                let c = c.into_iter().find(|c| c.name == client.name).unwrap();
-                (c.bot_incarnation, c.created)
-            }
-            _ => {
-                let c = oauth_server::load(home).unwrap().clients;
-                let c = c.into_iter().find(|c| c.name == client.name).unwrap();
-                (c.bot_incarnation, c.created)
-            }
-        };
-        mcp::refusal(
-            home,
-            client.kind,
-            &client.name,
-            &client.bot,
-            incarnation.as_deref(),
-            created,
-        )
-        .unwrap()
-        .to_string()
-    }
-
-    /// Doctor's fix for each refused client gives the very commands the
-    /// hub's log does, whether the bot is there or gone.
-    fn fixes_match_the_hub(home: &Path, report: &Remote) {
-        let refused: Vec<_> = report
-            .clients
-            .iter()
-            .filter(|c| c.refused.is_some())
-            .collect();
-        assert!(!refused.is_empty());
-        assert_eq!(
-            refused.len(),
-            report.warnings.len(),
-            "{:?}",
-            report.warnings
-        );
-        for (client, warning) in refused.iter().zip(&report.warnings) {
-            let hub = hub_commands(home, client);
-            let (revoke, remake) = hub.split_once(", then ").unwrap();
-            let revoke = revoke.trim_matches('`');
-            let remake = remake.trim_matches('`');
-            assert!(
-                warning.hint.contains(&format!("again: {hub}, and give")),
-                "{} vs {hub}",
-                warning.hint
-            );
-            let refusal = client.refusal.as_ref().unwrap();
-            // The guidance itself, word for word, in both.
-            let fix = refusal.fix();
-            assert_eq!(
-                warning
-                    .hint
-                    .strip_prefix("to ")
-                    .unwrap()
-                    .split(", and give the agent ")
-                    .next()
-                    .unwrap(),
-                fix
-            );
-            assert!(hub_line(home, client).ends_with(&format!("To {fix}")));
-            assert_eq!(refusal.revoke, revoke);
-            assert_eq!(refusal.remake, remake);
-        }
-    }
-
-    #[test]
-    fn fixes_give_the_hubs_commands_when_replaced_legacy_or_deleted() {
-        let home = temp("fixes");
-        write(&home.join("bots/pal/bot.toml"), "");
-        let tools = ["remember".to_owned(), "share".to_owned()];
-        mcp::new_token(&home, "grok", "pal", &tools).unwrap();
-        mcp::new_oauth_client(
-            &home,
-            "gpt",
-            "pal",
-            &tools,
-            &["https://x.example/cb?a=1&b=it's".to_owned()],
-            true,
-        )
-        .unwrap();
-        mcp::new_oauth_client(
-            &home,
-            "web",
-            "pal",
-            &tools,
-            &["https://w.example/cb".to_owned()],
-            false,
-        )
-        .unwrap();
-
-        // Replaced by hand.
-        std::fs::remove_dir_all(home.join("bots/pal")).unwrap();
-        write(&home.join("bots/pal/bot.toml"), "");
-        fixes_match_the_hub(&home, &remote(&home));
-
-        // Deleted.
-        std::fs::remove_dir_all(home.join("bots/pal")).unwrap();
-        let deleted = remote(&home);
-        fixes_match_the_hub(&home, &deleted);
-        let grok = deleted
-            .warnings
-            .iter()
-            .find(|w| w.problem.contains("`grok`"))
-            .unwrap();
-        assert_eq!(
-            grok.hint,
-            "to remove it if the bot `pal` is not coming back: `mphd mcp token revoke grok`; or, to bring the bot back, make the bot `pal` again, then make the client again: `mphd mcp token revoke grok`, then `mphd mcp token new grok --bot pal --tools remember,share`, and give the agent its new token"
-        );
-
-        // Legacy: no incarnation, made before the bot there now.
-        write(&home.join("bots/pal/bot.toml"), "");
-        let mut clients: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(home.join("mcp-clients.json")).unwrap())
-                .unwrap();
-        for c in clients.as_array_mut().unwrap() {
-            c.as_object_mut().unwrap().remove("bot_incarnation");
-            c["created"] = 0.into();
-        }
-        write(&home.join("mcp-clients.json"), &clients.to_string());
-        let mut oauth: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(home.join("mcp-oauth.json")).unwrap())
-                .unwrap();
-        for c in oauth["clients"].as_array_mut().unwrap() {
-            c.as_object_mut().unwrap().remove("bot_incarnation");
-            c["created"] = 0.into();
-        }
-        write(&home.join("mcp-oauth.json"), &oauth.to_string());
-        let legacy = remote(&home);
-        assert!(
-            legacy
-                .warnings
-                .iter()
-                .all(|w| w.problem.contains("before Miniphant"))
-        );
-        fixes_match_the_hub(&home, &legacy);
-
-        // Legacy and deleted.
-        std::fs::remove_dir_all(home.join("bots/pal")).unwrap();
-        fixes_match_the_hub(&home, &remote(&home));
+        write(&home.join("relay.toml"), "use = 3\n");
+        let broken = relay(&home).warning.unwrap();
+        assert!(broken.problem.contains("relay.toml"), "{broken:?}");
         std::fs::remove_dir_all(home).unwrap();
     }
 }

@@ -1,0 +1,1321 @@
+//! How the desktop apps are worked, apart from any toolkit: the windows and
+//! tabs, the keys, the commands they stand for, the pickers, and the texts a
+//! cursor moves through. Both apps draw what [`Desk::shown`] says, hand in
+//! every key, and carry out the [`Effect`]s that need a hub or the system.
+//!
+//! A conversation has a field of the app's own, with Vim's modes, the same for
+//! every agent. What an agent opens over its screen shows over the
+//! conversation, as a card when it is a question that can be read.
+//!
+//! In its terminal an agent's text field is its own, with its own Vim mode. While it
+//! is in Normal mode ([`Typing::Normal`]), and not waiting for the rest of a
+//! command, two kinds of keys belong to the app: what starts with the leader
+//! and what starts with `<C-w>`. Every other key goes to the agent. A shell
+//! has no such mode, so `<Esc>` at its prompt gives the keyboard to the app,
+//! and its text to a cursor, until `i`. A program with the whole screen keeps
+//! every key. The keys of `[keys.always]` work everywhere.
+//!
+//! Everything has a name ([`Desk::commands`]): a key, a menu, a button and
+//! the palette all run the same command. The mouse does nothing the keyboard
+//! cannot.
+//!
+//! ```text
+//! key ──► Desk::key ──► Response { consumed, effects, wait_ms }
+//!                          │            │         └ call Desk::timeout after this long
+//!                          │            └ start a session, scroll a conversation, copy…
+//!                          └ false: the terminal or the native field with the keyboard gets it
+//! Desk::shown ──► tabs, windows with their frames, sidebar, status line, picker, hints
+//! Desk::lines ──► the lines of a window that shows text
+//! ```
+//!
+//! Every type here is made of strings, integers, `f64`, `bool`, lists and
+//! options only, so `mphant-ffi` can mirror it for Swift.
+
+pub mod command;
+pub mod config;
+mod desk;
+mod editor;
+mod fuzzy;
+pub mod icon;
+pub mod key;
+mod keymap;
+mod layout;
+mod motion;
+pub mod palette;
+mod pending;
+mod picker;
+pub mod reader;
+pub mod steps;
+
+pub use command::CommandInfo;
+pub use config::Options;
+pub use desk::Desk;
+pub use key::{Code, Key};
+pub use palette::{Palette, TerminalColors};
+
+use serde::{Deserialize, Serialize};
+
+/// Names a window for as long as it is open, also while it moves within its
+/// tab or to another, and in the saved layout. Never used again.
+pub type WindowId = u32;
+
+/// A session of a paired machine. `machine` is the app's own id for the
+/// machine, `session` the hub's for the session.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SessionRef {
+    pub machine: String,
+    pub session: String,
+}
+
+/// What a window shows.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum View {
+    /// Nothing yet: the app says which keys start something.
+    Empty,
+    /// A session. As a conversation (`chat`), its messages are drawn over
+    /// the part of its terminal where the agent takes input; otherwise the
+    /// terminal has the whole window.
+    Session { session: SessionRef, chat: bool },
+    /// A folder in the session's working folder; empty for that one itself.
+    Files { session: SessionRef, path: String },
+    /// A file in the session's working folder.
+    File { session: SessionRef, path: String },
+    /// What changed there: against `HEAD`, or during a turn.
+    Diff {
+        session: SessionRef,
+        turn: Option<u32>,
+    },
+    /// Everything the agent did in this session: the steps of its
+    /// conversation alone, always unfolded, the newest last.
+    Execution { session: SessionRef },
+    /// The commands and their keys.
+    Help,
+}
+
+/// What a key means depends on it; the status line names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Mode {
+    /// The app's keys work: beside an agent's own Normal mode, or in a text
+    /// or the sidebar.
+    Normal,
+    Visual,
+    VisualLine,
+    /// What is typed is text for an agent or a shell.
+    Insert,
+    /// Every key goes to a program.
+    Program,
+    /// A search or a new name is typed in the app's native field.
+    Prompt,
+    /// The picker is open; its query is typed in the app's native field.
+    Pick,
+}
+
+/// The part of a window with the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Part {
+    /// The terminal.
+    Terminal,
+    /// The conversation or the text.
+    Reading,
+    /// The app's own field under a conversation, or the question in its
+    /// place.
+    Composer,
+}
+
+/// Who reads what is typed into a session's terminal, as its hub says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Typing {
+    #[default]
+    Shell,
+    /// An agent's text field without Vim's modes.
+    Plain,
+    Insert,
+    Normal,
+    Program,
+}
+
+// ── What the app tells the desk ────────────────────────────────────────
+
+/// What a session's hub says of its terminal beside its content.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TerminalInfo {
+    pub typing: Typing,
+    pub cols: u32,
+    pub rows: u32,
+    /// Where an agent takes input, when the hub can tell.
+    pub input: Option<InputArea>,
+    /// None for a shell, or when it cannot be read.
+    pub agent: Option<AgentField>,
+}
+
+/// The rows where an agent takes input, from 0, both ends included.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InputArea {
+    pub top: u32,
+    pub bottom: u32,
+    /// More than the text field is open.
+    pub open: bool,
+    /// A picker, settings or a question stands in place of the text field.
+    pub dialog: bool,
+}
+
+/// What an agent's own screen says around its text field.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentField {
+    /// Written in its field and not sent.
+    pub text: String,
+    /// What it says of itself: model, mode, context.
+    pub about: Vec<String>,
+    /// What it does, while it works.
+    pub activity: Option<String>,
+    /// The rows of the answer it is writing.
+    pub writing: Option<Rows>,
+}
+
+/// A command an agent knows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentCommand {
+    /// As typed, with its `/`.
+    pub name: String,
+    pub detail: String,
+}
+
+/// What a session asks its user.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Question {
+    pub kind: QuestionKind,
+    /// What it is about in a word or two, e.g. `Bash command`.
+    pub title: Option<String>,
+    /// The question and what explains it, without title and code.
+    pub text: String,
+    /// The command or change it is about.
+    pub code: Option<String>,
+    /// Empty when the hub makes out none: the agent's own dialog is shown.
+    pub choices: Vec<Choice>,
+    /// Stands for this question, for [`Effect::Answer`].
+    pub seen: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum QuestionKind {
+    /// Whether the agent may do something.
+    Approval,
+    #[default]
+    Question,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Choice {
+    pub label: String,
+    /// What explains it.
+    pub detail: Option<String>,
+    pub kind: ChoiceKind,
+    /// Pressing them in order picks it.
+    pub keys: Vec<String>,
+    /// The user's own words are typed after the keys.
+    pub writes: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ChoiceKind {
+    /// This once.
+    Allow,
+    /// Also from now on.
+    AllowMore,
+    Deny,
+    #[default]
+    Pick,
+}
+
+/// A paired machine, in the order the sidebar lists them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Machine {
+    pub id: String,
+    pub name: String,
+    /// Its hub answers, and `sessions` is what it has now.
+    pub connected: bool,
+    /// Whether this device may type and start sessions there.
+    pub control: bool,
+    /// It is the computer the app runs on.
+    pub here: bool,
+    /// Whether a phone or a tablet is paired with it; none until the app
+    /// knows.
+    pub has_phone: Option<bool>,
+    /// By number.
+    pub sessions: Vec<SessionInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionInfo {
+    /// The hub's number for it.
+    pub id: String,
+    /// The harness; none for a shell.
+    pub agent: Option<String>,
+    pub name: String,
+    pub title: Option<String>,
+    pub cwd: Option<String>,
+    pub branch: Option<String>,
+    pub status: Status,
+    /// Whether it can be shown as a conversation.
+    pub chat: bool,
+    /// Of its working tree; none outside of a repository.
+    pub changes: Option<Changes>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub files: u32,
+    /// Lines.
+    pub added: u32,
+    pub removed: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Status {
+    Working,
+    Blocked,
+    Done,
+    #[default]
+    Idle,
+    Unknown,
+}
+
+/// What sessions can be started with on a machine.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StartOptions {
+    /// The home folder there, shown as `~`.
+    pub home: String,
+    /// The installed harnesses.
+    pub harnesses: Vec<Harness>,
+    /// The likeliest first.
+    pub folders: Vec<Folder>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Harness {
+    /// e.g. `claude`.
+    pub name: String,
+    /// e.g. `Claude Code`.
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folder {
+    /// Absolute.
+    pub path: String,
+    /// When a session was last started in it, in seconds since the Unix
+    /// epoch.
+    pub used_at: Option<u64>,
+}
+
+/// The text of a window that shows [`View::Files`], [`View::File`],
+/// [`View::Diff`] or a shell's frozen terminal. [`View::Help`] the desk
+/// writes itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Text {
+    pub lines: Vec<TextLine>,
+    /// The line the cursor starts on, from 0; the last one when beyond it.
+    pub line: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextLine {
+    /// Without a line end. A tab reaches to the next fourth cell.
+    pub text: String,
+    /// What stands left of the text and is no part of it, e.g. its number.
+    pub gutter: String,
+    pub kind: LineKind,
+    /// What `<CR>` and `gf` open from here.
+    pub target: Option<Target>,
+    /// Quiet, at the right edge, and no part of the text, e.g. a file's size.
+    pub detail: String,
+    /// Lines a file's changes add and remove, for its heading; not in `text`.
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LineKind {
+    #[default]
+    Plain,
+    Added,
+    Removed,
+    /// The head of a hunk: where `]c` and `[c` go.
+    Hunk,
+    /// The head of a file's changes: where `]]` and `[[` go.
+    Heading,
+    /// Quiet: a hint, or something left out.
+    Quiet,
+}
+
+/// Paths are relative to the session's working folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Folder {
+        path: String,
+    },
+    /// `line` from 1.
+    File {
+        path: String,
+        line: Option<u32>,
+    },
+}
+
+/// A piece of a conversation the cursor stands on: a message, or the steps
+/// an agent took in a row. The line that stands for folded steps is
+/// [`Block::summary`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Block {
+    /// The number of its first message; stays the same while it grows.
+    pub seq: u64,
+    /// What the user said: where `{` and `}` go.
+    pub user: bool,
+    /// What `y` copies and `/` looks in: Markdown as written. Empty for
+    /// steps, which have their own.
+    pub text: String,
+    /// What the agent did, in order; none for a message.
+    pub steps: Vec<Step>,
+    /// The steps can be folded, and are at first. Not while their turn runs:
+    /// then they are always on show.
+    pub folds: bool,
+    /// How long all of the steps took, when known.
+    pub took_ms: Option<u64>,
+    /// The code blocks in it, for `yc`.
+    pub code: Vec<String>,
+}
+
+/// Something an agent did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Step {
+    /// The number of its message; no two in a conversation have the same.
+    pub seq: u64,
+    pub kind: StepKind,
+    /// What did it, in the harness's own word, e.g. `Bash`.
+    pub title: String,
+    /// What it was done to: a command, a query, a path relative to the
+    /// session's working folder.
+    pub target: Option<String>,
+    /// Lines an edit added and removed.
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+    pub took_ms: Option<u64>,
+    pub failed: bool,
+    pub running: bool,
+}
+
+/// Its icon is [`icon::step`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum StepKind {
+    Run,
+    Read,
+    Edit,
+    Search,
+    Web,
+    /// Gave work to another agent.
+    Agent,
+    Plan,
+    /// Asked the user something.
+    Ask,
+    /// Shortened its context.
+    Compact,
+    /// Any other tool.
+    #[default]
+    Tool,
+}
+
+/// What went into a step and what came out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StepDetail {
+    /// A command, arguments as a person reads them, or an edit's patch.
+    pub input: String,
+    /// None while the step runs.
+    pub output: Option<String>,
+    /// Only the end of the output is here.
+    pub cut: bool,
+}
+
+/// A result of an [`Effect::Find`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub path: String,
+    /// From 1; none for a file found by its name.
+    pub line: Option<u32>,
+    /// The line's text.
+    pub text: String,
+}
+
+/// What another device is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum DeviceKind {
+    Phone,
+    Tablet,
+    #[default]
+    Computer,
+}
+
+/// A machine on the same network that can be asked to let this one in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nearby {
+    /// Its key, which [`Effect::Ask`] names.
+    pub peer: String,
+    pub name: String,
+    /// Of its Miniphant.
+    pub version: String,
+}
+
+/// A host of the user's SSH configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SshHost {
+    /// As the configuration names it, which [`Effect::SshAdd`] gives back.
+    pub name: String,
+    /// Quieter: user and address.
+    pub detail: String,
+}
+
+/// Another machine wants to be let in to one of this app's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinRequest {
+    /// The hub's number for it.
+    pub id: u64,
+    /// Who asks.
+    pub name: String,
+    pub kind: DeviceKind,
+    /// Six digits that both screens show.
+    pub number: String,
+    /// It would let this machine in as well.
+    pub both: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum JoinAnswer {
+    Refuse,
+    Allow,
+    /// Also lets this machine in to the one that asks. Only with
+    /// [`JoinRequest::both`].
+    AllowBoth,
+}
+
+/// Something the mouse did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Click {
+    /// In a window: that part gets the keyboard.
+    Window {
+        window: WindowId,
+        part: Part,
+    },
+    /// On a character of a window's text, or dragging to one: selects as in
+    /// Visual mode when `extend`.
+    Text {
+        window: WindowId,
+        line: u32,
+        /// In characters (grapheme clusters).
+        column: u32,
+        extend: bool,
+    },
+    /// On a block of a conversation; `fold` when on its fold line.
+    Block {
+        window: WindowId,
+        seq: u64,
+        fold: bool,
+    },
+    /// On a step of a conversation; `open` does what `<CR>` does there: shows
+    /// its input and output, then all lines when there are more, then hides
+    /// them.
+    Step {
+        window: WindowId,
+        seq: u64,
+        open: bool,
+    },
+    /// On a link in a conversation to a file of the session's working
+    /// folder, `path` relative to it: opens it as `gf` does in a text.
+    /// `line` from 1.
+    File {
+        window: WindowId,
+        path: String,
+        line: Option<u32>,
+    },
+    /// On a character of the composer while the native field is not editing;
+    /// `at` in Unicode scalar values. Selects up to there when `extend`.
+    Compose {
+        window: WindowId,
+        at: u32,
+        extend: bool,
+    },
+    /// On an offer over the composer.
+    Offer {
+        window: WindowId,
+        index: u32,
+    },
+    /// On an answer to the question.
+    Choice {
+        window: WindowId,
+        index: u32,
+    },
+    /// On the composer's button: sends, or stops the agent while it works
+    /// and the field is empty.
+    Send {
+        window: WindowId,
+    },
+    /// To choose files for the message.
+    Attach {
+        window: WindowId,
+    },
+    /// Takes a file away from it.
+    Detach {
+        window: WindowId,
+        index: u32,
+    },
+    CloseWindow {
+        window: WindowId,
+    },
+    /// On the button in a window's head: splits it, side by side.
+    Split {
+        window: WindowId,
+    },
+    Tab {
+        index: u32,
+    },
+    CloseTab {
+        index: u32,
+    },
+    /// On a session in the sidebar; opened beside the focused window with
+    /// `split`.
+    Session {
+        session: SessionRef,
+        split: bool,
+    },
+    /// On the sidebar's ground.
+    Sidebar,
+    /// On a row of the picker.
+    Pick {
+        index: u32,
+    },
+    /// Beside the picker or the sheet: closes it.
+    Away,
+    /// On a button of the sheet.
+    Sheet {
+        action: SheetAction,
+    },
+    /// On the buttons of a picker that connects ([`Picker::connect`]). One
+    /// that goes on counts only once it has been on show for half a second,
+    /// as `<CR>` does.
+    Connect {
+        answer: ConnectAnswer,
+    },
+    /// On an answer to [`Shown::request`], with what its card says: when
+    /// another one has taken its place meanwhile, the click was not meant for
+    /// that. Counts only once the card has been on show for half a second.
+    Request {
+        /// [`RequestCard::hub`].
+        hub: String,
+        /// [`RequestCard::id`].
+        id: u64,
+        answer: JoinAnswer,
+    },
+    /// The line between two windows was dragged to `ratio` of the space both
+    /// share.
+    Divider {
+        id: u32,
+        ratio: f64,
+    },
+    /// It was double-clicked: the space is shared evenly.
+    Equalize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConnectAnswer {
+    /// `<Esc>`.
+    Stop,
+    /// `<CR>`.
+    Go,
+    /// `b`: also lets the other machine in to this computer. Only when it
+    /// asks for that, [`ConnectState::Digits`] says so.
+    GoBothWays,
+}
+
+/// What the sheet with the code can do, and its key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SheetAction {
+    /// `<Esc>`, `q`; `<CR>` once a device is connected.
+    Close,
+    /// `<CR>` while [`InviteState::Connected`] asks: gives the device the
+    /// other machines too. Counts only once the question has been on show for
+    /// half a second, so that the user has seen who came.
+    Give,
+    /// `<Esc>`, `n` while it asks: the device gets no other machine.
+    NotNow,
+    /// `n`, and `<CR>` once the code is out of date or there is none.
+    NewCode,
+    /// `c`, `y`.
+    CopyLink,
+    /// `w`: whether the device may type or only watch. Makes a new code.
+    Control,
+    /// `r`: opens the settings, for the relay.
+    Relay,
+}
+
+// ── What the desk asks of the app ──────────────────────────────────────
+
+/// What came of a key, a command or a click.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response {
+    /// The key did its work here, or is held until it is known whose it is
+    /// ([`Effect::Pass`]). Otherwise it belongs to the terminal or the
+    /// native field that has the keyboard.
+    pub consumed: bool,
+    /// To carry out in this order.
+    pub effects: Vec<Effect>,
+    /// Call [`Desk::timeout`] when this many milliseconds passed. Every
+    /// response takes the place of the one before it: its wait counts, and
+    /// none means there is nothing to wait for.
+    pub wait_ms: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    /// Hands the key events held under these numbers ([`Desk::key`]) to the
+    /// terminal of this window, in this order. Right after `<Esc>` it takes
+    /// the hub a moment to tell that the agent is in Normal mode; keys typed
+    /// in it wait here rather than reach the wrong reader.
+    Pass { window: WindowId, events: Vec<u64> },
+    /// Takes the key events held under these numbers as if they were pressed
+    /// now, in this order: each goes to [`Desk::key`] under a new number and,
+    /// when that does not take it, to the field that has the keyboard, input
+    /// method included. First give the keyboard to what [`Desk::shown`] says.
+    /// They were typed while an agent's popup closed.
+    Retype { events: Vec<u64> },
+    /// Forgets the key events held under these numbers.
+    Drop { events: Vec<u64> },
+    /// Starts a session, then [`Desk::opened`] or [`Desk::failed`] with the
+    /// same `window`. `harness` none for a shell.
+    Start {
+        window: WindowId,
+        machine: String,
+        cwd: String,
+        harness: Option<String>,
+        /// Start the harness's text field in its Vim mode.
+        vim: bool,
+    },
+    /// Ends the session.
+    Close(SessionRef),
+    Rename {
+        session: SessionRef,
+        name: Option<String>,
+    },
+    /// Loads what the window shows and hands it in with [`Desk::set_text`].
+    /// Also asked for again by `r`.
+    Load { window: WindowId, view: View },
+    /// Hands in a shell's text, scrollback included, with
+    /// [`Desk::set_text`]; the window shows it in place of the live terminal
+    /// while [`Window::frozen`]. Every row of the screen is a line, empty
+    /// ones at its end too, so that nothing jumps; [`Text::line`] is the
+    /// row of the terminal's cursor.
+    Freeze { window: WindowId },
+    /// Scrolls the conversation of a window; the place of every other text
+    /// is in [`Window::top`].
+    Scroll { window: WindowId, by: Scroll },
+    /// Brings a block of the conversation into view.
+    Reveal { window: WindowId, seq: u64 },
+    /// Lists the folders in `path` of the machine, then
+    /// [`Desk::set_folders`].
+    ListFolders { machine: String, path: String },
+    /// Searches the session's folder, then [`Desk::set_found`] with the same
+    /// `ask`. One that comes back after a later one is ignored.
+    Find {
+        ask: u32,
+        session: SessionRef,
+        /// The files' text, not their names.
+        text: bool,
+        query: String,
+    },
+    /// Sends a message, a command or attachments' paths to the agent, in
+    /// place of what stands in its own field. When that fails:
+    /// [`Desk::unsent`].
+    Send { session: SessionRef, text: String },
+    /// Stops what the agent does now.
+    Stop(SessionRef),
+    /// Presses keys in the session's terminal, written as the protocol
+    /// writes them, e.g. `shift+tab`.
+    Press {
+        session: SessionRef,
+        keys: Vec<String>,
+    },
+    /// Answers the question `seen` by pressing a choice's keys.
+    Answer {
+        session: SessionRef,
+        seen: String,
+        keys: Vec<String>,
+        /// The user's own words, typed after the keys.
+        text: Option<String>,
+    },
+    /// Reads what went into a step and what came out, then
+    /// [`Desk::set_step_detail`].
+    LoadStep { session: SessionRef, seq: u64 },
+    /// Asks for the agent's commands, then [`Desk::set_agent_commands`].
+    AskCommands(SessionRef),
+    /// Asks what the agent wants to know, then [`Desk::set_question`], with
+    /// none when there is no question or the hub cannot say.
+    AskQuestion(SessionRef),
+    /// Lets the user choose files, uploads them to the machine of the
+    /// window's session, then [`Desk::attached`] for each.
+    Attach { window: WindowId },
+    /// Puts text on the system's clipboard.
+    Copy(String),
+    /// Opens the configuration file in the user's editor.
+    OpenConfig,
+    /// Opens the app's own settings.
+    Settings,
+    /// Asks the machine's hub to invite a device, then [`Desk::invited`] or
+    /// [`Desk::invite_failed`] with the same `ask`.
+    Invite {
+        ask: u32,
+        machine: String,
+        control: bool,
+    },
+    /// Takes back an invitation nobody used.
+    CloseInvite { machine: String, ticket: u64 },
+    /// The user gives a new device the other machines too: asks each of
+    /// `machines` for an invitation and hands them, sealed, to the device that
+    /// used the invitation `ticket` of `machine`. Then [`Desk::introduced`].
+    Introduce {
+        machine: String,
+        ticket: u64,
+        control: bool,
+        machines: Vec<String>,
+    },
+    /// The picker *Add a machine* has opened: look for machines nearby and
+    /// read the SSH configuration, then [`Desk::set_nearby`] and
+    /// [`Desk::set_ssh_hosts`], again when they change.
+    FindMachines,
+    /// Asks a machine nearby to let this one in. Of this, [`Effect::SshAdd`]
+    /// and [`Effect::Paste`] tell with [`Desk::connecting`], and in the end
+    /// with [`Desk::machine_added`], each with the same `ask`.
+    Ask { ask: u32, peer: String },
+    /// Adds the machine of a host of the SSH configuration, or of one the
+    /// user typed, such as `user@box`, without asking the user anything.
+    SshAdd { ask: u32, host: String },
+    /// Adds the machine a link leads to; without one, the link on the
+    /// system's clipboard.
+    Paste { ask: u32, link: Option<String> },
+    /// The user has compared the digits, and the other side allows it:
+    /// finish what [`Effect::Ask`] began. Only with `both` does the other
+    /// machine get into this computer.
+    AcceptAsk { ask: u32, both: bool },
+    /// Gives up adding a machine.
+    CancelAdd { ask: u32 },
+    /// Starts a terminal on `machine`, this computer, that does what
+    /// [`Effect::SshAdd`] could not without the user, or with `install` puts
+    /// Miniphant on the host first. Then [`Desk::opened`] or [`Desk::failed`]
+    /// with the same `window`, and later as after `SshAdd`.
+    RunInTerminal {
+        ask: u32,
+        window: WindowId,
+        machine: String,
+        host: String,
+        install: bool,
+    },
+    /// Answers a [`JoinRequest`].
+    AnswerAsk {
+        machine: String,
+        id: u64,
+        answer: JoinAnswer,
+    },
+    /// Leaves the app. Sessions go on.
+    Quit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scroll {
+    /// Lines of text, down when positive.
+    Lines(i32),
+    /// Halves of what is on show, down when positive.
+    HalfPages(i32),
+    Top,
+    Bottom,
+}
+
+// ── What the app draws ─────────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shown {
+    pub mode: Mode,
+    /// All of them; drawn when there are two or more.
+    pub tabs: Vec<Tab>,
+    /// The current tab's windows, from the top left to the bottom right; the
+    /// focused one alone while it is zoomed.
+    pub windows: Vec<Window>,
+    pub dividers: Vec<Divider>,
+    pub sidebar: Sidebar,
+    pub status: StatusLine,
+    pub prompt: Option<Prompt>,
+    pub picker: Option<Picker>,
+    pub sheet: Option<Sheet>,
+    /// Another machine wants in. Drawn over everything, with no answer
+    /// chosen. The answers are numbered as they stand: allow, allow both ways
+    /// if [`RequestCard::both`], refuse. `y`, `b` and `n` do the same.
+    pub request: Option<RequestCard>,
+    /// What may follow the keys typed so far. Empty until the user
+    /// hesitates ([`Options::hint_ms`]).
+    pub hints: Vec<Hint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tab {
+    pub title: String,
+    /// The mark of the session its focused window is about.
+    pub icon: Option<String>,
+    pub current: bool,
+    /// A session in it waits for the user.
+    pub waiting: bool,
+    /// Every session a window of this tab shows, or goes back to when its
+    /// text is closed. Their terminals stay alive, on show or not.
+    pub held: Vec<Held>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    pub window: WindowId,
+    pub session: SessionRef,
+}
+
+/// In points, from the top left of the area given to [`Desk::set_area`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Window {
+    pub id: WindowId,
+    /// Of what it shows, without its head.
+    pub frame: Rect,
+    /// The line on top of it, when its tab has two windows or more.
+    pub head: Option<Head>,
+    pub view: View,
+    /// It has the keyboard, unless the sidebar, the prompt or the picker
+    /// does.
+    pub focused: bool,
+    pub part: Part,
+    /// A session starts here ([`Effect::Start`]).
+    pub starting: bool,
+    /// Why there is nothing to see: the session did not start or has ended,
+    /// or the text could not be loaded.
+    pub problem: Option<String>,
+    /// The block the cursor is on in a conversation, by its `seq`.
+    pub block: Option<u64>,
+    /// The step of that block the cursor is on, by its `seq`; none when it is
+    /// on the block itself.
+    pub step: Option<u64>,
+    /// The blocks that are unfolded, by their `seq`. Those that cannot be
+    /// folded are not among them.
+    pub unfolded: Vec<u64>,
+    /// The steps whose input and output show below them, by their `seq`:
+    /// [`Desk::step_detail`].
+    pub opened: Vec<u64>,
+    /// Those of them that show all lines, not only [`steps::STEP_LINES`].
+    pub whole: Vec<u64>,
+    /// A shell shows its text, not the live terminal.
+    pub frozen: bool,
+    /// How many lines [`Desk::lines`] has for it.
+    pub lines: u32,
+    /// The first of them on show; see [`Desk::set_view`].
+    pub top: u32,
+    /// Where the cursor is in them, when it is drawn.
+    pub cursor: Option<Position>,
+    /// The field under a conversation.
+    pub composer: Option<Composer>,
+    /// Stands in the composer's place.
+    pub question: Option<QuestionCard>,
+    /// What the agent does, while it works.
+    pub activity: Option<String>,
+    /// The last rows of the answer it is writing, to show under the messages.
+    pub live: Option<Rows>,
+    /// The agent's terminal over the conversation.
+    pub popup: Option<Popup>,
+}
+
+/// What a window shows, in one line.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Head {
+    pub frame: Rect,
+    /// The harness, for two letters where there is no mark for it.
+    pub agent: Option<String>,
+    /// The mark of the agent, or of a shell.
+    pub icon: Option<String>,
+    /// The session's name.
+    pub name: String,
+    /// Quieter: its title, or which file or view of it this is.
+    pub detail: String,
+    pub branch: Option<String>,
+}
+
+/// The app's own text field for an agent. Offsets count Unicode scalar
+/// values.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Composer {
+    pub text: String,
+    /// Grew when the desk changed text or cursor; only then set the native
+    /// field to them.
+    pub revision: u32,
+    pub cursor: u32,
+    /// From, and up to but not including.
+    pub selected: Option<(u32, u32)>,
+    /// The native field has the keyboard; else draw a block cursor.
+    pub insert: bool,
+    pub placeholder: String,
+    /// The names of the files that go with the message.
+    pub attachments: Vec<String>,
+    /// The agent's title, then what it says of itself.
+    pub about: Vec<String>,
+    /// The agent works: the button stops it while the field is empty.
+    pub working: bool,
+    pub offers: Option<Offers>,
+}
+
+/// The agent's commands, or files, over the composer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Offers {
+    pub rows: Vec<PickerRow>,
+    pub chosen: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuestionCard {
+    /// The title of the agent that asks, and its mark.
+    pub agent: String,
+    pub agent_icon: String,
+    pub kind: QuestionKind,
+    pub icon: String,
+    pub title: Option<String>,
+    pub text: String,
+    pub code: Option<String>,
+    pub choices: Vec<CardChoice>,
+    pub chosen: u32,
+    /// The user writes his own words for the chosen answer:
+    /// [`Window::composer`] is the field for them, below it.
+    pub writing: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CardChoice {
+    pub label: String,
+    pub detail: Option<String>,
+    pub kind: ChoiceKind,
+    /// Choosing it opens a field for the user's own words.
+    pub writes: bool,
+}
+
+/// Rows of a terminal, from 0, both ends included.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Rows {
+    pub top: u32,
+    pub bottom: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Popup {
+    /// The agent's.
+    pub title: String,
+    pub rows: Rows,
+    /// It takes the whole screen.
+    pub whole: bool,
+}
+
+/// A place in a text: a line, and a column in characters (grapheme
+/// clusters), both from 0.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Position {
+    pub line: u32,
+    pub column: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Divider {
+    pub id: u32,
+    /// The windows are side by side and the line is upright.
+    pub upright: bool,
+    /// The line itself.
+    pub frame: Rect,
+    /// The space the windows on both sides share.
+    pub area: Rect,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sidebar {
+    pub visible: bool,
+    pub focused: bool,
+    /// The session the cursor is on; the focused window's while the sidebar
+    /// does not have the keyboard.
+    pub cursor: Option<SessionRef>,
+    /// Only what matches is listed; the prompt edits it.
+    pub filter: String,
+    pub listed: Vec<Listed>,
+    /// No phone is paired yet: a row that runs `device.add`.
+    pub add_phone: bool,
+}
+
+/// A row of the sidebar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub session: SessionRef,
+    /// The session's number, when another one of the same machine has the same
+    /// name and agent: it tells the two apart.
+    pub mark: Option<String>,
+    /// Of its agent, or of a shell.
+    pub icon: String,
+    /// A second line for what matters now: what a waiting session asks, what
+    /// a working one does.
+    pub note: Option<String>,
+    /// Lines changed in its working tree; none when there are none.
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StatusLine {
+    /// `NORMAL`, `INSERT`, `SEARCH`, …; [`Shown::mode`] tells its colour.
+    pub mode: String,
+    /// Of the session of the focused window, as in its [`Head`].
+    pub agent: Option<String>,
+    pub icon: Option<String>,
+    pub name: String,
+    pub detail: String,
+    pub branch: Option<String>,
+    /// Lines changed in its working tree; none when there are none.
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+    /// The keys typed so far, in symbols.
+    pub pending: String,
+    /// `12,4  38%` in a text; `2 of 7` while a search is typed; else empty.
+    pub ruler: String,
+    /// Sessions that wait for the user, on all machines.
+    pub waiting: u32,
+    pub message: Option<Message>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub text: String,
+    pub error: bool,
+}
+
+/// One line typed at the bottom, in the app's native field: a search, the
+/// sidebar's filter or a session's new name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prompt {
+    /// `/`, `?`, or a word such as `Name`.
+    pub label: String,
+    /// What the field starts with; from then on the field has the text and
+    /// [`Desk::typed`] tells of it.
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picker {
+    pub title: String,
+    /// What stands before the query and is no part of it: the agent a new
+    /// session runs, e.g. `omp`.
+    pub lead: String,
+    /// The agent's mark.
+    pub lead_icon: Option<String>,
+    /// The field's text. The app sets it when it differs from what the
+    /// field has: `<Tab>` completes and `<C-w>` takes a folder away.
+    pub query: String,
+    /// The rest of the likeliest completion, drawn quietly behind the query.
+    pub ghost: String,
+    pub placeholder: String,
+    pub rows: Vec<PickerRow>,
+    pub chosen: u32,
+    /// Results are on their way.
+    pub busy: bool,
+    /// Drawn before the rows, under its group like them, but quiet and not to
+    /// be chosen: that machines nearby are still looked for.
+    pub looking: Option<PickerRow>,
+    /// A machine is being added. In [`ConnectState::Connecting`] the field
+    /// and the rows stay, with a spinner in place of the icon of the `chosen`
+    /// one; every other state is drawn instead of them.
+    pub connect: Option<Connect>,
+}
+
+/// A machine that is being added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Connect {
+    /// The machine's name, or `Link`.
+    pub name: String,
+    pub icon: String,
+    pub state: ConnectState,
+    /// In [`ConnectState::NeedsTerminal`] and [`ConnectState::NotInstalled`]
+    /// the chosen of the two answers: 0 goes on, 1 is *Not now*. `<CR>` takes
+    /// it, `1` and `2` take theirs.
+    pub chosen: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ConnectState {
+    #[default]
+    Connecting,
+    /// Its screen shows these digits too. Somebody there has to allow it, and
+    /// then the user has to say with `<CR>` that they are the same.
+    Digits {
+        /// Shown in two groups of three.
+        number: String,
+        /// The other side allows it: only now can the user go on.
+        allowed: bool,
+        /// It wants to type in the sessions of this computer as well, known
+        /// once it allows. The user may choose that with `b`; `<CR>` leaves
+        /// it out.
+        both: bool,
+        /// The user has gone on. The desk fills it in.
+        confirmed: bool,
+    },
+    /// SSH wants a password or an answer, which is given in a terminal.
+    NeedsTerminal {
+        /// What `ssh` said, else the command that is run.
+        line: String,
+    },
+    /// There is no Miniphant on it. It is installed in a terminal.
+    NotInstalled {
+        /// The command that does it.
+        line: String,
+    },
+    /// Why not, in a sentence. `<CR>` tries again.
+    Failed { problem: String },
+}
+
+/// Something of the app's own that stands over the windows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sheet {
+    /// Add a phone or a computer.
+    Invite(InviteSheet),
+}
+
+/// A code to scan. What its buttons do: [`SheetAction`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InviteSheet {
+    /// The name of the machine the code leads to.
+    pub machine: String,
+    pub state: InviteState,
+    /// The device may type and start sessions, not only watch.
+    pub control: bool,
+    /// The names of the other machines this app controls, those not
+    /// reachable now too: those the question is about.
+    pub others: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InviteState {
+    /// The code is on its way.
+    Preparing,
+    Waiting {
+        /// What the code holds.
+        link: String,
+        /// In seconds since the Unix epoch.
+        until: u64,
+    },
+    Connected {
+        name: String,
+        kind: DeviceKind,
+        icon: String,
+        /// The one the code leads to first, then those the user gave it.
+        machines: Vec<InvitedMachine>,
+        /// Asks whether it gets [`InviteSheet::others`] too, with
+        /// [`SheetAction::Give`] and [`SheetAction::NotNow`].
+        asks: bool,
+    },
+    OutOfDate,
+    /// Why there is no code, in a sentence.
+    Failed {
+        problem: String,
+    },
+}
+
+/// A machine a new device was to get.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvitedMachine {
+    pub name: String,
+    pub icon: String,
+    /// It is the computer the app runs on.
+    pub here: bool,
+    pub state: InvitedState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InvitedState {
+    /// The device has it.
+    Added,
+    /// It is on its way.
+    Coming,
+    /// It could not be reached, and needs a code of its own.
+    Missed,
+}
+
+/// See [`JoinRequest`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestCard {
+    /// The hub that says so, by the app's own id, and its number there, for
+    /// [`Click::Request`].
+    pub hub: String,
+    pub id: u64,
+    /// Who asks.
+    pub name: String,
+    pub kind: DeviceKind,
+    pub icon: String,
+    /// In two groups of three.
+    pub number: String,
+    /// Whether [`JoinAnswer::AllowBoth`] is on offer.
+    pub both: bool,
+    /// The name of the machine it wants in to.
+    pub machine: String,
+    /// How many more wait behind it.
+    pub more: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickerRow {
+    /// What heads this row and those after it that have the same; drawn where
+    /// it changes. Empty for none.
+    pub group: String,
+    pub text: String,
+    /// Quieter, at the right.
+    pub detail: String,
+    /// The characters of `text` that matched.
+    pub matched: Vec<u32>,
+    /// A session's, drawn as the sidebar draws it.
+    pub status: Option<Status>,
+    pub icon: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hint {
+    /// Only what is still to be typed, as Vim writes keys, e.g. `<C-w>`.
+    pub keys: String,
+    /// The same in symbols, to draw.
+    pub shown: String,
+    /// The command's title, or the group's name when more keys follow.
+    pub text: String,
+    pub group: bool,
+    /// Of the command or the group; none for what moves through a text.
+    pub icon: Option<String>,
+}
+
+/// A line of a window's text as it is drawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub text: String,
+    pub gutter: String,
+    pub kind: LineKind,
+    /// Selected characters: from, and up to but not including.
+    pub selected: Option<(u32, u32)>,
+    /// What the search found in it, likewise.
+    pub found: Vec<(u32, u32)>,
+    /// In a list of files, and at the heading of a file's changes.
+    pub icon: Option<String>,
+    /// See [`TextLine::detail`].
+    pub detail: String,
+    /// See [`TextLine::added`].
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+}

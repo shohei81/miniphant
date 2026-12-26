@@ -1,0 +1,36 @@
+# codex-cli 0.178.0: the start of a text that fills the screen, Normal mode
+reads Normal, input 10-28
+holds [null,{"text":"line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18"}]
+cursor 11 2 default
+alternate true
+title work
+---
+
+  >_ OpenAI Codex (v0.178.0)
+     /private/tmp/mph-ht/work
+
+
+
+
+
+
+
+
+› line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+  line 7
+  line 8
+  line 9
+  line 10
+  line 11
+  line 12
+  line 13
+  line 14
+  line 15
+  line 16
+  line 17
+  line 18                                                                                          ↓

@@ -1,40 +1,60 @@
 import Foundation
 import MphantFFI
 
-/// The states a hub reports for a session.
-enum SessionStatus: String {
-    case working, blocked, idle, done, unknown
-}
+extension Session: @retroactive Identifiable {}
 
 extension Session {
-    var state: SessionStatus {
-        SessionStatus(rawValue: status) ?? .unknown
+    /// Where it works: the repository and branch, else the folder with the
+    /// home directory shortened as a shell would.
+    var place: String? {
+        if let repo {
+            guard let branch else { return repo }
+            return String(localized: "\(repo) on \(branch)")
+        }
+        return cwd.flatMap { $0.isEmpty ? nil : shortenedPath($0) }
     }
 
-    /// The terminal title, or the best stand-in when the agent has not set one.
-    var displayTitle: String {
-        if let title, !title.isEmpty { return title }
-        if let cwd, !cwd.isEmpty { return (cwd as NSString).lastPathComponent }
-        return paneId
+    /// What runs in it, as people call it.
+    var runs: String { agent.map(agentTitle) ?? String(localized: "Shell") }
+
+    /// What is under its name in a list: what it is about, while there is
+    /// something, else what runs there and where.
+    var about: String {
+        if status == .blocked { return String(localized: "Waits for you") }
+        if let title, !title.isEmpty, title != name { return title }
+        if status == .working { return String(localized: "Working") }
+        return [runs, place].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// What a row calls the session: its workspace.
-    var name: String {
-        workspace.isEmpty ? displayTitle : workspace
+    /// What is under its name at the top of its own screens.
+    var headerDetail: String {
+        [runs, cwd.map(FolderSearch.name(of:))].compactMap { $0 }.joined(separator: " · ")
     }
+}
 
-    /// The header's second line: the agent, where it works (the repository
-    /// and branch, else the folder with the home directory shortened as a
-    /// shell would) and the machine.
-    func headerDetail(machine: String) -> String {
-        let place: String? =
-            if let repo { repo + (branch.map { " on \($0)" } ?? "") } else {
-                cwd.flatMap {
-                    $0.isEmpty ? nil : $0.replacing(/^\/(Users|home)\/[^\/]+/, with: "~")
-                }
-            }
-        return ([agent] + (place.map { [$0] } ?? []) + [machine]).joined(separator: " · ")
+/// What people call the agent the hub calls `name`.
+func agentTitle(_ name: String) -> String {
+    switch name {
+    case "claude": "Claude Code"
+    case "codex": "Codex"
+    case "grok": "Grok Build"
+    case "gemini": "Gemini CLI"
+    case "copilot": "GitHub Copilot"
+    case "cursor": "Cursor"
+    case "amp": "Amp"
+    default: name
     }
+}
+
+/// The agents a hub can start, as Settings offers them before any machine
+/// was asked.
+let knownAgents = [
+    "claude", "codex", "omp", "opencode", "grok", "gemini", "copilot", "cursor", "amp",
+]
+
+/// `path` with the home directory of whoever it belongs to as `~`.
+func shortenedPath(_ path: String) -> String {
+    path.replacing(/^\/(Users|home)\/[^\/]+/, with: "~")
 }
 
 /// A session on one of the paired machines.
@@ -43,16 +63,99 @@ struct SessionRef: Hashable, Codable {
     let session: String
 }
 
-/// A bot on one of the paired machines, by its name there.
-struct BotRef: Hashable, Codable {
-    let machine: UUID
-    let bot: String
+/// A screen pushed over the list of sessions or of machines.
+enum Screen: Hashable {
+    /// Its conversation, or the terminal of one that has none.
+    case session(SessionRef)
+    case terminal(SessionRef)
+    case execution(SessionRef)
+    case files(SessionRef)
+    case changes(SessionRef)
+    /// On `machine` and in `folder` where they are given.
+    case newSession(machine: UUID?, folder: String?)
+    case machine(UUID)
+    case check(UUID)
+    /// A new one, or connecting this one again.
+    case addMachine(UUID?)
+    /// The same by signing in to it.
+    case connectOverSsh(UUID?)
+    /// Just added.
+    case connected(UUID, notReplacing: UUID?)
+    /// A shell over SSH, without a hub.
+    case sshTerminal(SshShell)
+    case settings(SettingsPage)
+
+    var isAddMachine: Bool {
+        switch self {
+        case .addMachine, .connectOverSsh: true
+        default: false
+        }
+    }
+
+    /// The session it shows something of.
+    var session: SessionRef? {
+        switch self {
+        case .session(let ref), .terminal(let ref), .execution(let ref), .files(let ref),
+            .changes(let ref):
+            ref
+        default: nil
+        }
+    }
+
+    var machine: UUID? {
+        switch self {
+        case .newSession(let machine, _): machine
+        case .machine(let machine), .check(let machine): machine
+        case .addMachine(let machine), .connectOverSsh(let machine): machine
+        case .connected(let machine, _): machine
+        default: session?.machine
+        }
+    }
 }
 
-/// A screen pushed onto a tab's stack.
-enum Screen: Hashable {
-    case session(SessionRef)
-    /// The session's right pane, a screen of its own on a phone.
-    case pane(SessionRef)
-    case bot(BotRef)
+/// The pages of Settings; `root` lists the others.
+enum SettingsPage: Hashable {
+    case root
+    case appearance, agents, conversation, terminal, notifications, security, about
+    case quickPrompts, keys, sshKeys, sshKey(UUID), licences, log
+}
+
+/// The two lists the app begins with.
+enum HomePage: CaseIterable {
+    case sessions, machines
+}
+
+/// Which sessions Home lists.
+enum SessionFilter: CaseIterable {
+    case all, waiting, working, finished
+
+    var title: LocalizedStringResource {
+        switch self {
+        case .all: "All"
+        case .waiting: "Waiting"
+        case .working: "Working"
+        case .finished: "Finished"
+        }
+    }
+
+    func admits(_ status: SessionStatus) -> Bool {
+        switch self {
+        case .all: true
+        case .waiting: status == .blocked
+        case .working: status == .working
+        case .finished: status == .done
+        }
+    }
+}
+
+extension Session {
+    /// Whether every word of `query` is somewhere in what is known of the
+    /// session, in any case.
+    func matches(_ query: String) -> Bool {
+        let known = [name, agent, title, repo, branch, cwd].compactMap { $0 }
+            .joined(separator: "\n")
+        return query.split(whereSeparator: \.isWhitespace).allSatisfy {
+            known.localizedStandardContains($0)
+        }
+    }
 }

@@ -1,0 +1,37 @@
+# codex-cli 0.178.0: a text longer than a row
+reads Insert, input 24-29
+holds [null,{"text":"alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu.","about":["scripted default"]}]
+cursor 26 73 bar
+alternate true
+title work
+---
+
+  >_ OpenAI Codex (v0.178.0)
+     /private/tmp/mph-ht/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar
+  papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu.
+
+  scripted default · /private/tmp/mph-ht/work
+                                                                                             INSERT

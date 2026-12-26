@@ -1,0 +1,37 @@
+# codex-cli 0.178.0: the menu of files under @
+reads Insert, input 8-29 open
+holds [null,{"text":"@n","about":["scripted default"]}]
+cursor 26 4 bar
+alternate true
+title work
+---
+
+  >_ OpenAI Codex (v0.178.0)
+     /private/tmp/mph-ht/work
+
+
+
+
+
+  Mentions
+  Files, directories, plugins, skills and tasks
+
+   All Results   Filesystem Only   Plugins
+
+  n
+
+› Image Gen                  Generate or edit images for websites, games, and more            Skill
+  OpenAI Docs                Codex and ChatGPT Work Q&A, plus first-time API setup            Skill
+  Review Agent               Find actionable bugs in code changes                             Skill
+  Skill Installer            Install curated skills from openai/skills or other repos         Skill
+  create-statusline          Build and enable a custom MCP statusline for the Codex CLI. Us…  Skill
+  notes.txt                  ./                                                               File
+  config                     .git/                                                            File
+  description                .git/                                                            File
+↓
+  enter/tab insert · esc close · ↑/↓ select · ←/→ filter
+
+› @n
+
+  scripted default · /private/tmp/mph-ht/work
+                                                                                             INSERT

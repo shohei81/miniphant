@@ -1,0 +1,37 @@
+# Claude Code 2.1.354, full screen (CLAUDE_CODE_NO_FLICKER=1): a turn is done, Insert mode
+reads Insert, input 26-29
+holds ["Opus 5.6",{"about":["manual mode on"]}]
+cursor 27 2 default hidden
+alternate true
+title ✳ Claude Code
+---
+
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/mph-ht/work
+
+
+❯ /model
+  ⎿  Kept model as Opus 5.6 (default)
+
+❯ go slow
+
+⏺ word word word word word word word word word word word word word
+
+∷ Interrupted · What should Claude do instead?
+
+❯ hello
+
+⏺ Hi there. This is bold.
+
+  1. one
+  2. two
+  3. three
+
+✻ Brewed for 0s · done 5:23 PM
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- ⏸ manual mode on

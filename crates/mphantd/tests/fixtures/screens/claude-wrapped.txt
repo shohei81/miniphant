@@ -1,0 +1,17 @@
+# Claude Code 2.1.354: a text longer than a row
+reads Insert, input 5-9
+holds ["Opus 5.6",{"text":"alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu.","about":["auto mode on"]}]
+cursor 7 73 default hidden
+alternate false
+title ✳ Claude Code
+---
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/mph-ht/work
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar
+  papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle)                             ◐ medium · /effort

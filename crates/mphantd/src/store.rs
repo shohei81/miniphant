@@ -9,8 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use anyhow::{Context, Result};
 
 /// `$MPHANT_HOME`, or `~/.mphant`, created if missing. The path is resolved
-/// through symlinks because bots are told to read files under it, and a
-/// harness treats a path that differs from its working directory as foreign.
+/// through symlinks because agents are told to read uploads under it.
 pub fn default_home() -> Result<PathBuf> {
     let dir = match std::env::var_os("MPHANT_HOME") {
         Some(dir) => PathBuf::from(dir),
@@ -109,22 +108,4 @@ pub fn create_private_dir(path: &Path) -> Result<()> {
         .mode(0o700)
         .create(path)
         .with_context(|| format!("cannot create {}", path.display()))
-}
-
-/// Opens `path` for reading if an ordinary file is there. A link is never
-/// followed, so what is read is what lives at `path` and nothing else.
-pub fn open_regular(path: &Path) -> Result<Option<fs::File>> {
-    let opened = fs::OpenOptions::new()
-        .read(true)
-        // Not through a link, and without waiting on a pipe.
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path);
-    let file = match opened {
-        Ok(file) => file,
-        Err(e) if e.kind() == ErrorKind::NotFound || e.raw_os_error() == Some(libc::ELOOP) => {
-            return Ok(None);
-        }
-        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
-    };
-    Ok(file.metadata()?.is_file().then_some(file))
 }

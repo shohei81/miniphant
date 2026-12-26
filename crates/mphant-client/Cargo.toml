@@ -5,7 +5,22 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Sessions in this process's terminal (`mph attach`), and an app's terminal
+# pane fed over a socket.
+tty = ["dep:getrandom", "dep:rustix", "tokio/io-util", "tokio/signal"]
+# Hubs and shells reached over SSH, for the phones.
+ssh = ["dep:russh", "dep:rsa", "dep:ssh-key", "dep:zeroize", "tokio/io-util"]
+# Machines reached through the system's own `ssh`, for computers.
+openssh = ["dep:rustix", "rustix/process", "tokio/io-util", "tokio/process"]
+# Machines on the same network, for computers: found with mDNS, asked to let
+# this one in.
+nearby = ["dep:getrandom", "dep:mdns-sd", "dep:serde", "tokio/io-util"]
+
 [dependencies]
+# rustls' own: seals what goes through a hub that is not to read it.
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys"] }
+base64 = "0.23.1"
 serde_json.workspace = true
 mphant-protocol = { path = "../mphant-protocol" }
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
@@ -14,9 +29,29 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_
 tokio-tungstenite = "0.30.0"
 futures-util = "0.3.34"
 sha2 = "0.11.3"
+# Exact: its relays and lookups speak protocols of their own. Left out: the
+# router's port mapping, which opens ports on the user's router unasked and
+# multicasts; Apple's private `sendmsg_x`; metrics.
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-aws-lc-rs"] }
 bytes = "1.12.2"
-webpki-roots = "1.0.12"
+mdns-sd = { version = "0.23.1", default-features = false, features = ["async"], optional = true }
+serde = { workspace = true, optional = true }
+getrandom = { version = "0.4", optional = true }
+rustix = { version = "1.1.6", features = ["stdio", "termios"], optional = true }
+# Exact versions: what a release of these speaks and refuses is part of who is
+# let in. Left out of russh: CBC and CTR ciphers, SHA-1, finite-field and NIST
+# key exchange, compression, PuTTY's key files, and ECDSA keys, for which every
+# OpenSSH server has another beside it and which take half a megabyte.
+russh = { version = "=0.67.1", default-features = false, features = ["aws-lc-rs", "cipher-aes-gcm", "kex-mlkem", "key-rsa"], optional = true }
+# russh's own, with the one feature russh ties to formats not needed here: keys
+# locked with a passphrase.
+ssh-key = { version = "=0.7.1", default-features = false, features = ["encryption"], optional = true }
+rsa = { version = "=0.10.0", default-features = false, features = ["encoding"], optional = true }
+zeroize = { version = "1.9", optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni-sys = "0.4.1"
 
 [dev-dependencies]
-tokio = { version = "1.54.1", features = ["io-util"] }
+tokio = { version = "1.54.1", features = ["io-util", "rt-multi-thread"] }
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }

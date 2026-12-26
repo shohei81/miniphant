@@ -1,0 +1,478 @@
+//! Reading: a text, a conversation, a frozen shell and the sidebar's list.
+//! What each command does is told in [`crate::reader`].
+
+use super::run::Where;
+use super::{Content, Desk, Land};
+use crate::key::written;
+use crate::motion::Lines;
+use crate::reader::{Reader, Search, Step};
+use crate::{Effect, LineKind, SessionRef, Target, Text, TextLine, View, command};
+
+/// How far a page goes in the sidebar, whose height the desk does not know.
+const PAGE: i64 = 20;
+
+impl Desk {
+    pub(super) fn read(&mut self, command: &str, count: Option<u32>, out: &mut Vec<Effect>) {
+        if self.sidebar.focused {
+            self.read_sidebar(command, count);
+        } else if self.reads_text() {
+            self.read_text(command, count, out);
+        } else if self.talks(self.pane()) {
+            self.read_talk(command, count, out);
+        }
+    }
+
+    /// The window with the keyboard has a cursor in a text.
+    pub(super) fn reads_text(&self) -> bool {
+        let pane = self.pane();
+        !self.sidebar.focused && (pane.frozen || pane.content.has_lines())
+    }
+
+    pub(super) fn has_selection(&self) -> bool {
+        self.reads_text()
+            && self
+                .pane()
+                .text
+                .as_ref()
+                .is_some_and(|text| text.selection().is_some())
+    }
+
+    /// `<Esc>` where nobody else reads it.
+    pub(super) fn escape(&mut self, out: &mut Vec<Effect>) {
+        if self.sidebar.focused {
+            if self.sidebar.filter.is_empty() {
+                self.sidebar.focused = false;
+            } else {
+                self.sidebar.filter.clear();
+            }
+            return;
+        }
+        if self.has_selection() {
+            if let Some(text) = &mut self.pane_mut().text {
+                text.unselect();
+            }
+            return;
+        }
+        self.marks = false;
+        // A shell this device may only watch can be read all the same.
+        let pane = self.pane();
+        if let Content::Session(session) = &pane.content
+            && !pane.frozen
+            && !self.is_chat(pane)
+            && self.info(session).is_some_and(|info| info.agent.is_none())
+        {
+            self.leave_shell(out);
+        }
+    }
+
+    /// The keyboard goes from a shell to its text.
+    pub(super) fn leave_shell(&mut self, out: &mut Vec<Effect>) {
+        let window = self.layout.focus();
+        let pane = self.pane_mut();
+        pane.frozen = true;
+        pane.text = None;
+        out.push(Effect::Freeze { window });
+    }
+
+    /// The shell in the window with the keyboard is live again.
+    pub(super) fn thaw(&mut self) {
+        let pane = self.pane_mut();
+        if pane.frozen {
+            pane.frozen = false;
+            pane.text = None;
+        }
+    }
+
+    /// `q`: back to the session it stands over, if there is one.
+    pub(super) fn close_text(&mut self) {
+        let window = self.layout.focus();
+        match self.pane_mut().under.take() {
+            Some(session) => self.show(window, Content::Session(session)),
+            None => self.close_window(window),
+        }
+    }
+
+    // ── A text ─────────────────────────────────────────────────────────
+
+    fn read_text(&mut self, command: &str, count: Option<u32>, out: &mut Vec<Effect>) {
+        let window = self.layout.focus();
+        let pane = self.pane_mut();
+        let is_frozen = pane.frozen;
+        match command {
+            "read.type" if is_frozen => {
+                // `viw` typed out of habit is not meant for the shell.
+                if !self.has_selection() {
+                    self.thaw();
+                }
+                return;
+            }
+            "read.close" if is_frozen => return self.thaw(),
+            "read.close" => return self.close_text(),
+            "read.reload" if is_frozen => return out.push(Effect::Freeze { window }),
+            "read.reload" => {
+                if let Content::Text(view) = &pane.content
+                    && *view != View::Help
+                {
+                    let view = view.clone();
+                    out.push(Effect::Load { window, view });
+                }
+                return;
+            }
+            "read.parent" => return self.go_up(out),
+            _ => {}
+        }
+        let Some(text) = &mut pane.text else { return };
+        if let Some(step) = Step::of(command) {
+            return text.go(step, count);
+        }
+        match command {
+            "read.search" => self.ask_search(false),
+            "read.search_back" => self.ask_search(true),
+            "read.next_match" | "read.previous_match" => self.match_again(command, count, out),
+            "read.search_word" => {
+                if let Some((start, query)) = text.word_here() {
+                    text.go_to(start);
+                    self.marks = true;
+                    self.search = Some(Search {
+                        query,
+                        back: false,
+                        whole: true,
+                    });
+                    self.next_match(false, count.unwrap_or(1), out);
+                }
+            }
+            "read.select" => text.select(false),
+            "read.select_lines" => text.select(true),
+            "read.copy" | "read.copy_line" => {
+                if command == "read.copy_line" && text.selection().is_some_and(|by| !by.lines) {
+                    text.select(true);
+                }
+                let copied = text
+                    .take_selected()
+                    .unwrap_or_else(|| text.copy_lines(count.unwrap_or(1)));
+                self.copy(copied, out);
+            }
+            "read.copy_code" => self.no_code(),
+            "read.open" => self.open_target(Where::Here, out),
+            "read.open_right" => self.open_target(Where::Right, out),
+            "read.open_below" => self.open_target(Where::Below, out),
+            "read.open_tab" => self.open_target(Where::Tab, out),
+            _ => {}
+        }
+    }
+
+    pub(super) fn copy_passed(&mut self, step: Step, count: Option<u32>, out: &mut Vec<Effect>) {
+        let text = self.pane_mut().text.as_mut();
+        if let Some(copied) = text.and_then(|text| text.passed(step, count)) {
+            self.copy(copied, out);
+        }
+    }
+
+    pub(super) fn copy(&mut self, text: String, out: &mut Vec<Effect>) {
+        let lines = text.lines().count().max(1);
+        let said = match (lines, self.japanese) {
+            (1, false) => "Copied".into(),
+            (1, true) => "コピーしました".into(),
+            (_, false) => format!("{lines} lines copied"),
+            (_, true) => format!("{lines}行コピーしました"),
+        };
+        self.say(&said, false);
+        out.push(Effect::Copy(text));
+    }
+
+    pub(super) fn no_code(&mut self) {
+        let text = self.tr(
+            "There is no code block here",
+            "ここにコードブロックはありません",
+        );
+        self.say(text, false);
+    }
+
+    fn open_target(&mut self, place: Where, out: &mut Vec<Effect>) {
+        let pane = self.pane();
+        let target = pane
+            .text
+            .as_ref()
+            .and_then(|text| text.line()?.target.clone());
+        let (Some(target), Some(session)) = (target, pane.content.session().cloned()) else {
+            return;
+        };
+        let (view, land) = match target {
+            Target::Folder { path } => (View::Files { session, path }, None),
+            Target::File { path, line } => (View::File { session, path }, line.map(Land::at)),
+        };
+        self.open_view(view, land, place, out);
+    }
+
+    /// To the folder above, with the cursor on what the user comes from.
+    fn go_up(&mut self, out: &mut Vec<Effect>) {
+        let (session, path, target) = match &self.pane().content {
+            Content::Text(View::Files { session, path }) if !path.is_empty() => {
+                let target = Target::Folder { path: path.clone() };
+                (session.clone(), path, target)
+            }
+            Content::Text(View::File { session, path }) => {
+                let line = None;
+                let path_of = path.clone();
+                (
+                    session.clone(),
+                    path,
+                    Target::File {
+                        path: path_of,
+                        line,
+                    },
+                )
+            }
+            _ => return,
+        };
+        let above = path.rsplit_once('/').map_or("", |(above, _)| above);
+        let view = View::Files {
+            session,
+            path: above.into(),
+        };
+        self.open_view(view, Some(Land::On(target)), Where::Here, out);
+    }
+
+    // ── Searching, in a text and in a conversation ─────────────────────
+
+    pub(super) fn match_again(&mut self, command: &str, count: Option<u32>, out: &mut Vec<Effect>) {
+        let Some(search) = &self.search else { return };
+        let back = search.back != (command == "read.previous_match");
+        self.marks = true;
+        if !self.next_match(back, count.unwrap_or(1), out) {
+            self.not_found();
+        }
+    }
+
+    /// Goes to a match; false when there is none.
+    pub(super) fn next_match(&mut self, back: bool, times: u32, out: &mut Vec<Effect>) -> bool {
+        let Some(search) = self.search.clone() else {
+            return false;
+        };
+        let mut wrapped = false;
+        for _ in 0..times.clamp(1, 999) {
+            let found = if self.reads_text() {
+                self.match_in_text(&search, back)
+            } else {
+                self.match_in_talk(&search, back)
+            };
+            match found {
+                Some(past_end) => wrapped |= past_end,
+                None => return false,
+            }
+        }
+        if !self.reads_text()
+            && let Some(seq) = self.seq_here()
+        {
+            let window = self.layout.focus();
+            out.push(Effect::Reveal { window, seq });
+        }
+        if wrapped {
+            let text = if back {
+                self.tr("Went on from the end", "末尾から検索を続けました")
+            } else {
+                self.tr("Went on from the start", "先頭から検索を続けました")
+            };
+            self.say(text, false);
+        }
+        true
+    }
+
+    fn match_in_text(&mut self, search: &Search, back: bool) -> Option<bool> {
+        let text = self.pane_mut().text.as_mut()?;
+        let (to, wrapped) = text.search(search, text.cursor()?, back)?;
+        text.go_to(to);
+        Some(wrapped)
+    }
+
+    /// Whether the search has a match at all.
+    pub(super) fn is_found(&self) -> bool {
+        let Some(search) = &self.search else {
+            return false;
+        };
+        if self.reads_text() {
+            let text = self.pane().text.as_ref();
+            text.is_some_and(|text| text.search(search, Default::default(), false).is_some())
+        } else {
+            self.is_in_talk(search)
+        }
+    }
+
+    pub(super) fn not_found(&mut self) {
+        let query = self.search.as_ref().map_or("", |search| &search.query);
+        let text = if self.japanese {
+            format!("「{query}」は見つかりません")
+        } else {
+            format!("“{query}” is not here")
+        };
+        self.say(&text, true);
+    }
+
+    // ── The sidebar ────────────────────────────────────────────────────
+
+    pub(super) fn focus_sidebar(&mut self) {
+        self.sidebar.cursor = self.session_here();
+        self.sidebar.visible = true;
+        self.sidebar.focused = true;
+        self.keep_sidebar_cursor();
+    }
+
+    pub(super) fn hide_sidebar(&mut self) {
+        self.sidebar.visible = false;
+        self.sidebar.focused = false;
+    }
+
+    /// The sessions the sidebar lists: those with every word of the filter.
+    pub(super) fn listed(&self) -> Vec<SessionRef> {
+        let exact = self.sidebar.filter.chars().any(char::is_uppercase);
+        let words: Vec<&str> = self.sidebar.filter.split_whitespace().collect();
+        self.sessions()
+            .filter(|(session, info)| {
+                if words.is_empty() {
+                    return true;
+                }
+                let machine = self.machine(&session.machine);
+                let mut text = [
+                    Some(info.name.as_str()),
+                    Some(info.agent.as_deref().unwrap_or("shell")),
+                    info.title.as_deref(),
+                    info.cwd.as_deref(),
+                    info.branch.as_deref(),
+                    machine.map(|machine| machine.name.as_str()),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join("\n");
+                if !exact {
+                    text = text.to_lowercase();
+                }
+                words.iter().all(|word| text.contains(word))
+            })
+            .map(|(session, _)| session)
+            .collect()
+    }
+
+    /// The cursor stands on a session that is listed.
+    pub(super) fn keep_sidebar_cursor(&mut self) {
+        let listed = self.listed();
+        if !self
+            .sidebar
+            .cursor
+            .as_ref()
+            .is_some_and(|cursor| listed.contains(cursor))
+        {
+            self.sidebar.cursor = listed.into_iter().next();
+        }
+    }
+
+    fn read_sidebar(&mut self, command: &str, count: Option<u32>) {
+        let times = i64::from(count.unwrap_or(1));
+        let place = match command {
+            "read.down" => return self.move_sidebar(times),
+            "read.up" => return self.move_sidebar(-times),
+            "read.half_down" => return self.move_sidebar(times * PAGE / 2),
+            "read.half_up" => return self.move_sidebar(-times * PAGE / 2),
+            "read.page_down" => return self.move_sidebar(times * PAGE),
+            "read.page_up" => return self.move_sidebar(-times * PAGE),
+            "read.top" | "read.bottom" => {
+                let listed = self.listed();
+                let last = listed.len().saturating_sub(1);
+                let at = match count {
+                    Some(number) => (number as usize).saturating_sub(1).min(last),
+                    None if command == "read.top" => 0,
+                    None => last,
+                };
+                self.sidebar.cursor = listed.into_iter().nth(at);
+                return;
+            }
+            "read.search" | "read.search_back" => return self.ask_filter(),
+            "read.close" => return self.hide_sidebar(),
+            "read.type" => {
+                self.sidebar.focused = false;
+                return;
+            }
+            "read.open" => Where::Here,
+            "read.open_right" => Where::Right,
+            "read.open_below" => Where::Below,
+            "read.open_tab" => Where::Tab,
+            _ => return,
+        };
+        if let Some(session) = self.sidebar.cursor.clone() {
+            self.go_to_session(session, place);
+        }
+    }
+
+    fn move_sidebar(&mut self, by: i64) {
+        let listed = self.listed();
+        let at = listed
+            .iter()
+            .position(|session| Some(session) == self.sidebar.cursor.as_ref())
+            .unwrap_or(0) as i64;
+        let to = (at + by).clamp(0, (listed.len() as i64 - 1).max(0));
+        self.sidebar.cursor = listed.into_iter().nth(to as usize);
+    }
+
+    // ── The keys ───────────────────────────────────────────────────────
+
+    /// Writes [`View::Help`] into the windows that show it.
+    pub(super) fn write_help(&mut self) {
+        let windows: Vec<_> = self
+            .panes
+            .iter()
+            .filter(|(_, pane)| pane.content == Content::Text(View::Help))
+            .map(|(window, _)| *window)
+            .collect();
+        for window in windows {
+            let help = self.help();
+            self.set_text(window, help);
+        }
+    }
+
+    fn help(&self) -> Text {
+        let line = |text: String, kind| TextLine {
+            text,
+            kind,
+            ..TextLine::default()
+        };
+        let mut lines = vec![line(
+            self.tr("While the app's keys work", "アプリのキーが使えるとき")
+                .into(),
+            LineKind::Heading,
+        )];
+        let mut last = "";
+        for spec in command::ALL.iter() {
+            let family = spec.name.split('.').next().unwrap_or_default();
+            if spec.reads() && last != family {
+                lines.push(TextLine::default());
+                let title = self.tr("In a text or a conversation", "テキストと会話の中");
+                lines.push(line(title.into(), LineKind::Heading));
+            } else if last != family {
+                lines.push(TextLine::default());
+            }
+            last = family;
+            let keys: Vec<String> = self
+                .keymap
+                .bound(spec.name)
+                .into_iter()
+                .map(written)
+                .collect();
+            let keys = keys.join("  ");
+            let title = spec.title(self.japanese);
+            lines.push(line(
+                format!("{:<26}{keys:<34}{title}", spec.name),
+                LineKind::Plain,
+            ));
+        }
+        Text { lines, line: 0 }
+    }
+}
+
+/// A place in a text as the status line tells it.
+pub(super) fn ruler(text: &Reader) -> String {
+    let Some(cursor) = text.cursor() else {
+        return String::new();
+    };
+    let percent = u64::from(cursor.line + 1) * 100 / u64::from(text.count());
+    format!("{},{}  {percent}%", cursor.line + 1, cursor.column + 1)
+}

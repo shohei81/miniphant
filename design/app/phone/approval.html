@@ -1,0 +1,27 @@
+{{part:status}}
+<div class="top">{{part:back}}
+  <div class="t">
+    <div>{{@codex:16}}api</div><small>Codex · api</small>
+  </div>
+  <div class="cap"><span>{{square-terminal:22}}</span><span>{{ellipsis:22}}</span></div>
+</div>
+<div class="log">
+  <div class="you">The release build fails on a clean machine. Find out why.</div>
+  <div class="fold">Read 3 files, ran 2 commands · 26 s{{chevron-right}}</div>
+  <div class="reply">A cached object hides it: <code>build.rs</code> no longer writes the header it needs. To prove it I
+    have to build from nothing.</div>
+</div>
+<div class="panel ask" style="margin:0 16px">
+  <div class="title"><span class="att">{{shield:20}}</span>Run this command?</div>
+  <div class="say">It removes the build folder first, so the next build takes about four minutes.</div>
+  <div class="well mono">
+    <pre>rm -rf target/ &amp;&amp;
+cargo build --release --locked</pre>
+  </div>
+  <div class="btns">
+    <div class="btn primary">Yes, proceed</div>
+    <div class="btn">Yes, and don't ask again for this</div>
+    <div class="btn danger">No, tell it what to do instead</div>
+  </div>
+</div>
+{{part:bottom}}

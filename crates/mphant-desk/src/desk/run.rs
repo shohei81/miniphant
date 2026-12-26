@@ -1,0 +1,819 @@
+//! What the commands do, and the mouse.
+
+use std::time::Instant;
+
+use super::{Content, Desk, Land, Pane, Start, label};
+use crate::layout::Side;
+use crate::{
+    Click, Effect, Part, Position, Response, SessionInfo, SessionRef, Status, View, WindowId,
+    command,
+};
+
+/// Where something opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Where {
+    /// In the focused window.
+    Here,
+    Right,
+    Below,
+    Tab,
+}
+
+/// How much of a session's window its shell gets.
+const SHELL_SHARE: f64 = 1.0 / 3.0;
+
+impl Desk {
+    /// Runs a command by its name, for menus and buttons.
+    pub fn run(&mut self, command: &str) -> Response {
+        let mut out = Vec::new();
+        self.interrupt(&mut out);
+        match command::find(command) {
+            Some(spec) => self.execute(spec.name, None, &mut out),
+            None => {
+                let problem = if self.japanese {
+                    format!("「{command}」というコマンドはありません")
+                } else {
+                    format!("There is no command “{command}”")
+                };
+                self.say(&problem, true);
+            }
+        }
+        self.respond(true, out)
+    }
+
+    /// Opens a session, e.g. from a notification: goes to the window that
+    /// shows it, in whichever tab, or shows it in the focused one.
+    pub fn open(&mut self, session: SessionRef) -> Response {
+        let mut out = Vec::new();
+        self.interrupt(&mut out);
+        self.go_to_session(session, Where::Here);
+        self.respond(true, out)
+    }
+
+    pub fn click(&mut self, click: Click) -> Response {
+        let mut out = Vec::new();
+        // What stands over the windows stays.
+        let is_over = match &click {
+            Click::Pick { index } => {
+                self.pick_row(*index, &mut out);
+                true
+            }
+            Click::Sheet { action } => {
+                self.sheet_click(*action, &mut out);
+                true
+            }
+            Click::Connect { answer } => {
+                self.connect_click(*answer, &mut out);
+                true
+            }
+            Click::Request { hub, id, answer } => {
+                self.click_joining(hub, *id, *answer, &mut out);
+                true
+            }
+            _ => false,
+        };
+        if is_over {
+            return self.respond(true, out);
+        }
+        let was_over = self.over.is_some();
+        self.interrupt(&mut out);
+        match click {
+            Click::Window { window, part } => {
+                self.focus(window);
+                if self.has_composer(self.pane()) {
+                    match part {
+                        Part::Reading => self.pane_mut().reading = true,
+                        Part::Composer => self.write_here(),
+                        Part::Terminal => {}
+                    }
+                } else if part == Part::Terminal {
+                    self.thaw();
+                }
+            }
+            Click::Text {
+                window,
+                line,
+                column,
+                extend,
+            } => {
+                self.focus(window);
+                if let Some(text) = &mut self.pane_mut().text {
+                    let place = Position { line, column };
+                    if extend {
+                        text.extend(place);
+                    } else {
+                        text.unselect();
+                        text.go_to(place);
+                    }
+                }
+            }
+            Click::Block { window, seq, fold } => {
+                self.focus(window);
+                self.click_block(seq, fold, &mut out);
+            }
+            Click::Step { window, seq, open } => {
+                self.focus(window);
+                self.click_step(seq, open, &mut out);
+            }
+            Click::File { window, path, line } => {
+                self.focus(window);
+                if let Some(session) = self.pane().content.session().cloned() {
+                    let view = View::File { session, path };
+                    self.open_view(view, line.map(Land::at), Where::Here, &mut out);
+                }
+            }
+            Click::CloseWindow { window } => self.close_window(window),
+            Click::Split { window } => {
+                self.focus(window);
+                self.split_view(Where::Right, &mut out);
+            }
+            Click::Tab { index } => self.select_tab(index as usize),
+            Click::CloseTab { index } => self.close_tab(index as usize),
+            Click::Session { session, split } => {
+                self.go_to_session(session, if split { Where::Right } else { Where::Here });
+            }
+            Click::Sidebar => self.focus_sidebar(),
+            Click::Divider { id, ratio } => self.layout.divide(id, ratio),
+            Click::Equalize => self.layout.even_out(),
+            Click::Compose { window, at, extend } => {
+                self.focus(window);
+                self.click_composer(at, extend);
+            }
+            Click::Offer { window, index } => {
+                self.focus(window);
+                self.take_offer(Some(index), true, &mut out);
+            }
+            Click::Choice { window, index } => {
+                self.focus(window);
+                self.answer(index, &mut out);
+            }
+            Click::Send { window } => {
+                self.focus(window);
+                self.send_or_stop(&mut out);
+            }
+            Click::Attach { window } => {
+                self.focus(window);
+                self.attach(&mut out);
+            }
+            Click::Detach { window, index } => {
+                self.focus(window);
+                self.detach(index);
+            }
+            Click::Away if !was_over => self.leave_popup(),
+            Click::Pick { .. }
+            | Click::Sheet { .. }
+            | Click::Connect { .. }
+            | Click::Request { .. }
+            | Click::Away => {}
+        }
+        self.respond(true, out)
+    }
+
+    pub(super) fn execute(
+        &mut self,
+        command: &'static str,
+        count: Option<u32>,
+        out: &mut Vec<Effect>,
+    ) {
+        // Only the same command again confirms what one asked about.
+        if !matches!(command, "session.close" | "terminal.kill") {
+            self.confirm = None;
+        }
+        let times = count.unwrap_or(1);
+        match command {
+            "window.left" => self.go(Side::Left, times),
+            "window.down" => self.go(Side::Down, times),
+            "window.up" => self.go(Side::Up, times),
+            "window.right" => self.go(Side::Right, times),
+            "window.next" => self.cycle(true, count),
+            "window.previous" => self.cycle(false, count),
+            "window.last" => {
+                self.sidebar.focused = false;
+                if let Some(last) = self.layout.last() {
+                    self.layout.set_focus(last);
+                }
+            }
+            "window.split" => self.split_view(Where::Below, out),
+            "window.vsplit" => self.split_view(Where::Right, out),
+            "window.close" if self.sidebar.focused => self.hide_sidebar(),
+            "window.close" => self.close_window(self.layout.focus()),
+            "window.only" => {
+                let focus = self.layout.focus();
+                for window in self.layout.windows_of(self.layout.current()) {
+                    if window != focus {
+                        self.close_window(window);
+                    }
+                }
+            }
+            "window.move_left" => self.layout.move_to(Side::Left),
+            "window.move_down" => self.layout.move_to(Side::Down),
+            "window.move_up" => self.layout.move_to(Side::Up),
+            "window.move_right" => self.layout.move_to(Side::Right),
+            "window.wider" => self.layout.grow(true, f64::from(times)),
+            "window.narrower" => self.layout.grow(true, -f64::from(times)),
+            "window.taller" => self.layout.grow(false, f64::from(times)),
+            "window.shorter" => self.layout.grow(false, -f64::from(times)),
+            "window.equal" => self.layout.even_out(),
+            "window.zoom" => self.layout.zoom(),
+            "window.to_tab" => self.layout.move_to_tab(),
+            "tab.new" => {
+                let window = self.layout.new_tab();
+                self.panes.insert(window, Pane::default());
+                self.sidebar.focused = false;
+            }
+            "tab.close" => self.close_tab(self.layout.current()),
+            "tab.next" | "tab.previous" => {
+                let tabs = self.layout.tab_count();
+                let current = self.layout.current();
+                self.select_tab(match count {
+                    Some(tab) => (tab as usize).saturating_sub(1),
+                    None if command == "tab.next" => (current + 1) % tabs,
+                    None => (current + tabs - 1) % tabs,
+                });
+            }
+            "agent.new" => self.pick_start(out),
+            "agent.waiting" => {
+                match self.session_beside(1, |info| info.status == Status::Blocked) {
+                    Some(session) => self.go_to_session(session, Where::Here),
+                    None => {
+                        let text = self.tr(
+                            "No session waits for you",
+                            "待っているセッションはありません",
+                        );
+                        self.say(text, false);
+                    }
+                }
+            }
+            "agent.chat" => self.flip_chat(),
+            "agent.stop" => {
+                if let Some(session) = self.some_session() {
+                    out.push(Effect::Stop(session));
+                }
+            }
+            "agent.commands" => self.offer_commands(out),
+            "agent.attach" => self.attach(out),
+            "agent.dialog" => self.open_dialog(),
+            "agent.steps" => self.show_steps(out),
+            "session.find" => self.pick_session(out),
+            "session.last" => {
+                let current = self.pane().content.session();
+                let last = self
+                    .recent
+                    .iter()
+                    .find(|session| Some(*session) != current && self.info(session).is_some());
+                if let Some(last) = last.cloned() {
+                    self.go_to_session(last, Where::Here);
+                }
+            }
+            "session.next" | "session.previous" => {
+                let by = if command == "session.next" { 1 } else { -1 };
+                if let Some(session) = self.session_beside(by, |_| true) {
+                    self.go_to_session(session, Where::Here);
+                }
+            }
+            "session.rename" => {
+                if let Some(session) = self.some_session() {
+                    self.ask_name(session);
+                }
+            }
+            "session.close" => {
+                if let Some(session) = self.some_session() {
+                    self.end(session, out);
+                }
+            }
+            "terminal.new" => self.new_terminal(out),
+            "terminal.toggle" => self.toggle_terminal(out),
+            "terminal.kill" => {
+                if let Some(session) = self.some_session() {
+                    // From the agent it is the shell that belongs to it.
+                    let is_agent = self.info(&session).is_some_and(|info| info.agent.is_some());
+                    match self.shells.get(&session) {
+                        Some(shell) => self.end(shell.clone(), out),
+                        None if is_agent => {
+                            let text = self.tr(
+                                "This session has no terminal",
+                                "このセッションにターミナルはありません",
+                            );
+                            self.say(text, false);
+                        }
+                        None => self.end(session, out),
+                    }
+                }
+            }
+            "file.find" | "file.grep" => {
+                if let Some(session) = self.some_session() {
+                    self.pick_file(session, command == "file.grep", out);
+                }
+            }
+            "file.tree" => {
+                if let Some(session) = self.some_session() {
+                    let path = String::new();
+                    self.open_view(View::Files { session, path }, None, Where::Here, out);
+                }
+            }
+            "diff.show" => {
+                if let Some(session) = self.some_session() {
+                    let turn = None;
+                    self.open_view(View::Diff { session, turn }, None, Where::Here, out);
+                }
+            }
+            "sidebar.toggle" if self.sidebar.visible => self.hide_sidebar(),
+            "sidebar.toggle" => self.sidebar.visible = true,
+            "sidebar.focus" => self.focus_sidebar(),
+            "help.commands" => self.pick_command(out),
+            "help.keys" => self.show_help(),
+            "app.settings" => out.push(Effect::Settings),
+            "app.config" => out.push(Effect::OpenConfig),
+            "device.add" => self.open_invite(out),
+            "machine.add" => self.pick_machine(out),
+            "app.quit" => out.push(Effect::Quit),
+            _ => {
+                if let Some(tab) = command.strip_prefix("tab.") {
+                    let tab: usize = tab.parse().unwrap_or(1);
+                    self.select_tab(tab - 1);
+                } else {
+                    self.read(command, count, out);
+                }
+            }
+        }
+    }
+
+    // ── Windows ────────────────────────────────────────────────────────
+
+    pub(super) fn focus(&mut self, window: WindowId) {
+        self.layout.set_focus(window);
+        self.sidebar.focused = false;
+    }
+
+    fn go(&mut self, side: Side, times: u32) {
+        for _ in 0..times.min(99) {
+            if self.sidebar.focused {
+                if side == Side::Right {
+                    self.sidebar.focused = false;
+                    continue;
+                }
+                return;
+            }
+            if self.is_chat(self.pane())
+                && self.has_composer(self.pane())
+                && self.popup(self.pane()).is_none()
+            {
+                let pane = self.pane_mut();
+                let up = match side {
+                    Side::Up => true,
+                    Side::Down => false,
+                    _ => pane.reading,
+                };
+                if up != pane.reading {
+                    pane.reading = up;
+                    continue;
+                }
+            }
+            match self.layout.neighbour(side) {
+                Some(window) => self.layout.set_focus(window),
+                None => {
+                    if side == Side::Left && self.sidebar.visible {
+                        self.focus_sidebar();
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    fn cycle(&mut self, forward: bool, count: Option<u32>) {
+        self.sidebar.focused = false;
+        let windows = self.layout.windows_of(self.layout.current());
+        let focus = self.layout.focus();
+        let at = windows.iter().position(|id| *id == focus).unwrap_or(0);
+        let to = match count {
+            Some(number) => (number.max(1) as usize - 1).min(windows.len() - 1),
+            None if forward => (at + 1) % windows.len(),
+            None => (at + windows.len() - 1) % windows.len(),
+        };
+        self.layout.set_focus(windows[to]);
+    }
+
+    /// A window for something new. None when there is no room for it.
+    pub(super) fn window_for(&mut self, place: Where) -> Option<WindowId> {
+        self.sidebar.focused = false;
+        let window = match place {
+            Where::Here => return Some(self.layout.focus()),
+            Where::Right => self.layout.split(Side::Right, None),
+            Where::Below => self.layout.split(Side::Down, None),
+            Where::Tab => Some(self.layout.new_tab()),
+        };
+        self.new_window(window)
+    }
+
+    fn new_window(&mut self, window: Option<WindowId>) -> Option<WindowId> {
+        match window {
+            Some(window) => {
+                self.panes.insert(window, Pane::default());
+            }
+            None => {
+                let text = self.tr(
+                    "There is no room for another window",
+                    "ウィンドウを増やす場所がありません",
+                );
+                self.say(text, true);
+            }
+        }
+        window
+    }
+
+    /// The same text once more; a session is not shown twice.
+    fn split_view(&mut self, place: Where, out: &mut Vec<Effect>) {
+        let pane = self.pane();
+        let copy = match &pane.content {
+            Content::Text(view) => Some((view.clone(), pane.text.clone())),
+            _ => None,
+        };
+        let Some(window) = self.window_for(place) else {
+            return;
+        };
+        if let Some((view, text)) = copy {
+            if text.is_none() && !matches!(view, View::Execution { .. }) {
+                out.push(Effect::Load {
+                    window,
+                    view: view.clone(),
+                });
+            }
+            let pane = Pane {
+                text,
+                ..Pane::showing(Content::Text(view))
+            };
+            self.panes.insert(window, pane);
+        }
+    }
+
+    /// Closes a window; what it shows goes on. The last one of all stays,
+    /// empty.
+    pub(super) fn close_window(&mut self, window: WindowId) {
+        if let Some(draft) = self
+            .panes
+            .get_mut(&window)
+            .and_then(|pane| pane.draft.take())
+            && !draft.is_empty()
+        {
+            self.spare = Some(*draft);
+        }
+        if self.layout.close(window) {
+            self.panes.remove(&window);
+        } else {
+            self.clear(window);
+        }
+    }
+
+    fn clear(&mut self, window: WindowId) {
+        let rows = self.panes.get(&window).and_then(|pane| pane.rows);
+        let pane = Pane {
+            rows,
+            ..Pane::default()
+        };
+        self.panes.insert(window, pane);
+    }
+
+    fn select_tab(&mut self, tab: usize) {
+        self.sidebar.focused = false;
+        self.layout.select_tab(tab);
+    }
+
+    fn close_tab(&mut self, tab: usize) {
+        if tab >= self.layout.tab_count() {
+            return;
+        }
+        for window in self.layout.windows_of(tab) {
+            self.close_window(window);
+        }
+    }
+
+    /// Shows something else in a window.
+    pub(super) fn show(&mut self, window: WindowId, content: Content) {
+        self.clear(window);
+        if let Some(pane) = self.panes.get_mut(&window) {
+            pane.content = content;
+        }
+    }
+
+    // ── Texts ──────────────────────────────────────────────────────────
+
+    /// Opens a text. Over a session it can be closed again.
+    pub(super) fn open_view(
+        &mut self,
+        view: View,
+        land: Option<Land>,
+        place: Where,
+        out: &mut Vec<Effect>,
+    ) {
+        let Some(window) = self.window_for(place) else {
+            return;
+        };
+        let pane = self.pane();
+        let under = match &pane.content {
+            Content::Session(session) => Some(session.clone()),
+            Content::Text(_) => pane.under.clone(),
+            Content::Empty => None,
+        };
+        self.show(window, Content::Text(view.clone()));
+        let pane = self.pane_mut();
+        pane.under = under;
+        pane.land = land;
+        if pane.content.has_lines() {
+            out.push(Effect::Load { window, view });
+        }
+    }
+
+    fn show_help(&mut self) {
+        let windows = self.layout.windows_of(self.layout.current());
+        let help = Content::Text(View::Help);
+        if let Some(open) = windows.iter().find(|id| self.panes[*id].content == help) {
+            return self.focus(*open);
+        }
+        let place = if self.pane().content == Content::Empty {
+            Where::Here
+        } else {
+            Where::Right
+        };
+        if let Some(window) = self.window_for(place) {
+            self.show(window, help);
+            self.write_help();
+        }
+    }
+
+    // ── Sessions ───────────────────────────────────────────────────────
+
+    /// As [`session_here`](Self::session_here), and says so when there is
+    /// none.
+    pub(super) fn some_session(&mut self) -> Option<SessionRef> {
+        let session = self.session_here();
+        if session.is_none() {
+            let text = self.tr("There is no session here", "ここにセッションはありません");
+            self.say(text, false);
+        }
+        session
+    }
+
+    /// All sessions in the order of the sidebar.
+    pub(super) fn sessions(&self) -> impl Iterator<Item = (SessionRef, &SessionInfo)> {
+        self.machines.iter().flat_map(|machine| {
+            machine.sessions.iter().map(|info| {
+                let session = SessionRef {
+                    machine: machine.id.clone(),
+                    session: info.id.clone(),
+                };
+                (session, info)
+            })
+        })
+    }
+
+    /// The next session after this one, or before it, that is so, and round
+    /// again.
+    fn session_beside(&self, by: i64, is: impl Fn(&SessionInfo) -> bool) -> Option<SessionRef> {
+        let all: Vec<_> = self.sessions().collect();
+        let count = all.len() as i64;
+        let here = self.session_here();
+        let at = all
+            .iter()
+            .position(|(session, _)| Some(session) == here.as_ref())
+            .map_or(if by > 0 { -1 } else { count }, |at| at as i64);
+        (1..=count)
+            .map(|step| &all[(at + step * by).rem_euclid(count) as usize])
+            .find(|(_, info)| is(info))
+            .map(|(session, _)| session.clone())
+    }
+
+    /// Goes to the window that shows the session, or shows it. Never starts
+    /// one.
+    pub(super) fn go_to_session(&mut self, session: SessionRef, place: Where) {
+        self.sidebar.focused = false;
+        let current = self.layout.current();
+        let tabs = (0..self.layout.tab_count()).filter(|tab| *tab != current);
+        let windows: Vec<WindowId> = std::iter::once(current)
+            // Beside this one is not in another tab.
+            .chain(tabs.filter(|_| place == Where::Here))
+            .flat_map(|tab| self.layout.windows_of(tab))
+            .filter(|_| place != Where::Tab)
+            .collect();
+        let shows =
+            |window: &&WindowId| self.panes[*window].content == Content::Session(session.clone());
+        let covers = |window: &&WindowId| self.panes[*window].under.as_ref() == Some(&session);
+        if let Some(window) = windows.iter().find(shows) {
+            self.focus(*window);
+        } else if let Some(window) = windows.iter().find(covers).copied() {
+            self.show(window, Content::Session(session));
+            self.focus(window);
+        } else if let Some(window) = self.window_for(place) {
+            self.show(window, Content::Session(session));
+        }
+    }
+
+    pub(super) fn start(
+        &mut self,
+        window: WindowId,
+        machine: String,
+        cwd: String,
+        harness: Option<String>,
+        parent: Option<SessionRef>,
+        out: &mut Vec<Effect>,
+    ) {
+        let title = harness
+            .as_ref()
+            .map(|name| self.harness_title(&machine, name));
+        self.occupy(window, title, parent);
+        out.push(Effect::Start {
+            window,
+            machine,
+            cwd,
+            vim: harness.is_some() && self.config.options.vim,
+            harness,
+        });
+    }
+
+    /// A session is on its way to a window: an agent of this title, or a
+    /// terminal.
+    pub(super) fn occupy(
+        &mut self,
+        window: WindowId,
+        title: Option<String>,
+        parent: Option<SessionRef>,
+    ) {
+        let pane = self.panes.entry(window).or_default();
+        let mut old = std::mem::take(pane);
+        pane.rows = old.rows;
+        pane.starting = true;
+        let old_draft = if old.starting { old.draft.take() } else { None };
+        pane.before = if old.starting {
+            old.before
+        } else {
+            (old.content != Content::Empty).then(|| Box::new(old))
+        };
+        let draft = old_draft.or_else(|| {
+            let shows = title.is_some() && self.config.options.chat;
+            shows.then(|| {
+                let mut draft = self.spare.take().unwrap_or_default();
+                draft.editor.insert_near();
+                Box::new(draft)
+            })
+        });
+        let pane = self.panes.entry(window).or_default();
+        pane.draft = draft;
+        pane.harness = title;
+        self.starts.push(Start { window, parent });
+    }
+
+    pub(super) fn no_conversation(&mut self) {
+        let text = self.tr(
+            "This session has no conversation to show",
+            "このセッションには表示できる会話がありません",
+        );
+        self.say(text, false);
+    }
+
+    fn flip_chat(&mut self) {
+        let Content::Session(session) = &self.pane().content else {
+            let text = self.tr("There is no session here", "ここにセッションはありません");
+            return self.say(text, false);
+        };
+        let session = session.clone();
+        if !self.info(&session).is_some_and(|info| info.chat) {
+            return self.no_conversation();
+        }
+        self.thaw();
+        let chat = !self.is_chat(self.pane());
+        let pane = self.pane_mut();
+        pane.reading = false;
+        // What stands in its own field goes along.
+        pane.adopted = false;
+        self.chats.insert(session, chat);
+    }
+
+    /// Ends a session. Asks once more while it works.
+    fn end(&mut self, session: SessionRef, out: &mut Vec<Effect>) {
+        let info = self.info(&session);
+        let works = info
+            .filter(|info| info.status == Status::Working)
+            .map(label);
+        let asked = self
+            .confirm
+            .take()
+            .is_some_and(|(asked, _)| asked == session);
+        if let Some(name) = works
+            && !asked
+        {
+            let text = if self.japanese {
+                format!("{name}は作業中です。もう一度押すと終了します")
+            } else {
+                format!("{name} is still working. The same again ends it")
+            };
+            self.say(&text, false);
+            self.confirm = Some((session, Instant::now()));
+            return;
+        }
+        out.push(Effect::Close(session));
+    }
+
+    // ── Shells ─────────────────────────────────────────────────────────
+
+    fn new_terminal(&mut self, out: &mut Vec<Effect>) {
+        let here = self.session_near();
+        let Some(machine) = self.start_machine(here.as_ref()) else {
+            return;
+        };
+        let cwd = self.folder_of(here.as_ref(), &machine);
+        let pane = self.pane();
+        let is_free = pane.content == Content::Empty && !pane.starting;
+        let place = if is_free { Where::Here } else { Where::Below };
+        if let Some(window) = self.window_for(place) {
+            self.start(window, machine, cwd, None, None, out);
+        }
+    }
+
+    fn folder_of(&self, session: Option<&SessionRef>, machine: &str) -> String {
+        session
+            .filter(|session| session.machine == machine)
+            .and_then(|session| self.info(session)?.cwd.clone())
+            .unwrap_or_else(|| self.home(machine).into())
+    }
+
+    /// Shows the shell that belongs to the session here, or hides it.
+    fn toggle_terminal(&mut self, out: &mut Vec<Effect>) {
+        let focus = self.layout.focus();
+        // It is still on its way.
+        let starts_here = self.starts.iter().any(|start| {
+            start.window == focus && start.parent.is_some() && self.panes[&focus].starting
+        });
+        if starts_here {
+            return self.close_window(focus);
+        }
+        let Some(here) = self.some_session() else {
+            return;
+        };
+        let shown = |session: &SessionRef| {
+            let windows = self.layout.windows_of(self.layout.current());
+            windows
+                .into_iter()
+                .find(|id| self.panes[id].content.session() == Some(session))
+        };
+        let parent = self
+            .shells
+            .iter()
+            .find(|(_, shell)| **shell == here)
+            .map(|(parent, _)| parent.clone());
+        if let Some(parent) = parent {
+            match shown(&parent) {
+                Some(window) => {
+                    self.close_window(focus);
+                    self.focus(window);
+                }
+                None => self.show(focus, Content::Session(parent)),
+            }
+            return;
+        }
+        if let Some(shell) = self.shells.get(&here).cloned() {
+            if let Some(window) = shown(&shell) {
+                self.close_window(window);
+            } else if let Some(window) = self.window_below() {
+                self.show(window, Content::Session(shell));
+            }
+            return;
+        }
+        if let Some(start) = self
+            .starts
+            .iter()
+            .find(|start| start.parent.as_ref() == Some(&here))
+        {
+            return self.close_window(start.window);
+        }
+        if self.machine_problem(&here) {
+            return;
+        }
+        let cwd = self.folder_of(Some(&here), &here.machine);
+        if let Some(window) = self.window_below() {
+            self.start(window, here.machine.clone(), cwd, None, Some(here), out);
+        }
+    }
+
+    fn window_below(&mut self) -> Option<WindowId> {
+        self.sidebar.focused = false;
+        let window = self.layout.split(Side::Down, Some(SHELL_SHARE));
+        self.new_window(window)
+    }
+
+    /// Says so when nothing can be started where this session is.
+    pub(super) fn machine_problem(&mut self, session: &SessionRef) -> bool {
+        let Some(machine) = self.machine(&session.machine) else {
+            return true;
+        };
+        let (name, connected, control) = (&machine.name, machine.connected, machine.control);
+        let problem = match (connected, control, self.japanese) {
+            (true, true, _) => return false,
+            (false, _, false) => format!("{name} is not connected"),
+            (false, _, true) => format!("{name}に接続していません"),
+            (true, false, false) => format!("This device may only watch {name}"),
+            (true, false, true) => format!("この端末は{name}を見ることしかできません"),
+        };
+        self.say(&problem, true);
+        true
+    }
+}

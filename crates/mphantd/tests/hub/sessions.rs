@@ -1,656 +1,1063 @@
-//! herdr sessions: reading them as chats, driving them, opening new ones,
-//! usage, and what each turn changed.
+//! Sessions as devices have them: terminals shown, typed into and resized,
+//! the agents in them, their conversations and folders, and files carried
+//! to and fro.
 
-use super::*;
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::Duration;
 
-/// Answers like herdr with the agents in `agents`, and tells event
-/// subscribers whenever `changed` fires.
-fn start_herdr_with(home: &Path, agents: Arc<std::sync::Mutex<Value>>) -> broadcast::Sender<()> {
-    let listener = UnixListener::bind(common::herdr_socket(home)).unwrap();
-    let (changes, _) = broadcast::channel::<()>(8);
-    let changed = changes.clone();
-    tokio::spawn(async move {
-        loop {
-            let (stream, _) = listener.accept().await.unwrap();
-            let agents = agents.clone();
-            let mut events = changes.subscribe();
-            tokio::spawn(async move {
-                let mut stream = BufReader::new(stream);
-                let mut line = String::new();
-                stream.read_line(&mut line).await.unwrap();
-                let request: Value = serde_json::from_str(&line).unwrap();
-                let result = match request["method"].as_str().unwrap() {
-                    "session.snapshot" => json!({ "snapshot": {
-                        "workspaces": [{ "workspace_id": "w1", "label": "work" }],
-                        "agents": agents.lock().unwrap().clone(),
-                    }}),
-                    _ => json!({ "type": "ok" }),
-                };
-                let reply = json!({ "id": request["id"], "result": result });
-                let stream = stream.get_mut();
-                stream
-                    .write_all(format!("{reply}\n").as_bytes())
-                    .await
-                    .unwrap();
-                if request["method"] == "events.subscribe" {
-                    while events.recv().await.is_ok() {
-                        let _ = stream.write_all(b"{\"event\":\"pane_updated\"}\n").await;
-                    }
+use mphant_client::{Connection, Received};
+use mphant_protocol::stream::{Frame, WINDOW};
+use mphant_protocol::{
+    Changes, ChatMessage, Command, FileBody, MAX_TRANSFER_BYTES, QuestionKind, Role, ServerMessage,
+    Session, SessionStatus, StepKind, TerminalState, Viewport,
+};
+use mphant_term::{Screen, Size};
+use serde_json::json;
+use tokio::time::timeout;
+
+use crate::common::{Home, Hub, WAIT, at, pair};
+
+const CHANNEL: u32 = 7;
+
+/// A device as an app is one: it keeps the list of sessions, draws the
+/// terminal it shows, and gives the hub room for more as it does.
+struct Device {
+    hub: Connection,
+    sessions: Vec<Session>,
+    /// What the emulator of each channel shows, and its state.
+    screens: HashMap<u32, (Screen, TerminalState)>,
+    detached: Vec<(u32, Option<String>)>,
+    chat: Vec<ChatMessage>,
+    files: HashMap<u32, Vec<u8>>,
+    /// Whether it reads terminals, or leaves the hub without room.
+    reads: bool,
+    taken: usize,
+}
+
+impl Device {
+    async fn connect(home: &Home, hub: &Hub, name: &str, control: bool) -> Self {
+        let login = at(&hub.addr, pair(&home.0, name, control));
+        Self {
+            hub: Connection::open(&login, None).await.unwrap(),
+            sessions: Vec::new(),
+            screens: HashMap::new(),
+            detached: Vec::new(),
+            chat: Vec::new(),
+            files: HashMap::new(),
+            reads: true,
+            taken: 0,
+        }
+    }
+
+    /// Takes the next thing from the hub; returns a command's answer.
+    async fn step(&mut self) -> Option<ServerMessage> {
+        let message = match self.hub.receive().await.unwrap() {
+            Received::Data { channel, bytes } => {
+                self.taken += bytes.len();
+                if self.reads {
+                    let credit = Frame::Credit {
+                        channel,
+                        bytes: bytes.len() as u32,
+                    };
+                    self.hub.send_frame(credit).await.unwrap();
                 }
-            });
+                match self.screens.get_mut(&channel) {
+                    Some((screen, _)) => {
+                        screen.feed(&bytes);
+                    }
+                    None => self.files.entry(channel).or_default().extend(bytes),
+                }
+                return None;
+            }
+            Received::Message(message) => message,
+        };
+        match message {
+            ServerMessage::Sessions { sessions, .. } => self.sessions = sessions,
+            ServerMessage::Terminal { channel, state } => {
+                let size = Size {
+                    cols: state.cols,
+                    rows: state.rows,
+                };
+                let (screen, held) = self
+                    .screens
+                    .entry(channel)
+                    .or_insert_with(|| (Screen::new(size, 1000, false), TerminalState::default()));
+                screen.resize(size);
+                *held = state;
+            }
+            ServerMessage::Detached { channel, reason } => {
+                self.screens.remove(&channel);
+                self.detached.push((channel, reason));
+            }
+            ServerMessage::SessionChat { message, .. } => self.chat.push(message),
+            message if message.reply_id().is_some() => return Some(message),
+            _ => {}
         }
-    });
-    changed
-}
-
-fn fixture(name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/sessions")
-        .join(name);
-    std::fs::read_to_string(path).unwrap()
-}
-
-/// The fixture up to the end of the line holding `marker`, and the rest.
-fn split_after<'a>(text: &'a str, marker: &str) -> (&'a str, &'a str) {
-    let at = text.find(marker).unwrap();
-    text.split_at(text[at..].find('\n').unwrap() + at + 1)
-}
-
-async fn next_session_chat(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Seen {
-    loop {
-        match timeout(WAIT, seen.recv()).await.unwrap().unwrap() {
-            update @ (Seen::SessionChat(..) | Seen::SessionCleared(_)) => return update,
-            _ => continue,
-        }
+        None
     }
-}
 
-#[tokio::test]
-async fn a_session_reads_as_a_chat_that_follows_its_transcript() {
-    let home = Home::new("session-chat");
-    let omp_file = home
-        .0
-        .join("user/.omp/agent/sessions/-work-proj/2026_s1.jsonl");
-    let omp = fixture("omp.jsonl");
-    let (asked, answered) = split_after(&omp, r#""name":"ask""#);
-    write_file(&omp_file, asked);
-    let claude_dir = home.0.join("user/.claude/projects/-work-proj");
-    let claude = fixture("claude.jsonl");
-    write_file(&claude_dir.join("first.jsonl"), &claude);
-    let (said, _) = split_after(&claude, "Reply with exactly: hello");
-    write_file(&claude_dir.join("second.jsonl"), said);
-
-    let reference = |agent: &str, kind: &str, value: &str| json!({ "agent": agent, "kind": kind, "value": value });
-    let agents = Arc::new(std::sync::Mutex::new(json!([
-        agent(
-            "omp1",
-            "omp",
-            "blocked",
-            reference("omp", "path", omp_file.to_str().unwrap())
-        ),
-        agent(
-            "claude1",
-            "claude",
-            "idle",
-            reference("claude", "id", "first")
-        ),
-        agent("gemini1", "gemini", "idle", Value::Null),
-    ])));
-    let changed = start_herdr_with(&home.0, agents.clone());
-    // Reading a session's conversation is reading: a read-only device may.
-    let (client, mut seen) = observed(&home.0, "phone", false).await;
-    let sessions = loop {
-        if let Seen::Machine(machine) = timeout(WAIT, seen.recv()).await.unwrap().unwrap()
-            && machine.online
-        {
-            break machine.sessions;
-        }
-    };
-    let chats: Vec<_> = sessions.iter().map(|s| (s.id.as_str(), s.chat)).collect();
-    assert_eq!(
-        chats,
-        [("omp1", true), ("claude1", true), ("gemini1", false)]
-    );
-
-    // The latest messages; the question the agent waits on is still open.
-    let open = Command::SessionChat {
-        session: "omp1".into(),
-        limit: 3,
-    };
-    let ServerMessage::SessionHistory {
-        session, messages, ..
-    } = client.call(open).await.unwrap()
-    else {
-        panic!("no history");
-    };
-    assert_eq!(session, "omp1");
-    let shown: Vec<_> = messages
-        .iter()
-        .map(|m| (m.role, m.text.as_str(), m.done))
-        .collect();
-    assert_eq!(
-        shown,
-        [
-            (
-                Role::Bot,
-                "The first line of `notes.txt` is:\n\n`alpha line one`",
-                true
-            ),
-            (
-                Role::User,
-                "Use your ask tool to ask me whether to create out.txt (options: yes, no). If I say yes, create out.txt containing the word done.",
-                true
-            ),
-            (Role::Action, "ask", false),
-        ]
-    );
-    let question = messages[2].seq;
-
-    // The user answered in the terminal: the question closes, the rest
-    // follows as it is written.
-    append(&omp_file, answered);
-    let Seen::SessionChat(session, closed) = next_session_chat(&mut seen).await else {
-        panic!("cleared instead of updated");
-    };
-    assert_eq!(
-        (session.as_str(), closed.seq, closed.done),
-        ("omp1", question, true)
-    );
-    let Seen::SessionChat(_, step) = next_session_chat(&mut seen).await else {
-        panic!("cleared instead of updated");
-    };
-    assert_eq!(
-        (step.role, step.text.as_str(), step.seq),
-        (Role::Action, "write: out.txt", question + 1)
-    );
-
-    // A second session on the same connection; then its terminal starts
-    // another conversation.
-    let open = Command::SessionChat {
-        session: "claude1".into(),
-        limit: 500,
-    };
-    let ServerMessage::SessionHistory { messages, .. } = client.call(open).await.unwrap() else {
-        panic!("no history");
-    };
-    assert_eq!(messages.len(), 12);
-    agents.lock().unwrap()[1] = agent(
-        "claude1",
-        "claude",
-        "idle",
-        reference("claude", "id", "second"),
-    );
-    changed.send(()).unwrap();
-    loop {
-        match next_session_chat(&mut seen).await {
-            Seen::SessionCleared(session) if session == "claude1" => break,
-            _ => continue,
-        }
-    }
-    loop {
-        if let Seen::SessionChat(session, message) = next_session_chat(&mut seen).await
-            && session == "claude1"
-        {
-            assert_eq!(
-                (message.seq, message.text.as_str()),
-                (1, "Reply with exactly: hello")
+    async fn until(&mut self, what: &str, seen: impl Fn(&Self) -> bool) {
+        let waited = timeout(WAIT, async {
+            while !seen(self) {
+                self.step().await;
+            }
+        })
+        .await;
+        if waited.is_err() {
+            let shown: Vec<_> = self
+                .screens
+                .iter()
+                .map(|(channel, (screen, state))| (channel, screen.rows(), state))
+                .collect();
+            panic!(
+                "never saw {what}\nsessions: {:#?}\nscreens: {shown:#?}",
+                self.sessions
             );
-            break;
         }
     }
 
-    // Sessions whose transcript the hub cannot read stay terminals.
-    for (session, refusal) in [
-        (
-            "gemini1",
-            "this session's conversation cannot be read; read its terminal instead",
-        ),
-        ("term_gone", "no such session"),
-    ] {
-        let open = Command::SessionChat {
-            session: session.into(),
-            limit: 10,
-        };
-        let ServerMessage::Failed { message, .. } = client.call(open).await.unwrap() else {
-            panic!("{session} has a chat");
-        };
-        assert_eq!(message, refusal);
-    }
-    let leave = Command::LeaveSessionChat {
-        session: "omp1".into(),
-    };
-    assert!(matches!(
-        client.call(leave).await.unwrap(),
-        ServerMessage::Done { .. }
-    ));
-}
-
-#[tokio::test]
-async fn launching_agent_without_a_harness_is_listed_by_name() {
-    let home = Home::new("launching");
-    let _herdr = start_herdr(&home.0);
-    let addr = start_hub(&home.0).await;
-    let code = pair(&home.0, "phone", false);
-    let mut hub = Connection::connect(&addr, &code).await.unwrap();
-
-    let sessions = online_sessions(&mut hub).await;
-    let agents: Vec<_> = sessions.iter().map(|s| s.agent.as_str()).collect();
-    assert_eq!(agents, ["codex", "helper"]);
-
-    // The launching agent is busy, so its screen is read instead of its history.
-    let read = Command::Read {
-        session: sessions[1].id.clone(),
-        lines: 20,
-    };
-    let ServerMessage::Text { text, .. } = hub.call(read).await.unwrap() else {
-        panic!("read of a busy agent did not return its screen");
-    };
-    assert_eq!(text, "what is on screen\n");
-}
-
-#[tokio::test]
-async fn control_device_drives_the_session_by_pane() {
-    let home = Home::new("control");
-    let mut herdr = start_herdr(&home.0);
-    let addr = start_hub(&home.0).await;
-    let code = pair(&home.0, "laptop", true);
-    let mut hub = Connection::connect(&addr, &code).await.unwrap();
-    let session = online_session_id(&mut hub).await;
-    assert_eq!(session, "term_a");
-
-    let keys = Command::Keys {
-        session: session.clone(),
-        keys: vec!["1".into(), "enter".into()],
-    };
-    assert!(matches!(
-        hub.call(keys).await.unwrap(),
-        ServerMessage::Done { .. }
-    ));
-    let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
-    assert_eq!(sent["method"], "agent.send_keys");
-    assert_eq!(
-        sent["params"],
-        json!({ "target": "w1:p2", "keys": ["1", "enter"] })
-    );
-
-    let prompt = Command::Prompt {
-        session: session.clone(),
-        text: "run the tests".into(),
-    };
-    assert!(matches!(
-        hub.call(prompt).await.unwrap(),
-        ServerMessage::Done { .. }
-    ));
-    let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
-    assert_eq!(sent["method"], "agent.prompt");
-    assert_eq!(sent["params"]["text"], "run the tests");
-
-    let read = Command::Read { session, lines: 5 };
-    let ServerMessage::Text { text, .. } = hub.call(read).await.unwrap() else {
-        panic!("read did not return a screen");
-    };
-    assert_eq!(text, "Allow? 1. Yes 2. No\n");
-
-    let missing = Command::Read {
-        session: "term_gone".into(),
-        lines: 5,
-    };
-    let ServerMessage::Failed { message, .. } = hub.call(missing).await.unwrap() else {
-        panic!("unknown session did not fail");
-    };
-    assert_eq!(message, "no such session");
-}
-
-#[tokio::test]
-async fn a_shell_opens_beside_the_session_in_its_folder() {
-    let home = Home::new("open-pane");
-    let mut herdr = start_herdr(&home.0);
-    let addr = start_hub(&home.0).await;
-    let code = pair(&home.0, "laptop", true);
-    let mut hub = Connection::connect(&addr, &code).await.unwrap();
-    let session = online_session_id(&mut hub).await;
-
-    let open = Command::OpenPane { session };
-    let ServerMessage::Done { .. } = hub.call(open).await.unwrap() else {
-        panic!("the pane did not open");
-    };
-    let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
-    assert_eq!(sent["method"], "pane.split");
-    assert_eq!(
-        sent["params"],
-        json!({ "target_pane_id": "w1:p2", "direction": "right", "cwd": "/src", "focus": true })
-    );
-
-    let gone = Command::OpenPane {
-        session: "term_gone".into(),
-    };
-    let ServerMessage::Failed { message, .. } = hub.call(gone).await.unwrap() else {
-        panic!("a pane opened beside no session");
-    };
-    assert_eq!(message, "no such session");
-}
-
-#[tokio::test]
-async fn a_new_session_opens_in_herdr_with_its_harness() {
-    let home = Home::new("new-session");
-    let mut herdr = start_herdr(&home.0);
-    let addr = start_hub(&home.0).await;
-    let folder = home.0.join("proj");
-    std::fs::create_dir_all(&folder).unwrap();
-    let cwd = folder.to_str().unwrap().to_owned();
-
-    // Watching is not opening.
-    let watcher = pair(&home.0, "tablet", false);
-    let mut watcher = Connection::connect(&addr, &watcher).await.unwrap();
-    let open = |harness: &str| Command::NewSession {
-        cwd: cwd.clone(),
-        harness: Some(harness.into()),
-        text: None,
-    };
-    let ServerMessage::Failed { message, .. } = watcher.call(open("claude")).await.unwrap() else {
-        panic!("a read-only device opened a session");
-    };
-    assert_eq!(message, "this device is paired read-only");
-
-    let code = pair(&home.0, "laptop", true);
-    let mut hub = Connection::connect(&addr, &code).await.unwrap();
-    online_sessions(&mut hub).await;
-    let elsewhere = Command::NewSession {
-        cwd: "relative/proj".into(),
-        harness: None,
-        text: None,
-    };
-    let ServerMessage::Failed { message, .. } = hub.call(elsewhere).await.unwrap() else {
-        panic!("a relative folder was opened");
-    };
-    assert_eq!(message, "`relative/proj` is not a folder on this machine");
-
-    // A harness herdr does not know leaves no workspace behind.
-    let ServerMessage::Failed { message, .. } = hub.call(open("nonsense")).await.unwrap() else {
-        panic!("an unknown harness was started");
-    };
-    assert!(message.contains("no such agent kind"), "{message}");
-    let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
-    assert_eq!(sent["method"], "workspace.create");
-    assert_eq!(
-        sent["params"],
-        json!({ "cwd": cwd, "label": "proj", "focus": true })
-    );
-    let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
-    assert_eq!(sent["method"], "workspace.close");
-    assert_eq!(sent["params"], json!({ "workspace_id": "w2" }));
-
-    // A live agent is already called `helper`, so the new one is not.
-    let ServerMessage::SessionOpened { session, .. } = hub.call(open("helper")).await.unwrap()
-    else {
-        panic!("the session did not open");
-    };
-    assert_eq!(session, "term_bot");
-    timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
-    let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
-    assert_eq!(sent["method"], "agent.start");
-    assert_eq!(
-        sent["params"],
-        json!({ "name": "helper-2", "kind": "helper", "pane_id": "w2:p1", "args": [] })
-    );
-    // It is listed by the time it opens, so a first message sent at once
-    // reaches it.
-    let first = Command::Prompt {
-        session: session.clone(),
-        text: "hello".into(),
-    };
-    let ServerMessage::Done { .. } = hub.call(first).await.unwrap() else {
-        panic!("the first message did not reach the new session");
-    };
-    let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
-    assert_eq!(sent["method"], "agent.prompt");
-    assert_eq!(sent["params"]["text"], "hello");
-}
-
-/// What the stand-in for herdr behind [`start_asking_herdr`] shows.
-struct Asking {
-    /// herdr's status of the one agent, once it is started.
-    status: &'static str,
-    /// Its screen; `None` when reading it fails.
-    screen: Option<String>,
-    started: bool,
-}
-
-const TRUST: &str = "\
-────────────────────────────────────────
- Do you trust the files in this folder?
-
- /work/proj
-
- ❯ 1. Yes, proceed
-   2. No, exit
-
- Enter to confirm · Esc to exit
-";
-
-/// Answers like herdr whose one agent, a stand-in for claude, stops on a
-/// question as it starts: herdr refuses to start it as ready
-/// (`agent_not_ready`) and refuses prompts while it is blocked. Forwards
-/// every request but snapshots, reads and subscriptions.
-fn start_asking_herdr(
-    home: &Path,
-    shown: Arc<std::sync::Mutex<Asking>>,
-) -> (mpsc::UnboundedReceiver<Value>, broadcast::Sender<()>) {
-    let listener = UnixListener::bind(common::herdr_socket(home)).unwrap();
-    let (seen, requests) = mpsc::unbounded_channel();
-    let (changes, _) = broadcast::channel::<()>(8);
-    let changed = changes.clone();
-    tokio::spawn(async move {
-        loop {
-            let (stream, _) = listener.accept().await.unwrap();
-            let (seen, shown, changes) = (seen.clone(), shown.clone(), changes.clone());
-            tokio::spawn(async move {
-                let mut stream = BufReader::new(stream);
-                let mut line = String::new();
-                stream.read_line(&mut line).await.unwrap();
-                let request: Value = serde_json::from_str(&line).unwrap();
-                let method = request["method"].as_str().unwrap();
-                let mut events = (method == "events.subscribe").then(|| changes.subscribe());
-                let outcome = {
-                    let mut shown = shown.lock().unwrap();
-                    match method {
-                        "events.subscribe" => Ok(json!({ "type": "subscription_started" })),
-                        "session.snapshot" => {
-                            let agents = match shown.started {
-                                true => vec![json!({
-                                    "agent": "claude", "agent_status": shown.status,
-                                    "workspace_id": "w1", "pane_id": "w1:p1",
-                                    "terminal_id": "term_new", "cwd": "/work/proj",
-                                })],
-                                false => Vec::new(),
-                            };
-                            Ok(json!({ "snapshot": {
-                                "workspaces": [{ "workspace_id": "w1", "label": "proj" }],
-                                "agents": agents,
-                            }}))
-                        }
-                        "agent.read" => match &shown.screen {
-                            Some(text) => Ok(json!({ "read": { "text": text } })),
-                            None => Err(json!({ "code": "pane_gone", "message": "no such pane" })),
-                        },
-                        "workspace.create" => {
-                            seen.send(request.clone()).unwrap();
-                            Ok(json!({ "root_pane": {
-                                "pane_id": "w1:p1", "terminal_id": "term_new", "workspace_id": "w1",
-                            }}))
-                        }
-                        "agent.start" => {
-                            seen.send(request.clone()).unwrap();
-                            shown.started = true;
-                            let _ = changes.send(());
-                            Err(
-                                json!({ "code": "agent_not_ready", "message": "blocked at startup" }),
-                            )
-                        }
-                        "agent.prompt" if shown.status == "blocked" => {
-                            seen.send(request.clone()).unwrap();
-                            Err(json!({ "code": "agent_blocked", "message": "agent is blocked" }))
-                        }
-                        _ => {
-                            seen.send(request.clone()).unwrap();
-                            Ok(json!({ "type": "ok" }))
-                        }
-                    }
-                };
-                let reply = match outcome {
-                    Ok(result) => json!({ "id": request["id"], "result": result }),
-                    Err(error) => json!({ "id": request["id"], "error": error }),
-                };
-                let stream = stream.get_mut();
-                stream
-                    .write_all(format!("{reply}\n").as_bytes())
-                    .await
-                    .unwrap();
-                while let Some(events) = &mut events
-                    && events.recv().await.is_ok()
-                {
-                    let _ = stream.write_all(b"{\"event\":\"pane_updated\"}\n").await;
+    async fn ask(&mut self, command: Command) -> ServerMessage {
+        let asked = format!("{command:?}");
+        timeout(WAIT, async {
+            self.hub.send(command).await.unwrap();
+            loop {
+                if let Some(answer) = self.step().await {
+                    return answer;
                 }
-            });
-        }
-    });
-    (requests, changed)
-}
-
-#[tokio::test]
-async fn a_first_message_a_new_session_cannot_take_yet_leaves_it_open_and_named() {
-    let home = Home::new("asks-first");
-    let shown = Arc::new(std::sync::Mutex::new(Asking {
-        status: "blocked",
-        screen: Some(TRUST.into()),
-        started: false,
-    }));
-    let (mut herdr, _changed) = start_asking_herdr(&home.0, shown.clone());
-    let addr = start_hub(&home.0).await;
-    let folder = home.0.join("proj");
-    std::fs::create_dir_all(&folder).unwrap();
-    let code = pair(&home.0, "laptop", true);
-    let mut hub = Connection::connect(&addr, &code).await.unwrap();
-    online_sessions(&mut hub).await;
-
-    let open = Command::NewSession {
-        cwd: folder.to_str().unwrap().into(),
-        harness: Some("claude".into()),
-        text: Some("fix the tests".into()),
-    };
-    let ServerMessage::SessionOpened {
-        session, unsent, ..
-    } = hub.call(open).await.unwrap()
-    else {
-        panic!("the opened session was not named");
-    };
-    assert_eq!(session, "term_new");
-    assert_eq!(
-        unsent.as_deref(),
-        Some("It is asking something first. Answer it, then send.")
-    );
-    let methods: Vec<_> = [(); 3]
-        .iter()
-        .map(|()| herdr.try_recv().unwrap()["method"].clone())
-        .collect();
-    assert_eq!(
-        methods,
-        ["workspace.create", "agent.start", "agent.prompt"],
-        "one session, and the message tried once"
-    );
-
-    // Once it is answered, a first message goes as one.
-    shown.lock().unwrap().status = "idle";
-    let ServerMessage::SessionOpened { unsent, .. } = hub
-        .call(Command::NewSession {
-            cwd: folder.to_str().unwrap().into(),
-            harness: Some("claude".into()),
-            text: Some("fix the tests".into()),
+            }
         })
         .await
-        .unwrap()
-    else {
-        panic!("the session did not open");
-    };
-    assert_eq!(unsent, None);
+        .unwrap_or_else(|_| panic!("no answer to {asked}"))
+    }
+
+    async fn done(&mut self, command: Command) {
+        let asked = format!("{command:?}");
+        let answer = self.ask(command).await;
+        assert!(
+            matches!(answer, ServerMessage::Done { .. }),
+            "{asked}: {answer:?}"
+        );
+    }
+
+    async fn refused(&mut self, command: Command) -> String {
+        let asked = format!("{command:?}");
+        match self.ask(command).await {
+            ServerMessage::Failed { message, .. } => message,
+            answer => panic!("{asked}: {answer:?}"),
+        }
+    }
+
+    async fn open(&mut self, folder: &Path, harness: Option<&str>) -> String {
+        let open = Command::NewSession {
+            cwd: folder.to_str().unwrap().into(),
+            harness: harness.map(str::to_owned),
+            text: None,
+            viewport: Some(viewport(80, 24)),
+            vim: false,
+        };
+        match self.ask(open).await {
+            ServerMessage::SessionOpened {
+                session,
+                unsent: None,
+                ..
+            } => session,
+            answer => panic!("{answer:?}"),
+        }
+    }
+
+    async fn attach(&mut self, session: &str, viewport: Option<Viewport>) {
+        self.done(Command::Attach {
+            session: session.into(),
+            channel: CHANNEL,
+            viewport,
+        })
+        .await;
+        self.until("the terminal", |d| d.screens.contains_key(&CHANNEL))
+            .await;
+    }
+
+    async fn write(&mut self, text: &str) {
+        let frame = Frame::Data {
+            channel: CHANNEL,
+            bytes: text.as_bytes(),
+        };
+        self.hub.send_frame(frame).await.unwrap();
+    }
+
+    /// Waits for a row that is `text`, apart from blanks at its end.
+    async fn row(&mut self, text: &str) {
+        self.until(text, |d| d.has_row(text)).await;
+    }
+
+    fn has_row(&self, text: &str) -> bool {
+        self.screens
+            .get(&CHANNEL)
+            .is_some_and(|(screen, _)| screen.rows().iter().any(|row| row.trim_end() == text))
+    }
+
+    fn size(&self) -> (u16, u16) {
+        let state = &self.screens[&CHANNEL].1;
+        (state.cols, state.rows)
+    }
+
+    fn session(&self, id: &str) -> Option<&Session> {
+        self.sessions.iter().find(|s| s.id == id)
+    }
+}
+
+fn viewport(cols: u16, rows: u16) -> Viewport {
+    Viewport {
+        cols,
+        rows,
+        dark: true,
+    }
+}
+
+fn keys(session: &str, keys: &[&str]) -> Command {
+    Command::Keys {
+        session: session.into(),
+        keys: keys.iter().map(|k| (*k).to_owned()).collect(),
+    }
+}
+
+fn prompt(session: &str, text: &str) -> Command {
+    Command::Prompt {
+        session: session.into(),
+        text: text.into(),
+    }
 }
 
 #[tokio::test]
-async fn an_answer_reaches_only_the_question_it_was_meant_for() {
-    let home = Home::new("answer");
-    let shown = Arc::new(std::sync::Mutex::new(Asking {
-        status: "blocked",
-        screen: Some(TRUST.into()),
-        started: true,
-    }));
-    let (mut herdr, _changed) = start_asking_herdr(&home.0, shown.clone());
-    let addr = start_hub(&home.0).await;
-    let session = || "term_new".to_owned();
+async fn a_shell_opens_is_typed_into_named_and_closed() {
+    let home = Home::new("shell");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let refused = laptop
+        .refused(Command::NewSession {
+            cwd: "relative/proj".into(),
+            harness: None,
+            text: None,
+            viewport: None,
+            vim: false,
+        })
+        .await;
+    assert!(refused.contains("relative/proj"), "{refused}");
 
-    // Seeing what it asks is reading; answering is not.
-    let watcher = pair(&home.0, "tablet", false);
-    let mut watcher = Connection::connect(&addr, &watcher).await.unwrap();
+    let session = laptop.open(&home.project(), None).await;
+    // The list with it came before the answer.
+    let listed = laptop.session(&session).unwrap();
+    assert_eq!((listed.name.as_str(), &listed.agent), ("proj", &None));
+    assert_eq!(listed.cwd.as_deref(), home.project().to_str());
+
+    laptop.attach(&session, Some(viewport(90, 20))).await;
+    laptop.write("echo $((6 * 7)); stty size\r").await;
+    laptop.row("42").await;
+    laptop.row("20 90").await;
+
+    laptop
+        .done(Command::RenameSession {
+            session: session.clone(),
+            name: Some("scratch".into()),
+        })
+        .await;
+    assert_eq!(laptop.session(&session).unwrap().name, "scratch");
+    laptop
+        .done(Command::CloseSession {
+            session: session.clone(),
+        })
+        .await;
+    assert!(laptop.session(&session).is_none());
+    laptop
+        .until("the end of the terminal", |d| {
+            d.detached == [(CHANNEL, None)]
+        })
+        .await;
+    // Its number is not given again.
+    let next = laptop.open(&home.project(), None).await;
+    assert_ne!(next, session);
+}
+
+#[tokio::test]
+async fn ending_every_session_needs_a_yes() {
+    let home = Home::new("stop-all");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    laptop.open(&home.project(), None).await;
+    laptop.open(&home.project(), None).await;
+
+    let unasked = home.mphd().args(["terminals", "stop"]).output().unwrap();
+    assert!(!unasked.status.success());
+    let said = String::from_utf8_lossy(&unasked.stderr);
+    assert!(said.contains("2 sessions will end"), "{said}");
+    laptop
+        .done(prompt(&laptop.sessions[0].id.clone(), "true"))
+        .await;
+    assert_eq!(laptop.sessions.len(), 2);
+
+    let doctor = home.mphd().args(["doctor", "--json"]).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    assert_eq!(report["terminals"]["sessions"], 2);
+
+    let stopped = home
+        .mphd()
+        .args(["terminals", "stop", "--yes"])
+        .output()
+        .unwrap();
+    assert!(stopped.status.success(), "{stopped:?}");
+    laptop
+        .until("the sessions' end", |d| d.sessions.is_empty())
+        .await;
+}
+
+#[tokio::test]
+async fn the_device_used_last_gives_the_terminal_its_size() {
+    let home = Home::new("sizes");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let mut phone = Device::connect(&home, &hub, "phone", true).await;
+    let mut tablet = Device::connect(&home, &hub, "tablet", false).await;
+    let session = laptop.open(&home.project(), None).await;
+
+    laptop.attach(&session, Some(viewport(100, 30))).await;
+    laptop
+        .until("the laptop's size", |d| d.size() == (100, 30))
+        .await;
+    laptop.write("echo before\r").await;
+    laptop.row("before").await;
+
+    phone.attach(&session, Some(viewport(50, 20))).await;
+    phone.row("before").await;
+    assert_eq!(phone.size(), (50, 20));
+    laptop
+        .until("the phone's size", |d| {
+            d.size() == (50, 20) && d.has_row("before")
+        })
+        .await;
+
+    // Typing takes the size back.
+    laptop.write("stty size\r").await;
+    laptop.row("30 100").await;
+    phone
+        .until("the laptop's size", |d| d.size() == (100, 30))
+        .await;
+    phone.row("30 100").await;
+    // So does saying so.
+    phone
+        .done(Command::Resize {
+            channel: CHANNEL,
+            viewport: viewport(60, 25),
+        })
+        .await;
+    laptop
+        .until("the phone's new size", |d| d.size() == (60, 25))
+        .await;
+
+    // One that may only look sees it as it is and leaves it so, whatever
+    // size it names and whatever it types.
+    tablet.attach(&session, Some(viewport(40, 10))).await;
+    tablet.row("before").await;
+    assert_eq!(tablet.size(), (60, 25));
+    let refused = tablet
+        .refused(Command::Resize {
+            channel: CHANNEL,
+            viewport: viewport(40, 10),
+        })
+        .await;
+    assert_eq!(refused, "this device is paired read-only");
+    tablet.write("echo tablet\r").await;
+    laptop.write("echo laptop\r").await;
+    tablet.row("laptop").await;
+    assert!(!tablet.has_row("tablet"));
+
+    // Not shown any more, it goes on.
+    phone.done(Command::Detach { channel: CHANNEL }).await;
+    laptop.write("echo alone\r").await;
+    laptop.row("alone").await;
+}
+
+#[tokio::test]
+async fn sessions_outlive_the_hub() {
+    let home = Home::new("restart");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let shell = laptop.open(&home.project(), None).await;
+    laptop.attach(&shell, Some(viewport(80, 24))).await;
+    laptop.write("kept=yes; echo said-before\r").await;
+    laptop.row("said-before").await;
+    laptop
+        .done(Command::RenameSession {
+            session: shell.clone(),
+            name: Some("kept".into()),
+        })
+        .await;
+    let agent = laptop.open(&home.project(), Some("claude")).await;
+    let chat = || Command::SessionChat {
+        session: agent.clone(),
+        limit: 10,
+    };
+    laptop.ask(chat()).await;
+    laptop.done(prompt(&agent, "hello")).await;
+    laptop
+        .until("the agent's answer", |d| {
+            d.chat.iter().any(|m| m.role == Role::Agent)
+        })
+        .await;
+
+    let addr = hub.addr.clone();
+    drop(hub);
+    let hub = Hub::listen(&home, &addr).await;
+    let mut phone = Device::connect(&home, &hub, "phone", true).await;
+    phone
+        .until("both sessions", |d| {
+            d.session(&shell).is_some_and(|s| s.name == "kept")
+                && d.session(&agent)
+                    .is_some_and(|s| s.agent.as_deref() == Some("claude") && s.chat)
+        })
+        .await;
+    phone.attach(&shell, Some(viewport(80, 24))).await;
+    phone.row("said-before").await;
+    phone.write("echo kept=$kept\r").await;
+    phone.row("kept=yes").await;
+
+    let ServerMessage::SessionHistory { messages, .. } = phone.ask(chat()).await else {
+        panic!("the conversation was not read");
+    };
+    let said: Vec<_> = messages.iter().map(|m| (m.role, m.text.as_str())).collect();
+    assert_eq!(
+        said,
+        [(Role::User, "hello"), (Role::Agent, "you said hello")]
+    );
+}
+
+#[tokio::test]
+async fn an_agent_is_prompted_followed_and_answered() {
+    let home = Home::new("agent");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let mut tablet = Device::connect(&home, &hub, "tablet", false).await;
+
+    let ServerMessage::StartOptions { harnesses, .. } = laptop.ask(Command::StartOptions).await
+    else {
+        panic!("nothing to start");
+    };
+    let installed: Vec<_> = harnesses
+        .iter()
+        .filter(|h| h.installed)
+        .map(|h| h.name.as_str())
+        .collect();
+    assert_eq!(installed, ["claude"]);
+
+    let session = laptop.open(&home.project(), Some("claude")).await;
+    let listed = laptop.session(&session).unwrap();
+    assert_eq!(listed.agent.as_deref(), Some("claude"));
+    assert!(listed.chat);
+    let ServerMessage::StartOptions { folders, .. } = laptop.ask(Command::StartOptions).await
+    else {
+        panic!("nothing to start");
+    };
+    assert_eq!(Some(folders[0].path.as_str()), home.project().to_str());
+
+    // Reading the conversation is looking: the tablet may.
+    let chat = |limit| Command::SessionChat {
+        session: session.clone(),
+        limit,
+    };
+    let ServerMessage::SessionHistory { messages, .. } = tablet.ask(chat(10)).await else {
+        panic!("no history");
+    };
+    assert_eq!(messages, []);
+    // What stands in its text field makes way for the prompt.
+    laptop.attach(&session, Some(viewport(80, 24))).await;
+    laptop.write("left over").await;
+    laptop.row("❯ left over").await;
+    laptop.done(prompt(&session, "hello")).await;
+    tablet
+        .until("the answer", |d| {
+            d.chat
+                .iter()
+                .any(|m| m.role == Role::Agent && m.text == "you said hello")
+        })
+        .await;
+
+    // What a step was given and said is read when a device asks, the one
+    // that only looks as well.
+    let refused = tablet
+        .refused(Command::StepDetail {
+            session: session.clone(),
+            seq: 1,
+        })
+        .await;
+    assert_eq!(refused, "This step is not in the conversation any more.");
+    laptop.done(prompt(&session, "list")).await;
+    let ran = |m: &ChatMessage| m.role == Role::Action && m.done;
+    tablet.until("the step", |d| d.chat.iter().any(ran)).await;
+    let message = tablet.chat.iter().find(|m| ran(m)).unwrap().clone();
+    let step = message.step.unwrap();
+    assert_eq!((step.kind, &*step.title), (StepKind::Run, "Bash"));
+    assert_eq!(
+        (step.target.as_deref(), step.took_ms),
+        (Some("ls"), Some(2000))
+    );
+    assert_eq!(message.text, "Bash: ls");
+    let ServerMessage::StepDetail {
+        input, output, cut, ..
+    } = tablet
+        .ask(Command::StepDetail {
+            session: session.clone(),
+            seq: message.seq,
+        })
+        .await
+    else {
+        panic!("no step");
+    };
+    assert_eq!(
+        (&*input, output.as_deref(), cut),
+        ("ls", Some("file.txt"), false)
+    );
+
+    // It asks something; the answer reaches only that question.
+    laptop.done(prompt(&session, "permit")).await;
+    laptop
+        .until("the question", |d| {
+            d.session(&session)
+                .is_some_and(|s| s.status == SessionStatus::Blocked)
+        })
+        .await;
+    let question = Command::Question {
+        session: session.clone(),
+    };
     let ServerMessage::Question {
         question: Some(asked),
         ..
-    } = watcher
-        .call(Command::Question { session: session() })
-        .await
-        .unwrap()
+    } = tablet.ask(question).await
     else {
         panic!("the question was not read");
     };
-    assert_eq!(
-        asked.text,
-        "Do you trust the files in this folder?\n\n/work/proj"
-    );
-    let choices: Vec<_> = asked
-        .choices
-        .iter()
-        .map(|c| (c.key.as_str(), c.label.as_str()))
-        .collect();
-    assert_eq!(choices, [("1", "Yes, proceed"), ("2", "No, exit")]);
+    assert_eq!(asked.kind, QuestionKind::Approval);
+    assert!(asked.text.contains("rm -rf target"), "{}", asked.text);
+    let refused = laptop.refused(prompt(&session, "never mind")).await;
+    assert!(!refused.is_empty());
     let answer = |seen: &str| Command::Answer {
-        session: session(),
+        session: session.clone(),
         seen: seen.into(),
         keys: vec!["1".into()],
+        text: None,
     };
-    let ServerMessage::Failed { message, .. } = watcher.call(answer(&asked.seen)).await.unwrap()
+    assert_eq!(
+        tablet.refused(answer(&asked.seen)).await,
+        "this device is paired read-only"
+    );
+    let ServerMessage::Question { question, .. } = laptop.ask(answer("another")).await else {
+        panic!("an answer to another question was pressed");
+    };
+    assert_eq!(question.unwrap().seen, asked.seen);
+    laptop.done(answer(&asked.seen)).await;
+    laptop.row("picked 1").await;
+    laptop
+        .until("the question gone", |d| {
+            d.session(&session)
+                .is_some_and(|s| s.status != SessionStatus::Blocked)
+        })
+        .await;
+
+    // One answer takes words of one's own, the others do not.
+    laptop.done(prompt(&session, "ask")).await;
+    laptop
+        .until("the second question", |d| {
+            d.session(&session)
+                .is_some_and(|s| s.status == SessionStatus::Blocked)
+        })
+        .await;
+    let ServerMessage::Question {
+        question: Some(asked),
+        ..
+    } = laptop
+        .ask(Command::Question {
+            session: session.clone(),
+        })
+        .await
     else {
-        panic!("a read-only device answered");
+        panic!("the second question was not read");
     };
-    assert_eq!(message, "this device is paired read-only");
-
-    let code = pair(&home.0, "laptop", true);
-    let mut hub = Connection::connect(&addr, &code).await.unwrap();
-    let mut refreshed = async |seen: &str| match hub.call(answer(seen)).await.unwrap() {
-        ServerMessage::Question { question, .. } => question,
-        other => panic!("keys were pressed: {other:?}"),
+    assert_eq!(asked.title.as_deref(), Some("Colour"));
+    assert_eq!(asked.choices[0].detail.as_deref(), Some("Like a rose"));
+    let writes: Vec<bool> = asked.choices.iter().map(|choice| choice.writes).collect();
+    assert_eq!(writes, [false, true]);
+    let words = |key: &str| Command::Answer {
+        session: session.clone(),
+        seen: asked.seen.clone(),
+        keys: vec![key.into()],
+        text: Some("a deep\nblue".into()),
     };
+    assert_eq!(
+        laptop.refused(words("1")).await,
+        "This answer takes no words."
+    );
+    laptop.done(words("2")).await;
+    laptop.row("picked 2, wrote a deep blue").await;
+    laptop
+        .until("that question gone", |d| {
+            d.session(&session)
+                .is_some_and(|s| s.status != SessionStatus::Blocked)
+        })
+        .await;
 
-    // Answered elsewhere, and now asking something else.
-    let other = TRUST.replace("trust the files in this folder", "allow `rm -rf target`");
-    shown.lock().unwrap().screen = Some(other);
-    let now = refreshed(&asked.seen).await.unwrap();
-    assert!(now.text.contains("rm -rf target"), "{}", now.text);
-    assert_ne!(now.seen, asked.seen);
-    // A screen that cannot be read cannot be checked.
-    shown.lock().unwrap().screen = None;
-    assert_eq!(refreshed(&now.seen).await, None);
-    // Nor is there anything to answer once it went on working.
-    shown.lock().unwrap().screen = Some(TRUST.into());
-    shown.lock().unwrap().status = "working";
-    assert_eq!(refreshed(&asked.seen).await, None);
-    assert!(herdr.try_recv().is_err(), "keys reached a changed question");
-
-    // The same question as seen is answered.
-    shown.lock().unwrap().status = "blocked";
-    let ServerMessage::Done { .. } = hub.call(answer(&asked.seen)).await.unwrap() else {
-        panic!("the answer was not pressed");
+    // At work it can be stopped, and at rest that does nothing.
+    laptop.done(prompt(&session, "work")).await;
+    laptop.row("✻ Working… (esc to interrupt)").await;
+    let stop = || Command::Stop {
+        session: session.clone(),
     };
-    let sent = timeout(WAIT, herdr.recv()).await.unwrap().unwrap();
-    assert_eq!(sent["method"], "agent.send_keys");
-    assert_eq!(sent["params"], json!({ "target": "w1:p1", "keys": ["1"] }));
+    laptop.done(stop()).await;
+    laptop.row("interrupted").await;
+
+    // A shell has no conversation, and no commands of an agent's.
+    let shell = laptop.open(&home.project(), None).await;
+    for device in [&mut laptop, &mut tablet] {
+        let commands = Command::AgentCommands {
+            session: shell.clone(),
+        };
+        let ServerMessage::AgentCommands { commands, .. } = device.ask(commands).await else {
+            panic!("no commands are no error");
+        };
+        assert_eq!(commands, []);
+    }
+    let refused = laptop
+        .refused(Command::SessionChat {
+            session: shell,
+            limit: 10,
+        })
+        .await;
+    assert_eq!(
+        refused,
+        "this session's conversation cannot be read; read its terminal instead"
+    );
+}
+
+#[tokio::test]
+async fn a_message_sent_while_its_agent_starts_arrives_once() {
+    let home = Home::new("starts");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let mut phone = Device::connect(&home, &hub, "phone", true).await;
+    let folder = home.project();
+    std::fs::write(folder.join("slow"), "").unwrap();
+
+    // As soon as the session is on the list, before anything runs in it.
+    let opens = laptop.open(&folder, Some("claude"));
+    let sends = async {
+        phone.until("the session", |d| !d.sessions.is_empty()).await;
+        phone.done(prompt("1", "hello early")).await;
+    };
+    let (session, ()) = tokio::join!(opens, sends);
+    let said = |d: &Device| {
+        let mut said = d.chat.iter().filter(|m| m.role == Role::Agent);
+        said.any(|m| m.text == "you said hello early")
+    };
+    let chat = Command::SessionChat {
+        session: session.clone(),
+        limit: 10,
+    };
+    let ServerMessage::SessionHistory { messages, .. } = laptop.ask(chat).await else {
+        panic!("no history");
+    };
+    laptop.chat = messages;
+    laptop.until("the answer", said).await;
+    let mine = laptop.chat.iter().filter(|m| m.role == Role::User);
+    let mine: Vec<&str> = mine.map(|m| m.text.as_str()).collect();
+    assert_eq!(mine, ["hello early"]);
+
+    // With the first message given along, and right after it opened.
+    for early in [true, false] {
+        let open = Command::NewSession {
+            cwd: folder.to_str().unwrap().into(),
+            harness: Some("claude".into()),
+            text: early.then(|| "hello again".into()),
+            viewport: Some(viewport(80, 24)),
+            vim: false,
+        };
+        let ServerMessage::SessionOpened {
+            session,
+            unsent: None,
+            ..
+        } = laptop.ask(open).await
+        else {
+            panic!("the message was not sent");
+        };
+        if !early {
+            laptop.done(prompt(&session, "hello again")).await;
+        }
+        laptop.attach(&session, Some(viewport(80, 24))).await;
+        laptop.row("⏺ you said hello again").await;
+        laptop.done(Command::Detach { channel: CHANNEL }).await;
+    }
+
+    // One that puts a question over its first screen: the message neither
+    // disappears behind it nor answers it.
+    std::fs::rename(folder.join("slow"), folder.join("curious")).unwrap();
+    let session = laptop.open(&folder, Some("claude")).await;
+    let refused = laptop.refused(prompt(&session, "hello")).await;
+    assert_eq!(refused, "It is waiting for an answer. Answer it first.");
+    assert!(!folder.join("tour").exists());
+    laptop.done(keys(&session, &["2"])).await;
+    laptop.attach(&session, Some(viewport(80, 24))).await;
+    // Whatever its status says so soon.
+    laptop.row("  ? for shortcuts").await;
+    laptop.done(prompt(&session, "hello")).await;
+    laptop.row("⏺ you said hello").await;
+    laptop.done(Command::Detach { channel: CHANNEL }).await;
+
+    // One that ends before it takes anything leaves a shell, which must not
+    // run the message.
+    std::fs::remove_file(folder.join("curious")).unwrap();
+    std::fs::write(home.user().join("bin/claude"), "#!/bin/sh\nsleep 1\n").unwrap();
+    let opens = laptop.open(&folder, Some("claude"));
+    let sends = async {
+        phone
+            .until("the last session", |d| d.sessions.len() == 5)
+            .await;
+        phone.refused(prompt("5", "echo ran")).await
+    };
+    let (_, refused) = tokio::join!(opens, sends);
+    assert_eq!(refused, "It did not start; its terminal says why.");
+
+    // Nor must it when the agent showed its field and ended then.
+    let ends = "#!/bin/bash\nrule=$(printf '─%.0s' {1..40})\n\
+        printf '\\033[H\\033[2J%s\\n❯ \\n%s\\n  ? for shortcuts\\033[2;3H' \"$rule\" \"$rule\"\n\
+        sleep 1\nprintf '\\033[H\\033[2Jit broke\\n'\n";
+    std::fs::write(home.user().join("bin/claude"), ends).unwrap();
+    let session = laptop.open(&folder, Some("claude")).await;
+    laptop.attach(&session, Some(viewport(80, 24))).await;
+    laptop.row("it broke").await;
+    laptop
+        .until("the shell", |d| {
+            d.session(&session).is_some_and(|s| s.agent.is_none())
+        })
+        .await;
+    let refused = laptop.refused(prompt(&session, "echo ran")).await;
+    assert!(refused.starts_with("It has just ended"), "{refused}");
+}
+
+#[tokio::test]
+async fn ctrl_c_ends_a_flood_nobody_reads() {
+    let home = Home::new("flood");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let session = laptop.open(&home.project(), None).await;
+    laptop.attach(&session, Some(viewport(80, 24))).await;
+    // What it read so far gave its room back.
+    (laptop.reads, laptop.taken) = (false, 0);
+    laptop.write("yes flooded\r").await;
+    // Where the hub leaves output out, less than the whole window comes.
+    let window = WINDOW as usize;
+    laptop
+        .until("half the window", |d| d.taken >= window / 2)
+        .await;
+    // Nothing comes beyond the room it gave, and typing is heard still.
+    let quiet = Duration::from_millis(500);
+    while timeout(quiet, laptop.step()).await.is_ok() {
+        assert!(laptop.taken <= window, "more came than there was room for");
+    }
+    laptop.write("\x03").await;
+    laptop.write("echo over\r").await;
+    laptop.reads = true;
+    let room = Frame::Credit {
+        channel: CHANNEL,
+        bytes: WINDOW,
+    };
+    laptop.hub.send_frame(room).await.unwrap();
+    laptop.row("over").await;
+}
+
+#[tokio::test]
+async fn a_read_only_device_changes_nothing() {
+    let home = Home::new("readonly");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let mut tablet = Device::connect(&home, &hub, "tablet", false).await;
+    let session = laptop.open(&home.project(), None).await;
+    let id = || session.clone();
+    for refused in [
+        Command::StartOptions,
+        Command::Folders { path: "~".into() },
+        Command::NewSession {
+            cwd: "~".into(),
+            harness: None,
+            text: None,
+            viewport: None,
+            vim: false,
+        },
+        Command::CloseSession { session: id() },
+        Command::RenameSession {
+            session: id(),
+            name: Some("mine".into()),
+        },
+        prompt(&session, "echo typed"),
+        Command::Stop { session: id() },
+        keys(&session, &["enter"]),
+        Command::Upload {
+            name: "a.txt".into(),
+            size: 1,
+            channel: 1,
+        },
+        Command::Notify {
+            title: "hi".into(),
+            body: String::new(),
+            session: None,
+        },
+    ] {
+        assert_eq!(
+            tablet.refused(refused).await,
+            "this device is paired read-only"
+        );
+    }
+    let ServerMessage::Text { text, .. } = tablet
+        .ask(Command::Read {
+            session: id(),
+            lines: 50,
+        })
+        .await
+    else {
+        panic!("a read-only device cannot read");
+    };
+    assert!(!text.contains("typed"), "{text}");
+    laptop.until("the list", |d| !d.sessions.is_empty()).await;
+    assert_eq!(laptop.session(&session).unwrap().name, "proj");
+    let gone = Command::Read {
+        session: "99".into(),
+        lines: 5,
+    };
+    assert_eq!(tablet.refused(gone).await, "no such session");
+}
+
+#[tokio::test]
+async fn files_go_to_the_hub_and_back() {
+    let home = Home::new("transfer");
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let mut tablet = Device::connect(&home, &hub, "tablet", false).await;
+    let session = laptop.open(&home.project(), None).await;
+
+    // Larger than the room a device gives at first.
+    let photo: Vec<u8> = (0..3 * WINDOW).map(|n| (n % 251) as u8).collect();
+    let upload = |size: usize| Command::Upload {
+        name: "photo.PNG".into(),
+        size: size as u64,
+        channel: 3,
+    };
+    laptop.hub.send(upload(photo.len())).await.unwrap();
+    for bytes in photo.chunks(30_000) {
+        let frame = Frame::Data { channel: 3, bytes };
+        laptop.hub.send_frame(frame).await.unwrap();
+    }
+    let answer = timeout(WAIT, async {
+        loop {
+            if let Some(answer) = laptop.step().await {
+                return answer;
+            }
+        }
+    });
+    let ServerMessage::Uploaded { path, .. } = answer.await.unwrap() else {
+        panic!("the file did not arrive");
+    };
+    assert!(
+        Path::new(&path).starts_with(home.0.join("uploads")) && path.ends_with(".png"),
+        "{path}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), photo);
+    let refused = laptop
+        .refused(upload(MAX_TRANSFER_BYTES as usize + 1))
+        .await;
+    assert_eq!(refused, "a file has at most 32 MiB");
+
+    // An absolute path only for a device that may type anyway.
+    let download = |path: &str| Command::Download {
+        session: session.clone(),
+        path: path.into(),
+        channel: 4,
+    };
+    let refused = tablet.refused(download(&path)).await;
+    assert!(refused.contains("read-only"), "{refused}");
+    std::fs::write(home.project().join("chart.svg"), &photo).unwrap();
+    std::fs::write(home.user().join("private"), "x").unwrap();
+    let refused = tablet.refused(download("../private")).await;
+    assert!(refused.contains("not inside"), "{refused}");
+    for (device, path) in [(&mut laptop, path.as_str()), (&mut tablet, "chart.svg")] {
+        let ServerMessage::Download { size, .. } = device.ask(download(path)).await else {
+            panic!("`{path}` was not sent");
+        };
+        assert_eq!(size, photo.len() as u64);
+        device
+            .until("the whole file", |d| {
+                d.files.get(&4).is_some_and(|got| got.len() == photo.len())
+            })
+            .await;
+        assert!(device.files[&4] == photo);
+        // The channel is free again.
+        device.files.clear();
+        assert!(matches!(
+            device.ask(download("chart.svg")).await,
+            ServerMessage::Download { .. }
+        ));
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+#[tokio::test]
+async fn a_session_shows_its_files_and_what_a_turn_changed() {
+    let home = Home::new("worktree");
+    let repo = home.project();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::create_dir_all(repo.join("target")).unwrap();
+    std::fs::write(repo.join("src/call.rs"), "fn Call() {}\n").unwrap();
+    std::fs::write(repo.join("file.txt"), "one\n").unwrap();
+    std::fs::write(repo.join("target/out"), "Call\n").unwrap();
+    std::fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "start"]);
+    std::fs::write(repo.join("notes.txt"), "before the turn\n").unwrap();
+
+    let hub = Hub::start(&home).await;
+    let mut laptop = Device::connect(&home, &hub, "laptop", true).await;
+    let mut tablet = Device::connect(&home, &hub, "tablet", false).await;
+    let session = laptop.open(&repo, Some("claude")).await;
+    laptop
+        .until("the branch", |d| {
+            d.session(&session).is_some_and(|s| {
+                s.repo.as_deref() == Some("proj") && s.branch.as_deref() == Some("main")
+            })
+        })
+        .await;
+
+    let id = || session.clone();
+    let files = |path: &str| Command::Files {
+        session: id(),
+        path: path.into(),
+    };
+    let ServerMessage::Files { entries, .. } = tablet.ask(files("")).await else {
+        panic!("no listing");
+    };
+    let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["src", ".gitignore", "file.txt", "notes.txt"]);
+    assert_eq!(
+        tablet.refused(files("..")).await,
+        "`..` is not inside the session's folder"
+    );
+    let read = Command::ReadFile {
+        session: id(),
+        path: "file.txt".into(),
+    };
+    let ServerMessage::FileText { body, .. } = tablet.ask(read).await else {
+        panic!("no text");
+    };
+    assert_eq!(
+        body,
+        FileBody::Text {
+            text: "one\n".into()
+        }
+    );
+    let find = Command::FindFiles {
+        session: id(),
+        query: "call".into(),
+        limit: 10,
+    };
+    let ServerMessage::FoundFiles { files, .. } = tablet.ask(find).await else {
+        panic!("no files");
+    };
+    assert_eq!(files, ["src/call.rs"]);
+    let find = Command::FindText {
+        session: id(),
+        query: "Call".into(),
+        limit: 10,
+    };
+    let ServerMessage::FoundText { matches, .. } = tablet.ask(find).await else {
+        panic!("no lines");
+    };
+    let found: Vec<_> = matches.iter().map(|m| (m.path.as_str(), m.line)).collect();
+    assert_eq!(found, [("src/call.rs", 1)]);
+
+    // Attaching is looking: the new file counts.
+    let changes = |files, added| {
+        Some(Changes {
+            files,
+            added,
+            removed: 0,
+        })
+    };
+    tablet.attach(&session, None).await;
+    laptop
+        .until("the changes", |d| {
+            d.session(&session)
+                .is_some_and(|s| s.changes == changes(1, 1))
+        })
+        .await;
+
+    // A turn: the agent goes to work, changes a file, and stops.
+    laptop.done(prompt(&session, "work")).await;
+    laptop
+        .until("the agent at work", |d| {
+            d.session(&session)
+                .is_some_and(|s| s.status == SessionStatus::Working)
+        })
+        .await;
+    laptop
+        .until("the end of the turn", |d| {
+            d.session(&session)
+                .is_some_and(|s| s.status == SessionStatus::Done)
+        })
+        .await;
+    // Nobody looks, and what the turn changed counts all the same.
+    laptop
+        .until("the changes of the turn", |d| {
+            d.session(&session)
+                .is_some_and(|s| s.changes == changes(2, 2))
+        })
+        .await;
+    let diff = |turn| Command::Diff {
+        session: id(),
+        turn,
+    };
+    // The folder is read as the turn ends, which takes git a moment.
+    let (files, turns) = loop {
+        let ServerMessage::Diff { files, turns, .. } = tablet.ask(diff(None)).await else {
+            panic!("no diff");
+        };
+        if turns.iter().all(|turn| turn.files.is_some()) {
+            break (files, turns);
+        }
+    };
+    let paths: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, ["file.txt", "notes.txt"]);
+    assert_eq!((turns[0].number, turns[0].files), (1, Some(1)));
+    let ServerMessage::Diff { files, .. } = tablet.ask(diff(Some(1))).await else {
+        panic!("no turn diff");
+    };
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].hunks[0].lines, [" one", "+two"]);
+    assert_eq!(tablet.refused(diff(Some(7))).await, "no such turn");
+
+    // Seen on one device, it is idle for all.
+    tablet.done(Command::Seen { session: id() }).await;
+    laptop
+        .until("the turn seen", |d| {
+            d.session(&session)
+                .is_some_and(|s| s.status == SessionStatus::Idle)
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -659,22 +1066,24 @@ async fn usage_is_read_from_what_the_engines_recorded() {
 
     let home = Home::new("usage");
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/usage");
-    let user = home.0.join("user");
-    let sessions = user.join(".codex/sessions/2026/12/11");
+    let sessions = home.user().join(".codex/sessions/2026/12/11");
     std::fs::create_dir_all(&sessions).unwrap();
-    std::fs::copy(fixtures.join("claude.json"), user.join(".claude.json")).unwrap();
+    std::fs::copy(
+        fixtures.join("claude.json"),
+        home.user().join(".claude.json"),
+    )
+    .unwrap();
     let rollout = "rollout-2026-12-11T06-45-45-00000000-0000-0000-0000-000000000002.jsonl";
     std::fs::copy(
         fixtures.join("codex/2026/12/11").join(rollout),
         sessions.join(rollout),
     )
     .unwrap();
-    let addr = start_hub(&home.0).await;
+    let hub = Hub::start(&home).await;
     // Reading usage is no control.
-    let code = pair(&home.0, "tablet", false);
-    let mut hub = Connection::connect(&addr, &code).await.unwrap();
+    let mut tablet = Device::connect(&home, &hub, "tablet", false).await;
 
-    let ServerMessage::Usage { engines, .. } = hub.call(Command::Usage).await.unwrap() else {
+    let ServerMessage::Usage { engines, .. } = tablet.ask(Command::Usage).await else {
         panic!("no usage");
     };
     let read: Vec<(&str, Vec<u32>)> = engines
@@ -704,7 +1113,7 @@ async fn usage_is_read_from_what_the_engines_recorded() {
         "type": "function_call_output", "output": "x".repeat(2 << 20)
     }});
     writeln!(file, "{output}").unwrap();
-    let ServerMessage::Usage { engines: next, .. } = hub.call(Command::Usage).await.unwrap() else {
+    let ServerMessage::Usage { engines: next, .. } = tablet.ask(Command::Usage).await else {
         panic!("no usage");
     };
     assert_eq!(next, engines);
@@ -715,168 +1124,8 @@ async fn usage_is_read_from_what_the_engines_recorded() {
     }});
     writeln!(file, "{reading}").unwrap();
     writeln!(file, "{}", " ".repeat((1 << 20) - 64)).unwrap();
-    let ServerMessage::Usage { engines, .. } = hub.call(Command::Usage).await.unwrap() else {
+    let ServerMessage::Usage { engines, .. } = tablet.ask(Command::Usage).await else {
         panic!("no usage");
     };
     assert_eq!(engines[1].windows[0].used_percent, 42);
-}
-
-#[tokio::test]
-async fn status_changes_are_watched_for_every_agent_pane() {
-    let home = Home::new("status");
-    let _herdr = start_herdr(&home.0);
-    let addr = start_hub(&home.0).await;
-    let code = pair(&home.0, "phone", false);
-    let mut hub = Connection::connect(&addr, &code).await.unwrap();
-    online_sessions(&mut hub).await;
-
-    // herdr only reports a status change to subscribers that name the pane,
-    // so once the hub knows the agents it subscribes again with their panes.
-    let watched = || {
-        let saved = std::fs::read_to_string(home.0.join("subscription.json")).unwrap_or_default();
-        let params: Value = serde_json::from_str(&saved).unwrap_or_default();
-        let mut panes: Vec<String> = params["subscriptions"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|s| s["type"] == "pane.agent_status_changed")
-            .map(|s| s["pane_id"].as_str().unwrap().to_owned())
-            .collect();
-        panes.sort();
-        panes
-    };
-    let deadline = tokio::time::Instant::now() + WAIT;
-    while watched() != ["w1:p2", "w1:p3"] {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "watched {:?}",
-            watched()
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
-fn git(dir: &Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?}");
-}
-
-#[tokio::test]
-async fn a_session_shows_its_files_and_what_each_turn_changed() {
-    let home = Home::new("worktree");
-    let repo = home.0.join("proj");
-    std::fs::create_dir_all(&repo).unwrap();
-    git(&repo, &["init", "-q", "-b", "main"]);
-    git(&repo, &["config", "user.email", "t@example.com"]);
-    git(&repo, &["config", "user.name", "t"]);
-    write_file(&repo.join("src/call.rs"), "one\ntwo\n");
-    write_file(&repo.join(".gitignore"), "target/\n");
-    write_file(&repo.join("target/out"), "built\n");
-    git(&repo, &["add", "."]);
-    git(&repo, &["commit", "-qm", "start"]);
-    write_file(&repo.join("notes.txt"), "before the turn\n");
-
-    let cwd = repo.to_str().unwrap();
-    let agent = |status: &str| {
-        json!([{
-            "agent": "claude", "agent_status": status, "workspace_id": "w1",
-            "pane_id": "w1:p1", "terminal_id": "term_a", "cwd": cwd,
-        }])
-    };
-    let agents = Arc::new(std::sync::Mutex::new(agent("idle")));
-    let changed = start_herdr_with(&home.0, agents.clone());
-    let addr = start_hub(&home.0).await;
-    // A read-only device may look.
-    let code = pair(&home.0, "tablet", false);
-    let mut hub = Connection::connect(&addr, &code).await.unwrap();
-    let session = online_session_id(&mut hub).await;
-
-    let files = |path: &str| Command::Files {
-        session: session.clone(),
-        path: path.into(),
-    };
-    let ServerMessage::Files { entries, .. } = hub.call(files("")).await.unwrap() else {
-        panic!("no listing");
-    };
-    let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
-    assert_eq!(names, ["src", ".gitignore", "notes.txt"]);
-    for outside in ["..", "/etc", "src/../.."] {
-        let ServerMessage::Failed { message, .. } = hub.call(files(outside)).await.unwrap() else {
-            panic!("`{outside}` was listed");
-        };
-        assert_eq!(
-            message,
-            format!("`{outside}` is not inside the session's folder")
-        );
-    }
-    let read = Command::ReadFile {
-        session: session.clone(),
-        path: "src/call.rs".into(),
-    };
-    let ServerMessage::FileText { size, body, .. } = hub.call(read).await.unwrap() else {
-        panic!("no text");
-    };
-    assert_eq!(size, 8);
-    assert_eq!(
-        body,
-        mphant_protocol::FileBody::Text {
-            text: "one\ntwo\n".into()
-        }
-    );
-
-    // A turn: the agent goes to work, changes a file, and stops.
-    *agents.lock().unwrap() = agent("working");
-    changed.send(()).unwrap();
-    let diff = |turn: Option<u32>| Command::Diff {
-        session: session.clone(),
-        turn,
-    };
-    let deadline = tokio::time::Instant::now() + WAIT;
-    loop {
-        let ServerMessage::Diff { turns, .. } = hub.call(diff(None)).await.unwrap() else {
-            panic!("no diff");
-        };
-        if !turns.is_empty() {
-            assert_eq!((turns[0].number, turns[0].files), (1, None));
-            break;
-        }
-        assert!(tokio::time::Instant::now() < deadline, "no turn began");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    write_file(&repo.join("src/call.rs"), "one\n2\n");
-    *agents.lock().unwrap() = agent("idle");
-    changed.send(()).unwrap();
-    let turn = loop {
-        let ServerMessage::Diff { files, turns, .. } = hub.call(diff(None)).await.unwrap() else {
-            panic!("no diff");
-        };
-        if turns[0].files.is_some() {
-            // The working tree: the turn's change and the file from before.
-            let paths: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
-            assert_eq!(paths, ["notes.txt", "src/call.rs"]);
-            break turns[0].clone();
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the turn did not end"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
-    assert_eq!(turn.files, Some(1));
-    let ServerMessage::Diff { files, .. } = hub.call(diff(Some(1))).await.unwrap() else {
-        panic!("no turn diff");
-    };
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "src/call.rs");
-    assert_eq!((files[0].added, files[0].removed), (1, 1));
-    assert_eq!(files[0].hunks[0].lines, [" one", "-two", "+2"]);
-    let ServerMessage::Failed { message, .. } = hub.call(diff(Some(7))).await.unwrap() else {
-        panic!("an unknown turn was shown");
-    };
-    assert_eq!(message, "no such turn");
 }

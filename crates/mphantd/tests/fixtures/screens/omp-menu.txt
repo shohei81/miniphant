@@ -1,0 +1,37 @@
+# omp 19.8.14: the menu of commands under /
+reads Insert, input 11-22 open
+holds [null,{"text":"/","about":["Scripted","5%"]}]
+cursor 12 4 bar
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+              Tip: Hit a Codex rate limit? `/usage reset` spends a saved reset credit
+                                 to immediately restore your quota
+
+
+ π > INSERT > ◒ Scripted > 🗑 mph-ht/work > ⑂ main ?2 ▶──5%──────────────────────────╎────┃─────200K─
+╰─ /
+❯ ✚  new               Start a new session                                                         █
+  ⬢  model             Model: local/scripted                                                       │
+  🎛  settings          Open settings menu                                                          │
+  🛡  security          Plan, run, inspect, import, and compare OMP-native security scans           │
+  ⚙  setup             Open provider setup                                                         │
+  🗺  plan              Plan: off                                                                   │
+  🗺  plan-review       Plan review: plan mode inactive                                             │
+  ∿  vibe              Vibe: off                                                                   │
+  ⌖  precise           Precise: off                                                                │
+  🎯 goal              Goal: off                                                                   │
+
+
+
+
+
+
+

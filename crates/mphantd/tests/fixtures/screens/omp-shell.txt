@@ -1,0 +1,19 @@
+# omp 19.8.14: a command for the shell
+reads Insert, input 10-11
+holds [null,{"text":"!ls","about":["Scripted","5%"]}]
+cursor 11 6 bar
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                         Tip: Tired of typing "keep going"? Just send a '.'
+
+
+ 💻 > INSERT > ◒ Scripted > 🗑️ mph-ht/work > ⑂ main ?2 ▶──5%─────────────────────────╎───┃─────200K─
+╰─ !ls

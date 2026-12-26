@@ -1,0 +1,37 @@
+# Claude Code 2.1.354: working on a turn, Normal mode
+reads Normal, input 15-18
+holds ["Opus 5.6",{"about":["manual mode on"],"activity":"Catapulting… 2s · ↓ 13 tokens"}]
+cursor 16 2 default hidden
+alternate false
+title ◐ Claude Code
+---
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/mph-ht/work
+
+
+❯ /model
+  ⎿  Kept model as Opus 5.6 (default)
+
+❯ go slow
+
+⏺
+
+✳ Catapulting… (2s · ↓ 13 tokens)
+  ⎿  Tip: ← to see all your sessions, on an empty prompt
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt
+
+
+
+
+
+
+
+
+
+
+

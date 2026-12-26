@@ -1,0 +1,31 @@
+# omp 19.8.14: working on a turn, Normal mode
+reads Normal, input 15-16
+holds [null,{"about":["5%"],"activity":"Working… 2s"}]
+cursor 16 3 block
+alternate false
+title π ⣠ Short title
+---
+
+       ████████████
+          ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+          ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+          ▒▒  ██                  █
+              ██       v19.8.14
+
+
+ go slow
+
+
+ word word word word word word word word
+ word word word
+
+  ⎋ Working…                      Short title
+ ⠙ 2s > NORMAL > 🗑 …/work ▶─5%───────╎┃─200K─
+╰─
+
+
+
+
+
+
+

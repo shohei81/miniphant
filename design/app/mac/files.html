@@ -1,0 +1,47 @@
+{{part:sidebar:miniphant}}
+<div class="main">
+  <div class="windows">
+    <div class="v" style="flex:1">
+      <div class="whead on">{{@claude:14}}<b>miniphant</b><span class="what">crates/mphantd</span></div>
+      <div class="text">
+        <div><span class="n">1</span>{{folder-open}}..</div>
+        <div><span class="n">2</span>{{folder}}src<span class="r">14 files · 3 min</span></div>
+        <div class="cursorline"><span class="n fg">3</span>{{folder}}<span class="block">t</span>ests<span class="r">6 files · 3 min</span></div>
+        <div><span class="n">4</span>{{folder}}fixtures<span class="r">31 files · 2 d</span></div>
+        <div><span class="n">5</span>{{file-code}}build.rs<span class="r">412 B · 5 d</span></div>
+        <div><span class="n">6</span>{{file-code}}Cargo.toml<span class="r">1.2 kB · 5 d</span></div>
+        <div><span class="n">7</span>{{file-lock}}Cargo.lock<span class="r">48 kB · 5 d</span></div>
+        <div><span class="n">8</span>{{file-json}}schema.json<span class="r">9.6 kB · 3 w</span></div>
+        <div><span class="n">9</span>{{file-image}}wire-trace.png<span class="r">212 kB · 1 h</span></div>
+        <div><span class="n">10</span>{{file-archive}}screens.tar.zst<span class="r">3.4 MB · 2 d</span></div>
+        <div><span class="n">11</span>{{file-text}}LICENSE<span class="r">1.1 kB · 4 mo</span></div>
+        <div><span class="n">12</span>{{file-text}}設計メモ.md<span class="r">6.0 kB · 1 d</span></div>
+        <div><span class="n">13</span>{{file}}trace.bin<span class="r">880 kB · 1 h</span></div>
+      </div>
+    </div>
+    <div class="v split" style="flex:1.4">
+      <div class="whead">{{@claude:14}}<b>miniphant</b><span class="what">crates/mphantd/src/link.rs</span></div>
+      <div class="text">
+        <div><span class="n">208</span>impl Link {</div>
+        <div><span class="n">209</span>    /// Ends the link: tells the device first, then closes the socket, so</div>
+        <div><span class="n">210</span>    /// that nothing is left half open when it comes back.</div>
+        <div><span class="n">211</span>    pub async fn hang_up(&amp;mut self) -> Result&lt;()> {</div>
+        <div><span class="n">212</span>        self.state = State::Ending;</div>
+        <div><span class="n">213</span>        self.device.close().await?;</div>
+        <div><span class="n">214</span>        if let Some(mut socket) = self.socket.take() {</div>
+        <div><span class="n">215</span>            socket.close(CloseCode::Normal).await?;</div>
+        <div><span class="n">216</span>        }</div>
+        <div><span class="n">217</span>        Ok(())</div>
+        <div><span class="n">218</span>    }</div>
+        <div><span class="n">219</span></div>
+        <div><span class="n">220</span>    /// Seconds until the next try: 1, 2, 4 and so on, at most 30.</div>
+        <div><span class="n">221</span>    fn wait(tries: u32) -> Duration {</div>
+        <div><span class="n">222</span>        Duration::from_secs((1 &lt;&lt; tries.min(5)).min(30))</div>
+        <div><span class="n">223</span>    }</div>
+        <div><span class="n">224</span>}</div>
+      </div>
+    </div>
+  </div>
+  <div class="statusline"><span class="mode">NORMAL</span><span>{{@claude:14}}<span class="fg">miniphant</span></span><span>{{folder:14}}crates/mphantd</span><span
+      class="grow"></span><span><i class="dot att"></i>1</span><span class="num">3:1</span><span>Top</span></div>
+</div>

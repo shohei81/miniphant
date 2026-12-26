@@ -1,0 +1,17 @@
+# What `just advisories` holds the crates of both workspaces against.
+[graph]
+targets = [
+    "aarch64-apple-darwin",
+    "aarch64-apple-ios",
+    "aarch64-linux-android",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-linux-android",
+    "x86_64-unknown-linux-gnu",
+]
+
+[advisories]
+# Vulnerabilities always fail. A crate without a maintainer fails only when
+# we chose it ourselves.
+unmaintained = "workspace"
+# A version taken back by its author is worth a look, but no vulnerability.
+yanked = "warn"

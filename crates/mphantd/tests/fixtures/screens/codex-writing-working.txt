@@ -1,0 +1,39 @@
+# codex-cli 0.178.0: writes its answer to a prompt with a blank line
+reads Insert, input 25-29
+holds [null,{"about":["scripted default"],"activity":"Working 2s"}]
+cursor 26 2 bar faint
+alternate true
+title ⠏ hi | work
+bands 4=0 5=0 6=0 16=0 17=0 18=0 19=0 20=0 25=1 26=1 27=1
+writes nothing
+---
+
+  >_ OpenAI Codex (v0.178.0)
+     /private/tmp/mph-ht/work
+
+
+› hi
+
+
+• Hi there. This is bold.
+
+  1. one
+  2. two
+  3. three
+
+  Worked for <1s • 19:39
+
+
+› go slow
+
+  second part
+
+
+
+• Working (2s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  scripted default · /private/tmp/mph-ht/work · hi
+  ← for agents · ? for shortcuts                                  INSERT · ⚠ 1 warning · f2 to view

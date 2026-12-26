@@ -1,133 +1,271 @@
-//! Archives on their way between the hub and a device.
+//! Files between a device and the hub's machine: what a device puts there
+//! for an agent to read ([`Command::Upload`]), and what it fetches
+//! ([`Command::Download`]). Their bytes go over the connection as
+//! [`stream`] data.
 //!
-//! An archive is a file in `<home>/transfers/` while it travels: packed
-//! there before a device fetches it, collected there before it becomes a
-//! bot. It moves in pieces the device asks for or sends one at a time, so
-//! the hub holds one piece in memory, and everything else on the connection
-//! goes on between two pieces. A connection has one transfer; its file goes
-//! when the transfer does.
+//! [`Command::Upload`]: mphant_protocol::Command::Upload
+//! [`Command::Download`]: mphant_protocol::Command::Download
+//! [`stream`]: mphant_protocol::stream
 
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
-use anyhow::{Context, Result, bail, ensure};
-use mphant_protocol::TRANSFER_CHUNK_BYTES;
+use anyhow::{Context, Result, bail};
+use mphant_protocol::stream::{MAX_DATA, WINDOW};
+use mphant_protocol::{MAX_TRANSFER_BYTES, hex};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::store;
+use crate::worktree::Reader;
 
-fn dir(home: &Path) -> PathBuf {
-    home.join("transfers")
+/// How long an upload stays.
+const KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// How often uploads that stayed long enough are looked for.
+const SWEEP: Duration = Duration::from_secs(60 * 60);
+
+fn folder(home: &Path) -> PathBuf {
+    home.join("uploads")
 }
 
-/// Removes what transfers left behind when the hub last stopped.
-pub(crate) fn sweep(home: &Path) {
-    let _ = fs::remove_dir_all(dir(home));
-}
-
-pub(crate) struct Transfer {
-    pub(crate) id: u64,
-    path: PathBuf,
+/// A file arriving from a device. Dropped before it is whole, it is gone.
+pub(crate) struct Upload {
+    /// The request to answer once it is whole.
+    pub id: u64,
     file: File,
-    /// The size of the whole archive.
-    pub(crate) bytes: u64,
-    /// How much of it the device has sent; `None` for one the hub made.
-    arrived: Option<u64>,
+    /// Where it is written, and where it goes once whole.
+    part: PathBuf,
+    path: PathBuf,
+    left: u64,
 }
 
-impl Transfer {
-    fn create(home: &Path, id: u64, bytes: u64, arrived: Option<u64>) -> Result<Self> {
-        let dir = dir(home);
-        store::create_private_dir(&dir)?;
-        let path = dir.join(format!("{}-{id}.zip", std::process::id()));
-        let file = fs::OpenOptions::new()
-            .read(true)
+impl Upload {
+    pub(crate) fn start(home: &Path, id: u64, name: &str, size: u64) -> Result<Self> {
+        if size > MAX_TRANSFER_BYTES {
+            bail!("a file has at most {} MiB", MAX_TRANSFER_BYTES >> 20);
+        }
+        let folder = folder(home);
+        store::create_private_dir(&folder)?;
+        let mut random = [0u8; 8];
+        getrandom::fill(&mut random).context("no system randomness")?;
+        let name = format!("{}{}", hex::encode(&random), extension(name));
+        let part = folder.join(format!(".{name}"));
+        let file = File::options()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(&path)
-            .with_context(|| format!("cannot create {}", path.display()))?;
+            .open(&part)
+            .with_context(|| format!("cannot create {}", part.display()))?;
         Ok(Self {
             id,
-            path,
             file,
-            bytes,
-            arrived,
+            part,
+            path: folder.join(name),
+            left: size,
         })
     }
 
-    /// An archive the hub is about to write into [`file`](Self::file).
-    pub(crate) fn outgoing(home: &Path, id: u64) -> Result<Self> {
-        Self::create(home, id, 0, None)
+    /// Takes the next bytes of the file.
+    pub(crate) fn take(&mut self, bytes: &[u8]) -> Result<()> {
+        self.left = self
+            .left
+            .checked_sub(bytes.len() as u64)
+            .context("the file is larger than announced")?;
+        self.file
+            .write_all(bytes)
+            .context("cannot write the file on the hub's machine")
     }
 
-    /// An archive of `bytes` bytes a device is about to send.
-    pub(crate) fn incoming(home: &Path, id: u64, bytes: u64) -> Result<Self> {
-        Self::create(home, id, bytes, Some(0))
+    pub(crate) fn whole(&self) -> bool {
+        self.left == 0
     }
 
-    pub(crate) fn file(&mut self) -> &mut File {
-        &mut self.file
-    }
-
-    /// A directory next to the archive, for what is unpacked from it.
-    pub(crate) fn beside(&self, extension: &str) -> PathBuf {
-        self.path.with_extension(extension)
-    }
-
-    /// Ends the writing of an archive the hub made.
-    pub(crate) fn seal(&mut self) -> Result<()> {
-        self.bytes = self.file.metadata()?.len();
-        Ok(())
-    }
-
-    /// The piece of a download that starts at `offset`.
-    pub(crate) fn piece(&mut self, offset: u64) -> Result<Vec<u8>> {
-        ensure!(self.arrived.is_none(), "an upload cannot be read back");
-        ensure!(
-            offset < self.bytes,
-            "the archive ends at {} bytes",
-            self.bytes
-        );
-        let len = (self.bytes - offset).min(TRANSFER_CHUNK_BYTES as u64) as usize;
-        let mut piece = vec![0; len];
-        self.file.seek(SeekFrom::Start(offset))?;
-        self.file.read_exact(&mut piece)?;
-        Ok(piece)
-    }
-
-    /// Adds the next piece of an upload.
-    pub(crate) fn take(&mut self, piece: &[u8]) -> Result<()> {
-        let Some(arrived) = &mut self.arrived else {
-            bail!("nothing can be added to a download");
-        };
-        ensure!(
-            !piece.is_empty() && piece.len() <= TRANSFER_CHUNK_BYTES,
-            "a piece has 1 to {TRANSFER_CHUNK_BYTES} bytes"
-        );
-        ensure!(
-            piece.len() as u64 <= self.bytes - *arrived,
-            "that is more than the {} bytes announced",
-            self.bytes
-        );
-        self.file.write_all(piece)?;
-        *arrived += piece.len() as u64;
-        Ok(())
-    }
-
-    /// Fails unless every announced byte of an upload has arrived.
-    pub(crate) fn whole(&self) -> Result<()> {
-        match self.arrived {
-            Some(arrived) if arrived == self.bytes => Ok(()),
-            Some(arrived) => bail!("only {arrived} of {} bytes have arrived", self.bytes),
-            None => bail!("a download cannot be imported"),
-        }
+    /// Puts the whole file in its place and says where that is.
+    pub(crate) fn finish(self) -> Result<String> {
+        fs::rename(&self.part, &self.path)
+            .with_context(|| format!("cannot create {}", self.path.display()))?;
+        self.path
+            .to_str()
+            .map(str::to_owned)
+            .context("the hub's folder has a name that is not text")
     }
 }
 
-impl Drop for Transfer {
+impl Drop for Upload {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        // Nothing is there any more once it is in its place.
+        let _ = fs::remove_file(&self.part);
+    }
+}
+
+/// The extension of the device's `name`, with its dot, by which an agent
+/// tells what a file is; none when it has none or an odd one.
+fn extension(name: &str) -> String {
+    Path::new(name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .filter(|e| e.len() <= 16 && e.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .map(|e| format!(".{}", e.to_ascii_lowercase()))
+        .unwrap_or_default()
+}
+
+/// Deletes the uploads that are older than [`KEPT`] at `now`.
+fn sweep(home: &Path, now: SystemTime) -> std::io::Result<()> {
+    let entries = match fs::read_dir(folder(home)) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        let old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > KEPT));
+        if old {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Deletes old uploads for as long as the hub runs.
+pub(crate) async fn sweep_forever(home: PathBuf) {
+    loop {
+        if let Err(e) = sweep(&home, SystemTime::now()) {
+            eprintln!("mphd: cannot delete old uploads: {e}");
+        }
+        tokio::time::sleep(SWEEP).await;
+    }
+}
+
+/// A file on its way to a device.
+pub(crate) struct Download {
+    bytes: Vec<u8>,
+    sent: usize,
+    /// What the device has room for.
+    credit: u64,
+    /// Its part of what is held for the device.
+    _room: Room,
+}
+
+/// How much of files is held for a device that it did not take yet, in MiB. The next file is read once there is room.
+pub(crate) const HELD: usize = 2 * MOST;
+const MOST: usize = (MAX_TRANSFER_BYTES >> 20) as usize;
+
+/// Room for one file, given back when it is dropped.
+pub(crate) type Room = OwnedSemaphorePermit;
+
+/// Room for the largest file; [`Download::new`] gives back what is too much.
+pub(crate) async fn room(held: Arc<Semaphore>) -> Result<Room> {
+    Ok(held.acquire_many_owned(MOST as u32).await?)
+}
+
+impl Download {
+    pub(crate) fn new(bytes: Vec<u8>, mut room: Room) -> Self {
+        let needed = bytes.len().div_ceil(1 << 20).max(1);
+        drop(room.split(room.num_permits().saturating_sub(needed)));
+        Self {
+            _room: room,
+            bytes,
+            sent: 0,
+            credit: WINDOW.into(),
+        }
+    }
+
+    pub(crate) fn credit(&mut self, bytes: u32) {
+        self.credit = self.credit.saturating_add(bytes.into());
+    }
+
+    /// The next bytes to send; `None` while the device has no room.
+    pub(crate) fn next(&mut self) -> Option<&[u8]> {
+        let size = (self.bytes.len() - self.sent)
+            .min(MAX_DATA)
+            .min(usize::try_from(self.credit).unwrap_or(usize::MAX));
+        if size == 0 {
+            return None;
+        }
+        let from = self.sent;
+        self.sent += size;
+        self.credit -= size as u64;
+        Some(&self.bytes[from..self.sent])
+    }
+
+    pub(crate) fn size(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    pub(crate) fn done(&self) -> bool {
+        self.sent == self.bytes.len()
+    }
+}
+
+/// Reads the file `path` for a device: one inside the session's folder
+/// `cwd`, or, when it is absolute, any the device may read.
+pub(crate) fn read(reader: &Reader, cwd: &str, path: &str) -> Result<Vec<u8>> {
+    let file = if Path::new(path).is_absolute() {
+        reader.anywhere(path)?
+    } else {
+        reader.path(cwd, path)?
+    };
+    let meta = fs::metadata(&file).with_context(|| format!("cannot read `{path}`"))?;
+    if !meta.is_file() {
+        bail!("`{path}` is not a file");
+    }
+    let mut bytes = Vec::with_capacity(meta.len().min(MAX_TRANSFER_BYTES) as usize);
+    File::open(&file)
+        .and_then(|file| file.take(MAX_TRANSFER_BYTES + 1).read_to_end(&mut bytes))
+        .with_context(|| format!("cannot read `{path}`"))?;
+    if bytes.len() as u64 > MAX_TRANSFER_BYTES {
+        bail!("`{path}` is larger than {} MiB", MAX_TRANSFER_BYTES >> 20);
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn home(test: &str) -> PathBuf {
+        let home =
+            std::env::temp_dir().join(format!("mphantd-transfer-{test}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        home
+    }
+
+    #[test]
+    fn uploads_are_deleted_after_a_week() {
+        let home = home("sweep");
+        // Nothing was ever uploaded.
+        sweep(&home, SystemTime::now()).unwrap();
+        let mut upload = Upload::start(&home, 1, "photo.JPG", 2).unwrap();
+        upload.take(b"hi").unwrap();
+        let path = PathBuf::from(upload.finish().unwrap());
+        assert_eq!(path.extension().unwrap(), "jpg");
+
+        let day = Duration::from_secs(24 * 60 * 60);
+        sweep(&home, SystemTime::now() + 6 * day).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"hi");
+        sweep(&home, SystemTime::now() + 8 * day).unwrap();
+        assert!(!path.exists());
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn an_uploads_name_leaves_only_a_plain_extension() {
+        for (name, kept) in [
+            ("a.png", ".png"),
+            ("../../etc/passwd", ""),
+            ("x.$(reboot)", ""),
+            ("notes.tar.gz", ".gz"),
+            ("photo", ""),
+            (".profile", ""),
+        ] {
+            assert_eq!(extension(name), kept, "{name}");
+        }
     }
 }

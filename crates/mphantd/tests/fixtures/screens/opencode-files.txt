@@ -1,0 +1,37 @@
+# opencode 1.19.0: the menu of files under @
+reads Plain, input 11-19 open
+holds [null,{"text":"@n","about":["Build","Scripted Local"]}]
+cursor 15 18 block
+alternate true
+title OpenCode
+---
+
+
+
+
+
+
+
+
+                                                                ▄
+                               █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█
+                               █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀
+             ┃ /                                                                       ┃
+             ┃ made.txt                                                                ┃
+             ┃ notes.txt                                                               ┃
+             ┃
+             ┃  @n
+             ┃
+             ┃  Build · Scripted Local
+             ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                                             tab agents  ctrl+p commands
+
+
+
+                    ● Tip Run opencode debug config to troubleshoot configuration
+
+
+
+
+  /private/tmp/mph-ht/work:main                                                             1.19.0
+

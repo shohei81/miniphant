@@ -31,7 +31,7 @@ final class Updates {
 
     @ObservationIgnored private let defaults = UserDefaults.standard
 
-    private static let repository = "https://github.com/shohei81/miniphant"
+    static let repository = URL(string: "https://github.com/shohei81/miniphant")!
     /// The newest releases first, pre-releases included; drafts are not shown
     /// to an app that does not sign in.
     private static let releases =
@@ -83,7 +83,8 @@ final class Updates {
             // Only a page of this project's releases is ever opened,
             // whatever the answer says.
             if let newer = Self.offer(from: releases, to: version),
-                newer.htmlUrl.absoluteString.hasPrefix("\(Self.repository)/releases/")
+                newer.htmlUrl.absoluteString.hasPrefix(
+                    "\(Self.repository.absoluteString)/releases/")
             {
                 state = .available(version: newer.version, page: newer.htmlUrl)
             } else {

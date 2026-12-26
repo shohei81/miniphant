@@ -1,28 +1,108 @@
 //! The settings: a sheet over the window, on a scrim, with the pages at the
-//! left and the chosen page at the right. The close button, Esc and Ctrl+W
-//! close it; the window under it stays as it was, and the settings open
-//! again on the page they were left on.
+//! left and the chosen page at the right. Esc and the close button close it;
+//! the window under it stays as it was. Keys and sounds are the
+//! configuration file's, which is opened from here.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::glib;
-use mphant_protocol::{Command, EngineChoice, EngineKind, ServerMessage, VoiceSettings};
 
 use crate::app::{App, SettingsPage};
-use crate::model::{ConnState, MachineId, Theme};
-use crate::widgets::{self, Pill};
-use crate::{localhub, sheets};
+use crate::desk::icon::{self, Icon};
+use crate::desk::set_class;
+use crate::l10n::tr;
+use crate::localhub::{Choice, Relay};
+use crate::model::{self, ConnState, Theme};
+use crate::widgets::{self, MenuItem, Pill};
+use crate::{config, localhub, sidebar};
+use mphant_protocol::login;
+use mphant_protocol::{DeviceInfo, DeviceKind};
+
+/// What a page is drawn from; it is drawn again only when that changed, so
+/// the keyboard stays where it is.
+#[derive(Debug, Clone, PartialEq)]
+struct Look {
+    page: SettingsPage,
+    theme: Theme,
+    /// The configuration file says the theme.
+    theme_set: bool,
+    /// The user's terminal has colours of its own; whether they are left
+    /// aside.
+    own_colors: Option<bool>,
+    machines: Vec<Paired>,
+    problems: Vec<String>,
+    /// Other computers on the network do not see this one.
+    hidden: bool,
+    keys: [String; 2],
+    relay: Option<Result<Relay, String>>,
+    /// Chosen, but not yet in use: it needs an address first.
+    picked: Option<Choice>,
+}
+
+/// A paired machine, as far as the settings show it.
+#[derive(Debug, Clone, PartialEq)]
+struct Paired {
+    id: String,
+    name: String,
+    way: &'static str,
+    local: bool,
+    control: bool,
+    state: ConnState,
+    no_answer: String,
+    sessions: usize,
+    devices: Vec<DeviceInfo>,
+}
+
+/// A device, on every machine that knows one of its name and kind: hubs tell
+/// each other nothing of theirs.
+#[derive(Debug, Clone, PartialEq)]
+struct Known {
+    device: DeviceInfo,
+    /// The machines' ids and names.
+    on: Vec<(String, String)>,
+}
+
+fn known(machines: &[Paired]) -> Vec<Known> {
+    let mut all: Vec<Known> = Vec::new();
+    for machine in machines {
+        let at = (machine.id.clone(), machine.name.clone());
+        // This app itself is no other device.
+        for device in machine.devices.iter().filter(|device| !device.this) {
+            let same = |k: &&mut Known| {
+                k.device.name == device.name
+                    && k.device.kind == device.kind
+                    && k.on.iter().all(|(id, _)| *id != machine.id)
+            };
+            match all.iter_mut().find(same) {
+                Some(known) => {
+                    known.on.push(at.clone());
+                    known.device.connected |= device.connected;
+                    known.device.control |= device.control;
+                    known.device.last_seen = known.device.last_seen.max(device.last_seen);
+                }
+                None => all.push(Known {
+                    device: device.clone(),
+                    on: vec![at.clone()],
+                }),
+            }
+        }
+    }
+    all
+}
 
 pub struct Settings {
     pub root: gtk::Box,
-    close: gtk::Button,
     nav: Vec<(SettingsPage, gtk::Button)>,
     title: gtk::Label,
     content: gtk::Box,
-    shown: Cell<Option<SettingsPage>>,
-    voice: RefCell<Option<(MachineId, Rc<VoiceForm>)>>,
+    shown: RefCell<Option<Look>>,
+    relay: RefCell<Option<Result<Relay, String>>>,
+    picked: Cell<Option<Choice>>,
+    /// The page the hubs or `mphd` were last asked for.
+    asked: Cell<Option<SettingsPage>>,
 }
 
 impl Settings {
@@ -31,19 +111,20 @@ impl Settings {
         root.add_css_class("scrim");
         root.set_hexpand(true);
         root.set_vexpand(true);
-        let sheet = widgets::vbox(0);
+        let sheet = widgets::hbox(0);
         sheet.add_css_class("settings-sheet");
         sheet.set_hexpand(true);
         sheet.set_vexpand(true);
-        let tall = adw::Clamp::new();
-        tall.set_orientation(gtk::Orientation::Vertical);
-        tall.set_maximum_size(660);
-        tall.set_tightening_threshold(660);
-        tall.set_child(Some(&sheet));
-        let wide = adw::Clamp::new();
-        wide.set_maximum_size(840);
-        wide.set_tightening_threshold(840);
-        wide.set_child(Some(&tall));
+        let clamp = |orientation, size, child: &gtk::Widget| {
+            let clamp = adw::Clamp::new();
+            clamp.set_orientation(orientation);
+            clamp.set_maximum_size(size);
+            clamp.set_tightening_threshold(size);
+            clamp.set_child(Some(child));
+            clamp
+        };
+        let tall = clamp(gtk::Orientation::Vertical, 660, sheet.upcast_ref());
+        let wide = clamp(gtk::Orientation::Horizontal, 840, tall.upcast_ref());
         wide.set_margin_top(24);
         wide.set_margin_bottom(24);
         wide.set_margin_start(24);
@@ -51,31 +132,18 @@ impl Settings {
         wide.set_vexpand(true);
         root.append(&wide);
 
-        let header = widgets::hbox(8);
-        header.add_css_class("settings-header");
-        let heading = widgets::label("Settings", &["settings-heading"]);
-        heading.set_accessible_role(gtk::AccessibleRole::Heading);
-        heading.set_hexpand(true);
-        header.append(&heading);
-        let close = widgets::icon_button("mph-close-symbolic", "Close settings");
-        close.set_action_name(Some("win.close-settings"));
-        header.append(&close);
-        sheet.append(&header);
-        let body = widgets::hbox(0);
-        body.set_vexpand(true);
-        sheet.append(&body);
-
-        let list = widgets::vbox(2);
+        let list = widgets::vbox(0);
         list.add_css_class("settings-list");
         list.set_size_request(208, -1);
         let mut nav = Vec::new();
         for page in SettingsPage::ALL {
-            let button = gtk::Button::with_label(page.title());
+            let content = widgets::hbox(10);
+            content.append(&Icon::new(page.icon(), icon::SMALL));
+            content.append(&widgets::label(page.title(), &["name"]));
+            let button = gtk::Button::new();
+            button.set_child(Some(&content));
             button.add_css_class("row");
-            if let Some(label) = button.child().and_downcast::<gtk::Label>() {
-                label.set_xalign(0.0);
-                label.add_css_class("body");
-            }
+            widgets::name(&button, page.title());
             let weak = Rc::downgrade(app);
             button.connect_clicked(move |_| {
                 if let Some(app) = weak.upgrade() {
@@ -85,32 +153,39 @@ impl Settings {
             list.append(&button);
             nav.push((page, button));
         }
-        body.append(&list);
+        sheet.append(&list);
 
-        let right = widgets::vbox(0);
-        right.set_hexpand(true);
         let column = widgets::vbox(20);
-        column.set_margin_start(20);
-        column.set_margin_end(24);
-        column.set_margin_bottom(24);
+        column.add_css_class("settings-page");
+        let top = widgets::hbox(8);
         let title = widgets::label("", &["title"]);
-        title.set_margin_start(4);
         title.set_accessible_role(gtk::AccessibleRole::Heading);
-        column.append(&title);
+        title.set_hexpand(true);
+        top.append(&title);
+        let close = widgets::icon_button("x", tr("Close settings", "設定を閉じる"));
+        close.set_action_name(Some("win.close-settings"));
+        top.append(&close);
+        column.append(&top);
         let content = widgets::vbox(24);
         column.append(&content);
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroller.set_hexpand(true);
         scroller.set_vexpand(true);
         scroller.set_child(Some(&column));
-        right.append(&scroller);
-        body.append(&right);
-        // Esc closes the settings, wherever in them the keyboard is.
+        sheet.append(&scroller);
+        // Esc closes the settings, wherever in them the keyboard is, unless
+        // a sheet lies over them.
         let keys = gtk::EventControllerKey::new();
         let weak = Rc::downgrade(app);
         keys.connect_key_pressed(move |_, key, _, _| {
+            let in_menu = |app: &Rc<App>| {
+                let on = gtk::prelude::GtkWindowExt::focus(&app.window);
+                on.is_some_and(|on| on.ancestor(gtk::Popover::static_type()).is_some())
+            };
             if key == gtk::gdk::Key::Escape
                 && let Some(app) = weak.upgrade()
+                && !in_menu(&app)
             {
                 app.close_settings();
                 return glib::Propagation::Stop;
@@ -121,672 +196,656 @@ impl Settings {
         root.add_controller(keys);
         Rc::new(Self {
             root,
-            close,
             nav,
             title,
             content,
-            shown: Cell::new(None),
-            voice: RefCell::new(None),
+            shown: RefCell::new(None),
+            relay: RefCell::new(None),
+            picked: Cell::new(None),
+            asked: Cell::new(None),
         })
     }
 
-    pub fn focus_close(&self) {
-        self.close.grab_focus();
+    /// The keyboard starts on the list of pages.
+    pub fn focus(&self) {
+        let shown = self.shown.borrow().as_ref().map(|look| look.page);
+        if let Some((_, button)) = self.nav.iter().find(|(page, _)| Some(*page) == shown) {
+            button.grab_focus();
+        }
     }
 
-    pub fn update(&self, app: &Rc<App>) {
-        let Some(page) = app.state.borrow().settings else {
+    /// Asks for what a page shows that nobody tells the app by itself.
+    fn ask(self: &Rc<Self>, app: &Rc<App>, page: SettingsPage) {
+        if self.asked.replace(Some(page)) == Some(page) {
             return;
-        };
-        for (item, button) in &self.nav {
-            if *item == page {
-                button.add_css_class("selected");
-            } else {
-                button.remove_css_class("selected");
-            }
         }
-        self.title.set_text(page.title());
-        let switched = self.shown.replace(Some(page)) != Some(page);
+        self.picked.set(None);
         match page {
-            SettingsPage::General => {
-                widgets::clear(&self.content);
-                self.general(app);
-            }
-            SettingsPage::Devices => {
-                widgets::clear(&self.content);
-                self.devices(app);
-            }
-            SettingsPage::Voice => self.voice_page(app, switched),
+            SettingsPage::Devices => app.load_all_devices(),
+            SettingsPage::Relay if localhub::mphd().is_some() => self.load_relay(app),
+            _ => {}
         }
     }
 
-    fn general(&self, app: &Rc<App>) {
-        let state = app.state.borrow();
-        self.content.append(&widgets::settings_section(
-            "Appearance",
-            &[theme_tiles(app, state.theme).upcast()],
-        ));
-
-        let mut rows: Vec<gtk::Widget> = Vec::new();
-        for machine in &state.machines {
-            let place = if machine.is_local() {
-                "This computer".to_owned()
-            } else {
-                machine
-                    .address
-                    .clone()
-                    .unwrap_or_else(|| "No pairing link".to_owned())
-            };
-            let detail = match &machine.state {
-                ConnState::Connected if machine.control => place,
-                ConnState::Connected => format!("{place} · read-only"),
-                ConnState::Connecting | ConnState::Retrying(_) => format!("{place} · offline"),
-                ConnState::Rejected | ConnState::LinkMissing(_) => {
-                    format!("{place} · must be paired again")
-                }
-                ConnState::Untrusted(_) => format!("{place} · not the hub it was paired with"),
-            };
-            let remove = widgets::small_pill("Remove", Pill::Normal);
-            remove.set_action_name(Some("win.remove-machine"));
-            remove.set_action_target_value(Some(&machine.id.to_variant()));
-            let controls = widgets::hbox(8);
-            // Not for this computer's own hub, which is reached directly.
-            if !machine.is_local() {
-                let check = widgets::small_pill("Check", Pill::Normal);
-                check.set_action_name(Some("win.check-machine"));
-                check.set_action_target_value(Some(&machine.id.to_variant()));
-                widgets::name(
-                    &check,
-                    &format!("Check the connection to {}", machine.name()),
-                );
-                controls.append(&check);
-                let relay = widgets::small_pill("Relay", Pill::Normal);
-                relay.set_action_name(Some("win.machine-relay"));
-                relay.set_action_target_value(Some(&machine.id.to_variant()));
-                widgets::name(&relay, &format!("Relay for {}", machine.name()));
-                controls.append(&relay);
-            }
-            controls.append(&remove);
-            let detail = match machine.relay.as_deref().or(machine.hub_relay.as_deref()) {
-                Some(relay) => format!("{detail} · relay {relay}"),
-                None => detail,
-            };
-            rows.push(widgets::settings_row(
-                &machine.name(),
-                &detail,
-                Some(controls.upcast_ref()),
-            ));
-        }
-        let add = widgets::small_pill("Add", Pill::Normal);
-        add.set_action_name(Some("win.add-machine"));
-        rows.push(widgets::settings_row(
-            "Add a machine",
-            "With the pairing link that “mphd pair” prints on it",
-            Some(add.upcast_ref()),
-        ));
-        self.content
-            .append(&widgets::settings_section("Machines", &rows));
+    fn load_relay(self: &Rc<Self>, app: &Rc<App>) {
+        let task = app.rt.spawn_blocking(localhub::relay);
+        self.takes_relay(app, task);
     }
 
-    fn devices(&self, app: &Rc<App>) {
-        let state = app.state.borrow();
-        let rows: Vec<gtk::Widget> = state
-            .machines
-            .iter()
-            .map(|machine| {
-                let pairing = match &machine.state {
-                    ConnState::Connected if machine.control => "Can control",
-                    ConnState::Connected => "Read-only",
-                    ConnState::Connecting | ConnState::Retrying(_) => "Not connected",
-                    ConnState::Rejected => "The hub no longer knows this device",
-                    ConnState::LinkMissing(_) => "The pairing link is missing from the keyring",
-                    ConnState::Untrusted(_) => "Not the hub it was paired with",
-                };
-                let again = widgets::small_pill("Pair again", Pill::Normal);
-                again.set_action_name(Some("win.pair-again"));
-                again.set_action_target_value(Some(&machine.id.to_variant()));
-                widgets::settings_row(&machine.name(), pairing, Some(again.upcast_ref()))
-            })
-            .collect();
-        if !rows.is_empty() {
-            self.content.append(&widgets::settings_section(
-                "This computer is paired with",
-                &rows,
-            ));
-        }
-        drop(state);
-        if localhub::mphd().is_some() {
-            self.content.append(&hub_devices(app));
-        }
-        let note = widgets::text(
-            "The devices of a hub on another machine are managed there: “mphd pair <name>” prints a pairing link for a new device, “mphd devices” lists the paired ones, and “mphd revoke <name>” removes one.",
-            &["detail"],
-        );
-        note.set_margin_start(4);
-        self.content.append(&note);
+    fn set_relay(self: &Rc<Self>, app: &Rc<App>, choice: Choice, url: String, token: String) {
+        let task = app.rt.spawn_blocking(move || {
+            localhub::set_relay(choice, &url, &token)?;
+            localhub::relay()
+        });
+        self.takes_relay(app, task);
     }
 
-    fn voice_page(&self, app: &Rc<App>, switched: bool) {
-        let state = app.state.borrow();
-        // The machine asked for, else the one in front of the user, else
-        // the first whose voice this device may change.
-        let machine = state
-            .voice_machine
-            .as_deref()
-            .and_then(|id| state.machine(id))
-            .or_else(|| state.selected_machine())
-            .or_else(|| state.machines.iter().find(|m| m.can_change_voice()))
-            .or_else(|| state.machines.first());
-        let Some(machine) = machine else {
-            drop(state);
-            widgets::clear(&self.content);
-            self.content
-                .append(&widgets::label("No machines yet", &["detail"]));
-            *self.voice.borrow_mut() = None;
-            return;
-        };
-        let id = machine.id.clone();
-        let same = self.voice.borrow().as_ref().is_some_and(|(m, _)| *m == id);
-        let machines: Vec<(String, String)> = state
-            .machines
-            .iter()
-            .map(|m| (m.id.clone(), m.name()))
-            .collect();
-        let for_call = state.voice_for_call;
-        drop(state);
-        if same && !switched {
-            let form = self
-                .voice
-                .borrow()
-                .as_ref()
-                .map(|(_, f)| f.clone())
-                .expect("checked");
-            form.update(app);
-            return;
-        }
-        widgets::clear(&self.content);
-        if machines.len() > 1 {
-            let names: Vec<String> = machines.iter().map(|(_, n)| n.clone()).collect();
-            let chosen = machines.iter().position(|(m, _)| *m == id).unwrap_or(0);
-            let select = widgets::select(&names, chosen);
-            let weak = Rc::downgrade(app);
-            select.connect_selected_notify(move |dropdown| {
-                if let Some(app) = weak.upgrade()
-                    && let Some((machine, _)) = machines.get(dropdown.selected() as usize)
-                {
-                    app.show_voice_settings(machine, false);
-                }
-            });
-            self.content.append(&widgets::settings_section(
-                "Machine",
-                &[widgets::settings_row(
-                    "Voice calls with bots on",
-                    "",
-                    Some(select.upcast_ref()),
-                )],
-            ));
-        }
-        let form = VoiceForm::new(app, &id, for_call);
-        self.content.append(&form.root);
-        *self.voice.borrow_mut() = Some((id, form));
-    }
-}
-
-/// The devices paired with the hub on this computer, pairing a phone with
-/// it, and revoking one.
-fn hub_devices(app: &Rc<App>) -> gtk::Box {
-    let section = widgets::vbox(8);
-    let heading = widgets::label("The hub on this computer", &["label"]);
-    heading.set_margin_start(4);
-    section.append(&heading);
-    let group = widgets::vbox(0);
-    group.add_css_class("group");
-    let pair = widgets::small_pill("Pair", Pill::Normal);
-    let weak = Rc::downgrade(app);
-    pair.connect_clicked(move |_| {
-        if let Some(app) = weak.upgrade() {
-            sheets::pair_phone(&app);
-        }
-    });
-    group.append(&widgets::settings_row(
-        "Pair a phone",
-        "Shows a code for the Android app. The phone must reach this computer, for example over Tailscale.",
-        Some(pair.upcast_ref()),
-    ));
-    section.append(&group);
-    let task = app.rt.spawn_blocking(localhub::devices);
-    let (weak, group) = (Rc::downgrade(app), group.clone());
-    glib::spawn_future_local(async move {
-        let devices = task.await.unwrap_or_else(|e| Err(e.to_string()));
-        let Some(app) = weak.upgrade() else { return };
-        match devices {
-            Ok(devices) => {
-                for device in devices.into_iter().filter(|d| !d.name.starts_with("bot:")) {
-                    let revoke = widgets::small_pill("Revoke", Pill::Normal);
-                    let (weak, name) = (Rc::downgrade(&app), device.name.clone());
-                    revoke.connect_clicked(move |_| {
-                        if let Some(app) = weak.upgrade() {
-                            sheets::revoke_device(&app, &name);
+    fn takes_relay(
+        self: &Rc<Self>,
+        app: &Rc<App>,
+        task: tokio::task::JoinHandle<Result<Relay, String>>,
+    ) {
+        let (weak, settings) = (Rc::downgrade(app), Rc::downgrade(self));
+        glib::spawn_future_local(async move {
+            let relay = task.await.unwrap_or_else(|e| Err(e.to_string()));
+            if let (Some(app), Some(settings)) = (weak.upgrade(), settings.upgrade()) {
+                let looks = relay.as_ref().is_ok_and(looks_for_relay);
+                settings.picked.set(None);
+                settings.relay.replace(Some(relay));
+                settings.update(&app);
+                if looks {
+                    let weak = weak.clone();
+                    glib::timeout_add_local_once(LOOK_AGAIN, move || {
+                        if let Some(app) = weak.upgrade()
+                            && settings.picked.get().is_none()
+                            && settings.asked.get() == Some(SettingsPage::Relay)
+                            && settings.root.parent().is_some()
+                        {
+                            settings.load_relay(&app);
                         }
                     });
-                    let access = if device.control {
-                        "Can control"
-                    } else {
-                        "Read-only"
-                    };
-                    group.append(&widgets::settings_row(
-                        &device.name,
-                        access,
-                        Some(revoke.upcast_ref()),
-                    ));
                 }
             }
-            Err(why) => group.append(&widgets::settings_row("Devices", &why, None)),
-        }
-    });
-    section
-}
-
-/// The providers a hub knows by name, each with a model and a voice of its
-/// own to start from.
-const KNOWN: [(&str, &str, &str); 2] = [
-    ("xai", "grok-voice-latest", "eve"),
-    ("openai", "gpt-realtime-2.1", "marin"),
-];
-
-/// The speech-to-speech model a machine's hub uses for voice calls.
-pub struct VoiceForm {
-    pub root: gtk::Box,
-    machine: MachineId,
-    for_call: bool,
-    provider: gtk::DropDown,
-    providers: RefCell<Vec<String>>,
-    model: gtk::Entry,
-    voice: gtk::Entry,
-    key_row: gtk::Widget,
-    key: gtk::PasswordEntry,
-    notes: gtk::Box,
-    spinner: gtk::Spinner,
-    turn_off: gtk::Button,
-    save: gtk::Button,
-    saved: RefCell<Option<VoiceSettings>>,
-    engines: RefCell<Vec<EngineChoice>>,
-    loading: Cell<bool>,
-    busy: Cell<bool>,
-    failure: RefCell<Option<String>>,
-}
-
-impl VoiceForm {
-    fn new(app: &Rc<App>, machine: &str, for_call: bool) -> Rc<Self> {
-        let root = widgets::vbox(12);
-        let provider = widgets::select(&[], 0);
-        let model = widgets::entry("The provider's name for it");
-        model.set_width_chars(28);
-        let voice = widgets::entry("The provider's name for it");
-        voice.set_width_chars(28);
-        let key = gtk::PasswordEntry::new();
-        key.set_show_peek_icon(true);
-        key.set_width_request(260);
-        let key_row = widgets::settings_row(
-            "API key",
-            "Goes to the hub's vault, not kept on this computer",
-            Some(key.upcast_ref()),
-        );
-        let rows = [
-            widgets::settings_row("Provider", "", Some(provider.upcast_ref())),
-            widgets::settings_row("Model", "", Some(model.upcast_ref())),
-            widgets::settings_row("Voice", "", Some(voice.upcast_ref())),
-            key_row.clone(),
-        ];
-        root.append(&widgets::settings_section("Speech-to-speech model", &rows));
-        let notes = widgets::vbox(6);
-        notes.set_margin_start(4);
-        root.append(&notes);
-        let buttons = widgets::hbox(8);
-        let spinner = widgets::spinner();
-        buttons.append(&spinner);
-        buttons.append(&widgets::spacer());
-        let turn_off = widgets::pill("Turn off", Pill::Normal);
-        turn_off.set_tooltip_text(Some("Choose no voice model; calls cannot be placed then"));
-        let save = widgets::pill("Save", Pill::Primary);
-        buttons.append(&turn_off);
-        buttons.append(&save);
-        root.append(&buttons);
-        let form = Rc::new(Self {
-            root,
-            machine: machine.to_owned(),
-            for_call,
-            provider,
-            providers: RefCell::new(Vec::new()),
-            model,
-            voice,
-            key_row,
-            key,
-            notes,
-            spinner,
-            turn_off,
-            save,
-            saved: RefCell::new(None),
-            engines: RefCell::new(Vec::new()),
-            loading: Cell::new(true),
-            busy: Cell::new(false),
-            failure: RefCell::new(None),
         });
-        // A provider's models and voices are its own.
-        let weak = Rc::downgrade(&form);
-        let app_weak = Rc::downgrade(app);
-        form.provider.connect_selected_notify(move |_| {
-            if let (Some(form), Some(app)) = (weak.upgrade(), app_weak.upgrade())
-                && !form.loading.get()
-            {
-                form.suggest();
-                form.update(&app);
-            }
-        });
-        for entry in [&form.model, &form.voice] {
-            let (weak, app_weak) = (Rc::downgrade(&form), Rc::downgrade(app));
-            entry.connect_changed(move |_| {
-                if let (Some(form), Some(app)) = (weak.upgrade(), app_weak.upgrade()) {
-                    form.update(&app);
-                }
-            });
-        }
-        let (weak, app_weak) = (Rc::downgrade(&form), Rc::downgrade(app));
-        form.key.connect_changed(move |_| {
-            if let (Some(form), Some(app)) = (weak.upgrade(), app_weak.upgrade()) {
-                form.update(&app);
-            }
-        });
-        let (weak, app_weak) = (Rc::downgrade(&form), Rc::downgrade(app));
-        form.save.connect_clicked(move |_| {
-            if let (Some(form), Some(app)) = (weak.upgrade(), app_weak.upgrade()) {
-                let edited = form.edited();
-                form.store(&app, Some(edited));
-            }
-        });
-        let (weak, app_weak) = (Rc::downgrade(&form), Rc::downgrade(app));
-        form.turn_off.connect_clicked(move |_| {
-            if let (Some(form), Some(app)) = (weak.upgrade(), app_weak.upgrade()) {
-                form.store(&app, None);
-            }
-        });
-        form.load(app);
-        form
     }
 
-    fn engine(&self) -> String {
-        self.providers
-            .borrow()
-            .get(self.provider.selected() as usize)
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    /// What the hub has, when it is a provider it does not know by name.
-    fn custom(&self) -> Option<VoiceSettings> {
-        self.saved
-            .borrow()
-            .clone()
-            .filter(|s| !KNOWN.iter().any(|(e, _, _)| *e == s.engine))
-    }
-
-    fn is_ready(&self) -> Option<bool> {
-        let engine = self.engine();
-        self.engines
-            .borrow()
-            .iter()
-            .find(|e| e.name == engine)
-            .map(|e| e.ready)
-    }
-
-    fn edited(&self) -> VoiceSettings {
-        if let Some(custom) = self.custom()
-            && custom.engine == self.engine()
-        {
-            return custom;
-        }
-        VoiceSettings {
-            engine: self.engine(),
-            model: self.model.text().trim().to_owned(),
-            voice: self.voice.text().trim().to_owned(),
-        }
-    }
-
-    fn suggest(&self) {
-        let engine = self.engine();
-        let saved = self.saved.borrow().clone().filter(|s| s.engine == engine);
-        let fitting = saved.map(|s| (s.model, s.voice)).or_else(|| {
-            KNOWN
-                .iter()
-                .find(|(e, _, _)| *e == engine)
-                .map(|(_, m, v)| (m.to_string(), v.to_string()))
-        });
-        if let Some((model, voice)) = fitting {
-            self.model.set_text(&model);
-            self.voice.set_text(&voice);
-        }
-        self.key.set_text("");
-    }
-
-    fn fill_providers(&self) {
-        let mut names: Vec<String> = KNOWN.iter().map(|(e, _, _)| e.to_string()).collect();
-        if let Some(custom) = self.custom() {
-            names.push(custom.engine);
-        }
-        let labels: Vec<String> = names
-            .iter()
-            .map(|n| {
-                let ready = self
-                    .engines
-                    .borrow()
+    pub fn update(self: &Rc<Self>, app: &Rc<App>) {
+        let look = {
+            let state = app.state.borrow();
+            let Some(page) = state.settings else { return };
+            Look {
+                page,
+                theme: app.theme(),
+                theme_set: app.theme() != state.theme,
+                own_colors: app.has_terminal_colors().then_some(state.own_colors),
+                machines: state
+                    .machines
                     .iter()
-                    .find(|e| &e.name == n)
-                    .map(|e| e.ready);
-                if ready == Some(false) {
-                    format!("{n} — needs an API key")
-                } else {
-                    n.clone()
-                }
-            })
-            .collect();
-        let strings: Vec<&str> = labels.iter().map(String::as_str).collect();
-        let chosen = self
-            .saved
-            .borrow()
-            .as_ref()
-            .and_then(|s| names.iter().position(|n| *n == s.engine))
-            .unwrap_or(0);
-        *self.providers.borrow_mut() = names;
-        self.provider
-            .set_model(Some(&gtk::StringList::new(&strings)));
-        self.provider.set_selected(chosen as u32);
-    }
-
-    fn load(self: &Rc<Self>, app: &Rc<App>) {
-        let can = app
-            .state
-            .borrow()
-            .machine(&self.machine)
-            .is_some_and(|m| m.can_change_voice());
-        if !can {
-            self.loading.set(false);
-            self.update(app);
+                    .map(|m| Paired {
+                        id: m.id.clone(),
+                        name: m.name(),
+                        way: m.way(),
+                        local: m.is_local(),
+                        control: m.control,
+                        state: m.state.clone(),
+                        no_answer: m.no_answer(),
+                        sessions: m.sessions.len(),
+                        devices: m.devices.clone().unwrap_or_default(),
+                    })
+                    .collect(),
+                problems: state.problems.clone(),
+                hidden: state.hidden,
+                keys: ["machine.add", "device.add"].map(|command| app.keys_of(command)),
+                relay: self.relay.borrow().clone(),
+                picked: self.picked.get(),
+            }
+        };
+        self.ask(app, look.page);
+        if self.shown.borrow().as_ref() == Some(&look) {
             return;
         }
-        self.loading.set(true);
-        self.update(app);
-        let weak = Rc::downgrade(self);
-        app.call(&self.machine, Command::Engines, move |app, answer| {
-            let Some(form) = weak.upgrade() else { return };
-            match answer {
-                Ok(ServerMessage::Engines { engines, .. }) => {
-                    *form.engines.borrow_mut() = engines
-                        .into_iter()
-                        .filter(|e| e.kind == EngineKind::Provider)
-                        .collect();
-                }
-                Ok(_) => {}
-                Err(why) => *form.failure.borrow_mut() = Some(why),
-            }
-            let weak = Rc::downgrade(&form);
-            app.call(&form.machine, Command::Voice, move |app, answer| {
-                let Some(form) = weak.upgrade() else { return };
-                match answer {
-                    Ok(ServerMessage::Voice { voice, .. }) => {
-                        *form.saved.borrow_mut() = voice.clone();
-                        form.fill_providers();
-                        match voice {
-                            Some(voice) => {
-                                form.model.set_text(&voice.model);
-                                form.voice.set_text(&voice.voice);
-                            }
-                            None => form.suggest(),
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(why) => *form.failure.borrow_mut() = Some(why),
-                }
-                form.loading.set(false);
-                form.update(app);
-            });
-        });
-    }
-
-    /// Stores a key typed here, then the choice; `None` turns voice off.
-    fn store(self: &Rc<Self>, app: &Rc<App>, choice: Option<VoiceSettings>) {
-        self.busy.set(true);
-        self.update(app);
-        let typed = self.key.text().trim().to_owned();
-        let weak = Rc::downgrade(self);
-        let set_voice = move |app: &Rc<App>, choice: Option<VoiceSettings>| {
-            let Some(form) = weak.upgrade() else { return };
-            let back = Rc::downgrade(&form);
-            app.call(
-                &form.machine,
-                Command::SetVoice { voice: choice },
-                move |app, answer| {
-                    let Some(form) = back.upgrade() else { return };
-                    form.busy.set(false);
-                    match answer {
-                        Ok(_) => {
-                            *form.failure.borrow_mut() = None;
-                            // What the hub has now, and whether its providers have keys.
-                            form.load(app);
-                        }
-                        Err(why) => {
-                            *form.failure.borrow_mut() = Some(why);
-                            form.update(app);
-                        }
-                    }
-                },
-            );
-        };
-        match choice {
-            Some(choice) if self.is_ready() == Some(false) && !typed.is_empty() => {
-                // The provider's key is the vault secret named like it.
-                let weak = Rc::downgrade(self);
-                let command = Command::SetSecret {
-                    name: choice.engine.clone(),
-                    secret: typed,
-                };
-                app.call(&self.machine, command, move |app, answer| {
-                    let Some(form) = weak.upgrade() else { return };
-                    match answer {
-                        Ok(_) => {
-                            form.key.set_text("");
-                            set_voice(app, Some(choice));
-                        }
-                        Err(why) => {
-                            form.busy.set(false);
-                            *form.failure.borrow_mut() = Some(why);
-                            form.update(app);
-                        }
-                    }
-                });
-            }
-            choice => set_voice(app, choice),
+        for (page, button) in &self.nav {
+            let on = *page == look.page;
+            set_class(button, "selected", on);
+            button.update_state(&[gtk::accessible::State::Selected(Some(on))]);
+        }
+        self.title.set_text(look.page.title());
+        let on = gtk::prelude::GtkWindowExt::focus(&app.window);
+        let loses_focus = on.is_some_and(|on| on.is_ancestor(&self.content));
+        widgets::clear(&self.content);
+        match look.page {
+            SettingsPage::General => self.general(app, &look),
+            SettingsPage::Machines => self.machines(app, &look),
+            SettingsPage::Devices => self.devices(app, &look),
+            SettingsPage::Relay => self.relay(app, &look),
+            SettingsPage::About => self.about(),
+        }
+        self.shown.replace(Some(look));
+        // It would go on to what lies behind the settings.
+        if loses_focus {
+            self.focus();
         }
     }
 
-    fn update(&self, app: &Rc<App>) {
-        let state = app.state.borrow();
-        let Some(machine) = state.machine(&self.machine) else {
-            return;
-        };
-        let can = machine.can_change_voice();
-        let custom = self.custom().filter(|c| c.engine == self.engine());
-        let enabled = can && !self.loading.get() && !self.busy.get();
-        self.provider.set_sensitive(enabled);
-        self.model.set_sensitive(enabled && custom.is_none());
-        self.voice.set_sensitive(enabled && custom.is_none());
-        self.key_row
-            .set_visible(custom.is_none() && self.is_ready() == Some(false));
-        self.spinner
-            .set_visible(can && (self.loading.get() || self.busy.get()));
-        let edited = self.edited();
-        let complete = !edited.model.is_empty() && !edited.voice.is_empty();
-        // Nothing is sent to the hub unless something here differs from what it has.
-        let changed =
-            Some(&edited) != self.saved.borrow().as_ref() || !self.key.text().trim().is_empty();
-        self.save.set_sensitive(enabled && complete && changed);
-        self.turn_off
-            .set_sensitive(enabled && self.saved.borrow().is_some());
-
-        widgets::clear(&self.notes);
-        if !can {
-            let why = if machine.connected() {
-                "This device is paired read-only".to_owned()
-            } else {
-                format!("“{}” is not connected", machine.name())
-            };
-            self.notes.append(&widgets::label(&why, &["detail"]));
-        } else if self.for_call && self.saved.borrow().is_none() && !self.loading.get() {
-            self.notes.append(&widgets::text(
-                "No voice model is chosen for this machine yet. Choose one to call its bots.",
-                &["body"],
-            ));
-        }
-        self.notes.append(&widgets::text(
-            "A voice call connects this computer's microphone and speaker to a speech-to-speech model. The hub holds the connection to the provider and keeps its key.",
-            &["detail"],
-        ));
-        if let Some(custom) = custom {
-            self.notes.append(&widgets::text(
-                &format!("“{}” was set up in the hub's voice.toml. Choosing another provider here replaces it.", custom.engine),
+    fn general(&self, app: &Rc<App>, look: &Look) {
+        let appearance = widgets::vbox(8);
+        appearance.append(&widgets::label(tr("Theme", "テーマ"), &["label"]));
+        let tiles = theme_tiles(app, look.theme);
+        tiles.set_sensitive(!look.theme_set);
+        appearance.append(&tiles);
+        if look.theme_set {
+            appearance.append(&widgets::text(
+                tr(
+                    "Set in the configuration file",
+                    "設定ファイルで指定されています",
+                ),
                 &["detail"],
             ));
         }
-        if let Some(why) = self.failure.borrow().as_deref() {
-            self.notes.append(&widgets::error_line(why));
+        self.content.append(&appearance);
+        if let Some(own) = look.own_colors {
+            let switch = gtk::Switch::new();
+            switch.set_active(!own);
+            let title = tr("Colours of my terminal", "ターミナルの配色を使う");
+            widgets::name(&switch, title);
+            let weak = Rc::downgrade(app);
+            switch.connect_active_notify(move |switch| {
+                if let Some(app) = weak.upgrade() {
+                    app.set_own_colors(!switch.is_active());
+                }
+            });
+            let row = widgets::settings_row(
+                "palette",
+                title,
+                tr(
+                    "From Ghostty's configuration; else Miniphant's own",
+                    "Ghosttyの設定から。オフにするとMiniphantの配色になります",
+                ),
+                Some(switch.upcast_ref()),
+            );
+            self.content
+                .append(&widgets::settings_section(tr("Colours", "配色"), &[row]));
+        }
+
+        let open = widgets::small_pill(tr("Open", "開く"), Pill::Normal);
+        widgets::name(
+            &open,
+            tr("Open the configuration file", "設定ファイルを開く"),
+        );
+        let weak = Rc::downgrade(app);
+        open.connect_clicked(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.open_config();
+            }
+        });
+        let mut rows = vec![widgets::settings_row(
+            "file-text",
+            tr("Keys, agents and sounds", "キー、エージェント、音"),
+            &config::path().to_string_lossy(),
+            Some(open.upcast_ref()),
+        )];
+        rows.extend(look.problems.iter().map(|problem| {
+            let row = widgets::hbox(12);
+            row.add_css_class("settings-row");
+            let icon = Icon::new("circle-alert", icon::LARGE);
+            icon.add_css_class("error");
+            row.append(&icon);
+            let line = widgets::error_line(problem);
+            line.set_hexpand(true);
+            row.append(&line);
+            row.upcast()
+        }));
+        self.content.append(&widgets::settings_section(
+            tr("Configuration file", "設定ファイル"),
+            &rows,
+        ));
+    }
+
+    fn machines(&self, app: &Rc<App>, look: &Look) {
+        let mut rows: Vec<gtk::Widget> = look.machines.iter().map(machine_row).collect();
+        rows.push(add_row(
+            app,
+            tr("Add a machine", "マシンを追加"),
+            "machine.add",
+            &look.keys[0],
+        ));
+        self.content.append(&widgets::settings_section(
+            tr("Your machines", "登録したマシン"),
+            &rows,
+        ));
+        if !look.machines.iter().any(|machine| machine.local) {
+            return;
+        }
+        let switch = gtk::Switch::new();
+        switch.set_active(!look.hidden);
+        let title = tr("Visible nearby", "近くのパソコンに表示");
+        widgets::name(&switch, title);
+        let weak = Rc::downgrade(app);
+        switch.connect_active_notify(move |switch| {
+            if let Some(app) = weak.upgrade() {
+                app.set_hidden(!switch.is_active());
+            }
+        });
+        let row = widgets::settings_row(
+            "radio",
+            title,
+            tr(
+                "Computers on the same network find it while Miniphant is open, and may ask to connect",
+                "Miniphantを開いているあいだ、同じネットワークのパソコンから見つけて接続を求められます",
+            ),
+            Some(switch.upcast_ref()),
+        );
+        self.content.append(&widgets::settings_section(
+            tr("This computer", "このパソコン"),
+            &[row],
+        ));
+    }
+
+    /// The relay of the hub on this computer. Which one another machine uses
+    /// is set there.
+    fn relay(self: &Rc<Self>, app: &Rc<App>, look: &Look) {
+        self.content.append(&widgets::text(
+            tr(
+                "Devices connect directly where they can. Where they cannot, from another network for example, a relay passes their data along. It is encrypted: no relay can read it.",
+                "デバイスは、できるかぎり直接つながります。別のネットワークなどで直接つながらないときは、中継サーバーがデータを受け渡します。暗号化されているため、中継サーバーは中身を読めません。",
+            ),
+            &["body", "detail"],
+        ));
+        let relay = match &look.relay {
+            Some(Ok(relay)) => relay,
+            Some(Err(why)) => return self.content.append(&widgets::error_line(why)),
+            None if localhub::mphd().is_none() => {
+                return self.content.append(&widgets::text(
+                    tr(
+                        "There is no hub on this computer. The relay of another machine is set there, with “mphd relay”.",
+                        "このパソコンにはハブがありません。ほかのマシンの中継は、そのマシンの「mphd relay」で設定します。",
+                    ),
+                    &["body"],
+                ));
+            }
+            None => {
+                let line = widgets::loading_line(tr("Asking the hub", "ハブに確認しています"));
+                return self.content.append(&line);
+            }
+        };
+        let chosen = look.picked.unwrap_or(relay.choice);
+        let group = widgets::vbox(0);
+        group.add_css_class("group");
+        group.set_accessible_role(gtk::AccessibleRole::RadioGroup);
+        for (choice, title, detail) in [
+            (
+                Choice::Public,
+                tr("Public", "公開の中継"),
+                tr(
+                    "Free, run by n0. It sees the addresses of your devices, when they talk and how much, never what.",
+                    "無料。n0が運営しています。デバイスのアドレスと、通信の時刻と量は見えますが、中身は見えません。",
+                ),
+            ),
+            (
+                Choice::Own,
+                tr("My own", "自分の中継"),
+                tr(
+                    "Only this one is used, and no public service is asked for the way",
+                    "この中継だけを使い、公開サービスには問い合わせません",
+                ),
+            ),
+            (
+                Choice::Off,
+                tr("Off", "使わない"),
+                tr(
+                    "Only direct ways. From some networks your devices will not reach this computer.",
+                    "直接の接続だけを使います。ネットワークによっては、このパソコンにつながりません。",
+                ),
+            ),
+        ] {
+            let mark = widgets::hbox(0);
+            mark.add_css_class("radio");
+            mark.set_valign(gtk::Align::Center);
+            set_class(&mark, "on", choice == chosen);
+            let lines = widgets::vbox(2);
+            lines.set_hexpand(true);
+            lines.set_valign(gtk::Align::Center);
+            lines.set_margin_top(8);
+            lines.set_margin_bottom(8);
+            for (text, class) in [(title, "body"), (detail, "detail")] {
+                let line = widgets::label(text, &[class]);
+                line.set_wrap(true);
+                lines.append(&line);
+            }
+            let content = widgets::hbox(12);
+            content.append(&mark);
+            content.append(&lines);
+            // All of the row chooses, not only its mark.
+            let button = gtk::Button::builder()
+                .accessible_role(gtk::AccessibleRole::Radio)
+                .child(&content)
+                .build();
+            button.add_css_class("settings-row");
+            button.add_css_class("choice");
+            widgets::name(&button, title);
+            let is_on = if choice == chosen {
+                gtk::AccessibleTristate::True
+            } else {
+                gtk::AccessibleTristate::False
+            };
+            button.update_state(&[gtk::accessible::State::Checked(is_on)]);
+            let (weak, settings) = (Rc::downgrade(app), Rc::downgrade(self));
+            button.connect_clicked(move |_| {
+                let (Some(app), Some(settings)) = (weak.upgrade(), settings.upgrade()) else {
+                    return;
+                };
+                if choice == chosen {
+                    return;
+                }
+                settings.picked.set(Some(choice));
+                if choice != Choice::Own {
+                    settings.set_relay(&app, choice, String::new(), String::new());
+                }
+                app.changed();
+            });
+            group.append(&button);
+            if choice == Choice::Own && chosen == Choice::Own {
+                group.append(&self.own_relay(app, relay));
+            }
+        }
+        let section = widgets::vbox(8);
+        let own = look.machines.iter().find(|machine| machine.local);
+        let name = own.map_or_else(
+            || tr("this computer", "このパソコン").to_owned(),
+            |machine| machine.name.clone(),
+        );
+        section.append(&widgets::label(
+            &tr(format!("Relay of {name}"), format!("{name}の中継")),
+            &["label"],
+        ));
+        section.append(&group);
+        if looks_for_relay(relay) {
+            section.append(&widgets::loading_line(tr("Connecting…", "接続中…")));
+        }
+        if let Some(problem) = &relay.problem {
+            section.append(&widgets::error_line(problem));
+        }
+        self.content.append(&section);
+    }
+
+    /// The address and the token of one's own relay.
+    fn own_relay(self: &Rc<Self>, app: &Rc<App>, relay: &Relay) -> gtk::Box {
+        let fields = widgets::vbox(6);
+        fields.add_css_class("own-relay");
+        let line = widgets::hbox(8);
+        let url = widgets::entry("https://relay.example.net");
+        url.set_text(relay.url.as_deref().unwrap_or_default());
+        url.set_hexpand(true);
+        widgets::name(&url, tr("Address of the relay", "中継のアドレス"));
+        line.append(&url);
+        let token = widgets::entry(if relay.token {
+            tr("Token, as before", "トークン（変更なし）")
+        } else {
+            tr("Token, if it has one", "トークン（あれば）")
+        });
+        token.set_visibility(false);
+        token.set_input_purpose(gtk::InputPurpose::Password);
+        token.set_width_chars(18);
+        widgets::name(&token, tr("Token", "トークン"));
+        line.append(&token);
+        let save = widgets::small_pill(tr("Save", "保存"), Pill::Normal);
+        line.append(&save);
+        fields.append(&line);
+        let error = widgets::error_line("");
+        error.set_visible(false);
+        fields.append(&error);
+        widgets::submits(&save, &[url.upcast_ref(), token.upcast_ref()]);
+        let (weak, settings) = (Rc::downgrade(app), Rc::downgrade(self));
+        save.connect_clicked(move |save| {
+            let secret = token.text();
+            let secret = secret.trim();
+            let wrong = match login::relay_url(&url.text()) {
+                None => Some(tr(
+                    "This is no address of a relay.",
+                    "中継のアドレスではありません。",
+                )),
+                Some(_) if !secret.is_empty() && !login::valid_token(secret) => Some(tr(
+                    "This is no token.",
+                    "トークンとして使えない文字があります。",
+                )),
+                Some(address) => {
+                    if let (Some(app), Some(settings)) = (weak.upgrade(), settings.upgrade()) {
+                        save.set_sensitive(false);
+                        settings.set_relay(&app, Choice::Own, address, secret.to_owned());
+                    }
+                    None
+                }
+            };
+            error.set_text(wrong.unwrap_or_default());
+            error.set_visible(wrong.is_some());
+        });
+        fields
+    }
+
+    fn about(&self) {
+        let open = |address: &'static str, title: &str| {
+            let button = widgets::small_pill(tr("Open", "開く"), Pill::Normal);
+            widgets::name(&button, title);
+            button.connect_clicked(move |button| {
+                let window = button.root().and_downcast::<gtk::Window>();
+                widgets::open_link(address, window.as_ref());
+            });
+            button
+        };
+        let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
+        let source = tr("Source code", "ソースコード");
+        let address = "https://github.com/shohei81/miniphant";
+        self.content.append(&widgets::settings_section(
+            "Miniphant",
+            &[
+                widgets::settings_row(
+                    "info",
+                    "Miniphant",
+                    tr(version, concat!("バージョン ", env!("CARGO_PKG_VERSION"))),
+                    None,
+                ),
+                widgets::settings_row(
+                    "code-xml",
+                    source,
+                    "github.com/shohei81/miniphant",
+                    Some(open(address, source).upcast_ref()),
+                ),
+            ],
+        ));
+        self.content.append(&widgets::settings_section(
+            tr("Licences", "ライセンス"),
+            &[
+                widgets::settings_row("scale", "Miniphant", "Apache-2.0", None),
+                widgets::settings_row(
+                    "palette",
+                    tr("Icons", "アイコン"),
+                    tr(
+                        "Lucide, under the ISC licence. The agents' marks belong to their owners.",
+                        "Lucide（ISCライセンス）。エージェントのマークはそれぞれの権利者のものです。",
+                    ),
+                    None,
+                ),
+            ],
+        ));
+    }
+
+    fn devices(&self, app: &Rc<App>, look: &Look) {
+        let mut rows: Vec<gtk::Widget> = known(&look.machines).iter().map(device_row).collect();
+        rows.push(add_row(
+            app,
+            tr("Add a phone or computer", "スマートフォンやパソコンを追加"),
+            "device.add",
+            &look.keys[1],
+        ));
+        self.content.append(&widgets::settings_section(
+            tr("What may reach your machines", "マシンに接続できるデバイス"),
+            &rows,
+        ));
+        let silent = |m: &&Paired| m.state != ConnState::Connected || !m.control;
+        let silent: Vec<&str> = look
+            .machines
+            .iter()
+            .filter(silent)
+            .map(|m| m.name.as_str())
+            .collect();
+        if !silent.is_empty() {
+            let names = silent.join(", ");
+            self.content.append(&widgets::text(
+                &tr(
+                    format!("Not listed, for they do not tell this computer now: the devices of {names}."),
+                    format!("{names}のデバイスは、現在確認できないため表示していません。"),
+                ),
+                &["detail"],
+            ));
         }
     }
 }
 
-/// Light, Dark and System as tiles, each with a small picture of the window
-/// in that theme; the chosen one pressed and outlined in ink.
+/// How long until the hub is asked again whether it has reached its relay.
+const LOOK_AGAIN: Duration = Duration::from_secs(4);
+
+/// The hub is not connected to its relay yet, and nothing is wrong so far.
+fn looks_for_relay(relay: &Relay) -> bool {
+    relay.connected == Some(false) && relay.problem.is_none()
+}
+
+/// The last row of a list, which adds one.
+fn add_row(app: &Rc<App>, title: &str, command: &'static str, keys: &str) -> gtk::Widget {
+    let content = widgets::hbox(12);
+    content.append(&Icon::new("plus", icon::LARGE));
+    let name = widgets::label(title, &["body"]);
+    name.set_hexpand(true);
+    content.append(&name);
+    if !keys.is_empty() {
+        content.append(&crate::desk::keys(keys));
+    }
+    let button = gtk::Button::builder().child(&content).build();
+    button.add_css_class("settings-row");
+    button.add_css_class("act");
+    widgets::name(&button, title);
+    let weak = Rc::downgrade(app);
+    button.connect_clicked(move |_| {
+        if let Some(app) = weak.upgrade() {
+            app.close_settings();
+            app.run(command);
+        }
+    });
+    button.upcast()
+}
+
+fn device_row(known: &Known) -> gtk::Widget {
+    let device = &known.device;
+    let names: Vec<&str> = known.on.iter().map(|(_, name)| name.as_str()).collect();
+    let names = names.join(", ");
+    let detail = if device.control {
+        names
+    } else {
+        tr(
+            format!("{names} · only watches"),
+            format!("{names} · 表示のみ"),
+        )
+    };
+    let controls = widgets::hbox(8);
+    let seen = if device.connected {
+        tr("Connected", "接続中").to_owned()
+    } else {
+        device.last_seen.map(model::day_of).unwrap_or_default()
+    };
+    controls.append(&widgets::label(&seen, &["detail"]));
+    let mut items = vec![MenuItem::new(
+        "pencil",
+        tr("Rename", "名前を変更"),
+        "win.rename-device",
+        &device.name,
+    )];
+    let several = known.on.len() > 1;
+    for (id, name) in &known.on {
+        let text = tr(format!("Remove from {name}"), format!("{name}から削除"));
+        let target = format!("{}\n{id}", device.name);
+        items.push(MenuItem::new("trash-2", text, "win.remove-device", target).danger());
+    }
+    if several {
+        let text = tr("Remove everywhere", "すべてのマシンから削除");
+        items.push(MenuItem::new("trash-2", text, "win.remove-device", &device.name).danger());
+    }
+    let says = tr(
+        format!("More for {}", device.name),
+        format!("{}の操作", device.name),
+    );
+    controls.append(&widgets::menu_button(&says, items));
+    let icon = match device.kind {
+        DeviceKind::Phone => "smartphone",
+        DeviceKind::Tablet => "tablet",
+        DeviceKind::Computer => "laptop",
+    };
+    widgets::settings_row(icon, &device.name, &detail, Some(controls.upcast_ref()))
+}
+
+fn machine_row(machine: &Paired) -> gtk::Widget {
+    let sessions = machine.sessions;
+    let detail = match &machine.state {
+        ConnState::Connected if machine.control => tr(
+            format!("{sessions} session{}", if sessions == 1 { "" } else { "s" }),
+            format!("{sessions}セッション"),
+        ),
+        ConnState::Connected => tr("Only watches", "表示のみ").to_owned(),
+        ConnState::Connecting => tr("Connecting…", "接続中…").to_owned(),
+        ConnState::Retrying => machine.no_answer.clone(),
+        ConnState::Outdated(why) => why.clone(),
+        ConnState::Rejected | ConnState::NoLogin(None) => tr(
+            "This computer has to be added there again",
+            "このパソコンをもう一度追加する必要があります",
+        )
+        .to_owned(),
+        ConnState::NoLogin(Some(why)) => why.clone(),
+        ConnState::SignIn => tr("It wants you to sign in", "サインインが必要です").to_owned(),
+        ConnState::Untrusted(_) => tr(
+            "Another hub answers there than the one that was added",
+            "追加したときとは別のハブが応答しています",
+        )
+        .to_owned(),
+    };
+    let controls = widgets::hbox(8);
+    if !machine.local && machine.state != ConnState::Connected {
+        let name = &machine.name;
+        let check = widgets::small_pill(tr("Check", "確認"), Pill::Normal);
+        check.set_action_name(Some("win.check-machine"));
+        check.set_action_target_value(Some(&machine.id.to_variant()));
+        widgets::name(
+            &check,
+            &tr(
+                format!("Check the connection to {name}"),
+                format!("{name}への接続を確認"),
+            ),
+        );
+        controls.append(&check);
+    }
+    controls.append(&widgets::label(machine.way, &["detail"]));
+    controls.append(&widgets::menu_button(
+        &tr(
+            format!("More for {}", machine.name),
+            format!("{}の操作", machine.name),
+        ),
+        sidebar::machine_menu(&machine.id, machine.local),
+    ));
+    let icon = if machine.local { "laptop" } else { "server" };
+    widgets::settings_row(icon, &machine.name, &detail, Some(controls.upcast_ref()))
+}
+
+/// System, Light and Dark as tiles, each with letters on its ground; the
+/// chosen one outlined.
 fn theme_tiles(app: &Rc<App>, chosen: Theme) -> gtk::Box {
     let tiles = widgets::hbox(8);
-    tiles.add_css_class("theme-tiles");
     tiles.set_homogeneous(true);
-    for (theme, title) in [
-        (Theme::Light, "Light"),
-        (Theme::Dark, "Dark"),
-        (Theme::System, "System"),
+    for (theme, title, class) in [
+        (Theme::System, tr("Automatic", "自動"), "system"),
+        (Theme::Light, tr("Light", "ライト"), "light"),
+        (Theme::Dark, tr("Dark", "ダーク"), "dark"),
     ] {
-        let face = widgets::vbox(8);
-        let picture = widgets::hbox(0);
-        picture.add_css_class("theme-preview");
-        picture.set_halign(gtk::Align::Center);
-        match theme {
-            Theme::System => {
-                picture.append(&window_picture("light"));
-                picture.append(&window_picture("dark"));
-                picture.add_css_class("halves");
-            }
-            Theme::Light => picture.append(&window_picture("light")),
-            Theme::Dark => picture.append(&window_picture("dark")),
-        }
-        face.append(&picture);
+        let face = widgets::vbox(6);
+        let letters = widgets::label("Aa", &["theme-face", class]);
+        letters.set_xalign(0.5);
+        face.append(&letters);
         let name = widgets::label(title, &["body"]);
         name.set_xalign(0.5);
         face.append(&name);
@@ -812,32 +871,43 @@ fn theme_tiles(app: &Rc<App>, chosen: Theme) -> gtk::Box {
     tiles
 }
 
-/// A window drawn small in `scheme` (`light` or `dark`): the sidebar, a
-/// message and the composer.
-fn window_picture(scheme: &str) -> gtk::Box {
-    let window = widgets::hbox(0);
-    window.add_css_class("mini-window");
-    window.add_css_class(scheme);
-    window.set_hexpand(true);
-    let sidebar = widgets::vbox(3);
-    sidebar.add_css_class("mini-sidebar");
-    for class in ["mini-row-on", "mini-row", "mini-row"] {
-        let row = widgets::vbox(0);
-        row.add_css_class(class);
-        sidebar.append(&row);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_device_of_several_machines_is_listed_once() {
+        let device = |name: &str, seen| DeviceInfo {
+            name: name.into(),
+            kind: DeviceKind::Phone,
+            platform: None,
+            control: true,
+            last_seen: Some(seen),
+            connected: false,
+            this: false,
+        };
+        let app = DeviceInfo {
+            this: true,
+            ..device("laptop", 9)
+        };
+        let machine = |id: &str, devices| Paired {
+            id: id.into(),
+            name: id.to_uppercase(),
+            way: "",
+            local: false,
+            control: true,
+            state: ConnState::Connected,
+            no_answer: String::new(),
+            sessions: 0,
+            devices,
+        };
+        let all = known(&[
+            machine("a", vec![app, device("iPhone", 1)]),
+            machine("b", vec![device("iPhone", 5), device("iPad", 2)]),
+        ]);
+        let on = |at: usize| -> Vec<&str> { all[at].on.iter().map(|(id, _)| &**id).collect() };
+        assert_eq!(all.len(), 2);
+        assert_eq!((on(0), on(1)), (vec!["a", "b"], vec!["b"]));
+        assert_eq!(all[0].device.last_seen, Some(5));
     }
-    window.append(&sidebar);
-    let centre = widgets::vbox(4);
-    centre.set_hexpand(true);
-    centre.set_valign(gtk::Align::End);
-    centre.add_css_class("mini-centre");
-    let bubble = widgets::vbox(0);
-    bubble.add_css_class("mini-bubble");
-    bubble.set_halign(gtk::Align::End);
-    centre.append(&bubble);
-    let composer = widgets::vbox(0);
-    composer.add_css_class("mini-composer");
-    centre.append(&composer);
-    window.append(&centre);
-    window
 }

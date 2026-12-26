@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Pairing links are credentials bound to this device's Keystore key; they
+<!-- Logins are credentials bound to this device's Keystore key; they
      must not leave it through cloud backup or device-to-device transfer. -->
 <data-extraction-rules>
     <cloud-backup>

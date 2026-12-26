@@ -9,16 +9,16 @@ mod common;
 use common::{Home, Step, start_fake_hub, welcome};
 use mphant_protocol::{Request, ServerMessage};
 
-/// What `mph bot stop ghost` prints against a hub that greets with
+/// What `mph usage` prints against a hub that greets with
 /// `greeting` and answers with `answer`.
-async fn stop_fails(
+async fn usage_fails(
     test: &str,
     greeting: fn() -> Vec<Step>,
     answer: fn(Request) -> Vec<Step>,
 ) -> String {
     let home = Home::new("broken", test);
     start_fake_hub(&home, greeting, answer).await;
-    home.failed(&["bot", "stop", "ghost"])
+    home.failed(&["usage"])
 }
 
 fn unreachable(request: Request) -> Vec<Step> {
@@ -27,19 +27,19 @@ fn unreachable(request: Request) -> Vec<Step> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_truncated_welcome_fails() {
-    let e = stop_fails(
+    let e = usage_fails(
         "truncated-welcome",
         || vec![Step::Send(r#"{"type":"welcome","control":tr"#.into())],
         unreachable,
     )
     .await;
-    assert!(e.starts_with("mph: hub at 127.0.0.1:"), "{e}");
+    assert!(e.starts_with("mph: the hub on this machine: "), "{e}");
     assert!(e.contains("unexpected data from the hub: "), "{e}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_welcome_missing_its_fields_fails() {
-    let e = stop_fails(
+    let e = usage_fails(
         "invalid-welcome",
         || vec![Step::Send(r#"{"type":"welcome","control":"yes"}"#.into())],
         unreachable,
@@ -50,9 +50,9 @@ async fn a_welcome_missing_its_fields_fails() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_greeting_other_than_a_welcome_fails() {
-    let e = stop_fails(
+    let e = usage_fails(
         "no-welcome",
-        || vec![Step::send(&ServerMessage::CallInterrupted)],
+        || vec![Step::send(&ServerMessage::AskEnded { ask: 1 })],
         unreachable,
     )
     .await;
@@ -61,7 +61,7 @@ async fn a_greeting_other_than_a_welcome_fails() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reply_before_any_request_fails() {
-    let e = stop_fails(
+    let e = usage_fails(
         "early-reply",
         || {
             vec![Step::send(&ServerMessage::Done {
@@ -80,13 +80,13 @@ async fn a_reply_before_any_request_fails() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hub_closing_before_its_welcome_fails() {
-    let e = stop_fails("closed-welcome", || vec![Step::HangUp], unreachable).await;
+    let e = usage_fails("closed-welcome", || vec![Step::HangUp], unreachable).await;
     assert!(e.contains("the hub closed the connection"), "{e}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reply_with_another_id_fails() {
-    let e = stop_fails(
+    let e = usage_fails(
         "mismatched-id",
         || vec![welcome()],
         |Request { id, .. }| {
@@ -103,7 +103,7 @@ async fn a_reply_with_another_id_fails() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_frame_that_is_not_json_fails() {
-    let e = stop_fails(
+    let e = usage_fails(
         "not-json",
         || vec![welcome()],
         |_| vec![Step::Send("{not json".into())],
@@ -114,7 +114,7 @@ async fn a_frame_that_is_not_json_fails() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_frame_of_an_unknown_type_fails() {
-    let e = stop_fails(
+    let e = usage_fails(
         "unknown-type",
         || vec![welcome()],
         |Request { id, .. }| vec![Step::Send(format!(r#"{{"type":"surprise","id":{id}}}"#))],
@@ -125,7 +125,7 @@ async fn a_frame_of_an_unknown_type_fails() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_close_while_a_request_waits_fails_with_its_reason() {
-    let e = stop_fails(
+    let e = usage_fails(
         "closed",
         || vec![welcome()],
         |_| vec![Step::Close("hub shutting down")],
@@ -137,6 +137,6 @@ async fn a_close_while_a_request_waits_fails_with_its_reason() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dropped_connection_while_a_request_waits_fails() {
-    let e = stop_fails("dropped", || vec![welcome()], |_| vec![Step::HangUp]).await;
+    let e = usage_fails("dropped", || vec![welcome()], |_| vec![Step::HangUp]).await;
     assert!(e.starts_with("mph: the hub closed the connection"), "{e}");
 }

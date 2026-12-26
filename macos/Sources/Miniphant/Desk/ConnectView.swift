@@ -1,0 +1,209 @@
+import MphantFFI
+import SwiftUI
+
+/// What stands in the picker *Add a machine* once a machine was picked and
+/// something is asked: the digits, a terminal, or why it did not work.
+struct ConnectView: View {
+    let connect: DeskConnect
+    let answer: (DeskConnectAnswer) -> Void
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        switch connect.state {
+        case .connecting:
+            EmptyView()
+        case .digits(let number, let allowed, let both, let confirmed):
+            digits(number, allowed: allowed, both: both, confirmed: confirmed)
+        case .needsTerminal(let line):
+            answers(
+                icon: .squareTerminal,
+                title: lang.t(
+                    "\(connect.name) wants you to sign in", "\(connect.name)へのサインインが必要です"),
+                text: lang.t(
+                    "Its password or a new host key has to be answered in a terminal. Miniphant goes on by itself afterwards.",
+                    "パスワードやホスト鍵の確認は、ターミナルで行います。終わると自動で接続を続けます。"),
+                line: line, yes: lang.t("Open a terminal", "ターミナルを開く"))
+        case .notInstalled(let line):
+            answers(
+                icon: .download,
+                title: lang.t(
+                    "There is no Miniphant on \(connect.name)", "\(connect.name)にMiniphantがありません"),
+                text: lang.t(
+                    "Install it there? This line runs in a terminal, where you can watch it.",
+                    "インストールしますか？次のコマンドをターミナルで実行します。"),
+                line: line, yes: lang.t("Install", "インストール"))
+        case .failed(let problem):
+            failed(problem)
+        }
+    }
+
+    private func digits(_ number: String, allowed: Bool, both: Bool, confirmed: Bool) -> some View {
+        VStack(spacing: Space.x12) {
+            Badge(icon: connect.icon)
+            Text(
+                allowed
+                    ? lang.t(
+                        "\(connect.name) allowed it. Does it show \(number)?",
+                        "\(connect.name)が許可しました。相手の画面にも\(number)と出ていますか？")
+                    : lang.t(
+                        "\(connect.name) shows the same number",
+                        "\(connect.name)にも同じ数字が出ています")
+            )
+            .text(.name, .semibold)
+            .multilineTextAlignment(.center)
+            Digits(number: number)
+            if allowed {
+                if both {
+                    Text(
+                        lang.t(
+                            "\(connect.name) also wants to type in the sessions of this computer.",
+                            "\(connect.name)は、このパソコンのセッションの操作も求めています。")
+                    )
+                    .text(.name)
+                    .foregroundStyle(theme.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                buttons(
+                    no: lang.t("Stop", "中止"), yes: lang.t("Connect", "接続"), both: both,
+                    busy: confirmed
+                )
+                .padding(.top, Space.x8)
+            } else {
+                Text(
+                    lang.t(
+                        "If it does, choose Allow there. If not, stop here.",
+                        "同じなら、相手の画面で許可してください。違うときは中止してください。")
+                )
+                .text(.name)
+                .foregroundStyle(theme.secondary)
+                HStack(spacing: Space.x8) {
+                    Spinner()
+                    Text(lang.t("Waiting for its answer", "相手の返事を待っています"))
+                    Spacer(minLength: 0)
+                    Button {
+                        answer(.stop)
+                    } label: {
+                        HStack(spacing: Space.x6) {
+                            KeyLabel(keys: "esc")
+                            Text(lang.t("Stop", "中止"))
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .font(TextStyle.detail.font())
+                .foregroundStyle(theme.secondary)
+                .frame(height: Space.x20)
+                .padding(.top, Space.x8)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, Space.x16)
+        .padding(.top, Space.x16)
+        .padding(.bottom, Space.x14)
+    }
+
+    /// `both`: letting the other machine in here, too, can be chosen.
+    private func buttons(no: String, yes: String, both: Bool = false, busy: Bool) -> some View {
+        HStack(spacing: Space.x8) {
+            Button {
+                answer(.stop)
+            } label: {
+                HStack(spacing: Space.x8) {
+                    Text(no)
+                    KeyLabel(keys: "esc")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.pill)
+            if both {
+                Button {
+                    answer(.goBothWays)
+                } label: {
+                    HStack(spacing: Space.x8) {
+                        Text(lang.t("Connect both ways", "双方向で接続"))
+                        KeyLabel(keys: "b")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.pill)
+                .disabled(busy)
+            }
+            Button {
+                answer(.go)
+            } label: {
+                HStack(spacing: Space.x8) {
+                    Text(yes)
+                    if busy { Spinner() } else { KeyText(keys: "⏎") }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.pill(.primary))
+            .disabled(busy)
+        }
+    }
+
+    private func answers(
+        icon: Glyph, title: String, text: String, line: String, yes: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: Space.x10) {
+            HStack(spacing: Space.x8) {
+                Icon(icon, size: Size.largeIcon).foregroundStyle(theme.secondary)
+                Text(title)
+                    .text(.name, .semibold)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            Text(text)
+                .text(.chat)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(line)
+                .mono()
+                .lineLimit(4)
+                .textSelection(.enabled)
+                .padding(.horizontal, Space.x12)
+                .padding(.vertical, Space.x8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.code, in: RoundedRectangle(cornerRadius: Radius.row))
+            VStack(spacing: 0) {
+                ChoiceRow(
+                    number: 1,
+                    choice: DeskCardChoice(label: yes, detail: nil, kind: .pick, writes: false),
+                    chosen: connect.chosen == 0
+                ) { answer(.go) }
+                ChoiceRow(
+                    number: 2,
+                    choice: DeskCardChoice(
+                        label: lang.t("Not now", "あとで"), detail: nil, kind: .pick, writes: false),
+                    chosen: connect.chosen == 1
+                ) { answer(.stop) }
+            }
+            .padding(.horizontal, -Space.x8)
+        }
+        .foregroundStyle(theme.ink)
+        .padding(.horizontal, Space.x16)
+        .padding(.top, Space.x8)
+        .padding(.bottom, Space.x14)
+    }
+
+    private func failed(_ problem: String) -> some View {
+        VStack(alignment: .leading, spacing: Space.x14) {
+            HStack(alignment: .top, spacing: Space.x8) {
+                Icon(.circleAlert, size: Size.largeIcon)
+                    .foregroundStyle(theme.danger)
+                    .frame(height: TextStyle.chat.lineHeight)
+                Text(problem)
+                    .text(.chat)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            buttons(no: lang.t("Not now", "あとで"), yes: lang.t("Try again", "もう一度試す"), busy: false)
+        }
+        .foregroundStyle(theme.ink)
+        .padding(.horizontal, Space.x16)
+        .padding(.top, Space.x8)
+        .padding(.bottom, Space.x14)
+    }
+}

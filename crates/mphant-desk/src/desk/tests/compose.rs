@@ -1,0 +1,1018 @@
+//! Writing to an agent under its conversation.
+
+use super::*;
+use crate::{
+    AgentCommand, AgentField, Block, Choice, Composer, InputArea, Popup, Question, QuestionKind,
+    Rows, Scroll,
+};
+
+/// The rows of a terminal of 30 in which an agent takes input.
+fn input(top: u32, bottom: u32, dialog: bool) -> Option<InputArea> {
+    Some(InputArea {
+        top,
+        bottom,
+        open: dialog,
+        dialog,
+    })
+}
+
+fn info(input: Option<InputArea>) -> TerminalInfo {
+    TerminalInfo {
+        typing: Typing::Plain,
+        cols: 100,
+        rows: 30,
+        input,
+        agent: Some(AgentField::default()),
+    }
+}
+
+impl App {
+    /// The conversation of session `1`, its field in Normal mode.
+    fn talk() -> Self {
+        let mut app = Self::on(mac("1"), Typing::Plain);
+        app.runs("agent.chat");
+        app.terminal(&mac("1"), info(input(26, 28, false)));
+        app
+    }
+
+    /// The same, writing.
+    fn writing() -> Self {
+        let mut app = Self::talk();
+        app.keys("i");
+        app
+    }
+
+    fn terminal(&mut self, session: &SessionRef, info: TerminalInfo) -> &[Effect] {
+        let response = self.desk.set_terminal(session, info);
+        self.take(response);
+        &self.effects
+    }
+
+    fn composer(&self) -> Composer {
+        self.window().composer.expect("there is a composer")
+    }
+
+    fn field(&self) -> String {
+        self.composer().text
+    }
+
+    /// The native field gets text at the cursor.
+    pub(super) fn writes(&mut self, text: &str) {
+        let composer = self.composer();
+        let at = composer.cursor as usize;
+        let mut all: Vec<char> = composer.text.chars().collect();
+        all.splice(at..at, text.chars());
+        let all: String = all.into_iter().collect();
+        let cursor = at + text.chars().count();
+        let response = self.desk.written(self.focus(), &all, cursor as u32);
+        self.take(response);
+    }
+
+    fn status(&mut self, status: Status) {
+        self.session(&mac("1"), |info| {
+            info.status = status;
+            true
+        });
+    }
+
+    fn offers(&self) -> Vec<String> {
+        let offers = self.composer().offers;
+        offers.map_or_else(Vec::new, |offers| {
+            offers.rows.into_iter().map(|row| row.text).collect()
+        })
+    }
+}
+
+fn send(text: &str) -> Effect {
+    Effect::Send {
+        session: mac("1"),
+        text: text.into(),
+    }
+}
+
+fn press(key: &str) -> Effect {
+    Effect::Press {
+        session: mac("1"),
+        keys: vec![key.into()],
+    }
+}
+
+fn question(seen: &str) -> Question {
+    let choice = |label: &str, keys: &[&str]| Choice {
+        label: label.into(),
+        keys: keys.iter().map(|key| (*key).into()).collect(),
+        ..Choice::default()
+    };
+    Question {
+        text: "Run cargo test?".into(),
+        choices: vec![choice("Yes", &["1"]), choice("No", &["down", "enter"])],
+        seen: seen.into(),
+        ..Question::default()
+    }
+}
+
+/// The agent asks something.
+fn asking() -> App {
+    let mut app = App::talk();
+    let effects = app.terminal(&mac("1"), info(input(20, 28, true)));
+    assert_eq!(effects, [Effect::AskQuestion(mac("1"))]);
+    app
+}
+
+#[test]
+fn a_message_is_written_and_sent() {
+    let mut app = App::talk();
+    assert_eq!(
+        (app.mode(), app.window().part),
+        (Mode::Normal, Part::Composer)
+    );
+    app.keys("ih");
+    assert_eq!(app.got(), "1: h", "text goes to the native field");
+    assert_eq!(app.mode(), Mode::Insert);
+    app.writes("直して");
+    assert_eq!(app.keys("<S-CR>"), []);
+    app.writes("please");
+    assert_eq!(app.field(), "直して\nplease");
+    assert_eq!(app.keys("<CR>"), [send("直して\nplease")]);
+    assert_eq!((app.field().as_str(), app.mode()), ("", Mode::Insert));
+    assert_eq!(app.keys("<CR>"), []);
+
+    app.writes("again");
+    assert_eq!(app.keys("<Esc><CR>"), [send("again")]);
+    assert_eq!(app.mode(), Mode::Normal);
+}
+
+#[test]
+fn the_leader_works_at_once_after_escape() {
+    let mut app = App::writing();
+    app.writes("half a thought");
+    app.keys("<Esc><Space>fb");
+    assert_eq!(app.mode(), Mode::Pick);
+    assert_eq!(app.got(), "");
+    app.keys("<Esc><C-w>v");
+    assert_eq!(app.views(), ["1 chat", "empty*"]);
+}
+
+#[test]
+fn the_native_field_is_set_only_when_the_desk_changed_something() {
+    let mut app = App::writing();
+    let before = app.composer().revision;
+    app.writes("one two");
+    assert_eq!(app.composer().revision, before);
+    app.keys("<C-w>");
+    let composer = app.composer();
+    assert_eq!((composer.text.as_str(), composer.cursor), ("one ", 4));
+    assert!(composer.revision > before);
+    // A paste while the field does not edit.
+    app.keys("<Esc>");
+    let before = app.composer().revision;
+    let response = app.desk.written(1, "one 貼る ", 6);
+    app.take(response);
+    let composer = app.composer();
+    assert_eq!(
+        (composer.text.as_str(), composer.insert),
+        ("one 貼る ", false)
+    );
+    assert!(composer.revision > before);
+    app.keys("u");
+    assert_eq!(app.field(), "one ");
+}
+
+#[test]
+fn the_field_has_vims_commands() {
+    let mut app = App::writing();
+    app.writes("日本語 text here");
+    app.keys("<Esc>0dw");
+    assert_eq!(app.field(), "text here");
+    app.keys("d");
+    assert_eq!(app.shown().status.pending, "d");
+    app.keys("iw<Esc>");
+    assert_eq!(app.field(), " here");
+    app.keys("wv");
+    assert_eq!(app.mode(), Mode::Visual);
+    app.keys("e");
+    assert_eq!(app.composer().selected, Some((1, 5)));
+    app.keys("y");
+    assert_eq!(app.copied(), "here");
+    app.keys("V");
+    assert_eq!(app.mode(), Mode::VisualLine);
+    app.keys("<Esc>f<Space>");
+    assert_eq!(app.mode(), Mode::Normal, "the space was looked for");
+    app.keys("u.");
+    assert_eq!(app.got(), "");
+}
+
+#[test]
+fn the_messages_scroll_and_are_searched_from_the_field() {
+    let mut app = App::talk();
+    let block = |seq, text: &str| Block {
+        seq,
+        user: seq == 1,
+        text: text.into(),
+        ..Block::default()
+    };
+    app.desk
+        .set_blocks(&mac("1"), vec![block(1, "first"), block(2, "second")]);
+    let scroll = |by| Effect::Scroll { window: 1, by };
+    assert_eq!(app.keys("<C-u>"), [scroll(Scroll::HalfPages(-1))]);
+    app.keys("/");
+    app.types("first");
+    app.keys("<CR>");
+    assert_eq!(app.window().block, Some(1));
+    assert_eq!(app.window().part, Part::Composer);
+}
+
+#[test]
+fn what_was_sent_before_comes_back() {
+    let mut app = App::writing();
+    let said = Block {
+        seq: 1,
+        user: true,
+        text: "from another device".into(),
+        ..Block::default()
+    };
+    app.desk.set_blocks(&mac("1"), vec![said]);
+    for text in ["one", "two\nlines"] {
+        app.writes(text);
+        app.keys("<CR>");
+    }
+    app.writes("new");
+    app.keys("<Up>");
+    assert_eq!(app.field(), "two\nlines");
+    app.keys("<Up>");
+    assert_eq!(app.got(), "1: <Up>", "first within the text");
+    let response = app.desk.written(1, "two\nlines", 0);
+    app.take(response);
+    app.keys("<Up>");
+    assert_eq!(app.field(), "one");
+    app.keys("<C-p><C-p>");
+    assert_eq!(app.field(), "from another device");
+    app.keys("<C-n><C-n><C-n>");
+    assert_eq!(app.field(), "new", "what was being written");
+    app.keys("<Esc>k");
+    assert_eq!(app.field(), "two\nlines");
+    app.keys("j");
+    assert_eq!(app.field(), "new");
+    // Also after the app was closed.
+    let mut app = App::from(Desk::new(Some(&app.desk.save())));
+    assert_eq!(app.field(), "new");
+    app.keys("k");
+    assert_eq!(app.field(), "two\nlines");
+}
+
+#[test]
+fn control_c_empties_the_field_and_then_stops_the_agent() {
+    let mut app = App::writing();
+    app.status(Status::Working);
+    app.writes("no");
+    assert_eq!(app.keys("<C-c>"), []);
+    assert_eq!(app.field(), "");
+    assert!(app.composer().working);
+    assert_eq!(app.keys("<C-c>"), [Effect::Stop(mac("1"))]);
+    assert_eq!(app.keys("<Esc>"), []);
+    assert_eq!(app.keys("<Esc>"), [Effect::Stop(mac("1"))]);
+    assert_eq!(app.keys("d<Esc>"), [], "that only gave up `d`");
+    assert_eq!(
+        app.clicks(Click::Send { window: 1 }),
+        [Effect::Stop(mac("1"))]
+    );
+    app.status(Status::Idle);
+    assert_eq!(app.keys("<Esc>"), []);
+    assert_eq!(app.keys("<Space>as"), [Effect::Stop(mac("1"))]);
+}
+
+#[test]
+fn chords_no_field_uses_go_to_the_agent() {
+    let mut app = App::writing();
+    for (key, name) in [
+        ("<S-Tab>", "shift+tab"),
+        ("<C-o>", "ctrl+o"),
+        ("<C-t>", "ctrl+t"),
+        ("<C-r>", "ctrl+r"),
+        ("<A-p>", "alt+p"),
+        ("<A-S-p>", "alt+shift+p"),
+    ] {
+        assert_eq!(app.keys(key), [press(name)]);
+    }
+    assert_eq!(app.keys("<C-a>"), []);
+    assert_eq!(app.got(), "1: <C-a>");
+    app.keys("<Esc>");
+    assert_eq!(app.keys("<S-Tab>"), [press("shift+tab")]);
+}
+
+#[test]
+fn a_slash_offers_the_agents_own_commands() {
+    let mut app = App::writing();
+    app.writes("/");
+    assert_eq!(app.effects, [Effect::AskCommands(mac("1"))]);
+    assert_eq!(app.offers(), Vec::<String>::new());
+    let command = |name: &str| AgentCommand {
+        name: name.into(),
+        detail: format!("about {name}"),
+    };
+    let commands = ["/clear", "/model", "/mcp", "/memory"]
+        .map(command)
+        .to_vec();
+    app.desk.set_agent_commands(&mac("1"), commands);
+    assert_eq!(app.offers().len(), 4);
+    app.writes("mo");
+    assert_eq!(app.effects, [], "they are known");
+    assert_eq!(app.offers()[0], "/model");
+    let row = app.composer().offers.unwrap().rows[0].clone();
+    assert_eq!(
+        (row.detail.as_str(), &row.matched[..]),
+        ("about /model", &[1, 2][..])
+    );
+    assert_eq!(app.keys("<CR>"), [send("/model")]);
+
+    // With words after it.
+    app.writes("/m");
+    app.keys("<C-n><C-p><Tab>");
+    assert!(app.field().ends_with(' ') && app.field().starts_with("/m"));
+    assert_eq!(app.offers(), Vec::<String>::new());
+    app.keys("<C-u>");
+    app.writes("/unknown");
+    assert_eq!(app.keys("<CR>"), [send("/unknown")]);
+    // Not in the middle of a message.
+    app.writes("see /m");
+    assert_eq!(app.offers(), Vec::<String>::new());
+    app.keys("<Esc><Space>a/");
+    assert_eq!(app.message(), "Commands need an empty field");
+    app.keys("<C-c><Space>a/");
+    assert_eq!((app.field().as_str(), app.mode()), ("/", Mode::Insert));
+    assert_eq!(
+        app.clicks(Click::Offer {
+            window: 1,
+            index: 0
+        }),
+        [send("/clear")]
+    );
+}
+
+#[test]
+fn an_at_sign_offers_files() {
+    let mut app = App::writing();
+    app.writes("look at @ma");
+    assert_eq!(app.effects, []);
+    let find = Effect::Find {
+        ask: 1,
+        session: mac("1"),
+        text: false,
+        query: "ma".into(),
+    };
+    assert_eq!(app.waits(), [find]);
+    let found = |path: &str| Found {
+        path: path.into(),
+        line: None,
+        text: String::new(),
+    };
+    app.desk
+        .set_found(1, vec![found("src/main.rs"), found("Makefile")]);
+    assert_eq!(app.offers(), ["src/main.rs", "Makefile"]);
+    assert_eq!(app.keys("<Down><CR>"), []);
+    assert_eq!(app.field(), "look at @Makefile ");
+    app.writes("me@example");
+    assert_eq!(app.wait_ms, None, "that is no file");
+}
+
+#[test]
+fn files_go_along_with_the_message() {
+    let mut app = App::writing();
+    assert_eq!(app.keys("<Esc><Space>af"), [Effect::Attach { window: 1 }]);
+    assert_eq!(
+        app.clicks(Click::Attach { window: 1 }),
+        [Effect::Attach { window: 1 }]
+    );
+    app.desk.attached(1, "a.png", "/tmp/up/a.png");
+    app.desk.attached(1, "b.png", "/tmp/up/b.png");
+    assert_eq!(app.composer().attachments, ["a.png", "b.png"]);
+    app.clicks(Click::Detach {
+        window: 1,
+        index: 0,
+    });
+    app.keys("i");
+    app.writes("what is this?");
+    assert_eq!(app.keys("<CR>"), [send("/tmp/up/b.png\nwhat is this?")]);
+    assert_eq!(app.composer().attachments, Vec::<String>::new());
+}
+
+#[test]
+fn a_draft_stays_with_its_session() {
+    let mut app = App::writing();
+    app.writes("for one");
+    app.keys("<Esc>");
+    app.desk.chats.insert(mac("3"), true);
+    app.desk.open(mac("3"));
+    assert_eq!(app.field(), "");
+    app.desk.open(mac("1"));
+    assert_eq!(app.field(), "for one");
+    let app = App::from(Desk::new(Some(&app.desk.save())));
+    assert_eq!(app.field(), "for one");
+}
+
+#[test]
+fn a_message_that_was_not_sent_comes_back() {
+    let mut app = App::writing();
+    app.writes("important");
+    app.keys("<CR>");
+    app.desk.unsent(&mac("1"), "important", "the hub is gone");
+    assert_eq!(app.field(), "important");
+    assert_eq!(app.message(), "the hub is gone");
+    app.keys("<CR>");
+    app.writes("next");
+    app.desk.unsent(&mac("1"), "important", "the hub is gone");
+    assert_eq!(app.field(), "important\nnext");
+
+    let mut away = machines();
+    away[0].connected = false;
+    app.machines(away);
+    assert_eq!(app.keys("<CR>"), []);
+    assert_eq!(app.message(), "mac is not connected");
+    assert_eq!(app.field(), "important\nnext");
+}
+
+#[test]
+fn the_text_in_the_agents_own_field_moves_into_an_empty_composer() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    let mut said = info(input(26, 28, false));
+    said.agent.as_mut().unwrap().text = "begun there".into();
+    app.terminal(&mac("1"), said.clone());
+    app.runs("agent.chat");
+    assert_eq!(app.field(), "begun there");
+    app.keys("dd");
+    app.terminal(&mac("1"), said.clone());
+    assert_eq!(app.field(), "", "once");
+    app.keys("i");
+    app.writes("mine");
+    app.runs("agent.chat");
+    app.runs("agent.chat");
+    assert_eq!(app.field(), "mine");
+}
+
+#[test]
+fn an_agent_can_be_written_to_while_it_starts() {
+    let mut app = App::new();
+    app.keys("<Space>an<CR>");
+    assert!(app.window().starting);
+    assert_eq!(
+        (app.mode(), app.window().part),
+        (Mode::Insert, Part::Composer)
+    );
+    assert_eq!(app.composer().about, ["omp"]);
+    app.writes("fix the tests");
+    assert_eq!(app.keys("<CR>"), []);
+    assert_eq!(app.field(), "fix the tests");
+    app.desk.opened(1, mac("9"));
+    assert_eq!(app.views(), ["9 chat*"], "no terminal flashes up before it");
+    app.machines(machines());
+    assert_eq!(app.effects, []);
+    let sent = Effect::Send {
+        session: mac("9"),
+        text: "fix the tests".into(),
+    };
+    assert_eq!(app.terminal(&mac("9"), info(None)), []);
+    assert_eq!(app.terminal(&mac("9"), info(input(26, 28, false))), [sent]);
+    assert_eq!(app.field(), "");
+
+    // What was written for one that fails is there for the next one.
+    let mut app = App::new();
+    app.keys("<Space>an<CR>");
+    app.writes("fix the tests");
+    app.desk.failed(1, "no omp");
+    app.keys("<Space>an<CR>");
+    assert_eq!(app.field(), "fix the tests");
+}
+
+#[test]
+fn a_working_agent_shows_what_it_writes() {
+    let mut app = App::talk();
+    assert_eq!(app.window().live, None);
+    let mut works = info(input(26, 28, false));
+    let agent = works.agent.as_mut().unwrap();
+    agent.activity = Some("Catapulting… 2s".into());
+    agent.about = vec!["Opus 5.6".into(), "5%".into()];
+    app.terminal(&mac("1"), works.clone());
+    let window = app.window();
+    assert_eq!(window.activity.as_deref(), Some("Catapulting… 2s"));
+    assert_eq!(window.live, None, "it writes nothing yet");
+    assert_eq!(app.composer().about, ["omp", "Opus 5.6", "5%"]);
+    let writes = |rows: Option<Rows>| {
+        let mut works = works.clone();
+        works.agent.as_mut().unwrap().writing = rows;
+        works
+    };
+    app.terminal(&mac("1"), writes(Some(Rows { top: 0, bottom: 24 })));
+    assert_eq!(
+        app.window().live,
+        Some(Rows {
+            top: 15,
+            bottom: 24
+        }),
+        "the last ten"
+    );
+    let short = Rows { top: 3, bottom: 5 };
+    app.terminal(&mac("1"), writes(Some(short)));
+    assert_eq!(app.window().live, Some(short));
+}
+
+#[test]
+fn a_question_is_answered_from_its_card() {
+    let answer = |keys: &[&str]| Effect::Answer {
+        session: mac("1"),
+        seen: "q1".into(),
+        keys: keys.iter().map(|key| (*key).into()).collect(),
+        text: None,
+    };
+    for (keys, picked) in [
+        ("1", vec!["1"]),
+        ("<CR>", vec!["1"]),
+        ("j<CR>", vec!["down", "enter"]),
+        ("<Up><CR>", vec!["down", "enter"]),
+        ("jk2", vec!["down", "enter"]),
+    ] {
+        let mut app = asking();
+        assert_eq!(app.window().popup, None, "until it is known what it is");
+        app.desk.set_question(&mac("1"), Some(question("q1")));
+        let window = app.window();
+        assert_eq!(window.composer, None);
+        let card = window.question.unwrap();
+        let labels: Vec<_> = card.choices.iter().map(|choice| &*choice.label).collect();
+        assert_eq!(labels, ["Yes", "No"]);
+        assert_eq!(app.keys("<Esc>9x"), []);
+        assert_eq!(app.keys(keys), [answer(&picked)], "{keys}");
+        assert!(
+            app.window().question.is_some(),
+            "until it is known what follows"
+        );
+        assert_eq!(app.window().popup, None);
+        assert_eq!(app.keys("1"), [], "it was answered");
+        // Another question may follow without a change on the screen.
+        assert_eq!(app.waits(), [Effect::AskQuestion(mac("1"))]);
+    }
+    let mut app = asking();
+    app.desk.set_question(&mac("1"), Some(question("q1")));
+    app.keys("<Space>fb<Esc>");
+    let picked = app
+        .clicks(Click::Choice {
+            window: 1,
+            index: 1,
+        })
+        .to_vec();
+    assert_eq!(picked, [answer(&["down", "enter"])]);
+    app.terminal(&mac("1"), info(input(26, 28, false)));
+    assert!(app.window().composer.is_some());
+}
+
+#[test]
+fn a_question_does_not_take_the_rest_of_a_sentence_for_an_answer() {
+    let mut app = App::writing();
+    app.keys("a");
+    app.terminal(&mac("1"), info(input(20, 28, true)));
+    app.desk.set_question(&mac("1"), Some(question("q1")));
+    assert_eq!(app.keys("1<CR>"), []);
+    assert!(app.window().question.is_some());
+    app.desk.typed_at = Instant::now().checked_sub(Duration::from_secs(1));
+    assert!(matches!(app.keys("1"), [Effect::Answer { .. }]));
+}
+
+#[test]
+fn a_dialog_that_is_no_question_is_a_popup() {
+    let mut app = asking();
+    app.desk.set_question(&mac("1"), None);
+    let popup = Popup {
+        title: "omp".into(),
+        rows: Rows {
+            top: 20,
+            bottom: 28,
+        },
+        whole: false,
+    };
+    assert_eq!(app.window().popup, Some(popup));
+    assert_eq!(
+        (app.mode(), app.window().part),
+        (Mode::Program, Part::Terminal)
+    );
+    app.keys("j<Space><Esc>");
+    app.waits();
+    assert_eq!(app.got(), "1: j<Space><Esc>");
+    app.keys("<C-w>v");
+    assert_eq!(app.views(), ["1 chat", "empty*"]);
+    app.keys("<C-w>h");
+    assert_eq!(app.views(), ["1 chat*", "empty"]);
+    // Hidden, until there is another one.
+    app.clicks(Click::Away);
+    assert_eq!(app.window().popup, None);
+    assert_eq!(app.window().part, Part::Composer);
+    app.terminal(&mac("1"), info(input(26, 28, false)));
+    app.terminal(&mac("1"), info(input(10, 28, true)));
+    app.desk.set_question(&mac("1"), None);
+    assert!(app.window().popup.is_some());
+    app.terminal(&mac("1"), info(input(26, 28, false)));
+    assert_eq!(app.window().popup, None);
+}
+
+#[test]
+fn a_question_is_asked_for_again_when_the_hub_says_that_it_waits() {
+    let mut app = asking();
+    // It reads none before that.
+    app.desk.set_question(&mac("1"), None);
+    assert!(app.window().popup.is_some());
+    app.status(Status::Blocked);
+    assert_eq!(app.effects, [Effect::AskQuestion(mac("1"))]);
+    assert!(app.window().popup.is_some(), "it stands until the answer");
+    app.desk.set_question(&mac("1"), Some(question("q1")));
+    assert!(app.window().popup.is_none() && app.window().question.is_some());
+    app.status(Status::Blocked);
+    assert_eq!(app.effects, []);
+}
+
+#[test]
+fn tab_shows_the_agents_own_dialog_instead_of_the_card() {
+    let mut app = asking();
+    app.desk.set_question(&mac("1"), Some(question("q1")));
+    app.keys("<Tab>");
+    assert!(app.window().popup.is_some() && app.window().question.is_none());
+    app.clicks(Click::Away);
+    assert!(app.window().popup.is_none() && app.window().question.is_some());
+}
+
+#[test]
+fn a_screen_without_a_place_to_write_comes_up_whole_after_a_second() {
+    let mut app = App::talk();
+    app.terminal(&mac("1"), info(None));
+    assert_eq!(app.window().popup, None);
+    assert!(app.wait_ms.is_some_and(|ms| (900..=1000).contains(&ms)));
+    app.waits();
+    let popup = app.window().popup.unwrap();
+    assert!(popup.whole);
+    assert_eq!(popup.rows, Rows { top: 0, bottom: 29 });
+    app.terminal(&mac("1"), info(input(26, 28, false)));
+    assert_eq!(app.window().popup, None);
+    // A working agent only draws.
+    app.status(Status::Working);
+    app.terminal(&mac("1"), info(None));
+    assert_eq!(app.wait_ms, None);
+}
+
+#[test]
+fn the_agents_own_screen_opens_over_the_conversation() {
+    let mut app = App::talk();
+    app.keys("<Space>ap");
+    assert!(app.window().popup.unwrap().whole);
+    app.keys("x<Esc>y<Esc>");
+    assert!(app.window().popup.is_some());
+    app.keys("<Esc>");
+    assert_eq!(app.window().popup, None);
+    assert_eq!(app.got(), "1: x<Esc>y<Esc>");
+    app.keys("<Space>ap");
+    app.clicks(Click::Away);
+    assert_eq!(app.window().popup, None);
+}
+
+#[test]
+fn a_plain_field_has_no_modes() {
+    let mut app = App::talk();
+    app.desk.configure("[agents]\nvim = false\n");
+    assert_eq!(app.mode(), Mode::Insert);
+    app.writes("text");
+    app.status(Status::Working);
+    assert_eq!(app.keys("<Esc>"), [Effect::Stop(mac("1"))]);
+    assert_eq!(app.mode(), Mode::Insert);
+    // The app's keys work beside the messages.
+    app.status(Status::Idle);
+    app.keys("<Esc>");
+    assert_eq!(app.window().part, Part::Reading);
+    app.keys("i");
+    assert_eq!((app.mode(), app.composer().cursor), (Mode::Insert, 4));
+}
+
+#[test]
+fn the_mouse_puts_the_cursor_into_the_field() {
+    let mut app = App::writing();
+    app.writes("one two");
+    app.keys("<Esc>");
+    app.clicks(Click::Compose {
+        window: 1,
+        at: 3,
+        extend: false,
+    });
+    assert_eq!((app.mode(), app.composer().cursor), (Mode::Insert, 3));
+    app.keys("<Esc>");
+    app.clicks(Click::Compose {
+        window: 1,
+        at: 5,
+        extend: true,
+    });
+    assert_eq!(app.mode(), Mode::Visual);
+    assert_eq!(app.composer().selected, Some((2, 6)));
+}
+
+#[test]
+fn a_device_that_may_only_watch_has_no_field() {
+    let mut watched = machines();
+    watched[0].control = false;
+    let mut app = App::talk();
+    app.machines(watched);
+    assert_eq!(app.window().composer, None);
+    assert_eq!(app.window().part, Part::Reading);
+    app.keys("1<Space>fb");
+    assert_eq!(app.mode(), Mode::Pick);
+}
+
+#[test]
+fn no_empty_line_is_left_in_the_field() {
+    let mut app = App::writing();
+    let written = |app: &mut App, text: &str, cursor| {
+        let response = app.desk.written(1, text, cursor);
+        app.take(response);
+    };
+    // Return reached the native field while a popup closed.
+    let before = app.composer().revision;
+    written(&mut app, "\n", 1);
+    assert_eq!(app.field(), "");
+    assert!(
+        app.composer().revision > before,
+        "the native field is mended"
+    );
+    app.writes("日本");
+    written(&mut app, "日\n本", 2);
+    assert_eq!(app.field(), "日本");
+    app.keys("<C-c>");
+    // Lines that were begun and not used.
+    app.keys("<S-CR><C-j>");
+    assert_eq!(app.field(), "\n\n");
+    assert_eq!(app.keys("<CR>"), []);
+    assert_eq!(app.field(), "");
+    app.keys("<S-CR>");
+    app.desk.unsent(&mac("1"), "again", "the hub is gone");
+    assert_eq!(app.field(), "again");
+    // More than one line is a paste.
+    app.keys("<C-c>");
+    app.writes("\na\n");
+    assert_eq!(app.field(), "\na\n");
+    assert_eq!(app.keys("<C-CR>"), [send("a")]);
+    app.writes("b");
+    assert_eq!(app.keys("<D-CR>"), [send("b")]);
+
+    let mut app = App::on(mac("1"), Typing::Normal);
+    let mut said = info(input(26, 28, false));
+    said.agent.as_mut().unwrap().text = "\n begun there\n".into();
+    app.terminal(&mac("1"), said);
+    app.runs("agent.chat");
+    assert_eq!(app.field(), "begun there");
+}
+
+/// A popup of the agent, the composer below it in Insert mode, and a key that
+/// may close the popup.
+fn leaving(key: &str) -> App {
+    let mut app = App::writing();
+    app.terminal(&mac("1"), info(input(20, 28, true)));
+    app.desk.set_question(&mac("1"), None);
+    app.keys(key);
+    assert_eq!(app.got(), format!("1: {key}"));
+    app
+}
+
+#[test]
+fn keys_after_one_that_closes_a_popup_are_the_composers() {
+    for key in ["<Esc>", "<CR>"] {
+        let mut app = leaving(key);
+        app.keys("hello");
+        assert_eq!(app.got(), "", "nobody has them yet");
+        app.terminal(&mac("1"), info(input(26, 28, false)));
+        assert_eq!(app.field(), "hello", "{key}");
+        assert_eq!(app.got(), "");
+
+        // With what the desk does itself, in turn.
+        let mut app = leaving(key);
+        app.keys("hello<CR>");
+        app.terminal(&mac("1"), info(input(26, 28, false)));
+        assert_eq!(app.effects, [send("hello")]);
+        assert_eq!(app.field(), "");
+    }
+}
+
+#[test]
+fn keys_after_a_closed_popup_reach_the_messages_when_the_user_was_there() {
+    let mut app = App::talk();
+    app.keys("<C-w>k");
+    app.terminal(&mac("1"), info(input(20, 28, true)));
+    app.desk.set_question(&mac("1"), None);
+    app.keys("<Esc><Space>fb");
+    app.terminal(&mac("1"), info(input(26, 28, false)));
+    assert_eq!(app.mode(), Mode::Pick);
+    assert_eq!(app.got(), "1: <Esc>");
+}
+
+#[test]
+fn keys_after_a_popup_are_those_of_the_next_one() {
+    let mut app = leaving("<CR>");
+    app.keys("jj");
+    // While it is drawn there is nothing to tell.
+    app.terminal(&mac("1"), info(None));
+    assert_eq!(app.got(), "");
+    app.terminal(&mac("1"), info(input(15, 28, true)));
+    assert_eq!(app.effects, [Effect::AskQuestion(mac("1"))]);
+    app.waits();
+    assert_eq!(app.got(), "", "it may be a question for the card");
+    app.desk.set_question(&mac("1"), None);
+    app.waits();
+    assert_eq!(app.got(), "1: jj");
+    assert_eq!(app.field(), "");
+}
+
+#[test]
+fn another_dialog_in_place_of_the_first_gets_the_held_keys() {
+    let mut app = leaving("<CR>");
+    app.keys("jj<CR>x");
+    app.terminal(&mac("1"), info(input(15, 28, true)));
+    assert_eq!(app.got(), "1: jj<CR>", "and that may close it again");
+    app.terminal(&mac("1"), info(input(26, 28, false)));
+    assert_eq!(app.field(), "x");
+}
+
+#[test]
+fn a_popup_that_stays_gets_the_held_keys_in_the_end() {
+    let mut app = leaving("<Esc>");
+    app.keys("jx");
+    assert!(app.wait_ms.is_some_and(|ms| (300..=400).contains(&ms)));
+    // The same dialog drawn again says nothing.
+    app.terminal(&mac("1"), info(input(20, 28, true)));
+    assert_eq!(app.got(), "");
+    app.waits();
+    assert_eq!(app.got(), "1: jx");
+    assert_eq!(app.field(), "");
+    app.keys("y");
+    assert_eq!(app.got(), "1: y", "nothing is held any more");
+}
+
+#[test]
+fn a_session_that_still_counts_as_waiting_keeps_the_keys_held() {
+    let mut app = leaving("<CR>");
+    app.status(Status::Blocked);
+    app.desk.set_question(&mac("1"), None);
+    app.keys("hi");
+    app.terminal(&mac("1"), info(input(26, 28, false)));
+    assert_eq!((app.got().as_str(), app.field().as_str()), ("", ""));
+    app.status(Status::Working);
+    assert_eq!(app.field(), "hi");
+}
+
+#[test]
+fn keys_meant_for_a_popup_answer_no_question_that_follows() {
+    let mut app = leaving("<Esc>");
+    app.keys("1");
+    app.terminal(&mac("1"), info(None));
+    app.status(Status::Blocked);
+    app.desk.set_question(&mac("1"), Some(question("q1")));
+    app.waits();
+    assert!(app.window().question.is_some());
+    assert_eq!(app.got(), "");
+}
+
+#[test]
+fn an_answer_in_the_users_own_words_is_written_in_the_field() {
+    let mut app = asking();
+    let mut asked = question("q1");
+    asked.kind = QuestionKind::Approval;
+    asked.code = Some("rm -rf target".into());
+    asked.choices.push(Choice {
+        label: "Something else".into(),
+        detail: Some("Tell it what".into()),
+        keys: vec!["3".into()],
+        writes: true,
+        ..Choice::default()
+    });
+    app.desk.set_question(&mac("1"), Some(asked));
+    let card = app.window().question.unwrap();
+    assert_eq!((&*card.icon, card.writing), ("shield", false));
+    assert_eq!((&*card.agent, &*card.agent_icon), ("omp", "agent-omp"));
+    assert_eq!(card.choices[2].detail.as_deref(), Some("Tell it what"));
+    assert_eq!(app.keys("3"), []);
+    let window = app.window();
+    assert!(window.question.unwrap().writing);
+    let field = window.composer.unwrap();
+    assert_eq!(
+        (field.insert, &*field.placeholder),
+        (true, "In your own words")
+    );
+    assert_eq!(
+        (app.mode(), app.window().part),
+        (Mode::Insert, Part::Composer)
+    );
+    assert_eq!(app.keys("<CR>"), [], "without words there is no answer");
+    app.keys("1<Space>");
+    assert_eq!(app.got(), "1: 1<Space>", "they are text here");
+    app.writes("trash に入れて");
+    app.keys("<S-CR><S-Tab>@");
+    app.got();
+    assert_eq!(app.field(), "trash に入れて", "it is one line");
+    // Back to the other answers, and to the words again.
+    app.keys("<Esc>");
+    assert!(app.window().composer.is_none());
+    assert_eq!(app.mode(), Mode::Normal);
+    app.keys("k");
+    assert_eq!(app.window().question.unwrap().chosen, 1);
+    app.clicks(Click::Choice {
+        window: 1,
+        index: 2,
+    });
+    assert_eq!(app.field(), "trash に入れて");
+    let answer = Effect::Answer {
+        session: mac("1"),
+        seen: "q1".into(),
+        keys: vec!["3".into()],
+        text: Some("trash に入れて".into()),
+    };
+    assert_eq!(app.keys("<CR>"), [answer]);
+    app.terminal(&mac("1"), info(input(26, 28, false)));
+    assert_eq!(app.field(), "", "the message is another text");
+}
+
+#[test]
+fn own_words_do_not_outlive_their_question() {
+    let mut app = asking();
+    let with_words = |seen: &str| {
+        let mut asked = question(seen);
+        asked.choices[1].writes = true;
+        asked
+    };
+    app.desk.set_question(&mac("1"), Some(with_words("q1")));
+    app.keys("2");
+    app.writes("for the first");
+    app.desk.set_question(&mac("1"), Some(with_words("q1")));
+    assert_eq!(app.field(), "for the first");
+    app.desk.set_question(&mac("1"), Some(with_words("q2")));
+    assert!(!app.window().question.unwrap().writing);
+    app.clicks(Click::Choice {
+        window: 1,
+        index: 1,
+    });
+    assert_eq!(app.field(), "");
+}
+
+#[test]
+fn the_steps_of_a_dialog_follow_one_another_in_the_card() {
+    let mut app = asking();
+    app.desk.set_question(&mac("1"), Some(question("q1")));
+    app.keys("1");
+    let title = |app: &App| app.window().question.map(|card| card.text);
+    // The hub still sees the old one, then nothing, then the next one.
+    let ask = [Effect::AskQuestion(mac("1"))];
+    assert_eq!(app.waits(), ask);
+    assert!(app.wait_ms.is_some_and(|ms| ms <= 150));
+    app.desk.set_question(&mac("1"), Some(question("q1")));
+    assert_eq!(app.keys("1"), []);
+    assert_eq!(app.waits(), ask);
+    app.desk.set_question(&mac("1"), None);
+    assert_eq!(app.window().popup, None, "nothing flashes up");
+    assert_eq!(app.waits(), ask);
+    let mut next = question("q2");
+    next.text = "Which one?".into();
+    app.desk.set_question(&mac("1"), Some(next));
+    assert_eq!(title(&app).as_deref(), Some("Which one?"));
+    assert!(matches!(app.keys("2"), [Effect::Answer { .. }]));
+    app.terminal(&mac("1"), info(input(26, 28, false)));
+    assert_eq!(title(&app), None);
+    assert!(app.window().composer.is_some());
+    assert_eq!(app.wait_ms, None);
+}
+
+#[test]
+fn an_answer_that_did_not_arrive_can_be_given_again() {
+    let mut app = asking();
+    app.desk.set_question(&mac("1"), Some(question("q1")));
+    app.keys("1");
+    let mut asked = 0;
+    while app.wait_ms.is_some() {
+        app.waits();
+        app.desk.set_question(&mac("1"), Some(question("q1")));
+        asked += 1;
+    }
+    assert_eq!(asked, 12);
+    assert!(matches!(app.keys("1"), [Effect::Answer { .. }]));
+}
+
+#[test]
+fn ticking_an_answer_leaves_the_cursor_on_it() {
+    let mut app = asking();
+    let list = |seen: &str, labels: [&str; 3]| Question {
+        choices: labels
+            .map(|label| Choice {
+                label: label.into(),
+                ..Choice::default()
+            })
+            .into(),
+        ..question(seen)
+    };
+    app.desk
+        .set_question(&mac("1"), Some(list("q1", ["☐ a", "☐ b", "Submit"])));
+    app.keys("j<CR>");
+    app.desk
+        .set_question(&mac("1"), Some(list("q2", ["☐ a", "☑ b", "Submit"])));
+    assert_eq!(app.window().question.unwrap().chosen, 1);
+    app.keys("j<CR>");
+    app.desk
+        .set_question(&mac("1"), Some(list("q3", ["☐ c", "☐ d", "Submit"])));
+    assert_eq!(app.window().question.unwrap().chosen, 0, "another list");
+}

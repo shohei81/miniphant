@@ -1,0 +1,38 @@
+# opencode 1.19.0: writes its answer, with another prompt queued
+reads Plain, input 23-28
+holds [null,{"about":["Build","Scripted Local","0%"]}]
+cursor 24 5 block
+alternate true
+title OC | Short title
+bands 8=0 9=0 10=0 11=0 12=0 18=0 19=0 20=0 21=0 23=0 24=0 25=0 26=0
+writes 14-14
+---
+     Hi there. This is bold.
+
+     1. one
+     2. two
+     3. three
+
+     ▣  Build · Scripted · 1.5s
+
+  ┃
+  ┃  go slow
+  ┃
+  ┃  second part
+  ┃
+
+     word word word word word word word word word word word word word word
+
+     ▣  Build · Scripted
+
+  ┃
+  ┃  later
+  ┃   QUEUED
+  ┃
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Scripted Local
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ⬝⬝⬝⬝⬝⬝⬝⬝  esc interrupt                                                15 (0%)  ctrl+p commands

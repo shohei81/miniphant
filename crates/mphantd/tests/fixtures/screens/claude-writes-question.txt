@@ -1,0 +1,26 @@
+# Claude Code 2.1.354: an answer takes words of ones own
+reads Plain, input 7-17 dialog
+holds [null,null]
+cursor 15 7 default hidden
+alternate false
+title ✳ Claude Code
+tab Region
+---
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/ht3/work
+
+
+❯ ask two
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Database ✔   Region   Submit
+
+  Which region?
+    1. Tokyo (Recommended)
+       Close to the users
+    2. Oregon
+       Cheaper
+  ❯ 3. Type something else
+
+  -- INSERT -- · ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim

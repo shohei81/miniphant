@@ -1,58 +1,157 @@
-"""Assembles the mockups into one page: `python3 build.py > all.html`.
+#!/usr/bin/env python3
+"""Assembles the mockups into one page.
 
-`{{name:size}}` in the sources becomes an inline icon, and `{{diff:name}}` the
-unified diff in `diffs/name.diff` as a diff view with line numbers. Every frame is drawn
-light; the Light / Dark buttons at the top of the page (or `#dark` in the
-address, or the D key) switch all of them.
+    python3 design/app/build.py [--ja] > all.html
+    node design/app/shots.mjs all.html <folder> [part of a name, another]
+
+The page takes its theme from the address, `#light`, `#dark` or `#tokyo`, or
+from the keys 1, 2, 3; `shots.mjs` takes a picture of every frame in each.
+
+`mac/*.html` and `phone/*.html` hold the content of one screen each, and every
+phone screen is drawn twice, as an iPhone and as an Android phone. In them
+
+    {{name}} {{name:20}}          an icon of design/icons, 16 unless a size is given
+    {{@claude}} {{@claude:20}}    the mark of an agent
+    {{part:name}} {{part:name:x}} the file parts/name.html; `{{on:x}}` in it is ` on` where x was given
+    {{diff:name}} {{diff:name:3-4}}  diffs/name.diff with line numbers, those lines selected
+    {{ios:a|b}}                   a on the iPhone, b on Android
+    ␣                             the open box that stands for the leader
+
+With `--ja` the words are those of the right column in `words.md`, which the
+apps take theirs from; what a screen of `TRANSLATED` says and the file has not
+is named.
+
+The colours are made here from three terminal themes by the rules of
+docs/visual-design.md, as `crates/mphant-desk/src/palette.rs` makes them.
 """
-import base64
 import html
 import pathlib
 import re
+import sys
 
-PATHS = {
-    "plus": '<path d="M12 5v14M5 12h14"/>',
-    "search": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
-    "inbox": '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
-    "phone": '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
-    "hangup": '<g transform="rotate(135 12 12)"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></g>',
-    "clock": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-    "more": '<circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
-    "up": '<path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/>',
-    "mic": '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4"/>',
-    "speaker": '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
-    "terminal": '<path d="M4 17l6-5-6-5M12 19h8"/>',
-    "check": '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
-    "back": '<path d="M15 5l-7 7 7 7"/>',
-    "chevron": '<path d="M9 5l7 7-7 7"/>',
-    "stop": '<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/>',
-    "bubble": '<path d="M21 12a8 8 0 0 1-8 8H4l2.2-2.6A8 8 0 1 1 21 12z"/>',
-    "sliders": '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
-    "wave": '<path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/>',
-    "x": '<path d="M6 6l12 12M18 6L6 18"/>',
-    "down": '<path d="M6 9l6 6 6-6"/>',
-    "micoff": '<path d="M9 9v2a3 3 0 0 0 5.1 2.1M15 9.3V5a3 3 0 0 0-5.9-.7M5 10v1a7 7 0 0 0 11.5 5.4M19 10v1a7 7 0 0 1-.6 2.8M12 18v4M3 3l18 18"/>',
-    "monitor": '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
-    "sidebar": '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9.5 4v16"/>',
-    "panel": '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14.5 4v16"/>',
-    "copy": '<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.5V6.5a2.5 2.5 0 0 0-2.5-2.5H6.5A2.5 2.5 0 0 0 4 6.5V13a2.5 2.5 0 0 0 2.5 2.5h2"/>',
-    "expand": '<path d="M14 4h6v6M10 20H4v-6M20 4l-6 6M4 20l6-6"/>',
+HERE = pathlib.Path(__file__).resolve().parent
+ICONS = HERE.parent / "icons"
+
+MAC = (
+    "chat compose approval question split modes hints files changes picker new popup execution empty settings settings-machines settings-devices settings-relay "
+    "connect-sidebar connect-phone connect-phone-asks connect-phone-done connect-phone-old "
+    "connect-add connect-reaching connect-number connect-confirm connect-confirm-both connect-terminal connect-install connect-asks"
+).split()
+PHONE = (
+    "sessions machines machine connect-add connect-scan connect-old connect-done connect-asks add-ssh ssh-trust ssh-no-hub new-session "
+    "chat menu plus commands approval question other dialog execution step terminal "
+    "settings settings-appearance settings-agents settings-prompts settings-conversation settings-terminal settings-keys "
+    "settings-notifications settings-security settings-ssh settings-about"
+).split()
+
+TRANSLATED = re.compile(r"connect-|settings-(machines|devices|relay)$|^machine$")
+
+# The table of words.md a screen has its words from, by how its name begins.
+SECTIONS = {"connect-phone": "Sheet", "connect-asks": "Card", "settings-": "Settings", "machine": "Phones"}
+
+# Background, foreground, then red, green, blue, magenta (1, 2, 4, 5) and bright yellow (11).
+THEMES = {
+    "light": ("ffffff", "0f1115", "dc2626", "15803d", "3d70de", "9333c7", "d97706"),
+    "dark": ("151517", "f5f7fa", "f25a5a", "4ed17e", "7aaaff", "c99bf5", "f7ad31"),
+    "tokyo": ("1a1b26", "c0caf5", "f7768e", "9ece6a", "7aa2f7", "bb9af7", "e0af68"),
 }
 
-TOOLBAR = (
-    '<div class="toolbar"><button class="light" onclick="theme(0)">Light</button>'
-    '<button class="dark" onclick="theme(1)">Dark</button></div>'
-    "<script>function theme(d){document.body.classList.toggle('dark',!!d);"
-    "history.replaceState(null,'',d?'#dark':'#')}"
-    "if(location.hash=='#dark')theme(1);"
-    "addEventListener('keydown',e=>{if(e.key=='d')theme(!document.body.classList.contains('dark'))})</script>"
-)
+
+def channels(color):
+    return [int(color[i : i + 2], 16) for i in (0, 2, 4)]
 
 
-def diff(match):
+def mix(start, end, percent):
+    pairs = zip(channels(start), channels(end))
+    return "".join(f"{int(a + (b - a) * percent / 100 + 0.5):02x}" for a, b in pairs)
+
+
+def contrast(a, b):
+    def luminance(color):
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (v / 255 for v in channels(color))]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    high, low = sorted((luminance(a) + 0.05, luminance(b) + 0.05), reverse=True)
+    return high / low
+
+
+def readable(color, background, foreground, least=4.5):
+    end = "000000" if contrast("000000", background) > contrast("ffffff", background) else "ffffff"
+    for to in (foreground, end):
+        for step in range(51):
+            mixed = mix(color, to, step * 2)
+            if contrast(mixed, background) >= least:
+                return mixed
+        color = to
+    return end
+
+
+def palette(background, foreground, red, green, blue, magenta, yellow):
+    dark = contrast("ffffff", background) > contrast("000000", background)
+
+    def text(color, least=4.5):
+        return readable(color, background, foreground, least)
+
+    def on(color):
+        for pair in ((background, foreground), ("000000", "ffffff")):
+            best = max(pair, key=lambda c: contrast(c, color))
+            if contrast(best, color) >= 4.5:
+                break
+        return best
+
+    def toward(color, light, night):
+        return mix(background, color, night if dark else light)
+
+    accent, danger, added, visual = text(blue), text(red), text(green), text(magenta)
+    return {
+        "bg": background,
+        "fg": text(foreground),
+        "fg2": text(toward(foreground, 65, 72)),
+        "fg3": text(toward(foreground, 52, 52), 3),
+        "raised": toward(foreground, 0, 4.5),
+        "card": toward(foreground, 2.5, 2.5),
+        "code": toward(foreground, 4.5, 7.5),
+        "fill": toward(foreground, 5.5, 9),
+        "pressed": toward(foreground, 10.5, 15),
+        "line": toward(foreground, 11, 12),
+        "bubble": toward(accent, 10, 16),
+        "accent": accent,
+        "on-accent": on(accent),
+        "accent-soft": toward(accent, 17, 24),
+        "attention": yellow,
+        "on-attention": on(yellow),
+        "danger": danger,
+        "added": added,
+        "on-added": on(added),
+        "visual": visual,
+        "on-visual": on(visual),
+        "added-line": toward(added, 11, 16),
+        "removed-line": toward(danger, 11, 16),
+    }
+
+
+def variables():
+    rules = []
+    for name, theme in THEMES.items():
+        values = "".join(f"--{token}:#{color};" for token, color in palette(*theme).items())
+        soft, scrim = (".16", ".25") if name == "light" else (".45", ".5")
+        values += f"--shadow:0 10px 24px rgba(0,0,0,{soft});--scrim:rgba(0,0,0,{scrim});"
+        rules.append(f"body.{name} .frame{{{values}}}")
+    return "\n".join(rules)
+
+
+def icon(name, size):
+    file = ICONS / (f"agents/{name[1:]}.svg" if name.startswith("@") else f"{name}.svg")
+    source = re.sub(r"\s*\n\s*", "", file.read_text())
+    return source.replace('width="24" height="24" viewBox', f'width="{size}" height="{size}" viewBox', 1)
+
+
+def diff(name):
+    name, _, selected = name.partition(":")
+    first, last = map(int, selected.split("-")) if selected else (0, 0)
     rows, old, new = [], 0, 0
-    source = (here / "diffs" / f"{match.group(1)}.diff").read_text()
-    for line in html.escape(source, quote=False).rstrip("\n").split("\n"):
+    source = (HERE / "diffs" / f"{name}.diff").read_text()
+    for number, line in enumerate(html.escape(source, quote=False).rstrip("\n").split("\n"), 1):
         if line.startswith("@@"):
             m = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)", line)
             old, new = int(m.group(1)), int(m.group(2))
@@ -69,6 +168,8 @@ def diff(match):
                 cls, o, n, mark = "", old, new, ""
                 old += 1
                 new += 1
+        if first <= number <= last:
+            cls += " selected"
         rows.append(
             f'<div class="{cls}"><span class="o">{o}</span><span class="nn">{n}</span>'
             f'<span class="m">{mark}</span><span class="c">{text}</span></div>'
@@ -76,19 +177,84 @@ def diff(match):
     return f'<div class="diff">{"".join(rows)}</div>'
 
 
-def icon(match):
-    name, size = match.group(1), match.group(2) or "16"
+def expand(source, ios=True):
+    """Fills in what stands in double braces."""
+
+    def part(match):
+        name, _, chosen = match.group(1).partition(":")
+        text = (HERE / "parts" / f"{name}.html").read_text()
+        return re.sub(r"\{\{on:([^}]+)\}\}", lambda m: " on" if m.group(1) == chosen else "", text)
+
+    while "{{part:" in source:
+        source = re.sub(r"\{\{part:([^}]+)\}\}", part, source)
+    # Either side of a choice may be an icon.
+    side = r"((?:\{\{[^}]*\}\}|[^|}])*)"
+    source = re.sub(r"\{\{ios:" + side + r"\|" + side + r"\}\}", lambda m: m.group(1 if ios else 2), source)
+    source = re.sub(r"\{\{diff:([^}]+)\}\}", lambda m: diff(m.group(1)), source)
+    source = source.replace("␣", "{{key-space:12}}")
+    return re.sub(r"\{\{(@?[a-z0-9-]+)(?::(\d+))?\}\}", lambda m: icon(m.group(1), m.group(2) or "16"), source)
+
+
+def words(screen):
+    """The rows of words.md as (pattern of the English, the Japanese). `{name}` stands for any words."""
+    own = next((title for name, title in SECTIONS.items() if screen.startswith(name)), "Picker")
+    found = []
+    for section in (HERE / "words.md").read_text().split("\n## ")[1:]:
+        for english, translation in re.findall(r"^\| (.+?) \| (.+?) \|$", section, re.M):
+            pattern = re.sub(r"\\\{(\w+)\\\}", r"(?P<\1>.+?)", re.escape(english))
+            length = len(re.sub(r"\{\w+\}", "", english))
+            # What is said word for word comes first, then the sentence with the most words of
+            # its own; of two the one in the screen's own table.
+            rank = ("{" in english, -length, not section.startswith(own))
+            found.append((rank, re.compile(pattern), translation))
+    return [row[1:] for row in sorted(found, key=lambda row: row[0])]
+
+
+def japanese(source, name):
+    # The window behind a sheet speaks for itself; only the screen's own words count.
+    around = re.sub(r"\s+", " ", "".join(file.read_text() for file in (HERE / "parts").glob("*.html")))
+    table = words(name)
+
+    def text(match):
+        said = html.unescape(re.sub(r"\s+", " ", match.group(1)).strip())
+        for pattern, translation in table:
+            if found := pattern.fullmatch(said):
+                return ">" + html.escape(translation.format(**found.groupdict()), quote=False) + "<"
+        if TRANSLATED.search(name) and said not in around and re.search(r"[a-z]{2} ?[a-z]", said):
+            print(f"{name}: {said}", file=sys.stderr)
+        return match.group(0)
+
+    return re.sub(r">([^<>]*[A-Za-z][^<>]*)<", text, source)
+
+
+def frame(kind, name, screen, ios=True):
+    content = expand(screen.read_text(), ios)
+    if JAPANESE:
+        content = japanese(content, screen.stem)
+    return f'<div class="frame {kind}" data-shot="{name}">{content}</div>'
+
+
+def page():
+    frames = [f'<div class="row">{frame("mac is-" + name, f"mac-{name}", HERE / f"mac/{name}.html")}</div>' for name in MAC]
+    for name in PHONE:
+        screen = HERE / f"phone/{name}.html"
+        both = frame("phone iphone", f"iphone-{name}", screen) + frame("phone android", f"android-{name}", screen, ios=False)
+        frames.append(f'<div class="row">{both}</div>')
+    script = (
+        "const names=['light','dark','tokyo'];"
+        "function theme(){document.body.className=names.includes(location.hash.slice(1))?location.hash.slice(1):'light'}"
+        "theme();addEventListener('hashchange',theme);"
+        "addEventListener('keydown',e=>{if(names[e.key-1])location.hash=names[e.key-1]})"
+    )
+    css = (HERE / "styles.css").read_text()
+    language = "ja" if JAPANESE else "en"
     return (
-        f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-        f'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{PATHS[name]}</svg>'
+        f'<!doctype html><html lang="{language}"><head><meta charset="utf-8"><title>Miniphant mockups</title>'
+        f"<style>{css}\n{variables()}</style></head><body>{''.join(frames)}<script>{script}</script></body></html>"
     )
 
 
-here = pathlib.Path(__file__).parent
-app_icon = base64.b64encode((here.parent / "icon" / "rounded.png").read_bytes()).decode()
-body = (here / "mac.html").read_text() + (here / "android.html").read_text()
-body = re.sub(r"\{\{diff:([a-z0-9-]+)\}\}", diff, body)
-body = re.sub(r"\{\{([a-z]+)(?::(\d+))?\}\}", icon, body)
-body = body.replace("{{ICON}}", f"data:image/png;base64,{app_icon}")
-css = (here / "styles.css").read_text()
-print(f'<!doctype html><html><head><meta charset="utf-8"><style>{css}</style></head><body>{TOOLBAR}{body}</body></html>')
+JAPANESE = "--ja" in sys.argv
+
+if __name__ == "__main__":
+    print(page())

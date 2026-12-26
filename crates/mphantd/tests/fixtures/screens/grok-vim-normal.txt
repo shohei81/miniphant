@@ -1,0 +1,37 @@
+# Grok Build 2.0.25: Vim keys on: Normal mode, with text
+reads Normal, input 24-28
+holds [null,{"text":"hello","about":["Scripted","0 / 200k"]}]
+cursor 25 10 block
+alternate true
+title grok
+---
+
+  main /p/t/mph-ht/work                                                     0 / 200k │ [Dashboard]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ hello                                                                                      │
+  ╰─────────────────────────────────────────────────────────────────────────── Scripted ─NORMAL ─╯
+
+  Enter:send  │  Opt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+x:shortcuts               [unified]
+

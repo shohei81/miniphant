@@ -1,0 +1,25 @@
+# Claude Code 2.1.354: asks whether to send the answers
+reads Plain, input 7-16 dialog
+holds [null,null]
+cursor 13 2 default hidden
+alternate false
+title ✳ Claude Code
+tab Submit
+---
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/ht3/work
+
+
+❯ ask two
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Database ✔   Region ✔   Submit
+
+  Database:  SQLite
+  Region:    Osaka please
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

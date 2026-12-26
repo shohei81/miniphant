@@ -1,0 +1,37 @@
+# Claude Code 2.1.354: a turn stopped with Ctrl-C, its prompt back in the field
+reads Insert, input 14-17
+holds ["Opus 5.6",{"about":["manual mode on"]}]
+cursor 15 2 default hidden
+alternate false
+title ✳ Claude Code
+---
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/mph-ht/work
+
+
+❯ /model
+  ⎿  Kept model as Opus 5.6 (default)
+
+❯ go slow
+
+⏺ word word word word word word word word word word word word word
+
+∷ Interrupted · What should Claude do instead?
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- ⏸ manual mode on
+
+
+
+
+
+
+
+
+
+
+
+

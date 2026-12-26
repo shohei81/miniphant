@@ -20,14 +20,31 @@
 	<string>0</string>
 	<key>CFBundleVersion</key>
 	<string>0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>dev.miniphant.pair</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>mphant</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_miniphant._udp</string>
+	</array>
 	<key>NSHighResolutionCapable</key>
 	<true/>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Miniphant sends what the microphone hears to the bot you are on a voice call with.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Miniphant finds and connects to your other computers on this network.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSSupportsAutomaticTermination</key>

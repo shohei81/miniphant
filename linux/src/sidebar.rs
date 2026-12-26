@@ -1,371 +1,605 @@
-//! The left rail: the strip with the fold button, the New button, the
-//! three tabs, the chosen tab's list grouped by machine, and the Settings
-//! row. Folded, a narrow strip that brings it back.
+//! The sidebar: every session, by machine, with a mark for what it is doing.
+//! Which are listed and where the cursor is, the desk says.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::gio;
+use mphant_desk::{CommandInfo, SessionRef, Status};
+use mphant_protocol::EngineUsage;
 
-use crate::app::{self, App};
-use crate::model::{self, BotRef, ConnState, InboxItem, Machine, Mark, SessionRef, Tab};
-use crate::widgets;
+use crate::app::App;
+use crate::desk::icon::{self, Icon};
+use crate::desk::{self, set_class};
+use crate::l10n::tr;
+use crate::model::{self, ConnState, Machine};
+use crate::widgets::{self, MenuItem, Pill};
 
-pub struct Sidebar {
-    /// The sidebar in the window's split: the full sidebar or, folded, the
-    /// strip that brings it back.
-    pub root: gtk::Stack,
-    tabs: Vec<(Tab, gtk::Button, gtk::Box)>,
-    new_session: gtk::Button,
-    new_bot: gtk::Button,
-    list: gtk::Box,
-}
-
-/// The strip the folded sidebar leaves.
-pub const STRIP: i32 = 52;
 pub const DEFAULT: i32 = 280;
-/// Below this window width the sidebar folds away by itself.
-pub const FOLD_WIDTH: i32 = 1024;
 
 /// A sidebar width the user dragged to, kept within 264 to 420.
 pub fn width(dragged: i32) -> i32 {
     dragged.clamp(264, 420)
 }
 
+/// A row that runs a command, with the keys that do the same.
+struct CommandRow {
+    button: gtk::Button,
+    keys: gtk::Box,
+    shown: RefCell<String>,
+    command: &'static str,
+}
+
+impl CommandRow {
+    fn new(app: &Rc<App>, icon: &str, title: &str, command: &'static str) -> Self {
+        let button = gtk::Button::new();
+        button.add_css_class("row");
+        let content = widgets::hbox(8);
+        content.append(&slot(&Icon::new(icon, icon::SMALL)));
+        let name = widgets::label(title, &["name"]);
+        name.set_hexpand(true);
+        content.append(&name);
+        let keys = desk::keys("");
+        content.append(&keys);
+        button.set_child(Some(&content));
+        widgets::name(&button, title);
+        runs(app, &button, command);
+        Self {
+            button,
+            keys,
+            shown: RefCell::default(),
+            command,
+        }
+    }
+}
+
+/// The place of a row's icon, in which names stand under each other.
+fn slot(icon: &Icon) -> gtk::Box {
+    let slot = widgets::hbox(0);
+    slot.set_size_request(20, -1);
+    icon.set_hexpand(true);
+    slot.set_hexpand(false);
+    slot.append(icon);
+    slot
+}
+
+/// A line of the list, as it is drawn.
+#[derive(Debug, Clone, PartialEq)]
+enum Item {
+    Header {
+        machine: String,
+        title: String,
+        detail: String,
+        local: bool,
+        /// Its hub is not there.
+        away: bool,
+    },
+    Note {
+        text: String,
+        failed: bool,
+    },
+    Connecting,
+    AddAgain,
+    Session(Box<Session>),
+}
+
+/// A session's row: its agent's mark, its name, after its number where
+/// another is just like it, its title, and one trailing slot for what it is
+/// doing, or else its age. Below, what matters now.
+#[derive(Debug, Clone, PartialEq)]
+struct Session {
+    session: SessionRef,
+    icon: String,
+    number: Option<String>,
+    name: String,
+    title: String,
+    note: Option<String>,
+    detail: String,
+    status: Status,
+    age: Option<String>,
+    offline: bool,
+}
+
+impl Session {
+    fn row(&self) -> gtk::Button {
+        let button = gtk::Button::new();
+        button.add_css_class("row");
+        button.add_css_class("session");
+        button.set_focusable(false);
+        let content = widgets::vbox(0);
+        content.set_valign(gtk::Align::Center);
+        let first = widgets::hbox(8);
+        first.append(&slot(&Icon::new(&self.icon, icon::SMALL)));
+        if let Some(number) = &self.number {
+            first.append(&widgets::label(number, &["quiet"]));
+        }
+        let name = widgets::label(&self.name, &["name"]);
+        name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        first.append(&name);
+        let title = widgets::label(&self.title, &["quiet"]);
+        title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        title.set_hexpand(true);
+        first.append(&title);
+        let trailing = widgets::hbox(0);
+        trailing.add_css_class("slot");
+        trailing.set_valign(gtk::Align::Center);
+        let (mark, says): (Option<gtk::Widget>, _) = match self.status {
+            Status::Working => (Some(Icon::spinner().upcast()), tr("working", "作業中")),
+            Status::Blocked => (
+                Some(widgets::dot().upcast()),
+                tr("waits for you", "あなたを待っています"),
+            ),
+            Status::Done => {
+                let dot = widgets::dot();
+                dot.add_css_class("unseen");
+                (Some(dot.upcast()), tr("finished", "完了"))
+            }
+            Status::Idle | Status::Unknown => (None, self.age.as_deref().unwrap_or_default()),
+        };
+        // What it holds stands at its end; the slot itself never grows.
+        trailing.append(&widgets::spacer());
+        trailing.append(&mark.unwrap_or_else(|| widgets::label(says, &["quiet"]).upcast()));
+        first.append(&trailing);
+        content.append(&first);
+        if let Some(note) = &self.note {
+            let line = widgets::label(note, &["now"]);
+            line.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            line.set_single_line_mode(true);
+            content.append(&line);
+            button.add_css_class("two");
+        }
+        set_class(&content, "dimmed", self.offline);
+        button.set_child(Some(&content));
+        button.set_tooltip_text(Some(&self.detail));
+        let parts = [
+            self.name.as_str(),
+            icon::meaning(&self.icon),
+            says,
+            self.note.as_deref().unwrap_or_default(),
+        ];
+        let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+        widgets::name(&button, &parts.join(", "));
+        button
+    }
+}
+
+pub struct Sidebar {
+    pub root: gtk::Box,
+    list: gtk::Box,
+    scroller: gtk::ScrolledWindow,
+    drawn: RefCell<Vec<Item>>,
+    rows: RefCell<Vec<(SessionRef, gtk::Button)>>,
+    /// How much of the agents' limits is used, on one machine.
+    usage: gtk::Grid,
+    used: RefCell<Vec<EngineUsage>>,
+    /// The rows that run a command.
+    commands: [CommandRow; 3],
+    /// The row last brought into view.
+    revealed: RefCell<Option<SessionRef>>,
+}
+
 impl Sidebar {
     pub fn new(app: &Rc<App>) -> Rc<Self> {
-        let full = widgets::vbox(0);
-        full.add_css_class("sidebar");
-        let inner = widgets::vbox(0);
-        inner.set_margin_start(10);
-        inner.set_margin_end(10);
-        inner.set_margin_bottom(10);
-        inner.set_vexpand(true);
-
+        let root = widgets::vbox(0);
+        root.add_css_class("sidebar");
         let strip = widgets::hbox(0);
         strip.add_css_class("strip");
         strip.append(&gtk::WindowControls::new(gtk::PackType::Start));
         strip.append(&widgets::spacer());
-        let fold = widgets::icon_button("mph-sidebar-symbolic", "Hide sidebar");
-        fold.set_action_name(Some("win.toggle-sidebar"));
+        let fold = widgets::icon_button("panel-left", tr("Hide sidebar", "サイドバーを隠す"));
+        runs(app, &fold, "sidebar.toggle");
         strip.append(&fold);
         let handle = gtk::WindowHandle::new();
         handle.set_child(Some(&strip));
-        inner.append(&handle);
+        root.append(&handle);
 
-        // New session on the Sessions tab, New bot on the Bots tab; the
-        // inbox keeps the place so the tabs stay where they are.
-        let new_row = gtk::Stack::new();
-        new_row.set_hhomogeneous(true);
-        new_row.set_vhomogeneous(true);
-        new_row.set_margin_bottom(10);
-        let new_session = widgets::pill("New session", widgets::Pill::Outline);
-        new_session.set_action_name(Some("win.new-session"));
-        let new_bot = widgets::pill("New bot", widgets::Pill::Outline);
-        new_bot.set_action_name(Some("win.new-bot"));
-        new_row.add_child(&new_session);
-        new_row.add_child(&new_bot);
-        new_row.add_child(&gtk::Box::new(gtk::Orientation::Horizontal, 0));
-        inner.append(&new_row);
-
-        let tab_row = widgets::hbox(2);
-        tab_row.set_homogeneous(true);
-        tab_row.set_margin_bottom(10);
-        let mut tabs = Vec::new();
-        for tab in Tab::ALL {
-            let button = gtk::Button::new();
-            button.add_css_class("tab");
-            let content = widgets::hbox(6);
-            content.set_halign(gtk::Align::Center);
-            content.append(&gtk::Label::new(Some(tab.title())));
-            let dot = widgets::dot();
-            dot.set_visible(false);
-            content.append(&dot);
-            button.set_child(Some(&content));
-            let weak = Rc::downgrade(app);
-            button.connect_clicked(move |_| {
-                if let Some(app) = weak.upgrade() {
-                    app.show_tab(tab);
-                }
-            });
-            tab_row.append(&button);
-            tabs.push((tab, button, dot));
-        }
-        inner.append(&tab_row);
+        let new = CommandRow::new(
+            app,
+            "plus",
+            tr("New session", "新しいセッション"),
+            "agent.new",
+        );
+        root.append(&new.button);
 
         let list = widgets::vbox(0);
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroller.set_vexpand(true);
         scroller.set_child(Some(&list));
-        inner.append(&scroller);
+        root.append(&scroller);
 
-        let settings = widgets::pill("Settings", widgets::Pill::Plain);
-        settings.set_action_name(Some("win.settings"));
-        settings.set_halign(gtk::Align::Start);
-        settings.set_margin_start(8);
-        settings.set_margin_top(6);
-        inner.append(&settings);
-        full.append(&inner);
+        let usage = gtk::Grid::new();
+        usage.add_css_class("usage");
+        usage.set_column_spacing(8);
+        usage.set_row_spacing(10);
+        usage.set_visible(false);
+        root.append(&usage);
 
-        let folded = widgets::vbox(0);
-        folded.add_css_class("sidebar");
-        let unfold = widgets::icon_button("mph-sidebar-symbolic", "Show sidebar");
-        unfold.set_action_name(Some("win.toggle-sidebar"));
-        unfold.set_halign(gtk::Align::Center);
-        let top = widgets::vbox(0);
-        top.add_css_class("strip");
-        let handle = gtk::WindowHandle::new();
-        handle.set_child(Some(&top));
-        folded.append(&handle);
-        folded.append(&unfold);
+        let phone = CommandRow::new(
+            app,
+            "smartphone",
+            tr("Add a phone", "スマートフォンを追加"),
+            "device.add",
+        );
+        root.append(&phone.button);
+        let settings = CommandRow::new(app, "settings", tr("Settings", "設定"), "app.settings");
+        root.append(&settings.button);
 
-        let root = gtk::Stack::new();
-        root.set_hhomogeneous(false);
-        root.set_hexpand(false);
-        root.add_named(&full, Some("full"));
-        root.add_named(&folded, Some("folded"));
+        // Its ground gives it the keyboard.
+        let click = gtk::GestureClick::new();
+        let weak = Rc::downgrade(app);
+        click.connect_released(move |_, _, _, _| {
+            if let Some(app) = weak.upgrade() {
+                app.click(mphant_desk::Click::Sidebar);
+            }
+        });
+        list.add_controller(click);
         Rc::new(Self {
             root,
-            tabs,
-            new_session,
-            new_bot,
             list,
+            scroller,
+            drawn: RefCell::default(),
+            rows: RefCell::default(),
+            usage,
+            used: RefCell::default(),
+            commands: [new, phone, settings],
+            revealed: RefCell::new(None),
         })
     }
 
-    /// Folds the sidebar to its strip, or opens it again.
-    pub fn fold(&self, folded: bool) {
-        self.root
-            .set_visible_child_name(if folded { "folded" } else { "full" });
+    /// `current` is the session of the window with the keyboard.
+    pub fn show(
+        self: &Rc<Self>,
+        app: &Rc<App>,
+        shown: &mphant_desk::Sidebar,
+        current: Option<&SessionRef>,
+    ) {
+        let items = items(&app.state.borrow().machines, shown);
+        if *self.drawn.borrow() != items {
+            self.draw(app, &items);
+            self.drawn.replace(items);
+        }
+        for (session, row) in self.rows.borrow().iter() {
+            let on = Some(session) == current;
+            let cursor = shown.focused && Some(session) == shown.cursor.as_ref();
+            set_class(row, "selected", on);
+            set_class(row, "cursor", cursor);
+            row.update_state(&[gtk::accessible::State::Selected(Some(on))]);
+        }
+        self.show_usage(app, current);
+        self.commands[1].button.set_visible(shown.add_phone);
+        let wanted = if shown.focused {
+            shown.cursor.as_ref()
+        } else {
+            current
+        };
+        if self.revealed.borrow().as_ref() != wanted {
+            self.revealed.replace(wanted.cloned());
+            self.reveal();
+        }
     }
 
-    pub fn update(&self, app: &Rc<App>) {
+    /// The limits are those of the machine the user works on, else of the
+    /// first one that has any.
+    fn show_usage(&self, app: &App, current: Option<&SessionRef>) {
         let state = app.state.borrow();
-        let waiting = state.inbox_count() > 0;
-        for (tab, button, dot) in &self.tabs {
-            if *tab == state.tab {
-                button.add_css_class("selected");
-            } else {
-                button.remove_css_class("selected");
-            }
-            button.update_state(&[gtk::accessible::State::Selected(Some(*tab == state.tab))]);
-            dot.set_visible(*tab == Tab::Inbox && waiting);
-        }
-        let new_row = self.new_session.parent().and_downcast::<gtk::Stack>();
-        if let Some(new_row) = new_row {
-            match state.tab {
-                Tab::Sessions => new_row.set_visible_child(&self.new_session),
-                Tab::Bots => new_row.set_visible_child(&self.new_bot),
-                Tab::Inbox => {
-                    if let Some(empty) = new_row.last_child() {
-                        new_row.set_visible_child(&empty);
-                    }
-                }
-            }
-        }
-        widgets::clear(&self.list);
-        match state.tab {
-            Tab::Sessions => self.sessions(app, &state),
-            Tab::Bots => self.bots(app, &state),
-            Tab::Inbox => self.inbox(app, &state),
-        }
-    }
-
-    /// The machine's name above its rows, only when there is more than one
-    /// machine to tell apart. Its menu renames, pairs again, sets the voice
-    /// or removes it.
-    fn header(&self, state: &app::State, machine: &Machine) {
-        if state.machines.len() < 2 {
+        let used = current
+            .and_then(|session| state.machine(&session.machine))
+            .into_iter()
+            .chain(&state.machines)
+            .map(|machine| &machine.usage)
+            .find(|usage| !usage.is_empty());
+        let none = Vec::new();
+        let used = used.unwrap_or(&none);
+        if *self.used.borrow() == *used {
             return;
         }
-        let title = if machine.connected() {
-            machine.name()
-        } else {
-            format!("{} · offline", machine.name())
-        };
-        let header = widgets::label(&title, &["section-header"]);
-        header.set_tooltip_text(Some(&machine.connection_detail()));
-        if state.machines.first().is_some_and(|m| m.id != machine.id) {
-            header.set_margin_top(6);
+        while let Some(child) = self.usage.first_child() {
+            self.usage.remove(&child);
         }
-        let menu = gio::Menu::new();
-        if !machine.is_local() {
-            app::menu_item(&menu, "Check connection…", "win.check-machine", &machine.id);
-        }
-        app::menu_item(&menu, "Rename…", "win.rename-machine", &machine.id);
-        app::menu_item(&menu, "Pair again…", "win.pair-again", &machine.id);
-        if machine.can_change_voice() {
-            app::menu_item(&menu, "Voice…", "win.machine-voice", &machine.id);
-        }
-        app::menu_item(&menu, "Remove…", "win.remove-machine", &machine.id);
-        app::context_menu(&header, &menu);
-        self.list.append(&header);
-    }
-
-    /// What a machine lists above its sessions or bots while its hub, or
-    /// herdr on it, cannot be used; nothing when it can.
-    fn notice(&self, machine: &Machine, for_sessions: bool) {
-        match &machine.state {
-            ConnState::Connecting => {
-                let line = widgets::loading_line("Connecting");
-                line.add_css_class("list-note");
-                self.list.append(&line);
-            }
-            ConnState::Rejected | ConnState::LinkMissing(_) => {
-                self.note("This device must be paired again", false);
-                let button = widgets::small_pill("Pair again", widgets::Pill::Normal);
-                button.set_action_name(Some("win.pair-again"));
-                button.set_action_target_value(Some(&machine.id.to_variant()));
-                button.set_halign(gtk::Align::Start);
-                button.set_margin_start(10);
-                button.set_margin_bottom(6);
-                self.list.append(&button);
-            }
-            // Pairing again stays in the machine's menu: it is only right
-            // after the hub itself was checked.
-            ConnState::Untrusted(_) => {
-                self.note("The hub's certificate does not match the pairing link. Check the hub before pairing again.", true)
-            }
-            ConnState::Retrying(reason) => {
-                if machine.sessions.is_empty() && machine.bots.is_empty() {
-                    self.note(reason, true);
+        for (row, engine) in (0..).zip(used) {
+            let mark = Icon::new(&mphant_desk::icon::agent(Some(&engine.engine)), 14);
+            let mark = slot(&mark);
+            mark.set_valign(gtk::Align::Start);
+            self.usage.attach(&mark, 0, row, 1, 1);
+            // The two that say most: the shortest, and the one for a week.
+            for (at, window) in (0..).zip(engine.windows.iter().filter(|w| w.models.is_none())) {
+                if at == 2 {
+                    break;
                 }
+                self.usage.attach(&meter(engine, window), at + 1, row, 1, 1);
             }
-            ConnState::Connected => {
-                if for_sessions && !machine.herdr_online {
-                    self.note("herdr is not running on this machine", false);
-                }
+        }
+        self.usage.set_visible(!used.is_empty());
+        self.used.replace(used.clone());
+    }
+
+    /// The keys of the rows that run a command, as they are now.
+    pub fn show_keys(&self, commands: &[CommandInfo]) {
+        for row in &self.commands {
+            let keys = commands
+                .iter()
+                .find(|command| command.name == row.command)
+                .and_then(|command| command.shown.first());
+            let keys = keys.map_or("", String::as_str);
+            if *row.shown.borrow() != keys {
+                row.shown.replace(keys.to_owned());
+                desk::set_keys(&row.keys, keys);
             }
+            row.keys.set_visible(!keys.is_empty());
         }
     }
 
-    fn note(&self, text: &str, failed: bool) {
-        let line = widgets::text(text, &[if failed { "error" } else { "detail" }]);
-        line.add_css_class("list-note");
-        line.set_lines(4);
-        line.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        self.list.append(&line);
+    /// Scrolls the wanted row into view once it has its place.
+    fn reveal(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        gtk::glib::idle_add_local_once(move || {
+            let Some(sidebar) = weak.upgrade() else {
+                return;
+            };
+            let wanted = sidebar.revealed.borrow().clone();
+            let rows = sidebar.rows.borrow();
+            let row = rows
+                .iter()
+                .find(|(session, _)| Some(session) == wanted.as_ref());
+            let Some(bounds) = row.and_then(|(_, row)| row.compute_bounds(&sidebar.list)) else {
+                return;
+            };
+            let place = sidebar.scroller.vadjustment();
+            let top = f64::from(bounds.y());
+            place.clamp_page(top, top + f64::from(bounds.height()));
+        });
     }
 
-    fn sessions(&self, app: &Rc<App>, state: &app::State) {
-        for machine in &state.machines {
-            self.header(state, machine);
-            self.notice(machine, true);
-            if machine.connected() && machine.herdr_online && machine.sessions.is_empty() {
-                self.note("No sessions", false);
-            }
-            for session in &machine.sessions {
-                let r = SessionRef {
-                    machine: machine.id.clone(),
-                    session: session.id.clone(),
-                };
-                let row = widgets::row(
-                    &model::session_name(session),
-                    model::session_mark(&session.status),
-                    session.active_at,
-                    state.session.as_ref() == Some(&r) && !state.new_session,
-                    !machine.connected(),
-                );
-                let weak = Rc::downgrade(app);
-                row.connect_clicked(move |_| {
-                    if let Some(app) = weak.upgrade() {
-                        app.select_session(r.clone());
-                    }
+    fn draw(self: &Rc<Self>, app: &Rc<App>, items: &[Item]) {
+        widgets::clear(&self.list);
+        let mut rows = Vec::new();
+        for item in items {
+            let widget: gtk::Widget = match item {
+                Item::Header {
+                    machine,
+                    title,
+                    detail,
+                    local,
+                    away,
+                } => header(machine, title, detail, *local, *away).upcast(),
+                Item::Note { text, failed } => {
+                    let line = widgets::text(text, &[if *failed { "error" } else { "detail" }]);
+                    line.add_css_class("list-note");
+                    line.set_lines(4);
+                    line.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    line.upcast()
+                }
+                Item::Connecting => {
+                    let line = widgets::loading_line(tr("Connecting", "接続しています"));
+                    line.add_css_class("list-note");
+                    line.upcast()
+                }
+                Item::AddAgain => {
+                    let button = widgets::small_pill(tr("Add again", "もう一度追加"), Pill::Normal);
+                    runs(app, &button, "machine.add");
+                    button.set_halign(gtk::Align::Start);
+                    button.set_margin_start(38);
+                    button.set_margin_bottom(6);
+                    button.upcast()
+                }
+                Item::Session(item) => {
+                    let row = item.row();
+                    self.listen(app, &row, &item.session);
+                    rows.push((item.session.clone(), row.clone()));
+                    row.upcast()
+                }
+            };
+            self.list.append(&widget);
+        }
+        self.rows.replace(rows);
+    }
+
+    /// A click opens a session where the keyboard is; with Ctrl, beside it.
+    fn listen(self: &Rc<Self>, app: &Rc<App>, row: &gtk::Button, session: &SessionRef) {
+        let click = gtk::GestureClick::new();
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let (weak, session) = (Rc::downgrade(app), session.clone());
+        click.connect_released(move |gesture, _, _, _| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            let split = gesture
+                .current_event_state()
+                .contains(gtk::gdk::ModifierType::CONTROL_MASK);
+            if let Some(app) = weak.upgrade() {
+                app.click(mphant_desk::Click::Session {
+                    session: session.clone(),
+                    split,
                 });
-                self.list.append(&row);
             }
-        }
+        });
+        row.add_controller(click);
     }
+}
 
-    fn bots(&self, app: &Rc<App>, state: &app::State) {
-        for machine in &state.machines {
-            self.header(state, machine);
-            self.notice(machine, false);
-            if machine.connected() && machine.bots.is_empty() {
-                self.note("No bots yet", false);
-            }
-            for bot in &machine.bots {
-                let r = BotRef {
-                    machine: machine.id.clone(),
-                    bot: bot.name.clone(),
-                };
-                // Waiting for the user says more than working, and a row has one mark.
-                let mark = if machine
-                    .approvals
-                    .iter()
-                    .any(|a| a.bot.as_deref() == Some(&bot.name))
-                {
-                    Mark::Attention
-                } else if bot.busy {
-                    Mark::Working
-                } else {
-                    Mark::None
-                };
-                let row = widgets::row(
-                    &bot.title,
-                    mark,
-                    bot.active_at,
-                    state.bot.as_ref() == Some(&r),
-                    !machine.connected(),
-                );
-                if machine.control {
-                    let target = app::target(&[&machine.id, &bot.name]);
-                    let menu = gio::Menu::new();
-                    app::menu_item(&menu, "About this bot…", "win.bot-page", &target);
-                    app::menu_item(&menu, "Export…", "win.export-bot", &target);
-                    app::menu_item(&menu, "New conversation…", "win.new-conversation", &target);
-                    app::menu_item(&menu, "Remove…", "win.remove-bot", &target);
-                    app::context_menu(&row, &menu);
-                }
-                let weak = Rc::downgrade(app);
-                row.connect_clicked(move |_| {
-                    if let Some(app) = weak.upgrade() {
-                        app.select_bot(r.clone());
-                    }
-                });
-                self.list.append(&row);
-            }
+/// When a usage window starts over, as a date and time here.
+fn starts_over(at: u64) -> String {
+    let when = gtk::glib::DateTime::from_unix_local(at as i64)
+        .and_then(|time| time.format("%m-%d %H:%M"))
+        .unwrap_or_default();
+    tr(
+        format!("It starts over on {when}"),
+        format!("{when}にリセットされます"),
+    )
+}
+
+/// Has a button run one of the desk's commands.
+pub fn runs(app: &Rc<App>, button: &gtk::Button, command: &'static str) {
+    button.set_focusable(false);
+    let weak = Rc::downgrade(app);
+    button.connect_clicked(move |_| {
+        if let Some(app) = weak.upgrade() {
+            app.run(command);
         }
+    });
+}
+
+/// How much of one limit is used: `5h · 42 %` over a bar.
+fn meter(engine: &EngineUsage, window: &mphant_protocol::UsageWindow) -> gtk::Box {
+    let span = match window.minutes {
+        10080 => tr("Week", "週").to_owned(),
+        minutes => model::span(minutes),
+    };
+    let percent = window.used_percent;
+    let meter = widgets::vbox(4);
+    meter.set_hexpand(true);
+    meter.append(&widgets::label(
+        &format!("{span} · {percent} %"),
+        &["quiet"],
+    ));
+    let bar = gtk::ProgressBar::new();
+    bar.set_fraction(f64::from(percent) / 100.0);
+    let says = tr(
+        format!("{percent} % of {}'s {span} limit is used", engine.engine),
+        format!("{}の{span}の上限のうち{percent}%を使用", engine.engine),
+    );
+    widgets::name(&bar, &says);
+    meter.append(&bar);
+    let says = match window.resets_at {
+        Some(at) => format!("{says}\n{}", starts_over(at)),
+        None => says,
+    };
+    meter.set_tooltip_text(Some(&says));
+    meter
+}
+
+/// The machine's name above its sessions. Its menu renames or removes it.
+fn header(machine: &str, title: &str, detail: &str, local: bool, away: bool) -> gtk::Box {
+    let header = widgets::hbox(8);
+    header.add_css_class("section-header");
+    let icon = if local { "laptop" } else { "server" };
+    header.append(&slot(&Icon::new(icon, icon::SMALL)));
+    let name = widgets::label(title, &[]);
+    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    name.set_hexpand(true);
+    header.append(&name);
+    if away {
+        header.append(&Icon::new("wifi-off", 14));
     }
+    header.set_tooltip_text(Some(detail));
+    widgets::context_menu(&header, machine_menu(machine, local));
+    header
+}
 
-    fn inbox(&self, app: &Rc<App>, state: &app::State) {
-        for (machine, approval) in state.approvals() {
-            let item = InboxItem::Approval(machine.id.clone(), approval.id);
-            let row = widgets::row(
-                &format!("{}: {}", state.asker(machine, approval), approval.title),
-                Mark::None,
-                approval.active_at,
-                state.inbox_focus.as_ref() == Some(&item),
-                false,
-            );
-            let weak = Rc::downgrade(app);
-            row.connect_clicked(move |_| {
-                if let Some(app) = weak.upgrade() {
-                    app.focus_inbox(item.clone());
-                }
-            });
-            self.list.append(&row);
+/// What there is to do with a machine.
+pub fn machine_menu(machine: &str, local: bool) -> Vec<MenuItem> {
+    let mut items = Vec::new();
+    if !local {
+        let check = tr("Check connection…", "接続を確認…");
+        items.push(MenuItem::new(
+            "activity",
+            check,
+            "win.check-machine",
+            machine,
+        ));
+    }
+    let rename = tr("Rename…", "名前を変更…");
+    items.push(MenuItem::new(
+        "pencil",
+        rename,
+        "win.rename-machine",
+        machine,
+    ));
+    let remove = tr("Remove…", "削除…");
+    items.push(MenuItem::new("trash-2", remove, "win.remove-machine", machine).danger());
+    items
+}
+
+fn items(machines: &[Machine], shown: &mphant_desk::Sidebar) -> Vec<Item> {
+    let mut items = Vec::new();
+    if !shown.filter.is_empty() {
+        items.push(Item::Note {
+            text: format!("/{}", shown.filter),
+            failed: false,
+        });
+    }
+    let several = machines.len() > 1;
+    for machine in machines {
+        let listed: Vec<_> = machine
+            .sessions
+            .iter()
+            .filter_map(|session| {
+                let mut rows = shown.listed.iter();
+                let is_it = |of: &SessionRef| of.machine == machine.id && of.session == session.id;
+                Some((session, rows.find(|row| is_it(&row.session))?))
+            })
+            .collect();
+        if !shown.filter.is_empty() && listed.is_empty() {
+            continue;
         }
-        for (machine, session) in state.waiting() {
-            let item = InboxItem::Session(SessionRef {
+        // Only when there is more than one machine to tell apart.
+        if several {
+            items.push(Item::Header {
                 machine: machine.id.clone(),
-                session: session.id.clone(),
+                title: machine.name(),
+                detail: machine.connection_detail(),
+                local: machine.is_local(),
+                away: !matches!(machine.state, ConnState::Connected | ConnState::Connecting),
             });
-            let row = widgets::row(
-                &model::session_name(session),
-                Mark::None,
-                session.active_at,
-                state.inbox_focus.as_ref() == Some(&item),
-                false,
-            );
-            let weak = Rc::downgrade(app);
-            row.connect_clicked(move |_| {
-                if let Some(app) = weak.upgrade() {
-                    app.focus_inbox(item.clone());
-                }
-            });
-            self.list.append(&row);
         }
+        let note = |text: String, failed| Item::Note { text, failed };
+        match &machine.state {
+            ConnState::Connecting if machine.sessions.is_empty() => items.push(Item::Connecting),
+            ConnState::Rejected | ConnState::NoLogin(_) => {
+                items.push(note(
+                    tr(
+                        "This computer has to be added there again",
+                        "このパソコンをもう一度追加する必要があります",
+                    )
+                    .into(),
+                    false,
+                ));
+                items.push(Item::AddAgain);
+            }
+            // Its host is in the picker, which opens the terminal.
+            ConnState::SignIn => {
+                let name = machine.name();
+                items.push(note(
+                    tr(
+                        format!("{name} wants you to sign in"),
+                        format!("{name}へのサインインが必要です"),
+                    ),
+                    false,
+                ));
+                items.push(Item::AddAgain);
+            }
+            // That it can be added again is not said: it is only right after
+            // the hub itself was checked.
+            ConnState::Untrusted(_) => items.push(note(
+                tr(
+                    "Another hub answers there than the one that was added. Check the machine before you add it again.",
+                    "追加したときとは別のハブが応答しています。追加し直す前に、そのマシンを確認してください。",
+                )
+                .into(),
+                true,
+            )),
+            ConnState::Outdated(why) => items.push(note(why.clone(), true)),
+            ConnState::Retrying => items.push(note(machine.no_answer(), false)),
+            ConnState::Connected if machine.sessions.is_empty() => {
+                items.push(note(tr("No sessions", "セッションはありません").into(), false));
+            }
+            ConnState::Connected | ConnState::Connecting => {}
+        }
+        items.extend(listed.into_iter().map(|(session, row)| {
+            let place = model::session_detail(session, None);
+            let title = session.title.as_deref().unwrap_or_default();
+            Item::Session(Box::new(Session {
+                session: row.session.clone(),
+                icon: row.icon.clone(),
+                number: row.mark.clone(),
+                name: session.name.clone(),
+                title: if title == session.name { "" } else { title }.to_owned(),
+                note: row.note.clone(),
+                detail: format!("{}  {place}", session.id),
+                status: model::status(session.status),
+                age: session.active_at.map(model::age_of),
+                offline: !machine.connected(),
+            }))
+        }));
     }
+    items
 }

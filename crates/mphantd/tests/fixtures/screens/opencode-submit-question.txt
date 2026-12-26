@@ -1,0 +1,41 @@
+# opencode 1.19.0: asks whether to send the answers
+reads Plain, input 22-32 dialog
+holds [null,null]
+cursor 31 49 block hidden
+alternate true
+title OC | Short title
+tab Confirm
+---
+
+  ┃
+  ┃  hi
+  ┃
+
+     Hi there. This is bold.
+
+     1. one
+     2. two
+     3. three
+
+     ▣  Build · Scripted · 618ms
+
+  ┃
+  ┃  ask two
+  ┃
+
+     → Asked 2 questions
+
+     ▣  Build · Scripted
+
+
+  ┃
+  ┃   Database   Region   Confirm
+  ┃
+  ┃  Review
+  ┃
+  ┃  Database: SQLite
+  ┃
+  ┃  Region: Osaka please
+  ┃
+  ┃  ⇆ tab  enter submit  esc dismiss
+  ┃

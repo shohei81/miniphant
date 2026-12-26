@@ -1,20 +1,31 @@
 //! A hub connection that stays up: it reconnects with backoff and reports
 //! what it sees to an observer. This is what the native apps hold.
 
-use std::collections::{HashMap, HashSet};
-use std::pin::Pin;
+use std::collections::{HashMap, VecDeque};
+use std::mem;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use mphant_protocol::relay::valid_host;
+use mphant_protocol::login::{Login, Reach};
+use mphant_protocol::stream::GRANT;
 use mphant_protocol::{
-    Approval, Bot, BrowserFrame, ChatMessage, Command, PairingLink, ServerMessage, Session,
+    AskAnswer, ChatMessage, Command, DeviceKind, Introduced, MAX_TRANSFER_BYTES, ServerMessage,
+    Session, Viewport,
 };
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 
-use crate::{Answer, Connection, Error, Received, Result, Route, unknown_to_hub};
+#[cfg(all(unix, feature = "openssh"))]
+use crate::hosts;
+use crate::outbox::Outbox;
+use crate::peer::{Device, Pulse};
+use crate::replies::Reply;
+#[cfg(feature = "ssh")]
+use crate::ssh;
+use crate::terminals::{self, Line, Terminal, TerminalSink, Terminals, What, number};
+use crate::{Connection, Error, Received, Result, Route, Sink, introduce, moved};
 
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const SLOWEST_RETRY: Duration = Duration::from_secs(30);
@@ -24,7 +35,7 @@ const SLOWEST_RETRY: Duration = Duration::from_secs(30);
 /// a word from the hub the client pings it; if the hub has not answered
 /// within `within`, the connection counts as lost. A connection that is
 /// gone is thus noticed at most `after + within` after it last carried
-/// anything. Hubs of every version answer pings.
+/// anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeepAlive {
     pub after: Duration,
@@ -48,54 +59,72 @@ pub struct Machine {
     pub name: String,
     /// Protocol version advertised by the hub in Welcome.
     pub protocol: u32,
-    /// False while the hub cannot reach herdr.
-    pub online: bool,
-    /// Whether this device may send prompts and keys and manage bots.
+    /// Whether this device may type and start sessions there.
     pub control: bool,
-    /// The herdr socket the hub follows, as a path on the hub's machine.
-    pub herdr_socket: String,
+    /// By number.
     pub sessions: Vec<Session>,
 }
 
 #[derive(Debug, Clone)]
 pub enum Status {
+    /// The first attempt, or one that was asked for ([`Client::reconnect`],
+    /// a device that woke). Those the client makes by itself after a failure
+    /// are not told: until one succeeds, `Retrying` stands.
     Connecting,
     Connected,
-    /// The connection failed and will be tried again.
+    /// The connection failed and will be tried again; for a hub that is
+    /// [`Error::Outdated`] only now and then, until it was updated. One where `ssh` has
+    /// something to ask waits for [`Client::reconnect`].
     Retrying(Error),
-    /// The hub refused this device or failed the certificate check. Retrying
-    /// cannot help; the device must be paired again.
+    /// The hub refused this device or failed the certificate check: the
+    /// device must be paired again. Or, over SSH, its machine did not let
+    /// the device in or showed another key. Retrying cannot help.
     Stopped(Error),
 }
 
-/// Something a bot or another device wants the user to see now.
+/// Something an agent or another device wants the user to see now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
-    /// The bot that sent it, when a bot did.
-    pub bot: Option<String>,
+    /// Names it in [`Command::SeenNotice`] and
+    /// [`Observer::notices_seen`].
+    pub id: u64,
+    /// The session it is about, when there is one.
+    pub session: Option<String>,
     pub title: String,
     pub body: String,
-    /// Names it in [`Command::SeenNotice`] and
-    /// [`Observer::notices_seen`]; 0 from a hub that does not say what was
-    /// seen.
-    pub id: u64,
+}
+
+/// A device that was paired with the hub just now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceAdded {
+    /// What the hub calls it.
+    pub name: String,
+    pub kind: DeviceKind,
+    /// The [`crate::Invited::ticket`] it used, if it used one.
+    pub ticket: Option<u64>,
+}
+
+/// Another machine that asks the hub's user to be let in there
+/// ([`mphant_protocol::ServerMessage::Asks`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WantsIn {
+    /// For [`Client::answer_ask`].
+    pub ask: u64,
+    /// What it calls itself, on one line. Nothing proves it but the number.
+    pub name: String,
+    pub kind: DeviceKind,
+    /// Six digits, to be shown in two groups of three. The machine is the
+    /// one it says it is only if its screen shows the same.
+    pub number: String,
+    /// It can let the hub's machine in too: `AllowBoth` is offered.
+    pub both: bool,
 }
 
 /// Called from the client's background task; implementations must not block.
 pub trait Observer: Send + Sync + 'static {
     fn status_changed(&self, status: Status);
     fn machine_changed(&self, machine: Machine);
-    fn bots_changed(&self, bots: Vec<Bot>);
-    /// Everything that waits for the user's decision right now.
-    fn approvals_changed(&self, approvals: Vec<Approval>);
     fn notice(&self, notice: Notice);
-    /// A new message in a bot's conversation, or a newer version of the
-    /// message with the same `seq`.
-    fn chat_message(&self, bot: String, message: ChatMessage);
-    /// The bot finished answering the message `seq`, successfully or not.
-    fn chat_answered(&self, bot: String, seq: u64);
-    /// The bot's conversation was started over.
-    fn chat_cleared(&self, bot: String);
     /// A new message in the conversation of a session this connection
     /// follows ([`Command::SessionChat`]), or a newer version of the message
     /// with the same `seq`.
@@ -106,118 +135,170 @@ pub trait Observer: Send + Sync + 'static {
     /// again on each new connection itself; an app that asks for one again
     /// there gets the conversation without the hub reading it twice.
     fn session_chat_cleared(&self, session: String);
-    /// What the bot says on the voice call, to be played in order: raw
-    /// audio at the call's sample rate, mono, 16-bit little-endian.
-    fn call_audio(&self, audio: Vec<u8>);
-    /// The user spoke over the bot: drop the audio not played yet.
-    fn call_interrupted(&self);
-    /// The voice call is over, for `reason` unless the client ended it.
-    fn call_ended(&self, reason: Option<String>);
-    /// The conversation with `bot` was seen on some device down to the
-    /// message `seq`: clear the notifications of its messages up to there.
-    fn chat_seen(&self, bot: String, seq: u64) {
-        let _ = (bot, seq);
-    }
     /// These notices were seen on some device: clear their notifications.
-    fn notices_seen(&self, notices: Vec<u64>) {
-        let _ = notices;
-    }
-    /// The hub moved to another relay, or stopped using one: `link` is the
-    /// pairing link with the relay it named. Store it in place of the
-    /// link the client was started with, so the next start tries that
-    /// relay. The client already uses it from its next connection on.
-    fn relay_changed(&self, link: PairingLink) {
-        let _ = link;
-    }
-    /// A picture of the bot's browser this connection watches
-    /// ([`Command::WatchBrowser`]), as a JPEG. Show it, then send
-    /// [`Command::FrameSeen`] with its `seq` for the next one.
-    fn browser_frame(&self, frame: BrowserFrame, jpeg: Vec<u8>) {
-        let _ = (frame, jpeg);
-    }
-    /// No more frames of the bot's browser come: it was closed, or the
-    /// connection was lost. Watch again once connected, if it is still
-    /// open ([`Bot::browser`]).
-    fn browser_closed(&self, bot: String) {
-        let _ = bot;
-    }
+    fn notices_seen(&self, notices: Vec<u64>);
+    /// How the client reaches the hub, as it connects and whenever that
+    /// changes while it is connected.
+    fn route_changed(&self, route: Route);
+    /// The hub is reached another way from now on: over another relay, or
+    /// none, or at other addresses. Store `login` in place of the one the
+    /// client was started with. The client uses it itself from its next
+    /// connection on.
+    fn login_changed(&self, login: Login);
+    /// A device was paired with the hub. Only devices with control hear it.
+    fn device_added(&self, device: DeviceAdded);
+    /// Invitations to other machines of the user's, for this device
+    /// ([`crate::introduce::enroll_with_all`]).
+    fn introduced(&self, machines: Vec<Introduced>);
+    /// The machine that asks to be let in now, for a card over everything;
+    /// none when it asks no more, was answered on another device, or the
+    /// connection is gone. Only devices with control hear it.
+    fn asked(&self, ask: Option<WantsIn>);
+    /// The way to the machine that was let in both ways, for the app to enroll
+    /// with: both users said yes. It comes only from the hub on this
+    /// computer that the app wants visible; another's is dropped.
+    fn let_back(&self, back: Introduced);
+    /// The peer key the hub is announced with on the local network, in hex,
+    /// after [`Client::set_visible`] and on each connection from then on:
+    /// the app leaves that machine out of those it finds. None once it is
+    /// no longer visible because of this device.
+    fn visible(&self, peer: Option<String>);
 }
 
-type Reply = oneshot::Sender<Result<Answer>>;
-/// A command, the bytes that go with it, and where its answer goes.
-type Queued = (Command, Option<Vec<u8>>, Reply);
+type Answer = oneshot::Sender<Result<ServerMessage>>;
+type Downloaded = oneshot::Sender<Reply<Vec<u8>>>;
 
-/// Pieces of microphone audio that may wait for the connection.
-const AUDIO_BACKLOG: usize = 64;
+/// What the client's handles ask of its background task.
+pub(crate) enum Ask {
+    Command(Command, Answer),
+    Upload {
+        name: String,
+        data: Vec<u8>,
+        answer: Answer,
+    },
+    Download {
+        session: String,
+        path: String,
+        answer: Downloaded,
+    },
+    /// Whether the hub is to be visible because of this device.
+    Visible(bool),
+    /// Of the terminal with this key.
+    Terminal(u64, What),
+}
 
 pub struct Client {
-    commands: mpsc::Sender<Queued>,
-    audio: mpsc::Sender<Vec<u8>>,
+    asks: mpsc::UnboundedSender<Ask>,
     shared: Arc<Shared>,
+    next_terminal: AtomicU64,
+    /// The certificate it accepts of its hub.
+    fingerprint: [u8; 32],
+    /// The codes it shows.
+    pub(crate) shown: introduce::Shown,
     task: JoinHandle<()>,
 }
 
 /// What the client's handle and its background task both see.
-#[derive(Default)]
 struct Shared {
     retry_now: Notify,
     route: Mutex<Option<Route>>,
-    /// The relay the user chose for this machine, over the one the hub
-    /// names.
-    relay: Mutex<Option<String>>,
+    /// The tickets devices were paired with.
+    tickets: broadcast::Sender<u64>,
 }
 
 impl Client {
     /// Starts connecting in the background. Must be called inside a Tokio
-    /// runtime. Dropping the client closes the connection.
-    pub fn start(link: PairingLink, observer: Arc<dyn Observer>) -> Self {
-        Self::start_with(link, observer, KeepAlive::default())
+    /// runtime. Dropping the client closes the connection. A hub on another
+    /// machine is reached with the key of `device`, which it was paired with.
+    pub fn start(login: Login, device: Option<Arc<Device>>, observer: Arc<dyn Observer>) -> Self {
+        Self::start_with(login, device, observer, KeepAlive::default())
     }
 
     /// Like [`start`](Self::start), checking a quiet connection as
     /// `keep_alive` says.
     pub fn start_with(
-        link: PairingLink,
+        login: Login,
+        device: Option<Arc<Device>>,
         observer: Arc<dyn Observer>,
         keep_alive: KeepAlive,
     ) -> Self {
-        let (commands, queue) = mpsc::channel(16);
-        let (audio, heard) = mpsc::channel(AUDIO_BACKLOG);
-        let shared = Arc::new(Shared::default());
-        let task = tokio::spawn(run(
-            link,
-            observer,
-            queue,
-            heard,
-            keep_alive,
-            shared.clone(),
-        ));
+        Self::start_on(Way::Login(device), login, observer, keep_alive)
+    }
+
+    /// Like [`start_with`](Self::start_with), over SSH: `login` is what the
+    /// machine gave ([`crate::Joined`]).
+    #[cfg(feature = "ssh")]
+    pub fn start_ssh(
+        login: Login,
+        machine: Arc<ssh::Machine>,
+        observer: Arc<dyn Observer>,
+        keep_alive: KeepAlive,
+    ) -> Self {
+        Self::start_on(Way::Ssh(machine), login, observer, keep_alive)
+    }
+
+    /// The same, through the system's `ssh`.
+    #[cfg(all(unix, feature = "openssh"))]
+    pub fn start_host(
+        login: Login,
+        host: Arc<hosts::Host>,
+        observer: Arc<dyn Observer>,
+        keep_alive: KeepAlive,
+    ) -> Self {
+        Self::start_on(Way::Host(host), login, observer, keep_alive)
+    }
+
+    fn start_on(
+        way: Way,
+        login: Login,
+        observer: Arc<dyn Observer>,
+        keep_alive: KeepAlive,
+    ) -> Self {
+        let (asks, queue) = mpsc::unbounded_channel();
+        let shared = Arc::new(Shared {
+            retry_now: Notify::new(),
+            route: Mutex::new(None),
+            tickets: broadcast::Sender::new(32),
+        });
+        let fingerprint = login.fingerprint;
+        let lasting = Lasting {
+            way,
+            login,
+            following: HashMap::new(),
+            terminals: Terminals::default(),
+            visible: false,
+            asked: false,
+            next_channel: 1,
+        };
+        let task = tokio::spawn(run(lasting, observer, queue, keep_alive, shared.clone()));
         Self {
-            commands,
-            audio,
+            asks,
             shared,
+            next_terminal: AtomicU64::new(0),
+            fingerprint,
+            shown: Default::default(),
             task,
         }
     }
 
     /// Ends the wait before the next connection attempt, e.g. when the
-    /// device's network came back. While connected through the relay, tries
-    /// the direct address instead and moves over when it answers, unless a
-    /// call is on or a command is waiting for its answer. Asked while the
-    /// client is between those, as just after connecting, it is kept for
-    /// the next of them rather than lost.
+    /// device's network came back. While connected, checks at once whether
+    /// the hub still answers. Asked while the client is between those, as
+    /// just after connecting, it is kept for the next of them rather than
+    /// lost.
     pub fn reconnect(&self) {
         self.shared.retry_now.notify_one();
     }
 
-    /// Reaches the hub through the relay `host` from the next connection
-    /// attempt on, whatever relay the link or the hub names; `None` goes
-    /// back to those. For a hub whose relay moved while this device was
-    /// away. Like the link's relay, the host is trusted with nothing but
-    /// carrying the pinned session.
-    pub fn set_relay(&self, host: Option<String>) {
-        *self.shared.relay.lock().expect("relay lock") = host;
-        self.reconnect();
+    /// The fingerprint of its hub's certificate.
+    pub(crate) fn hub(&self) -> [u8; 32] {
+        self.fingerprint
+    }
+
+    /// Hears the ticket of every invitation a device used
+    /// ([`Observer::device_added`]).
+    pub(crate) fn tickets_used(&self) -> broadcast::Receiver<u64> {
+        self.shared.tickets.subscribe()
     }
 
     /// How the client reaches the hub right now; `None` while not
@@ -226,31 +307,73 @@ impl Client {
         *self.shared.route.lock().expect("route lock")
     }
 
-    /// Sends a command and waits for its reply. Fails at once while
-    /// disconnected instead of queueing: a prompt delivered minutes late is
-    /// worse than one that visibly failed.
+    /// Sends a command and waits for its reply. Fails at once between two
+    /// attempts to connect, and with an attempt that fails, instead of
+    /// queueing: a prompt delivered minutes late is worse than one that
+    /// visibly failed. The commands that name a channel
+    /// have methods of their own: [`attach`](Self::attach),
+    /// [`upload`](Self::upload) and [`download`](Self::download).
     pub async fn call(&self, command: Command) -> Result<ServerMessage> {
-        Ok(self.exchange(command, None).await?.0)
+        self.ask(|answer| Ask::Command(command, answer)).await
     }
 
-    /// Like [`call`](Self::call), for the commands that move an archive:
-    /// `data` is the piece that goes with [`Command::Push`], and the answer
-    /// to [`Command::Pull`] comes with its piece.
-    pub async fn exchange(&self, command: Command, data: Option<Vec<u8>>) -> Result<Answer> {
-        let (reply, answer) = oneshot::channel();
+    /// Shows a session's terminal in `sink`, now or once connected, and
+    /// again on every connection after that, until the [`Terminal`] is
+    /// dropped. With a `viewport` the terminal takes that size; without one
+    /// it is shown at the size it has.
+    pub fn attach(
+        &self,
+        session: String,
+        viewport: Option<Viewport>,
+        sink: Arc<dyn TerminalSink>,
+    ) -> Terminal {
+        let key = self.next_terminal.fetch_add(1, Ordering::Relaxed);
+        terminals::open(key, session, viewport, sink, self.asks.clone())
+    }
+
+    /// Puts a file of this device on the hub's machine, for an agent to
+    /// read, and returns where it is there. `name` says what it is called
+    /// here; at most [`MAX_TRANSFER_BYTES`].
+    pub async fn upload(&self, name: String, data: Vec<u8>) -> Reply<String> {
+        if data.len() as u64 > MAX_TRANSFER_BYTES {
+            return Ok(Err(format!(
+                "{name} is larger than {} MB",
+                MAX_TRANSFER_BYTES >> 20
+            )));
+        }
+        let answer = self.ask(|answer| Ask::Upload { name, data, answer });
+        crate::replies::uploaded(answer.await?)
+    }
+
+    /// Reads a file of the session's working folder as it is, `path`
+    /// relative to it or, with control access, absolute.
+    pub async fn download(&self, session: String, path: String) -> Reply<Vec<u8>> {
+        self.ask(|answer| Ask::Download {
+            session,
+            path,
+            answer,
+        })
+        .await
+    }
+
+    /// Lets other machines on the local network see the hub's and ask to be
+    /// let in, now and on every connection from now on. For the hub on the
+    /// app's own machine, while the app is open and the user did not turn it
+    /// off. [`Observer::visible`] tells when it is.
+    pub fn set_visible(&self, on: bool) {
+        let _ = self.asks.send(Ask::Visible(on));
+    }
+
+    /// Answers the machine of [`Observer::asked`].
+    pub async fn answer_ask(&self, ask: u64, answer: AskAnswer) -> Reply<()> {
+        crate::replies::done(self.call(Command::AnswerAsk { ask, answer }).await?)
+    }
+
+    async fn ask<T>(&self, ask: impl FnOnce(oneshot::Sender<Result<T>>) -> Ask) -> Result<T> {
+        let (answer, answered) = oneshot::channel();
         let lost = || Error::Closed("connection lost".into());
-        self.commands
-            .send((command, data, reply))
-            .await
-            .map_err(|_| lost())?;
-        answer.await.map_err(|_| lost())?
-    }
-
-    /// Hands over what the microphone hears during a voice call. Never
-    /// waits: audio the connection cannot take in time is dropped, which
-    /// is better for a call than hearing it late.
-    pub fn send_audio(&self, audio: Vec<u8>) {
-        let _ = self.audio.try_send(audio);
+        self.asks.send(ask(answer)).map_err(|_| lost())?;
+        answered.await.map_err(|_| lost())?
     }
 }
 
@@ -260,85 +383,174 @@ impl Drop for Client {
     }
 }
 
-fn refuse(reply: Reply) {
-    let _ = reply.send(Err(Error::Closed("not connected".into())));
+/// Answers what is asked while there is no connection. Terminals are only
+/// told apart from the rest: they are shown once there is one.
+fn refuse(ask: Ask, lasting: &mut Lasting) {
+    let error = || Error::Closed("not connected".into());
+    match ask {
+        Ask::Command(_, answer) | Ask::Upload { answer, .. } => {
+            let _ = answer.send(Err(error()));
+        }
+        Ask::Download { answer, .. } => {
+            let _ = answer.send(Err(error()));
+        }
+        Ask::Visible(on) => lasting.visible = on,
+        Ask::Terminal(key, what) => lasting.terminals.ask::<Sink>(key, what, None),
+    }
 }
 
-/// The link to connect with: the one the client holds, through the relay
-/// the user chose instead of its own if they chose one.
-fn chosen(link: &PairingLink, shared: &Shared) -> PairingLink {
-    let mut link = link.clone();
-    if let Some(relay) = shared.relay.lock().expect("relay lock").clone() {
-        link.relay = Some(relay);
+/// How the hub is reached.
+enum Way {
+    /// As its login says, from this device.
+    Login(Option<Arc<Device>>),
+    #[cfg(feature = "ssh")]
+    Ssh(Arc<ssh::Machine>),
+    #[cfg(all(unix, feature = "openssh"))]
+    Host(Arc<hosts::Host>),
+}
+
+impl Way {
+    async fn open(&self, login: &Login) -> Result<Connection> {
+        match self {
+            Self::Login(device) => Connection::open(login, device.as_ref()).await,
+            #[cfg(feature = "ssh")]
+            Self::Ssh(machine) => Connection::connect_ssh(machine, login).await,
+            #[cfg(all(unix, feature = "openssh"))]
+            Self::Host(host) => Connection::connect_host(host, login).await,
+        }
     }
-    link
+
+    /// The device's, when it is what leads to the hub.
+    fn pulse(&self, login: &Login) -> Option<watch::Receiver<Pulse>> {
+        match (self, &login.reach) {
+            (Self::Login(Some(device)), Reach::Peer { .. }) => Some(device.pulse()),
+            _ => None,
+        }
+    }
+}
+
+/// Comes back when something happened to the device's network or its sleep;
+/// never without a device.
+async fn beat(pulse: &mut Option<watch::Receiver<Pulse>>) -> Pulse {
+    if let Some(pulse) = pulse
+        && pulse.changed().await.is_ok()
+    {
+        return *pulse.borrow_and_update();
+    }
+    std::future::pending().await
+}
+
+fn asleep(pulse: &Option<watch::Receiver<Pulse>>) -> bool {
+    pulse.as_ref().is_some_and(|pulse| pulse.borrow().asleep)
+}
+
+/// What goes on from one connection to the next.
+struct Lasting {
+    way: Way,
+    login: Login,
+    /// The sessions followed, with how many messages were asked for. A hub
+    /// follows them per connection, so each new one follows them again.
+    following: HashMap<String, u32>,
+    terminals: Terminals,
+    /// Whether each connection is to make the hub visible.
+    visible: bool,
+    /// Whether the app heard of a machine that asks and not of its end.
+    asked: bool,
+    next_channel: u32,
 }
 
 async fn run(
-    mut link: PairingLink,
+    mut lasting: Lasting,
     observer: Arc<dyn Observer>,
-    mut queue: mpsc::Receiver<Queued>,
-    mut heard: mpsc::Receiver<Vec<u8>>,
+    mut queue: mpsc::UnboundedReceiver<Ask>,
     keep_alive: KeepAlive,
     shared: Arc<Shared>,
 ) {
     let mut retry = FIRST_RETRY;
-    // The sessions followed, with how many messages were asked for. A hub
-    // follows them per connection, so each new one follows them again.
-    let mut following = HashMap::new();
-    // A direct connection found while on the relay, taken over at once.
-    let mut moved = None;
+    let mut pulse = lasting.way.pulse(&lasting.login);
+    // Commands asked for while a connection was being made: it answers them.
+    let mut early = VecDeque::new();
+    let mut hurried = true;
     loop {
-        let attempt = match moved.take() {
-            Some(hub) => Ok(hub),
-            None => {
-                observer.status_changed(Status::Connecting);
-                Connection::open(&chosen(&link, &shared)).await
+        // What happened until now, the attempt takes into account.
+        if let Some(pulse) = &mut pulse {
+            pulse.mark_unchanged();
+        }
+        if hurried {
+            observer.status_changed(Status::Connecting);
+        }
+        let attempt = {
+            let open = lasting.way.open(&lasting.login);
+            tokio::pin!(open);
+            loop {
+                tokio::select! {
+                    opened = &mut open => break opened,
+                    ask = queue.recv() => match ask {
+                        // Keys do not wait: they would arrive late.
+                        Some(Ask::Terminal(key, what)) => {
+                            lasting.terminals.ask::<Sink>(key, what, None);
+                        }
+                        Some(ask) => early.push_back(ask),
+                        None => return,
+                    },
+                }
             }
         };
         let error = match attempt {
-            Ok(mut hub) => {
+            Ok(hub) => {
+                // Before, so that an app that hears it is connected can ask how.
                 *shared.route.lock().expect("route lock") = Some(hub.route());
+                observer.route_changed(hub.route());
                 observer.status_changed(Status::Connected);
                 retry = FIRST_RETRY;
-                // Nothing recorded before this connection belongs on it.
-                while heard.try_recv().is_ok() {}
                 let ended = pump(
-                    &mut hub,
-                    &mut link,
-                    &mut following,
+                    hub,
+                    &mut lasting,
                     &*observer,
+                    &mut early,
                     &mut queue,
-                    &mut heard,
                     &shared,
+                    &mut pulse,
                     keep_alive,
                 )
                 .await;
-                *shared.route.lock().expect("route lock") = None;
-                match ended {
-                    Ended::Moved(direct) => {
-                        moved = Some(direct);
-                        continue;
-                    }
-                    Ended::Lost(e) => e,
+                lasting.terminals.disconnected();
+                if std::mem::take(&mut lasting.asked) {
+                    observer.asked(None);
                 }
+                *shared.route.lock().expect("route lock") = None;
+                ended
             }
             Err(e) => e,
         };
-        let fatal = matches!(error, Error::Rejected | Error::Untrusted(_));
+        let fatal = error.is_final();
+        if error.is_lasting() {
+            retry = SLOWEST_RETRY;
+        }
+        let on_request = error.needs_person();
         if fatal {
             observer.status_changed(Status::Stopped(error));
         } else {
             observer.status_changed(Status::Retrying(error));
         }
+        for ask in early.drain(..) {
+            refuse(ask, &mut lasting);
+        }
         let wait = sleep(retry);
         tokio::pin!(wait);
-        let hurried = loop {
+        hurried = loop {
+            // A device that sleeps opens nothing.
+            let awake = !asleep(&pulse);
             tokio::select! {
-                () = &mut wait, if !fatal => break false,
-                () = shared.retry_now.notified(), if !fatal => break true,
-                queued = queue.recv() => match queued {
-                    Some((_, _, reply)) => refuse(reply),
+                () = &mut wait, if !fatal && !on_request && awake => break false,
+                () = shared.retry_now.notified(), if !fatal && awake => break true,
+                pulse = beat(&mut pulse), if !fatal => {
+                    if !pulse.asleep {
+                        break true;
+                    }
+                }
+                ask = queue.recv() => match ask {
+                    Some(ask) => refuse(ask, &mut lasting),
                     None => return,
                 },
             }
@@ -363,40 +575,135 @@ fn keep(messages: &mut Vec<ChatMessage>, message: ChatMessage, limit: u32) {
     messages.drain(..over);
 }
 
-/// How a connection ended.
-enum Ended {
-    Lost(Error),
-    /// The hub answered directly while this connection went through the
-    /// relay; the direct connection replaces it.
-    Moved(Connection),
+/// A file on its way from the hub, by its channel.
+struct Download {
+    request: u64,
+    answer: Downloaded,
+    /// How long it is, once the hub said.
+    size: Option<u64>,
+    data: Vec<u8>,
+    /// What came since the hub was last given room.
+    ungranted: u32,
 }
 
-type Probe = Pin<Box<dyn Future<Output = Result<Connection>> + Send>>;
+/// The files on their way from the hub on one connection.
+#[derive(Default)]
+struct Downloads(HashMap<u32, Download>);
 
-/// Relays messages both ways until the connection fails.
+impl Downloads {
+    /// The answer to the request for one, if `reply` is that: how long the
+    /// file is, or why it does not come.
+    fn answered(&mut self, reply: &ServerMessage, out: &mut Outbox<Sink>) -> bool {
+        let id = reply.reply_id();
+        let Some(channel) = self
+            .0
+            .iter()
+            .find_map(|(&channel, file)| (Some(file.request) == id).then_some(channel))
+        else {
+            return false;
+        };
+        match reply {
+            ServerMessage::Download { size, .. } if *size <= MAX_TRANSFER_BYTES => {
+                let file = self.0.get_mut(&channel).expect("found above");
+                file.size = Some(*size);
+                file.data.reserve_exact(*size as usize);
+                self.arrived(channel, &[], out);
+            }
+            ServerMessage::Download { .. } => {
+                out.request(Command::Detach { channel });
+                self.end(channel, Ok(Err("the file is too large".into())));
+            }
+            ServerMessage::Failed { message, .. } => self.end(channel, Ok(Err(message.clone()))),
+            other => {
+                let error = Error::Protocol(format!("a download answered with {other:?}"));
+                self.end(channel, Err(error));
+            }
+        }
+        true
+    }
+
+    /// Bytes on a channel that is no terminal's.
+    fn arrived(&mut self, channel: u32, bytes: &[u8], out: &mut Outbox<Sink>) {
+        let Some(file) = self.0.get_mut(&channel) else {
+            return;
+        };
+        if file.answer.is_closed() {
+            // Nobody waits for it any more.
+            out.request(Command::Detach { channel });
+            self.0.remove(&channel);
+            return;
+        }
+        file.data.extend_from_slice(bytes);
+        if file.size.is_some_and(|size| file.data.len() as u64 >= size) {
+            let data = mem::take(&mut file.data);
+            self.end(channel, Ok(Ok(data)));
+            return;
+        }
+        file.ungranted += bytes.len() as u32;
+        if file.ungranted >= GRANT {
+            out.credit(channel, mem::take(&mut file.ungranted));
+        }
+    }
+
+    fn end(&mut self, channel: u32, result: Reply<Vec<u8>>) {
+        if let Some(file) = self.0.remove(&channel) {
+            let _ = file.answer.send(result);
+        }
+    }
+}
+
+/// Relays messages both ways until the connection fails, and says why it
+/// did. What was asked `early` comes before what is in the `queue`.
 #[allow(clippy::too_many_arguments)]
 async fn pump(
-    hub: &mut Connection,
-    link: &mut PairingLink,
-    following: &mut HashMap<String, u32>,
+    hub: Connection,
+    lasting: &mut Lasting,
     observer: &dyn Observer,
-    queue: &mut mpsc::Receiver<Queued>,
-    heard: &mut mpsc::Receiver<Vec<u8>>,
+    early: &mut VecDeque<Ask>,
+    queue: &mut mpsc::UnboundedReceiver<Ask>,
     shared: &Shared,
+    pulse: &mut Option<watch::Receiver<Pulse>>,
     keep_alive: KeepAlive,
-) -> Ended {
-    // The relay a hub moves to reaches this device while it is connected
-    // in any way; a hub too old to say keeps the link's.
-    if hub.supports(&Command::FollowRelay)
-        && let Err(e) = hub.send(Command::FollowRelay).await
-    {
-        return Ended::Lost(e);
+) -> Error {
+    let Lasting {
+        way,
+        login,
+        following,
+        terminals,
+        visible,
+        asked: machine_asks,
+        next_channel,
+    } = lasting;
+    let (control, protocol) = (hub.control(), hub.protocol);
+    let local = hub.route() == Route::Local;
+    let shares = match way {
+        Way::Login(device) => device.as_ref(),
+        #[cfg(any(feature = "ssh", all(unix, feature = "openssh")))]
+        _ => None,
+    };
+    let say_route = |route| {
+        *shared.route.lock().expect("route lock") = Some(route);
+        observer.route_changed(route);
+    };
+    if *login != hub.login {
+        *login = hub.login;
+        observer.login_changed(login.clone());
     }
+    let link = hub.link;
+    let mut relayed = link.as_ref().map(|link| {
+        let mut relayed = link.relayed.clone();
+        relayed.mark_unchanged();
+        relayed
+    });
+    let mut incoming = hub.incoming;
+    let mut out = Outbox::new(hub.sink, hub.next_id);
+    // What to say to the app once the hub answered.
+    let mut making_visible: Option<u64> =
+        visible.then(|| out.request(Command::Visible { on: true }));
     // The sessions followed on an earlier connection, followed on this one
-    // by the request with each id. A new connection may come without the
-    // app noticing, as on a move from the relay to the direct address, so
-    // the history that answers is passed on as the conversation read anew,
-    // unless the app asked for the session meanwhile: then it answers that.
+    // by the request with each id. The history that answers is passed on as
+    // the conversation read anew, unless the app asked for the session
+    // meanwhile: then it answers that.
     let mut resumed: HashMap<u64, String> = HashMap::new();
     // The conversations passed on that way, as they have gone on since,
     // with the number of messages asked for, until the app asks for the
@@ -404,125 +711,148 @@ async fn pump(
     // a second history from the hub (#59).
     let mut passed: HashMap<String, (u32, Vec<ChatMessage>)> = HashMap::new();
     for (session, &limit) in following.iter() {
-        let follow = Command::SessionChat {
+        let id = out.request(Command::SessionChat {
             session: session.clone(),
             limit,
-        };
-        match hub.send(follow).await {
-            Ok(id) => {
-                resumed.insert(id, session.clone());
-            }
-            Err(e) => return Ended::Lost(e),
-        }
+        });
+        resumed.insert(id, session.clone());
     }
+    terminals.connected(&mut Line {
+        out: &mut out,
+        control,
+        next_channel,
+    });
     // The app's requests to follow a session, by id, until answered.
     let mut asked: HashMap<u64, String> = HashMap::new();
-    let mut waiting: HashMap<u64, Reply> = HashMap::new();
-    // The request that asked for a call, and whether the call is on.
-    let mut calling: Option<u64> = None;
-    let mut in_call = false;
-    // The bot whose browser this connection watches, and those it took
-    // over: like a call, they live and end with the connection.
-    let mut watching: Option<String> = None;
-    let mut holding: HashSet<String> = HashSet::new();
+    let mut waiting: HashMap<u64, Answer> = HashMap::new();
+    // The channels of the files on their way to the hub, by request.
+    let mut uploads: HashMap<u64, u32> = HashMap::new();
+    let mut downloads = Downloads::default();
     // When the hub is next to be pinged, or found silent; and when it was
     // pinged, while that ping is unanswered.
     let check = sleep(keep_alive.after);
     tokio::pin!(check);
     let mut pinged: Option<Instant> = None;
-    // A try of the direct address while on the relay.
-    let mut probe: Option<Probe> = None;
-    let error = loop {
+    // What the machine said as it closed the way here tells more than that
+    // the way is gone.
+    let lost = |error: Error| {
+        let said = link.as_ref().and_then(|link| link.verdict());
+        said.unwrap_or(error)
+    };
+    loop {
+        let sent = out.next_id();
         tokio::select! {
+            error = out.drive() => return lost(error),
             () = &mut check => {
-                let heard = hub.last_heard();
+                let heard = incoming.last_heard;
                 // Anything at all from the hub since the ping answers it.
                 if pinged.is_some_and(|at| heard >= at) {
                     pinged = None;
                 }
                 let now = Instant::now();
                 if pinged.is_some() {
-                    break Error::Unreachable("the hub stopped answering".into());
-                } else if now >= heard + keep_alive.after {
-                    if let Err(e) = hub.ping().await {
-                        break e;
+                    if let Some(link) = &link {
+                        link.give_up();
                     }
+                    return lost(Error::Unreachable("the hub stopped answering".into()));
+                } else if now >= heard + keep_alive.after {
+                    out.ping();
                     pinged = Some(now);
                     check.as_mut().reset(now + keep_alive.within);
                 } else {
                     check.as_mut().reset(heard + keep_alive.after);
                 }
             }
-            () = shared.retry_now.notified(), if hub.route() == Route::Relay && !link.addr.is_empty() && probe.is_none() => {
-                let (addr, code) = (link.addr.clone(), link.code.clone());
-                probe = Some(Box::pin(async move { Connection::connect(&addr, &code).await }));
-            }
-            tried = async { probe.as_mut().expect("probe is running").await }, if probe.is_some() => {
-                probe = None;
-                // Moving would end the call or lose an answer on the way.
-                if let Ok(direct) = tried
-                    && !in_call
-                    && watching.is_none()
-                    && holding.is_empty()
-                    && calling.is_none()
-                    && waiting.is_empty()
-                {
-                    return Ended::Moved(direct);
+            asleep = async {
+                tokio::select! {
+                    () = shared.retry_now.notified() => false,
+                    pulse = beat(pulse) => pulse.asleep,
+                }
+            } => {
+                if asleep {
+                    return Error::Closed("this device sleeps".into());
+                }
+                // Whether it still answers is asked now rather than later.
+                if pinged.is_none() {
+                    let now = Instant::now();
+                    out.ping();
+                    pinged = Some(now);
+                    check.as_mut().reset(now + keep_alive.within);
                 }
             }
-            received = hub.receive() => match received {
-                Err(e) => break e,
-                Ok(Received::Audio(audio)) => observer.call_audio(audio),
-                Ok(Received::Frame { frame, jpeg }) => observer.browser_frame(frame, jpeg),
-                Ok(Received::Chunk { id, data }) => {
-                    if let Some(caller) = waiting.remove(&id) {
-                        let bytes = data.len() as u32;
-                        let _ = caller.send(Ok((ServerMessage::Chunk { id, bytes }, data)));
+            Some(relayed) = async {
+                let relayed = relayed.as_mut()?;
+                relayed.changed().await.ok()?;
+                Some(*relayed.borrow_and_update())
+            } => say_route(Route::Peer { relayed }),
+            received = incoming.next(sent) => match received {
+                Err(e) => return lost(e),
+                Ok(Received::Data { channel, bytes }) => {
+                    if downloads.0.contains_key(&channel) {
+                        downloads.arrived(channel, &bytes, &mut out);
+                    } else {
+                        terminals.output(channel, bytes);
                     }
                 }
                 Ok(Received::Message(message)) => match message {
-                    ServerMessage::CallInterrupted => observer.call_interrupted(),
-                    ServerMessage::BrowserClosed { bot } => {
-                        if watching.as_ref() == Some(&bot) {
-                            watching = None;
-                        }
-                        observer.browser_closed(bot);
-                    }
-                    ServerMessage::CallEnded { reason } => {
-                        in_call = false;
-                        observer.call_ended(reason);
-                    }
-                    ServerMessage::Sessions { machine, online, sessions } => {
+                    ServerMessage::Sessions { machine, sessions } => {
                         observer.machine_changed(Machine {
                             name: machine,
-                            protocol: hub.protocol,
-                            online,
-                            control: hub.control(),
-                            herdr_socket: hub.herdr_socket().to_owned(),
+                            protocol,
+                            control,
                             sessions,
                         });
                     }
-                    ServerMessage::Bots { bots } => observer.bots_changed(bots),
-                    ServerMessage::Approvals { approvals } => observer.approvals_changed(approvals),
-                    ServerMessage::Notice { bot, title, body, id } => {
-                        observer.notice(Notice { bot, title, body, id });
-                    }
-                    ServerMessage::Seen { bot, seq } => observer.chat_seen(bot, seq),
-                    ServerMessage::NoticesSeen { notices } => observer.notices_seen(notices),
-                    ServerMessage::Relay { host } => {
-                        // A link must keep some way to the hub.
-                        let usable = match &host {
-                            Some(host) => valid_host(host),
-                            None => !link.addr.is_empty(),
-                        };
-                        if usable && link.relay != host {
-                            link.relay = host;
-                            observer.relay_changed(link.clone());
+                    ServerMessage::Terminal { channel, state } => terminals.state(channel, state),
+                    ServerMessage::Detached { channel, reason } => {
+                        if downloads.0.contains_key(&channel) {
+                            let reason = reason.unwrap_or_else(|| "the file broke off".into());
+                            downloads.end(channel, Ok(Err(reason)));
+                        } else {
+                            terminals.detached(channel, reason);
                         }
                     }
-                    ServerMessage::Chat { bot, message } => observer.chat_message(bot, message),
-                    ServerMessage::Answered { bot, seq } => observer.chat_answered(bot, seq),
-                    ServerMessage::Cleared { bot } => observer.chat_cleared(bot),
+                    ServerMessage::Notice { id, session, title, body } => {
+                        observer.notice(Notice { id, session, title, body });
+                    }
+                    ServerMessage::NoticesSeen { notices } => observer.notices_seen(notices),
+                    ServerMessage::Reach { relay, addrs } => {
+                        if moved(login, relay, addrs) {
+                            observer.login_changed(login.clone());
+                        }
+                    }
+                    ServerMessage::DeviceAdded { name, kind, ticket } => {
+                        if let Some(ticket) = ticket {
+                            // Nobody may wait for it.
+                            let _ = shared.tickets.send(ticket);
+                        }
+                        observer.device_added(DeviceAdded { name, kind, ticket });
+                    }
+                    // What does not open is of the hub's own making.
+                    ServerMessage::Introduced { sealed } => {
+                        if let Some(machines) = shares.and_then(|device| {
+                            device.shares.open(&login.fingerprint, &sealed)
+                        }) {
+                            observer.introduced(machines);
+                        }
+                    }
+                    ServerMessage::LetBack(Introduced { machine, link }) => {
+                        if *visible
+                            && local
+                            && let Some(invitation) = crate::introduce::from_a_machine(&link)
+                        {
+                            let link = invitation.to_string();
+                            observer.let_back(Introduced { machine, link });
+                        }
+                    }
+                    ServerMessage::Asks { ask, name, kind, number, both } => {
+                        *machine_asks = true;
+                        observer.asked(Some(WantsIn { ask, name, kind, number, both }));
+                    }
+                    ServerMessage::AskEnded { .. } => {
+                        *machine_asks = false;
+                        observer.asked(None);
+                    }
                     ServerMessage::SessionChat { session, message } => {
                         if let Some((limit, held)) = passed.get_mut(&session) {
                             keep(held, message.clone(), *limit);
@@ -536,10 +866,19 @@ async fn pump(
                         observer.session_chat_cleared(session);
                     }
                     reply => {
-                        let id = reply.reply_id();
+                        let Some(id) = reply.reply_id() else {
+                            continue;
+                        };
+                        if making_visible == Some(id) {
+                            making_visible = None;
+                            if let ServerMessage::Visible { peer, .. } = reply {
+                                observer.visible(peer);
+                            }
+                            continue;
+                        }
                         // Answered as the app's own request if it took it over.
-                        if let Some(session) = id.and_then(|id| resumed.remove(&id))
-                            && !id.is_some_and(|id| asked.contains_key(&id))
+                        if let Some(session) = resumed.remove(&id)
+                            && !asked.contains_key(&id)
                         {
                             match (reply, following.get(&session).copied()) {
                                 // Unless the app left it meanwhile.
@@ -557,103 +896,104 @@ async fn pump(
                             }
                             continue;
                         }
-                        if let Some(session) = id.and_then(|id| asked.remove(&id))
+                        if let Some(session) = asked.remove(&id)
                             && !matches!(reply, ServerMessage::SessionHistory { .. })
                         {
                             following.remove(&session);
                         }
-                        if id.is_some() && id == calling.take_if(|asked| Some(*asked) == id) {
-                            in_call = matches!(reply, ServerMessage::Done { .. });
+                        if let ServerMessage::Failed { message, .. } = &reply {
+                            terminals.refused(id, message);
                         }
-                        if let Some(caller) = id.and_then(|id| waiting.remove(&id)) {
-                            let _ = caller.send(Ok((reply, Vec::new())));
+                        if let Some(channel) = uploads.remove(&id) {
+                            // Answered before all of it went: refused.
+                            out.cancel_file(channel);
+                        }
+                        if downloads.answered(&reply, &mut out) {
+                            continue;
+                        }
+                        if let Some(answer) = waiting.remove(&id) {
+                            let _ = answer.send(Ok(reply));
                         }
                     }
                 },
             },
-            queued = queue.recv() => match queued {
-                None => break Error::Closed("client stopped".into()),
-                // Sending it would cost the connection.
-                Some((command, _, reply)) if !hub.supports(&command) => {
-                    let _ = reply.send(Ok((unknown_to_hub(), Vec::new())));
+            ask = async {
+                match early.pop_front() {
+                    Some(ask) => Some(ask),
+                    None => queue.recv().await,
+                }
+            } => match ask {
+                None => return Error::Closed("client stopped".into()),
+                Some(Ask::Terminal(key, what)) => {
+                    let mut line = Line { out: &mut out, control, next_channel };
+                    terminals.ask(key, what, Some(&mut line));
+                }
+                Some(Ask::Visible(on)) => {
+                    if std::mem::replace(visible, on) != on {
+                        making_visible = Some(out.request(Command::Visible { on }));
+                    }
+                }
+                Some(Ask::Upload { name, data, answer }) => {
+                    let channel = number(next_channel);
+                    let size = data.len() as u64;
+                    let id = out.request(Command::Upload { name, size, channel });
+                    out.file(channel, data);
+                    uploads.insert(id, channel);
+                    waiting.insert(id, answer);
+                }
+                Some(Ask::Download { session, path, answer }) => {
+                    let channel = number(next_channel);
+                    let request = out.request(Command::Download { session, path, channel });
+                    downloads.0.insert(channel, Download {
+                        request,
+                        answer,
+                        size: None,
+                        data: Vec::new(),
+                        ungranted: 0,
+                    });
                 }
                 // The app asks for a session the client followed again on
                 // this connection: the hub is not asked twice. Its history
                 // answers the app if still on the way, else the
                 // conversation as passed on.
-                Some((Command::SessionChat { session, limit }, _, reply))
+                Some(Ask::Command(Command::SessionChat { session, limit }, answer))
                     if following.get(&session) == Some(&limit)
                         && (passed.contains_key(&session)
                             || resumed.iter().any(|(id, s)| *s == session && !asked.contains_key(id))) =>
                 {
                     if let Some((_, messages)) = passed.remove(&session) {
                         let history = ServerMessage::SessionHistory { id: 0, session, messages };
-                        let _ = reply.send(Ok((history, Vec::new())));
+                        let _ = answer.send(Ok(history));
                     } else if let Some(id) = resumed
                         .iter()
                         .find(|&(id, s)| *s == session && !asked.contains_key(id))
                         .map(|(&id, _)| id)
                     {
                         asked.insert(id, session);
-                        waiting.insert(id, reply);
+                        waiting.insert(id, answer);
                     }
                 }
-                Some((command, data, reply)) => {
-                    let starts = matches!(command, Command::StartCall { .. });
-                    let follows = match &command {
-                        Command::SessionChat { session, .. } => Some(session.clone()),
-                        _ => None,
-                    };
+                Some(Ask::Command(command, answer)) => {
+                    let mut follows = None;
                     match &command {
                         Command::SessionChat { session, limit } => {
                             following.insert(session.clone(), *limit);
                             passed.remove(session);
+                            follows = Some(session.clone());
                         }
                         Command::LeaveSessionChat { session } => {
                             following.remove(session);
                             passed.remove(session);
                         }
-                        Command::EndCall => in_call = false,
-                        Command::WatchBrowser { bot } => watching = Some(bot.clone()),
-                        Command::LeaveBrowser { bot } if watching.as_ref() == Some(bot) => watching = None,
-                        Command::TakeOver { bot } => {
-                            holding.insert(bot.clone());
-                        }
-                        Command::HandBack { bot } => {
-                            holding.remove(bot);
-                        }
                         _ => {}
                     }
-                    match hub.send_with(command, data).await {
-                        Ok(id) => {
-                            if starts {
-                                calling = Some(id);
-                            }
-                            if let Some(session) = follows {
-                                asked.insert(id, session);
-                            }
-                            waiting.insert(id, reply);
-                        }
-                        Err(e) => {
-                            refuse(reply);
-                            break e;
-                        }
+                    let id = out.request(command);
+                    if let Some(session) = follows {
+                        asked.insert(id, session);
                     }
+                    waiting.insert(id, answer);
                 }
             },
-            Some(audio) = heard.recv() => {
-                if let Err(e) = hub.send_audio(audio).await {
-                    break e;
-                }
-            }
         }
-    };
-    // A call does not outlive its connection; say so rather than go silent.
-    if in_call {
-        observer.call_ended(Some("the connection to the machine was lost".into()));
     }
-    if let Some(bot) = watching {
-        observer.browser_closed(bot);
-    }
-    Ended::Lost(error)
 }

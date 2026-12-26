@@ -1,77 +1,106 @@
 import HubSession
 import MphantFFI
 import SwiftUI
-import UIKit
 
-/// Bottom tabs Sessions, Bots and Inbox, each a stack of screens.
+/// The two lists, sessions and machines, and whatever was opened over them.
 struct RootView: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        TabView(selection: $model.tab) {
-            stack($model.sessionsPath) { SessionsTab(model: model) }
-                .tabItem { Label("Sessions", systemImage: "terminal") }
-                .tag(AppModel.Tab.sessions)
-            stack($model.botsPath) { BotsTab(model: model) }
-                .tabItem { Label("Bots", systemImage: "bubble.left") }
-                .tag(AppModel.Tab.bots)
-            stack($model.inboxPath) { InboxTab(model: model) }
-                .tabItem { Label("Inbox", systemImage: "tray") }
-                // The attention dot: a blank badge, drawn orange (see init).
-                .badge(model.inbox.isEmpty ? nil : " ")
-                .tag(AppModel.Tab.inbox)
+        NavigationStack(path: $model.path) {
+            Group {
+                switch model.page {
+                case .sessions: HomeView(model: model)
+                case .machines: MachinesView(model: model)
+                }
+            }
+            .page(back: nil) { EmptyView() }
+            .toolbar { header }
+            .navigationDestination(for: Screen.self) { ScreenView(model: model, screen: $0) }
         }
-        .tint(Theme.ink)
-        .sheet(item: $model.pairing) { request in
-            PairingView(model: model, replaces: request.machine.flatMap(model.machine(id:)))
-        }
-        .sheet(isPresented: $model.showsSettings) { SettingsView(model: model) }
-        .preferredColorScheme(model.themeChoice.scheme)
-        .onChange(of: model.tab) { model.frontChanged() }
-        .onChange(of: model.sessionsPath) { model.frontChanged() }
-        .onChange(of: model.botsPath) { model.frontChanged() }
-        .onChange(of: model.inboxPath) { model.frontChanged() }
-        .onChange(of: model.showsSettings) { model.frontChanged() }
-        .onChange(of: model.pairing?.id) { model.frontChanged() }
+        .dressed(model.preferences)
+        .onChange(of: model.path) { model.frontChanged() }
     }
 
-    init(model: AppModel) {
-        self.model = model
-        let appearance = UITabBarAppearance()
-        appearance.configureWithDefaultBackground()
-        // The system orange is the attention token in both themes.
-        let attention = UIColor.systemOrange
-        for item in [
-            appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance,
-            appearance.compactInlineLayoutAppearance,
-        ] {
-            item.normal.badgeBackgroundColor = attention
-            item.selected.badgeBackgroundColor = attention
+    @ToolbarContentBuilder
+    private var header: some ToolbarContent {
+        HeaderItem(.topBarLeading) {
+            PageSwitch(page: $model.page, waits: !model.waiting.isEmpty)
         }
-        UITabBar.appearance().standardAppearance = appearance
-        UITabBar.appearance().scrollEdgeAppearance = appearance
-    }
-
-    private func stack<Root: View>(
-        _ path: Binding<[Screen]>, @ViewBuilder root: () -> Root
-    ) -> some View {
-        NavigationStack(path: path) {
-            root()
-                .screen()
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            model.showsSettings = true
-                        } label: {
-                            Image(systemName: "gearshape")
-                        }
-                        .accessibilityLabel("Settings")
+        HeaderItem(.topBarTrailing) {
+            Capsules {
+                switch model.page {
+                case .sessions:
+                    IconButton(.plus, "New session") {
+                        model.path.append(.newSession(machine: nil, folder: nil))
                     }
+                    .disabled(model.ready.isEmpty)
+                case .machines:
+                    IconButton(.plus, "Add a machine") { model.path.append(.addMachine(nil)) }
                 }
-                .navigationDestination(for: Screen.self) { screen in
-                    ScreenView(model: model, screen: screen)
-                }
+                IconButton(.settings, "Settings") { model.path.append(.settings(.root)) }
+            }
         }
+    }
+}
+
+/// Sessions or machines, as two icons on one capsule.
+private struct PageSwitch: View {
+    @Binding var page: HomePage
+    /// Whether a session waits, told while the machines are in front.
+    let waits: Bool
+
+    var body: some View {
+        HStack(spacing: Space.x2) {
+            side(.sessions, .messageSquare, "Sessions")
+                .overlay(alignment: .topTrailing) {
+                    if waits, page == .machines { Dot(color: Theme.attention).padding(Space.x4) }
+                }
+            side(.machines, .server, "Machines")
+        }
+        .padding(Space.x4)
+        .background(Theme.fill, in: Capsule())
+        .sensoryFeedback(.selection, trigger: page)
+    }
+
+    private func side(_ page: HomePage, _ symbol: Symbol, _ label: LocalizedStringKey) -> some View {
+        let selected = self.page == page
+        return Button {
+            self.page = page
+        } label: {
+            Icon(symbol)
+                .foregroundStyle(selected ? Theme.ink : Theme.tertiary)
+                .frame(width: Size.iconButton, height: 36)
+                .background(selected ? Theme.fillPressed : Theme.clear, in: Capsule())
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct Dressed: ViewModifier {
+    let preferences: Preferences
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(Tinted())
+            .environment(\.look, preferences.look)
+            .environment(\.textScale, preferences.textSize / TextScale.usual)
+            .preferredColorScheme(preferences.theme.scheme)
+    }
+
+    private struct Tinted: ViewModifier {
+        @Environment(\.palette) private var palette
+        func body(content: Content) -> some View { content.tint(Color(hex: palette.ink)) }
+    }
+}
+
+extension View {
+    /// The look and the text size the user chose.
+    func dressed(_ preferences: Preferences) -> some View {
+        modifier(Dressed(preferences: preferences))
     }
 }
 
@@ -81,154 +110,45 @@ private struct ScreenView: View {
     let screen: Screen
 
     var body: some View {
-        Group {
-            switch screen {
-            case .session(let ref):
-                if let machine = model.machine(id: ref.machine),
-                    let session = machine.session(id: ref.session)
-                {
-                    SessionScreen(model: model, machine: machine, session: session)
+        switch screen {
+        case .session(let ref), .terminal(let ref), .execution(let ref), .files(let ref),
+            .changes(let ref):
+            if let machine = model.machine(id: ref.machine) {
+                if let session = machine.session(id: ref.session) {
+                    SessionPage(model: model, machine: machine, session: session, screen: screen)
+                        // Another session's screen starts anew.
+                        .id(ref)
+                } else if !machine.knowsSessions {
+                    // A notification opened the app, which is not connected yet.
+                    LoadingLine(text: "Connecting…").padding(Space.x16)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .page(model.name(of: machine))
                 } else {
-                    EmptyLine(text: "This session has ended.")
-                }
-            case .pane(let ref):
-                if let machine = model.machine(id: ref.machine),
-                    let session = machine.session(id: ref.session)
-                {
-                    PaneScreen(machine: machine, session: session)
-                } else {
-                    EmptyLine(text: "This session has ended.")
-                }
-            case .bot(let ref):
-                if let machine = model.machine(id: ref.machine),
-                    let bot = machine.bot(named: ref.bot)
-                {
-                    BotScreen(model: model, machine: machine, bot: bot)
-                } else {
-                    EmptyLine(text: "This bot is gone.")
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .screen()
-    }
-}
-
-/// The machines' rows, a section each when more than one is paired.
-private struct MachineSections<Item: Identifiable, RowContent: View>: View {
-    let model: AppModel
-    let items: (HubSession) -> [Item]
-    let empty: String
-    @ViewBuilder let row: (HubSession, Item) -> RowContent
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                if model.machines.isEmpty {
-                    NoMachines(model: model)
-                } else if model.machines.allSatisfy({ items($0).isEmpty }) {
-                    EmptyLine(text: empty)
-                }
-                ForEach(model.machines) { machine in
-                    let list = items(machine)
-                    if model.machines.count > 1 {
-                        SectionHeader(
-                            text: machine.stateText.map { "\(machine.name) · \($0)" }
-                                ?? machine.name)
-                    } else if let state = machine.stateText {
-                        SectionHeader(text: state)
+                    EmptyPage(symbol: .squareTerminal, title: "This session has ended.") {
+                        EmptyView()
                     }
-                    ForEach(list) { item in
-                        row(machine, item)
-                    }
-                    .opacity(machine.state == .connected ? 1 : 0.5)
+                    .page(model.name(of: machine))
                 }
             }
-        }
-        .refreshable { model.reconnectAll() }
-    }
-}
-
-private struct NoMachines: View {
-    let model: AppModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.x12) {
-            Text("No machines yet").font(.title14).foregroundStyle(Theme.ink)
-            Text("Pair this phone with the hub on a machine to see its sessions and bots.")
-                .font(.control).foregroundStyle(Theme.secondary)
-            Button("Pair a machine") { model.pairing = .init() }
-                .buttonStyle(.pill(.primary, fullWidth: true))
-        }
-        .padding(Space.x16)
-    }
-}
-
-struct SessionsTab: View {
-    let model: AppModel
-
-    var body: some View {
-        MachineSections(model: model, items: \.sessions, empty: "No sessions") { machine, session in
-            NavigationLink(value: Screen.session(SessionRef(machine: machine.id, session: session.id))) {
-                TimelineView(.periodic(from: .now, by: 60)) { context in
-                    Row(name: session.name, mark: Mark.of(session, now: context.date))
-                }
+        case .newSession(let machine, let folder):
+            NewSessionView(model: model, preferred: machine, folder: folder)
+        case .machine(let id):
+            if let machine = model.machine(id: id) { MachinePage(model: model, machine: machine) }
+        case .check(let id):
+            if let machine = model.machine(id: id) { CheckView(model: model, machine: machine) }
+        case .addMachine(let id):
+            AddMachineView(model: model, replaces: id.flatMap(model.machine(id:)))
+        case .connectOverSsh(let id):
+            SshPage(model: model, replaces: id.flatMap(model.machine(id:)))
+        case .connected(let id, let other):
+            if let machine = model.machine(id: id) {
+                ConnectedPage(
+                    model: model, machine: machine, notReplaced: other.flatMap(model.machine(id:)))
             }
-            .buttonStyle(.plain)
+        case .sshTerminal(let shell):
+            SshTerminalPage(preferences: model.preferences, shell: shell)
+        case .settings(let page):
+            SettingsPageView(model: model, page: page)
         }
-        .navigationTitle("Sessions")
-    }
-}
-
-extension Bot: @retroactive Identifiable {
-    public var id: String { name }
-}
-
-extension Session: @retroactive Identifiable {}
-
-struct BotsTab: View {
-    let model: AppModel
-
-    var body: some View {
-        MachineSections(model: model, items: \.bots, empty: "No bots yet") { machine, bot in
-            NavigationLink(value: Screen.bot(BotRef(machine: machine.id, bot: bot.name))) {
-                TimelineView(.periodic(from: .now, by: 60)) { context in
-                    Row(name: bot.title, mark: mark(of: bot, on: machine, now: context.date))
-                }
-            }
-            .buttonStyle(.plain)
-        }
-        .navigationTitle("Bots")
-    }
-
-    private func mark(of bot: Bot, on machine: HubSession, now: Date) -> Mark {
-        if bot.busy { return .working }
-        if machine.approvals.contains(where: { $0.bot == bot.name }) { return .attention }
-        return .age(bot.activeAt, now: now)
-    }
-}
-
-struct InboxTab: View {
-    let model: AppModel
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(spacing: Space.x12) {
-                let items = model.inbox
-                if items.isEmpty { EmptyLine(text: "Nothing waits for you") }
-                ForEach(items) { item in
-                    switch item {
-                    case .approval(let machine, let approval):
-                        ApprovalCard(machine: machine, approval: approval)
-                    case .session(let machine, let session):
-                        QuestionCard(machine: machine, session: session) {
-                            model.show(.session(SessionRef(machine: machine.id, session: session.id)))
-                        }
-                    }
-                }
-            }
-            .padding(Space.x16)
-        }
-        .navigationTitle("Inbox")
     }
 }

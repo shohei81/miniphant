@@ -9,9 +9,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use mphant_protocol::{
-    Command, PROTOCOL_VERSION, PairingCode, PairingLink, Request, ServerMessage,
-};
+use mphant_client::{DeviceAdded, Machine, Notice, Observer, Route, Status};
+use mphant_protocol::login::{Login, Reach};
+use mphant_protocol::stream::Frame;
+use mphant_protocol::{ChatMessage, Introduced, PROTOCOL_VERSION, Request, ServerMessage};
 use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use sha2::{Digest, Sha256};
@@ -30,7 +31,7 @@ pub type Ws = WebSocketStream<TlsStream<TcpStream>>;
 pub struct Hub {
     listener: TcpListener,
     tls: TlsAcceptor,
-    pub link: PairingLink,
+    pub login: Login,
 }
 
 impl Hub {
@@ -46,23 +47,25 @@ impl Hub {
             .with_single_cert(vec![certificate.clone()], key.into())
             .unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let link = PairingLink {
-            addr: listener.local_addr().unwrap().to_string(),
-            relay: None,
-            code: PairingCode {
-                fingerprint: Sha256::digest(&certificate).into(),
-                secret: "0".repeat(64),
-            },
+        let login = Login {
+            reach: Reach::Local(listener.local_addr().unwrap()),
+            fingerprint: Sha256::digest(&certificate).into(),
+            secret: [0; 32],
         };
         Self {
             listener,
             tls: TlsAcceptor::from(Arc::new(config)),
-            link,
+            login,
         }
     }
 
     /// The client's next connection, welcomed.
     pub async fn accept(&self) -> Ws {
+        self.accept_as(PROTOCOL_VERSION).await
+    }
+
+    /// The same, by a hub of another version.
+    pub async fn accept_as(&self, protocol: u32) -> Ws {
         let (tcp, _) = timeout(WAIT, self.listener.accept())
             .await
             .expect("the client never came back")
@@ -71,9 +74,7 @@ impl Hub {
         let mut ws = tokio_tungstenite::accept_async(tls).await.unwrap();
         let welcome = ServerMessage::Welcome {
             control: true,
-            herdr_socket: String::new(),
-            protocol: PROTOCOL_VERSION,
-            features: Vec::new(),
+            protocol,
         };
         send(&mut ws, &welcome).await;
         ws
@@ -85,25 +86,67 @@ pub async fn send(ws: &mut Ws, message: &ServerMessage) {
     ws.send(Message::text(text)).await.unwrap();
 }
 
-/// The next request from the device, the relay it may follow answered on
-/// the way.
-pub async fn request(ws: &mut Ws) -> Request {
+/// Sends a terminal's or a file's bytes.
+pub async fn send_data(ws: &mut Ws, channel: u32, bytes: &[u8]) {
+    let frame = Frame::Data { channel, bytes };
+    ws.send(Message::binary(frame.write())).await.unwrap();
+}
+
+/// What the device sent.
+#[derive(Debug, PartialEq)]
+pub enum Sent {
+    Request(Request),
+    Data(u32, Vec<u8>),
+    Credit(u32, u32),
+}
+
+/// The next thing from the device.
+pub async fn sent(ws: &mut Ws) -> Sent {
     timeout(WAIT, async {
         loop {
-            let Message::Text(text) = ws.next().await.unwrap().unwrap() else {
-                continue;
-            };
-            let request: Request = serde_json::from_str(&text).unwrap();
-            if request.command != Command::FollowRelay {
-                return request;
+            match ws.next().await.unwrap().unwrap() {
+                Message::Text(text) => {
+                    return Sent::Request(serde_json::from_str(&text).unwrap());
+                }
+                Message::Binary(message) => match Frame::read(&message).unwrap() {
+                    Frame::Data { channel, bytes } => return Sent::Data(channel, bytes.to_vec()),
+                    Frame::Credit { channel, bytes } => return Sent::Credit(channel, bytes),
+                },
+                _ => {}
             }
-            send(ws, &done(request.id)).await;
         }
     })
     .await
     .expect("the device sent nothing")
 }
 
+/// The next thing from the device, which is a request.
+pub async fn request(ws: &mut Ws) -> Request {
+    match sent(ws).await {
+        Sent::Request(request) => request,
+        other => panic!("{other:?} instead of a request"),
+    }
+}
+
 pub fn done(id: u64) -> ServerMessage {
     ServerMessage::Done { id, notice: None }
+}
+
+/// An observer that hears nothing.
+pub struct Deaf;
+
+impl Observer for Deaf {
+    fn status_changed(&self, _: Status) {}
+    fn machine_changed(&self, _: Machine) {}
+    fn notice(&self, _: Notice) {}
+    fn session_chat_message(&self, _: String, _: ChatMessage) {}
+    fn session_chat_cleared(&self, _: String) {}
+    fn notices_seen(&self, _: Vec<u64>) {}
+    fn route_changed(&self, _: Route) {}
+    fn login_changed(&self, _: Login) {}
+    fn device_added(&self, _: DeviceAdded) {}
+    fn introduced(&self, _: Vec<Introduced>) {}
+    fn asked(&self, _: Option<mphant_client::WantsIn>) {}
+    fn let_back(&self, _: mphant_protocol::Introduced) {}
+    fn visible(&self, _: Option<String>) {}
 }

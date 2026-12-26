@@ -1,0 +1,37 @@
+# opencode 1.19.0: working on a turn
+reads Plain, input 23-28
+holds [null,{"about":["Build","Scripted Local"]}]
+cursor 24 5 block
+alternate true
+title OC | Short title
+---
+
+  ┃
+  ┃  go slow
+  ┃
+
+     word word word
+
+     ▣  Build · Scripted
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Scripted Local
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ⬝⬝⬝■■■■■  esc interrupt                                             tab agents  ctrl+p commands
+

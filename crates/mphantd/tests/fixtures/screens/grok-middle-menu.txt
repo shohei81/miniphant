@@ -1,0 +1,36 @@
+# Grok Build 2.0.25: the menu of commands, further down
+reads Plain, input 14-28 open
+holds [null,{"text":"/","about":["Scripted","auto-review","0 / 200k"]}]
+cursor 25 7 default
+alternate true
+title grok
+---
+
+  main /p/t/mph-ht/work                                                     0 / 200k │ [Dashboard]
+
+
+
+
+
+
+
+
+
+
+
+
+  ─────────────────────────────────────────────────────────────────────────────────────────────85─
+      /models                                  Refresh the model list
+      /context                                 View context usage
+      /compact                                 Compact conversation history
+      /fork [directive]                        Branch the current session into a peer agent
+    ❯ /resume                                  Resume a previous session by id or name, or pick
+                                               one
+      /plan [description]                      Enter plan mode
+      /view-plan                               View the current plan
+  ────────────────────────────────────────────────────────────────────────────────────────────────
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ /                                                                                          │
+  ╰───────────────────────────────────────────────────────────────────── Scripted · auto-review ─╯
+
+  Enter:send  │  Opt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+x:shortcuts               [unified]

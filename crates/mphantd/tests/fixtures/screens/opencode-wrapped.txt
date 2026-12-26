@@ -1,0 +1,36 @@
+# opencode 1.19.0: a text longer than a row
+reads Plain, input 13-20
+holds [null,{"text":"alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu.","about":["Build","Scripted Local"]}]
+cursor 16 48 block
+alternate true
+title OpenCode
+---
+
+
+
+
+
+
+
+                                                                ▄
+                               █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█
+                               █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀
+                               ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀
+
+
+             ┃
+             ┃  alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo
+             ┃  lima mike november oscar papa quebec romeo sierra tango uniform
+             ┃  victor whiskey xray yankee zulu.
+             ┃
+             ┃  Build · Scripted Local
+             ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                                             tab agents  ctrl+p commands
+
+
+
+                  ● Tip Start a message with ! to run shell commands (e.g., !ls -la)
+
+
+
+  /private/tmp/mph-ht/work:main                                                             1.19.0

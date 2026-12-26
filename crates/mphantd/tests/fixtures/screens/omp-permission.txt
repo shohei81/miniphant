@@ -1,0 +1,37 @@
+# omp 19.8.14: asks whether it may run a command
+reads Plain, input 20-29 dialog
+holds [null,null]
+cursor 29 3 bar
+alternate false
+title π ! Short title
+---
+
+ hello
+
+
+ Hi there. This is bold.
+
+ 1. one
+ 2. two
+ 3. three
+ ⏱ 9ms · 15 tok this turn
+
+
+ run it
+
+
+╭─── Making a file ────────────────────────────────────────────────────────────────────────────────╮
+│   ✎ touch /tmp/mph-ht/work/made.txt                                                              │
+╰─── elapsed 2.0s ─────────────────────────────────────────────────────────────────────────────────╯
+
+  ⎋ Making a file                                                                        Short title
+╭─ Allow tool: bash ───────────────────────────────────────────────────────────────────────────────╮
+│ Command: touch /tmp/mph-ht/work/made.txt                                                         │
+│ ❯ Approve                                                                                        │
+│   Approve bash for this session                                                                  │
+│   Deny                                                                                           │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ ↑/↓ choose · ⏎ select · ⌃⏎/⌃Q approve · ⎋ deny · ⌃O details · type to deny and steer             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ⠇ 2s > INSERT > ◒ Scripted > 🗑 mph-ht/work > ⑂ main ?2 ▶─0.0%───────────────────────╎───┃─────200K─
+╰─

@@ -1,0 +1,37 @@
+# Claude Code 2.1.354: asks whether to trust the folder
+reads Plain, input 1-11 dialog
+holds [null,null]
+cursor 8 1 default hidden
+alternate false
+title 
+---
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ /private/tmp/mph-ht/work2
+
+ Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

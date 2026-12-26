@@ -1,0 +1,31 @@
+# omp 19.8.14: the picker of /model
+reads Plain, input 0-23 dialog
+holds [null,null]
+cursor 23 0 bar hidden
+alternate true
+title π > work
+---
+╭─ Models ───────────┬──────────────────────╮
+│   ✦ Roles     1/16 │  All available mode… │
+│ ❯ ⬢ All models  42 │  Kind: ◀ all ▶  cha… │
+│ ────────────────── │  🔍 >                │
+│   ● Apple Foundat… │                      │
+│   ● Local models   │   Local models/scr…█ │
+│   ● Web search en… │   ───────────────  █ │
+│ ────────────────── │   Local models/lfm…█ │
+│   ○ Abliteration   │   Local models/lfm…│ │
+│   ○ ai&            │   Local models/fal…│ │
+│   ○ AIML API       │   Local models/pho…│ │
+│   ○ Alibaba Codin… │   Local models/gem…│ │
+│   ○ QwenCloud Tok… │   Local models/qwe…│ │
+│   ○ Amazon Bedrock │   Local models/qwe…│ │
+│   ○ Anthropic      │   Local models/lfm…│ │
+│   ○ Antigravity C… │   Local models/nem…│ │
+│   ○ Azure OpenAI   │   Local models/par…│ │
+│   ○ Baseten        │   Local models/flu…│ │
+│   ○ Amazon Bedroc… │                      │
+│   ○ Cerebras       │   Scripted · 200k c… │
+│   ○ Chutes         │   ● default ◒ · ○ s… │
+├────────────────────┴──────────────────────┤
+│ ⏎/→ models · ↑/↓ providers · type to sea… │
+╰───────────────────────────────────────────╯

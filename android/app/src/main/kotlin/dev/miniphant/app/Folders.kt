@@ -1,0 +1,56 @@
+package dev.miniphant.app
+
+import uniffi.mphant_ffi.KnownFolder
+
+/** [path] as people write it: below [home] with `~`. */
+fun shortPath(path: String, home: String): String = when {
+    home.isEmpty() -> path
+    path == home -> "~"
+    path.startsWith("$home/") -> "~" + path.removePrefix(home)
+    else -> path
+}
+
+/** The path typed into a folder search, if it is one: it starts with `/` or `~`. */
+fun typedPath(query: String): String? {
+    val typed = query.trim()
+    if (typed != "~" && !typed.startsWith("/") && !typed.startsWith("~/")) return null
+    return if (typed.length > 1) typed.trimEnd('/').ifEmpty { "/" } else typed
+}
+
+/**
+ * The folders whose path has the letters of [query] in order, the best
+ * first: with the query in the folder's own name, then with it anywhere in
+ * the path, then the rest, each as [folders] has them. All without a query.
+ */
+fun foldersFor(query: String, folders: List<KnownFolder>): List<KnownFolder> {
+    val wanted = query.filterNot { it.isWhitespace() }
+    if (wanted.isEmpty()) return folders
+    return folders
+        .mapNotNull { folder ->
+            val rank = when {
+                folderName(folder.path).startsWith(wanted, ignoreCase = true) -> 0
+                folderName(folder.path).contains(wanted, ignoreCase = true) -> 1
+                folder.path.contains(wanted, ignoreCase = true) -> 2
+                hasInOrder(folder.path, wanted) -> 3
+                else -> return@mapNotNull null
+            }
+            rank to folder
+        }
+        .sortedBy { it.first }
+        .map { it.second }
+}
+
+internal fun hasInOrder(text: String, letters: String): Boolean {
+    var at = 0
+    for (letter in letters) {
+        at = text.indexOf(letter, at, ignoreCase = true) + 1
+        if (at == 0) return false
+    }
+    return true
+}
+
+/** The folder [path] is in; null for the top. */
+fun parentFolder(path: String): String? = when {
+    path == "/" -> null
+    else -> path.substringBeforeLast('/').ifEmpty { "/" }
+}

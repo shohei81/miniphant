@@ -1,93 +1,107 @@
-//! The app: its state, the window, and every action the user can take. The
-//! window holds the sidebar host and the detail host side by side, with the
-//! settings over both; the screens are built in their own modules and
-//! redrawn from here when the state they show changes.
+//! The app: its state, the window, and the desk, which decides what the
+//! window shows and what a key means. Everything the user does ends in
+//! [`App::respond`]; everything on screen comes from [`App::show`].
 
-mod commands;
-mod detail_host;
+mod adding;
+mod effects;
 mod events;
+mod keyboard;
 mod machines;
-mod sidebar_host;
+mod windows;
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
 
 use adw::prelude::*;
+use gtk::pango::FontDescription;
 use gtk::{gio, glib};
-use mphant_protocol::Approval;
+use mphant_client::Device;
+use mphant_client::nearby::{Found, Nearby};
+use mphant_desk::palette::{self, TerminalColors};
+use mphant_desk::{
+    Click, CommandInfo, ConnectState, Desk, Mode, Part, Response, SessionRef, Shown, View, WindowId,
+};
 
-use crate::call::Call;
+use crate::desk::connect::RequestCard;
+use crate::desk::head::WindowHead;
+use crate::desk::hints::Hints;
+use crate::desk::invite::InviteSheet;
+use crate::desk::picker::Picker;
+use crate::desk::status::StatusBar;
+use crate::desk::tabs::TabBar;
+use crate::desk::theme;
+use crate::ghostty::Ghostty;
 use crate::hub::Envelope;
-use crate::model::{BotRef, InboxItem, Machine, MachineId, SessionRef, Tab, Theme};
+use crate::input::Input;
+use crate::l10n::{japanese, tr};
+use crate::model::{self, Machine, Theme};
 use crate::notify::{self, Target};
-use crate::sidepane::SidePane;
-use crate::{browser, settings, sidebar, store, widgets};
-use detail_host::DetailHost;
+use crate::panes::Area;
+use crate::terminal::Metrics;
+use crate::{actions, config, settings, sidebar, store, widgets};
+use keyboard::{Held, Retyping};
+use windows::{Pane, SessionPane};
+
+/// How often the agents' limits are asked for.
+const USAGE: Duration = Duration::from_secs(300);
 
 /// The pages of the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPage {
     General,
-    Voice,
+    Machines,
     Devices,
+    Relay,
+    About,
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 3] = [
+    pub const ALL: [SettingsPage; 5] = [
         SettingsPage::General,
-        SettingsPage::Voice,
+        SettingsPage::Machines,
         SettingsPage::Devices,
+        SettingsPage::Relay,
+        SettingsPage::About,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
-            SettingsPage::General => "General",
-            SettingsPage::Voice => "Voice",
-            SettingsPage::Devices => "Devices",
+            SettingsPage::General => tr("General", "一般"),
+            SettingsPage::Machines => tr("Machines", "マシン"),
+            SettingsPage::Devices => tr("Devices", "デバイス"),
+            SettingsPage::Relay => tr("Relay", "中継"),
+            SettingsPage::About => tr("About", "情報"),
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            SettingsPage::General => "settings",
+            SettingsPage::Machines => "server",
+            SettingsPage::Devices => "smartphone",
+            SettingsPage::Relay => "waypoints",
+            SettingsPage::About => "info",
         }
     }
 }
 
 pub struct State {
     pub machines: Vec<Machine>,
-    pub tab: Tab,
-    /// The session the Sessions tab shows.
-    pub session: Option<SessionRef>,
-    /// The bot the Bots tab shows.
-    pub bot: Option<BotRef>,
-    /// The entry of the inbox its list points at.
-    pub inbox_focus: Option<InboxItem>,
     pub theme: Theme,
+    /// Miniphant's own colours rather than the terminal's, as chosen in the
+    /// settings.
+    pub own_colors: bool,
     /// The width the user dragged the sidebar to, within its bounds.
     pub sidebar_width: i32,
-    /// Each session's right pane, as the user left it.
-    pub side_panes: HashMap<SessionRef, SidePane>,
-    /// The session whose right pane fills the window, hiding the centre.
-    pub filled_pane: Option<SessionRef>,
-    /// Folded by the user.
-    pub sidebar_folded: bool,
-    /// Opened by the user while the window is too narrow for it by default.
-    pub sidebar_opened_narrow: bool,
-    /// Approvals whose decision is on its way to the hub.
-    pub deciding: HashSet<(MachineId, u64)>,
-    /// The voice call under way; there is one microphone, so one call.
-    pub call: Option<Call>,
-    /// True while the Sessions tab shows a new session, with nothing said
-    /// in it yet, in the place of a session.
-    pub new_session: bool,
+    /// Other computers on the network do not see this one.
+    pub hidden: bool,
     /// The settings page on show; `None` while the settings are closed.
     pub settings: Option<SettingsPage>,
-    /// The page the settings were last on, where they open again.
-    pub last_settings: SettingsPage,
-    /// The machine the Voice page is about.
-    pub voice_machine: Option<MachineId>,
-    /// True when a call the hub has no voice model for led to the Voice page.
-    pub voice_for_call: bool,
-    /// The bot's browser on show, in its chat.
-    pub browser: Option<browser::Watch>,
-    /// First messages new sessions did not take yet.
-    pub unsent: HashMap<SessionRef, crate::model::Unsent>,
+    /// What is wrong in the configuration file, a sentence each.
+    pub problems: Vec<String>,
 }
 
 impl State {
@@ -95,78 +109,46 @@ impl State {
         self.machines.iter().find(|m| m.id == id)
     }
 
+    /// What the machine `id`, whose hub says it is called `says`, is listed
+    /// as.
+    pub fn listed_as(&self, id: &str, says: &str) -> String {
+        let others = self.machines.iter().filter(|m| m.id != id);
+        let others: Vec<String> = others.map(Machine::name).collect();
+        let now = self.machine(id).and_then(|m| m.hub_name.as_deref());
+        model::listed_as(says, now, &others)
+    }
+
     pub fn machine_mut(&mut self, id: &str) -> Option<&mut Machine> {
         self.machines.iter_mut().find(|m| m.id == id)
     }
 
-    /// Who asks for an approval: the bot's title, or a device paired with the hub.
-    pub fn asker(&self, machine: &Machine, approval: &Approval) -> String {
-        match &approval.bot {
-            Some(bot) => machine
-                .bot(bot)
-                .map(|b| b.title.clone())
-                .unwrap_or_else(|| bot.clone()),
-            None => "A device".to_owned(),
-        }
-    }
-
-    /// Sessions that wait for an answer, on every machine.
-    pub fn waiting(&self) -> Vec<(&Machine, &mphant_protocol::Session)> {
-        self.machines
-            .iter()
-            .flat_map(|m| {
-                m.sessions
-                    .iter()
-                    .filter(|s| s.status == "blocked")
-                    .map(move |s| (m, s))
-            })
-            .collect()
-    }
-
-    pub fn approvals(&self) -> Vec<(&Machine, &Approval)> {
-        self.machines
-            .iter()
-            .flat_map(|m| m.approvals.iter().map(move |a| (m, a)))
-            .collect()
-    }
-
-    pub fn inbox_count(&self) -> usize {
-        self.waiting().len() + self.approvals().len()
-    }
-
-    /// True while nothing has been made yet: a hub is reached, and no
-    /// machine has a bot or a session.
-    pub fn is_new(&self) -> bool {
-        self.machines.iter().any(Machine::connected)
-            && self
-                .machines
-                .iter()
-                .all(|m| m.bots.is_empty() && m.sessions.is_empty())
-    }
-
-    /// The machine of the selected session or bot.
-    pub fn selected_machine(&self) -> Option<&Machine> {
-        match self.tab {
-            Tab::Sessions => self.session.as_ref().and_then(|r| self.machine(&r.machine)),
-            Tab::Bots => self.bot.as_ref().and_then(|r| self.machine(&r.machine)),
-            Tab::Inbox => None,
-        }
+    pub fn session(&self, at: &SessionRef) -> Option<(&Machine, &mphant_protocol::Session)> {
+        let machine = self.machine(&at.machine)?;
+        Some((machine, machine.session(&at.session)?))
     }
 }
 
 struct Ui {
     overlay: gtk::Overlay,
-    /// The sidebar and the detail pane, side by side.
+    /// The sidebar and the windows, side by side.
     split: gtk::Paned,
     sidebar: Rc<sidebar::Sidebar>,
-    detail: DetailHost,
-    settings: Option<Rc<settings::Settings>>,
+    /// Brings a hidden sidebar back.
+    unfold: gtk::Button,
+    tabs: Rc<TabBar>,
+    /// The bar over the windows: the tabs or, with one, what the window with
+    /// the keyboard shows, and the desktop's buttons.
+    bar: gtk::WindowHandle,
+    detail: gtk::Label,
+    area: Area,
+    welcome: gtk::Box,
+    status: Rc<StatusBar>,
+    picker: Rc<Picker>,
+    hints: Hints,
+    invite: InviteSheet,
+    request: RequestCard,
+    settings: RefCell<Option<Rc<settings::Settings>>>,
 }
-
-const SIDEBAR: u8 = 1;
-const PANE: u8 = 2;
-const SETTINGS: u8 = 4;
-const EVERYTHING: u8 = SIDEBAR | PANE | SETTINGS;
 
 pub struct App {
     pub app: adw::Application,
@@ -174,22 +156,64 @@ pub struct App {
     pub rt: tokio::runtime::Handle,
     events: async_channel::Sender<Envelope>,
     pub state: RefCell<State>,
-    ui: RefCell<Option<Ui>>,
-    dirty: Cell<u8>,
+    desk: RefCell<Desk>,
+    /// What [`show`](Self::show) last drew.
+    shown: RefCell<Option<Shown>>,
+    commands: RefCell<Vec<CommandInfo>>,
+    ui: OnceCell<Ui>,
+    input: OnceCell<Rc<Input>>,
+    metrics: RefCell<Metrics>,
+    /// The colours of the terminals, which the app's own are made from.
+    colors: RefCell<TerminalColors>,
+    /// What the user set for Ghostty, if they have it.
+    ghostty: RefCell<Option<Ghostty>>,
+    /// The windows on show that are no session's.
+    panes: RefCell<HashMap<WindowId, Pane>>,
+    /// The sessions of every tab's windows, on show or not, so that each is
+    /// there at once when its turn comes.
+    sessions: RefCell<Vec<Rc<SessionPane>>>,
+    /// The lines between the windows on show, by their number.
+    dividers: RefCell<Vec<(u32, gtk::Widget)>>,
+    /// The lines on top of them.
+    heads: RefCell<Vec<(WindowId, Rc<WindowHead>)>>,
+    held: RefCell<Held>,
+    retyping: RefCell<Retyping>,
+    /// Runs [`Desk::timeout`].
+    waiting: RefCell<Option<glib::SourceId>>,
+    /// Finished sessions the hubs were told were seen.
+    seen: RefCell<HashSet<SessionRef>>,
     refresh_queued: Cell<bool>,
+    save_queued: Cell<bool>,
+    saved_desk: RefCell<String>,
     generations: Cell<u64>,
+    /// This end of every connection to another machine; none without the key
+    /// it is known by.
+    device: RefCell<Option<Arc<Device>>>,
+    /// The keyring was asked for that key.
+    is_ready: Cell<bool>,
+    /// A link the app was opened with before that.
+    opened_with: RefCell<Option<String>>,
+    adding: RefCell<adding::Adding>,
+    /// Looks for machines nearby while it is there.
+    nearby: RefCell<Option<Nearby>>,
+    found: RefCell<Vec<Found>>,
+    /// The key this computer's own hub is seen by nearby.
+    own_peer: RefCell<Option<String>>,
+    /// Word of changes to the configuration file.
+    watching: RefCell<Vec<gio::FileMonitor>>,
 }
 
 impl App {
     pub fn new(app: &adw::Application, rt: tokio::runtime::Handle) -> Rc<Self> {
         let saved = store::load();
+        let (width, height) = saved.size.unwrap_or((1180, 760));
         let window = adw::ApplicationWindow::builder()
             .application(app)
             .title("Miniphant")
-            .default_width(1180)
-            .default_height(760)
-            .width_request(760)
-            .height_request(480)
+            .default_width(width)
+            .default_height(height)
+            .width_request(480)
+            .height_request(320)
             .build();
         let (events, received) = async_channel::unbounded();
         let machines = saved
@@ -197,11 +221,15 @@ impl App {
             .iter()
             .map(|r| {
                 let mut machine = Machine::new(r.id.clone(), r.name.clone());
-                machine.relay = r.relay.clone();
-                machine.folders = r.folders.clone();
+                machine.hub_name = r.hub_name.clone();
+                machine.answered = r.answered;
+                machine.ssh = r.ssh.clone();
                 machine
             })
             .collect();
+        let mut desk = Desk::new(saved.desk.as_deref());
+        desk.set_japanese(japanese());
+        desk.set_symbols(false);
         let this = Rc::new(Self {
             app: app.clone(),
             window,
@@ -209,35 +237,46 @@ impl App {
             events,
             state: RefCell::new(State {
                 machines,
-                tab: saved.tab,
-                session: saved.session.clone(),
-                bot: saved.bot.clone(),
-                inbox_focus: None,
                 theme: saved.theme,
+                own_colors: saved.own_colors,
                 sidebar_width: sidebar::width(saved.sidebar_width.unwrap_or(sidebar::DEFAULT)),
-                side_panes: saved.side_panes.iter().cloned().collect(),
-                filled_pane: None,
-                sidebar_folded: false,
-                sidebar_opened_narrow: false,
-                deciding: HashSet::new(),
-                call: None,
-                new_session: false,
+                hidden: saved.hidden,
                 settings: None,
-                last_settings: SettingsPage::General,
-                voice_machine: None,
-                voice_for_call: false,
-                browser: None,
-                unsent: HashMap::new(),
+                problems: Vec::new(),
             }),
-            ui: RefCell::new(None),
-            dirty: Cell::new(0),
+            desk: RefCell::new(desk),
+            shown: RefCell::new(None),
+            commands: RefCell::default(),
+            ui: OnceCell::new(),
+            input: OnceCell::new(),
+            metrics: RefCell::new(Metrics::of(FontDescription::new())),
+            colors: RefCell::new(palette::own(false)),
+            ghostty: RefCell::new(None),
+            panes: RefCell::default(),
+            sessions: RefCell::default(),
+            dividers: RefCell::default(),
+            heads: RefCell::default(),
+            held: RefCell::default(),
+            retyping: RefCell::default(),
+            waiting: RefCell::new(None),
+            seen: RefCell::default(),
             refresh_queued: Cell::new(false),
+            save_queued: Cell::new(false),
+            saved_desk: RefCell::new(saved.desk.unwrap_or_default()),
             generations: Cell::new(0),
+            device: RefCell::new(None),
+            is_ready: Cell::new(false),
+            opened_with: RefCell::new(None),
+            adding: RefCell::default(),
+            nearby: RefCell::new(None),
+            found: RefCell::default(),
+            own_peer: RefCell::new(None),
+            watching: RefCell::default(),
         });
-        this.apply_theme();
+        this.read_config();
         this.build();
-        this.lay_out_sidebar();
-        crate::actions::install(&this);
+        actions::install(&this);
+        this.watch_config();
         // Events from every hub, applied in order on the main loop.
         let weak = Rc::downgrade(&this);
         glib::spawn_future_local(async move {
@@ -246,9 +285,16 @@ impl App {
                 app.handle(envelope);
             }
         });
-        for record in saved.machines {
-            this.load_link(record.id);
-        }
+        this.load_logins(saved.machines.into_iter().map(|r| r.id).collect());
+        // The agents record their limits as they work.
+        let weak = Rc::downgrade(&this);
+        glib::timeout_add_local(USAGE, move || match weak.upgrade() {
+            Some(app) => {
+                app.load_usage();
+                glib::ControlFlow::Continue
+            }
+            None => glib::ControlFlow::Break,
+        });
         // A connection waiting out its backoff tries again when the
         // network comes back.
         let weak = Rc::downgrade(&this);
@@ -257,306 +303,780 @@ impl App {
                 app.reconnect_all();
             }
         });
-        this.mark(EVERYTHING);
+        this.changed();
         this
     }
 
     fn build(self: &Rc<Self>) {
         let sidebar = sidebar::Sidebar::new(self);
-        let detail = DetailHost::new();
-        let main = self.sidebar_split(&sidebar, &detail.pane);
-        let overlay = gtk::Overlay::new();
-        overlay.set_child(Some(&main));
-        self.window.set_content(Some(&overlay));
-        *self.ui.borrow_mut() = Some(Ui {
-            overlay,
-            split: main.clone(),
-            sidebar,
-            detail,
-            settings: None,
-        });
+        let tabs = TabBar::new();
+        let status = StatusBar::new();
+        let picker = Picker::new();
+        let hints = Hints::new();
+        let invite = InviteSheet::new();
+        let request = RequestCard::new();
+
+        let strip = widgets::hbox(8);
+        strip.add_css_class("strip");
+        strip.add_css_class("top");
+        let unfold = widgets::icon_button("panel-left", tr("Show sidebar", "サイドバーを表示"));
+        sidebar::runs(self, &unfold, "sidebar.toggle");
+        strip.append(&unfold);
+        let detail = widgets::label("", &["detail"]);
+        detail.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        strip.append(&detail);
+        tabs.root.set_hexpand(true);
+        strip.append(&tabs.root);
+        strip.append(&widgets::spacer());
+        strip.append(&gtk::WindowControls::new(gtk::PackType::End));
+        let bar = gtk::WindowHandle::new();
+        bar.set_child(Some(&strip));
+
         let weak = Rc::downgrade(self);
-        self.window.connect_is_active_notify(move |window| {
-            // What arrived while the window was away is seen now.
-            if window.is_active()
-                && let Some(app) = weak.upgrade()
-            {
-                app.withdraw_shown();
-                // A chat at its end is seen now: other devices hear of it.
-                app.pane_changed();
+        let area = Area::new(move |width, height| {
+            weak.upgrade()
+                .map(|app| app.area_resized(width, height))
+                .unwrap_or_default()
+        });
+        // The keyboard's place while no terminal and no field has it.
+        area.set_focusable(true);
+        area.set_overflow(gtk::Overflow::Hidden);
+        area.set_hexpand(true);
+        area.set_vexpand(true);
+        let welcome = self.welcome();
+        let windows = gtk::Overlay::new();
+        windows.set_child(Some(&area));
+        windows.add_overlay(&welcome);
+        windows.add_overlay(&hints);
+        windows.add_overlay(&picker.root);
+
+        let main = widgets::vbox(0);
+        main.append(&bar);
+        main.append(&windows);
+        main.append(&status.root);
+        let split = gtk::Paned::new(gtk::Orientation::Horizontal);
+        split.add_css_class("sidebar-split");
+        split.set_focusable(false);
+        split.set_start_child(Some(&sidebar.root));
+        split.set_end_child(Some(&main));
+        split.set_resize_start_child(false);
+        split.set_shrink_start_child(false);
+        split.set_shrink_end_child(false);
+        split.set_position(self.state.borrow().sidebar_width);
+        let weak = Rc::downgrade(self);
+        split.connect_position_notify(move |split| {
+            if let Some(app) = weak.upgrade() {
+                app.sidebar_dragged(split);
             }
         });
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&split));
+        overlay.add_overlay(&invite.root);
+        overlay.add_overlay(&request.root);
+        self.window.set_content(Some(&overlay));
+
+        self.listen(&tabs, &status, &picker);
+        let weak = Rc::downgrade(self);
+        invite.on_act(move |action| {
+            if let Some(app) = weak.upgrade() {
+                app.click(action.map_or(Click::Away, |action| Click::Sheet { action }));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        request.on_answer(move |hub, id, answer| {
+            if let Some(app) = weak.upgrade() {
+                app.click(Click::Request { hub, id, answer });
+            }
+        });
+        let _ = self.ui.set(Ui {
+            overlay,
+            split,
+            sidebar,
+            unfold,
+            tabs,
+            bar,
+            detail,
+            area,
+            welcome,
+            status,
+            picker,
+            hints,
+            invite,
+            request,
+            settings: RefCell::new(None),
+        });
+        self.listen_to_keys();
+        self.listen_to_window();
+    }
+
+    fn listen(self: &Rc<Self>, tabs: &TabBar, status: &StatusBar, picker: &Picker) {
+        let with = |action: fn(&Rc<App>, Click)| {
+            let weak = Rc::downgrade(self);
+            move |click| {
+                if let Some(app) = weak.upgrade() {
+                    action(&app, click);
+                }
+            }
+        };
+        let click = with(App::click);
+        tabs.on_tab(move |index| click(Click::Tab { index }));
+        let click = with(App::click);
+        tabs.on_close(move |index| click(Click::CloseTab { index }));
+        let click = with(App::click);
+        picker.on_pick(move |index| click(Click::Pick { index }));
+        let click = with(App::click);
+        picker.on_away(move || click(Click::Away));
+        let click = with(App::click);
+        picker.on_connect(move |answer| click(Click::Connect { answer }));
+        for on_typed in [true, false] {
+            let weak = Rc::downgrade(self);
+            // The answer may change the field's text, which it takes only
+            // once it is through with this change; before the next key.
+            let typed = move |text: &str| {
+                let (weak, text) = (weak.clone(), text.to_owned());
+                glib::idle_add_local_full(glib::Priority::HIGH, move || {
+                    if let Some(app) = weak.upgrade() {
+                        let response = app.desk.borrow_mut().typed(&text);
+                        app.respond(response);
+                    }
+                    glib::ControlFlow::Break
+                });
+            };
+            if on_typed {
+                picker.on_typed(typed);
+            } else {
+                status.on_typed(typed);
+            }
+        }
+        let weak = Rc::downgrade(self);
+        status.on_waiting(move || {
+            if let Some(app) = weak.upgrade() {
+                app.run("agent.waiting");
+            }
+        });
+    }
+
+    fn listen_to_window(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.window.connect_is_active_notify(move |window| {
+            let Some(app) = weak.upgrade() else { return };
+            if window.is_active() {
+                // What arrived while the window was away is seen now, and
+                // the user looks at the terminals here, not elsewhere.
+                app.claim_terminals();
+                app.changed();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.window.connect_close_request(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.save();
+            }
+            glib::Propagation::Proceed
+        });
+        let look = adw::StyleManager::default();
+        let weak = Rc::downgrade(self);
+        look.connect_dark_notify(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.dress();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        look.connect_monospace_font_name_notify(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.dress();
+            }
+        });
+    }
+
+    /// What the window shows before any machine is paired.
+    fn welcome(self: &Rc<Self>) -> gtk::Box {
+        let page = widgets::vbox(12);
+        page.add_css_class("welcome");
+        page.set_visible(false);
+        let column = widgets::vbox(16);
+        column.set_valign(gtk::Align::Center);
+        column.set_halign(gtk::Align::Center);
+        column.set_vexpand(true);
+        column.set_hexpand(true);
+        // With a hub on this computer, it lets this app in by itself.
+        let local = crate::localhub::mphd().is_some();
+        let line = widgets::label(
+            if local {
+                tr(
+                    "No machines yet. Miniphant's hub is installed on this computer.",
+                    "まだマシンがありません。このパソコンにはMiniphantのハブが入っています。",
+                )
+            } else {
+                tr("No machines yet", "まだマシンがありません")
+            },
+            &["body", "detail"],
+        );
+        line.set_xalign(0.5);
+        column.append(&line);
+        let buttons = widgets::hbox(8);
+        buttons.set_halign(gtk::Align::Center);
+        if local {
+            let here = widgets::pill(
+                tr("Use this computer", "このパソコンを使う"),
+                widgets::Pill::Primary,
+            );
+            here.set_action_name(Some("win.join-local"));
+            buttons.append(&here);
+        }
+        let add = widgets::pill(
+            tr("Add a machine", "マシンを追加"),
+            if local {
+                widgets::Pill::Normal
+            } else {
+                widgets::Pill::Primary
+            },
+        );
+        sidebar::runs(self, &add, "machine.add");
+        add.set_focusable(true);
+        buttons.append(&add);
+        column.append(&buttons);
+        page.append(&column);
+        page
     }
 
     pub fn present(&self) {
         self.window.present();
     }
 
-    // MARK: - Redrawing
+    // MARK: - The desk
 
-    fn mark(self: &Rc<Self>, what: u8) {
-        self.dirty.set(self.dirty.get() | what);
+    /// Carries out what the desk asks for and draws what it is now.
+    fn respond(self: &Rc<Self>, response: Response) {
+        if let Some(source) = self.waiting.take() {
+            source.remove();
+        }
+        if let Some(wait) = response.wait_ms {
+            let weak = Rc::downgrade(self);
+            let after = Duration::from_millis(wait.into());
+            let source = glib::timeout_add_local_once(after, move || {
+                if let Some(app) = weak.upgrade() {
+                    app.waiting.take();
+                    let response = app.desk.borrow_mut().timeout();
+                    app.respond(response);
+                }
+            });
+            self.waiting.replace(Some(source));
+        }
+        for effect in response.effects {
+            self.carry_out(effect);
+        }
+        self.show();
+    }
+
+    /// Runs one of the desk's commands, for buttons.
+    pub fn run(self: &Rc<Self>, command: &str) {
+        let response = self.desk.borrow_mut().run(command);
+        self.respond(response);
+    }
+
+    /// The first keys a command has, in symbols.
+    pub fn keys_of(&self, command: &str) -> String {
+        let commands = self.commands.borrow();
+        let found = commands.iter().find(|known| known.name == command);
+        let keys = found.and_then(|command| command.shown.first());
+        keys.cloned().unwrap_or_default()
+    }
+
+    pub fn click(self: &Rc<Self>, click: Click) {
+        let response = self.desk.borrow_mut().click(click);
+        self.respond(response);
+    }
+
+    /// Says something in the status line.
+    pub fn say(self: &Rc<Self>, text: &str, error: bool) {
+        self.desk.borrow_mut().say(text, error);
+        self.changed();
+    }
+
+    /// The windows have this much space now; answers with their places.
+    fn area_resized(
+        self: &Rc<Self>,
+        width: i32,
+        height: i32,
+    ) -> Vec<(gtk::Widget, mphant_desk::Rect)> {
+        let (cell_width, cell_height) = self.metrics.borrow().cell;
+        let shown = {
+            let mut desk = self.desk.borrow_mut();
+            desk.set_area(
+                width.into(),
+                height.into(),
+                cell_width.into(),
+                cell_height.into(),
+            );
+            desk.shown()
+        };
+        // Everything else that follows is drawn once GTK is through.
+        self.changed();
+        self.places(&shown)
+    }
+
+    /// Everything is drawn again on the next idle.
+    pub fn changed(self: &Rc<Self>) {
         if self.refresh_queued.replace(true) {
             return;
         }
         let weak = Rc::downgrade(self);
-        glib::idle_add_local_once(move || {
+        glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
             if let Some(app) = weak.upgrade() {
                 app.refresh_queued.set(false);
-                app.refresh();
+                app.show();
+                let settings = app.ui().settings.borrow().clone();
+                if let Some(settings) = settings {
+                    settings.update(&app);
+                }
             }
+            glib::ControlFlow::Break
         });
     }
 
-    /// Everything that shows the state is drawn again on the next idle.
-    pub fn changed(self: &Rc<Self>) {
-        self.mark(EVERYTHING);
+    fn ui(&self) -> &Ui {
+        self.ui.get().expect("built")
     }
 
-    pub fn pane_changed(self: &Rc<Self>) {
-        self.mark(PANE);
-    }
+    /// Draws what the desk shows now.
+    fn show(self: &Rc<Self>) {
+        let ui = self.ui();
+        let shown = self.desk.borrow().shown();
+        self.show_windows(&shown);
+        ui.area.set(self.places(&shown));
+        let focused = shown.windows.iter().find(|w| w.focused);
+        let session = focused.and_then(|w| match &w.view {
+            View::Session { session, .. }
+            | View::Files { session, .. }
+            | View::File { session, .. }
+            | View::Diff { session, .. }
+            | View::Execution { session } => Some(session),
+            View::Empty | View::Help => None,
+        });
 
-    fn refresh(self: &Rc<Self>) {
-        let dirty = self.dirty.replace(0);
-        let (sidebar, settings) = {
-            let ui = self.ui.borrow();
-            let ui = ui.as_ref().expect("built");
-            (ui.sidebar.clone(), ui.settings.clone())
-        };
-        if dirty & SIDEBAR != 0 {
-            sidebar.update(self);
-        }
-        if dirty & PANE != 0 {
-            self.update_pane();
-        }
-        if dirty & SETTINGS != 0
-            && let Some(settings) = settings
+        ui.sidebar.root.set_visible(shown.sidebar.visible);
+        ui.unfold.set_visible(!shown.sidebar.visible);
+        ui.sidebar.show(self, &shown.sidebar, session);
+        ui.sidebar.show_keys(&self.commands.borrow());
+        ui.tabs.show(&shown.tabs);
+        let one = shown.tabs.len() < 2;
+        ui.bar
+            .set_visible(!one || !shown.sidebar.visible || self.has_buttons());
+        ui.detail.set_visible(one);
         {
-            settings.update(self);
-        }
-        self.update_settings_visibility();
-    }
-
-    // MARK: - Settings over the window
-
-    fn update_settings_visibility(self: &Rc<Self>) {
-        let page = self.state.borrow().settings;
-        let built = {
-            let mut ui = self.ui.borrow_mut();
-            let ui = ui.as_mut().expect("built");
-            match (page, &ui.settings) {
-                (Some(_), None) => {
-                    let settings = settings::Settings::new(self);
-                    ui.overlay.add_overlay(&settings.root);
-                    // What lies under the sheet keeps its state, out of
-                    // reach of the pointer and of Tab meanwhile.
-                    ui.split.set_can_target(false);
-                    ui.split.set_can_focus(false);
-                    ui.settings = Some(settings.clone());
-                    Some(settings)
-                }
-                (None, Some(settings)) => {
-                    ui.overlay.remove_overlay(&settings.root);
-                    ui.split.set_can_target(true);
-                    ui.split.set_can_focus(true);
-                    ui.settings = None;
-                    None
-                }
-                _ => None,
+            let state = self.state.borrow();
+            let detail = session
+                .and_then(|session| state.session(session))
+                .map(|(machine, session)| {
+                    let machine = (state.machines.len() > 1).then(|| machine.name());
+                    model::session_detail(session, machine.as_deref())
+                })
+                .unwrap_or_default();
+            if ui.detail.text() != detail {
+                ui.detail.set_text(&detail);
             }
+            let picks = shown.picker.is_some();
+            ui.welcome.set_visible(state.machines.is_empty() && !picks);
+        }
+        let title = match shown.status.name.as_str() {
+            "" => "Miniphant",
+            title => title,
         };
-        if let Some(settings) = built {
-            settings.update(self);
-            // The keyboard comes along, so Esc reaches the settings; what had
-            // it under them is hidden now.
-            settings.focus_close();
+        if self.window.title().as_deref() != Some(title) {
+            self.window.set_title(Some(title));
+        }
+        let view = focused.map_or(&View::Empty, |window| &window.view);
+        ui.status
+            .show(&shown.status, view, shown.mode, shown.prompt.as_ref());
+        // What a new session can start with may have changed since.
+        let opening = shown.picker.is_some()
+            && self
+                .shown
+                .borrow()
+                .as_ref()
+                .is_none_or(|before| before.picker.is_none());
+        ui.picker.show(shown.picker.as_ref());
+        ui.hints.show(&shown.hints);
+        ui.invite.show(shown.sheet.as_ref());
+        ui.request.show(shown.request.as_ref());
+        if shown.picker.is_none() {
+            self.stop_finding();
+        }
+        self.shown.replace(Some(shown));
+        self.focus();
+        self.report_seen();
+        self.save_soon();
+        if opening {
+            self.load_start_options();
         }
     }
 
-    pub fn open_settings(self: &Rc<Self>, page: SettingsPage) {
-        let mut state = self.state.borrow_mut();
-        state.settings = Some(page);
-        state.last_settings = page;
-        drop(state);
-        self.mark(SETTINGS);
+    /// Whether the desktop puts buttons such as Close at the window's right;
+    /// a tiling one has none.
+    fn has_buttons(&self) -> bool {
+        gtk::Settings::default()
+            .and_then(|settings| settings.gtk_decoration_layout())
+            .is_some_and(|layout| {
+                layout
+                    .split_once(':')
+                    .is_some_and(|(_, end)| !end.is_empty())
+            })
     }
 
-    /// Opens the settings on the page they were left on.
-    pub fn reopen_settings(self: &Rc<Self>) {
-        let page = self.state.borrow().last_settings;
-        self.open_settings(page);
+    /// Gives the keyboard to what the desk says has it.
+    fn focus(self: &Rc<Self>) {
+        let ui = self.ui();
+        let shown = self.shown.borrow();
+        let Some(shown) = shown.as_ref() else { return };
+        let terminal = self.typing_into(shown);
+        let input = self.input.get().expect("built");
+        // In an agent's Normal mode keys are commands, whatever the user
+        // writes in.
+        let writes = matches!(shown.mode, Mode::Insert | Mode::Program);
+        input.attend(terminal.as_ref().filter(|_| writes));
+        if self.is_covered() {
+            return;
+        }
+        // What only takes keys has no field.
+        let is_asked = shown.picker.as_ref().is_some_and(|picker| {
+            let connect = picker.connect.as_ref();
+            connect.is_some_and(|connect| connect.state != ConnectState::Connecting)
+        });
+        if shown.sheet.is_some() || is_asked {
+            input.attend(None);
+            ui.area.grab_focus();
+            return;
+        }
+        let field = match shown.mode {
+            Mode::Pick => Some(ui.picker.field()),
+            Mode::Prompt => Some(ui.status.field()),
+            _ => None,
+        };
+        let now = gtk::prelude::GtkWindowExt::focus(&self.window);
+        if let Some(field) = field {
+            if now.as_ref() != Some(field.upcast_ref()) {
+                field.grab_focus_without_selecting();
+            }
+            return;
+        }
+        // Before the first machine only the welcome's buttons do anything.
+        if ui.welcome.is_visible() {
+            if now.is_none_or(|now| !now.is_ancestor(&ui.welcome)) {
+                ui.welcome.child_focus(gtk::DirectionType::TabForward);
+            }
+            return;
+        }
+        let field = self.composer(shown).map(|talk| talk.field());
+        let wanted: gtk::Widget = match (&terminal, field) {
+            (Some(terminal), _) => terminal.vte.clone().upcast(),
+            (None, Some(field)) => field.upcast(),
+            (None, None) => ui.area.clone().upcast(),
+        };
+        if now.as_ref() != Some(&wanted) {
+            wanted.grab_focus();
+            let weak = Rc::downgrade(input);
+            glib::idle_add_local_once(move || {
+                if let Some(input) = weak.upgrade() {
+                    input.refocus();
+                }
+            });
+        }
     }
 
-    pub fn close_settings(self: &Rc<Self>) {
-        let mut state = self.state.borrow_mut();
-        state.settings = None;
-        state.voice_for_call = false;
-        drop(state);
-        self.changed();
+    /// The terminal with the keyboard, when one has it.
+    fn typing_into(&self, shown: &Shown) -> Option<Rc<crate::terminal::Terminal>> {
+        if shown.sidebar.focused || matches!(shown.mode, Mode::Pick | Mode::Prompt) {
+            return None;
+        }
+        let window = shown.windows.iter().find(|w| w.focused)?;
+        if window.part != Part::Terminal || window.frozen {
+            return None;
+        }
+        self.session_pane(window.id).map(|pane| pane.terminal())
     }
 
-    pub fn show_voice_settings(self: &Rc<Self>, machine: &str, for_call: bool) {
-        let mut state = self.state.borrow_mut();
-        state.voice_machine = Some(machine.to_owned());
-        state.voice_for_call = for_call;
-        state.settings = Some(SettingsPage::Voice);
-        state.last_settings = SettingsPage::Voice;
-        drop(state);
-        self.mark(SETTINGS);
+    /// The conversation whose own field has the keyboard.
+    fn composer(&self, shown: &Shown) -> Option<Rc<crate::desk::talk::Talk>> {
+        if shown.sidebar.focused || matches!(shown.mode, Mode::Pick | Mode::Prompt) {
+            return None;
+        }
+        let window = shown.windows.iter().find(|w| w.focused)?;
+        let writes = window.part == Part::Composer
+            && window.composer.is_some()
+            && window.question.as_ref().is_none_or(|q| q.writing);
+        self.talk(window.id).filter(|_| writes)
     }
 
-    // MARK: - Selection
-
-    pub fn show_tab(self: &Rc<Self>, tab: Tab) {
-        self.state.borrow_mut().tab = tab;
-        self.save();
-        self.mark(SIDEBAR | PANE);
+    /// Whether the settings or a sheet lies over the window, with the
+    /// keyboard.
+    fn is_covered(&self) -> bool {
+        self.window.visible_dialog().is_some() || self.ui().settings.borrow().is_some()
     }
 
-    pub fn select_session(self: &Rc<Self>, session: SessionRef) {
-        notify::withdraw(
-            &self.app,
-            &notify::blocked_id(&session.machine, &session.session),
-        );
-        let mut state = self.state.borrow_mut();
-        state.session = Some(session);
-        state.new_session = false;
-        state.tab = Tab::Sessions;
-        drop(state);
-        self.save();
-        self.mark(SIDEBAR | PANE);
+    // MARK: - What the user looks at
+
+    /// Whether the session is on screen in the focused window.
+    fn is_in_front(&self, session: &SessionRef) -> bool {
+        self.window.is_active()
+            && self.shown.borrow().as_ref().is_some_and(|shown| {
+                shown.windows.iter().any(
+                    |w| matches!(&w.view, View::Session { session: shown, .. } if shown == session),
+                )
+            })
     }
 
-    /// Shows a new session, with nothing said yet, on the Sessions tab.
-    pub fn open_new_session(self: &Rc<Self>) {
-        let mut state = self.state.borrow_mut();
-        state.new_session = true;
-        state.tab = Tab::Sessions;
-        drop(state);
-        self.mark(SIDEBAR | PANE);
-    }
-
-    /// Back to the session that was on show, as after opening a shell.
-    pub fn close_new_session(self: &Rc<Self>) {
-        self.state.borrow_mut().new_session = false;
-        self.mark(SIDEBAR | PANE);
-    }
-
-    pub fn select_bot(self: &Rc<Self>, bot: BotRef) {
-        notify::withdraw(&self.app, &notify::reply_id(&bot.machine, &bot.bot));
-        let mut state = self.state.borrow_mut();
-        state.bot = Some(bot);
-        state.tab = Tab::Bots;
-        drop(state);
-        self.save();
-        self.mark(SIDEBAR | PANE);
-    }
-
-    pub fn focus_inbox(self: &Rc<Self>, item: InboxItem) {
-        let mut state = self.state.borrow_mut();
-        state.inbox_focus = Some(item);
-        state.tab = Tab::Inbox;
-        drop(state);
-        self.mark(SIDEBAR | PANE);
+    /// Tells the hubs of finished sessions that are on screen, and takes the
+    /// notifications of the ones on screen away.
+    fn report_seen(self: &Rc<Self>) {
+        if !self.window.is_active() {
+            return;
+        }
+        let sessions: Vec<SessionRef> = self
+            .shown
+            .borrow()
+            .iter()
+            .flat_map(|shown| &shown.windows)
+            .filter_map(|w| match &w.view {
+                View::Session { session, .. } => Some(session.clone()),
+                _ => None,
+            })
+            .collect();
+        for session in sessions {
+            let done = self
+                .state
+                .borrow()
+                .session(&session)
+                .is_some_and(|(_, s)| s.status == mphant_protocol::SessionStatus::Done);
+            if !done {
+                self.seen.borrow_mut().remove(&session);
+            } else if self.seen.borrow_mut().insert(session.clone()) {
+                notify::withdraw(&self.app, &notify::session_id(&session));
+                let command = mphant_protocol::Command::Seen {
+                    session: session.session.clone(),
+                };
+                self.call(&session.machine, command, |_, _| {});
+            }
+        }
     }
 
     /// Opens what a notification is about.
     pub fn open(self: &Rc<Self>, target: Option<Target>) {
         self.close_settings();
-        match target {
-            Some(Target::Session(session)) => self.select_session(session),
-            Some(Target::Bot(bot)) => self.select_bot(bot),
-            Some(Target::Approval(machine, id)) => {
-                self.focus_inbox(InboxItem::Approval(machine, id))
-            }
-            Some(Target::Notice(machine, id, bot)) => {
-                self.seen_notice(&machine, id);
-                if let Some(bot) = bot {
-                    self.select_bot(BotRef { machine, bot });
-                }
-            }
-            None => {}
+        if let Some(Target::Notice(machine, notice, _)) = &target {
+            self.seen_notice(machine, *notice);
+        }
+        if let Some(session) = target.and_then(|target| target.session()) {
+            notify::withdraw(&self.app, &notify::session_id(&session));
+            let response = self.desk.borrow_mut().open(session);
+            self.respond(response);
         }
         self.present();
     }
 
-    pub fn set_theme(self: &Rc<Self>, theme: Theme) {
-        self.state.borrow_mut().theme = theme;
-        self.apply_theme();
-        self.save();
+    // MARK: - Settings over the window
+
+    pub fn open_settings(self: &Rc<Self>, page: SettingsPage) {
+        self.state.borrow_mut().settings = Some(page);
+        let ui = self.ui();
+        if ui.settings.borrow().is_none() {
+            let settings = settings::Settings::new(self);
+            ui.overlay.add_overlay(&settings.root);
+            // Whoever wants in stands over everything.
+            settings
+                .root
+                .insert_before(&ui.overlay, Some(&ui.request.root));
+            // What lies under the sheet keeps its state, out of reach of the
+            // pointer and of Tab meanwhile.
+            ui.split.set_can_target(false);
+            ui.split.set_can_focus(false);
+            settings.update(self);
+            settings.focus();
+            ui.settings.replace(Some(settings));
+        }
         self.changed();
     }
 
-    fn apply_theme(&self) {
-        let scheme = match self.state.borrow().theme {
+    pub fn close_settings(self: &Rc<Self>) {
+        self.state.borrow_mut().settings = None;
+        let ui = self.ui();
+        if let Some(settings) = ui.settings.take() {
+            ui.overlay.remove_overlay(&settings.root);
+            ui.split.set_can_target(true);
+            ui.split.set_can_focus(true);
+        }
+        self.changed();
+    }
+
+    /// Reads the configuration file, and the keys of the user's terminal,
+    /// over which it wins.
+    fn read_config(self: &Rc<Self>) {
+        self.ghostty.replace(Ghostty::find());
+        let keys = self
+            .ghostty
+            .borrow()
+            .as_ref()
+            .map(Ghostty::split_keys)
+            .unwrap_or_default();
+        let problems = match config::read() {
+            Ok(text) => {
+                let mut desk = self.desk.borrow_mut();
+                desk.set_always(&keys);
+                desk.configure(&text)
+            }
+            Err(e) => vec![tr(
+                format!("The configuration file cannot be read: {e}"),
+                format!("設定ファイルを読み込めません: {e}"),
+            )],
+        };
+        self.commands.replace(self.desk.borrow().commands());
+        if let Some(first) = problems.first() {
+            self.desk
+                .borrow_mut()
+                .say(&format!("config.toml: {first}"), true);
+        }
+        self.state.borrow_mut().problems = problems;
+        self.dress();
+    }
+
+    fn watch_config(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let watching = config::watch(move || {
+            if let Some(app) = weak.upgrade() {
+                app.read_config();
+            }
+        });
+        self.watching.replace(watching);
+    }
+
+    /// The theme that counts: the configuration file's, when it has one.
+    pub fn theme(&self) -> Theme {
+        match self.desk.borrow().options().theme {
+            mphant_desk::config::Theme::System => self.state.borrow().theme,
+            mphant_desk::config::Theme::Light => Theme::Light,
+            mphant_desk::config::Theme::Dark => Theme::Dark,
+        }
+    }
+
+    pub fn set_theme(self: &Rc<Self>, theme: Theme) {
+        self.state.borrow_mut().theme = theme;
+        self.dress();
+        self.save();
+    }
+
+    pub fn set_own_colors(self: &Rc<Self>, own: bool) {
+        self.state.borrow_mut().own_colors = own;
+        self.dress();
+        self.save();
+    }
+
+    /// Whether the user's terminal sets colours, which the app then takes
+    /// unless told otherwise.
+    pub fn has_terminal_colors(&self) -> bool {
+        self.desk.borrow().options().terminal_colors
+            && self
+                .ghostty
+                .borrow()
+                .as_ref()
+                .is_some_and(|ghostty| ghostty.colors(false).is_some())
+    }
+
+    /// Puts the colours and the font on that count now: those of the user's
+    /// terminal, or the app's own.
+    fn dress(self: &Rc<Self>) {
+        let look = adw::StyleManager::default();
+        look.set_color_scheme(match self.theme() {
             Theme::System => adw::ColorScheme::Default,
             Theme::Light => adw::ColorScheme::ForceLight,
             Theme::Dark => adw::ColorScheme::ForceDark,
-        };
-        adw::StyleManager::default().set_color_scheme(scheme);
+        });
+        let dark = look.is_dark();
+        let own = self.state.borrow().own_colors || !self.desk.borrow().options().terminal_colors;
+        let ghostty = self.ghostty.borrow();
+        let theirs = ghostty.as_ref().filter(|_| !own);
+        let colors = theirs
+            .and_then(|ghostty| ghostty.colors(dark))
+            .unwrap_or_else(|| palette::own(dark));
+        theme::set(&palette::palette(&colors));
+        self.colors.replace(colors);
+        let font = look.monospace_font_name();
+        let font = ghostty.as_ref().map_or_else(
+            || FontDescription::from_string(&font),
+            |ghostty| ghostty.font(&font),
+        );
+        theme::set_font(&font);
+        self.use_colors();
+        if self.metrics.borrow().font != font {
+            self.metrics.replace(Metrics::of(font));
+            self.use_metrics();
+            if let Some(ui) = self.ui.get() {
+                self.area_resized(ui.area.width(), ui.area.height());
+            }
+        }
+        self.changed();
+    }
+
+    /// Keeps a dragged sidebar within its bounds and remembers its width.
+    fn sidebar_dragged(self: &Rc<Self>, split: &gtk::Paned) {
+        let wanted = sidebar::width(split.position());
+        if split.position() != wanted {
+            split.set_position(wanted);
+            return;
+        }
+        if self.state.borrow().sidebar_width != wanted {
+            self.state.borrow_mut().sidebar_width = wanted;
+            self.save_soon();
+        }
+    }
+
+    // MARK: - What is kept
+
+    /// Writes the state down in a moment, when it changed.
+    fn save_soon(self: &Rc<Self>) {
+        if self.save_queued.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(Duration::from_secs(1), move || {
+            if let Some(app) = weak.upgrade() {
+                app.save_queued.set(false);
+                let sidebar = app.state.borrow().sidebar_width;
+                let desk = format!("{sidebar} {}", app.desk.borrow().save());
+                if *app.saved_desk.borrow() != desk {
+                    app.save();
+                    app.saved_desk.replace(desk);
+                }
+            }
+        });
     }
 
     pub fn save(&self) {
         let state = self.state.borrow();
         let saved = store::Saved {
             theme: state.theme,
-            tab: state.tab,
+            own_colors: state.own_colors,
             machines: state
                 .machines
                 .iter()
                 .map(|m| store::Record {
                     id: m.id.clone(),
                     name: m.custom_name.clone(),
-                    relay: m.relay.clone(),
-                    folders: m.folders.clone(),
+                    hub_name: m.hub_name.clone(),
+                    answered: if m.connected() {
+                        Some(model::now())
+                    } else {
+                        m.answered
+                    },
+                    ssh: m.ssh.clone(),
                 })
                 .collect(),
-            session: state.session.clone(),
-            bot: state.bot.clone(),
+            hidden: state.hidden,
             sidebar_width: Some(state.sidebar_width),
-            side_panes: state
-                .side_panes
-                .iter()
-                .map(|(session, pane)| (session.clone(), pane.clone()))
-                .collect(),
+            size: Some(self.window.default_size()),
+            desk: Some(self.desk.borrow().save()),
         };
         if let Err(e) = store::save(&saved) {
             eprintln!("miniphant: cannot save the app's state: {e}");
         }
     }
-}
-
-/// `parts` joined into one action target.
-pub fn target(parts: &[&str]) -> String {
-    parts.join("\u{1f}")
-}
-
-pub fn parts(target: &str) -> Vec<String> {
-    target.split('\u{1f}').map(str::to_owned).collect()
-}
-
-/// Shows `widget`'s menu on a right click.
-pub fn context_menu(widget: &impl IsA<gtk::Widget>, menu: &gio::Menu) {
-    let popover = gtk::PopoverMenu::from_model(Some(menu));
-    widgets::name_menu_items(&popover);
-    popover.set_parent(widget);
-    popover.set_has_arrow(false);
-    // A popover is not let go of with the widget it hangs from.
-    let held = popover.clone();
-    widget.connect_destroy(move |_| held.unparent());
-    let click = gtk::GestureClick::new();
-    click.set_button(3);
-    click.connect_pressed(move |gesture, _, x, y| {
-        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        popover.popup();
-        gesture.set_state(gtk::EventSequenceState::Claimed);
-    });
-    widget.add_controller(click);
-}
-
-pub fn menu_item(menu: &gio::Menu, label: &str, action: &str, target_value: &str) {
-    let item = gio::MenuItem::new(Some(label), None);
-    item.set_action_and_target_value(Some(action), Some(&target_value.to_variant()));
-    menu.append_item(&item);
 }

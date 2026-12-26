@@ -1,0 +1,9 @@
+adwaita-icon-theme
+dconf-gsettings-backend
+fonts-dejavu-core
+gsettings-desktop-schemas
+libadwaita-1-dev
+libgtk-4-dev
+libvte-2.91-gtk4-dev
+xauth
+xvfb

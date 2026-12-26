@@ -1,0 +1,37 @@
+# Claude Code 2.1.354, full screen (CLAUDE_CODE_NO_FLICKER=1): the menu of commands under /
+reads Insert, input 21-29 open
+holds ["Opus 5.6",{"text":"/","about":["manual mode on"]}]
+cursor 27 3 default hidden
+alternate true
+title ✳ Claude Code
+---
+
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/mph-ht/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ /add-dir                    Add a working directory
+    /autocompact                Set how full the context gets before auto-summarizing
+    /background                 Send this session to the background and free the terminal
+    /branch                     Create a branch of the current conversation at this point
+    /btw                        Ask a side question without interrupting Claude
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- ⏸ manual mode on

@@ -1,0 +1,37 @@
+# opencode 1.19.0: a turn stopped with Escape
+reads Plain, input 23-28
+holds [null,{"about":["Build","Scripted Local"]}]
+cursor 24 5 block
+alternate true
+title OC | Short title
+---
+
+  ┃
+  ┃  go slow
+  ┃
+
+     word word word word
+
+     ▣  Build · Scripted · interrupted
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Scripted Local
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   /private/tmp/mph-ht/work                                            tab agents  ctrl+p commands
+

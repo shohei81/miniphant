@@ -1,14 +1,12 @@
 //! The hub's TLS identity: a self-signed certificate created on first use.
 //! Clients do not check it against any authority; they pin its fingerprint,
-//! which they learn from the pairing code.
+//! which they learn from an invitation.
 
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use aws_lc_rs::rand::SystemRandom;
-use aws_lc_rs::signature::{self, EcdsaKeyPair};
 use mphant_protocol::hex;
 use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
@@ -55,7 +53,7 @@ impl Identity {
         })
     }
 
-    /// SHA-256 of the certificate, as carried in pairing codes.
+    /// SHA-256 of the certificate, as invitations and logins carry it.
     pub fn fingerprint(&self) -> [u8; 32] {
         Sha256::digest(&self.certificate).into()
     }
@@ -71,29 +69,5 @@ impl Identity {
                 self.private_key.clone_key().into(),
             )?;
         Ok(Arc::new(config))
-    }
-
-    /// The certificate, DER.
-    pub fn certificate(&self) -> &[u8] {
-        &self.certificate
-    }
-
-    /// Signs `message` with the certificate's key: ECDSA with the curve's
-    /// own hash (P-256 with SHA-256, P-384 with SHA-384), as `r || s`.
-    /// This is how the hub proves to a relay that it holds the identity
-    /// devices pin.
-    pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>> {
-        let der = self.private_key.secret_pkcs8_der();
-        let key = [
-            &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
-            &signature::ECDSA_P384_SHA384_FIXED_SIGNING,
-        ]
-        .into_iter()
-        .find_map(|algorithm| EcdsaKeyPair::from_pkcs8(algorithm, der).ok())
-        .context("the hub's key is not an ECDSA P-256 or P-384 key")?;
-        let signature = key
-            .sign(&SystemRandom::new(), message)
-            .map_err(|_| anyhow::anyhow!("cannot sign with the hub's key"))?;
-        Ok(signature.as_ref().to_vec())
     }
 }

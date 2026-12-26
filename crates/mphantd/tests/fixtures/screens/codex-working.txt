@@ -1,0 +1,37 @@
+# codex-cli 0.178.0: working on a turn, Insert mode
+reads Insert, input 25-29
+holds [null,{"about":["scripted default"]}]
+cursor 26 2 bar faint
+alternate true
+title ⠼ go slow | work
+---
+
+  >_ OpenAI Codex (v0.178.0)
+     /private/tmp/mph-ht/work
+
+
+› go slow
+
+
+• word word word word word word word word word word
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  scripted default · /private/tmp/mph-ht/work · go slow
+  ← for agents · esc twice to interrupt                           INSERT · ⚠ 1 warning · f2 to view

@@ -1,0 +1,587 @@
+//! The cursor in a conversation, and in the steps of an agent alone.
+
+use super::run::Where;
+use super::{Desk, Pane};
+use crate::reader::Search;
+use crate::{Block, Effect, Scroll, SessionRef, Step, StepDetail, StepKind, View, WindowId};
+
+/// A place the cursor can be: a block, or one of its steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Spot {
+    block: usize,
+    /// None on the block itself, before its steps.
+    step: Option<usize>,
+}
+
+impl Spot {
+    fn seq(self, blocks: &[Block]) -> u64 {
+        let block = &blocks[self.block];
+        self.step.map_or(block.seq, |step| block.steps[step].seq)
+    }
+}
+
+impl Desk {
+    /// Whether the window shows a conversation, or the steps of one.
+    pub(super) fn talks(&self, pane: &Pane) -> bool {
+        self.is_chat(pane) || pane.content.steps_of().is_some()
+    }
+
+    pub(super) fn talk_blocks(&self, pane: &Pane) -> Option<&[Block]> {
+        if !self.talks(pane) {
+            return None;
+        }
+        self.blocks.get(pane.content.session()?).map(Vec::as_slice)
+    }
+
+    /// Where the cursor can be, from the top to the bottom.
+    fn spots(&self, pane: &Pane) -> Vec<Spot> {
+        let blocks = self.talk_blocks(pane).unwrap_or_default();
+        let only_steps = pane.content.steps_of().is_some();
+        let mut spots = Vec::new();
+        for (at, block) in blocks.iter().enumerate() {
+            // Steps that cannot be folded have no line of their own.
+            let has_line = !only_steps && (block.folds || block.steps.is_empty());
+            if has_line {
+                spots.push(Spot {
+                    block: at,
+                    step: None,
+                });
+            }
+            if only_steps || !block.folds || pane.unfolded.contains(&block.seq) {
+                spots.extend((0..block.steps.len()).map(|step| Spot {
+                    block: at,
+                    step: Some(step),
+                }));
+            }
+        }
+        spots
+    }
+
+    /// Which of them it is on; the nearest before when that one is gone.
+    fn spot(&self, pane: &Pane, spots: &[Spot]) -> Option<usize> {
+        let blocks = self.talk_blocks(pane)?;
+        let last = spots.len().checked_sub(1)?;
+        let Some(block) = pane.block else {
+            return Some(last);
+        };
+        let is_before = |spot: &Spot| {
+            let here = &blocks[spot.block];
+            here.seq < block
+                || here.seq == block
+                    && spot
+                        .step
+                        .is_none_or(|step| pane.step.is_some_and(|seq| here.steps[step].seq <= seq))
+        };
+        Some(spots.iter().rposition(is_before).unwrap_or(0))
+    }
+
+    /// The cursor's block and step, by their numbers.
+    pub(super) fn cursor_in_talk(&self, pane: &Pane) -> (Option<u64>, Option<u64>) {
+        let spots = self.spots(pane);
+        let (Some(blocks), Some(at)) = (self.talk_blocks(pane), self.spot(pane, &spots)) else {
+            return (None, None);
+        };
+        let Spot { block, step } = spots[at];
+        let block = &blocks[block];
+        (Some(block.seq), step.map(|step| block.steps[step].seq))
+    }
+
+    /// The number of what the cursor is on.
+    pub(super) fn seq_here(&self) -> Option<u64> {
+        let (block, step) = self.cursor_in_talk(self.pane());
+        step.or(block)
+    }
+
+    /// At the very end the cursor goes along with what follows.
+    fn put(&mut self, window: WindowId, spot: Spot) {
+        let Some(pane) = self.panes.get(&window) else {
+            return;
+        };
+        let is_last = self.spots(pane).last() == Some(&spot);
+        let Some(block) = self.talk_blocks(pane).map(|blocks| &blocks[spot.block]) else {
+            return;
+        };
+        let block_seq = block.seq;
+        let step_seq = spot.step.map(|step| block.steps[step].seq);
+        if let Some(pane) = self.panes.get_mut(&window) {
+            pane.block = (!is_last).then_some(block_seq);
+            pane.step = step_seq.filter(|_| !is_last);
+            pane.leaving = false;
+        }
+    }
+
+    fn go_to_spot(&mut self, spot: Spot, out: &mut Vec<Effect>) {
+        let window = self.layout.focus();
+        self.put(window, spot);
+        if let Some(blocks) = self.talk_blocks(self.pane()) {
+            let seq = spot.seq(blocks);
+            out.push(Effect::Reveal { window, seq });
+        }
+    }
+
+    pub(super) fn talk_scrolled(&mut self, window: WindowId, seq: u64) {
+        let Some(pane) = self.panes.get(&window) else {
+            return;
+        };
+        let Some(blocks) = self.talk_blocks(pane) else {
+            return;
+        };
+        let spots = self.spots(pane);
+        // The line over the steps and the first of them have one number.
+        let to = spots.iter().rfind(|spot| spot.seq(blocks) == seq);
+        let Some(&to) = to else { return };
+        let here = self.spot(pane, &spots).map(|at| spots[at].block);
+        if pane.leaving && here == Some(to.block) {
+            return;
+        }
+        self.put(window, to);
+    }
+
+    // ── What the hub says ──────────────────────────────────────────────
+
+    pub(super) fn blocks_said(
+        &mut self,
+        session: &SessionRef,
+        blocks: Vec<Block>,
+        out: &mut Vec<Effect>,
+    ) {
+        let old = self.blocks.insert(session.clone(), blocks);
+        let old = old.unwrap_or_default();
+        let find = |blocks: &[Block], seq: u64| -> Option<Step> {
+            let mut steps = blocks.iter().flat_map(|block| &block.steps);
+            steps.find(|step| step.seq == seq).cloned()
+        };
+        let mut shown: Vec<u64> = self
+            .panes
+            .values()
+            .filter(|pane| pane.content.session() == Some(session))
+            .flat_map(|pane| pane.opened.iter().copied())
+            .collect();
+        shown.sort_unstable();
+        shown.dedup();
+        let known = self.details.get(session).into_iter().flat_map(|d| d.keys());
+        let mut all: Vec<u64> = known.copied().chain(shown.iter().copied()).collect();
+        all.sort_unstable();
+        all.dedup();
+        for seq in all {
+            let (Some(old), Some(new)) = (find(&old, seq), find(&self.blocks[session], seq)) else {
+                self.forget_step(session, seq);
+                continue;
+            };
+            // The numbers start over when a conversation is read anew.
+            if (old.kind, &old.title, &old.target) != (new.kind, &new.title, &new.target) {
+                self.forget_step(session, seq);
+            } else if old.running && !new.running {
+                if shown.contains(&seq) {
+                    out.push(Effect::LoadStep {
+                        session: session.clone(),
+                        seq,
+                    });
+                } else if let Some(details) = self.details.get_mut(session) {
+                    details.remove(&seq);
+                }
+            }
+        }
+    }
+
+    fn forget_step(&mut self, session: &SessionRef, seq: u64) {
+        if let Some(details) = self.details.get_mut(session) {
+            details.remove(&seq);
+        }
+        for pane in self.panes.values_mut() {
+            if pane.content.session() == Some(session) {
+                pane.opened.retain(|opened| *opened != seq);
+                pane.whole.retain(|whole| *whole != seq);
+            }
+        }
+    }
+
+    pub(super) fn step_read(&mut self, session: &SessionRef, seq: u64, detail: Option<StepDetail>) {
+        match detail {
+            Some(detail) => {
+                let details = self.details.entry(session.clone()).or_default();
+                details.insert(seq, detail);
+            }
+            None => {
+                self.forget_step(session, seq);
+                let text = self.tr(
+                    "This step could not be read",
+                    "このステップは読み込めませんでした",
+                );
+                self.say(text, true);
+            }
+        }
+    }
+
+    // ── Keys ───────────────────────────────────────────────────────────
+
+    pub(super) fn read_talk(&mut self, command: &str, count: Option<u32>, out: &mut Vec<Effect>) {
+        let window = self.layout.focus();
+        match command {
+            "read.type" if self.is_chat(self.pane()) => return self.write_here(),
+            "read.type" | "read.close" if self.pane().content.steps_of().is_some() => {
+                return self.close_text();
+            }
+            _ => {}
+        }
+        let spots = self.spots(self.pane());
+        let Some(at) = self.spot(self.pane(), &spots) else {
+            return;
+        };
+        let here = spots[at];
+        let times = count.unwrap_or(1).clamp(1, 9999);
+        let by = times as i32;
+        let scroll = |by| Effect::Scroll { window, by };
+        match command {
+            "read.down" | "read.up" => {
+                let down = command == "read.down";
+                let to = self.along_steps(&spots, at, times as usize, down);
+                if to != at {
+                    return self.go_to_spot(spots[to], out);
+                }
+                self.pane_mut().leaving = true;
+                out.push(scroll(Scroll::Lines(if down { by } else { -by })));
+            }
+            "read.half_down" => out.push(scroll(Scroll::HalfPages(by))),
+            "read.half_up" => out.push(scroll(Scroll::HalfPages(-by))),
+            "read.page_down" => out.push(scroll(Scroll::HalfPages(by * 2))),
+            "read.page_up" => out.push(scroll(Scroll::HalfPages(-by * 2))),
+            "read.top" => {
+                self.put(window, spots[0]);
+                out.push(scroll(Scroll::Top));
+            }
+            "read.bottom" => self.go_to_end(out),
+            "read.next_message" | "read.next_paragraph" => {
+                let starts = self.starts(&spots, command == "read.next_paragraph");
+                let mut after = starts.into_iter().filter(|start| *start > at);
+                match after.nth(times as usize - 1) {
+                    Some(to) => self.go_to_spot(spots[to], out),
+                    None => self.go_to_end(out),
+                }
+            }
+            "read.previous_message" | "read.previous_paragraph" => {
+                let starts = self.starts(&spots, command == "read.previous_paragraph");
+                let mut before = starts.into_iter().rev().filter(|start| *start < at);
+                let to = before.nth(times as usize - 1).unwrap_or(0);
+                self.go_to_spot(spots[to], out);
+            }
+            "read.search" => self.ask_search(false),
+            "read.search_back" => self.ask_search(true),
+            "read.next_match" | "read.previous_match" => self.match_again(command, count, out),
+            "read.copy" | "read.copy_line" => {
+                let text = self.text_of(here);
+                self.copy(text, out);
+            }
+            "read.copy_code" => self.copy_code(here, times as usize, out),
+            "read.toggle_fold" | "read.open" => self.fold(None, out),
+            "read.unfold" => self.fold(Some(false), out),
+            "read.fold" => self.fold(Some(true), out),
+            "read.unfold_all" => {
+                let blocks = self.talk_blocks(self.pane()).unwrap_or_default();
+                let all = blocks.iter().filter(|block| block.folds);
+                let all: Vec<u64> = all.map(|block| block.seq).collect();
+                self.pane_mut().unfolded = all;
+            }
+            "read.fold_all" => {
+                let pane = self.pane_mut();
+                pane.unfolded.clear();
+                pane.opened.clear();
+                pane.whole.clear();
+            }
+            "read.open_right" => self.open_file(here, Where::Right, out),
+            "read.open_below" => self.open_file(here, Where::Below, out),
+            "read.open_tab" => self.open_file(here, Where::Tab, out),
+            _ => {}
+        }
+    }
+
+    fn go_to_end(&mut self, out: &mut Vec<Effect>) {
+        let window = self.layout.focus();
+        let pane = self.pane_mut();
+        pane.block = None;
+        pane.step = None;
+        out.push(Effect::Scroll {
+            window,
+            by: Scroll::Bottom,
+        });
+    }
+
+    /// Where `j` or `k` leads among steps that are on show; `at` when they
+    /// end there.
+    fn along_steps(&self, spots: &[Spot], at: usize, times: usize, down: bool) -> usize {
+        let only_steps = self.pane().content.steps_of().is_some();
+        let block = spots[at].block;
+        let is_near = |spot: &&Spot| only_steps || spot.block == block;
+        let steps = if down {
+            spots[at + 1..].iter().take_while(is_near).count()
+        } else {
+            spots[..at].iter().rev().take_while(is_near).count()
+        };
+        if down {
+            at + times.min(steps)
+        } else {
+            at - times.min(steps)
+        }
+    }
+
+    /// Where blocks begin; only what the user said with `by_user`.
+    fn starts(&self, spots: &[Spot], by_user: bool) -> Vec<usize> {
+        let pane = self.pane();
+        let blocks = self.talk_blocks(pane).unwrap_or_default();
+        let by_user = by_user && pane.content.steps_of().is_none();
+        (0..spots.len())
+            .filter(|at| *at == 0 || spots[at - 1].block != spots[*at].block)
+            .filter(|at| !by_user || blocks[spots[*at].block].user)
+            .collect()
+    }
+
+    fn block_and_step(&self, spot: Spot) -> Option<(&Block, Option<&Step>)> {
+        let block = self.talk_blocks(self.pane())?.get(spot.block)?;
+        Some((block, spot.step.and_then(|step| block.steps.get(step))))
+    }
+
+    fn detail_here(&self, seq: u64) -> Option<&StepDetail> {
+        self.step_detail(self.pane().content.session()?, seq)
+    }
+
+    /// What `y` copies.
+    fn text_of(&self, spot: Spot) -> String {
+        let Some((block, step)) = self.block_and_step(spot) else {
+            return String::new();
+        };
+        let line = |step: &Step| match &step.target {
+            Some(target) => format!("{} {target}", step.title),
+            None => step.title.clone(),
+        };
+        match step {
+            Some(step) => match self.detail_here(step.seq) {
+                Some(StepDetail { input, output, .. }) => {
+                    let output = output.as_deref().filter(|output| !output.is_empty());
+                    [Some(input.as_str()), output]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                }
+                None => step.target.clone().unwrap_or_else(|| step.title.clone()),
+            },
+            None if block.steps.is_empty() => block.text.clone(),
+            None => block.steps.iter().map(line).collect::<Vec<_>>().join("\n"),
+        }
+    }
+
+    fn copy_code(&mut self, spot: Spot, number: usize, out: &mut Vec<Effect>) {
+        let Some((block, step)) = self.block_and_step(spot) else {
+            return;
+        };
+        let all = block.code.len();
+        let number = number.min(all);
+        let code = match step {
+            Some(step) => match self.detail_here(step.seq) {
+                Some(detail) => Some(detail.input.clone()),
+                None => step.target.clone(),
+            },
+            None => block.code.get(number.wrapping_sub(1)).cloned(),
+        };
+        let Some(code) = code else {
+            return self.no_code();
+        };
+        self.copy(code, out);
+        if all > 1 {
+            let said = if self.japanese {
+                format!("{all}個中{number}個目のコードをコピーしました")
+            } else {
+                format!("Code block {number} of {all} copied")
+            };
+            self.say(&said, false);
+        }
+    }
+
+    /// The file a step read or changed.
+    fn open_file(&mut self, spot: Spot, place: Where, out: &mut Vec<Effect>) {
+        let session = self.pane().content.session().cloned();
+        let path = match self.block_and_step(spot) {
+            Some((_, Some(step))) if matches!(step.kind, StepKind::Read | StepKind::Edit) => {
+                step.target.clone()
+            }
+            _ => None,
+        };
+        if let (Some(session), Some(path)) = (session, path) {
+            self.open_view(View::File { session, path }, None, place, out);
+        }
+    }
+
+    /// Folds what the cursor is on, unfolds it, or does the other one: the
+    /// input and output of a step, or the steps of a block.
+    pub(super) fn fold(&mut self, fold: Option<bool>, out: &mut Vec<Effect>) {
+        let window = self.layout.focus();
+        let spots = self.spots(self.pane());
+        let Some(at) = self.spot(self.pane(), &spots) else {
+            return;
+        };
+        let Some((block, step)) = self.block_and_step(spots[at]) else {
+            return;
+        };
+        let (seq, folds, step) = (block.seq, block.folds, step.map(|step| step.seq));
+        if let Some(step) = step {
+            let is_open = self.pane().opened.contains(&step);
+            let has_more = is_open
+                && !self.pane().whole.contains(&step)
+                && self.detail_here(step).is_some_and(StepDetail::is_long);
+            match fold {
+                Some(true) if !is_open => {}
+                Some(true) => return self.hide_step(step),
+                _ if !is_open => return self.open_step(step, out),
+                _ if has_more => return self.pane_mut().whole.push(step),
+                None => return self.hide_step(step),
+                Some(false) => return,
+            }
+        }
+        // In the view of steps alone there is nothing to fold but them.
+        if !folds || self.pane().content.steps_of().is_some() {
+            return;
+        }
+        let pane = self.pane_mut();
+        let is_open = pane.unfolded.contains(&seq);
+        let opens = fold.map_or(!is_open, |fold| !fold);
+        pane.unfolded.retain(|other| *other != seq);
+        if opens {
+            pane.unfolded.push(seq);
+        }
+        // The cursor stays on the line over the steps.
+        let head = Spot {
+            block: spots[at].block,
+            step: None,
+        };
+        self.put(window, head);
+    }
+
+    fn hide_step(&mut self, seq: u64) {
+        let pane = self.pane_mut();
+        pane.opened.retain(|other| *other != seq);
+        pane.whole.retain(|other| *other != seq);
+    }
+
+    fn open_step(&mut self, seq: u64, out: &mut Vec<Effect>) {
+        let Some(session) = self.pane().content.session().cloned() else {
+            return;
+        };
+        self.pane_mut().opened.push(seq);
+        if self.step_detail(&session, seq).is_none() {
+            out.push(Effect::LoadStep { session, seq });
+        }
+    }
+
+    pub(super) fn click_block(&mut self, seq: u64, fold: bool, out: &mut Vec<Effect>) {
+        let pane = self.pane_mut();
+        pane.reading = true;
+        pane.block = Some(seq);
+        pane.step = None;
+        if fold {
+            self.fold(None, out);
+        }
+    }
+
+    pub(super) fn click_step(&mut self, seq: u64, open: bool, out: &mut Vec<Effect>) {
+        self.pane_mut().reading = true;
+        let blocks = self.talk_blocks(self.pane()).unwrap_or_default();
+        let spots = self.spots(self.pane());
+        let spot = spots
+            .into_iter()
+            .find(|spot| spot.step.is_some() && spot.seq(blocks) == seq);
+        if let Some(spot) = spot {
+            self.put(self.layout.focus(), spot);
+            if open {
+                self.fold(None, out);
+            }
+        }
+    }
+
+    pub(super) fn show_steps(&mut self, out: &mut Vec<Effect>) {
+        let Some(session) = self.some_session() else {
+            return;
+        };
+        if self.pane().content.steps_of().is_some() {
+            return;
+        }
+        if self.info(&session).is_some_and(|info| info.chat) {
+            self.open_view(View::Execution { session }, None, Where::Here, out);
+        } else {
+            self.no_conversation();
+        }
+    }
+
+    // ── Searching ──────────────────────────────────────────────────────
+
+    /// What a search looks in: messages and steps, folded or not.
+    fn found_in_talk(&self, search: &Search) -> Vec<Spot> {
+        let pane = self.pane();
+        let blocks = self.talk_blocks(pane).unwrap_or_default();
+        let only_steps = pane.content.steps_of().is_some();
+        let has = |step: &Step| {
+            let detail = self.detail_here(step.seq);
+            let texts = [
+                Some(step.title.as_str()),
+                step.target.as_deref(),
+                detail.map(|detail| detail.input.as_str()),
+                detail.and_then(|detail| detail.output.as_deref()),
+            ];
+            texts.into_iter().flatten().any(|text| search.is_in(text))
+        };
+        let mut found = Vec::new();
+        for (at, block) in blocks.iter().enumerate() {
+            if !only_steps && search.is_in(&block.text) {
+                found.push(Spot {
+                    block: at,
+                    step: None,
+                });
+            }
+            let steps = block.steps.iter().enumerate();
+            found.extend(steps.filter(|(_, step)| has(step)).map(|(step, _)| Spot {
+                block: at,
+                step: Some(step),
+            }));
+        }
+        found
+    }
+
+    /// As [`match_here`](crate::reader::Reader::match_here), by messages and
+    /// steps.
+    pub(super) fn match_here_in_talk(&self, search: &Search) -> (usize, usize) {
+        let spots = self.spots(self.pane());
+        let here = self.spot(self.pane(), &spots).map(|at| spots[at]);
+        let found = self.found_in_talk(search);
+        let at = found.iter().filter(|spot| Some(**spot) <= here).count();
+        (at, found.len())
+    }
+
+    pub(super) fn is_in_talk(&self, search: &Search) -> bool {
+        !self.found_in_talk(search).is_empty()
+    }
+
+    /// Goes to the next match and tells whether it went past an end.
+    pub(super) fn match_in_talk(&mut self, search: &Search, back: bool) -> Option<bool> {
+        let spots = self.spots(self.pane());
+        let here = spots[self.spot(self.pane(), &spots)?];
+        let found = self.found_in_talk(search);
+        let ahead = if back {
+            found.iter().rfind(|spot| **spot < here)
+        } else {
+            found.iter().find(|spot| **spot > here)
+        };
+        let again = if back { found.last() } else { found.first() };
+        let to = *ahead.or(again)?;
+        let wrapped = ahead.is_none();
+        if to.step.is_some() && !spots.contains(&to) {
+            let seq = self.talk_blocks(self.pane())?[to.block].seq;
+            self.pane_mut().unfolded.push(seq);
+        }
+        self.put(self.layout.focus(), to);
+        Some(wrapped)
+    }
+}
+
+/// What the agent does right now.
+pub(super) fn running(blocks: &[Block]) -> Option<&Step> {
+    blocks.last()?.steps.iter().rfind(|step| step.running)
+}

@@ -1,0 +1,31 @@
+# opencode 1.19.0: asks a question of its own
+reads Plain, input 11-22 dialog
+holds [null,null]
+cursor 22 43 block hidden
+alternate true
+title OC | Short title
+---
+
+     $ touch /tmp/mph-ht/work/made.txt
+
+  ┃
+  ┃  ask me
+  ┃
+
+     → Asked 1 question
+
+     ▣  Build · Scripted
+
+  ┃
+  ┃  Which database?
+  ┃
+  ┃  1. Postgres
+  ┃     The one in production
+  ┃  2. SQLite
+  ┃     Simpler
+  ┃  3. Type your own answer
+  ┃
+  ┃  ↑↓ select enter submit  esc dismiss
+  ┃
+  ┃
+

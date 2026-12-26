@@ -1,0 +1,34 @@
+{{part:status}}
+<div class="top">{{part:back}}
+  <div class="t">Connect over SSH</div><span></span>
+</div>
+<div class="body v set" style="padding-top:8px">
+  <div class="sec">Server</div>
+  <div class="cells form">
+    <div class="h" style="gap:10px">
+      <div class="grow"><label>Host</label>
+        <div class="field">studio.example.net</div>
+      </div>
+      <div style="width:84px"><label>Port</label>
+        <div class="field">22</div>
+      </div>
+    </div><label>User</label>
+    <div class="field">ann</div>
+  </div>
+</div>
+<div class="shade"></div>
+<div class="pull">
+  <div class="hd"><span class="att">{{shield-alert:20}}</span>Is this your machine?</div>
+  <div class="in">
+    <div class="fg2" style="font-size:15px;line-height:21px">This phone has not seen studio.example.net before. Compare
+      its fingerprint, then trust it. If it ever changes, Miniphant will not connect.</div>
+    <div class="well mono">ED25519<br>SHA256:Zk1w7Yb0cQe4RrT2uJxN<br>f8pLh5sVnM9aGd3oKiE6tBc</div>
+    <div class="fg2" style="font-size:13px;line-height:18px">On the machine itself:<br><span class="mono fg"
+        style="font-size:12px">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</span></div>
+    <div class="btns" style="padding-top:4px">
+      <div class="btn primary">Trust and connect</div>
+      <div class="btn">Cancel</div>
+    </div>
+  </div>
+  {{part:bottom}}
+</div>

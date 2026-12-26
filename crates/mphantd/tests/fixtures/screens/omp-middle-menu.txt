@@ -1,0 +1,29 @@
+# omp 19.8.14: the menu of commands, further down
+reads Insert, input 10-21 open
+holds [null,{"text":"/","about":["Scripted","5%"]}]
+cursor 11 4 bar
+alternate false
+title π > work
+---
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.8.14
+
+                         Tip: Tired of typing "keep going"? Just send a '.'
+
+
+ π > INSERT > ◒ Scripted > 🗑️ mph-ht/work > ⑂ main ?2 ▶──5%──────────────────────────╎───┃─────200K─
+╰─ /
+  🧭 guided-goal       Have the agent interview you in chat, then set up goal mode                 │
+  ↻  loop              Loop: off                                                                   █
+  📥 queue             Queue a message for after the agent yields                                  │
+  ⬢  model             Model: local/scripted                                                       │
+  ⇄  switch            Model: local/scripted                                                       │
+❯ ⚡ fast              Fast: unavailable for scripted                                              │
+  🚀 ultrafast         Ultrafast: unavailable for scripted                                         │
+  ⚡ slow              Toggle slow mode: flex tier on OpenAI/Google; on Anthropic, continue at     │
+                       low priority after the Claude session limit                                 │
+  🧭 skillful          Skill listing: on                                                           │

@@ -3,33 +3,54 @@
 
 pub mod check;
 mod client;
-pub mod pipe;
-pub mod relay;
+pub mod entry;
+#[cfg(all(unix, feature = "openssh"))]
+pub mod hosts;
+pub mod introduce;
+#[cfg(any(feature = "ssh", feature = "openssh"))]
+mod join;
+#[cfg(feature = "nearby")]
+pub mod nearby;
+mod outbox;
+pub mod peer;
 pub mod replies;
+#[cfg(feature = "ssh")]
+pub mod ssh;
 pub mod steps;
-mod transfer;
-pub mod turn;
+#[cfg(all(unix, feature = "tty"))]
+pub mod surface;
+mod terminals;
+#[cfg(all(unix, feature = "tty"))]
+pub mod tty;
 
-pub use client::{Client, KeepAlive, Machine, Notice, Observer, Status};
-pub use replies::{Answered, Changes, Created, FileText, Folder, Opened, SignIn};
-pub use transfer::{ImportChoices, Imported, TransferError, Transport, export_bot, import_bot};
+pub use client::{Client, DeviceAdded, KeepAlive, Machine, Notice, Observer, Status, WantsIn};
+#[cfg(any(feature = "ssh", feature = "openssh"))]
+pub use join::{Joined, Step};
+pub use peer::{Device, DeviceKey, Enrolled, LinkFrom};
+pub use replies::{
+    Answered, Changes, FileText, Folder, Folders, FoundFiles, FoundText, Invited, Opened,
+    StartOptions, StepDetail,
+};
+pub use terminals::{Terminal, TerminalSink};
 
 use std::fmt;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use mphant_protocol::{
-    BrowserFrame, Command, MAX_MESSAGE_BYTES, PairingCode, PairingLink, Request, ServerMessage,
-};
+use mphant_protocol::login::{Login, MAX_ADDRS, Reach, RelayAt};
+use mphant_protocol::stream::Frame;
+use mphant_protocol::{Command, MAX_MESSAGE_BYTES, OLDEST_HUB, ServerMessage};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, SignatureScheme};
 use sha2::{Digest, Sha256};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
-use tokio::time::{Instant, sleep, timeout, timeout_at};
+use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::WebSocketStream;
@@ -38,19 +59,33 @@ use tokio_tungstenite::tungstenite::http::{StatusCode, header::AUTHORIZATION};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
-use crate::relay::Io;
+use crate::peer::{ANSWER, DIAL, Link};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// A way to a hub, whatever it leads through.
+pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
+
 #[derive(Debug, Clone)]
 pub enum Error {
-    /// No hub answered at the address.
+    /// No hub answered.
     Unreachable(String),
-    /// Something answered, but not with the certificate from the pairing
-    /// code. Either the hub's identity was reset or someone is in between.
+    /// Something answered, but not with the certificate from the login.
+    /// Either the hub's identity was reset or someone is in between.
     Untrusted(String),
     /// The hub does not know this device's secret, e.g. after a revoke.
     Rejected,
+    /// The invitation was used by another device, or is out of date.
+    Used,
+    /// The hub is older than [`OLDEST_HUB`]: it speaks another protocol.
+    Outdated,
+    /// The machine the hub runs on, reached over SSH, did not lead to it.
+    #[cfg(feature = "ssh")]
+    Ssh(ssh::Error),
+    /// The same, reached through the system's `ssh`.
+    #[cfg(all(unix, feature = "openssh"))]
+    Host(hosts::HostError),
     /// The hub closed the connection.
     Closed(String),
     /// The peer did not speak the Miniphant protocol.
@@ -63,9 +98,19 @@ impl fmt::Display for Error {
             Self::Unreachable(e) => write!(f, "cannot reach the hub: {e}"),
             Self::Untrusted(e) => write!(
                 f,
-                "the hub's certificate does not match the pairing code: {e}"
+                "the hub's certificate is not the one from when this device was paired: {e}"
             ),
             Self::Rejected => f.write_str("the hub rejected this device; pair again"),
+            Self::Used => {
+                f.write_str("this code was used already or is out of date; make a new one")
+            }
+            Self::Outdated => f.write_str(
+                "Miniphant on that machine is too old for this version; update Miniphant there",
+            ),
+            #[cfg(feature = "ssh")]
+            Self::Ssh(e) => e.fmt(f),
+            #[cfg(all(unix, feature = "openssh"))]
+            Self::Host(e) => e.fmt(f),
             Self::Closed(reason) => write!(f, "the hub closed the connection: {reason}"),
             Self::Protocol(e) => write!(f, "unexpected data from the hub: {e}"),
         }
@@ -74,10 +119,54 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+impl Error {
+    /// Whether the hub itself turned the device away: another connection
+    /// leads to the same answer.
+    fn said_by_hub(&self) -> bool {
+        matches!(self, Self::Rejected | Self::Used | Self::Outdated)
+    }
+
+    /// Whether trying again cannot help: the device has to be paired anew,
+    /// or over SSH, its user has to look into it.
+    fn is_final(&self) -> bool {
+        match self {
+            Self::Rejected | Self::Untrusted(_) => true,
+            #[cfg(feature = "ssh")]
+            Self::Ssh(e) => e.is_final(),
+            #[cfg(all(unix, feature = "openssh"))]
+            Self::Host(e) => matches!(e, hosts::HostError::HostKeyChanged),
+            _ => false,
+        }
+    }
+
+    /// Whether nothing changes until someone changes the hub's machine, so
+    /// that trying now and then is enough.
+    fn is_lasting(&self) -> bool {
+        match self {
+            Self::Outdated => true,
+            #[cfg(feature = "ssh")]
+            Self::Ssh(ssh::Error::NoForwarding) => true,
+            #[cfg(all(unix, feature = "openssh"))]
+            Self::Host(hosts::HostError::ForwardingOff) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether to try again only when asked to: a person has to do something
+    /// first, and trying on would look like an attack.
+    fn needs_person(&self) -> bool {
+        match self {
+            #[cfg(all(unix, feature = "openssh"))]
+            Self::Host(hosts::HostError::NeedsPerson { .. }) => true,
+            _ => false,
+        }
+    }
+}
+
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// Accepts exactly one certificate, identified by its SHA-256. Names,
-/// validity dates and issuers are irrelevant: the pairing code is the trust
+/// validity dates and issuers are irrelevant: the invitation is the trust
 /// anchor. Handshake signatures are still verified, which proves the peer
 /// holds the certificate's private key.
 #[derive(Debug)]
@@ -140,395 +229,42 @@ impl ServerCertVerifier for Pinned {
 }
 
 type Socket = WebSocketStream<TlsStream<Box<dyn Io>>>;
+type Sink = SplitSink<Socket, Message>;
 
-/// How long a link with both an address and a relay gives the direct
-/// attempt before trying the relay too.
-pub const RELAY_DELAY: Duration = Duration::from_millis(1500);
-
-/// How a connection reaches its hub.
+/// How a connection reaches its hub. The same pinned session runs in each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
-    /// Straight to the hub's address.
-    Direct,
-    /// Through the relay in the pairing link, with the same pinned session
-    /// inside.
-    Relay,
-}
-
-/// The more telling of two failed attempts. A refusal by the hub itself
-/// and a certificate mismatch on the direct path keep their meaning.
-fn either(direct: Error, relayed: Error) -> Error {
-    match (direct, relayed) {
-        (Error::Rejected, _) | (_, Error::Rejected) => Error::Rejected,
-        (untrusted @ Error::Untrusted(_), _) => untrusted,
-        (direct, relayed) => {
-            Error::Unreachable(format!("{}; {}", detail(&direct), detail(&relayed)))
-        }
-    }
-}
-
-fn detail(error: &Error) -> String {
-    match error {
-        Error::Unreachable(e) => e.clone(),
-        other => other.to_string(),
-    }
-}
-
-/// Why a relayed attempt failed: the relay's own answer, or what came
-/// after it let the device in.
-enum RelayFailure {
-    Dial(relay::DialError),
-    Hub(Error),
-}
-
-impl RelayFailure {
-    fn rejected(&self) -> bool {
-        matches!(self, Self::Hub(Error::Rejected))
-    }
-}
-
-impl From<Error> for RelayFailure {
-    fn from(error: Error) -> Self {
-        Self::Hub(error)
-    }
-}
-
-impl From<RelayFailure> for Error {
-    fn from(failure: RelayFailure) -> Self {
-        match failure {
-            RelayFailure::Dial(e) => Error::Unreachable(format!("through the relay: {e}")),
-            RelayFailure::Hub(e) => e,
-        }
-    }
-}
-
-/// What kept each route [`Connection::open`] tried from the hub.
-enum Failures {
-    Direct(Error),
-    Relay(RelayFailure),
-    Both(Error, RelayFailure),
-}
-
-impl Failures {
-    fn into_error(self) -> Error {
-        match self {
-            Self::Direct(e) => e,
-            Self::Relay(r) => r.into(),
-            Self::Both(e, r) => either(e, r.into()),
-        }
-    }
-
-    fn into_unreached(self) -> check::Unreached {
-        use check::Miss;
-        let direct = |e: &Error| match e {
-            Error::Rejected => Miss::Revoked,
-            Error::Untrusted(_) => Miss::OtherHub,
-            _ => Miss::NoHub,
-        };
-        let relayed = |r: &RelayFailure| match r {
-            RelayFailure::Dial(relay::DialError::Refused(status)) => Miss::RelayRefused(*status),
-            RelayFailure::Dial(relay::DialError::Failed(_)) => Miss::NoRelay,
-            RelayFailure::Hub(Error::Rejected) => Miss::Revoked,
-            RelayFailure::Hub(_) => Miss::NoHub,
-        };
-        let (direct, relay) = match &self {
-            Self::Direct(e) => (Some(direct(e)), None),
-            Self::Relay(r) => (None, Some(relayed(r))),
-            Self::Both(e, r) => (Some(direct(e)), Some(relayed(r))),
-        };
-        check::Unreached {
-            direct,
-            relay,
-            detail: detail(&self.into_error()),
-        }
-    }
+    /// The hub is on this machine.
+    Local,
+    /// To another machine: straight, or `relayed`, which can change while
+    /// the connection goes on.
+    Peer { relayed: bool },
+    /// Through an SSH connection to the hub's machine.
+    #[cfg(any(feature = "ssh", feature = "openssh"))]
+    Ssh,
 }
 
 /// What the hub sent.
 pub enum Received {
     Message(ServerMessage),
-    /// What the bot says on a voice call, as raw audio.
-    Audio(Vec<u8>),
-    /// A piece of an archive: the answer to the [`Command::Pull`] with
-    /// this id.
-    Chunk {
-        id: u64,
-        data: Vec<u8>,
-    },
-    /// A picture of a bot's browser this connection watches, and the JPEG.
-    Frame {
-        frame: BrowserFrame,
-        jpeg: Vec<u8>,
+    /// Bytes on a channel: of the terminal shown as it, or of a file.
+    Data {
+        channel: u32,
+        bytes: Vec<u8>,
     },
 }
 
-/// What the next binary message from the hub is.
-enum Announced {
-    /// The piece of an archive the request `id` asked for, `bytes` long.
-    Chunk { id: u64, bytes: u32 },
-    /// A frame's picture, `bytes` long. Boxed: it is rarer and larger.
-    Frame {
-        frame: Box<BrowserFrame>,
-        bytes: u32,
-    },
-}
-
-/// What a command was answered with, and the bytes that came with the
-/// answer: a piece of an archive after [`ServerMessage::Chunk`], nothing
-/// otherwise.
-pub type Answer = (ServerMessage, Vec<u8>);
-
-/// The refusal a command gets on this side when the hub is too old to
-/// know it. Such a hub would close the connection on it.
-pub(crate) fn unknown_to_hub() -> ServerMessage {
-    ServerMessage::Failed {
-        id: 0,
-        message: "the hub on that machine is too old for this; update Miniphant there".into(),
-        refusal: None,
-    }
-}
-
-pub struct Connection {
-    sink: SplitSink<Socket, Message>,
+/// The receiving half of a connection.
+struct Incoming {
     source: SplitStream<Socket>,
-    next_id: u64,
-    control: bool,
-    herdr_socket: String,
-    protocol: u32,
-    features: Vec<String>,
-    route: Route,
-    /// What the next binary message is, if the hub announced one.
-    announced: Option<Announced>,
     /// When the hub last sent anything, a pong included.
     last_heard: Instant,
 }
 
-impl Connection {
-    /// Connects to the hub at `addr` (`host:port`) as the device `code` was
-    /// issued to.
-    pub async fn connect(addr: &str, code: &PairingCode) -> Result<Self> {
-        let direct = async {
-            let tcp = TcpStream::connect(addr)
-                .await
-                .map_err(|e| Error::Unreachable(e.to_string()))?;
-            let _ = tcp.set_nodelay(true);
-            Ok(Box::new(tcp) as Box<dyn Io>)
-        };
-        Self::through(
-            direct,
-            addr,
-            code,
-            Route::Direct,
-            Instant::now() + CONNECT_TIMEOUT,
-        )
-        .await
-    }
-
-    /// Connects to the hub of `code` through the relay `relay_host`.
-    pub async fn connect_relay(relay_host: &str, code: &PairingCode) -> Result<Self> {
-        Ok(Self::relayed(relay_host, code).await?)
-    }
-
-    /// Like [`connect_relay`](Self::connect_relay), keeping the relay's
-    /// own refusal apart from what the hub did after it.
-    async fn relayed(relay_host: &str, code: &PairingCode) -> Result<Self, RelayFailure> {
-        // The relay and the session through it share the time an attempt has.
-        let deadline = Instant::now() + CONNECT_TIMEOUT;
-        let pipe = timeout_at(deadline, relay::connect(relay_host, code))
-            .await
-            .map_err(|_| RelayFailure::Dial(relay::DialError::Failed("timed out".into())))?
-            .map_err(RelayFailure::Dial)?;
-        let pipe = async { Ok(Box::new(pipe) as Box<dyn Io>) };
-        Ok(Self::through(pipe, "mphantd", code, Route::Relay, deadline).await?)
-    }
-
-    /// Connects the way a pairing link says: directly when it has an
-    /// address, and through its relay [`RELAY_DELAY`] later, or at once
-    /// when there is no address or the direct attempt failed. The first to
-    /// be welcomed by the hub wins; the other is dropped.
-    pub async fn open(link: &PairingLink) -> Result<Self> {
-        Self::race(link).await.map_err(Failures::into_error)
-    }
-
-    /// Connects once as [`open`](Self::open) does, from wherever the device
-    /// is, and says how that went: the route and the access the hub
-    /// granted, or what each route ran into. The connection is closed
-    /// again.
-    pub async fn check(link: &PairingLink) -> check::Checked {
-        match Self::race(link).await {
-            Ok(hub) => check::Checked::Reached {
-                route: hub.route,
-                control: hub.control,
-            },
-            Err(failures) => check::Checked::Unreached(failures.into_unreached()),
-        }
-    }
-
-    async fn race(link: &PairingLink) -> Result<Self, Failures> {
-        let code = &link.code;
-        let Some(relay_host) = link.relay.as_deref() else {
-            return Self::connect(&link.addr, code)
-                .await
-                .map_err(Failures::Direct);
-        };
-        if link.addr.is_empty() {
-            return Self::relayed(relay_host, code)
-                .await
-                .map_err(Failures::Relay);
-        }
-        let direct = Self::connect(&link.addr, code);
-        tokio::pin!(direct);
-        let failed = tokio::select! {
-            result = &mut direct => match result {
-                Err(e) if !matches!(e, Error::Rejected) => e,
-                done => return done.map_err(Failures::Direct),
-            },
-            () = sleep(RELAY_DELAY) => {
-                let relayed = Self::relayed(relay_host, code);
-                tokio::pin!(relayed);
-                return tokio::select! {
-                    result = &mut direct => match result {
-                        Err(e) if !matches!(e, Error::Rejected) => {
-                            relayed.await.map_err(|r| Failures::Both(e, r))
-                        }
-                        done => done.map_err(Failures::Direct),
-                    },
-                    result = &mut relayed => match result {
-                        Err(r) if !r.rejected() => {
-                            direct.await.map_err(|e| Failures::Both(e, r))
-                        }
-                        done => done.map_err(Failures::Relay),
-                    },
-                };
-            }
-        };
-        Self::relayed(relay_host, code)
-            .await
-            .map_err(|r| Failures::Both(failed, r))
-    }
-
-    /// TLS pinned to the code's certificate over what `stream` opens, then
-    /// the WebSocket upgrade with the device's secret, all by `deadline`.
-    async fn through(
-        stream: impl Future<Output = Result<Box<dyn Io>>>,
-        host: &str,
-        code: &PairingCode,
-        route: Route,
-        deadline: Instant,
-    ) -> Result<Self> {
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let tls = ClientConfig::builder_with_provider(provider.clone())
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .map_err(|e| Error::Protocol(e.to_string()))?
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(Pinned {
-                fingerprint: code.fingerprint,
-                provider,
-            }))
-            .with_no_client_auth();
-
-        let mut upgrade = format!("wss://{host}/")
-            .into_client_request()
-            .map_err(|e| Error::Unreachable(e.to_string()))?;
-        let bearer = format!("Bearer {}", code.secret)
-            .parse()
-            .map_err(|_| Error::Protocol("pairing secret is not a header value".into()))?;
-        upgrade.headers_mut().insert(AUTHORIZATION, bearer);
-        let limits = WebSocketConfig::default()
-            .max_message_size(Some(MAX_MESSAGE_BYTES))
-            .max_frame_size(Some(MAX_MESSAGE_BYTES));
-
-        let handshake = async {
-            let stream = stream.await?;
-            // The name is not checked; the verifier pins the certificate.
-            let name = ServerName::try_from("mphantd").expect("static name is valid");
-            let tls = TlsConnector::from(Arc::new(tls))
-                .connect(name, stream)
-                .await
-                .map_err(|e| match route {
-                    // Only TLS itself says the certificate is not the pinned
-                    // one; a connection cut short says nothing about it.
-                    Route::Direct
-                        if e.get_ref().is_some_and(|inner| inner.is::<rustls::Error>()) =>
-                    {
-                        Error::Untrusted(e.to_string())
-                    }
-                    Route::Direct => Error::Unreachable(e.to_string()),
-                    // A relay can always break the handshake; that must not
-                    // make the app ask for a new pairing.
-                    Route::Relay => Error::Unreachable(format!("through the relay: {e}")),
-                })?;
-            tokio_tungstenite::client_async_with_config(upgrade, tls, Some(limits))
-                .await
-                .map_err(|e| match e {
-                    WsError::Http(r) if r.status() == StatusCode::UNAUTHORIZED => Error::Rejected,
-                    e => Error::Protocol(e.to_string()),
-                })
-        };
-        let (socket, _) = timeout_at(deadline, handshake)
-            .await
-            .map_err(|_| Error::Unreachable("timed out".into()))??;
-        let (sink, source) = socket.split();
-        let mut hub = Self {
-            sink,
-            source,
-            next_id: 1,
-            control: false,
-            herdr_socket: String::new(),
-            protocol: 0,
-            features: Vec::new(),
-            route,
-            announced: None,
-            last_heard: Instant::now(),
-        };
-        let welcome = timeout(CONNECT_TIMEOUT, hub.recv())
-            .await
-            .map_err(|_| Error::Unreachable("timed out".into()))??;
-        let ServerMessage::Welcome {
-            control,
-            herdr_socket,
-            protocol,
-            features,
-        } = welcome
-        else {
-            return Err(Error::Protocol("the hub did not introduce itself".into()));
-        };
-        hub.control = control;
-        hub.herdr_socket = herdr_socket;
-        hub.protocol = protocol;
-        hub.features = features;
-        Ok(hub)
-    }
-
-    /// How this connection reaches the hub.
-    pub fn route(&self) -> Route {
-        self.route
-    }
-
-    /// Whether the hub named `feature` when it welcomed this connection.
-    pub fn has_feature(&self, feature: &str) -> bool {
-        self.features.iter().any(|f| f == feature)
-    }
-
-    /// Whether this device may send prompts and keys and manage bots.
-    pub fn control(&self) -> bool {
-        self.control
-    }
-
-    /// The herdr socket the hub follows, as a path on the hub's machine.
-    pub fn herdr_socket(&self) -> &str {
-        &self.herdr_socket
-    }
-
-    /// Whether the hub knows this command. One it does not know must not
-    /// be sent: the hub would close the connection.
-    pub fn supports(&self, command: &Command) -> bool {
-        command.since() <= self.protocol
-    }
-
-    /// The next thing from the hub: a message, what the bot says on a
-    /// voice call, or a piece of an archive that was asked for.
-    pub async fn receive(&mut self) -> Result<Received> {
+impl Incoming {
+    /// The next thing from the hub. `next_id` is the id the next request
+    /// will have.
+    async fn next(&mut self, next_id: u64) -> Result<Received> {
         loop {
             let next = self.source.next().await;
             if matches!(next, Some(Ok(_))) {
@@ -542,143 +278,386 @@ impl Connection {
                     return Err(Error::Closed(reason));
                 }
                 Some(Ok(Message::Text(text))) => {
-                    if self.announced.is_some() {
-                        return Err(Error::Protocol(
-                            "what the hub announced did not follow".into(),
-                        ));
-                    }
                     let message: ServerMessage =
                         serde_json::from_str(&text).map_err(|e| Error::Protocol(e.to_string()))?;
                     // Ids start at 1 and go up with each request: a reply
                     // to any other is to nothing this connection sent, and
                     // whoever waits for theirs would wait for ever.
                     if let Some(id) = message.reply_id()
-                        && (id == 0 || id >= self.next_id)
+                        && (id == 0 || id >= next_id)
                     {
                         return Err(Error::Protocol(format!(
                             "a reply to request {id}, which was never sent"
                         )));
                     }
-                    match message {
-                        // Kept here rather than awaited, so a caller that
-                        // stops waiting in between loses nothing.
-                        ServerMessage::Chunk { id, bytes } => {
-                            self.announced = Some(Announced::Chunk { id, bytes });
-                        }
-                        ServerMessage::BrowserFrame { frame, bytes } => {
-                            let frame = Box::new(frame);
-                            self.announced = Some(Announced::Frame { frame, bytes });
-                        }
-                        message => return Ok(Received::Message(message)),
+                    return Ok(Received::Message(message));
+                }
+                Some(Ok(Message::Binary(message))) => {
+                    if let Some(Frame::Data { channel, bytes }) = Frame::read(&message) {
+                        let bytes = bytes.to_vec();
+                        return Ok(Received::Data { channel, bytes });
                     }
                 }
-                Some(Ok(Message::Binary(data))) => match self.announced.take() {
-                    Some(Announced::Chunk { id, bytes }) if data.len() == bytes as usize => {
-                        return Ok(Received::Chunk {
-                            id,
-                            data: data.into(),
-                        });
-                    }
-                    Some(Announced::Frame { frame, bytes }) if data.len() == bytes as usize => {
-                        return Ok(Received::Frame {
-                            frame: *frame,
-                            jpeg: data.into(),
-                        });
-                    }
-                    Some(_) => {
-                        return Err(Error::Protocol(
-                            "what the hub announced has the wrong size".into(),
-                        ));
-                    }
-                    None => return Ok(Received::Audio(data.into())),
-                },
                 Some(Ok(_)) => {}
             }
         }
     }
 
-    /// The next message from the hub, skipping call audio. The first one is
-    /// always the session list.
-    pub async fn recv(&mut self) -> Result<ServerMessage> {
+    /// The next message, skipping the bytes of channels.
+    async fn message(&mut self, next_id: u64) -> Result<ServerMessage> {
         loop {
-            if let Received::Message(message) = self.receive().await? {
+            if let Received::Message(message) = self.next(next_id).await? {
                 return Ok(message);
             }
         }
     }
+}
 
-    /// When the hub last sent anything, a pong included.
-    pub fn last_heard(&self) -> Instant {
-        self.last_heard
+pub struct Connection {
+    sink: Sink,
+    incoming: Incoming,
+    next_id: u64,
+    control: bool,
+    protocol: u32,
+    route: Route,
+    /// The way to another machine, when the hub is on one.
+    link: Option<Arc<Link>>,
+    login: Login,
+}
+
+/// Takes over what a hub says of where it is found from now on, as a link
+/// would be taken: with a relay nobody can have chosen, it is found as
+/// before. True when the login is another now.
+fn moved(login: &mut Login, now: Option<RelayAt>, mut found: Vec<SocketAddr>) -> bool {
+    let Reach::Peer { relay, addrs, .. } = &mut login.reach else {
+        return false;
+    };
+    if !now.as_ref().is_none_or(RelayAt::valid) {
+        return false;
     }
+    found.truncate(MAX_ADDRS);
+    let changed = (&*relay, &*addrs) != (&now, &found);
+    (*relay, *addrs) = (now, found);
+    changed
+}
 
-    /// Asks the hub for a sign of life; any message it sends next, a pong
-    /// at least, is one.
-    pub async fn ping(&mut self) -> Result<()> {
-        self.sink
-            .send(Message::Ping(Default::default()))
-            .await
-            .map_err(|e| Error::Closed(e.to_string()))
-    }
-
-    /// Sends what the microphone hears during a voice call: raw audio at
-    /// [`mphant_protocol::CALL_SAMPLE_RATE`], mono, 16-bit little-endian.
-    pub async fn send_audio(&mut self, audio: Vec<u8>) -> Result<()> {
-        self.sink
-            .send(Message::binary(audio))
-            .await
-            .map_err(|e| Error::Closed(e.to_string()))
-    }
-
-    /// Sends a command and returns the id its reply will carry.
-    pub async fn send(&mut self, command: Command) -> Result<u64> {
-        self.send_with(command, None).await
-    }
-
-    /// Sends a command and, right behind it, the bytes it speaks of: the
-    /// piece of an archive for [`Command::Push`].
-    pub async fn send_with(&mut self, command: Command, data: Option<Vec<u8>>) -> Result<u64> {
-        let id = self.next_id;
-        self.next_id += 1;
-        let json = serde_json::to_string(&Request { id, command })
-            .map_err(|e| Error::Protocol(e.to_string()))?;
-        let closed = |e: WsError| Error::Closed(e.to_string());
-        self.sink.send(Message::text(json)).await.map_err(closed)?;
-        if let Some(data) = data {
-            self.sink
-                .send(Message::binary(data))
-                .await
-                .map_err(closed)?;
-        }
-        Ok(id)
-    }
-
-    /// Sends a command, with the bytes it speaks of if any, and waits for
-    /// its answer, discarding what arrives in between. A command the hub
-    /// is too old to know is answered here, with a refusal.
-    pub async fn exchange(&mut self, command: Command, data: Option<Vec<u8>>) -> Result<Answer> {
-        if !self.supports(&command) {
-            return Ok((unknown_to_hub(), Vec::new()));
-        }
-        let sent = self.send_with(command, data).await?;
+impl Connection {
+    /// Connects to the hub of `login`. One on another machine is reached with
+    /// the key of `device`, which it was paired with.
+    pub async fn open(login: &Login, device: Option<&Arc<Device>>) -> Result<Self> {
+        let (id, relay, addrs) = match &login.reach {
+            Reach::Local(addr) => {
+                let stream = async {
+                    let tcp = TcpStream::connect(addr)
+                        .await
+                        .map_err(|e| Error::Unreachable(e.to_string()))?;
+                    let _ = tcp.set_nodelay(true);
+                    Ok(Box::new(tcp) as Box<dyn Io>)
+                };
+                let deadline = Instant::now() + CONNECT_TIMEOUT;
+                return Self::through(stream, login, Route::Local, deadline).await;
+            }
+            Reach::Peer { id, relay, addrs } => (*id, relay.as_ref(), addrs),
+        };
+        let device = device.ok_or_else(|| {
+            Error::Unreachable("it is on another machine, and this device has no key".into())
+        })?;
         loop {
-            match self.receive().await? {
-                Received::Message(message) if message.reply_id() == Some(sent) => {
-                    return Ok((message, Vec::new()));
+            let (link, made) = device.link(id, relay, addrs).await?;
+            let stream = async { Ok(Box::new(link.clone().open().await?) as Box<dyn Io>) };
+            let deadline = Instant::now() + if made { DIAL } else { ANSWER };
+            let route = Route::Peer { relayed: false };
+            let error = match Self::through(stream, login, route, deadline).await {
+                Ok(mut hub) => {
+                    hub.link = Some(link);
+                    return Ok(hub);
                 }
-                Received::Chunk { id, data } if id == sent => {
-                    let bytes = data.len() as u32;
-                    return Ok((ServerMessage::Chunk { id, bytes }, data));
-                }
-                _ => {}
+                Err(e) => link.verdict().unwrap_or(e),
+            };
+            link.give_up();
+            // One that was there before may just have been dead.
+            if made || error.said_by_hub() {
+                return Err(error);
             }
         }
     }
 
-    /// Sends a command and waits for its reply, discarding session updates
-    /// that arrive in between. Clients that display sessions should use
+    /// Connects once as [`open`](Self::open) does, from wherever the device
+    /// is, and says how that went: the route and the access the hub
+    /// granted, or what was in the way. The connection is closed again.
+    pub async fn check(login: &Login, device: Option<&Arc<Device>>) -> check::Checked {
+        match Self::open(login, device).await {
+            Ok(hub) => {
+                // It begins through the relay, and finds a straighter way
+                // within a moment if there is one.
+                if let Some(link) = &hub.link {
+                    let mut relayed = link.relayed.clone();
+                    let _ = timeout(check::SETTLE, relayed.wait_for(|relayed| !relayed)).await;
+                }
+                check::Checked::Reached {
+                    route: hub.route(),
+                    control: hub.control,
+                }
+            }
+            Err(error) => {
+                let trouble = match device {
+                    Some(device) => device.relay_trouble().await,
+                    None => None,
+                };
+                check::Checked::Unreached(check::Unreached::new(login, &error, trouble))
+            }
+        }
+    }
+
+    /// Connects to the hub of `login` through SSH, at its address as its own
+    /// machine reaches it.
+    #[cfg(feature = "ssh")]
+    pub async fn connect_ssh(machine: &ssh::Machine, login: &Login) -> Result<Self> {
+        let addr = far_side(login)?;
+        let stream = async { Ok(machine.tunnel(&addr).await?) };
+        let deadline = Instant::now() + ssh::SIGN_IN + CONNECT_TIMEOUT;
+        Self::through(stream, login, Route::Ssh, deadline).await
+    }
+
+    /// Like [`connect_ssh`](Self::connect_ssh), through the system's `ssh`.
+    #[cfg(all(unix, feature = "openssh"))]
+    pub async fn connect_host(host: &hosts::Host, login: &Login) -> Result<Self> {
+        let (tunnel, trouble) = host.tunnel(&far_side(login)?)?;
+        let stream = async { Ok(Box::new(tunnel) as Box<dyn Io>) };
+        let deadline = Instant::now() + 3 * CONNECT_TIMEOUT;
+        match Self::through(stream, login, Route::Ssh, deadline).await {
+            Err(error @ (Error::Unreachable(_) | Error::Closed(_))) => {
+                Err(trouble.explain().await.map_or(error, Error::from))
+            }
+            done => done,
+        }
+    }
+
+    /// The session over what `stream` opens, up to the hub's welcome, all by
+    /// `deadline`.
+    async fn through(
+        stream: impl Future<Output = Result<Box<dyn Io>>>,
+        login: &Login,
+        route: Route,
+        deadline: Instant,
+    ) -> Result<Self> {
+        let opened = async {
+            let stream = stream.await?;
+            let socket = session(stream, &login.fingerprint, "/", &login.authorization()).await?;
+            let (sink, source) = socket.split();
+            let mut hub = Self {
+                sink,
+                incoming: Incoming {
+                    source,
+                    last_heard: Instant::now(),
+                },
+                next_id: 1,
+                control: false,
+                protocol: 0,
+                route,
+                link: None,
+                login: login.clone(),
+            };
+            let ServerMessage::Welcome {
+                control, protocol, ..
+            } = hub.incoming.message(1).await?
+            else {
+                return Err(Error::Protocol("the hub did not introduce itself".into()));
+            };
+            if protocol < OLDEST_HUB {
+                return Err(Error::Outdated);
+            }
+            hub.control = control;
+            hub.protocol = protocol;
+            // From another machine, how it is reached comes next.
+            if matches!(route, Route::Peer { .. }) {
+                let ServerMessage::Reach { relay, addrs } = hub.incoming.message(1).await? else {
+                    return Err(Error::Protocol(
+                        "the hub did not say how it is reached".into(),
+                    ));
+                };
+                moved(&mut hub.login, relay, addrs);
+            }
+            Ok(hub)
+        };
+        timeout_at(deadline, opened)
+            .await
+            .map_err(|_| Error::Unreachable("timed out".into()))?
+    }
+
+    /// How this connection reaches the hub now.
+    pub fn route(&self) -> Route {
+        match &self.link {
+            Some(link) => Route::Peer {
+                relayed: *link.relayed.borrow(),
+            },
+            None => self.route,
+        }
+    }
+
+    /// The login to come again with: the hub may be reached another way by
+    /// now than the one that was given says.
+    pub fn login(&self) -> &Login {
+        &self.login
+    }
+
+    /// The version of the protocol the hub speaks.
+    pub fn protocol(&self) -> u32 {
+        self.protocol
+    }
+
+    /// Whether this device may type and start sessions there; otherwise it
+    /// only watches.
+    pub fn control(&self) -> bool {
+        self.control
+    }
+
+    /// The next thing from the hub.
+    pub async fn receive(&mut self) -> Result<Received> {
+        self.incoming.next(self.next_id).await
+    }
+
+    /// The next message from the hub, skipping the bytes of channels. The
+    /// first one is always the session list.
+    pub async fn recv(&mut self) -> Result<ServerMessage> {
+        self.incoming.message(self.next_id).await
+    }
+
+    /// Sends a command and returns the id its reply will carry.
+    pub async fn send(&mut self, command: Command) -> Result<u64> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.sink
+            .send(outbox::message(id, command))
+            .await
+            .map_err(|e| Error::Closed(e.to_string()))?;
+        Ok(id)
+    }
+
+    /// Sends bytes on a channel, or gives the hub room for more on it.
+    pub async fn send_frame(&mut self, frame: Frame<'_>) -> Result<()> {
+        self.sink
+            .send(Message::binary(frame.write()))
+            .await
+            .map_err(|e| Error::Closed(e.to_string()))
+    }
+
+    /// Sends a command and waits for its reply, discarding what arrives in
+    /// between. Clients that display sessions should use
     /// [`send`](Self::send) and [`recv`](Self::recv) instead.
     pub async fn call(&mut self, command: Command) -> Result<ServerMessage> {
-        Ok(self.exchange(command, None).await?.0)
+        let sent = self.send(command).await?;
+        loop {
+            let message = self.recv().await?;
+            if message.reply_id() == Some(sent) {
+                return Ok(message);
+            }
+        }
+    }
+}
+
+/// Where the hub of `login` is for its own machine.
+#[cfg(any(feature = "ssh", all(unix, feature = "openssh")))]
+fn far_side(login: &Login) -> Result<String> {
+    match login.reach {
+        Reach::Local(addr) => Ok(addr.to_string()),
+        Reach::Peer { .. } => Err(Error::Protocol("this login is not for SSH".into())),
+    }
+}
+
+/// TLS over `stream`, pinned to the certificate with `fingerprint`, then the
+/// WebSocket at `path`.
+async fn session(
+    stream: Box<dyn Io>,
+    fingerprint: &[u8; 32],
+    path: &str,
+    authorization: &str,
+) -> Result<Socket> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let tls = ClientConfig::builder_with_provider(provider.clone())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|e| Error::Protocol(e.to_string()))?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(Pinned {
+            fingerprint: *fingerprint,
+            provider,
+        }))
+        .with_no_client_auth();
+    // The name is not checked; the verifier pins the certificate.
+    let name = ServerName::try_from("mphantd").expect("static name is valid");
+    let tls = TlsConnector::from(Arc::new(tls))
+        .connect(name, stream)
+        .await
+        .map_err(|e| {
+            // Only TLS itself says the certificate is not the pinned one; a
+            // connection cut short says nothing about it.
+            if e.get_ref().is_some_and(|inner| inner.is::<rustls::Error>()) {
+                Error::Untrusted(e.to_string())
+            } else {
+                Error::Unreachable(e.to_string())
+            }
+        })?;
+    let mut upgrade = format!("wss://mphantd{path}")
+        .into_client_request()
+        .map_err(|e| Error::Protocol(e.to_string()))?;
+    let authorization = authorization
+        .parse()
+        .map_err(|_| Error::Protocol("the login is no header value".into()))?;
+    upgrade.headers_mut().insert(AUTHORIZATION, authorization);
+    let limits = WebSocketConfig::default()
+        .max_message_size(Some(MAX_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_MESSAGE_BYTES));
+    let (socket, _) = tokio_tungstenite::client_async_with_config(upgrade, tls, Some(limits))
+        .await
+        .map_err(|e| match e {
+            WsError::Http(r) if r.status() == StatusCode::UNAUTHORIZED => Error::Rejected,
+            WsError::Http(r) if r.status() == StatusCode::GONE => Error::Used,
+            WsError::Io(e) => Error::Unreachable(e.to_string()),
+            e => Error::Protocol(e.to_string()),
+        })?;
+    Ok(socket)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hub_moves_a_device_only_to_a_relay_a_person_could_have_chosen() {
+        let own = |url: &str, token: Option<&str>| {
+            Some(RelayAt::Own {
+                url: url.into(),
+                token: token.map(Into::into),
+            })
+        };
+        let mut login = Login {
+            reach: Reach::Peer {
+                id: [1; 32],
+                relay: own("https://relay.example.org", None),
+                addrs: Vec::new(),
+            },
+            fingerprint: [2; 32],
+            secret: [3; 32],
+        };
+        let before = login.clone();
+        let addrs = vec!["192.0.2.1:9".parse().unwrap(); MAX_ADDRS + 1];
+        for relay in [
+            own("http://192.168.1.1", None),
+            own("https://user@relay.example.org/path", None),
+            own("https://relay.example.org", Some("a b\r\n")),
+            Some(RelayAt::Public {
+                near: Some("http://printer.local".into()),
+            }),
+        ] {
+            assert!(!moved(&mut login, relay.clone(), addrs.clone()));
+            assert_eq!(login, before, "{relay:?}");
+        }
+        assert!(moved(
+            &mut login,
+            own("https://new.example.org", Some("t0ken")),
+            addrs
+        ));
+        // And what it stores then can be read again.
+        assert_eq!(login.to_string().parse(), Ok(login));
     }
 }

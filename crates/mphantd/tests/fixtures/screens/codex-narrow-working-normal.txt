@@ -1,0 +1,31 @@
+# codex-cli 0.178.0: working on a turn, Normal mode
+reads Normal, input 18-23
+holds [null,{"about":["scripted default"]}]
+cursor 19 2 default faint
+alternate true
+title ⠇ go slow | work
+---
+
+  >_ OpenAI Codex (v0.178.0)
+     /private/tmp/mph-ht/work
+
+
+› go slow
+
+
+• word word word word word word word word
+  word word word
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  scripted default · /private/tmp/mph-ht/work
+  · go slow
+  esc to interrupt              NORMAL · ⚠ 1

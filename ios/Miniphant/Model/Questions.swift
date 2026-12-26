@@ -1,0 +1,172 @@
+import HubSession
+import MphantFFI
+import Observation
+import SwiftUI
+
+extension Question {
+    /// What the card and the notification say is asked: an approval in plain
+    /// words, a question as the agent puts it.
+    var heading: String {
+        guard kind == .approval else {
+            return text.isEmpty ? title ?? String(localized: "Waiting for your answer") : text
+        }
+        guard let code else { return String(localized: "Allow this?") }
+        return Self.isPatch(code)
+            ? String(localized: "Change this file?") : String(localized: "Run this command?")
+    }
+
+    /// What else there is to say under the heading, without the agent's own
+    /// `Do you want to proceed?`, which says no more than the heading does;
+    /// without a command it may be all there is.
+    var explanation: String? {
+        guard kind == .approval else { return nil }
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if let last = lines.last?.trimmingCharacters(in: .whitespaces), last.hasSuffix("?") || last.hasSuffix("？"),
+            code != nil || lines.count > 1
+        {
+            lines.removeLast()
+        }
+        let rest = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return rest.isEmpty ? nil : rest
+    }
+
+    /// A change to a file rather than a command.
+    static func isPatch(_ code: String) -> Bool {
+        let lines = code.split(separator: "\n")
+        if lines.contains(where: { $0.hasPrefix("@@ ") || $0.hasPrefix("diff --git ") }) { return true }
+        // Agents show a change with line numbers, or with its signs alone.
+        let changed = lines.count { $0.contains(/^\s*\d*\s*[+\-](\s|\S)/) }
+        return changed > 0 && lines.allSatisfy { $0.contains(/^\s*(\d+\s|[+\-]|\d+$|\.\.\.|…)/) }
+    }
+
+    /// The answers in the order of an approval's buttons: what allows once,
+    /// what allows more, what else there is, the refusal.
+    var buttons: [Choice] {
+        func rank(_ choice: Choice) -> Int {
+            switch choice.kind {
+            case .allow: 0
+            case .allowMore: 1
+            case .pick: 2
+            case .deny: 3
+            }
+        }
+        return choices.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+            .map(\.element)
+    }
+}
+
+extension Choice {
+    private static var mark: Regex<Substring> { /\s*\((?i:recommended|推奨|おすすめ)\)\s*$/ }
+
+    /// Whether the agent itself recommends it.
+    var isRecommended: Bool { label.contains(Self.mark) || detail?.contains(Self.mark) == true }
+
+    /// The answer without the agent's word that it recommends it, which the
+    /// row shows as a tag.
+    var name: String { label.replacing(Self.mark, with: "") }
+    var explanation: String? {
+        detail.map { $0.replacing(Self.mark, with: "") }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+}
+
+/// What became of a question, in one quiet line: `Allowed once · npm install`.
+struct Answer: Equatable, Identifiable {
+    let id = UUID()
+    let at: Date
+    let text: String
+    let symbol: Symbol
+
+    init(_ choice: Choice, own words: String?, to question: Question, at: Date = .now) {
+        self.at = at
+        let said =
+            switch choice.kind {
+            case .allow: String(localized: "Allowed once")
+            case .allowMore: String(localized: "Allowed")
+            case .deny: String(localized: "Refused")
+            case .pick: words ?? choice.name
+            }
+        let about = question.code?.split(separator: "\n").first.map {
+            $0.trimmingCharacters(in: .whitespaces)
+        }
+        text = [said, about].compactMap { $0 }.joined(separator: " · ")
+        symbol = question.kind == .approval ? .shield : .messageCircleQuestion
+    }
+}
+
+/// Reads what a waiting session asks, again and again while it waits, and
+/// answers it: the hub looks at the question once more before a key is
+/// pressed. The session's screen and the list share one.
+@MainActor
+@Observable
+final class QuestionReader {
+    private(set) var question: Question?
+    /// The answers given here, which the agents' transcripts do not have.
+    private(set) var answers: [Answer] = []
+    private(set) var note: String?
+    private(set) var failure: String?
+    private(set) var busy = false
+    /// What was answered, which may still be on the agent's screen for a
+    /// moment.
+    private var answered: String?
+    /// Whether what the session waits with was answered here just now.
+    var isAnswered: Bool { answered != nil && question == nil }
+
+    /// Until cancelled.
+    func read(_ session: String, on machine: HubSession) async {
+        while !Task.isCancelled {
+            if !busy {
+                do {
+                    take(try await machine.question(session: session))
+                    failure = nil
+                } catch {
+                    if !Task.isCancelled { failure = error.userMessage }
+                }
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    private func take(_ now: Question?) {
+        if let now, now.seen == answered { return }
+        answered = nil
+        guard now != question else { return }
+        question = now
+        note = nil
+    }
+
+    /// The session waits no more.
+    func forget() {
+        question = nil
+        answered = nil
+        note = nil
+        failure = nil
+    }
+
+    func pick(_ choice: Choice, own words: String? = nil, session: String, on machine: HubSession) {
+        guard !busy, let question else { return }
+        busy = true
+        Task {
+            do {
+                switch try await machine.answer(
+                    session: session, seen: question.seen, keys: choice.keys, text: words)
+                {
+                case .pressed:
+                    note = nil
+                    answered = question.seen
+                    self.question = nil
+                    answers.append(Answer(choice, own: words, to: question))
+                case .changed(let now):
+                    self.question = now
+                    note =
+                        now == nil
+                        ? String(localized: "It no longer asks that; nothing was pressed")
+                        : String(localized: "It asks something else now; nothing was pressed")
+                }
+                failure = nil
+            } catch {
+                failure = error.userMessage
+            }
+            busy = false
+        }
+    }
+}

@@ -3,25 +3,53 @@ import Testing
 
 @testable import DeviceRules
 
-@Test func everyListedDeviceIsReadWithItsAccessAndLastConnection() {
-    let devices = pairedDevices(
-        in:
-            "mac\tcontrol\t2026-12-12T09:30:00+09:00\npixel\tread-only\tnever\nbot:mail\tcontrol\tnever\n"
-    )
-    #expect(devices.map(\.name) == ["mac", "pixel", "bot:mail"])
-    #expect(devices.map(\.control) == [true, false, true])
-    #expect(devices[0].lastSeen == Date(timeIntervalSince1970: 1_797_035_400))
-    #expect(devices[1].lastSeen == nil)
-    #expect(devices.map(\.isBot) == [false, false, true])
+private let now = Date(timeIntervalSince1970: 1_797_035_400)  // 12 December 2026, 00:30 UTC
+private let day = 86400.0
+
+@Test func aDeviceOfSeveralMachinesIsOneInTheList() {
+    let mini = DeviceMachine(id: UUID(), name: "mac-mini")
+    let studio = DeviceMachine(id: UUID(), name: "studio")
+    func listed(
+        _ name: String, _ kind: ListedDevice.Kind, control: Bool = true, seen: Double? = nil,
+        connected: Bool = false
+    ) -> ListedDevice {
+        ListedDevice(
+            name: name, kind: kind, control: control,
+            lastSeen: seen.map { now.addingTimeInterval(-$0) }, connected: connected)
+    }
+    let devices = PairedDevice.merging([
+        (mini, [listed("iPad", .tablet, control: false, seen: day), listed("Pixel", .phone)]),
+        (
+            studio,
+            [listed("Pixel", .phone, connected: true), listed("Pixel", .computer, seen: 60)]
+        ),
+    ])
+    // The same name on two kinds of things is two devices.
+    #expect(devices.map(\.id) == ["phone/Pixel", "computer/Pixel", "tablet/iPad"])
+    #expect(devices[0].machines == [mini, studio] && devices[0].connected)
+    #expect(devices[0].reach() == "mac-mini, studio")
+    #expect(devices[2].reach() == "mac-mini · only watches")
+    #expect(devices[2].reach(japanese: true) == "mac-mini · 表示のみ")
 }
 
-@Test func aHubFromBeforeLastConnectionsStillListsItsDevices() {
-    let devices = pairedDevices(in: "phone\tcontrol\ntablet\tread-only\n")
-    #expect(
-        devices == [
-            PairedDevice(name: "phone", control: true, lastSeen: nil),
-            PairedDevice(name: "tablet", control: false, lastSeen: nil),
-        ])
+@Test func whenADeviceWasThereIsSaidRelativeToNow() {
+    func said(_ ago: Double?, japanese: Bool = false) -> String {
+        PairedDevice.merging([
+            (
+                DeviceMachine(id: UUID(), name: "m"),
+                [
+                    ListedDevice(
+                        name: "d", kind: .phone, control: true,
+                        lastSeen: ago.map { now.addingTimeInterval(-$0) }, connected: false)
+                ]
+            )
+        ])[0].presence(now: now, japanese: japanese)
+    }
+    #expect(said(nil) == "Never connected")
+    #expect(said(20) == "Just now")
+    #expect(said(day) == "Yesterday")
+    #expect(said(21 * day) == "3 weeks ago")
+    #expect(said(21 * day, japanese: true) == "3週間前")
 }
 
 @Test func aNewNameTheHubWouldRefuseIsCaughtFirst() {
@@ -29,14 +57,22 @@ import Testing
     #expect(deviceNameProblem("pixel", taken: taken) == nil)
     #expect(deviceNameProblem("", taken: taken) != nil)
     #expect(deviceNameProblem("-x", taken: taken) != nil)
-    #expect(deviceNameProblem("bot:mail", taken: taken) != nil)
     #expect(deviceNameProblem("tablet", taken: taken) == "Another device is called “tablet”")
 }
 
-@Test func theLastConnectionIsSaidRelativeToNow() {
-    let now = Date(timeIntervalSince1970: 1_797_035_400)
-    #expect(lastSeenText(nil, now: now) == "Never connected")
-    #expect(lastSeenText(now.addingTimeInterval(-20), now: now) == "Last seen just now")
-    #expect(lastSeenText(now.addingTimeInterval(-300), now: now) == "Last seen 5 minutes ago")
-    #expect(lastSeenText(now.addingTimeInterval(-3 * 86400), now: now) == "Last seen 3 days ago")
+@Test func aSilentMachineSaysSinceWhen() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    func said(_ ago: Double?, japanese: Bool = false) -> String {
+        noAnswerText(
+            since: ago.map { now.addingTimeInterval(-$0) }, now: now, calendar: calendar,
+            japanese: japanese)
+    }
+    #expect(said(nil) == "No answer")
+    #expect(said(600) == "No answer since 0:20")
+    // Before midnight is yesterday, however short ago.
+    #expect(said(3600) == "No answer since Friday")
+    #expect(said(4 * day, japanese: true) == "火曜日から応答なし")
+    #expect(said(9 * day) == "No answer since Dec 3")
+    #expect(said(9 * day, japanese: true) == "12月3日から応答なし")
 }

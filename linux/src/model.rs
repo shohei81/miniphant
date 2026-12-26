@@ -1,58 +1,20 @@
 //! The app's state, apart from any widget: the paired machines as far as
-//! their hubs have told this device, and what the user chose to look at.
+//! their hubs have told this device.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::sync::Arc;
 
-use mphant_client::Client;
-use mphant_protocol::{Approval, Bot, ChatMessage, Fix, PairingLink, Problem, Role, Session};
+use mphant_client::entry::free_name;
+use mphant_client::{Client, Route};
+use mphant_desk::{Changes as Edits, SessionInfo, SessionRef, Status};
+use mphant_protocol::login::{Login, Reach};
+use mphant_protocol::{DeviceInfo, DeviceKind, EngineUsage, Session, SessionStatus};
 use serde::{Deserialize, Serialize};
 
-use crate::audio::Player;
+use crate::conversation::ChatLog;
+use crate::l10n::tr;
 
 pub type MachineId = String;
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct SessionRef {
-    pub machine: MachineId,
-    pub session: String,
-}
-
-/// A first message a new session did not take when it opened, waiting in
-/// its composer until sent.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unsent {
-    pub text: String,
-    /// Why it was not sent, one line under the composer.
-    pub note: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct BotRef {
-    pub machine: MachineId,
-    pub bot: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Tab {
-    #[default]
-    Sessions,
-    Bots,
-    Inbox,
-}
-
-impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Sessions, Tab::Bots, Tab::Inbox];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Tab::Sessions => "Sessions",
-            Tab::Bots => "Bots",
-            Tab::Inbox => "Inbox",
-        }
-    }
-}
 
 /// Which theme the app wears: the system's, or one chosen in Settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -64,98 +26,62 @@ pub enum Theme {
     Dark,
 }
 
-/// Something that waits for the user, as the inbox lists it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum InboxItem {
-    Approval(MachineId, u64),
-    Session(SessionRef),
-}
-
 /// Where a machine's connection stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnState {
     Connecting,
     Connected,
-    /// Failed, and tried again after a pause.
-    Retrying(String),
+    /// Failed, and tried again after a pause. Why, the check tells.
+    Retrying,
+    /// `ssh` has something to ask, such as a password.
+    SignIn,
+    /// The hub is of a version this app does not speak to; tried again now
+    /// and then, for when it was updated.
+    Outdated(String),
     /// The hub no longer knows this device.
     Rejected,
-    /// The hub's certificate is not the one from the pairing link.
+    /// The hub's certificate is not the one it had when it was added.
     Untrusted(String),
-    /// No pairing link was found for the machine: why, when known.
-    LinkMissing(Option<String>),
+    /// There is no login for the machine that leads to it: why, when known.
+    NoLogin(Option<String>),
 }
 
-/// The marks a row can carry; one at a time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mark {
-    None,
-    Working,
-    Attention,
-    Unseen,
-}
-
-pub fn session_mark(status: &str) -> Mark {
+pub fn status(status: SessionStatus) -> Status {
     match status {
-        "working" => Mark::Working,
-        "blocked" => Mark::Attention,
-        "done" => Mark::Unseen,
-        _ => Mark::None,
+        SessionStatus::Working => Status::Working,
+        SessionStatus::Blocked => Status::Blocked,
+        SessionStatus::Done => Status::Done,
+        SessionStatus::Idle => Status::Idle,
+        SessionStatus::Unknown => Status::Unknown,
     }
 }
 
-/// The terminal title, or the best stand-in when the agent has not set one.
-pub fn session_title(session: &Session) -> String {
-    if let Some(title) = session.title.as_deref().filter(|t| !t.is_empty()) {
-        return title.to_owned();
-    }
-    if let Some(cwd) = session.cwd.as_deref().filter(|c| !c.is_empty()) {
-        return cwd
-            .rsplit('/')
-            .find(|p| !p.is_empty())
-            .unwrap_or(cwd)
-            .to_owned();
-    }
-    session.pane_id.clone()
-}
-
-/// What a row calls the session: its workspace.
-pub fn session_name(session: &Session) -> String {
-    if session.workspace.is_empty() {
-        session_title(session)
-    } else {
-        session.workspace.clone()
-    }
-}
-
-/// A session header's details: the agent, where it works (the repository
-/// and branch as the hub reads them, else the folder with the home
-/// directory shortened as a shell would) and the machine.
-pub fn session_detail(session: &Session, machine: &str) -> String {
-    let place = match (
-        &session.repo,
-        session.cwd.as_deref().filter(|c| !c.is_empty()),
-    ) {
+/// What the strip over the windows says of the session with the keyboard:
+/// the title its program set, where it works and the machine.
+pub fn session_detail(session: &Session, machine: Option<&str>) -> String {
+    let place = match (&session.repo, &session.cwd) {
         (Some(repo), _) => Some(match &session.branch {
-            Some(branch) => format!("{repo} on {branch}"),
+            Some(branch) => format!("{repo} ({branch})"),
             None => repo.clone(),
         }),
-        (None, Some(cwd)) => Some(shorten_home(cwd)),
-        (None, None) => None,
+        (None, cwd) => cwd.as_deref().map(shorten_home),
     };
-    let mut parts = vec![session.agent.clone()];
-    parts.extend(place);
-    parts.push(machine.to_owned());
-    parts.join(" · ")
+    [session.title.clone(), place, machine.map(str::to_owned)]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
-/// A bot header's details: the engine, the model when one is set, and the
-/// machine.
-pub fn bot_detail(bot: &Bot, machine: &str) -> String {
-    let mut parts = vec![bot.engine.clone()];
-    parts.extend(bot.model.clone());
-    parts.push(machine.to_owned());
-    parts.join(" · ")
+/// What a machine is listed as that says it is called `says`, beside those
+/// listed as `others`: no hub gets the name of another machine by saying it.
+/// `now`, what it is listed as already, stays its own.
+pub fn listed_as(says: &str, now: Option<&str>, others: &[String]) -> String {
+    if now == Some(says) {
+        return says.to_owned();
+    }
+    free_name(says, others.iter().map(String::as_str))
 }
 
 /// How long ago something happened, for a row's trailing slot: `now`,
@@ -163,7 +89,7 @@ pub fn bot_detail(bot: &Bot, machine: &str) -> String {
 pub fn age(seconds: i64) -> String {
     let minutes = seconds.max(0) / 60;
     match minutes {
-        0 => "now".to_owned(),
+        0 => tr("now", "今").to_owned(),
         1..60 => format!("{minutes}m"),
         _ if minutes < 24 * 60 => format!("{}h", minutes / 60),
         _ if minutes < 7 * 24 * 60 => format!("{}d", minutes / (24 * 60)),
@@ -173,10 +99,87 @@ pub fn age(seconds: i64) -> String {
 
 /// The age of a Unix time, now.
 pub fn age_of(at: u64) -> String {
-    let now = std::time::SystemTime::now()
+    age(now() as i64 - at as i64)
+}
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    age(now as i64 - at as i64)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Since when a machine is silent: the time today, the weekday within six
+/// days, else the date.
+fn since(at: u64) -> Option<String> {
+    let then = gtk::glib::DateTime::from_unix_local(at as i64).ok()?;
+    let days = days_since(at);
+    if days == 0 {
+        let time = then.format("%H:%M").ok()?;
+        return Some(tr(
+            format!("No answer since {time}"),
+            format!("{time}から応答なし"),
+        ));
+    }
+    if days <= 6 {
+        let (english, japanese) = [
+            ("Monday", "月"),
+            ("Tuesday", "火"),
+            ("Wednesday", "水"),
+            ("Thursday", "木"),
+            ("Friday", "金"),
+            ("Saturday", "土"),
+            ("Sunday", "日"),
+        ][(then.day_of_week() - 1) as usize];
+        return Some(tr(
+            format!("No answer since {english}"),
+            format!("{japanese}曜日から応答なし"),
+        ));
+    }
+    let (_, month, day) = then.ymd();
+    let short = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ][(month - 1) as usize];
+    Some(tr(
+        format!("No answer since {short} {day}"),
+        format!("{month}月{day}日から応答なし"),
+    ))
+}
+
+/// The day of a Unix time, counted from now: `Today`, `Yesterday`, `3 weeks
+/// ago`.
+pub fn day_of(at: u64) -> String {
+    days_ago(days_since(at))
+}
+
+/// How many midnights ago it was here.
+fn days_since(at: u64) -> u32 {
+    let day = |unix: i64| {
+        let time = gtk::glib::DateTime::from_unix_local(unix).ok()?;
+        let (year, month, day) = time.ymd();
+        gtk::glib::Date::from_dmy(
+            day as u8,
+            gtk::glib::DateMonth::__Unknown(month),
+            year as u16,
+        )
+        .ok()
+        .map(|date| date.julian())
+    };
+    match (day(now() as i64), day(at as i64)) {
+        (Some(now), Some(then)) => now.saturating_sub(then),
+        _ => 0,
+    }
+}
+
+fn days_ago(days: u32) -> String {
+    match days {
+        0 => tr("Today", "今日").to_owned(),
+        1 => tr("Yesterday", "昨日").to_owned(),
+        2..14 => tr(format!("{days} days ago"), format!("{days}日前")),
+        _ => tr(
+            format!("{} weeks ago", days / 7),
+            format!("{}週間前", days / 7),
+        ),
+    }
 }
 
 fn shorten_home(path: &str) -> String {
@@ -194,116 +197,24 @@ fn shorten_home(path: &str) -> String {
     path.to_owned()
 }
 
-pub fn is_engine_change(message: &ChatMessage) -> bool {
-    message.mark == Some(mphant_protocol::Mark::EngineChanged)
-}
-
-/// One bot's conversation as far as this device has seen it: the end of the
-/// hub's history with live messages applied on top, in `seq` order.
-#[derive(Default)]
-pub struct ChatLog {
-    pub messages: Vec<ChatMessage>,
-    /// False until a history arrived, so an empty chat is not shown too early.
-    pub loaded: bool,
-    pub failure: Option<String>,
-    /// True once the chat was opened: its history is fetched again on every
-    /// reconnect.
-    pub followed: bool,
-    arrived_while_loading: Option<Vec<ChatMessage>>,
-    /// Problems whose fix was applied on this device since they were shown.
-    pub fixed: HashSet<u64>,
-    /// What the hub warned when this device last made or changed the bot,
-    /// e.g. an engine that acts without asking; shown above its
-    /// conversation until dismissed.
-    pub warning: Option<String>,
-}
-
-impl ChatLog {
-    pub fn last_reply(&self) -> Option<&ChatMessage> {
-        self.messages.iter().rev().find(|m| m.role == Role::Bot)
-    }
-
-    pub fn apply(&mut self, message: ChatMessage) {
-        if let Some(arrived) = &mut self.arrived_while_loading {
-            arrived.push(message.clone());
-        }
-        self.put(message);
-    }
-
-    pub fn clear(&mut self) {
-        self.messages.clear();
-        self.fixed.clear();
-        if self.arrived_while_loading.is_some() {
-            self.arrived_while_loading = Some(Vec::new());
-        }
-    }
-
-    pub fn key_stored(&mut self, secret: &str) {
-        self.mark_fixed(|p| p.fix == Some(Fix::AddKey) && p.secret.as_deref() == Some(secret));
-    }
-
-    pub fn engine_changed(&mut self) {
-        self.mark_fixed(|p| p.fix == Some(Fix::ChangeEngine));
-    }
-
-    fn mark_fixed(&mut self, applies: impl Fn(&Problem) -> bool) {
-        for message in &self.messages {
-            if message.problem.as_ref().is_some_and(&applies) {
-                self.fixed.insert(message.seq);
-            }
-        }
-    }
-
-    pub fn begin_loading(&mut self) {
-        self.arrived_while_loading = Some(Vec::new());
-    }
-
-    pub fn finish_loading(&mut self, history: Vec<ChatMessage>) {
-        self.messages = history;
-        // A live message may be older than the history that crossed it on
-        // the way; it must not take back text the history already has.
-        for message in self.arrived_while_loading.take().unwrap_or_default() {
-            let stale = self
-                .messages
-                .iter()
-                .find(|m| m.seq == message.seq)
-                .is_some_and(|known| {
-                    (known.done && !message.done) || known.text.len() > message.text.len()
-                });
-            if !stale {
-                self.put(message);
-            }
-        }
-        self.loaded = true;
-        self.failure = None;
-    }
-
-    pub fn fail_loading(&mut self, reason: String) {
-        self.arrived_while_loading = None;
-        self.failure = Some(reason);
-    }
-
-    fn put(&mut self, message: ChatMessage) {
-        if let Some(known) = self
-            .messages
-            .iter_mut()
-            .rev()
-            .find(|m| m.seq == message.seq)
-        {
-            *known = message;
-        } else if let Some(next) = self.messages.iter().position(|m| m.seq > message.seq) {
-            self.messages.insert(next, message);
-        } else {
-            self.messages.push(message);
-        }
+/// How long a usage window runs, e.g. `5h` or `7d`.
+pub fn span(minutes: u32) -> String {
+    match minutes {
+        0..60 => format!("{minutes}m"),
+        60..1440 => format!("{}h", minutes / 60),
+        _ => format!("{}d", minutes / 1440),
     }
 }
 
-/// Sessions that started or stopped waiting for the user with one update.
-#[derive(Default)]
-pub struct BlockedChange {
-    pub began: Vec<Session>,
-    pub ended: Vec<String>,
+/// What changed for the notifications with one update of the sessions.
+#[derive(Debug, Default, PartialEq)]
+pub struct Changes {
+    /// They wait for the user since this update.
+    pub waiting: Vec<Session>,
+    /// They finished their work with it.
+    pub finished: Vec<Session>,
+    /// They neither wait nor are unseen any more, or are gone.
+    pub settled: Vec<String>,
 }
 
 /// One paired machine: its hub connection and what the hub reported.
@@ -316,35 +227,29 @@ pub struct Machine {
     /// are dropped.
     pub generation: u64,
     pub state: ConnState,
-    pub address: Option<String>,
-    /// The relay the user chose for this machine, over the hub's.
-    pub relay: Option<String>,
-    /// The relay the machine's link names, which its hub keeps current.
-    pub hub_relay: Option<String>,
-    /// The link the client was last started with, with the relay its hub
-    /// last named; a credential, so never shown.
-    pub link: Option<PairingLink>,
+    /// The host of the SSH configuration it is reached through, if it is.
+    pub ssh: Option<String>,
+    /// How it is reached now.
+    pub route: Option<Route>,
+    /// A credential, so never shown.
+    pub login: Option<Login>,
+    /// Of its hub's certificate, also where the login leads nowhere any more:
+    /// what tells one machine from another. Names are what anybody says.
+    pub fingerprint: Option<[u8; 32]>,
+    /// What its hub says it is called, with a number behind it when another one is listed under that name.
     pub hub_name: Option<String>,
-    /// The protocol version the hub announced; 0 until it did.
-    pub protocol: u32,
-    pub herdr_online: bool,
+    /// When it last answered, in seconds since the Unix epoch.
+    pub answered: Option<u64>,
+    /// What may reach it, once it has said so.
+    pub devices: Option<Vec<DeviceInfo>>,
     pub control: bool,
-    pub herdr_socket: String,
     pub sessions: Vec<Session>,
-    pub bots: Vec<Bot>,
-    pub approvals: Vec<Approval>,
+    /// How much of its agents' limits is used, as they last recorded it.
+    pub usage: Vec<EngineUsage>,
+    /// The conversations windows show, by session id.
     pub chats: HashMap<String, ChatLog>,
-    /// The conversations of the sessions shown as a chat, by session id.
-    pub session_chats: HashMap<String, ChatLog>,
-    /// The folders sessions were opened in from this app, most recent first.
-    pub folders: Vec<String>,
-    /// Statuses in the last update with herdr online; `None` until the first.
-    known_statuses: Option<HashMap<String, String>>,
-    /// The message each bot's reply notification is about, by bot, so that
-    /// a reply seen on another device takes it away (#33).
-    pub notified_replies: HashMap<String, u64>,
-    /// Where a call's audio from this hub is played, while there is a call.
-    pub player: Arc<Mutex<Option<Player>>>,
+    /// Statuses in the last update; `None` until the first.
+    known: Option<HashMap<String, SessionStatus>>,
 }
 
 impl Machine {
@@ -354,25 +259,19 @@ impl Machine {
             custom_name,
             client: None,
             generation: 0,
-            state: ConnState::LinkMissing(None),
-            address: None,
-            relay: None,
-            hub_relay: None,
-            link: None,
+            state: ConnState::Connecting,
+            ssh: None,
+            route: None,
+            login: None,
+            fingerprint: None,
             hub_name: None,
-            protocol: 0,
-            herdr_online: true,
+            answered: None,
+            devices: None,
             control: true,
-            herdr_socket: String::new(),
             sessions: Vec::new(),
-            bots: Vec::new(),
-            approvals: Vec::new(),
+            usage: Vec::new(),
             chats: HashMap::new(),
-            session_chats: HashMap::new(),
-            folders: Vec::new(),
-            known_statuses: None,
-            notified_replies: HashMap::new(),
-            player: Arc::new(Mutex::new(None)),
+            known: None,
         }
     }
 
@@ -380,404 +279,262 @@ impl Machine {
         self.custom_name
             .clone()
             .or_else(|| self.hub_name.clone())
-            .or_else(|| self.address.clone())
-            .unwrap_or_else(|| "Machine".to_owned())
+            .or_else(|| self.ssh.clone())
+            .unwrap_or_else(|| tr("Machine", "マシン").to_owned())
     }
 
-    /// True when the hub runs on this computer, so its sessions can be
-    /// attached to directly through the local herdr.
+    /// True when the hub runs on this computer.
     pub fn is_local(&self) -> bool {
-        self.address.as_deref().is_some_and(is_loopback)
-    }
-
-    /// True in the states that end the connection for good.
-    pub fn is_stopped(&self) -> bool {
-        matches!(
-            self.state,
-            ConnState::Rejected | ConnState::Untrusted(_) | ConnState::LinkMissing(_)
-        )
+        let reach = self.login.as_ref().map(|login| &login.reach);
+        self.ssh.is_none() && matches!(reach, Some(Reach::Local(_)))
     }
 
     pub fn connected(&self) -> bool {
         self.state == ConnState::Connected
     }
 
-    /// Whether the hub lists skills and lets a bot's be chosen (protocol 16).
-    pub fn has_skills(&self) -> bool {
-        self.protocol >= 16
-    }
-
-    pub fn can_change_voice(&self) -> bool {
-        self.connected() && self.control
-    }
-
     pub fn session(&self, id: &str) -> Option<&Session> {
         self.sessions.iter().find(|s| s.id == id)
     }
 
-    pub fn bot(&self, name: &str) -> Option<&Bot> {
-        self.bots.iter().find(|b| b.name == name)
-    }
-
-    pub fn chat(&mut self, bot: &str) -> &mut ChatLog {
-        self.chats.entry(bot.to_owned()).or_default()
-    }
-
-    /// Where the machine's hub is and, if it cannot be reached, why.
-    pub fn connection_detail(&self) -> String {
-        let address = self
-            .address
-            .clone()
-            .unwrap_or_else(|| "No pairing link".to_owned());
-        match &self.state {
-            ConnState::Retrying(reason) | ConnState::Untrusted(reason) => {
-                format!("{address}\n{reason}")
-            }
-            _ => address,
+    /// How it is reached, as far as that is known.
+    pub fn way(&self) -> &'static str {
+        if self.is_local() {
+            return tr("This computer", "このパソコン");
         }
+        if self.ssh.is_some() {
+            return "SSH";
+        }
+        match self.route.filter(|_| self.connected()) {
+            Some(Route::Peer { relayed: false }) => tr("Direct", "直接"),
+            Some(Route::Peer { relayed: true }) => tr("Through a relay", "中継経由"),
+            _ => "",
+        }
+    }
+
+    /// How the machine is reached or, if it cannot be, why.
+    pub fn connection_detail(&self) -> String {
+        match &self.state {
+            ConnState::Retrying => self.no_answer(),
+            ConnState::Untrusted(reason)
+            | ConnState::Outdated(reason)
+            | ConnState::NoLogin(Some(reason)) => reason.clone(),
+            _ => self.way().to_owned(),
+        }
+    }
+
+    /// `No answer since Tuesday`.
+    pub fn no_answer(&self) -> String {
+        let since = self.answered.and_then(since);
+        since.unwrap_or_else(|| tr("No answer", "応答なし").to_owned())
+    }
+
+    /// Whether a phone or a tablet may reach it.
+    fn has_phone(&self) -> Option<bool> {
+        let devices = self.devices.as_ref()?;
+        let is_phone = |d: &DeviceInfo| matches!(d.kind, DeviceKind::Phone | DeviceKind::Tablet);
+        Some(devices.iter().any(is_phone))
     }
 
     /// Takes a new connection: what the old one reported is forgotten.
-    pub fn reset_for(&mut self, link: &PairingLink, client: Arc<Client>, generation: u64) {
+    pub fn reset_for(&mut self, login: Login, client: Arc<Client>, generation: u64) {
         self.generation = generation;
         self.client = Some(client);
-        self.address = Some(link.addr.clone());
-        self.hub_relay = link.relay.clone();
-        self.link = Some(link.clone());
+        self.fingerprint = Some(login.fingerprint);
+        self.login = Some(login);
+        self.route = None;
         self.state = ConnState::Connecting;
         self.sessions.clear();
-        self.bots.clear();
-        self.approvals.clear();
-        self.chats.clear();
-        self.session_chats.clear();
-        self.herdr_online = true;
-        self.known_statuses = None;
+        self.known = None;
     }
 
     /// The client core gave up for good, so what it reported is gone.
-    pub fn stop(&mut self, state: ConnState) -> BlockedChange {
+    /// Answers with the sessions it had.
+    pub fn stop(&mut self, state: ConnState) -> Vec<Session> {
         self.state = state;
         self.client = None;
-        let ended = self
-            .sessions
-            .iter()
-            .filter(|s| s.status == "blocked")
-            .map(|s| s.id.clone())
-            .collect();
-        self.sessions.clear();
-        self.bots.clear();
         self.chats.clear();
-        self.session_chats.clear();
-        self.approvals.clear();
-        BlockedChange {
-            began: Vec::new(),
-            ended,
-        }
+        self.known = None;
+        std::mem::take(&mut self.sessions)
     }
 
-    pub fn apply_machine(&mut self, machine: mphant_client::Machine) -> BlockedChange {
-        self.hub_name = Some(machine.name);
-        self.protocol = machine.protocol;
-        self.herdr_online = machine.online;
+    pub fn apply(&mut self, machine: mphant_client::Machine) -> Changes {
         self.control = machine.control;
-        self.herdr_socket = machine.herdr_socket;
         self.sessions = machine.sessions;
-        // While herdr is down the hub reports no sessions. Keeping the last
-        // statuses avoids announcing every blocked session again when it
-        // comes back.
-        if !machine.online {
-            return BlockedChange::default();
+        let mut changes = Changes::default();
+        // The first update is the baseline: what waited before shows in the
+        // sidebar without a notification.
+        if let Some(known) = &self.known {
+            for session in &self.sessions {
+                let before = known.get(&session.id).copied();
+                if before == Some(session.status) {
+                    continue;
+                }
+                match session.status {
+                    SessionStatus::Blocked => changes.waiting.push(session.clone()),
+                    // A shell whose command ended is no news.
+                    SessionStatus::Done if session.agent.is_some() => {
+                        changes.finished.push(session.clone());
+                    }
+                    _ => {}
+                }
+            }
+            for (id, before) in known {
+                let now = self.session(id).map(|s| s.status);
+                if now != Some(*before)
+                    && matches!(before, SessionStatus::Blocked | SessionStatus::Done)
+                    && !matches!(now, Some(SessionStatus::Blocked | SessionStatus::Done))
+                {
+                    changes.settled.push(id.clone());
+                }
+            }
         }
-        let statuses: HashMap<String, String> = self
-            .sessions
-            .iter()
-            .map(|s| (s.id.clone(), s.status.clone()))
-            .collect();
-        let change = match &self.known_statuses {
-            // The first update is the baseline: what is already blocked
-            // shows in the inbox without a notification.
-            None => BlockedChange::default(),
-            Some(known) => BlockedChange {
-                began: self
-                    .sessions
-                    .iter()
-                    .filter(|s| {
-                        s.status == "blocked"
-                            && known.get(&s.id).map(String::as_str) != Some("blocked")
-                    })
-                    .cloned()
-                    .collect(),
-                ended: known
-                    .iter()
-                    .filter(|(id, status)| {
-                        *status == "blocked"
-                            && statuses.get(*id).map(String::as_str) != Some("blocked")
-                    })
-                    .map(|(id, _)| id.clone())
-                    .collect(),
-            },
-        };
-        self.known_statuses = Some(statuses);
-        change
-    }
-
-    pub fn apply_bots(&mut self, bots: Vec<Bot>) {
-        // A removed bot's conversation is gone with it.
+        self.known = Some(
+            self.sessions
+                .iter()
+                .map(|s| (s.id.clone(), s.status))
+                .collect(),
+        );
         self.chats
-            .retain(|name, _| bots.iter().any(|b| &b.name == name));
-        self.bots = bots;
+            .retain(|id, _| self.sessions.iter().any(|s| s.id == *id));
+        changes
     }
 
-    /// The hub confirmed this bot is gone: its warning goes now, not with
-    /// the next bot list.
-    pub fn bot_removed(&mut self, name: &str) {
-        if let Some(chat) = self.chats.get_mut(name) {
-            chat.warning = None;
+    /// The machine as the desk knows it.
+    pub fn for_desk(&self) -> mphant_desk::Machine {
+        mphant_desk::Machine {
+            id: self.id.clone(),
+            name: self.name(),
+            connected: self.connected(),
+            control: self.control,
+            here: self.is_local(),
+            has_phone: self.has_phone(),
+            sessions: self
+                .sessions
+                .iter()
+                .map(|s| SessionInfo {
+                    id: s.id.clone(),
+                    agent: s.agent.clone(),
+                    name: s.name.clone(),
+                    title: s.title.clone(),
+                    cwd: s.cwd.clone(),
+                    branch: s.branch.clone(),
+                    status: status(s.status),
+                    chat: s.chat,
+                    changes: s.changes.map(|changes| Edits {
+                        files: changes.files,
+                        added: changes.added,
+                        removed: changes.removed,
+                    }),
+                })
+                .collect(),
         }
     }
 
-    /// Takes the approvals now waiting, and says which are new and which went.
-    pub fn apply_approvals(&mut self, approvals: Vec<Approval>) -> (Vec<Approval>, Vec<u64>) {
-        let added = approvals
-            .iter()
-            .filter(|a| !self.approvals.iter().any(|o| o.id == a.id))
-            .cloned()
-            .collect();
-        let removed = self
-            .approvals
-            .iter()
-            .filter(|o| !approvals.iter().any(|a| a.id == o.id))
-            .map(|o| o.id)
-            .collect();
-        self.approvals = approvals;
-        (added, removed)
-    }
-}
-
-/// Whether a `host:port` hub address names this machine itself.
-pub fn is_loopback(address: &str) -> bool {
-    let host = match address.rfind(':') {
-        Some(colon) => &address[..colon],
-        None => address,
-    };
-    let host = host.trim_matches(['[', ']']);
-    if host.eq_ignore_ascii_case("localhost") {
-        return true;
-    }
-    host.parse::<std::net::IpAddr>()
-        .is_ok_and(|ip| ip.is_loopback())
-}
-
-/// How many folders New session offers and keeps per machine.
-pub const SESSION_FOLDERS: usize = 8;
-
-/// The harnesses New session starts, in herdr's names; `None` is a plain
-/// shell.
-pub const SESSION_HARNESSES: [Option<&str>; 6] = [
-    Some("claude"),
-    Some("codex"),
-    Some("opencode"),
-    Some("omp"),
-    Some("grok"),
-    None,
-];
-
-/// The folders New session offers on a machine: those sessions were last
-/// opened in from this app, most recent first, then the folders its live
-/// sessions work in, each once and at most [`SESSION_FOLDERS`] in all.
-pub fn session_folders<'a>(
-    recent: &'a [String],
-    working: impl IntoIterator<Item = &'a str>,
-) -> Vec<String> {
-    let mut folders: Vec<String> = Vec::new();
-    for folder in recent.iter().map(String::as_str).chain(working) {
-        let folder = trimmed_folder(folder);
-        if !folder.is_empty() && !folders.iter().any(|f| *f == folder) {
-            folders.push(folder.to_owned());
-        }
-        if folders.len() == SESSION_FOLDERS {
-            break;
+    pub fn session_ref(&self, session: &str) -> SessionRef {
+        SessionRef {
+            machine: self.id.clone(),
+            session: session.to_owned(),
         }
     }
-    folders
-}
-
-/// `recent` with `folder` put first, as kept after a session opens in it.
-pub fn remembering_folder(folder: &str, recent: &[String]) -> Vec<String> {
-    let folder = trimmed_folder(folder);
-    std::iter::once(folder)
-        .chain(recent.iter().map(String::as_str).filter(|f| *f != folder))
-        .take(SESSION_FOLDERS)
-        .map(str::to_owned)
-        .collect()
-}
-
-/// The same folder however it was written: no trailing slash but on `/`.
-fn trimmed_folder(folder: &str) -> &str {
-    let folder = folder.trim();
-    match folder.trim_end_matches('/') {
-        "" if folder.starts_with('/') => "/",
-        trimmed => trimmed,
-    }
-}
-
-/// Accented Latin letters and the plain letters they fold to, for
-/// [`bot_name`]: Latin-1 and Latin Extended-A, as Unicode decomposes them.
-const ACCENTED: &str = "ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝàáâãäåçèéêëìíîïñòóôõöùúûüýÿĀāĂăĄąĆćĈĉĊċČčĎďĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĨĩĪīĬĭĮįİĴĵĶķĹĺĻļĽľŃńŅņŇňŌōŎŏŐőŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽž";
-const PLAIN: &str = "aaaaaaceeeeiiiinooooouuuuyaaaaaaceeeeiiiinooooouuuuyyaaaaaaccccccccddeeeeeeeeeegggggggghhiiiiiiiiijjkkllllllnnnnnnoooooorrrrrrssssssssttttuuuuuuuuuuuuwwyyyzzzzzz";
-
-/// The name a bot titled `title` gets on the hub, as the hub allows bot
-/// names: 1 to 32 of `a-z`, `0-9` and `-`, not starting with `-`. Letters
-/// lose their accents and case; every run of anything else becomes one `-`.
-/// `None` when nothing of `title` is allowed, e.g. a title in Japanese: the
-/// hub then names the bot after its role. The Android app's rule.
-pub fn bot_name(title: &str) -> Option<String> {
-    let mut name = String::new();
-    for c in title.chars() {
-        let c = ACCENTED
-            .chars()
-            .position(|a| a == c)
-            .and_then(|i| PLAIN.chars().nth(i))
-            .unwrap_or(c)
-            .to_ascii_lowercase();
-        if c.is_ascii_lowercase() || c.is_ascii_digit() {
-            name.push(c);
-        } else if !name.is_empty() && !name.ends_with('-') {
-            name.push('-');
-        }
-    }
-    name.truncate(32);
-    let name = name.trim_end_matches('-');
-    (!name.is_empty()).then(|| name.to_owned())
-}
-
-/// What stops a new bot titled `title` on a machine whose bots are named
-/// `taken`: no name, or the name of a bot there, which it says.
-pub fn name_problem<'a>(
-    title: &str,
-    mut taken: impl Iterator<Item = &'a str>,
-) -> Option<NameProblem> {
-    if title.trim().is_empty() {
-        return Some(NameProblem::Empty);
-    }
-    let name = bot_name(title.trim())?;
-    taken.any(|t| t == name).then_some(NameProblem::Taken(name))
-}
-
-/// Why a new bot cannot be titled so, before the hub is asked.
-#[derive(Debug, PartialEq)]
-pub enum NameProblem {
-    Empty,
-    Taken(String),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_bot_that_leaves_the_list_takes_its_warning_with_it() {
-        let bot = |name: &str| -> Bot {
-            serde_json::from_value(serde_json::json!({
-                "name": name, "title": name, "engine": "codex", "busy": false, "routines": []
-            }))
-            .unwrap()
-        };
-        let mut m = Machine::new("hub".into(), None);
-        m.apply_bots(vec![bot("pal"), bot("scribe")]);
-        m.chat("pal").warning = Some("Acts without asking".into());
-        m.chat("scribe").warning = Some("Reads everything".into());
-        m.apply_bots(vec![bot("scribe")]);
-        assert_eq!(m.chats.get("pal").and_then(|c| c.warning.as_ref()), None);
-        // A bot made again under the same name starts without the old warning.
-        m.apply_bots(vec![bot("pal"), bot("scribe")]);
-        assert_eq!(m.chat("pal").warning, None);
-        assert_eq!(
-            m.chat("scribe").warning.as_deref(),
-            Some("Reads everything")
-        );
+    fn session(id: &str, agent: Option<&str>, status: SessionStatus) -> Session {
+        Session {
+            id: id.into(),
+            agent: agent.map(str::to_owned),
+            name: "src".into(),
+            status,
+            title: None,
+            cwd: Some("/home/ann/src".into()),
+            chat: false,
+            repo: None,
+            branch: None,
+            changes: None,
+            active_at: None,
+        }
+    }
+
+    fn update(sessions: Vec<Session>) -> mphant_client::Machine {
+        mphant_client::Machine {
+            name: "studio".into(),
+            protocol: mphant_protocol::PROTOCOL_VERSION,
+            control: true,
+            sessions,
+        }
     }
 
     #[test]
-    fn a_removed_bot_loses_its_warning_at_once_and_others_keep_theirs() {
-        let mut m = Machine::new("hub".into(), None);
-        m.chat("pal").warning = Some("Acts without asking".into());
-        m.chat("scribe").warning = Some("Reads everything".into());
-        m.bot_removed("pal");
-        assert_eq!(m.chat("pal").warning, None);
+    fn only_what_changes_while_connected_is_news() {
+        let ids = |sessions: &[Session]| sessions.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        let mut m = Machine::new("m".into(), None);
+        use SessionStatus::*;
+        // What waited before the app came is not news.
+        let first = m.apply(update(vec![
+            session("1", Some("omp"), Blocked),
+            session("2", Some("omp"), Working),
+            session("3", None, Working),
+        ]));
+        assert_eq!(first, Changes::default());
+        let next = m.apply(update(vec![
+            session("1", Some("omp"), Working),
+            session("2", Some("omp"), Done),
+            // A shell's command ended.
+            session("3", None, Done),
+        ]));
+        assert_eq!(next.settled, ["1"]);
+        assert_eq!(ids(&next.finished), ["2"]);
+        // It asks something without having been looked at, then is closed.
+        let next = m.apply(update(vec![
+            session("2", Some("omp"), Blocked),
+            session("3", None, Done),
+        ]));
+        assert_eq!(ids(&next.waiting), ["2"]);
+        assert!(next.settled.is_empty());
+        let next = m.apply(update(vec![session("3", None, Done)]));
+        assert_eq!(next.settled, ["2"]);
+    }
+
+    #[test]
+    fn a_header_says_what_runs_and_where() {
+        let mut s = session("1", Some("omp"), SessionStatus::Idle);
+        assert_eq!(session_detail(&s, None), "~/src");
+        s.title = Some("Fix the build".into());
+        s.repo = Some("miniphant".into());
+        s.branch = Some("main".into());
         assert_eq!(
-            m.chat("scribe").warning.as_deref(),
-            Some("Reads everything")
+            session_detail(&s, Some("studio")),
+            "Fix the build · miniphant (main) · studio"
         );
-        m.bot_removed("ghost");
-        assert!(!m.chats.contains_key("ghost"));
     }
 
     #[test]
     fn ages_count_in_the_largest_whole_unit() {
-        assert_eq!(age(30), "now");
         assert_eq!(age(4 * 60 + 59), "4m");
         assert_eq!(age(3 * 3600), "3h");
         assert_eq!(age(2 * 86400 + 10), "2d");
         assert_eq!(age(22 * 86400), "3w");
-        assert_eq!(age(-5), "now");
-    }
-
-    #[test]
-    fn a_bot_is_named_from_its_title_as_the_hub_allows() {
-        assert_eq!(bot_name("Pal").as_deref(), Some("pal"));
+        assert_eq!([300, 10080].map(span), ["5h", "7d"]);
         assert_eq!(
-            bot_name("  Café Crème! 2 ").as_deref(),
-            Some("cafe-creme-2")
-        );
-        assert_eq!(bot_name("--Ünïcode__bot--").as_deref(), Some("unicode-bot"));
-        assert_eq!(bot_name("秘書"), None);
-        assert_eq!(bot_name(&"a".repeat(40)).map(|n| n.len()), Some(32));
-        assert_eq!(
-            bot_name(&format!("{} b", "a".repeat(31))).as_deref(),
-            Some(&*"a".repeat(31))
+            [1, 13, 22].map(days_ago),
+            ["Yesterday", "13 days ago", "3 weeks ago"]
         );
     }
 
     #[test]
-    fn a_title_whose_name_a_bot_has_is_refused() {
-        let taken = ["pal", "scribe"];
-        assert_eq!(
-            name_problem(" ", taken.into_iter()),
-            Some(NameProblem::Empty)
-        );
-        assert_eq!(
-            name_problem("PAL", taken.into_iter()),
-            Some(NameProblem::Taken("pal".into()))
-        );
-        assert_eq!(name_problem("Pal 2", taken.into_iter()), None);
-        assert_eq!(name_problem("秘書", taken.into_iter()), None);
-    }
-
-    #[test]
-    fn new_session_offers_recent_folders_first_each_once() {
-        let recent = vec!["/src/app/".to_owned(), "/src/hub".to_owned()];
-        let offered = session_folders(&recent, ["/src/hub", "/tmp", "", "/src/app"]);
-        assert_eq!(offered, ["/src/app", "/src/hub", "/tmp"]);
-        let many: Vec<String> = (0..20).map(|n| format!("/d{n}")).collect();
-        assert_eq!(session_folders(&many, ["/x"]).len(), SESSION_FOLDERS);
-    }
-
-    #[test]
-    fn an_opened_folder_moves_to_the_front_of_the_recent_ones() {
-        let recent = vec!["/a".to_owned(), "/b".to_owned(), "/c".to_owned()];
-        assert_eq!(remembering_folder("/c/", &recent), ["/c", "/a", "/b"]);
-        assert_eq!(remembering_folder("/", &[]), ["/"]);
-    }
-
-    #[test]
-    fn loopback_addresses_are_this_machine() {
-        assert!(is_loopback("127.0.0.1:4747"));
-        assert!(is_loopback("127.3.0.1:4747"));
-        assert!(is_loopback("[::1]:4747"));
-        assert!(is_loopback("localhost:4747"));
-        assert!(!is_loopback("100.64.0.7:4747"));
-        assert!(!is_loopback("studio.local:4800"));
+    fn a_hub_does_not_get_another_machines_name_by_saying_it() {
+        let others = ["studio".to_owned(), "nas".to_owned()];
+        assert_eq!(listed_as("build", None, &others), "build");
+        assert_eq!(listed_as("studio", Some("build"), &others), "studio 2");
+        // It says so with every update.
+        assert_eq!(listed_as("studio", Some("studio 2"), &others), "studio 2");
+        // The one that had it first keeps it.
+        let others = ["studio 2".to_owned()];
+        assert_eq!(listed_as("studio", Some("studio"), &others), "studio");
     }
 
     #[test]

@@ -1,0 +1,36 @@
+# Grok Build 2.0.25: a command for the shell
+reads Plain, input 24-28
+holds [null,{"text":"!ls","about":["0 / 200k"]}]
+cursor 25 8 default
+alternate true
+title grok
+---
+
+  main /p/t/mph-ht/work                                                     0 / 200k │ [Dashboard]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ! ls                                                                                         │
+  ╰────────────────────────────────────────────────────────────────────────── Run shell command ─╯
+
+  Enter:send  │  Opt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+x:shortcuts               [unified]

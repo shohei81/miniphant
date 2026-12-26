@@ -1,0 +1,18 @@
+[package]
+name = "mphant-render"
+description = "Pictures for the Miniphant apps: SVG and mathematics, and where the mathematics is in Markdown"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# Reads the size of an embedded picture before anything decodes it; `usvg` uses it too.
+imagesize = { version = "0.15.0", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+ratex-font = "0.1.16"
+ratex-katex-fonts = "0.1.16"
+# Without chemistry (`\ce`), whose tables and regular expressions are 2 MB.
+ratex-layout = { version = "0.1.16", default-features = false }
+ratex-parser = { version = "0.1.16", default-features = false }
+ratex-types = "0.1.16"
+resvg = { version = "0.51.0", default-features = false, features = ["memmap-fonts", "raster-images", "system-fonts", "text"] }
+skrifa = { version = "0.50.0", default-features = false, features = ["std"] }

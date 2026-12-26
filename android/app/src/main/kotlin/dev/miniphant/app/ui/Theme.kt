@@ -19,187 +19,94 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
-import android.graphics.Bitmap
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.ImageShader
-import androidx.compose.ui.graphics.Shader
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import dev.miniphant.app.Ground
 import dev.miniphant.app.ThemeChoice
+import uniffi.mphant_ffi.ColorPalette
+import uniffi.mphant_ffi.TerminalColors
+import uniffi.mphant_ffi.colorPalette
+import uniffi.mphant_ffi.ownColors
 
 /**
- * The colours of one theme. Two values make it: the background and the ink.
- * Every fill, line and lesser text is the ink at an opacity. Two more are
- * signals and nothing else: [attention] says something waits for the user,
- * [danger] that something failed or that a button ends something.
+ * The colours of the app, as `docs/visual-design.md` lists them. The client
+ * core mixes them from the ground the user chose and Miniphant's own terminal
+ * theme, so that a terminal stands on the same ground as everything else. All
+ * are opaque and work on [background] and on [raised] alike.
  */
 @Immutable
 class Palette(
-    val background: Color,
-    /** The composer and sheets. */
-    val raised: Color,
-    val ink: Color,
-    secondary: Float,
-    tertiary: Float,
-    fill: Float,
-    pressed: Float,
-    line: Float,
-    val attention: Color,
-    val danger: Color,
-    /** Inside the diff view only: the text and line fill of an added line, then of a removed one. */
-    val diffAdded: Color,
-    val diffAddedLine: Color,
-    val diffRemoved: Color,
-    val diffRemovedLine: Color,
-    /** The DeepSeek Blue accent, and what sits on it. */
-    val accent: Color,
-    /** A quiet accent wash: selected rows, inline emphasis. */
-    val accentSoft: Color,
-    val onAccent: Color,
-    /** The tray the segmented tabs sit in, and the tab that is chosen. */
-    val tabTray: Color,
-    val activeTab: Color,
-    /** A firmer hairline for a tab that must read apart from its tray. */
-    val borderStrong: Color,
-    /** The user's own message. */
-    val userBubble: Color,
-    /** A code block's surface. */
-    val codeBackground: Color,
-    /** A quiet card, e.g. usage meters. */
-    val cardFill: Color,
+    /** The theme of the terminals that stand on the same ground. */
+    val terminal: TerminalColors,
+    mixed: ColorPalette,
 ) {
-    /** Second lines, labels, tool steps, unselected tabs. */
-    val secondary = ink.copy(alpha = secondary)
+    val dark = mixed.dark
+    val background = mixed.background.opaque
+    val ink = mixed.ink.opaque
 
-    /** Placeholders and what is switched off. */
-    val tertiary = ink.copy(alpha = tertiary)
+    /** Second lines, steps, unselected tabs, details, icons. */
+    val secondary = mixed.secondary.opaque
 
-    /** A selected tab, the user's message, default buttons, wells. */
-    val fill = ink.copy(alpha = fill)
+    /** Placeholders, ages, line numbers, what is switched off. */
+    val tertiary = mixed.tertiary.opaque
 
-    /** The above while pressed, and the track of a switch that is off. */
-    val fillPressed = ink.copy(alpha = pressed)
+    /** Panels: the composer, cards of questions, offers, sheets. */
+    val raised = mixed.raised.opaque
 
-    /** Outlines of cards and fields, dividers. */
-    val line = ink.copy(alpha = line)
+    /** Cards in a page: settings, machines, tables, agents to start. */
+    val card = mixed.card.opaque
+    val code = mixed.code.opaque
 
-    /** The sidebar's surface: the ink at 2.5 % over the background. */
-    val sidebar = ink.copy(alpha = 0.025f).compositeOver(background)
+    /** Selected rows and tabs, keys, default buttons. */
+    val fill = mixed.fill.opaque
 
-    /** The label on [danger], and the knob of a switch that is off. */
-    val onDanger = White
+    /** The above while pressed, a match of a search, the track of a switch that is off. */
+    val fillPressed = mixed.pressed.opaque
 
-    /** Light ink on a dark background: the composer's lift changes with it. */
-    val dark = ink.luminance() > 0.5f
+    /** Dividers and outlines. */
+    val line = mixed.line.opaque
+
+    /** The user's own message. */
+    val bubble = mixed.bubble.opaque
+
+    /** The primary button, focus, links; and what sits on it. */
+    val accent = mixed.accent.opaque
+    val onAccent = mixed.onAccent.opaque
+
+    /** What is chosen among several, and the selection in a text. */
+    val accentSoft = mixed.accentSoft.opaque
+
+    /** Something waits for the user: a dot, the shield of an approval. */
+    val attention = mixed.attention.opaque
+
+    /** Something failed, or a button ends or refuses something. */
+    val danger = mixed.danger.opaque
+
+    /** What was added, and a machine that is there; what is behind an added line; then of a removed one. */
+    val added = mixed.added.opaque
+    val addedLine = mixed.addedLine.opaque
+    val removed = mixed.removed.opaque
+    val removedLine = mixed.removedLine.opaque
+
+    /** For the series of a chart an agent draws; the last two are the theme's magenta and cyan. */
+    val series = listOf(accent, added, attention, danger, terminal.ansi[5].opaque, terminal.ansi[6].opaque)
 }
 
-private val White = Color(0xFFFFFFFF)
+private val UInt.opaque: Color get() = Color(toInt() or (0xFF shl 24))
 
-private val LightPalette = Palette(
-    background = Color(0xFFFFFFFF),
-    raised = Color(0xFFFFFFFF),
-    ink = Color(0xFF0F1115),
-    secondary = 0.56f,
-    tertiary = 0.36f,
-    fill = 0.05f,
-    pressed = 0.09f,
-    line = 0.10f,
-    attention = Color(0xFFF59E0B),
-    danger = Color(0xFFEF4444),
-    diffAdded = Color(0xFF16A34A),
-    diffAddedLine = Color(0xFFE6FAED),
-    diffRemoved = Color(0xFFDC2626),
-    diffRemovedLine = Color(0xFFFEE2E2),
-    accent = Color(0xFF4176E6),
-    accentSoft = Color(0xFFE4EDFD),
-    onAccent = Color(0xFFFFFFFF),
-    tabTray = Color(0xFFEEF1F5),
-    activeTab = Color(0xFFFFFFFF),
-    borderStrong = Color(0x240F1115),
-    userBubble = Color(0xFFEBF1FC),
-    codeBackground = Color(0xFFF3F5F8),
-    cardFill = Color(0xFFF8FAFC),
-)
-
-private val DarkPalette = Palette(
-    background = Color(0xFF151517),
-    raised = Color(0xFF28292C),
-    ink = Color(0xFFF5F7FA),
-    secondary = 0.60f,
-    tertiary = 0.40f,
-    fill = 0.09f,
-    pressed = 0.15f,
-    line = 0.15f,
-    attention = Color(0xFFF7AD31),
-    danger = Color(0xFFF25A5A),
-    diffAdded = Color(0xFF4ED17E),
-    diffAddedLine = Color(0xFF1D3326),
-    diffRemoved = Color(0xFFF25A5A),
-    diffRemovedLine = Color(0xFF3A1E1E),
-    accent = Color(0xFF7AAAFF),
-    accentSoft = Color(0xFF283142),
-    onAccent = Color(0xFF0F1115),
-    tabTray = Color(0xFF222326),
-    activeTab = Color(0xFF34363A),
-    borderStrong = Color(0x2BFFFFFF),
-    userBubble = Color(0xFF252F42),
-    codeBackground = Color(0xFF1D1E22),
-    cardFill = Color(0xFF1E1F22),
-)
-
-/**
- * A procedural grain, made once and tiled: a 128×128 bitmap of faint speckles
- * repeated by a shader, so drawing it costs no allocation per frame. Light
- * themes get dark grain, dark themes light grain.
- */
-private val grainTiles: Map<Boolean, ImageBitmap> by lazy {
-    mapOf(true to grainTile(dark = true), false to grainTile(dark = false))
+/** The colours on [ground]. */
+fun paletteOn(ground: Ground): Palette {
+    val terminal = ownColors(ground.dark).copy(background = ground.background, foreground = ground.foreground)
+    return Palette(terminal, colorPalette(terminal))
 }
-
-private val grainBrushes: Map<Boolean, Brush> by lazy {
-    grainTiles.mapValues { (_, tile) ->
-        val shader = ImageShader(tile, TileMode.Repeated, TileMode.Repeated)
-        object : ShaderBrush() {
-            override fun createShader(size: Size): Shader = shader
-        }
-    }
-}
-
-private fun grainTile(dark: Boolean): ImageBitmap {
-    val size = 128
-    val pixels = IntArray(size * size)
-    var state = if (dark) 0x2545F4914F6CDD1DL else 0x9E3779B97F4A7C15uL.toLong()
-    val speck = if (dark) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
-    for (i in pixels.indices) {
-        state = state * 6364136223846793005L + 1442695040888963407L
-        val value = (state ushr 56).toInt() and 0xFF
-        pixels[i] = if (value < 34) speck else 0x00000000
-    }
-    return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888).asImageBitmap()
-}
-
-/** A subtle tactile grain over whatever [Modifier] draws, from a cached tiled shader. */
-fun Modifier.tactileGrain(dark: Boolean, alpha: Float = if (dark) 0.045f else 0.032f): Modifier =
-    drawWithContent {
-        drawContent()
-        drawRect(brush = grainBrushes.getValue(dark), alpha = alpha)
-    }
 
 /**
  * A style of [size] on lines of [line], both in sp. The line keeps its full
@@ -224,48 +131,41 @@ private fun text(
  */
 @Immutable
 class Type {
-    /** Content and the first line of a row. */
-    val body = text(16.0, 23.0, FontWeight.Normal)
+    /** Content, the first line of a row, what is written. */
+    val body = text(16.0, 23.0)
 
-    /** A card's title, a heading inside an answer. */
+    /** A session's name, a card's question, a heading inside an answer. */
     val strong = body.copy(fontWeight = FontWeight.SemiBold)
 
-    /** The second line of a row, tool steps, tabs, hints. */
-    val second = text(14.0, 21.0, FontWeight.Normal)
+    /** A step of the timeline, what an agent says about its question, a row's value. */
+    val step = text(15.0, 21.0)
 
-    /** Section headers, the label above a field, the line under a card's title. */
-    val label = text(13.0, 19.0, FontWeight.Normal)
+    /** The second line of a session, tabs, chips, hints, a folded turn. */
+    val second = text(14.0, 20.0)
 
-    /** The name of a home destination in the top bar. */
-    val screenTitle = text(22.0, 28.0, FontWeight.SemiBold)
+    /** The name of a section, a setting's second line, ages. */
+    val label = text(13.0, 18.0)
 
-    /** The name in the top bar of a detail screen, and a dialog's title. */
+    /** What a page without anything else is about. */
+    val pageTitle = text(20.0, 26.0, FontWeight.SemiBold)
+
+    /** Six digits, the same on two screens. */
+    val digits = text(52.0, 64.0, FontWeight.SemiBold).copy(letterSpacing = 0.04.em, fontFeatureSettings = "tnum")
+
+    /** The name in a header, a sheet's and a question's title. */
     val barTitle = text(17.0, 22.0, FontWeight.SemiBold)
-    val barSecond = text(13.0, 17.0, FontWeight.Normal)
 
-    val button = text(14.0, 21.0, FontWeight.Medium)
-    val buttonSmall = button
+    val button = text(16.0, 22.0, FontWeight.Medium)
+    val buttonSmall = text(14.0, 20.0, FontWeight.Medium)
 
-    /** Under a destination in the bottom bar. */
-    val destination = text(11.5, 14.0, FontWeight.Normal)
-
-    /** Under a round button of a call. */
-    val caption = text(12.0, 16.0, FontWeight.Normal)
+    /** A tag, a name under an icon. */
+    val caption = text(12.0, 16.0)
 
     /** Code, JSON and commands, in a well. */
-    val code = text(12.5, 20.0, family = FontFamily.Monospace)
+    val code = text(13.0, 19.0, family = FontFamily.Monospace)
 
-    /** What a session's terminal shows. */
-    val terminal = text(12.0, 20.0, family = FontFamily.Monospace)
-
-    /** Who a call is with. */
-    val callName = text(28.0, 36.0, FontWeight.SemiBold)
-
-    /** How a call stands, and what the user last said on it. */
-    val callSecond = text(15.0, 21.0, FontWeight.Normal)
-
-    /** What the bot is saying on a call. */
-    val callReply = text(18.0, 26.0, FontWeight.Normal)
+    /** Files, changes, a step's output, what stands beside a terminal. */
+    val terminal = text(12.0, 18.0, family = FontFamily.Monospace)
 }
 
 /** The only distances between and inside things. */
@@ -279,104 +179,154 @@ object Spaces {
     val x12 = 12.dp
     val x14 = 14.dp
     val x16 = 16.dp
+    val x18 = 18.dp
     val x20 = 20.dp
     val x24 = 24.dp
     val x32 = 32.dp
     val x48 = 48.dp
+
+    /** Beside an icon of a row: 16, the icon, 14. */
+    val x50 = 50.dp
 }
 
-/** One scale, chosen by the height of the thing. The send button is round; nothing else is a pill. */
+/** What has which corners. Capsules, chips and round buttons are [ROUND]. */
 object Radii {
-    /** Under 20 tall: inline code, key caps. */
+    /** Keys and inline code. */
     val small = 4.dp
 
-    /** 20–31 tall. */
-    val tab = 8.dp
+    /** Code blocks, keys of the row, the chosen part of a switch. */
+    val control = 8.dp
 
-    /** 32–48 tall: buttons, tabs, icon buttons, selects, fields, rows, wells. */
-    val control = 12.dp
+    /** Buttons, fields, switches of words, the tile of a session, a menu's items. */
+    val field = 12.dp
 
-    /** Grouped content: theme tiles. */
-    val tile = 16.dp
+    /** Panels, cards, the user's message. */
+    val panel = 16.dp
 
-    /** Cards, settings groups, the user's message. */
-    val card = 20.dp
-    val composer = 24.dp
-
-    /** Sheets and dialogs. */
-    val sheet = 28.dp
-
-    /** Switches and progress tracks: as round as their height allows. */
+    /** Switches: as round as their height allows. */
     const val ROUND = 50
 }
 
 object Sizes {
     val none = 0.dp
 
-    /** Outlines and dividers: a hairline, the thinnest pixel. */
-    val line = Dp.Hairline
+    /** Outlines and dividers. */
+    val line = 0.5.dp
 
-    /** The outline of a card that must hold up next to a fill. */
-    val cardLine = 1.dp
+    /** The line of a heading with a button at its end. */
+    val heading = 30.dp
 
-    val row = 68.dp
+    /** The outline of what can be chosen, such as a filter. */
+    val outline = 1.dp
 
-    /** A row of a list: one line. */
-    val itemRow = 52.dp
+    /** The outline of what is chosen among tiles. */
+    val chosenLine = 2.dp
+
+    val row = 52.dp
+    val sessionRow = 60.dp
     val topBar = 56.dp
-    val bottomBar = 64.dp
     val iconButton = 44.dp
     val icon = 22.dp
-    val destinationIcon = 23.dp
+
+    /** The icon of a row, a menu's item, a title. */
+    val rowIcon = 20.dp
+
+    /** The icon of a step, of what stands at the end of a row, in a field. */
+    val stepIcon = 18.dp
+
+    /** The icon in a line of small text. */
     val smallIcon = 16.dp
-    val button = 44.dp
+
+    /** What stands over an empty page. */
+    val emptyIcon = 40.dp
+    val button = 48.dp
+
+    /** A button in a card of Home. */
+    val buttonCard = 44.dp
     val buttonSmall = 36.dp
-    val tab = 36.dp
-    val field = 48.dp
-    val select = 36.dp
-    val settingsRow = 52.dp
-    val composer = 50.dp
+    val field = 44.dp
+    val chip = 32.dp
+
+    /** Where an answer in the user's own words is written, and the button that sends it. */
+    val ownWords = 72.dp
+    val sendWords = 104.dp
+
+    /** One of the icons to switch between two pages, and one part of a switch of words. */
+    val switchIcon = 44.dp
+    val switchPart = 32.dp
     val send = 36.dp
+    val attachment = 40.dp
+
+    /** Four rows of offers and a half, so that it shows there are more. */
+    val offers = 234.dp
+
+    /** A key of the row under a terminal, and the least it may be wide where the row is shared evenly. */
+    val key = 40.dp
+    val capLeast = 34.dp
 
     /** The dot of a mark in a row. */
-    val mark = 9.dp
-
-    /** The dot on the Inbox destination, and the ring that sets it off from the icon. */
-    val dot = 8.dp
-    val dotRing = 2.dp
+    val mark = 8.dp
     val spinner = 15.dp
     val spinnerStroke = 1.5.dp
 
-    /** What a row keeps free for its mark, whether or not it has one. */
+    /** What a row keeps free for its mark. */
     val markSlot = 16.dp
-    val switchWidth = 36.dp
-    val switchHeight = 22.dp
-    val knob = 18.dp
-    val knobShadow = 1.dp
-    val menuShadow = 3.dp
+    val switchWidth = 48.dp
+    val switchHeight = 28.dp
+    val knob = 20.dp
+    val knobOff = 14.dp
+    val menu = 248.dp
+    val menuItem = 48.dp
+    val menuShadow = 6.dp
 
-    /** The round buttons of a call. */
-    val round = 64.dp
-    val roundIcon = 24.dp
-    val bars = 72.dp
-    val bar = 5.dp
+    /** A step in the timeline. */
+    val step = 36.dp
 
-    /** How tall the exact input in a card may get before it scrolls. */
-    val wellMax = 160.dp
+    /** The tile a session begins with. */
+    val tile = 40.dp
 
-    /** How tall what an approval would act on may be shown. */
-    val pictureMax = 240.dp
+    /** One action behind a row that is pulled aside. */
+    val swipe = 76.dp
+
+    /** The most a row's value may take beside what it is. */
+    val value = 160.dp
+
+    /** The handle of a sheet. */
+    val handle = 36.dp
+    val handleHeight = 4.dp
+
+    /** The bars that show how much is used, the name of a window beside them, and the number. */
+    val bar = 4.dp
+    val window = 44.dp
+    val percent = 40.dp
+
+    /** The app's own mark on a page of its own. */
+    val brand = 72.dp
+
+    /** A tile that shows a theme. */
+    val theme = 64.dp
+
+    /** The tile over what a page or a sheet is about, and its icon; the large one is as [brand]. */
+    val badge = 56.dp
+    val badgeIcon = 28.dp
+    val badgeIconLarge = 36.dp
+
+    /** The frame a code is held in, over the camera's picture. */
+    val finder = 240.dp
+    val finderLine = 3.dp
+
+    /** The field of a port beside its host. */
+    val port = 84.dp
+
+    /** How tall a drawing's source may get before it scrolls. */
+    val pictureMax = 280.dp
 
     /** How wide a dialog may get. */
     val sheet = 360.dp
     val quoteBar = 2.dp
-    val amountField = 96.dp
 
-    /** The track of a transfer's progress. */
-    val progress = 4.dp
-
-    /** The field that takes the place of a bar's title during a search. */
-    val searchField = 40.dp
+    /** How wide a table's column gets before its text wraps. */
+    val tableColumn = 260.dp
 }
 
 /** Everything a screen may use to draw itself. Screens hold no colour, type size, radius or distance of their own. */
@@ -392,11 +342,20 @@ object Theme {
     /** What is switched off, or stale, keeps its colour and loses half its presence. */
     const val DIMMED = 0.5f
 
+    /** How dark what is behind a sheet becomes. */
+    const val SCRIM = 0.32f
+
     /** How much of the width the user's own message may take. */
     const val BUBBLE_SHARE = 0.84f
 }
 
-private val LocalPalette = staticCompositionLocalOf { LightPalette }
+/**
+ * The app is locked: whatever has a window of its own, a sheet, a dialog or a
+ * menu, stays closed, as it could come up over the lock. It is there again afterwards.
+ */
+val LocalLocked = staticCompositionLocalOf { false }
+
+private val LocalPalette = staticCompositionLocalOf<Palette> { error("no theme") }
 
 /** Whether this choice means the dark theme right now. */
 @Composable
@@ -409,32 +368,32 @@ fun ThemeChoice.isDark(): Boolean =
     }
 
 /**
- * Black on white, or white on black. Material stays underneath for how
+ * The app's colours and type on [ground]. Material stays underneath for how
  * things behave; what it would draw is mapped to the palette, so that no
  * surface is tinted or raised, and a press shows as the ink at a low
  * opacity.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MiniphantTheme(dark: Boolean, content: @Composable () -> Unit) {
-    val palette = if (dark) DarkPalette else LightPalette
+fun MiniphantTheme(ground: Ground, content: @Composable () -> Unit) {
+    val palette = remember(ground) { paletteOn(ground) }
     val type = Theme.type
     MaterialTheme(
-        colorScheme = palette.scheme(dark),
+        colorScheme = palette.scheme(),
         shapes = Shapes(
-            extraSmall = RoundedCornerShape(Radii.tab),
+            extraSmall = RoundedCornerShape(Radii.control),
             small = RoundedCornerShape(Radii.control),
-            medium = RoundedCornerShape(Radii.control),
-            large = RoundedCornerShape(Radii.card),
-            extraLarge = RoundedCornerShape(Radii.sheet),
+            medium = RoundedCornerShape(Radii.field),
+            large = RoundedCornerShape(Radii.panel),
+            extraLarge = RoundedCornerShape(Radii.panel),
         ),
         typography = Typography(
-            displayLarge = type.callName,
-            displayMedium = type.callName,
-            displaySmall = type.callName,
-            headlineLarge = type.screenTitle,
-            headlineMedium = type.screenTitle,
-            headlineSmall = type.screenTitle,
+            displayLarge = type.pageTitle,
+            displayMedium = type.pageTitle,
+            displaySmall = type.pageTitle,
+            headlineLarge = type.pageTitle,
+            headlineMedium = type.pageTitle,
+            headlineSmall = type.pageTitle,
             titleLarge = type.barTitle,
             titleMedium = type.strong,
             titleSmall = type.buttonSmall,
@@ -462,7 +421,7 @@ fun MiniphantTheme(dark: Boolean, content: @Composable () -> Unit) {
 }
 
 /** Material's roles in the palette's terms: one surface, one ink, and the two signals. */
-private fun Palette.scheme(dark: Boolean): ColorScheme =
+private fun Palette.scheme(): ColorScheme =
     (if (dark) darkColorScheme() else lightColorScheme()).copy(
         primary = ink,
         onPrimary = background,
@@ -487,7 +446,7 @@ private fun Palette.scheme(dark: Boolean): ColorScheme =
         inverseSurface = ink,
         inverseOnSurface = background,
         error = danger,
-        onError = onDanger,
+        onError = onAccent,
         errorContainer = background,
         onErrorContainer = danger,
         outline = line,

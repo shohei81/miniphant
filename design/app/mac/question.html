@@ -1,0 +1,36 @@
+{{part:sidebar:invoices}}
+<div class="main">
+  <div class="windows">
+    <div class="talk">
+      <div class="col">
+        <div class="you">Set up the service for the invoices, with tests.</div>
+        <div class="fold">Read 6 files, searched the web · 34 s{{chevron-right:14}}</div>
+        <div class="reply">The routes and the model are clear. One choice decides how the rest is built.</div>
+        <div class="panel compose ask">
+          <div class="title"><span class="fg2">{{message-circle-question:18}}</span>Database<span
+              class="who">{{@omp:14}}omp</span></div>
+          <div>Where should the invoices be kept?</div>
+          <div class="answers">
+            <div class="on"><kbd>1</kbd>
+              <div class="grow">
+                <div class="h" style="gap:8px">Postgres<span class="tag" style="background:var(--raised)">Recommended</span></div><small>Runs on the server already;
+                  backups are set up there</small>
+              </div>
+            </div>
+            <div><kbd>2</kbd>
+              <div class="grow">SQLite<small>One file beside the service, nothing to run</small></div>
+            </div>
+            <div><kbd>3</kbd>
+              <div class="grow">Both, behind one interface<small>SQLite in tests, Postgres in production; more code to
+                  keep</small></div>
+            </div>
+            <div class="fg2"><kbd>4</kbd>Other…</div>
+          </div>
+          <div class="foot"><span class="grow"></span><kbd>⇥</kbd>omp's own dialog</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="statusline"><span class="mode">NORMAL</span><span>{{@omp:14}}<span class="fg">請求書</span></span><span>{{git-branch:14}}main</span><span
+      class="grow"></span><span><i class="dot att"></i>2</span><span>Bot</span></div>
+</div>

@@ -1,0 +1,39 @@
+# codex-cli 0.178.0: writes a long answer
+reads Insert, input 25-29
+holds [null,{"about":["scripted default"]}]
+cursor 26 2 bar faint
+alternate true
+title ⠹ hi | work
+bands 0=0 6=0 7=0 8=0 25=1 26=1 27=1
+writes 10-23
+---
+› hi
+  2. two
+  3. three
+
+  Worked for <1s • 19:42
+
+
+› go lines
+
+
+• Line 1 of it.
+
+  Line 2 of it.
+
+  Line 3 of it.
+
+  Line 4 of it.
+
+  Line 5 of it.
+
+  Line 6 of it.
+
+  Line 7 of it.
+  Line 8
+
+
+› Ask Codex to do anything
+
+  scripted default · /private/tmp/mph-ht/work · hi
+  ← for agents · esc twice to interrupt                           INSERT · ⚠ 1 warning · f2 to view

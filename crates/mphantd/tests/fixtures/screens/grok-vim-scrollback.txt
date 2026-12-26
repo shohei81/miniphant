@@ -1,0 +1,37 @@
+# Grok Build 2.0.25: Vim keys on: the scrollback has the keyboard
+reads Plain, no input area
+holds [null,null]
+cursor 22 20 block hidden
+alternate true
+title ⠦ - Responding - grok
+---
+
+  main /p/t/mph-ht/work                                                     0 / 200k │ [Dashboard]
+ ┌                                                                                                ┐
+ │                                                                                                │
+ │   ❯ go slow                                                                           5:26 PM  │
+ │                                                                                                │
+ └                                                                                                ┘
+     word word word word word word word word word word word word word word word word     5:26 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   ⠦ Responding… 3.9s                                                                  4.0s [stop]
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ Build anything                                                                             │
+  ╰─────────────────────────────────────────────────────────────────────────── Scripted ─NORMAL ─╯
+
+  Ctrl+e:collapse thinking  │  Space:prompt  │  Ctrl+l:add to chat  │  j/k:nav           [unified]
+

@@ -4,6 +4,7 @@ import dev.miniphant.app.Markdown.Block
 import dev.miniphant.app.Markdown.Inline
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import uniffi.mphant_ffi.MarkdownPiece
 
 class MarkdownTest {
     private fun text(text: String) = Inline.Text(text)
@@ -30,7 +31,7 @@ class MarkdownTest {
 
     @Test
     fun an_unfinished_reply_shows_as_far_as_it_goes() {
-        // What a streaming bot has sent so far: the fence and the emphasis are still open.
+        // What a streaming agent has sent so far: the fence and the emphasis are still open.
         assertEquals(
             listOf(paragraph(text("Here **it")), Block.Code("fn main() {", "rust")),
             Markdown.parse("Here **it\n```rust\nfn main() {"),
@@ -107,6 +108,20 @@ class MarkdownTest {
     }
 
     @Test
+    fun items_with_a_box_are_ticked_or_not() {
+        assertEquals(
+            listOf(
+                Block.Items(
+                    null,
+                    listOf(listOf(paragraph(text("clean"))), listOf(paragraph(text("test"))), listOf(paragraph(text("[x]y")))),
+                    mapOf(0 to true, 1 to false),
+                ),
+            ),
+            Markdown.parse("- [x] clean\n- [ ] test\n- [x]y"),
+        )
+    }
+
+    @Test
     fun only_web_and_mail_addresses_become_links() {
         assertEquals(
             listOf(
@@ -118,6 +133,15 @@ class MarkdownTest {
             ),
             Markdown.parse("[tap](javascript:alert(1)) or https://a.b/c."),
         )
+    }
+
+    @Test
+    fun a_link_to_a_file_is_only_its_text() {
+        assertEquals(
+            listOf(paragraph(text("See "), text("relay.rs"), text(" there."))),
+            Markdown.parse("See [relay.rs](src/relay.rs:12) there."),
+        )
+        assertEquals(listOf(paragraph(text("relay"))), Markdown.parse("[relay](relay.rs:12)"))
     }
 
     @Test
@@ -133,10 +157,44 @@ class MarkdownTest {
     }
 
     @Test
-    fun plain_text_drops_the_markup() {
+    fun pictures_among_words_stand_on_their_own() {
         assertEquals(
-            "Done: sent the mail to Bo.\nnext",
-            Markdown.plain("**Done**: sent the [mail](https://x.y) to `Bo`.\n\n- next"),
+            listOf(
+                paragraph(text("Before")),
+                Block.Image("the page", "out/page 1.png"),
+                paragraph(text("and after.")),
+            ),
+            Markdown.parse("Before ![the page](<out/page 1.png>) and after."),
+        )
+    }
+
+    @Test
+    fun formulas_stay_in_their_words_and_displayed_ones_stand_alone() {
+        val pieces = listOf(
+            MarkdownPiece.Text("- So **"),
+            MarkdownPiece.Math("a_1 * b", false),
+            MarkdownPiece.Text("** holds:\n  "),
+            MarkdownPiece.Math("\\sum_i | x |", true),
+            MarkdownPiece.Text("\n- `x`"),
+        )
+        assertEquals(
+            listOf(
+                Block.Items(
+                    null,
+                    listOf(
+                        listOf(
+                            paragraph(
+                                text("So "),
+                                Inline.Strong(listOf(Inline.Formula("a_1 * b", false))),
+                                text(" holds:"),
+                            ),
+                            Block.Formula("\\sum_i | x |"),
+                        ),
+                        listOf(paragraph(Inline.Code("x"))),
+                    ),
+                ),
+            ),
+            Markdown.parse(pieces),
         )
     }
 }

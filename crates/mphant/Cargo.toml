@@ -11,18 +11,18 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
-mphant-client = { version = "0.1.6", path = "../mphant-client" }
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+mphant-client = { version = "0.1.6", path = "../mphant-client", features = ["tty"] }
 mphant-protocol = { version = "0.1.6", path = "../mphant-protocol" }
-tokio = { version = "1.54.1", features = ["rt", "macros", "io-std", "io-util", "time", "net", "sync"] }
-rpassword = "7.5.5"
+mphant-term = { version = "0.1.6", path = "../mphant-term" }
+rustix = { version = "1.1.6", features = ["system"] }
+tokio = { version = "1.54.1", features = ["rt", "macros"] }
 serde_json.workspace = true
 
 [dev-dependencies]
-base64 = "0.23.1"
 futures-util = "0.3.34"
+libc = "0.2.191"
 mphantd = { path = "../mphantd" }
-sha2 = "0.11.3"
+tokio = { version = "1.54.1", features = ["net", "rt-multi-thread", "sync", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
 tokio-tungstenite = "0.30.0"
-toml = "1.2.3"

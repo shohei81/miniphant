@@ -1,0 +1,38 @@
+# Grok Build 2.0.25: writes a long answer
+reads Plain, input 24-28
+holds [null,{"about":["Scripted","auto-review","15 / 200k"],"activity":"Responding… 2.5s"}]
+cursor 25 6 default
+alternate true
+title ⠋ - Responding - hi - grok
+bands 3=0 4=0 5=0
+writes 7-19
+---
+
+  main /p/t/mph-ht/work                                                    15 / 200k │ [Dashboard]
+
+
+     ❯ go lines                                                                          7:43 PM
+
+
+     Line 3 of it.
+
+     Line 4 of it.
+
+     Line 5 of it.
+
+     Line 6 of it.
+
+     Line 7 of it.
+
+     Line 8 of it.
+
+     Line 9 of
+
+
+   ⠋ Responding… 2.5s                                                              2.6s ⇣15 [stop]
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                            │
+  ╰───────────────────────────────────────────────────────────────────── Scripted · auto-review ─╯
+
+  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts                                  [unified]

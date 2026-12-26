@@ -26,14 +26,9 @@
 #   --app-dir DIR     MINIPHANT_APP_DIR  where the Mac app goes.
 #   --bin DIR         MINIPHANT_BIN  where mphd and mph go; default ~/.local/bin.
 #   --service, --no-service  MINIPHANT_SERVICE=yes|no  run the hub at login.
-#   --listen ADDR     MINIPHANT_LISTEN  the address the hub listens on;
-#                     default 127.0.0.1:4747, which only this machine
-#                     reaches. A Tailscale address (100.x.y.z:4747) lets your
-#                     other devices reach it.
-#   --vault KIND      MINIPHANT_VAULT  where the hub keeps app secrets: on a
-#                     Mac keychain (the default) or file; on Linux file (the
-#                     default, an owner-only file in ~/.mphant) or
-#                     secret-service, the desktop's keyring.
+#
+# Sessions go on while the hub is updated: a process of their own holds their
+# terminals. `mphd terminals stop` ends them all, before removing Miniphant.
 set -eu
 
 repo=https://github.com/shohei81/miniphant
@@ -44,8 +39,6 @@ app=${MINIPHANT_APP:-}
 app_dir=${MINIPHANT_APP_DIR:-}
 bin=${MINIPHANT_BIN:-$HOME/.local/bin}
 service=${MINIPHANT_SERVICE:-}
-listen=${MINIPHANT_LISTEN:-127.0.0.1:4747}
-vault=${MINIPHANT_VAULT:-}
 
 say() {
     printf '%s\n' "$*" >&2
@@ -62,7 +55,7 @@ need() {
 
 usage() {
     say "usage: install.sh [--version TAG] [--app | --no-app] [--app-dir DIR] [--bin DIR]"
-    say "                  [--service | --no-service] [--listen ADDR] [--vault KIND]"
+    say "                  [--service | --no-service]"
     say "The top of https://shohei81.github.io/miniphant/install.sh explains each."
     exit 0
 }
@@ -74,14 +67,12 @@ xml() {
 
 while [ $# -gt 0 ]; do
     case $1 in
-    --version | --app-dir | --bin | --listen | --vault)
+    --version | --app-dir | --bin)
         [ $# -ge 2 ] || fail "$1 needs a value"
         case $1 in
         --version) version=$2 ;;
         --app-dir) app_dir=$2 ;;
         --bin) bin=$2 ;;
-        --listen) listen=$2 ;;
-        --vault) vault=$2 ;;
         esac
         shift
         ;;
@@ -101,11 +92,6 @@ Darwin)
     [ "$(uname -m)" = arm64 ] ||
         fail "Miniphant is built for Apple silicon Macs only; on this one, build it from source (see $repo#from-source)"
     sums() { shasum -a 256 "$1"; }
-    vault=${vault:-keychain}
-    case $vault in
-    keychain | file) ;;
-    *) fail "the vault on a Mac is keychain or file, not $vault" ;;
-    esac
     ;;
 Linux)
     os=linux
@@ -116,12 +102,6 @@ Linux)
     esac
     need sha256sum
     sums() { sha256sum "$1"; }
-    vault=${vault:-file}
-    case $vault in
-    file) ;;
-    secret-service) need secret-tool ;;
-    *) fail "the vault on Linux is file or secret-service, not $vault" ;;
-    esac
     ;;
 *) fail "Miniphant runs on macOS and Linux, not $(uname -s)" ;;
 esac
@@ -279,12 +259,6 @@ if [ -z "$service" ]; then
     fi
 fi
 
-# A hub on every address is paired at the one the device reaches it by.
-case $listen in
-0.0.0.0:* | \[::\]:*) addr="<this machine's address>:${listen##*:}" ;;
-*) addr=$listen ;;
-esac
-
 if [ "$service" = no ]; then
     if [ $os = macos ] && [ "$app" = yes ]; then
         say "Open Miniphant and choose Run the hub: the app runs the hub on this Mac from then on."
@@ -321,10 +295,6 @@ if [ $os = macos ]; then
 		<string>$(xml "$HOME")</string>
 		<key>PATH</key>
 		<string>$(xml "$bin:$PATH")</string>
-		<key>MPHANT_LISTEN</key>
-		<string>$listen</string>
-		<key>MPHANT_VAULT</key>
-		<string>$vault</string>
 	</dict>
 	<key>RunAtLoad</key>
 	<true/>
@@ -343,7 +313,7 @@ EOF
     domain=gui/$(id -u)
     launchctl bootout "$domain/$label" 2>/dev/null || true
     launchctl bootstrap "$domain" "$plist"
-    say "mphd runs as the launch agent $label, listening on $listen; its log is $logs/mphd.log."
+    say "mphd runs as the launch agent $label; its log is $logs/mphd.log."
 else
     if ! command -v systemctl >/dev/null 2>&1 ||
         ! systemctl --user show-environment >/dev/null 2>&1; then
@@ -360,10 +330,11 @@ Wants=network-online.target
 
 [Service]
 ExecStart=$bin/mphd
-Environment=MPHANT_LISTEN=$listen
-Environment=MPHANT_VAULT=$vault
-# The hub starts the bots' harnesses, which it finds on this PATH.
+# The hub starts git and the coding agents, which it finds on this PATH.
 Environment="PATH=$(printf '%s' "$bin:$PATH" | sed 's/%/%%/g')"
+# Only the hub is stopped or restarted: the process that holds the terminals,
+# which the hub started, goes on, and the sessions in it.
+KillMode=process
 Restart=on-failure
 RestartSec=5
 
@@ -373,11 +344,11 @@ EOF
     systemctl --user daemon-reload
     systemctl --user enable mphd.service >/dev/null 2>&1
     systemctl --user restart mphd.service
-    say "mphd runs as a systemd user service, listening on $listen."
+    say "mphd runs as a systemd user service."
     if [ "$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null)" != yes ]; then
         say "It starts when you log in. For it to run while you are logged out:"
         say "  loginctl enable-linger $(id -un)"
     fi
 fi
-say "Pair a device with it:"
-say "  $bin/mphd pair phone --addr $addr"
+say "To connect a phone or another computer, show a code for it with:"
+say "  $bin/mphd pair"

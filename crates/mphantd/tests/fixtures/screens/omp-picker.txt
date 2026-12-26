@@ -1,0 +1,37 @@
+# omp 19.8.14: the picker of /model
+reads Plain, input 0-29 dialog
+holds [null,null]
+cursor 29 0 bar hidden
+alternate true
+title π > work
+---
+╭─ Models ───────────────────┬─────────────────────────────────────────────────────────────────────╮
+│   ✦ Roles             1/16 │  All available models                                               │
+│ ❯ ⬢ All models          42 │  Kind: ◀ all ▶  chat ┆ tiny ┆ image ┆ tts ┆ stt ┆ search ┆ judge ┆… │
+│ ────────────────────────── │  🔍 >                                                               │
+│   ● Apple Foundation Mode… │                                                                     │
+│   ● Local models        17 │   Local models/scripted                               200k ◫  free█ │
+│   ● Web search engines  25 │   ──────────────────────────────────────────────────────────────  █ │
+│ ────────────────────────── │   Local models/lfm2.5-350m                                    free█ │
+│   ○ Abliteration           │   Local models/lfm2.5-230m                                    free█ │
+│   ○ ai&                    │   Local models/falcon-h1-90m                                  free█ │
+│   ○ AIML API               │   Local models/phonon-31m                                     free█ │
+│   ○ Alibaba Coding Plan    │   Local models/gemma-3-1b                                     free█ │
+│   ○ QwenCloud Token Plan   │   Local models/qwen3-1.7b                                     free█ │
+│   ○ Amazon Bedrock         │   Local models/qwen2.5-1.5b                                   free│ │
+│   ○ Anthropic              │   Local models/lfm2-1.2b                                      free│ │
+│   ○ Antigravity CLI        │   Local models/nemotron-streaming-en-0.6b                     free│ │
+│   ○ Azure OpenAI           │   Local models/parakeet-tdt-0.6b-v2                           free│ │
+│   ○ Baseten                │   Local models/fluid-speech-pro                               free│ │
+│   ○ Amazon Bedrock Mantle  │   Local models/gigaam-multilingual-v2                         free│ │
+│   ○ Cerebras               │   Local models/llama3.2:3b                                    free│ │
+│   ○ Chutes                 │   Local models/whisper-base                                   free│ │
+│   ○ ClinePass              │   Local models/whisper-large-v3-turbo                         free│ │
+│   ○ Cloudflare AI Gateway  │   Local models/whisper-small                                  free│ │
+│   ○ Cloudflare Workers AI  │   Web search engines/brave                                    free│ │
+│   ○ Command Code           │                                                                     │
+│   ○ CoralBricks            │   Scripted · 200k ctx · 8k out · free per M · reasoning · ~1062t/s… │
+│   ○ CoralBricks Subscript… │   ● default ◒ · ○ smol · ○ slow · ○ tiny · ○ memory · ○ widget · ○… │
+├────────────────────────────┴─────────────────────────────────────────────────────────────────────┤
+│ ⏎/→ models · ↑/↓ providers · type to search · ⌥←/⌥→ kind · ⎋ close                               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

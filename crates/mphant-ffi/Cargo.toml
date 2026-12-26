@@ -12,12 +12,29 @@ crate-type = ["lib", "cdylib", "staticlib"]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
+[features]
+default = ["desktop", "mobile"]
+# How the macOS app is worked (mphant-desk), terminals for libghostty, and
+# machines on the same network or behind the system's `ssh`.
+desktop = ["mphant-client/nearby", "mphant-client/openssh", "mphant-client/tty"]
+# Terminals an app draws itself, and machines reached over SSH.
+mobile = ["dep:mphant-term", "mphant-client/ssh"]
+
 [dependencies]
-base64 = "0.23.1"
 mphant-client = { path = "../mphant-client" }
+mphant-desk = { path = "../mphant-desk" }
 mphant-protocol = { path = "../mphant-protocol" }
-tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
+mphant-render = { path = "../mphant-render" }
+mphant-term = { path = "../mphant-term", default-features = false, optional = true }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time"] }
 uniffi = { version = "0.33.0", features = ["cli"] }
 
 [dev-dependencies]
+futures-util = "0.3.34"
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
 serde_json.workspace = true
+sha2 = "0.11.3"
+tokio = { version = "1.54.1", features = ["macros", "net"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
+tokio-tungstenite = "0.30.0"

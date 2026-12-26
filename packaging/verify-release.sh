@@ -102,8 +102,8 @@ if has "Miniphant-$v.dmg"; then
                     ok "hardened runtime: ${code#"$mounted"/}" || bad "no hardened runtime: ${code#"$mounted"/}"
             done
             ents=$(codesign -d --entitlements - --xml "$app" 2>/dev/null || true)
-            echo "$ents" | grep -q com.apple.security.device.audio-input && ok "microphone entitlement" ||
-                bad "the app lacks com.apple.security.device.audio-input"
+            echo "$ents" | grep -q com.apple.security && bad "the app has entitlements it does not need" ||
+                ok "no entitlements"
             echo "$ents" | grep -q get-task-allow && bad "get-task-allow would block notarization" || true
             dmg_authority=$(codesign -dvv "$app" 2>&1 | sed -n 's/^Authority=//p' | head -n 1)
             case $dmg_authority in
@@ -131,9 +131,11 @@ hub() {
     has "$name.tar.gz" || return 0
     echo "Hub archive $1"
     entries=$(tar -tzf "$dir/$name.tar.gz" | sed 's|/$||' | sort | tr '\n' ' ')
-    [ "$entries" = "$name $name/LICENSE $name/README.md $name/mph $name/mphd " ] &&
-        ok "holds mphd, mph, LICENSE, README.md" || bad "holds $entries"
+    [ "$entries" = "$name $name/LICENSE $name/README.md $name/THIRD_PARTY_NOTICES.txt $name/mph $name/mphd " ] &&
+        ok "holds mphd, mph, LICENSE, README.md, THIRD_PARTY_NOTICES.txt" || bad "holds $entries"
     tar -xzf "$dir/$name.tar.gz" -C "$work"
+    grep -q '^iroh [0-9]' "$work/$name/THIRD_PARTY_NOTICES.txt" 2>/dev/null && ok "notices of the crates" ||
+        bad "the notices do not name iroh"
     for b in mphd mph; do
         file "$work/$name/$b" | grep -q "$2" && ok "$b is $2" || bad "$b: $(file -b "$work/$name/$b")"
     done

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Drives the running app through the accessibility tree (AT-SPI), as a
 screen reader would: `drive.py click <name> [role]` presses the first
-control with that accessible name, `drive.py type <text>` types into the
-focused field, `drive.py tree` prints what the app exposes."""
+control with that accessible name, `drive.py has <text>` succeeds once
+something on show has the text in its name, `drive.py named <name>` once
+that is the whole of it, `drive.py tree` prints what the
+app exposes."""
 import sys
 import time
 
@@ -50,11 +52,24 @@ def find(name, role=None):
     sys.exit(f"nothing named {name!r} to press")
 
 
+def has(text, whole=False):
+    for _ in range(25):
+        for node, _ in walk(app()):
+            if (text == node.name if whole else text in node.name) and node.getState().contains(pyatspi.STATE_SHOWING):
+                return True
+        time.sleep(0.2)
+    return False
+
+
 def main():
     command, *args = sys.argv[1:]
     if command == "tree":
         for node, depth in walk(app()):
             print("  " * depth + f"{node.getRoleName()} {node.name!r}")
+    elif command == "has":
+        sys.exit(not has(*args))
+    elif command == "named":
+        sys.exit(not has(*args, whole=True))
     elif command == "click":
         node = find(*args)
         action = node.queryAction()

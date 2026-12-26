@@ -16,13 +16,10 @@ let package = Package(
             dependencies: [
                 "MphantFFI", "GhosttyKit", "DeviceRules", "HubSession",
                 .product(name: "NotificationRules", package: "apple"),
-                .product(name: "ImportRules", package: "apple"),
                 .product(name: "CodeRules", package: "apple"),
-                .product(name: "SessionRules", package: "apple"),
                 .product(name: "UsageRules", package: "apple"),
                 .product(name: "LayoutRules", package: "apple"),
                 .product(name: "ConnectionRules", package: "apple"),
-                .product(name: "BotRules", package: "apple"),
             ],
             path: "Sources/Miniphant",
             linkerSettings: [
@@ -45,13 +42,10 @@ let package = Package(
         // outside its folder); each app builds it against its own bindings.
         .target(
             name: "HubSession",
-            dependencies: [
-                "MphantFFI", .product(name: "ConnectionRules", package: "apple"),
-            ],
-            path: "Sources/HubSession"),
-        // The devices paired with the hub on this Mac, as `mphd devices`
-        // lists them, so `swift test` can check reading that list. The rules
-        // shared with the iOS app are in ../apple.
+            dependencies: ["MphantFFI"], path: "Sources/HubSession"),
+        // What the list of devices says, apart from the bindings, so `swift
+        // test` can check it. The rules shared with the iOS app are in
+        // ../apple.
         .target(name: "DeviceRules", path: "Sources/DeviceRules"),
         .testTarget(
             name: "DeviceRulesTests", dependencies: ["DeviceRules"],

@@ -1,146 +1,75 @@
 //! `mph status`: on one screen, what is on the hub and what waits for the
-//! user, with the command that answers each. Its JSON shapes are those of
-//! every `--json`: a session, a bot and an approval read the same wherever
-//! they are printed.
+//! user, with the command that shows it. Its JSON shapes are those of every
+//! `--json`: a session reads the same wherever it is printed.
 
 use anyhow::Result;
-use mphant_protocol::{Approval, Bot, Session};
+use mphant_protocol::{Session, SessionStatus};
 use serde_json::{Value, json};
 
-use crate::{Machine, approvals, bots, connect, machine};
+use crate::{Machine, connect, machine};
 
-/// What a new connection hears first: the sessions, the bots and what waits
-/// for approval, in that order. Nothing is asked of the hub.
+/// What a new connection hears first. Nothing is asked of the hub.
 pub async fn run(as_json: bool) -> Result<()> {
-    let mut hub = connect().await?;
-    let machine = machine(&mut hub).await?;
-    let bots = bots(&mut hub).await?;
-    let approvals = approvals(&mut hub).await?;
+    let machine = machine(&mut connect().await?).await?;
     if as_json {
-        println!("{}", json(&machine, &bots, &approvals));
+        println!("{}", json(&machine));
     } else {
-        print!("{}", text(&machine, &bots, &approvals));
+        print!("{}", text(&machine));
     }
     Ok(())
 }
 
 /// The sessions waiting for an answer.
 pub fn waiting(machine: &Machine) -> impl Iterator<Item = &Session> {
-    machine.sessions.iter().filter(|s| s.status == "blocked")
+    machine
+        .sessions
+        .iter()
+        .filter(|s| s.status == SessionStatus::Blocked)
 }
 
-fn plural(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
+/// What runs in a session, for a person to read.
+pub fn agent(session: &Session) -> &str {
+    session.agent.as_deref().unwrap_or("shell")
 }
 
-fn text(machine: &Machine, bots: &[Bot], approvals: &[Approval]) -> String {
-    let mut out = String::new();
-    let mut needs_you = false;
-    if machine.online {
-        let waiting: Vec<_> = waiting(machine).collect();
-        out.push_str(&format!(
-            "{}: {}",
-            machine.name,
-            plural(machine.sessions.len(), "session", "sessions")
-        ));
-        if waiting.is_empty() {
-            out.push('\n');
-        } else {
-            needs_you = true;
-            out.push_str(&format!(
-                ", {} for an answer: `mph inbox`\n",
-                plural(waiting.len(), "waits", "wait")
-            ));
-            for s in waiting {
-                out.push_str(&format!("  {} {} ({})\n", s.pane_id, s.agent, s.workspace));
-            }
-        }
-    } else {
-        out.push_str(&format!(
-            "{}: herdr is not running, so no sessions\n",
-            machine.name
-        ));
+fn text(machine: &Machine) -> String {
+    let name = &machine.name;
+    let mut out = match machine.sessions.len() {
+        0 => format!("{name}: no sessions. Start one with `mph new`."),
+        1 => format!("{name}: 1 session"),
+        count => format!("{name}: {count} sessions"),
+    };
+    let waiting: Vec<_> = waiting(machine).collect();
+    match waiting.len() {
+        0 => out.push_str("\nNothing waits for you.\n"),
+        1 => out.push_str(", 1 waits for an answer: `mph inbox`\n"),
+        count => out.push_str(&format!(", {count} wait for an answer: `mph inbox`\n")),
     }
-    if bots.is_empty() {
-        out.push_str("No bots. Create one with `mph bot new <name> <engine>`.\n");
-    } else {
-        let busy: Vec<&str> = bots
-            .iter()
-            .filter(|b| b.busy)
-            .map(|b| b.name.as_str())
-            .collect();
-        out.push_str(&plural(bots.len(), "bot", "bots"));
-        if !busy.is_empty() {
-            out.push_str(&format!(", {} busy: {}", busy.len(), busy.join(", ")));
-        }
-        out.push('\n');
-    }
-    if !approvals.is_empty() {
-        needs_you = true;
-        out.push_str(&format!(
-            "{} for approval: `mph approvals`, then `mph approve <id>` or `mph deny <id>`\n",
-            plural(approvals.len(), "request waits", "requests wait")
-        ));
-        for a in approvals {
-            let who = a.bot.as_deref().unwrap_or("a device");
-            out.push_str(&format!("  #{} {who}: {}\n", a.id, a.title));
-        }
-    }
-    if !needs_you {
-        out.push_str("Nothing waits for you.\n");
+    for s in waiting {
+        out.push_str(&format!("  {} {} ({})\n", s.id, agent(s), s.name));
     }
     out
 }
 
 fn session(s: &Session) -> Value {
     json!({
-        "session": s.pane_id,
+        "session": s.id,
         "agent": s.agent,
-        "workspace": s.workspace,
+        "name": s.name,
         "title": s.title,
         "status": s.status,
         "cwd": s.cwd,
+        "repo": s.repo,
+        "branch": s.branch,
     })
-}
-
-fn bot(b: &Bot) -> Value {
-    let routines: Vec<Value> = b
-        .routines
-        .iter()
-        .map(|r| {
-            json!({
-                "name": r.name,
-                "schedule": r.schedule(),
-                "what": r.what,
-                "report": r.report,
-            })
-        })
-        .collect();
-    json!({
-        "name": b.name,
-        "title": b.title,
-        "engine": b.engine,
-        "model": b.model,
-        "cwd": b.cwd,
-        "busy": b.busy,
-        "routines": routines,
-    })
-}
-
-fn approval(a: &Approval) -> Value {
-    json!({ "id": a.id, "bot": a.bot, "title": a.title, "detail": a.detail })
 }
 
 /// A session with the end of its terminal, `screen`, or with `error` when
 /// it could not be read: `mph read --json`, and each of `mph inbox --json`.
 pub fn screen(s: &Session, screen: Result<&str, &str>) -> Value {
-    let (screen, error) = match screen {
-        Ok(text) => (Some(text), None),
-        Err(why) => (None, Some(why)),
-    };
     let mut value = session(s);
-    value["screen"] = json!(screen);
-    value["error"] = json!(error);
+    value["screen"] = json!(screen.ok());
+    value["error"] = json!(screen.err());
     value
 }
 
@@ -150,196 +79,84 @@ pub fn inbox_json(machine: &Machine, screens: &[(&Session, Result<String, String
         .iter()
         .map(|(s, read)| screen(s, read.as_deref().map_err(String::as_str)))
         .collect();
-    json!({
-        "machine": machine.name,
-        "herdr": machine.online,
-        "waiting": waiting,
-    })
+    json!({ "machine": machine.name, "waiting": waiting })
 }
 
 /// A notice as `mph notify --json` and each line of `mph notices --json`
 /// print it.
-pub fn notice_json(id: u64, bot: Option<&str>, title: &str, body: &str) -> Value {
-    json!({ "notice": { "id": id, "bot": bot, "title": title, "body": body } })
+pub fn notice_json(id: u64, session: Option<&str>, title: &str, body: &str) -> Value {
+    json!({ "notice": { "id": id, "session": session, "title": title, "body": body } })
 }
 
 /// `mph sessions --json`
 pub fn sessions_json(machine: &Machine) -> Value {
     let sessions: Vec<Value> = machine.sessions.iter().map(session).collect();
-    json!({
-        "machine": machine.name,
-        "herdr": machine.online,
-        "sessions": sessions,
-    })
+    json!({ "machine": machine.name, "sessions": sessions })
 }
 
-/// `mph bots --json`
-pub fn bots_json(bots: &[Bot]) -> Value {
-    json!({ "bots": bots.iter().map(bot).collect::<Vec<_>>() })
-}
-
-/// `mph approvals --json`
-pub fn approvals_json(approvals: &[Approval]) -> Value {
-    json!({ "approvals": approvals.iter().map(approval).collect::<Vec<_>>() })
-}
-
-fn json(machine: &Machine, bots: &[Bot], approvals: &[Approval]) -> Value {
+fn json(machine: &Machine) -> Value {
     let waiting: Vec<Value> = waiting(machine).map(session).collect();
-    let busy: Vec<&str> = bots
-        .iter()
-        .filter(|b| b.busy)
-        .map(|b| b.name.as_str())
-        .collect();
-    let approvals: Vec<Value> = approvals.iter().map(approval).collect();
     json!({
         "machine": machine.name,
-        "herdr": machine.online,
         "sessions": machine.sessions.len(),
-        "bots": bots.len(),
-        "busy": busy,
-        "needs_you": !waiting.is_empty() || !approvals.is_empty(),
+        "needs_you": !waiting.is_empty(),
         "waiting": waiting,
-        "approvals": approvals,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use mphant_protocol::Session;
-
     use super::*;
 
-    fn session(pane: &str, agent: &str, status: &str) -> Session {
-        serde_json::from_value(json!({
-            "id": format!("id-{pane}"),
-            "pane_id": pane,
-            "workspace": "web",
-            "agent": agent,
-            "status": status,
-            "title": null,
-            "cwd": null,
-        }))
-        .unwrap()
-    }
-
-    fn bot(name: &str, busy: bool) -> Bot {
-        serde_json::from_value(json!({
-            "name": name,
-            "title": name,
-            "engine": "opencode",
-            "model": null,
-            "cwd": null,
-            "busy": busy,
-            "routines": [],
-        }))
-        .unwrap()
-    }
-
-    fn approval(id: u64, bot: Option<&str>, title: &str) -> Approval {
-        serde_json::from_value(json!({ "id": id, "bot": bot, "title": title, "detail": "{}" }))
-            .unwrap()
-    }
-
-    fn machine(online: bool, sessions: Vec<Session>) -> Machine {
+    fn machine(sessions: Value) -> Machine {
         Machine {
             name: "testbox".into(),
-            online,
-            sessions,
+            sessions: serde_json::from_value(sessions).unwrap(),
         }
     }
 
     #[test]
-    fn waiting_sessions_and_approvals_are_listed_with_what_answers_them() {
-        let machine = machine(
-            true,
-            vec![
-                session("w1:p1", "codex", "working"),
-                session("w1:p2", "claude", "blocked"),
-            ],
-        );
-        let bots = [bot("pal", true), bot("scout", false)];
-        let approvals = [
-            approval(4, Some("pal"), "mail: send_mail"),
-            approval(5, None, "rm -rf build"),
-        ];
+    fn waiting_sessions_are_listed_with_what_shows_them() {
+        let machine = machine(json!([
+            { "id": "1", "name": "api", "status": "working" },
+            { "id": "4", "agent": "claude", "name": "web", "status": "blocked", "branch": "main" },
+        ]));
         assert_eq!(
-            text(&machine, &bots, &approvals),
-            "testbox: 2 sessions, 1 waits for an answer: `mph inbox`\n  \
-             w1:p2 claude (web)\n\
-             2 bots, 1 busy: pal\n\
-             2 requests wait for approval: `mph approvals`, then `mph approve <id>` or `mph deny <id>`\n  \
-             #4 pal: mail: send_mail\n  \
-             #5 a device: rm -rf build\n",
+            text(&machine),
+            "testbox: 2 sessions, 1 waits for an answer: `mph inbox`\n  4 claude (web)\n",
         );
-        let summary = json(&machine, &bots, &approvals);
-        assert_eq!(summary["needs_you"], true);
-        assert_eq!(summary["sessions"], 2);
-        assert_eq!(summary["waiting"][0]["session"], "w1:p2");
-        assert_eq!(summary["busy"], json!(["pal"]));
+        let summary = json(&machine);
         assert_eq!(
-            summary["approvals"][1],
-            json!({ "id": 5, "bot": null, "title": "rm -rf build", "detail": "{}" })
-        );
-        assert_eq!(
-            summary["waiting"][0],
+            summary,
             json!({
-                "session": "w1:p2",
-                "agent": "claude",
-                "workspace": "web",
-                "title": null,
-                "status": "blocked",
-                "cwd": null,
+                "machine": "testbox",
+                "sessions": 2,
+                "needs_you": true,
+                "waiting": [{
+                    "session": "4",
+                    "agent": "claude",
+                    "name": "web",
+                    "title": null,
+                    "status": "blocked",
+                    "cwd": null,
+                    "repo": null,
+                    "branch": "main",
+                }],
             })
         );
-        // The lists print each the same as the summary does.
-        assert_eq!(
-            sessions_json(&machine)["sessions"][1],
-            summary["waiting"][0]
-        );
-        assert_eq!(
-            approvals_json(&approvals)["approvals"],
-            summary["approvals"]
-        );
-        assert_eq!(
-            bots_json(&bots)["bots"][0],
-            json!({
-                "name": "pal",
-                "title": "pal",
-                "engine": "opencode",
-                "model": null,
-                "cwd": null,
-                "busy": true,
-                "routines": [],
-            })
-        );
+        // The list prints each the same as the summary does; a shell has no
+        // agent.
+        let listed = sessions_json(&machine);
+        assert_eq!(listed["sessions"][1], summary["waiting"][0]);
+        assert_eq!(listed["sessions"][0]["agent"], Value::Null);
     }
 
     #[test]
-    fn an_unreadable_screen_says_why_beside_the_session() {
-        let blocked = session("w1:p2", "claude", "blocked");
-        let machine = machine(true, vec![blocked.clone()]);
-        let inbox = inbox_json(&machine, &[(&blocked, Err("pane is gone".into()))]);
-        let mut expected = sessions_json(&machine)["sessions"][0].clone();
-        expected["screen"] = Value::Null;
-        expected["error"] = json!("pane is gone");
+    fn a_quiet_hub_says_so() {
         assert_eq!(
-            inbox,
-            json!({ "machine": "testbox", "herdr": true, "waiting": [expected] })
+            text(&machine(json!([]))),
+            "testbox: no sessions. Start one with `mph new`.\nNothing waits for you.\n",
         );
-    }
-
-    #[test]
-    fn a_quiet_hub_says_nothing_waits() {
-        let machine = machine(false, Vec::new());
-        assert_eq!(
-            text(&machine, &[], &[]),
-            "testbox: herdr is not running, so no sessions\n\
-             No bots. Create one with `mph bot new <name> <engine>`.\n\
-             Nothing waits for you.\n",
-        );
-        let summary = json(&machine, &[], &[]);
-        assert_eq!(summary["herdr"], false);
-        assert_eq!(summary["needs_you"], false);
-        assert_eq!(summary["waiting"], json!([]));
+        assert_eq!(json(&machine(json!([])))["needs_you"], false);
     }
 }

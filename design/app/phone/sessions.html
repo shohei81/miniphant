@@ -1,0 +1,35 @@
+{{part:status}}
+<div class="top">
+  <div class="cap seg"><span class="on">{{message-square:20}}</span><span>{{server:20}}</span></div><span></span>
+  <div class="cap"><span>{{plus:22}}</span><span>{{settings:22}}</span></div>
+</div>
+<div class="body" data-scrolls>
+  <div class="field">{{search:18}}Search</div>
+  <div class="filter"><span class="on">All</span><span>Waiting</span><span>Working</span><span>Finished</span><span
+      style="margin-left:auto;padding:0 10px">{{server}}{{chevron-down:14}}</span></div>
+  <div class="sec" style="padding-top:14px"><b>Needs you</b>2</div>
+  <div class="panel ask" style="gap:10px;padding:14px 16px">
+    <div class="src">{{@codex:16}}<b>api</b><span>mac-mini · 2 min</span></div>
+    <div class="title"><span class="att">{{shield:20}}</span>Run this command?</div>
+    <div class="well mono">rm -rf target/ &amp;&amp; cargo build</div>
+    <div class="btns" style="gap:6px">
+      <div style="height:44px" class="btn primary">Yes, proceed</div>
+      <div style="height:44px" class="btn">Yes, and don't ask again for this</div>
+      <div style="height:44px" class="btn danger">No, tell it what to do instead</div>
+    </div>
+  </div>
+  <div class="panel h" style="margin-top:8px;padding:0 14px 0 16px;height:52px;gap:8px">{{@omp:16}}<b
+      style="font-weight:600">請求書</b><span class="grow cut fg2" style="font-size:14px">Where should the invoices…</span><span
+      class="fg3">{{chevron-down:18}}</span></div>
+  <div class="sec">{{laptop}}mac-mini</div>
+  <div class="session">
+    <div class="tile">{{@claude:20}}</div>
+    <div class="grow"><b>miniphant</b><small class="cut">Running the hub's tests</small></div><i class="spin"></i>
+  </div>
+  <div class="sec">{{server}}studio</div>
+  <div class="session">
+    <div class="tile">{{@gemini:20}}</div>
+    <div class="grow"><b>train-run-17</b><small class="cut">Loss curves are drawn</small></div><i class="dot"></i>
+  </div>
+</div>
+{{part:bottom}}

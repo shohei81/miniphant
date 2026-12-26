@@ -1,14 +1,47 @@
-//! The hub on this computer, as far as the app deals with it: pairing this
-//! app and a phone with it, and listing and revoking its devices, through
-//! its own `mphd` command; inside a Flatpak, the host's.
+//! The hub on this computer, as far as the app deals with it other than over
+//! its connection: being let in, and the relay it uses, through its own `mphd`
+//! command; inside a Flatpak, the host's.
 
-use std::path::{Path, PathBuf};
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::Stdio;
 
-use crate::host;
+use mphant_protocol::login::Login;
+use serde::Deserialize;
 
-pub struct Device {
-    pub name: String,
-    pub control: bool,
+use crate::l10n::tr;
+use crate::{host, hub};
+
+/// Which relay a hub uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Choice {
+    Public,
+    Own,
+    Off,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Relay {
+    #[serde(rename = "relay")]
+    pub choice: Choice,
+    /// Of one's own.
+    pub url: Option<String>,
+    /// It has a token.
+    #[serde(default)]
+    pub token: bool,
+    /// None while there is nothing to reach the hub for.
+    pub connected: Option<bool>,
+    pub problem: Option<String>,
+}
+
+/// What `mphd join` answers.
+#[derive(Deserialize)]
+struct Joined {
+    login: Option<String>,
+    #[serde(default)]
+    machine: String,
+    problem: Option<String>,
 }
 
 /// `mphd` on this computer, where install.sh or cargo put it.
@@ -16,86 +49,100 @@ pub fn mphd() -> Option<PathBuf> {
     host::find("mphd")
 }
 
-/// The address the hub here wrote when it started listening.
-fn listen() -> Option<String> {
-    if host::sandboxed() {
-        let output = host::command(Path::new("sh"))
-            .args(["-c", r#"cat "${MPHANT_HOME:-$HOME/.mphant}/listen""#])
-            .output()
-            .ok()?;
-        return output
-            .status
-            .success()
-            .then(|| String::from_utf8_lossy(&output.stdout).into_owned());
-    }
-    let home = std::env::var_os("MPHANT_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| gtk::glib::home_dir().join(".mphant"));
-    std::fs::read_to_string(home.join("listen")).ok()
-}
-
-/// Where the hub here listens, as this computer reaches it: an address on
-/// every interface is reached on the loopback one.
-pub fn address() -> Option<String> {
-    let listen = listen()?;
-    let listen = listen.trim();
-    let port = listen.rsplit(':').next()?;
-    if listen.starts_with("0.0.0.0:") || listen.starts_with("[::]:") {
-        Some(format!("127.0.0.1:{port}"))
-    } else {
-        Some(listen.to_owned())
-    }
-}
-
-fn run(args: &[&str]) -> Result<String, String> {
-    let mphd = mphd().ok_or("mphd is not installed on this computer.")?;
-    let output = host::command(&mphd)
+/// Runs `mphd`, with `input` on its standard input. Its answer, and whether it
+/// did what it was asked to.
+fn run(args: &[&str], input: &str) -> Result<(String, Result<(), String>), String> {
+    let failed = |e: std::io::Error| {
+        tr(
+            format!("Cannot run mphd: {e}"),
+            format!("mphdを実行できません: {e}"),
+        )
+    };
+    let mphd = mphd().ok_or_else(|| {
+        tr(
+            "mphd is not installed on this computer.",
+            "このパソコンにmphdがインストールされていません。",
+        )
+    })?;
+    let mut child = host::command(&mphd)
         .args(args)
-        .output()
-        .map_err(|e| format!("Cannot run mphd: {e}"))?;
-    if !output.status.success() {
-        let said = String::from_utf8_lossy(&output.stderr);
-        return Err(crate::hub::sentence(
-            said.trim().trim_start_matches("Error: "),
-        ));
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(failed)?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // One that does not read it says why itself.
+        let _ = stdin.write_all(input.as_bytes());
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    let output = child.wait_with_output().map_err(failed)?;
+    let said = String::from_utf8_lossy(&output.stderr);
+    let done = output
+        .status
+        .success()
+        .then_some(())
+        .ok_or_else(|| hub::sentence(said.trim().trim_start_matches("Error: ")));
+    Ok((String::from_utf8_lossy(&output.stdout).into_owned(), done))
 }
 
-/// Pairs a device with the hub here, read-only unless it may `control`;
-/// returns its pairing link.
-pub fn pair(name: &str, control: bool, addr: Option<&str>) -> Result<String, String> {
-    let mut args = vec!["pair", name];
-    if !control {
-        args.push("--read-only");
-    }
-    if let Some(addr) = addr {
-        args.extend(["--addr", addr]);
-    }
-    let printed = run(&args)?;
-    printed
-        .lines()
-        .map(str::trim)
-        .find(|line| line.starts_with("mphant://"))
-        .map(str::to_owned)
-        .ok_or_else(|| "mphd printed no pairing link.".to_owned())
+/// The answer among whatever else was printed.
+fn answer<T: for<'de> Deserialize<'de>>(printed: &str) -> Option<T> {
+    let mut lines = printed.lines().rev();
+    lines.find_map(|line| serde_json::from_str(line.trim()).ok())
 }
 
-pub fn devices() -> Result<Vec<Device>, String> {
-    Ok(run(&["devices"])?
-        .lines()
-        .filter_map(|line| {
-            // Then when it was last connected, which this list leaves out.
-            let mut fields = line.split('\t');
-            let (name, access) = (fields.next()?, fields.next()?);
-            Some(Device {
-                name: name.to_owned(),
-                control: access == "control",
-            })
-        })
-        .collect())
+fn unknown() -> String {
+    tr(
+        "The mphd on this computer gave another answer. Update it.",
+        "このパソコンのmphdの答えを読めません。mphdを更新してください。",
+    )
+    .to_owned()
 }
 
-pub fn revoke(name: &str) -> Result<(), String> {
-    run(&["revoke", name]).map(|_| ())
+/// Has the hub here let this app in as `name`; starts it if need be. The
+/// login, and what the hub calls the machine.
+pub fn join(name: &str) -> Result<(Login, String), String> {
+    let (printed, done) = run(&["join", "--name", name, "--kind", "computer"], "")?;
+    let Some(joined) = answer::<Joined>(&printed) else {
+        return Err(done.err().unwrap_or_else(unknown));
+    };
+    if let Some(problem) = joined.problem {
+        return Err(hub::sentence(&problem));
+    }
+    let login = joined.login.and_then(|login| login.parse().ok());
+    Ok((login.ok_or_else(unknown)?, joined.machine))
+}
+
+pub fn relay() -> Result<Relay, String> {
+    let (printed, done) = run(&["relay", "status", "--json"], "")?;
+    done?;
+    answer(&printed).ok_or_else(unknown)
+}
+
+/// Has the hub use the relay at `url`, one's own, or what `choice` says.
+pub fn set_relay(choice: Choice, url: &str, token: &str) -> Result<(), String> {
+    let done = match choice {
+        Choice::Public => run(&["relay", "public"], ""),
+        Choice::Off => run(&["relay", "off"], ""),
+        Choice::Own if token.is_empty() => run(&["relay", url], ""),
+        // Not among the arguments, which every user of the machine can see.
+        Choice::Own => run(&["relay", url, "--token-stdin"], &format!("{token}\n")),
+    };
+    done?.1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_is_found_among_other_words() {
+        let printed = r#"Welcome
+{"relay":"own","url":"https://relay.example.org","token":true,"connected":null,"problem":null}
+"#;
+        let relay: Relay = answer(printed).unwrap();
+        assert_eq!(relay.choice, Choice::Own);
+        assert!(relay.token && relay.connected.is_none());
+        assert!(answer::<Relay>("No relay.").is_none());
+    }
 }

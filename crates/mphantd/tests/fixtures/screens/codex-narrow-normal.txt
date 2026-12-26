@@ -1,0 +1,31 @@
+# codex-cli 0.178.0: Normal mode, with text
+reads Normal, input 19-23
+holds [null,{"text":"hello","about":["scripted default"]}]
+cursor 20 6 default
+alternate true
+title work
+---
+
+  >_ OpenAI Codex (v0.178.0)
+     /private/tmp/mph-ht/work
+
+
+                   ⣀⣀⣀⣀⡀
+                ⢠⣶⣿⣿⠿⠿⣿⣿⣶⣶⣶⣶⣦⣄
+               ⣠⣿⣿⠋⣀⣤⣾⣿⡿⠛⣉⠉⠛⢿⣿⣷⡀
+            ⢀⣴⣿⣿⣿⡇⢸⣿⡿⢋⣡⣴⣾⣿⣿⣶⣤⣹⣿⣷
+            ⣾⣿⠟⢹⣿⡇⢸⣿⣷⣿⣿⣿⣿⣤⣉⠛⠿⣿⣿⣿⡀
+           ⠸⣿⣿ ⢸⣿⣇⢸⣿⡏⠁ ⠈⢹⣿⣿⣷⣦⣌⠻⣿⣷⡀
+            ⢿⣿⣧⡘⠻⢿⣿⣿⣇⡀ ⢀⣸⣿⡇⠙⣿⣿ ⢻⣿⡇
+             ⣻⣿⣿⣷⣤⣉⠛⣿⣿⣿⣿⣿⣿⡇ ⣿⣿⣠⣿⣿⠇
+             ⢹⣿⣯⠙⠿⣿⣿⣿⠟⠋⣁⣼⣿⡇⢀⣿⣿⣿⡿⠋
+             ⠈⢿⣿⣷⣤⣀⣉⣤⣶⣿⣿⠿⠛⢁⣼⣿⡟⠉
+               ⠙⠛⠿⠿⠿⢿⣿⣿⣶⣤⣶⣿⣿⠟
+                     ⠈⠙⠛⠛⠛⠋
+
+
+
+› hello
+
+  scripted default · /private/tmp/mph-ht/work
+                                      NORMAL

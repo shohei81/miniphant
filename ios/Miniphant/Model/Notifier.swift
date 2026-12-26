@@ -1,3 +1,4 @@
+import MphantFFI
 import NotificationRules
 import UIKit
 import UserNotifications
@@ -7,17 +8,29 @@ import UserNotifications
 ///
 /// Local only: they are posted by this process from what its hub
 /// connections report, so they come while the app runs, in front or for the
-/// short while iOS keeps it running behind another app. Notifications while
-/// it is suspended need push through APNs: docs/relay.md, Push notifications.
+/// short while iOS keeps it running behind another app. There is no push for
+/// when it is suspended: docs/design.md, Notifications.
 @MainActor
 final class Notifier: NSObject {
+    /// One notification, replacing any earlier one with its `id`.
+    struct Note {
+        var id: String
+        var title: String
+        var subtitle = ""
+        var body: String
+        var target: NotificationTarget?
+        /// Without a sound: it was shown before.
+        var quiet = false
+        /// What it can be answered to, with the agent's own answers.
+        var question: Question?
+    }
+
     enum Response: Equatable {
         /// Tapped: what it is about comes up.
         case open
-        /// Allow or Deny on an approval.
-        case decide(allow: Bool)
-        /// One of the keys on a waiting session.
-        case answer(key: String)
+        /// One of the answers on a waiting session, by its place among the
+        /// question's, with the user's own words where it takes some.
+        case answer(index: Int, words: String?)
     }
 
     var onRespond: ((String, NotificationTarget?, Response) -> Void)?
@@ -25,30 +38,13 @@ final class Notifier: NSObject {
     var isInFront: ((NotificationTarget) -> Bool)?
 
     private let center = UNUserNotificationCenter.current()
+    /// The answers of each notification that shows: iOS knows actions by
+    /// category, so that every question has one of its own.
+    private var categories: [String: UNNotificationCategory] = [:]
 
     override init() {
         super.init()
         center.delegate = self
-        center.setNotificationCategories([
-            UNNotificationCategory(
-                identifier: Category.decide,
-                actions: [
-                    // Allowing from the lock screen needs the phone unlocked.
-                    UNNotificationAction(
-                        identifier: Action.allow, title: "Allow",
-                        options: .authenticationRequired),
-                    UNNotificationAction(
-                        identifier: Action.deny, title: "Deny", options: .destructive),
-                ],
-                intentIdentifiers: []),
-            UNNotificationCategory(
-                identifier: Category.answer,
-                actions: NotificationPlanner.answerKeys.map {
-                    UNNotificationAction(
-                        identifier: Action.key + $0, title: $0, options: .authenticationRequired)
-                },
-                intentIdentifiers: []),
-        ])
     }
 
     func requestAuthorization() async {
@@ -59,7 +55,7 @@ final class Notifier: NSObject {
         await center.notificationSettings().authorizationStatus
     }
 
-    func post(_ note: PlannedNotification) {
+    func post(_ note: Note) {
         let content = UNMutableNotificationContent()
         content.title = note.title
         content.subtitle = note.subtitle
@@ -71,10 +67,10 @@ final class Notifier: NSObject {
         if let machine = content.userInfo[Key.machine] as? String {
             content.threadIdentifier = machine
         }
-        switch note.actions {
-        case .decide: content.categoryIdentifier = Category.decide
-        case .answer: content.categoryIdentifier = Category.answer
-        case .none: break
+        if let question = note.question, !question.choices.isEmpty {
+            categories[note.id] = Self.category(note.id, question)
+            content.categoryIdentifier = note.id
+            center.setNotificationCategories(Set(categories.values))
         }
         center.add(UNNotificationRequest(identifier: note.id, content: content, trigger: nil))
     }
@@ -82,67 +78,62 @@ final class Notifier: NSObject {
     func withdraw(_ ids: [String]) {
         guard !ids.isEmpty else { return }
         center.removeDeliveredNotifications(withIdentifiers: ids)
+        ids.forEach { categories[$0] = nil }
     }
 
     func setBadge(_ count: Int) {
         center.setBadgeCount(count)
     }
 
-    private enum Category {
-        static let decide = "approval"
-        static let answer = "waiting"
+    /// The question's answers as buttons, in the order the card has them;
+    /// iOS shows four at most.
+    static func category(_ id: String, _ question: Question) -> UNNotificationCategory {
+        let ordered = question.kind == .approval ? question.buttons : question.choices
+        let actions = ordered.prefix(4).compactMap { choice -> UNNotificationAction? in
+            guard let index = question.choices.firstIndex(of: choice) else { return nil }
+            var options: UNNotificationActionOptions = .authenticationRequired
+            if choice.kind == .deny { options.insert(.destructive) }
+            let action = Action.answer + String(index)
+            // A refusal needs no reason here; any other answer in own words does.
+            if choice.writes, choice.kind != .deny {
+                return UNTextInputNotificationAction(
+                    identifier: action, title: choice.name, options: options)
+            }
+            return UNNotificationAction(identifier: action, title: choice.name, options: options)
+        }
+        return UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [])
     }
 
     private enum Action {
-        static let allow = "allow"
-        static let deny = "deny"
-        /// Followed by the key.
-        static let key = "key."
+        /// Followed by the answer's place.
+        static let answer = "answer."
     }
 
     enum Key {
         static let machine = "machine"
         static let session = "session"
-        static let bot = "bot"
-        static let approval = "approval"
     }
 
     static func userInfo(for target: NotificationTarget?) -> [String: String] {
         switch target {
         case .session(let machine, let session):
             [Key.machine: machine.uuidString, Key.session: session]
-        case .bot(let machine, let bot): [Key.machine: machine.uuidString, Key.bot: bot]
-        case .approval(let machine, let id):
-            [Key.machine: machine.uuidString, Key.approval: String(id)]
         case nil: [:]
         }
     }
 
     nonisolated static func target(of info: [AnyHashable: Any]) -> NotificationTarget? {
-        guard let machine = (info[Key.machine] as? String).flatMap(UUID.init(uuidString:)) else {
-            return nil
-        }
-        if let session = info[Key.session] as? String {
-            return .session(machine: machine, session: session)
-        }
-        if let bot = info[Key.bot] as? String {
-            return .bot(machine: machine, bot: bot)
-        }
-        if let id = (info[Key.approval] as? String).flatMap(UInt64.init) {
-            return .approval(machine: machine, id: id)
-        }
-        return nil
+        guard let machine = (info[Key.machine] as? String).flatMap(UUID.init(uuidString:)),
+            let session = info[Key.session] as? String
+        else { return nil }
+        return .session(machine: machine, session: session)
     }
 
-    private nonisolated static func response(to action: String) -> Response? {
-        switch action {
-        case UNNotificationDefaultActionIdentifier: .open
-        case Action.allow: .decide(allow: true)
-        case Action.deny: .decide(allow: false)
-        case _ where action.hasPrefix(Action.key):
-            .answer(key: String(action.dropFirst(Action.key.count)))
-        default: nil
-        }
+    nonisolated static func response(to action: String, words: String?) -> Response? {
+        if action == UNNotificationDefaultActionIdentifier { return .open }
+        guard action.hasPrefix(Action.answer), let index = Int(action.dropFirst(Action.answer.count))
+        else { return nil }
+        return .answer(index: index, words: words)
     }
 }
 
@@ -165,7 +156,8 @@ extension Notifier: UNUserNotificationCenterDelegate {
     ) async {
         let target = Self.target(of: response.notification.request.content.userInfo)
         let id = response.notification.request.identifier
-        guard let answer = Self.response(to: response.actionIdentifier) else { return }
+        let words = (response as? UNTextInputNotificationResponse)?.userText
+        guard let answer = Self.response(to: response.actionIdentifier, words: words) else { return }
         await MainActor.run { onRespond?(id, target, answer) }
     }
 }

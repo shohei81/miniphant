@@ -1,0 +1,39 @@
+# omp 19.8.14: writes an answer that is longer than the screen
+reads Insert, input 28-29
+holds [null,{"about":["Scripted","0.0%"],"activity":"Working… 6s"}]
+cursor 29 3 bar
+alternate false
+title π ⠙ Short title
+bands
+writes 1-25
+---
+
+ Line 9 of it.
+
+ Line 10 of it.
+
+ Line 11 of it.
+
+ Line 12 of it.
+
+ Line 13 of it.
+
+ Line 14 of it.
+
+ Line 15 of it.
+
+ Line 16 of it.
+
+ Line 17 of it.
+
+ Line 18 of it.
+
+ Line 19 of it.
+
+ Line 20 of it.
+
+ Line 21
+
+  ⎋ Working…                                                                             Short title
+ ⠙ 6s > INSERT > ◒ Scripted > 🗑️ mph-ht/work > ⑂ main ?3 ▶─0.0%───────────────────────╎──┃─────200K─
+╰─

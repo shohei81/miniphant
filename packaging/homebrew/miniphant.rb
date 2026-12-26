@@ -10,7 +10,7 @@
 # packaging/homebrew/fill.sh fills in `url` and `sha256` and the result is
 # attached to the release, to be copied into the tap (docs/releasing.md).
 class Miniphant < Formula
-  desc "Hub and command-line client for Miniphant bots and coding sessions"
+  desc "Hub and command-line client for coding agents on your own machines"
   homepage "https://github.com/shohei81/miniphant"
   url "https://github.com/shohei81/miniphant/releases/download/v0.0.1/miniphant-0.0.1.tar.gz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
@@ -26,13 +26,13 @@ class Miniphant < Formula
 
   def caveats
     <<~EOS
-      The hub keeps its bots, devices and identity in ~/.mphant and listens
-      on 127.0.0.1:4747. For a phone or another machine to reach it, have it
-      listen on an address they can reach (a Tailscale address is the simple
-      way): set MPHANT_LISTEN in the service, or run it by hand:
-        MPHANT_LISTEN=100.64.0.7:4747 mphd
-      Then pair a device with the address in its link:
-        mphd pair phone --addr 100.64.0.7:4747
+      The hub keeps its devices and identity in ~/.mphant. Once it runs, show a
+      code that connects a phone or another computer with:
+        mphd pair
+
+      Sessions go on while the hub is restarted or upgraded. Before
+      uninstalling, end them with:
+        mphd terminals stop
     EOS
   end
 
@@ -45,10 +45,17 @@ class Miniphant < Formula
 
   test do
     ENV["MPHANT_HOME"] = (testpath/"hub").to_s
-    ENV["MPHANT_VAULT"] = "file"
-    link = shell_output("#{bin}/mphd pair test --addr 127.0.0.1:4747 2>/dev/null")
-    assert_match %r{\Amphant://127\.0\.0\.1:4747/}, link
-    assert_equal "test\tcontrol\n", shell_output("#{bin}/mphd devices")
+    ENV["MPHANT_LISTEN"] = free_port.to_s
+    hub = spawn bin/"mphd"
+    begin
+      sleep 1 until File.exist?(testpath/"hub/listen")
+      assert_match "\"login\":", shell_output("#{bin}/mphd join --name test")
+      assert_match(/\Atest\tcontrol\t/, shell_output("#{bin}/mphd devices"))
+    ensure
+      Process.kill "TERM", hub
+      Process.wait hub
+      system bin/"mphd", "terminals", "stop", "--yes"
+    end
     assert_match "not logged in", shell_output("#{bin}/mph sessions 2>&1", 1)
   end
 end

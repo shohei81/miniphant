@@ -1,0 +1,37 @@
+# Claude Code 2.1.354: the settings of /config
+reads Plain, input 5-28 dialog
+holds [null,null]
+cursor 8 4 default hidden
+alternate false
+title ✳ Claude Code
+---
+⏺ Declined to answer Claude's questions:
+  ⎿  · Which database? (Postgres / SQLite)
+
+❯ /config
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Settings  Status   Config   Usage   Stats
+
+  ⌕ Search settings…
+
+  ❯ Auto-compact                                on
+    Auto-compact window                         auto ›
+    Idle compaction                             on
+    Continue automatically at usage limit       on
+    Switch models when a message is flagged     Switch automatically ›
+    Show tips                                   on
+    Reduce motion                               off
+    Thinking mode                               on
+    Session recap                               on
+    Rewind code (checkpoints)                   on
+    Dynamic workflows                           on
+    Ultracode keyword trigger                   on
+    Dynamic workflow size                       medium (default)
+    Verbose output                              off
+    Terminal progress bar                       on
+    Show turn duration                          on
+    ↓ 24 more
+
+  ↓ to navigate · ↑ to switch tabs · esc to go back
+

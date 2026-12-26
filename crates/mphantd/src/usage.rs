@@ -63,8 +63,8 @@ fn window(
 }
 
 fn unix(text: &str) -> Option<u64> {
-    let time = chrono::DateTime::parse_from_rfc3339(text).ok()?;
-    u64::try_from(time.timestamp()).ok()
+    let time: jiff::Timestamp = text.parse().ok()?;
+    u64::try_from(time.as_second()).ok()
 }
 
 #[derive(Deserialize)]

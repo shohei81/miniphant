@@ -23,8 +23,6 @@ notarized, and the APK is signed with the debug key and named
    - `linux/Cargo.toml`\*; `cargo check --manifest-path linux/Cargo.toml`
      updates `linux/Cargo.lock`. Only the app's own version changes in it,
      so `linux/cargo-sources.json` stays as it is.
-   - `relay/package.json`\* and `relay/package-lock.json`
-     (`npm version <version> --no-git-tag-version` in `relay/`).
    - `ios/project.yml` (`MARKETING_VERSION`)\*.
    - `linux/data/dev.miniphant.Miniphant.metainfo.xml`: a new
      `<release version="<version>" date="YYYY-MM-DD"/>` first in
@@ -39,12 +37,17 @@ notarized, and the APK is signed with the debug key and named
 2. **What changed.** There is no changelog file: the release's notes are
    GitHub's generated list of commits, edited into a few lines on what a
    user notices, and the metainfo `<release>` entry is what Linux software
-   centres show. If signing changed, update the Status section of
+   centres show. A release that raises `OLDEST_HUB` in
+   `crates/mphant-protocol` says first that hub and apps are updated
+   together; the first one after 0.1 also carries
+   [upgrading.md](upgrading.md). If signing changed, update the Status section of
    `README.md` and the cask's caveats (below).
 3. **Dry run.** With the bump committed: `packaging/release-all.sh --dry-run
    <version>`. It lists everything that would stop a release (a dirty tree,
    a version not bumped, an existing tag, missing tools), runs `just check`,
-   makes the cheap files in `dist/<version>` and checks them.
+   makes the cheap files in `dist/<version>` and checks them. `just check`
+   covers the workspace and all four apps, and stops at the first
+   that fails; [Tools](#tools) says what it needs.
 4. **Build.** With the signing variables of [the Mac](#the-mac-developer-id)
    in the environment and the [Android key](#the-android-release-key) in
    `~/.gradle/gradle.properties`:
@@ -64,7 +67,7 @@ notarized, and the APK is signed with the debug key and named
 5. **Verify.** `release-all.sh` ends with `packaging/verify-release.sh
    <version> dist/<version>`, which can be run again on its own: every file
    there and nothing else, the checksums, the disk image (version,
-   signatures, the hardened runtime, the microphone entitlement, and for a
+   signatures, the hardened runtime, no entitlements, and for a
    Developer ID build the stapled tickets and Gatekeeper's verdict), the
    archives' contents, architectures and glibc floor, the APK's signature,
    version and native libraries, the formula and cask. It fails on a
@@ -95,7 +98,7 @@ notarized, and the APK is signed with the debug key and named
    git -C /tmp/homebrew-tap push
    ```
 
-8. **The landing page.** `site/build.sh` (ImageMagick and qrencode) makes
+8. **The landing page.** `site/build.sh` (qrencode) makes
    what the `gh-pages` branch holds, `install.sh` included, so the installer
    users pipe into `sh` changes with the release:
 
@@ -111,7 +114,7 @@ notarized, and the APK is signed with the debug key and named
 9. **Smoke install**, from what was published:
    - The installer in a throwaway home, which touches neither the user's
      hub nor their app nor their Keychain:
-     `HOME=$(mktemp -d) sh -c 'curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh -s -- --version v<version> --app-dir "$HOME/Applications" --listen 127.0.0.1:4799 --vault file'`,
+     `HOME=$(mktemp -d) sh -c 'curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh -s -- --version v<version> --app-dir "$HOME/Applications" --no-service'`,
      then open the copied app once: a notarized one opens without
      Gatekeeper's question.
    - `brew install shohei81/tap/miniphant && brew test miniphant`, and
@@ -130,6 +133,18 @@ notarized, and the APK is signed with the debug key and named
 `x86_64-linux-android`, `cargo-ndk`, `cargo-zigbuild` and `zig`, Docker
 (running), a JDK 17 or later (it uses Homebrew's `openjdk@21` when
 `JAVA_HOME` is unset), and an Android SDK with an NDK and build tools.
+
+`just check`, by itself, needs less: a Mac with the Command Line Tools and
+`jq`, Rust, Python 3, a JDK 17 or later and an
+Android SDK, without an NDK, and Docker Desktop for the Linux app, which it
+starts when no Docker answers and then stops again. It needs no Xcode: the iOS
+app is type-checked and its unit tests run in a Mac Catalyst process, which
+does not replace `just ios`. On Linux it leaves out the Mac and iOS apps and
+the Swift they share. The tests of SSH need `sshd` and `ssh-keygen`: macOS has
+them, Debian in `openssh-server`. `just advisories`, which needs `cargo-deny` and
+the network, looks for known vulnerabilities in the crates; it is not part of
+the gate, but runs on pull requests and every week, so look at it before a
+release.
 
 ## The owner's one-time steps
 
@@ -183,9 +198,8 @@ notarized, and the APK is signed with the debug key and named
    signed one, since the Keychain knew the old build by its ad-hoc
    signature; after that, signed updates no longer ask.
 
-The app needs one entitlement, the microphone
-(`macos/Resources/Miniphant.entitlements`). The hub, `mph`, libghostty and
-the Rust client core need nothing beyond the hardened runtime's defaults:
+The app, the hub, `mph`, libghostty and the Rust client core need no
+entitlement and nothing beyond the hardened runtime's defaults:
 none of them generate code at run time (no `MAP_JIT`,
 `pthread_jit_write_protect_np` or `dlopen` in their symbol tables), they
 load no unsigned libraries, and every build, ad-hoc ones included, already

@@ -1,0 +1,34 @@
+{{part:status}}
+<div class="top">{{part:back}}
+  <div class="t">
+    <div>{{@omp:16}}請求書</div><small>omp · invoices</small>
+  </div>
+  <div class="cap"><span>{{square-terminal:22}}</span><span>{{ellipsis:22}}</span></div>
+</div>
+<div class="log">
+  <div class="you">Set up the service for the invoices, with tests.</div>
+  <div class="h fg2" style="gap:6px;font-size:14px;line-height:21px"><span class="fg3">{{shield}}</span>Allowed once ·
+    npm install</div>
+  <div class="reply">The routes and the model are clear. One choice decides how the rest is built.</div>
+</div>
+<div class="panel ask" style="margin:0 16px">
+  <div class="title"><span class="fg2">{{message-circle-question:20}}</span>Where should the invoices be kept?</div>
+  <div class="answers">
+    <div><i class="radio on"></i>
+      <div class="grow">
+        <div class="h" style="gap:8px">Postgres<span class="tag">Recommended</span></div><small>Runs on the server already; backups are set up there</small>
+      </div>
+    </div>
+    <div><i class="radio"></i>
+      <div class="grow">SQLite<small>One file beside the service, nothing to run</small></div>
+    </div>
+    <div><i class="radio"></i>
+      <div class="grow">Both, behind one interface<small>SQLite in tests, Postgres in production</small></div>
+    </div>
+    <div><span class="fg2" style="margin-top:1px">{{pencil:20}}</span>
+      <div class="grow">Other…</div>
+    </div>
+  </div>
+  <div class="btn primary">Answer</div>
+</div>
+{{part:bottom}}

@@ -4,8 +4,9 @@
 #   packaging/pack-hub.sh <version> <os>-<arch> <directory with mphd and mph> <output directory>
 #
 # Leaves miniphant-hub-<version>-<os>-<arch>.tar.gz in the output directory:
-# a directory of that name holding mphd, mph, LICENSE and README.md, owned
-# by root, without the `._` files macOS's tar adds for extended attributes.
+# a directory of that name holding mphd, mph, LICENSE, README.md and, for the
+# crates in the programs, THIRD_PARTY_NOTICES.txt; owned by root, without the
+# `._` files macOS's tar adds for extended attributes. Needs cargo and python3.
 set -eu
 
 [ $# -eq 4 ] || {
@@ -23,6 +24,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/$name"
 cp "$bin/mphd" "$bin/mph" "$repo/LICENSE" "$repo/README.md" "$work/$name/"
+"$repo/packaging/notices.py" hub "$2" >"$work/$name/THIRD_PARTY_NOTICES.txt"
 if tar --version 2>/dev/null | grep -q bsdtar; then
     COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs --uid 0 --gid 0 \
         -czf "$out/$name.tar.gz" -C "$work" "$name"

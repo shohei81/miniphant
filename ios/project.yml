@@ -8,6 +8,7 @@ options:
     # Keep in step with IPHONEOS_DEPLOYMENT_TARGET in build-rust.sh.
     iOS: "17.0"
   createIntermediateGroups: true
+  developmentLanguage: en
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -21,6 +22,10 @@ settings:
     SWIFT_INCLUDE_PATHS: $(SRCROOT)/Generated/include
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: YES
+    # Miniphant/Localizable.xcstrings holds the app's strings; Xcode adds
+    # what the code gained to it on a build.
+    LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+    SWIFT_EMIT_LOC_STRINGS: YES
 packages:
   # The rules shared with the Mac app.
   MiniphantShared:
@@ -49,11 +54,6 @@ targets:
       - path: ../apple/Sources/HubSession
     dependencies:
       - target: MphantFFI
-      # Built against, not linked: a static framework would carry its own
-      # copy of the rules into the app, which links them too.
-      - package: MiniphantShared
-        product: ConnectionRules
-        link: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(MPH_BUNDLE_ID).hubsession
@@ -67,22 +67,27 @@ targets:
     dependencies:
       - target: MphantFFI
       - target: HubSession
+      # The client core watches the network with it.
+      - sdk: Network.framework
       - package: MiniphantShared
         product: NotificationRules
       - package: MiniphantShared
-        product: SessionRules
-      - package: MiniphantShared
-        product: LayoutRules
-      - package: MiniphantShared
         product: ConnectionRules
       - package: MiniphantShared
-        product: BotRules
+        product: UsageRules
     info:
       path: Miniphant/Info.plist
       properties:
         CFBundleDisplayName: Miniphant
+        # Lets Settings › Miniphant offer the language by itself.
+        CFBundleLocalizations: [en, ja]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # `mphant://pair/…`, the code of a machine read with the camera app.
+        CFBundleURLTypes:
+          - CFBundleURLName: $(MPH_BUNDLE_ID).pair
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes: [mphant]
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -90,9 +95,12 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSCameraUsageDescription: Miniphant reads a pairing link from the QR code a machine shows.
-        NSLocalNetworkUsageDescription: Miniphant reaches the hub on a machine on this network.
-        # TLS only, which is exempt.
+        # In Japanese in Miniphant/InfoPlist.xcstrings.
+        NSCameraUsageDescription: Miniphant reads the code a machine shows to connect to it, and takes photos you attach to a message.
+        NSFaceIDUsageDescription: Miniphant asks for Face ID to open the app when you lock it.
+        NSLocalNetworkUsageDescription: Miniphant connects directly to your machines that are on the same network.
+        # TLS and SSH, with published algorithms. Whether that is exempt has to
+        # be settled before the app is uploaded anywhere.
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:

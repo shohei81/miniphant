@@ -1,26 +1,23 @@
-//! What the user has seen on one device, told to all of them so their
-//! notifications clear (#33).
+//! Notices, and what the user has seen on one device, told to all of them
+//! so their notifications clear (#33).
 //!
-//! A conversation is seen down to a message when a device reports it was on
-//! screen, scrolled to its end, with the app in front ([`Command::Seen`]).
-//! The mark only grows, is kept in the bot's directory so devices that
-//! connect later hear it, and goes when the conversation starts over. A
-//! notice is seen when a device opened it ([`Command::SeenNotice`]), or,
-//! for a bot's notice, when that bot's conversation was seen after it came.
+//! A notice is seen when a device opened it ([`Command::SeenNotice`]), or,
+//! for one about a session, when that session was on screen after it came
+//! ([`Command::Seen`]).
 //!
 //! [`Command::Seen`]: mphant_protocol::Command::Seen
 //! [`Command::SeenNotice`]: mphant_protocol::Command::SeenNotice
 
 use std::collections::VecDeque;
-use std::fs;
-use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
 use mphant_protocol::ServerMessage;
 
-use crate::devices::Device;
-use crate::{Hub, bots, store};
+use crate::Hub;
+
+const MAX_TITLE: usize = 120;
+const MAX_BODY: usize = 4000;
 
 /// Notices remembered as unseen, and as seen for devices that connect.
 const KEPT_NOTICES: usize = 64;
@@ -28,7 +25,7 @@ const KEPT_NOTICES: usize = 64;
 /// The notices the hub sent, as far as it remembers them.
 pub(crate) struct Notices {
     next: u64,
-    /// Not seen yet, oldest first, each with the bot that sent it.
+    /// Not seen yet, oldest first, each with the session it is about.
     unseen: VecDeque<(u64, Option<String>)>,
     /// Seen, oldest first.
     seen: VecDeque<u64>,
@@ -49,21 +46,21 @@ impl Notices {
     }
 
     /// The id of a notice being sent now.
-    pub(crate) fn issue(&mut self, bot: Option<&str>) -> u64 {
+    fn issue(&mut self, session: Option<String>) -> u64 {
         let id = self.next;
         self.next += 1;
         if self.unseen.len() == KEPT_NOTICES {
             self.unseen.pop_front();
         }
-        self.unseen.push_back((id, bot.map(str::to_owned)));
+        self.unseen.push_back((id, session));
         id
     }
 
     /// Takes the unseen notices `which` picks and returns their ids.
     fn see(&mut self, which: impl Fn(u64, Option<&str>) -> bool) -> Vec<u64> {
         let mut taken = Vec::new();
-        self.unseen.retain(|(id, bot)| {
-            let picked = which(*id, bot.as_deref());
+        self.unseen.retain(|(id, session)| {
+            let picked = which(*id, session.as_deref());
             if picked {
                 taken.push(*id);
             }
@@ -79,34 +76,6 @@ impl Notices {
     }
 }
 
-fn mark_path(dir: &Path) -> PathBuf {
-    dir.join(".mphant/seen")
-}
-
-/// How far the conversation in `dir` was seen; 0 for not at all.
-pub(crate) fn mark(dir: &Path) -> u64 {
-    fs::read_to_string(mark_path(dir))
-        .ok()
-        .and_then(|text| text.trim().parse().ok())
-        .unwrap_or(0)
-}
-
-/// Forgets how far the conversation in `dir` was seen, for one started over.
-pub(crate) fn forget(dir: &Path) -> Result<()> {
-    match fs::remove_file(mark_path(dir)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-        _ => Ok(()),
-    }
-}
-
-fn refuse_bots(device: &Device) -> Result<()> {
-    // What the user saw is the user's to say.
-    if device.name.starts_with("bot:") {
-        bail!("bots cannot say what the user has seen");
-    }
-    Ok(())
-}
-
 impl Hub {
     fn tell(&self, message: &ServerMessage) {
         let json = serde_json::to_string(message).expect("events serialize");
@@ -114,77 +83,70 @@ impl Hub {
         let _ = self.events.send(json.into());
     }
 
-    /// The conversation with `bot` was seen on `device` down to `seq`.
-    pub(crate) fn seen(&self, device: &Device, bot: &str, seq: u64) -> Result<()> {
-        refuse_bots(device)?;
-        let bot = bots::load(&self.config.home, bot)?;
-        // Nobody has seen what was not said yet.
-        let seq = seq.min(self.latest_seq(&bot)?);
-        let (rose, notices) = {
-            let mut notices = self.notices.lock().expect("notices lock");
-            let rose = seq > mark(&bot.dir);
-            if rose {
-                store::create_private_dir(&bot.dir.join(".mphant"))?;
-                store::write_private(&mark_path(&bot.dir), seq.to_string().as_bytes())?;
-            }
-            // The bot's notices so far were seen with its conversation.
-            (rose, notices.see(|_, from| from == Some(bot.name.as_str())))
-        };
-        if rose {
-            self.tell(&ServerMessage::Seen {
-                bot: bot.name.clone(),
-                seq,
-            });
+    /// Shows a notice on every connected device and returns its id.
+    pub(crate) fn notify(&self, title: &str, body: String, session: Option<String>) -> Result<u64> {
+        let title = title.trim();
+        if title.is_empty() || title.chars().count() > MAX_TITLE {
+            bail!("a notice title has 1 to {MAX_TITLE} characters");
         }
-        if !notices.is_empty() {
-            self.tell(&ServerMessage::NoticesSeen { notices });
+        if body.chars().count() > MAX_BODY {
+            bail!("a notice body has at most {MAX_BODY} characters");
+        }
+        if let Some(session) = &session {
+            self.known(session)?;
+        }
+        let id = self
+            .notices
+            .lock()
+            .expect("notices lock")
+            .issue(session.clone());
+        self.tell(&ServerMessage::Notice {
+            id,
+            session,
+            title: title.to_owned(),
+            body,
+        });
+        Ok(id)
+    }
+
+    fn known(&self, session: &str) -> Result<()> {
+        if !self
+            .terminals
+            .sessions()
+            .borrow()
+            .iter()
+            .any(|s| s.id == session)
+        {
+            bail!("no such session");
         }
         Ok(())
     }
 
-    /// The notice `notice` was seen on `device`.
-    pub(crate) fn seen_notice(&self, device: &Device, notice: u64) -> Result<()> {
-        refuse_bots(device)?;
-        let notices = self
-            .notices
-            .lock()
-            .expect("notices lock")
-            .see(|id, _| id == notice);
-        // One seen before, or too long ago to remember, is nothing new.
-        if !notices.is_empty() {
-            self.tell(&ServerMessage::NoticesSeen { notices });
-        }
+    /// The session was on screen on some device.
+    pub(crate) fn seen(&self, session: &str) -> Result<()> {
+        self.terminals.seen(session)?;
+        self.see(|_, about| about == Some(session));
         Ok(())
     }
 
-    /// What a device that connects is told about what was seen before.
-    pub(crate) fn seen_so_far(&self) -> Vec<String> {
-        let mut said: Vec<String> = self
-            .bots
-            .lock()
-            .expect("bots lock")
-            .iter()
-            .filter_map(|bot| {
-                let seq = mark(&bot.dir);
-                (seq > 0).then(|| ServerMessage::Seen {
-                    bot: bot.name.clone(),
-                    seq,
-                })
-            })
-            .map(|message| serde_json::to_string(&message).expect("events serialize"))
-            .collect();
-        let notices: Vec<u64> = self
-            .notices
-            .lock()
-            .expect("notices lock")
-            .seen
-            .iter()
-            .copied()
-            .collect();
+    /// The notice was seen on some device. One seen before, or too long ago
+    /// to remember, is nothing new.
+    pub(crate) fn seen_notice(&self, notice: u64) {
+        self.see(|id, _| id == notice);
+    }
+
+    fn see(&self, which: impl Fn(u64, Option<&str>) -> bool) {
+        let notices = self.notices.lock().expect("notices lock").see(which);
         if !notices.is_empty() {
-            let message = ServerMessage::NoticesSeen { notices };
-            said.push(serde_json::to_string(&message).expect("events serialize"));
+            self.tell(&ServerMessage::NoticesSeen { notices });
         }
-        said
+    }
+
+    /// The notices seen most recently, for a device that connects.
+    pub(crate) fn seen_so_far(&self) -> Option<ServerMessage> {
+        let notices = self.notices.lock().expect("notices lock");
+        (!notices.seen.is_empty()).then(|| ServerMessage::NoticesSeen {
+            notices: notices.seen.iter().copied().collect(),
+        })
     }
 }

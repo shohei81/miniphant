@@ -2,67 +2,47 @@ package dev.miniphant.app
 
 import android.content.Context
 import androidx.annotation.StringRes
-import androidx.core.content.edit
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /** Which theme the app shows. [key] is how the choice is written down. */
 enum class ThemeChoice(val key: String, @param:StringRes val label: Int) {
     System("system", R.string.theme_system),
     Light("light", R.string.theme_light),
     Dark("dark", R.string.theme_dark),
-    ;
-
-    companion object {
-        fun of(key: String?): ThemeChoice = entries.find { it.key == key } ?: System
-    }
 }
+
+/** What the app and its terminals stand on, one for light and one for dark; everything else is mixed from it. */
+enum class Ground(
+    val key: String,
+    @param:StringRes val label: Int,
+    val dark: Boolean,
+    val background: UInt,
+    val foreground: UInt,
+) {
+    White("white", R.string.ground_white, false, 0xFFFFFFu, 0x0F1115u),
+    Paper("paper", R.string.ground_paper, false, 0xFAF6EEu, 0x1F1B16u),
+    Graphite("graphite", R.string.ground_graphite, true, 0x151517u, 0xF5F7FAu),
+    Midnight("midnight", R.string.ground_midnight, true, 0x0F1424u, 0xDFE5F5u),
+    Black("black", R.string.ground_black, true, 0x000000u, 0xF5F7FAu),
+}
+
+/** The size of messages in points, over what Android's own text size makes of it. */
+val textPoints = 13..22
+const val USUAL_TEXT = 16
 
 /** Which language the app speaks. [key] is how the choice is written down; a null [tag] follows the system. */
 enum class LanguageChoice(val key: String, val tag: String?, @param:StringRes val label: Int) {
     System("system", null, R.string.language_system),
     English("en", "en", R.string.language_english),
     Japanese("ja", "ja", R.string.language_japanese),
-    ;
-
-    companion object {
-        fun of(key: String?): LanguageChoice = entries.find { it.key == key } ?: System
-    }
 }
 
-/** How the app looks and speaks, as far as the user chose it. Kept in the app's preferences. */
+/** How the app looks and speaks, as far as the user chose it. */
 class Appearance(context: Context) {
     private val stored = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
-    private val choice = MutableStateFlow(ThemeChoice.of(stored.getString(THEME, null)))
-    private val usage = MutableStateFlow(stored.getBoolean(USAGE, true))
-    private val languageChoice = MutableStateFlow(LanguageChoice.of(stored.getString(LANGUAGE, null)))
 
-    val theme: StateFlow<ThemeChoice> = choice.asStateFlow()
-
-    /** Whether the Sessions tab shows how much of each engine's usage windows is left. */
-    val showsUsage: StateFlow<Boolean> = usage.asStateFlow()
-
-    val language: StateFlow<LanguageChoice> = languageChoice.asStateFlow()
-
-    fun setTheme(theme: ThemeChoice) {
-        stored.edit { putString(THEME, theme.key) }
-        choice.value = theme
-    }
-
-    fun setShowsUsage(shown: Boolean) {
-        stored.edit { putBoolean(USAGE, shown) }
-        usage.value = shown
-    }
-
-    fun setLanguage(language: LanguageChoice) {
-        stored.edit { putString(LANGUAGE, language.key) }
-        languageChoice.value = language
-    }
-
-    private companion object {
-        const val THEME = "theme"
-        const val USAGE = "usage"
-        const val LANGUAGE = "language"
-    }
+    val theme = stored.oneOf("theme", ThemeChoice.entries, ThemeChoice.System, ThemeChoice::key)
+    val light = stored.oneOf("light", Ground.entries.filter { !it.dark }, Ground.White, Ground::key)
+    val dark = stored.oneOf("dark", Ground.entries.filter { it.dark }, Ground.Graphite, Ground::key)
+    val textSize = stored.number("text-points", USUAL_TEXT)
+    val language = stored.oneOf("language", LanguageChoice.entries, LanguageChoice.System, LanguageChoice::key)
 }

@@ -1,32 +1,29 @@
-//! Miniphant for Linux: the sessions and bots of every paired machine, in
-//! one GTK window.
+//! Miniphant for Linux: the coding agents and shells of every paired
+//! machine, in one window worked from the keyboard.
 
 mod actions;
 mod app;
-mod approval;
-mod assistant;
-mod audio;
-mod browser;
-mod call;
-mod chat;
-mod connectors;
+mod config;
 mod conversation;
+mod desk;
+mod ghostty;
 mod host;
 mod hub;
-mod inbox;
+mod input;
+mod keys;
+mod l10n;
 mod localhub;
 mod markdown;
 mod model;
-mod newsession;
 mod notify;
-mod session;
-mod sessionchat;
+mod panes;
 mod settings;
 mod sheets;
 mod sidebar;
-mod sidepane;
+mod sound;
 mod store;
-mod transfer;
+mod terminal;
+mod texts;
 mod widgets;
 
 use std::cell::RefCell;
@@ -66,7 +63,7 @@ fn main() -> glib::ExitCode {
     };
     let activate = ensure.clone();
     application.connect_activate(move |application| activate(application).present());
-    // `miniphant mphant://…`, or a pairing link opened with the app.
+    // `miniphant mphant://…`, or a link opened with the app.
     application.connect_open(move |application, files, _| {
         let app = ensure(application);
         app.present();
@@ -75,7 +72,7 @@ fn main() -> glib::ExitCode {
             .map(|f| f.uri().to_string())
             .find(|u| u.starts_with("mphant://"))
         {
-            sheets::pairing(&app, None, Some(link));
+            app.follow_link(&link);
         }
     });
     let status = application.run();

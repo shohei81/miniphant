@@ -1,0 +1,37 @@
+# omp 19.8.14: the settings of /settings
+reads Plain, input 0-29 dialog
+holds [null,null]
+cursor 29 0 bar hidden
+alternate true
+title π > work
+---
+╭─ Settings ───────────────────────────────────────────────────────────────────────────────────────╮
+│  🎨 Appearance    🤖 Model    ⌨ Interaction    📋    🧠    📁    💻    🔧    📦    🌐    📦      │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│   Theme              │   Theme                                                                 █ │
+│   Composer           │ ❯ Dark Theme                      titanium                              █ │
+│   Status Line        │   Light Theme                     light                                 █ │
+│   Display            │   Symbol Preset                   unicode                               █ │
+│   Images             │   Color-Blind Mode                false                                 │ │
+│                      │   Composer                                                              │ │
+│                      │   Composer Shape                  band                                  │ │
+│                      │   Generation Rate                 false                                 │ │
+│                      │   Provider Icon                   false                                 │ │
+│                      │   Composer Bar                    Mode → Folder → Branch → Pull reques  │ │
+│                      │   Status Line                                                           │ │
+│                      │   Status Line Preset              default                               │ │
+│                      │   Status Line Separator           powerline-thin                        │ │
+│                      │   Context-Reactive Line           embedded                              │ │
+│                      │   Session Accent                  true                                  │ │
+│                      │   Transparent Status Line         false                                 │ │
+│                      │   Compact Thinking Level          true                                  │ │
+│                                                                                                  │
+│   Theme used when the terminal has a dark background                                             │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│ Preview:                                                                                         │
+│  π > INSERT > ◒ Scripted > 🗑 mph-ht/work > ⑂ main ?2 ▶──5%──────────────────────────╎────┃─────… │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ ⏎/␣ to change · ⇥ to jump sections · ←/→ to switch tabs · Type to search · ⎋ to close            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
