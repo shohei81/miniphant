@@ -142,7 +142,7 @@ signed by a known developer yet, so macOS refuses it the first time: choose
 Open Anyway in System Settings › Privacy & Security.
 
 **Android** (8 or later): open the
-[APK](https://github.com/shohei81/miniphant/releases/download/v0.1.10/Miniphant-0.1.10.apk)
+[APK](https://github.com/shohei81/miniphant/releases/download/v0.1.11/Miniphant-0.1.11.apk)
 on the phone and allow your browser to install it.
 
 [docs/install.md](docs/install.md) goes step by step: servers without an app,
