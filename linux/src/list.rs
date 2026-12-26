@@ -1,5 +1,6 @@
-//! A list that opens at a control of the settings: the colours, the fonts,
-//! which way a device is added. `j` `k` move, `Enter` takes, `Esc` leaves.
+//! A list that opens at a control: the colours, the fonts, which way a device
+//! is added, the tabs there is no room for. `j` `k` move, `Enter` takes, `Esc`
+//! leaves.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -19,7 +20,7 @@ pub struct Item {
     pub title: String,
     /// Quieter, at the right.
     pub detail: String,
-    pub icon: Option<&'static str>,
+    pub icon: Option<String>,
     /// Colours in small.
     pub swatch: Option<Swatch>,
     /// The keys that do the same elsewhere.
@@ -99,7 +100,7 @@ fn row(item: &Item, column: &gtk::Box) -> gtk::Box {
     if let Some(swatch) = &item.swatch {
         row.append(&in_small(swatch));
     }
-    if let Some(icon) = item.icon {
+    if let Some(icon) = &item.icon {
         row.append(&Icon::new(icon, icon::SMALL));
     }
     let title = widgets::label(&item.title, &["desk-row-text"]);

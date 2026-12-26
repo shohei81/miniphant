@@ -5,8 +5,7 @@ use std::rc::Rc;
 
 use gtk::gio;
 use gtk::prelude::*;
-use mphant_desk::{Setting, SettingKind, SettingValue, ThemeChoice};
-use mphant_protocol::{AgentAccount, Harness, SetUpStep};
+use mphant_desk::{HarnessRow, Setting, SettingKind, SettingValue, ThemeChoice};
 
 use super::devices;
 use crate::app::{App, SettingsPage};
@@ -154,73 +153,61 @@ pub fn general(app: &App) -> Vec<Section> {
     vec![Section::new(tr("Configuration file", "設定ファイル"), rows)]
 }
 
-/// The agents of a machine, with what each needs.
-fn agents_of(machine: &str, agents: &[Harness]) -> Vec<Row> {
-    let row = |agent: &Harness| {
-        let sign_in = agent.steps.contains(&SetUpStep::SignIn);
-        let install = agent.steps.contains(&SetUpStep::Install);
-        let version = agent.version.clone().unwrap_or_default();
-        let button = |title: &str, can: bool| {
-            if can {
-                Control::Button(title.into())
-            } else {
-                Control::None
-            }
-        };
-        let (detail, control) = match &agent.account {
-            _ if !agent.installed => (
-                tr("Not installed", "未インストール").to_owned(),
-                button(tr("Install", "インストール"), install),
-            ),
-            AgentAccount::SignedOut => {
-                let out = tr("Not signed in", "未サインイン");
-                let both = [version.as_str(), out];
-                let both: Vec<&str> = both.into_iter().filter(|part| !part.is_empty()).collect();
-                (
-                    both.join(" · "),
-                    button(tr("Sign in", "サインイン"), sign_in),
-                )
-            }
-            AgentAccount::SignedIn { with } => (version, Control::Says(with.clone())),
-            AgentAccount::Unknown => (version, Control::None),
-        };
-        Row {
-            quiet: agent.installed
-                && agent.version.is_none()
-                && agent.account == AgentAccount::Unknown,
-            ..Row::new(
-                &format!("agent:{machine}:{}", agent.name),
-                &mphant_desk::icon::agent(Some(&agent.name)),
-                &agent.title,
-                &detail,
-                control,
-            )
-        }
+/// An agent of a machine, with what it needs.
+fn agent(machine: &str, agent: &HarnessRow) -> Row {
+    let control = match (&agent.action, &agent.account) {
+        (Some(action), _) => Control::Button(action.clone()),
+        (None, Some(account)) => Control::Says(account.clone()),
+        (None, None) => Control::None,
     };
-    agents.iter().map(row).collect()
+    Row::new(
+        &format!("agent:{machine}:{}", agent.name),
+        &agent.icon,
+        &agent.title,
+        &agent.detail,
+        control,
+    )
 }
 
-/// The agents of every machine that has told of them.
-pub fn agents(machines: &[Machine]) -> Vec<Section> {
-    let told = machines.iter().filter(|m| m.connected() && m.control);
-    told.filter_map(|machine| {
-        let agents = machine.agents.as_ref()?;
+/// The agents of every machine that can be worked from here, in the desk's
+/// groups.
+pub fn agents(app: &App) -> Vec<Section> {
+    let state = app.state.borrow();
+    let mut sections = Vec::new();
+    for machine in &state.machines {
+        if !machine.connected() || !machine.control {
+            continue;
+        }
         let name = machine.name();
-        Some(Section::new(
-            &tr(format!("On {name}"), name.clone()),
-            agents_of(&machine.id, agents),
-        ))
-    })
-    .collect()
+        let agents = app.harnesses(&machine.id);
+        if agents.is_empty() {
+            sections.push(Section::new(&name, usual_agents()));
+        }
+        for group in agents.chunk_by(|a, b| a.group == b.group) {
+            sections.push(Section::new(
+                &format!("{name} · {}", group[0].group),
+                group.iter().map(|one| agent(&machine.id, one)).collect(),
+            ));
+        }
+    }
+    sections
 }
 
-/// The agents of this computer. Before its hub runs they stand there without
-/// a word of how they are.
-pub fn agents_here(machines: &[Machine]) -> Vec<Row> {
-    let here = machines.iter().find(|m| m.is_local());
-    if let Some((here, agents)) = here.and_then(|m| Some((m, m.agents.as_ref()?))) {
-        return agents_of(&here.id, agents);
+/// The agents of this computer.
+pub fn agents_here(app: &App) -> Vec<Row> {
+    let state = app.state.borrow();
+    if let Some(here) = state.machines.iter().find(|m| m.is_local()) {
+        let agents = app.harnesses(&here.id);
+        if !agents.is_empty() {
+            return agents.iter().map(|one| agent(&here.id, one)).collect();
+        }
     }
+    usual_agents()
+}
+
+/// What stands there until a hub has told of its agents, without a word of
+/// how they are.
+fn usual_agents() -> Vec<Row> {
     [
         ("claude", "Claude Code"),
         ("codex", "Codex"),
@@ -641,13 +628,13 @@ fn add(app: &Rc<App>, form: &Rc<Form>) {
     let items = [
         Item {
             title: tr("It uses this computer", "このパソコンにつなぐ").into(),
-            icon: Some("smartphone"),
+            icon: Some("smartphone".into()),
             keys: app.keys_of(commands[0]),
             ..Item::default()
         },
         Item {
             title: tr("Its sessions show here", "セッションをここに表示").into(),
-            icon: Some("server"),
+            icon: Some("server".into()),
             keys: app.keys_of(commands[1]),
             ..Item::default()
         },

@@ -62,12 +62,18 @@ works after `<leader>w`.
 | `<C-w>=`, `<C-w>z` | `window.equal`, `window.zoom` | Even sizes; this one alone for a while |
 | `<C-w>T` | `window.to_tab` | Move it to a tab of its own |
 | `<leader><Tab><Tab>`, `<leader><Tab>d` | `tab.new`, `tab.close` | |
-| `<C-w>gt` or `<leader><Tab>]` | `tab.next` | |
-| `<C-w>gT` or `<leader><Tab>[` | `tab.previous` | |
+| `L`, `<C-w>gt` or `<leader><Tab>]` | `tab.next` | `L` where nothing else reads letters: in a text, the messages, the sidebar and the composer's Normal mode |
+| `H`, `<C-w>gT` or `<leader><Tab>[` | `tab.previous` | `H` in the same places |
 | `<leader>1` … `<leader>9` | `tab.1` … `tab.9` | |
 
 With two windows or more in a tab, each has a line on top that says which
 session it is, what it shows and the branch.
+
+There may be as many tabs as you like. The bar shows as many as can be read
+beside each other, the current one among them, and at its ends how many more
+there are; a click there goes to the nearest, a secondary click lists them all.
+Only the eight you were in last keep their terminals in the app: going to
+another one attaches it again, which takes a moment and loses nothing.
 
 ## Agents, sessions and shells
 
@@ -81,7 +87,10 @@ session it is, what it shows and the branch.
 | `<leader>af` | `agent.attach` | Choose files to send along |
 | `<leader>ap` | `agent.dialog` | The agent's own screen, over the conversation |
 | `<leader>ax` | `agent.steps` | Execution: everything the agent did in this session |
-| `<leader>fb` | `session.find` | Find a session on any machine |
+| `<leader>am` | `agent.model` | Another model, effort or agent ([below](#another-model-or-another-agent)) |
+| `<leader>fb` | `session.find` | Find a session on any machine, or an earlier conversation |
+| `<leader>fr` | `session.resume` | Earlier conversations alone ([below](#ending-and-going-on)) |
+| `<leader>au` | `session.reopen` | Open what ended last again |
 | `<leader>al` | `session.last` | The session you were in before |
 | `<leader>]`, `<leader>[` | `session.next`, `session.previous` | |
 | `<leader>ar` | `session.rename` | |
@@ -106,7 +115,7 @@ model, the effort and, when you have several, the machine.
 | --- | --- |
 | `Tab` | Take the completion |
 | `Ctrl-w` | Take the last folder of the path away |
-| `Ctrl-n`, `Ctrl-p`, `↓`, `↑` | Move in the list |
+| `Ctrl-j`, `Ctrl-k`, `Ctrl-n`, `Ctrl-p`, `↓`, `↑` | Move in the list |
 | `Enter` | Start it in this window |
 | `Ctrl-v`, `Ctrl-x`, `Ctrl-t` | Start it to the right, below, in a new tab |
 | `Ctrl-a` | Choose the agent |
@@ -129,8 +138,46 @@ that of the session you are in.
 An agent that is not installed or not signed in stays in the list and says so:
 `Enter` on it opens a terminal that installs it or signs you in.
 
-`Ctrl-n`, `Ctrl-p`, `Enter`, `Ctrl-v`, `Ctrl-x` and `Ctrl-t` do the same when
-you find a session, a file or text.
+`Ctrl-j`, `Ctrl-k`, `Ctrl-n`, `Ctrl-p`, `Enter`, `Ctrl-v`, `Ctrl-x` and `Ctrl-t`
+do the same when you find a session, a file or text.
+
+### Ending and going on
+
+Nothing is lost when you end an agent: it keeps its conversation.
+
+- `<leader>ak` ends the session here, `x` the one under the sidebar's cursor,
+  `Ctrl-d` the one chosen among the sessions, and the button on a row of the
+  sidebar that one. Its window goes too; the last one of all shows the session
+  you were in before.
+- `<leader>au` opens what ended last again, then the one before it, up to 25. An
+  agent goes on with its conversation, with the model it had and what you had
+  written and not sent; a shell starts anew in its folder. A shell you left with
+  `exit` stays away.
+- `<leader>fr` lists the earlier conversations of Claude Code, Codex, omp,
+  opencode and Grok Build on your machines, also those you had outside of
+  Miniphant, the one used last first. Type what it was about, the folder or the
+  agent. One that a session has open leads there. `<leader>fb` has them below
+  the sessions.
+
+### Another model or another agent
+
+The row under the composer's text says which agent this is, its model and its
+effort; a click on one of them lists the others. `<leader>am` lists the models,
+and after one with several efforts those:
+
+| Key | |
+| --- | --- |
+| `Enter` | Take the model, then its effort; only then does it change |
+| `Ctrl-o`, `Ctrl-e`, `Ctrl-a` | The models, the efforts of this one, the other agents |
+| `Esc` | Back, then never mind |
+
+It counts for this session. Claude Code and Grok Build also take it for their
+new ones, as they do when you type `/model` yourself.
+
+Another agent takes the work over: it starts in the same folder, gets the
+conversation so far as a file, and a message to go on with it stands in the
+composer, for you to change and send. The agent that was here stays as it is, in
+the sidebar.
 
 ## The composer
 
@@ -228,6 +275,14 @@ moment until the agent has done so, and then goes to the composer.
 
 They open in the window you are in; `q` goes back to the session.
 
+**Going through changes.** `c` asks what you have to say to the lines that are
+selected, or to the line the cursor is on, and adds both to your message to the
+agent, with the file and the line numbers. You stay where you are, so one can go
+through a whole diff that way; then `q`, and send the message. It works in files,
+in a folder's list, in the messages and in a shell's text too: from a shell it
+goes to the agent whose shell it is, or to the one in the same folder you were
+with last.
+
 Files, changes, a shell's text, the list of keys and conversations are read
 with Vim's motions. Nothing can be edited: ask the agent, or open your editor
 in a shell. To read a conversation, go to its messages with `Esc` and
@@ -242,7 +297,7 @@ last; `q` goes back.
 
 | Keys | Command | In a text | In a conversation |
 | --- | --- | --- | --- |
-| `h` `j` `k` `l`, arrows | `read.left` `.down` `.up` `.right` | A character, a line | `j` `k` go from step to step where steps are open, else scroll |
+| `h` `j` `k` `l`, arrows | `read.left` `.down` `.up` `.right` | A character, a line; in a list of files `h` goes to the folder above and `l` opens | `j` `k` go from step to step where steps are open, else scroll; `l` unfolds, `h` folds |
 | `w` `b` `e` | `read.word` `.word_back` `.word_end` | Words; Japanese by its scripts | |
 | `0` `^` `$` | `read.line_start` `.line_text` `.line_end` | In the line | |
 | `gg` `G` | `read.top` `.bottom` | First and last line, or the line of that number | First message, end |
@@ -257,6 +312,7 @@ last; `q` goes back.
 | `y` | `read.copy` | The selection, or what a motion passes: `yw`, `y3j` | The message |
 | `yy`, `Y` | `read.copy_line` | Lines | The message or the step |
 | `yc` | `read.copy_code` | | Its code, with a number that block; what went into a step |
+| `c` | `read.quote` | Say something to the selection or the line, for the agent | The same to the message or the step |
 | `za` `zo` `zc`, `zR` `zM` | `read.toggle_fold` `.unfold` `.fold` `.unfold_all` `.fold_all` | | A turn's steps, or a step's input and output; all steps |
 | `Enter`, `gf` | `read.open` | What the line names | The same as `za`; on a message with files, opens them beside it, with a number that one |
 | `<C-v>` `<C-x>` `<C-t>` | `read.open_right` `.open_below` `.open_tab` | The same, elsewhere | The file a step read or changed |
@@ -270,7 +326,7 @@ last; `q` goes back.
 | Keys | Command | |
 | --- | --- | --- |
 | `<leader>b` | `sidebar.toggle` | Show or hide the sidebar |
-| `<leader>s` | `sidebar.focus` | Go to it: `j` `k` move, `/` lists only what matches, `Enter`, `<C-v>`, `<C-x>` and `<C-t>` open, `q` hides it, `Esc` goes back |
+| `<leader>s` | `sidebar.focus` | Go to it: `j` `k` move, `/` lists only what matches, `l`, `Enter`, `<C-v>`, `<C-x>` and `<C-t>` open, `x` ends, `u` opens what ended last again, `r` renames, `a` starts one, `q` hides it, `Esc` goes back |
 | | `sidebar.side` | Move it to the other side of the window |
 | `<leader>fc` | `help.commands` | Find a command |
 | `<leader>?` | `help.keys` | All keys |
@@ -357,7 +413,7 @@ done = "~/sounds/done.mp3"
 [keys.always]             # everywhere, in an agent's text and in an editor too
 "cmd+l" = "window.right"
 
-[keys.reading]            # in a text or a conversation
+[keys.reading]            # in a text, a conversation or the sidebar
 "J" = "read.next_message"
 ```
 

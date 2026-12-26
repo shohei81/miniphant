@@ -32,6 +32,14 @@ pub struct ChatLog {
     /// The connection the history was asked for on.
     pub generation: u64,
     arrived_while_loading: Option<Vec<ChatMessage>>,
+    /// Another one with every change, and of no two logs that say something
+    /// the same.
+    revision: u64,
+}
+
+thread_local! {
+    /// The last [`ChatLog::revision`] there was.
+    static REVISIONS: Cell<u64> = const { Cell::new(0) };
 }
 
 impl ChatLog {
@@ -44,7 +52,13 @@ impl ChatLog {
         }
     }
 
+    fn change(&mut self) {
+        REVISIONS.set(REVISIONS.get() + 1);
+        self.revision = REVISIONS.get();
+    }
+
     pub fn apply(&mut self, message: ChatMessage) {
+        self.change();
         if let Some(arrived) = &mut self.arrived_while_loading {
             arrived.push(message.clone());
         }
@@ -52,6 +66,7 @@ impl ChatLog {
     }
 
     pub fn clear(&mut self) {
+        self.change();
         self.messages.clear();
         if let Some(arrived) = &mut self.arrived_while_loading {
             arrived.clear();
@@ -59,6 +74,7 @@ impl ChatLog {
     }
 
     pub fn finish_loading(&mut self, history: Vec<ChatMessage>) {
+        self.change();
         self.messages = history;
         // A live message may be older than the history that crossed it on
         // the way; it must not take back text the history already has.
@@ -80,6 +96,7 @@ impl ChatLog {
     }
 
     pub fn fail_loading(&mut self, reason: String) {
+        self.change();
         self.arrived_while_loading = None;
         self.failure = Some(reason);
     }
@@ -99,38 +116,14 @@ impl ChatLog {
         }
     }
 
-    /// The conversation as the desk's cursor walks through it. `running`:
-    /// its last turn goes on.
-    pub fn blocks(&self, running: bool) -> Vec<Block> {
-        entries(&self.messages, running)
-            .iter()
-            .map(|entry| match entry {
-                Entry::Message(message) => Block {
-                    seq: message.seq,
-                    user: message.role == Role::User,
-                    text: message.text.clone(),
-                    steps: Vec::new(),
-                    folds: false,
-                    took_ms: None,
-                    files: message.files.iter().map(attachment).collect(),
-                    code: if message.role == Role::Agent {
-                        code_blocks(&message.text)
-                    } else {
-                        Vec::new()
-                    },
-                },
-                Entry::Steps(steps) => Block {
-                    seq: steps.messages[0].seq,
-                    user: false,
-                    text: String::new(),
-                    steps: steps.taken(),
-                    folds: steps.folds,
-                    took_ms: steps.took_ms,
-                    code: Vec::new(),
-                    files: Vec::new(),
-                },
-            })
-            .collect()
+    /// The conversation as the desk's cursor walks through it, where the desk
+    /// has `known` of it: how many of those are still right, from the start,
+    /// and all that follow them now. `running`: its last turn goes on.
+    pub fn blocks_after(&self, known: &[Block], running: bool) -> (usize, Vec<Block>) {
+        let entries = entries(&self.messages, running);
+        let both = entries.iter().zip(known);
+        let same = both.take_while(|(entry, block)| entry.is(block)).count();
+        (same, entries[same..].iter().map(Entry::block).collect())
     }
 }
 
@@ -196,6 +189,59 @@ impl Steps<'_> {
 }
 
 impl Entry<'_> {
+    fn block(&self) -> Block {
+        match self {
+            Entry::Message(message) => Block {
+                seq: message.seq,
+                user: message.role == Role::User,
+                text: message.text.clone(),
+                steps: Vec::new(),
+                folds: false,
+                took_ms: None,
+                files: message.files.iter().map(attachment).collect(),
+                code: if message.role == Role::Agent {
+                    code_blocks(&message.text)
+                } else {
+                    Vec::new()
+                },
+            },
+            Entry::Steps(steps) => Block {
+                seq: steps.messages[0].seq,
+                user: false,
+                text: String::new(),
+                steps: steps.taken(),
+                folds: steps.folds,
+                took_ms: steps.took_ms,
+                code: Vec::new(),
+                files: Vec::new(),
+            },
+        }
+    }
+
+    /// Whether [`block`](Self::block) would make this one. Its code is its
+    /// text's, which is not read again for it.
+    fn is(&self, block: &Block) -> bool {
+        match self {
+            Entry::Message(message) => {
+                block.steps.is_empty()
+                    && block.seq == message.seq
+                    && block.user == (message.role == Role::User)
+                    && block.text == message.text
+                    && message
+                        .files
+                        .iter()
+                        .map(attachment)
+                        .eq(block.files.iter().cloned())
+            }
+            Entry::Steps(steps) => {
+                block.seq == steps.messages[0].seq
+                    && block.folds == steps.folds
+                    && block.took_ms == steps.took_ms
+                    && block.steps == steps.taken()
+            }
+        }
+    }
+
     fn runs(&self) -> bool {
         matches!(self, Entry::Steps(steps) if steps.runs)
     }
@@ -380,6 +426,10 @@ pub struct Conversation {
     column: gtk::Box,
     note: gtk::Box,
     drawn: RefCell<Vec<Drawn>>,
+    /// What `drawn` was made from: the log's revision, and whether its last
+    /// turn went on.
+    log: Cell<Option<(u64, bool)>>,
+    marks: RefCell<Marks>,
     images: Images,
     /// The end is on show, and stays so while the conversation grows.
     following: Cell<bool>,
@@ -393,6 +443,56 @@ pub struct Conversation {
     acts: Acts,
     /// The block and the step of it the desk's cursor is on.
     cursor: Cell<(Option<u64>, Option<u64>)>,
+}
+
+/// What the desk adds to what was said: where its cursor is and what is open.
+#[derive(Default)]
+struct Marks {
+    /// The cursor is drawn.
+    shows: bool,
+    reading: bool,
+    cursor: (Option<u64>, Option<u64>),
+    unfolded: Vec<u64>,
+    opened: Vec<u64>,
+    whole: Vec<u64>,
+    /// Below each of the opened steps.
+    details: Vec<Option<StepDetail>>,
+}
+
+impl Marks {
+    fn new<'a>(
+        window: &Window,
+        reading: bool,
+        detail: &dyn Fn(u64) -> Option<&'a StepDetail>,
+    ) -> Self {
+        let details = window.opened.iter().map(|step| detail(*step).cloned());
+        Self {
+            shows: window.marked,
+            reading,
+            cursor: (window.block, window.step),
+            unfolded: window.unfolded.clone(),
+            opened: window.opened.clone(),
+            whole: window.whole.clone(),
+            details: details.collect(),
+        }
+    }
+
+    /// Whether they are these.
+    fn are<'a>(
+        &self,
+        window: &Window,
+        reading: bool,
+        detail: &dyn Fn(u64) -> Option<&'a StepDetail>,
+    ) -> bool {
+        let mut below = self.opened.iter().zip(&self.details);
+        self.shows == window.marked
+            && self.reading == reading
+            && self.cursor == (window.block, window.step)
+            && self.unfolded == window.unfolded
+            && self.opened == window.opened
+            && self.whole == window.whole
+            && below.all(|(step, known)| known.as_ref() == detail(*step))
+    }
 }
 
 /// A place the cursor can be: a block or a step, by its number.
@@ -429,6 +529,8 @@ impl Conversation {
             column,
             note,
             drawn: RefCell::default(),
+            log: Cell::new(None),
+            marks: RefCell::default(),
             images,
             following: Cell::new(true),
             said: Cell::new(None),
@@ -477,6 +579,8 @@ impl Conversation {
 
     /// Draws the conversation, with the desk's cursor and folds. `reading`:
     /// it has the keyboard. `detail` answers for a step's input and output.
+    /// This is called with every key and every word: where nothing here is
+    /// another, no message is gone over.
     pub fn show<'a>(
         self: &Rc<Self>,
         log: &ChatLog,
@@ -485,6 +589,39 @@ impl Conversation {
         reading: bool,
         detail: &dyn Fn(u64) -> Option<&'a StepDetail>,
     ) {
+        let now = Some((log.revision, running));
+        let is_new = self.log.replace(now) != now;
+        if is_new {
+            self.show_messages(log, running);
+        } else if self.marks.borrow().are(window, reading, detail) {
+            return;
+        }
+        self.marks.replace(Marks::new(window, reading, detail));
+        self.cursor.set((window.block, window.step));
+        let reveals = self.mark(window, detail);
+        let says_more = is_new && {
+            let said = log.messages.iter().rfind(|m| m.role == Role::User);
+            let said = said.map(|message| message.seq);
+            self.said.replace(said) != said
+        };
+        if says_more {
+            // What comes of it is at the end.
+            self.following.set(true);
+            self.place(f64::MAX);
+        } else if reading {
+            // Who reads something further up stays there while more comes.
+            let spots = self.spots();
+            if self.cursor(&spots).is_some_and(|at| at + 1 < spots.len()) {
+                self.following.set(false);
+            }
+        }
+        if let Some(step) = reveals {
+            self.reveal(step);
+        }
+    }
+
+    /// Draws what was said and done, and only what is another now.
+    fn show_messages(&self, log: &ChatLog, running: bool) {
         let mut entries = entries(&log.messages, running);
         let mut turns = Vec::new();
         if self.only_steps {
@@ -492,8 +629,6 @@ impl Conversation {
             entries.retain(|entry| matches!(entry, Entry::Steps(_)));
         }
         self.show_note(log, entries.is_empty());
-        self.cursor.set((window.block, window.step));
-        let mut reveals = None;
         let mut drawn = self.drawn.borrow_mut();
         // What stays at the front is kept; a conversation grows at its end.
         let kept = entries.len().min(drawn.len());
@@ -514,41 +649,39 @@ impl Conversation {
                     drawn.push(new);
                 }
             }
-            let here = window.marked && window.block == Some(seq);
+            if let Body::Steps(folding) = &drawn[at].body {
+                folding.set_turn(turns.iter().find(|turn| turn.steps == seq));
+            }
+        }
+    }
+
+    /// Draws the desk's cursor, and what is folded and open. Answers with the
+    /// step under the cursor when something else stands below it now.
+    fn mark<'a>(
+        &self,
+        window: &Window,
+        detail: &dyn Fn(u64) -> Option<&'a StepDetail>,
+    ) -> Option<u64> {
+        let mut reveals = None;
+        for drawn in self.drawn.borrow().iter() {
+            let here = window.marked && window.block == Some(drawn.seq);
             let step = window.step.filter(|_| here);
-            let on_line = matches!(drawn[at].body, Body::Steps(_));
-            set_class(&drawn[at].block, "cursor", here && !on_line);
-            if let (Body::Steps(folding), Entry::Steps(steps)) = (&drawn[at].body, entry) {
-                let open = self.only_steps || !steps.folds || window.unfolded.contains(&seq);
-                folding.fold(steps.folds && !self.only_steps, open);
-                set_class(&folding.line, "cursor", here && step.is_none());
-                let turn = turns.iter().find(|turn| turn.steps == seq);
-                folding.set_turn(turn);
-                if open {
-                    let timeline = &folding.timeline;
-                    if timeline.mark(step, &window.opened, &window.whole, detail) {
-                        reveals = step;
-                    }
+            let Body::Steps(folding) = &drawn.body else {
+                set_class(&drawn.block, "cursor", here);
+                continue;
+            };
+            let folds = folding.folds.get() && !self.only_steps;
+            let open = !folds || window.unfolded.contains(&drawn.seq);
+            folding.fold(folds, open);
+            set_class(&folding.line, "cursor", here && step.is_none());
+            if open {
+                let timeline = &folding.timeline;
+                if timeline.mark(step, &window.opened, &window.whole, detail) {
+                    reveals = step;
                 }
             }
         }
-        drop(drawn);
-        let said = log.messages.iter().rfind(|m| m.role == Role::User);
-        let said = said.map(|message| message.seq);
-        if self.said.replace(said) != said {
-            // What comes of it is at the end.
-            self.following.set(true);
-            self.place(f64::MAX);
-        } else if reading {
-            // Who reads something further up stays there while more comes.
-            let spots = self.spots();
-            if self.cursor(&spots).is_some_and(|at| at + 1 < spots.len()) {
-                self.following.set(false);
-            }
-        }
-        if let Some(step) = reveals {
-            self.reveal(step);
-        }
+        reveals
     }
 
     fn show_note(&self, log: &ChatLog, is_empty: bool) {
@@ -838,6 +971,8 @@ struct Folding {
     summary: gtk::Label,
     timeline: Timeline,
     steps: RefCell<Vec<Step>>,
+    /// [`Steps::folds`].
+    folds: Cell<bool>,
 }
 
 impl Folding {
@@ -881,6 +1016,7 @@ impl Folding {
             summary,
             timeline,
             steps: RefCell::default(),
+            folds: Cell::new(false),
         }
     }
 
@@ -893,6 +1029,7 @@ impl Folding {
 
     /// Puts the line that stands for the steps into words.
     fn say(&self, steps: &Steps) {
+        self.folds.set(steps.folds);
         if !steps.folds {
             return;
         }
@@ -983,6 +1120,38 @@ mod tests {
         log
     }
 
+    /// All of them, for a desk that knows none.
+    fn blocks(log: &ChatLog, running: bool) -> Vec<Block> {
+        log.blocks_after(&[], running).1
+    }
+
+    #[test]
+    fn the_desk_gets_only_what_is_another() {
+        use mphant_protocol::StepKind as Kind;
+        let mut log = log(vec![
+            message(1, Role::User, "Fix it"),
+            message(2, Role::Agent, "I look"),
+            action(3, Kind::Read, "a.rs"),
+        ]);
+        let known = blocks(&log, true);
+        assert_eq!(log.blocks_after(&known, true), (known.len(), Vec::new()));
+        log.apply(message(4, Role::Agent, "Do"));
+        let (same, more) = log.blocks_after(&known, true);
+        assert_eq!((same, more.len()), (known.len(), 1));
+        let known = blocks(&log, true);
+        log.apply(message(4, Role::Agent, "Done"));
+        let (same, more) = log.blocks_after(&known, true);
+        assert_eq!((same, more[0].text.as_str()), (known.len() - 1, "Done"));
+        // The turn is over, and folds from its first step on.
+        let known = blocks(&log, true);
+        let (same, more) = log.blocks_after(&known, false);
+        let all: Vec<Block> = known[..same].iter().cloned().chain(more).collect();
+        assert!(same < known.len());
+        assert_eq!(all, blocks(&log, false));
+        log.clear();
+        assert_eq!(log.blocks_after(&known, false), (0, Vec::new()));
+    }
+
     #[test]
     fn the_cursor_walks_messages_and_folded_steps() {
         use mphant_protocol::StepKind as Kind;
@@ -996,7 +1165,7 @@ mod tests {
                 "Done:\n\n```rust\nfn a() {}\n```\n\nand `b`.",
             ),
         ]);
-        let blocks = log.blocks(false);
+        let blocks = blocks(&log, false);
         let shape: Vec<_> = blocks.iter().map(|b| (b.seq, b.user, b.folds)).collect();
         assert_eq!(
             shape,
@@ -1010,7 +1179,7 @@ mod tests {
         );
         assert_eq!(blocks[2].code, ["fn a() {}\n"]);
         // While the turn runs its steps are all on show.
-        let steps: Vec<_> = log.blocks(true).iter().map(|b| b.folds).collect();
+        let steps: Vec<_> = self::blocks(&log, true).iter().map(|b| b.folds).collect();
         assert_eq!(steps, [false; 3]);
     }
 
@@ -1040,12 +1209,12 @@ mod tests {
         let mut open = action(2, mphant_protocol::StepKind::Run, "sleep 9");
         open.done = false;
         let log = log(vec![message(1, Role::User, "Wait"), open]);
-        assert!(log.blocks(true)[1].steps[0].running);
+        assert!(blocks(&log, true)[1].steps[0].running);
         // It was stopped, and has no end in the transcript.
-        assert!(!log.blocks(false)[1].steps[0].running);
+        assert!(!blocks(&log, false)[1].steps[0].running);
         let mut log = log;
         log.apply(message(3, Role::User, "Go on"));
-        assert!(!log.blocks(true)[1].steps[0].running);
+        assert!(!blocks(&log, true)[1].steps[0].running);
     }
 
     #[test]

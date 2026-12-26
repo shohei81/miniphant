@@ -4,6 +4,7 @@ mod compose;
 mod connect;
 mod keys;
 mod options;
+mod past;
 mod pick;
 mod read;
 mod run;
@@ -11,13 +12,13 @@ mod show;
 mod start;
 mod talk;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
-use crate::key::Key;
+use crate::key::{Key, symbols};
 use crate::keymap::Keymap;
 use crate::layout::{HEAD, Layout, Space};
 use crate::palette::TerminalLook;
@@ -25,14 +26,15 @@ use crate::pending::Commands;
 use crate::picker::Picker;
 use crate::reader::{Reader, Search};
 use crate::{
-    AgentCommand, Block, CommandInfo, Effect, Found, JoinRequest, Line, Machine, Message, Nearby,
-    Position, Question, Response, SessionInfo, SessionRef, SshHost, StartOptions, Status,
-    StepDetail, Target, TerminalInfo, Text, Typing, View, WindowId,
+    AgentCommand, Block, CommandInfo, Conversation, Effect, Found, JoinRequest, Line, Machine,
+    Message, Nearby, Position, Question, Response, SessionInfo, SessionRef, SshHost, StartOptions,
+    Status, StepDetail, Target, TerminalInfo, Text, Typing, View, WindowId,
 };
 use compose::{Draft, SavedDraft};
 use connect::{Adding, Invite};
 use keys::{Hold, Sequence};
 use options::{Preview, Written};
+use past::Ended;
 use start::Memory;
 
 /// How long an error stays at least, however fast the user types on.
@@ -87,6 +89,17 @@ pub struct Desk {
     starts: Vec<Start>,
     /// The sessions the user was in, the last one first.
     recent: Vec<SessionRef>,
+    /// The windows the user was in, the last one first.
+    visited: Vec<WindowId>,
+    /// How many tabs there is room for, and the first one on show.
+    tabs_room: Option<usize>,
+    first_tab: usize,
+    /// What the harnesses of each machine kept, the one used last first.
+    conversations: HashMap<String, Vec<Conversation>>,
+    /// What ended, the last one first, to open again.
+    ended: VecDeque<Ended>,
+    /// Sessions the user ended here, until their machine lists them no more.
+    closing: HashSet<SessionRef>,
     /// The harness started last.
     harness: Option<String>,
     memory: Memory,
@@ -346,6 +359,11 @@ enum Asks {
         before: String,
     },
     Name(SessionRef),
+    /// What the user says to a quote, both for the message to this agent.
+    Comment {
+        to: SessionRef,
+        quote: String,
+    },
 }
 
 /// What [`Desk::save`] writes.
@@ -363,6 +381,8 @@ struct Saved {
     sidebar: bool,
     #[serde(default)]
     drafts: Vec<(SessionRef, SavedDraft)>,
+    #[serde(default)]
+    ended: VecDeque<Ended>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -394,6 +414,7 @@ impl Desk {
                 memory: Memory::default(),
                 sidebar: true,
                 drafts: Vec::new(),
+                ended: VecDeque::new(),
             });
         let Saved {
             layout, mut panes, ..
@@ -448,6 +469,12 @@ impl Desk {
             shells: saved.shells.into_iter().collect(),
             starts: Vec::new(),
             recent: saved.recent,
+            visited: Vec::new(),
+            tabs_room: None,
+            first_tab: 0,
+            conversations: HashMap::new(),
+            ended: saved.ended,
+            closing: HashSet::new(),
             harness: saved.harness,
             memory: saved.memory,
             drafts: saved
@@ -520,6 +547,7 @@ impl Desk {
             memory: self.memory.clone(),
             sidebar: self.sidebar.visible,
             drafts,
+            ended: self.ended.clone(),
         };
         serde_json::to_string(&saved).expect("the layout is plain data")
     }
@@ -569,7 +597,9 @@ impl Desk {
     /// of a machine that has just connected are asked for.
     pub fn set_machines(&mut self, machines: Vec<Machine>) -> Response {
         let mut out = Vec::new();
+        let listed = self.listed();
         let before = std::mem::replace(&mut self.machines, machines);
+        self.remember_ended(&before);
         for pane in self.panes.values_mut() {
             let Some(session) = pane.content.session() else {
                 continue;
@@ -610,6 +640,9 @@ impl Desk {
         self.confirm.take_if(|(session, _)| gone(session));
 
         let mut ended = Vec::new();
+        let closed: HashSet<SessionRef> =
+            self.closing.iter().filter(|s| gone(s)).cloned().collect();
+        self.closing.retain(|session| !closed.contains(session));
         for (window, pane) in &mut self.panes {
             pane.under.take_if(|session| gone(session));
             if let Some(before) = &mut pane.before {
@@ -619,14 +652,20 @@ impl Desk {
                 }
             }
             // A text that was read before its session ended stays.
-            if pane.content.session().is_some_and(gone) && (pane.text.is_none() || pane.frozen) {
-                ended.push(*window);
+            let Some(session) = pane.content.session().filter(|session| gone(session)) else {
+                continue;
+            };
+            if pane.text.is_none() || pane.frozen {
+                ended.push((*window, closed.contains(session)));
             }
         }
         ended.sort_unstable();
-        for window in ended {
-            self.ended(window);
+        for (window, by_user) in ended {
+            self.ended(window, by_user);
         }
+        let mut listed = listed.iter();
+        let cursor = listed.position(|session| Some(session) == self.sidebar.cursor.as_ref());
+        self.keep_sidebar_cursor(cursor.unwrap_or(0));
 
         let connected: Vec<&str> = self
             .machines
@@ -681,17 +720,36 @@ impl Desk {
         self.respond(true, out)
     }
 
-    /// The session of a window has ended.
-    fn ended(&mut self, window: WindowId) {
+    /// The session of a window has ended. One the user ended leaves nothing to
+    /// say: its window goes too or, when it is the last one, has the session
+    /// the user was in before.
+    fn ended(&mut self, window: WindowId, by_user: bool) {
+        if by_user {
+            let is_last = self.panes.len() == 1;
+            self.close_window(window);
+            let before = self
+                .recent
+                .iter()
+                .find(|session| self.info(session).is_some());
+            if let Some(before) = before.filter(|_| is_last).cloned() {
+                self.show(window, Content::Session(before));
+            }
+            return;
+        }
+        let session = self.panes.get(&window);
+        let session = session.and_then(|pane| pane.content.session());
+        let is_known = session.is_some_and(|session| self.may_reopen(session));
+        let again = self.keys_of("session.reopen").filter(|_| is_known);
         let Some(pane) = self.panes.get_mut(&window) else {
             return;
         };
         let agent = pane.agent.take();
         if let (Content::Session(_), Some(agent)) = (&pane.content, agent) {
-            let problem = if self.japanese {
-                format!("{agent}は終了しました")
-            } else {
-                format!("{agent} has ended")
+            let problem = match (self.japanese, again) {
+                (true, Some(keys)) => format!("{agent}は終了しました。{keys} で開き直せます"),
+                (true, None) => format!("{agent}は終了しました"),
+                (false, Some(keys)) => format!("{agent} has ended. {keys} opens it again"),
+                (false, None) => format!("{agent} has ended"),
             };
             *pane = Pane {
                 problem: Some(problem),
@@ -701,6 +759,19 @@ impl Desk {
         } else {
             self.close_window(window);
         }
+    }
+
+    /// Answers [`crate::Effect::ListConversations`].
+    pub fn set_conversations(&mut self, machine: &str, conversations: Vec<Conversation>) {
+        self.conversations.insert(machine.into(), conversations);
+        self.refresh_picker();
+    }
+
+    /// How many tabs the bar has room for, each wide enough to be read, with
+    /// what stands at its ends when there are more.
+    pub fn set_tabs_room(&mut self, count: u32) {
+        self.tabs_room = Some(count.max(1) as usize);
+        self.fit_tabs();
     }
 
     pub fn set_start_options(&mut self, machine: &str, options: StartOptions) {
@@ -778,10 +849,12 @@ impl Desk {
     }
 
     /// The conversation of a session, whichever windows show it: as
-    /// [`View::Session`] with `chat`, or [`View::Execution`].
-    pub fn set_blocks(&mut self, session: &SessionRef, blocks: Vec<Block>) -> Response {
+    /// [`View::Session`] with `chat`, or [`View::Execution`]. The first `same`
+    /// blocks are as they were handed in last, `blocks` all that follow: of a
+    /// long conversation only the end changes.
+    pub fn set_blocks(&mut self, session: &SessionRef, same: u32, blocks: Vec<Block>) -> Response {
         let mut out = Vec::new();
-        self.blocks_said(session, blocks, &mut out);
+        self.blocks_said(session, same as usize, blocks, &mut out);
         self.respond(true, out)
     }
 
@@ -887,6 +960,12 @@ impl Desk {
         self.keymap.commands(self.japanese, self.mac)
     }
 
+    /// The first keys of a command in symbols, to say them.
+    fn keys_of(&self, command: &str) -> Option<String> {
+        let keys = self.keymap.bound(command);
+        keys.first().map(|keys| symbols(keys, self.mac))
+    }
+
     // ── What everything here needs ─────────────────────────────────────
 
     fn tr<'a>(&self, english: &'a str, japanese: &'a str) -> &'a str {
@@ -981,6 +1060,12 @@ impl Desk {
             }
         }
         self.focused = focus;
+        if self.visited.first() != Some(&focus) {
+            self.visited
+                .retain(|window| *window != focus && self.panes.contains_key(window));
+            self.visited.insert(0, focus);
+        }
+        self.fit_tabs();
         if let Content::Session(session) = &self.panes[&focus].content
             && self.recent.first() != Some(session)
         {

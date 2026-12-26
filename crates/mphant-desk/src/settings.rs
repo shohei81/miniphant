@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use crate::config::{Colors, Config, LARGEST, Options, Problem, SMALLEST, Theme};
 use crate::key::{self, Key, symbols};
-use crate::palette::{self, TerminalLook};
+use crate::palette::{self, TerminalLook, their_opacity};
 use crate::{ThemeChoice, themes};
 
 /// All settings that are in the file.
@@ -245,7 +245,7 @@ impl Now<'_> {
         let options = self.options;
         let own = value(options, self.config.leader, spec.key);
         let first = Config::default();
-        let from_terminal = value_of_terminal(self.terminal, spec.key);
+        let (from_terminal, source) = self.their_value(spec.key);
         let default = from_terminal
             .clone()
             .or_else(|| value(&first.options, first.leader, spec.key))
@@ -263,12 +263,41 @@ impl Now<'_> {
             value,
             default,
             set: (self.is_set)(spec.key),
-            source: is_theirs.then(|| self.tr(("From Ghostty", "Ghosttyの設定")).into()),
+            source: is_theirs.then(|| self.tr(source).into()),
             problem: self
                 .problems
                 .iter()
                 .find(|problem| problem.key == spec.key)
                 .map(|problem| problem.text.clone()),
+        }
+    }
+
+    /// What the user's terminal says of it, and in which words that is told.
+    /// Its opacity may count only while the app is dark, or only while it is
+    /// light.
+    fn their_value(&self, key: &str) -> (Option<SettingValue>, Words) {
+        const ALWAYS: Words = ("From Ghostty", "Ghosttyの設定");
+        let value = value_of_terminal(self.terminal, key);
+        if key != "appearance.opacity" {
+            return (value, ALWAYS);
+        }
+        let counts = |dark| their_opacity(self.options, self.terminal, dark).is_some();
+        let (light, dark) = match self.options.theme {
+            Theme::System => (counts(false), counts(true)),
+            Theme::Light => (counts(false), counts(false)),
+            Theme::Dark => (counts(true), counts(true)),
+        };
+        match (light, dark) {
+            (true, true) => (value, ALWAYS),
+            (true, false) => (
+                value,
+                ("From Ghostty, while light", "Ghosttyの設定（ライトのとき）"),
+            ),
+            (false, true) => (
+                value,
+                ("From Ghostty, while dark", "Ghosttyの設定（ダークのとき）"),
+            ),
+            (false, false) => (None, ALWAYS),
         }
     }
 

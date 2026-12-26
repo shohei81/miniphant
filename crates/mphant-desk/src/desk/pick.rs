@@ -1,7 +1,7 @@
 //! The picker and the prompt: what their keys do, and what they list.
 
 use std::cmp::Reverse;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use super::connect::PAUSE;
 use super::run::Where;
@@ -102,12 +102,18 @@ impl Desk {
                     self.pick(picker, place, out);
                     return true;
                 }
-                let taken = if key.is(Code::Down) || key == Key::ctrl('n') {
+                let down = [Code::Down.into(), Key::ctrl('n'), Key::ctrl('j')];
+                let up = [Code::Up.into(), Key::ctrl('p'), Key::ctrl('k')];
+                let taken = if down.contains(&key) {
                     self.choose(&mut picker, 1);
                     true
-                } else if key.is(Code::Up) || key == Key::ctrl('p') {
+                } else if up.contains(&key) {
                     self.choose(&mut picker, -1);
                     true
+                } else if key == Key::ctrl('d') && matches!(picker.kind, Kind::Sessions) {
+                    self.over = Some(Over::Picker(picker));
+                    self.end_chosen(out);
+                    return true;
                 } else if key.is(Code::Tab) {
                     self.complete(&mut picker, out);
                     true
@@ -162,7 +168,7 @@ impl Desk {
         self.prompt(Asks::Name(session), name);
     }
 
-    fn prompt(&mut self, asks: Asks, text: String) {
+    pub(super) fn prompt(&mut self, asks: Asks, text: String) {
         self.over = Some(Over::Prompt(Prompt { asks, text }));
     }
 
@@ -185,9 +191,9 @@ impl Desk {
             }
             Asks::Filter { .. } => {
                 self.sidebar.filter = prompt.text.clone();
-                self.keep_sidebar_cursor();
+                self.keep_sidebar_cursor(0);
             }
-            Asks::Name(_) => {}
+            Asks::Name(_) | Asks::Comment { .. } => {}
         }
     }
 
@@ -218,9 +224,9 @@ impl Desk {
             }
             Asks::Filter { before } => {
                 self.sidebar.filter = before;
-                self.keep_sidebar_cursor();
+                self.keep_sidebar_cursor(0);
             }
-            Asks::Name(_) => {}
+            Asks::Name(_) | Asks::Comment { .. } => {}
         }
     }
 
@@ -244,6 +250,7 @@ impl Desk {
                     name: (!name.is_empty()).then(|| name.into()),
                 });
             }
+            Asks::Comment { to, quote } => self.add_quote(to, quote, prompt.text.trim()),
         }
     }
 
@@ -261,11 +268,17 @@ impl Desk {
             return;
         };
         let start = self.start_on(machine, here.as_ref());
-        self.open_picker(Kind::Start(start), out);
+        self.open_picker(Kind::Start(Box::new(start)), out);
     }
 
     pub(super) fn pick_session(&mut self, out: &mut Vec<Effect>) {
         self.open_picker(Kind::Sessions, out);
+        self.ask_conversations(out);
+    }
+
+    pub(super) fn pick_past(&mut self, out: &mut Vec<Effect>) {
+        self.open_picker(Kind::Past, out);
+        self.ask_conversations(out);
     }
 
     pub(super) fn pick_command(&mut self, out: &mut Vec<Effect>) {
@@ -427,17 +440,23 @@ impl Desk {
                         path: folder.clone(),
                     });
                 }
-                let now = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_or(0, |now| now.as_secs());
-                picker.rows = start.rows(&picker.query, options, now, self.japanese);
+                picker.rows = start.rows(&picker.query, options, self.japanese);
                 picker.busy = match &folder {
                     Some(folder) => start.listed.get(folder).is_none_or(Option::is_none),
                     None => known.is_none(),
                 };
                 self.complete_quietly(picker);
             }
-            Kind::Sessions => picker.rows = self.session_rows(&picker.query),
+            Kind::Sessions => {
+                let earlier = self.conversation_rows(&picker.query, true);
+                picker.rows = self.session_rows(&picker.query, !earlier.is_empty());
+                picker.rows.extend(earlier);
+                picker.busy = self.lacks_conversations();
+            }
+            Kind::Past => {
+                picker.rows = self.conversation_rows(&picker.query, false);
+                picker.busy = self.lacks_conversations();
+            }
             Kind::Commands => picker.rows = self.command_rows(&picker.query),
             Kind::Machines => picker.rows = self.machine_rows(&picker.query),
             Kind::Files(_) | Kind::Text(_) => {
@@ -487,8 +506,10 @@ impl Desk {
     // ── What is in the lists ───────────────────────────────────────────
 
     /// Those that wait, then the ones the user was in last.
-    fn session_rows(&self, query: &str) -> Vec<Row> {
+    fn session_rows(&self, query: &str, has_more: bool) -> Vec<Row> {
         let current = self.pane().content.session();
+        let alike = self.alike();
+        let group = self.tr("Open", "開いているセッション");
         let mut rows = Vec::new();
         for machine in &self.machines {
             for info in &machine.sessions {
@@ -507,7 +528,7 @@ impl Desk {
                     .cwd
                     .as_deref()
                     .map_or_else(String::new, |cwd| short(cwd, self.home(&machine.id)));
-                if let Some(mark) = self.mark(&session) {
+                if let Some(mark) = alike.mark(machine, info) {
                     detail = format!("{mark}  {detail}");
                 }
                 if self.machines.len() > 1 {
@@ -522,6 +543,7 @@ impl Desk {
                 );
                 let row = Row {
                     shown: PickerRow {
+                        group: if has_more { group } else { "" }.into(),
                         text,
                         detail,
                         matched: found.at,
@@ -671,8 +693,11 @@ impl Desk {
         self.find_since = None;
         match (row.go.clone(), &picker.kind) {
             (Go::Folder(cwd), Kind::Start(_)) => self.start_in(picker, cwd, place, out),
-            (Go::Choose(choice), _) => self.take_choice(picker, choice, out),
+            (Go::Choose(choice), _) => self.take_choice(picker, choice, place, out),
             (Go::Session(session), _) => self.go_to_session(session, place),
+            (Go::Conversation(machine, conversation), _) => {
+                self.resume(picker, machine, conversation, place, out);
+            }
             (Go::File { path, line }, Kind::Files(session) | Kind::Text(session)) => {
                 let view = View::File {
                     session: session.clone(),

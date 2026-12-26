@@ -1,5 +1,6 @@
 //! Moving through texts, conversations and a shell's text.
 
+use super::run::Where;
 use super::*;
 use crate::{Attachment, Paint};
 use crate::{Block, Position, Scroll, Step, StepDetail, StepKind, Target};
@@ -561,7 +562,7 @@ fn talking() -> App {
         answer,
         block(38, false, "終わりました"),
     ];
-    app.desk.set_blocks(&mac("1"), blocks);
+    app.desk.set_blocks(&mac("1"), 0, blocks);
     app.keys("<Space>ac<C-w>k");
     app
 }
@@ -600,7 +601,7 @@ fn enter_on_a_message_with_files_opens_them_beside_it() {
         ..Attachment::default()
     };
     sent.files = vec![file("猫.png", "/up/a.png"), file("b.png", "/up/b.png")];
-    app.desk.set_blocks(&mac("1"), vec![sent]);
+    app.desk.set_blocks(&mac("1"), 0, vec![sent]);
     app.keys("<CR>");
     assert_eq!(app.views(), ["1 chat", "file /up/a.png*"]);
     // It goes by its own name, also the next time the app starts.
@@ -643,7 +644,7 @@ fn a_conversation_is_walked_by_message_and_scrolled_by_line() {
     // At the end the cursor goes along with what is written.
     let mut blocks = app.desk.blocks[&mac("1")].clone();
     blocks.push(block(39, false, "more"));
-    app.desk.set_blocks(&mac("1"), blocks);
+    app.desk.set_blocks(&mac("1"), 0, blocks);
     assert_eq!(app.window().block, Some(39));
 }
 
@@ -843,7 +844,7 @@ fn a_running_step_is_read_again_when_it_ends() {
         vec![turn]
     };
     let set = |app: &mut App, blocks| {
-        let response = app.desk.set_blocks(&mac("1"), blocks);
+        let response = app.desk.set_blocks(&mac("1"), 0, blocks);
         app.take(response);
     };
     set(&mut app, running(true, "make"));
@@ -900,7 +901,7 @@ fn everything_the_agent_did_is_a_view_of_its_own() {
         step(51, StepKind::Run, "make"),
     ];
     blocks.push(later);
-    app.desk.set_blocks(&mac("1"), blocks);
+    app.desk.set_blocks(&mac("1"), 0, blocks);
     let reveal = |seq| Effect::Reveal { window: 1, seq };
     assert_eq!(
         app.keys("<Space>ax"),
@@ -1060,4 +1061,171 @@ fn the_cursor_of_a_text_is_where_it_was_asked_for() {
         },
     );
     assert_eq!(app.window().cursor, Some(Position { line: 1, column: 0 }));
+}
+
+#[test]
+fn h_and_l_fold_and_unfold_a_conversation() {
+    let mut app = talking();
+    app.desk.scrolled(1, 3);
+    app.keys("l");
+    assert_eq!(app.window().unfolded, [3]);
+    app.keys("jl");
+    assert_eq!(app.window().opened, [3]);
+    app.keys("h");
+    assert_eq!(app.window().opened, Vec::<u64>::new());
+    assert_eq!(app.window().unfolded, [3], "one level at a time");
+    app.keys("hh");
+    assert_eq!(app.window().unfolded, Vec::<u64>::new());
+}
+
+#[test]
+fn h_and_l_walk_the_folders() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.runs("file.tree");
+    let mut list = text(&["src/", "README.md"]);
+    let (folder, file) = ("src".to_string(), "README.md".to_string());
+    list.lines[0].target = Some(Target::Folder { path: folder });
+    list.lines[1].target = Some(Target::File {
+        path: file,
+        line: None,
+    });
+    app.desk.set_text(app.focus(), list);
+    app.keys("l");
+    assert_eq!(app.views(), ["files src*"]);
+    app.desk.set_text(app.focus(), text(&["main.rs"]));
+    app.keys("h");
+    assert_eq!(app.views(), ["files *"]);
+}
+
+/// What goes to the agent of session `1` when its message is sent.
+fn message(app: &mut App) -> String {
+    app.desk.drafts[&mac("1")].editor.whole()
+}
+
+#[test]
+fn a_change_is_commented_on_line_by_line_before_anything_is_sent() {
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.runs("diff.show");
+    let line = |text: &str, kind, line| TextLine {
+        text: text.into(),
+        kind,
+        target: Some(Target::File {
+            path: "src/a.rs".into(),
+            line,
+        }),
+        ..TextLine::default()
+    };
+    let lines = vec![
+        line("src/a.rs", LineKind::Heading, None),
+        line("fn a() {", LineKind::Plain, Some(7)),
+        line("    b();", LineKind::Removed, Some(8)),
+        line("    c();", LineKind::Added, Some(8)),
+        line("}", LineKind::Plain, Some(9)),
+    ];
+    app.desk.set_text(app.focus(), Text { lines, line: 0 });
+    app.keys("jVjjc");
+    assert_eq!(app.shown().prompt.unwrap().label, "Comment");
+    app.types("why c?");
+    assert_eq!(app.keys("<CR>"), [], "nothing is sent");
+    assert_eq!(app.message(), "Added to your message to omp  miniphant");
+    assert_eq!(app.views(), ["diff*"], "one reads on");
+    assert_eq!(app.mode(), Mode::Normal);
+    let first = "`src/a.rs:7-8`\n```diff\n fn a() {\n-    b();\n+    c();\n```\nwhy c?";
+    assert_eq!(message(&mut app), first);
+    // The next one stands below it, also without a word to it.
+    app.keys("Gc<CR>");
+    let second = "`src/a.rs:9`\n```diff\n }\n```";
+    assert_eq!(message(&mut app), format!("{first}\n\n{second}"));
+    // `<Esc>` adds nothing.
+    app.keys("c");
+    app.types("never mind");
+    app.keys("<Esc>");
+    assert_eq!(message(&mut app), format!("{first}\n\n{second}"));
+}
+
+#[test]
+fn a_file_a_folder_a_message_and_a_shell_are_quoted() {
+    let quote = |app: &mut App| {
+        app.keys("c<CR>");
+        let quoted = message(app);
+        app.desk.drafts.clear();
+        quoted
+    };
+    let mut app = App::on(mac("1"), Typing::Normal);
+    let view = View::File {
+        session: mac("1"),
+        path: "docs/a.md".into(),
+    };
+    app.desk.open_view(view, None, Where::Here, &mut Vec::new());
+    app.desk
+        .set_text(app.focus(), text(&["Run:", "```", "make", "```"]));
+    app.keys("jVG");
+    assert_eq!(
+        quote(&mut app),
+        "`docs/a.md:2-4`\n````md\n```\nmake\n```\n````"
+    );
+    // Many lines are read by the agent itself.
+    app.desk.set_text(app.focus(), text(&["line"; 80]));
+    app.keys("ggVG");
+    assert_eq!(quote(&mut app), "`docs/a.md:1-80`\n");
+
+    app.runs("file.tree");
+    let mut list = text(&["docs/"]);
+    let path = "docs".to_string();
+    list.lines[0].target = Some(Target::Folder { path });
+    app.desk.set_text(app.focus(), list);
+    assert_eq!(quote(&mut app), "`docs/`");
+
+    let mut app = talking();
+    app.keys("gg");
+    assert_eq!(quote(&mut app), "> 直して");
+
+    // Of a shell: to the agent whose shell it is.
+    let mut app = App::on(mac("1"), Typing::Normal);
+    app.keys("<Space>tt");
+    app.desk.opened(app.focus(), mac("2"));
+    app.says(&mac("2"), Typing::Shell);
+    app.keys("<Esc>");
+    app.desk.set_text(app.focus(), text(&["$ make", "error"]));
+    app.keys("Vj");
+    assert_eq!(quote(&mut app), "```\n$ make\nerror\n```");
+
+    // Else to one that works in the same folder.
+    let mut app = App::on(mac("2"), Typing::Shell);
+    app.keys("<Esc>");
+    app.desk.set_text(app.focus(), text(&["error"]));
+    app.keys("c");
+    assert_eq!(app.shown().prompt, None);
+    assert_eq!(app.message(), "No agent works in this folder");
+    app.desk.open(mac("1"));
+    app.session(&mac("1"), |info| {
+        info.cwd = Some("/Users/me/repo/dotfiles".into());
+        true
+    });
+    app.desk.open(mac("2"));
+    app.keys("<Esc>");
+    app.desk.set_text(app.focus(), text(&["error"]));
+    assert_eq!(quote(&mut app), "```\nerror\n```");
+}
+
+#[test]
+fn of_a_long_conversation_only_the_end_is_handed_in() {
+    let mut app = talking();
+    let said = |seq| block(seq, false, "more");
+    app.desk.scrolled(1, 3);
+    app.keys("ljl");
+    assert_eq!(app.window().opened, [3]);
+    app.desk
+        .set_step_detail(&mac("1"), 3, Some(StepDetail::default()));
+    let response = app.desk.set_blocks(&mac("1"), 4, vec![said(38), said(39)]);
+    assert_eq!(response.effects, []);
+    let seqs = |app: &App| -> Vec<u64> {
+        let blocks = app.desk.blocks[&mac("1")].iter();
+        blocks.map(|block| block.seq).collect()
+    };
+    assert_eq!(seqs(&app), [1, 3, 34, 35, 38, 39]);
+    assert_eq!(app.window().opened, [3], "what stays is as it was");
+    app.desk.set_blocks(&mac("1"), 1, vec![said(3)]);
+    assert_eq!(seqs(&app), [1, 3]);
+    assert_eq!(app.window().opened, Vec::<u64>::new());
 }

@@ -359,6 +359,27 @@ pub struct Look {
 /// The size of a font nobody chose, in points.
 pub(crate) const FONT_SIZE: f64 = 13.0;
 
+/// The theme that is chosen, and whether it is the user's own terminal's.
+fn theme(options: &Options, terminal: &TerminalLook, dark: bool) -> (TerminalColors, bool) {
+    let theirs = terminal.theirs(dark);
+    let (theme, is_theirs) = match &options.colors {
+        Colors::Terminal => (theirs.cloned(), theirs.is_some()),
+        Colors::Own => (None, false),
+        Colors::Family(name) => (themes::find(name).map(|family| family.colors(dark)), false),
+    };
+    (theme.unwrap_or_else(|| own(dark)), is_theirs)
+}
+
+/// The opacity of the user's terminal, where it counts: with a theme that is
+/// light or dark as the terminal is.
+pub(crate) fn their_opacity(options: &Options, terminal: &TerminalLook, dark: bool) -> Option<f64> {
+    let ground = terminal.theirs(dark);
+    let ground = ground.map_or_else(|| ghosttys_own().background, |colors| colors.background);
+    let (theme, _) = theme(options, terminal, dark);
+    let is_alike = is_dark(ground) == is_dark(theme.background);
+    terminal.opacity.filter(|_| is_alike)
+}
+
 /// The colours of the theme that is chosen, those of the terminals and the
 /// opacity of the ground. The user's own terminal colours stay as they are.
 fn worn(
@@ -366,19 +387,9 @@ fn worn(
     terminal: &TerminalLook,
     dark: bool,
 ) -> (TerminalColors, TerminalColors, f64) {
-    let theirs = terminal.theirs(dark);
-    let (theme, is_theirs) = match &options.colors {
-        Colors::Terminal => (theirs.cloned(), theirs.is_some()),
-        Colors::Own => (None, false),
-        Colors::Family(name) => (themes::find(name).map(|family| family.colors(dark)), false),
-    };
-    let theme = theme.unwrap_or_else(|| own(dark));
-    let opacity = options.opacity.or_else(|| {
-        let ground = theirs.map_or_else(|| ghosttys_own().background, |colors| colors.background);
-        terminal
-            .opacity
-            .filter(|_| is_dark(ground) == is_dark(theme.background))
-    });
+    let (theme, is_theirs) = theme(options, terminal, dark);
+    let opacity = options.opacity;
+    let opacity = opacity.or_else(|| their_opacity(options, terminal, dark));
     let opacity = opacity.unwrap_or(1.0).clamp(0.0, 1.0);
     let colors = if is_theirs {
         theme.clone()

@@ -705,6 +705,12 @@ private struct OverlayScrollers: NSViewRepresentable {
             scrollView.scrollerStyle = .overlay
         }
 
+        /// It does the same when the app goes from light to dark.
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            styleChanged()
+        }
+
         /// After the scroll view has followed the change itself.
         @objc private func styleChanged() {
             Task { @MainActor [weak self] in self?.apply() }

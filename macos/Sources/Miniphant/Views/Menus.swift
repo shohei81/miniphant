@@ -21,6 +21,9 @@ struct Menus: Commands {
             Item(model: model, name: "terminal.new", key: "n", [.command, .option])
             Item(model: model, name: "tab.new", key: "t")
             Divider()
+            Item(model: model, name: "session.reopen", key: "t", [.command, .shift])
+            Item(model: model, name: "session.resume")
+            Divider()
             Item(model: model, name: "machine.add")
             Item(model: model, name: "device.add")
         }
@@ -59,6 +62,7 @@ struct Menus: Commands {
         CommandMenu(lang.t("Session", "セッション")) {
             Item(model: model, name: "session.find", key: "k")
             Item(model: model, name: "agent.waiting", key: "j")
+            Item(model: model, name: "agent.model")
             Divider()
             Item(model: model, name: "session.previous", key: .upArrow, [.command, .option])
             Item(model: model, name: "session.next", key: .downArrow, [.command, .option])

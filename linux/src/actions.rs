@@ -46,6 +46,16 @@ pub fn install(app: &Rc<App>) {
     let window = &app.window;
     action(app, window, "close-settings", App::close_settings);
     action_with(app, window, "run", |app, command| app.run(&command));
+    action_with(app, window, "end-session", |app, target| {
+        let session = Target::decode(&target).and_then(|target| target.session());
+        // The row with the menu goes with it: not while that is at work.
+        let app = Rc::downgrade(app);
+        glib::idle_add_local_once(move || {
+            if let (Some(app), Some(session)) = (app.upgrade(), session) {
+                app.click(mphant_desk::Click::End { session });
+            }
+        });
+    });
     action_with(app, window, "connect-again", |app, machine| {
         app.connect_again(&machine);
     });

@@ -2,8 +2,8 @@
 //! each with one control, and worked from the keyboard. A row has the
 //! keyboard as a whole; the controls in it are for the pointer.
 //!
-//! `j` `k` go from row to row, `h` `l` change a value, `Enter` acts, `x` goes
-//! back to the default, `p` plays a sound.
+//! `j` `k` go from row to row, `h` `l` change a value, `l` opens what a row
+//! leads to, `Enter` acts, `x` goes back to the default, `p` plays a sound.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -272,6 +272,36 @@ impl Form {
         self.last.borrow_mut().clear();
     }
 
+    /// Gives the keyboard to the first field in a row that has fields.
+    pub fn edit(&self, id: &str) {
+        let field = {
+            let rows = self.rows.borrow();
+            let row = rows.iter().find(|row| row.id == id);
+            row.and_then(|row| match &row.parts {
+                Parts::Relay(url) => Some(url.clone()),
+                _ => None,
+            })
+        };
+        if let Some(field) = field {
+            field.grab_focus();
+        }
+    }
+
+    /// Moves the page the rows are on by halves of what is on show of it.
+    /// Always true: the key is used up, also at an end.
+    pub fn scroll(&self, halves: f64) -> bool {
+        if let Some(place) = self.place() {
+            place.set_value(place.value() + halves * place.page_size() / 2.0);
+        }
+        true
+    }
+
+    /// Where the page the rows are on is scrolled to.
+    fn place(&self) -> Option<gtk::Adjustment> {
+        let page = self.root.ancestor(gtk::ScrolledWindow::static_type());
+        Some(page.and_downcast::<gtk::ScrolledWindow>()?.vadjustment())
+    }
+
     /// Where a list opens for a row.
     pub fn control(&self, id: &str) -> Option<gtk::Widget> {
         let rows = self.rows.borrow();
@@ -296,7 +326,12 @@ impl Form {
     /// did something.
     pub fn key(&self, key: Key) -> bool {
         let Some(at) = self.row_with_keyboard() else {
-            return false;
+            // The rows came only after the keyboard did.
+            let moves = matches!(
+                key.code,
+                Code::Char('j' | 'k') | Code::Down | Code::Up | Code::Enter
+            );
+            return moves && !key.alt && !key.cmd && self.focus();
         };
         let row = self.rows.borrow()[at].clone();
         if self.is_in_field() {
@@ -314,16 +349,24 @@ impl Form {
             (self.on_act)(&row.id, act);
             true
         };
-        if key.ctrl || key.alt || key.cmd {
+        if key.alt || key.cmd {
             return false;
         }
         match key.code {
+            Code::Char('n' | 'j') if key.ctrl => self.go(at, 1),
+            Code::Char('p' | 'k') if key.ctrl => self.go(at, -1),
+            Code::Char('d') if key.ctrl => self.scroll(1.0),
+            Code::Char('u') if key.ctrl => self.scroll(-1.0),
+            _ if key.ctrl => false,
+            Code::PageDown => self.scroll(1.0),
+            Code::PageUp => self.scroll(-1.0),
             Code::Char('j') | Code::Down => self.go(at, 1),
             Code::Char('k') | Code::Up => self.go(at, -1),
             Code::Char('G') | Code::End => self.go(at, i32::MAX),
             Code::Char('g') | Code::Home => self.go(at, i32::MIN),
             Code::Char('h') | Code::Left if row.steps() => act(Act::Step(-1)),
             Code::Char('l') | Code::Right if row.steps() => act(Act::Step(1)),
+            Code::Char('l') | Code::Right if row.opens() => act(Act::Go),
             Code::Char('x') if row.resets.get() => act(Act::Reset),
             Code::Char('p') if matches!(&*row.shown.borrow(), Control::Sound(true)) => {
                 act(Act::Play)
@@ -339,6 +382,12 @@ impl Form {
         let row = rows[to].clone();
         drop(rows);
         row.root.grab_focus();
+        // What stands over the first row is seen again with it.
+        if to == 0
+            && let Some(place) = self.place()
+        {
+            place.set_value(place.lower());
+        }
         true
     }
 }
@@ -372,6 +421,8 @@ enum Parts {
     Sound(gtk::Button),
     Keys(gtk::Box),
     Radio(gtk::Box),
+    /// The address of one's own relay.
+    Relay(gtk::Entry),
 }
 
 impl View {
@@ -498,7 +549,15 @@ impl View {
                 | Control::Tiles { .. }
                 | Control::Slider { .. }
                 | Control::Stepper(_)
-                | Control::Menu(_)
+        )
+    }
+
+    /// Whether there is something behind it to go into: a list, a page or
+    /// fields.
+    fn opens(&self) -> bool {
+        matches!(
+            &*self.shown.borrow(),
+            Control::Menu(_) | Control::Leads(_) | Control::Add | Control::Relay { .. }
         )
     }
 
@@ -783,8 +842,9 @@ fn control(
             (mark.clone().upcast(), Parts::Radio(mark))
         }
         Control::Relay { url, has_token } => {
-            lines.append(&relay_fields(url, *has_token, &tell));
-            (radio(true).upcast(), Parts::None)
+            let (fields, address) = relay_fields(url, *has_token, &tell);
+            lines.append(&fields);
+            (radio(true).upcast(), Parts::Relay(address))
         }
     }
 }
@@ -816,8 +876,13 @@ fn radio(on: bool) -> gtk::Box {
 }
 
 /// The address and the token of one's own relay, which are told once both can
-/// be right.
-fn relay_fields(address: &str, has_token: bool, tell: &Rc<impl Fn(Act) + 'static>) -> gtk::Box {
+/// be right, and the field of the address. `Tab` goes from it to the token,
+/// `Enter` in either saves.
+fn relay_fields(
+    address: &str,
+    has_token: bool,
+    tell: &Rc<impl Fn(Act) + 'static>,
+) -> (gtk::Box, gtk::Entry) {
     use mphant_protocol::login;
     let fields = widgets::vbox(6);
     fields.set_margin_top(8);
@@ -838,6 +903,7 @@ fn relay_fields(address: &str, has_token: bool, tell: &Rc<impl Fn(Act) + 'static
     widgets::name(&token, tr("Token", "トークン"));
     line.append(&token);
     let save = widgets::small_pill(tr("Save", "保存"), Pill::Normal);
+    save.set_focusable(false);
     line.append(&save);
     fields.append(&line);
     let error = widgets::error_line("");
@@ -845,10 +911,11 @@ fn relay_fields(address: &str, has_token: bool, tell: &Rc<impl Fn(Act) + 'static
     fields.append(&error);
     widgets::submits(&save, &[url.upcast_ref(), token.upcast_ref()]);
     let tell = tell.clone();
+    let typed = url.clone();
     save.connect_clicked(move |_| {
         let secret = token.text();
         let secret = secret.trim();
-        let wrong = match login::relay_url(&url.text()) {
+        let wrong = match login::relay_url(&typed.text()) {
             None => tr(
                 "This is no address of a relay.",
                 "中継のアドレスではありません。",
@@ -865,7 +932,7 @@ fn relay_fields(address: &str, has_token: bool, tell: &Rc<impl Fn(Act) + 'static
         error.set_text(wrong);
         error.set_visible(!wrong.is_empty());
     });
-    fields
+    (fields, url)
 }
 
 /// The step of a slider that is nearest to where it was dragged.
@@ -901,6 +968,7 @@ mod tests {
                         ..Row::new("vim", "keyboard", "Vim mode", "", Control::Switch(on))
                     },
                     Row::new("open", "file", "File", "", Control::Button("Open".into())),
+                    Row::new("font", "type", "Font", "", Control::Menu("Mono".into())),
                 ],
             )]
         };
@@ -917,11 +985,15 @@ mod tests {
         assert!(form.key('j'.into()) && form.key(Code::Enter.into()));
         // A button has no other value.
         assert!(!form.key('l'.into()));
+        // A list has something to go into, and nothing to go back to.
+        assert!(form.key('j'.into()) && form.key('l'.into()));
+        assert!(!form.key('h'.into()));
         while glib::MainContext::default().iteration(false) {}
         let expected = [
             ("vim", Act::Step(1)),
             ("vim", Act::Reset),
             ("open", Act::Go),
+            ("font", Act::Go),
         ];
         let acts: Vec<(String, Act)> = acts.take();
         assert_eq!(acts, expected.map(|(id, act)| (id.to_owned(), act)));

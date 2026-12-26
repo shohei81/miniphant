@@ -6,8 +6,8 @@ use super::{Content, Desk, Land, Pane, Start, label};
 use crate::layout::Side;
 use crate::picker::Run;
 use crate::{
-    Click, Effect, Part, Position, Response, SessionInfo, SessionRef, SettingValue, Status, View,
-    WindowId, command,
+    Click, Effect, Part, Position, Response, SessionInfo, SessionRef, SettingValue, Status,
+    StripPart, View, WindowId, command,
 };
 
 /// Where something opens.
@@ -18,6 +18,19 @@ pub(super) enum Where {
     Right,
     Below,
     Tab,
+}
+
+/// What starts in a window.
+#[derive(Debug, Default)]
+pub(super) struct New {
+    pub machine: String,
+    pub cwd: String,
+    /// None for a shell.
+    pub run: Option<Run>,
+    /// The harness's own for a conversation to go on with.
+    pub resume: Option<String>,
+    /// The session whose shell it will be.
+    pub parent: Option<SessionRef>,
 }
 
 /// How much of a session's window its shell gets.
@@ -140,6 +153,11 @@ impl Desk {
             Click::CloseTab { index } => self.close_tab(index as usize),
             Click::Session { session, split } => {
                 self.go_to_session(session, if split { Where::Right } else { Where::Here });
+            }
+            Click::End { session } => self.end(session, &mut out),
+            Click::Run { window, part } => {
+                self.focus(window);
+                self.pick_change(part, &mut out);
             }
             Click::Sidebar => self.focus_sidebar(),
             Click::Divider { id, ratio } => self.layout.divide(id, ratio),
@@ -264,7 +282,10 @@ impl Desk {
             "agent.attach" => self.attach(out),
             "agent.dialog" => self.open_dialog(),
             "agent.steps" => self.show_steps(out),
+            "agent.model" => self.pick_change(StripPart::Model, out),
             "session.find" => self.pick_session(out),
+            "session.resume" => self.pick_past(out),
+            "session.reopen" => self.reopen(out),
             "session.last" => {
                 let current = self.pane().content.session();
                 let last = self
@@ -668,15 +689,14 @@ impl Desk {
         }
     }
 
-    pub(super) fn start(
-        &mut self,
-        window: WindowId,
-        machine: String,
-        cwd: String,
-        run: Option<Run>,
-        parent: Option<SessionRef>,
-        out: &mut Vec<Effect>,
-    ) {
+    pub(super) fn start(&mut self, window: WindowId, new: New, out: &mut Vec<Effect>) {
+        let New {
+            machine,
+            cwd,
+            run,
+            resume,
+            parent,
+        } = new;
         let title = run
             .as_ref()
             .map(|run| self.harness_title(&machine, &run.harness));
@@ -693,6 +713,7 @@ impl Desk {
             vim,
             model,
             effort,
+            resume,
         });
     }
 
@@ -755,7 +776,7 @@ impl Desk {
     }
 
     /// Ends a session. Asks once more while it works.
-    fn end(&mut self, session: SessionRef, out: &mut Vec<Effect>) {
+    pub(super) fn end(&mut self, session: SessionRef, out: &mut Vec<Effect>) {
         let info = self.info(&session);
         let works = info
             .filter(|info| info.status == Status::Working)
@@ -776,6 +797,7 @@ impl Desk {
             self.confirm = Some((session, Instant::now()));
             return;
         }
+        self.closing.insert(session.clone());
         out.push(Effect::Close(session));
     }
 
@@ -791,11 +813,16 @@ impl Desk {
         let is_free = pane.content == Content::Empty && !pane.starting;
         let place = if is_free { Where::Here } else { Where::Below };
         if let Some(window) = self.window_for(place) {
-            self.start(window, machine, cwd, None, None, out);
+            let new = New {
+                machine,
+                cwd,
+                ..New::default()
+            };
+            self.start(window, new, out);
         }
     }
 
-    fn folder_of(&self, session: Option<&SessionRef>, machine: &str) -> String {
+    pub(super) fn folder_of(&self, session: Option<&SessionRef>, machine: &str) -> String {
         session
             .filter(|session| session.machine == machine)
             .and_then(|session| self.info(session)?.cwd.clone())
@@ -854,9 +881,14 @@ impl Desk {
         if self.machine_problem(&here) {
             return;
         }
-        let cwd = self.folder_of(Some(&here), &here.machine);
         if let Some(window) = self.window_below() {
-            self.start(window, here.machine.clone(), cwd, None, Some(here), out);
+            let new = New {
+                machine: here.machine.clone(),
+                cwd: self.folder_of(Some(&here), &here.machine),
+                parent: Some(here),
+                ..New::default()
+            };
+            self.start(window, new, out);
         }
     }
 

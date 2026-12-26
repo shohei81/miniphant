@@ -1,8 +1,10 @@
 //! The settings: a sheet over the window, on a scrim, with the pages at the
 //! left and the chosen page at the right. All of it is worked from the
-//! keyboard: `Tab` between the pages and the page, `j` `k` in both, `h` `l`
-//! change a value ([`crate::form`]), `Esc` goes back and closes. What the
-//! user changes is the configuration file's, or the app's own state.
+//! keyboard: `j` `k` move in the pages and in the page, `l` goes into what is
+//! at the right and `h` back, `Tab` from one to the other; in the page `h` `l`
+//! change a value where a row has one ([`crate::form`]). `Esc` goes back and
+//! closes. What the user changes is the configuration file's, or the app's own
+//! state.
 
 pub mod devices;
 pub mod pages;
@@ -187,11 +189,18 @@ impl Settings {
         if let Some(at) = self.on_nav() {
             let last = self.nav.len() - 1;
             let to = match key.code {
-                _ if key.ctrl || key.alt || key.cmd => return true,
+                _ if key.alt || key.cmd => return true,
+                Code::Char('n' | 'j') if key.ctrl => (at + 1).min(last),
+                Code::Char('p' | 'k') if key.ctrl => at.saturating_sub(1),
+                Code::Char('d') if key.ctrl => return self.form.scroll(1.0),
+                Code::Char('u') if key.ctrl => return self.form.scroll(-1.0),
+                _ if key.ctrl => return true,
                 Code::Char('j') | Code::Down => (at + 1).min(last),
                 Code::Char('k') | Code::Up => at.saturating_sub(1),
                 Code::Char('g') | Code::Home => 0,
                 Code::Char('G') | Code::End => last,
+                Code::PageDown => return self.form.scroll(1.0),
+                Code::PageUp => return self.form.scroll(-1.0),
                 Code::Tab | Code::Enter | Code::Right | Code::Char('l') => {
                     self.form.focus();
                     return true;
@@ -213,21 +222,18 @@ impl Settings {
         if self.form.is_in_field() {
             return false;
         }
+        let is_below = self
+            .shown
+            .borrow()
+            .as_ref()
+            .is_some_and(SettingsPage::is_below);
         match key.code {
             _ if key.ctrl || key.alt || key.cmd => {}
-            Code::Esc => {
-                let below = self
-                    .shown
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(SettingsPage::is_below);
-                if below {
-                    app.open_settings(SettingsPage::Devices);
-                } else {
-                    app.close_settings();
-                }
+            // To the row that led here.
+            Code::Esc | Code::Left | Code::Char('h') if is_below => {
+                app.open_settings(SettingsPage::Devices);
             }
-            Code::Char('q') => app.close_settings(),
+            Code::Esc | Code::Char('q') => app.close_settings(),
             Code::Tab | Code::Left | Code::Char('h') => self.focus_nav(),
             _ => {}
         }
@@ -345,7 +351,7 @@ impl Settings {
         let sections = match page {
             SettingsPage::General => pages::general(app),
             SettingsPage::Agents => {
-                let mut agents = pages::agents(&app.state.borrow().machines);
+                let mut agents = pages::agents(app);
                 agents.extend(pages::of_the_desk(app, id));
                 agents
             }
@@ -464,15 +470,18 @@ impl Settings {
                 let Some(choice) = relay::choice(id).filter(|_| *act == Act::Go) else {
                     return;
                 };
-                if self.picked.get().or(in_use) == Some(choice) {
-                    return;
+                if self.picked.get().or(in_use) != Some(choice) {
+                    self.picked.set(Some(choice));
+                    if choice != Choice::Own {
+                        self.picked.set(None);
+                        app.set_relay(choice, String::new(), String::new());
+                    }
+                    self.update(app);
                 }
-                self.picked.set(Some(choice));
-                if choice != Choice::Own {
-                    self.picked.set(None);
-                    app.set_relay(choice, String::new(), String::new());
+                // Its address is to be typed, or changed.
+                if choice == Choice::Own {
+                    self.form.edit(id);
                 }
-                self.update(app);
                 return;
             }
             _ => {}

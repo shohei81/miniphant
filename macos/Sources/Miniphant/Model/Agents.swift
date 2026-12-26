@@ -67,18 +67,16 @@ final class Agents {
     /// The size of the terminal that sets an agent up.
     static let room = CGSize(width: 616, height: 340)
 
-    func setUp(_ harness: Harness, _ step: SetUpStep, on machine: HubSession) {
+    func setUp(_ harness: String, title: String, _ step: SetUpStep, on machine: HubSession) {
         guard setUp == nil || setUp?.problem != nil else { return }
-        setUp = SetUp(
-            machine: machine.id, harness: harness.name, title: harness.title, step: step)
+        setUp = SetUp(machine: machine.id, harness: harness, title: title, step: step)
         let cell = cell() ?? CGSize(width: 8, height: 17)
         let viewport = Viewport(
             cols: UInt16(Self.room.width / cell.width), rows: UInt16(Self.room.height / cell.height),
             dark: DeskModel.dark)
         Task {
             do {
-                let opened = try await machine.setUpAgent(
-                    harness.name, step: step, viewport: viewport)
+                let opened = try await machine.setUpAgent(harness, step: step, viewport: viewport)
                 let session = SessionRef(machine: machine.id, session: opened.session)
                 // Put away before it was there.
                 guard setUp != nil, setUp?.session == nil else {

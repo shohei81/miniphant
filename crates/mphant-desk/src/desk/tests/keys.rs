@@ -27,12 +27,11 @@ fn keys_right_after_escape_wait_until_the_hub_says_normal() {
     assert!(app.wait_ms.is_some_and(|ms| ms <= 400));
 
     app.says(&mac("1"), Typing::Normal);
-    assert_eq!(
-        app.effects,
-        [Effect::Drop {
-            events: vec![2, 3, 4]
-        }]
-    );
+    let dropped = app.effects.iter().filter_map(|effect| match effect {
+        Effect::Drop { events } => Some(events.clone()),
+        _ => None,
+    });
+    assert_eq!(dropped.flatten().collect::<Vec<_>>(), [2, 3, 4]);
     assert_eq!(app.mode(), Mode::Pick);
     assert_eq!(app.got(), "");
 }

@@ -3,13 +3,13 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::run::Where;
-use super::{Content, Desk, Over};
+use super::run::{New, Where};
+use super::{Content, Desk, Over, label};
 use crate::key::{Key, symbols};
-use crate::picker::{Choice, Choosing, Go, Kind, Picker, Row, Run, Start};
+use crate::picker::{Choice, Choosing, Go, Kind, Picked, Picker, Row, Run, Start};
 use crate::{
-    Effect, Harness, HarnessState, Model, PickerRow, SetUpStep, StripItem, StripPart, effort_title,
-    fuzzy, icon,
+    Effect, Harness, HarnessRow, HarnessState, Machine, Model, PickerRow, SessionRef, SetUpStep,
+    StripItem, StripPart, effort_title, fuzzy, icon,
 };
 
 /// How many folders are remembered.
@@ -110,9 +110,34 @@ fn folder<'a>(start: &'a Start, picker_rows: &'a [Row], chosen: usize) -> Option
 }
 
 impl Desk {
+    /// What an agent that runs goes on with.
+    fn goes_on<'a>(&'a self, session: &SessionRef, start: &'a Start) -> Option<Planned<'a>> {
+        let info = self.info(session)?;
+        let harness = self.harness_of(&session.machine, info.agent.as_deref()?)?;
+        let model = start
+            .picked
+            .model
+            .as_ref()
+            .unwrap_or(&info.model)
+            .as_deref();
+        let effort = info.effort.as_deref();
+        let has = |effort: &&str| {
+            let model = harness.runs(model);
+            model.is_none_or(|model| model.efforts.iter().any(|one| one == effort))
+        };
+        Some(Planned {
+            harness,
+            model,
+            effort: effort.filter(has),
+        })
+    }
+
     /// What the user chose here, else what the folder ran last, else what ran
     /// last anywhere, as far as it is still on offer.
     fn planned<'a>(&'a self, start: &'a Start, folder: Option<&str>) -> Option<Planned<'a>> {
+        if let Some(session) = &start.running {
+            return self.goes_on(session, start);
+        }
         let harnesses = &self.start_options.get(&start.machine)?.harnesses;
         let before = folder.and_then(|folder| self.memory.of_folder(&start.machine, folder));
         let is_ready = |harness: &&Harness| harness.state == HarnessState::Ready;
@@ -156,7 +181,7 @@ impl Desk {
     }
 
     /// The machines a session can be started on.
-    fn start_machines(&self) -> impl Iterator<Item = &crate::Machine> {
+    pub(super) fn start_machines(&self) -> impl Iterator<Item = &Machine> {
         self.machines
             .iter()
             .filter(|machine| machine.connected && machine.control)
@@ -164,62 +189,90 @@ impl Desk {
 
     // ── What is drawn ──────────────────────────────────────────────────
 
+    /// The agent, its model and its effort, as far as each can be chosen, or
+    /// is known of an agent that runs.
+    fn parts(&self, planned: &Planned, machine: &str) -> Vec<(StripPart, Option<String>, String)> {
+        let Planned {
+            harness,
+            model,
+            effort,
+        } = *planned;
+        let mark = icon::agent(Some(&harness.name));
+        let mut parts = vec![(StripPart::Agent, Some(mark), harness.title.clone())];
+        if harness.state != HarnessState::Ready {
+            return parts;
+        }
+        if model.is_some() || !harness.models.is_empty() || self.is_asked(machine) {
+            let text = model.map_or_else(
+                || {
+                    self.own_model(harness)
+                        .unwrap_or_else(|| self.tr("Default model", "デフォルトのモデル").into())
+                },
+                |id| harness.model(id).map_or(id, |model| &model.title).into(),
+            );
+            parts.push((StripPart::Model, None, text));
+        }
+        let model = harness.runs(model);
+        if effort.is_some() || model.is_some_and(|model| !model.efforts.is_empty()) {
+            let text = match effort.or_else(|| harness.own_effort(model?)) {
+                Some(effort) => effort_title(effort),
+                None => self.tr("Default effort", "デフォルトのエフォート").into(),
+            };
+            parts.push((StripPart::Effort, None, text));
+        }
+        parts
+    }
+
+    /// For the composer of an agent that runs, or of one of this title that is
+    /// on its way.
+    pub(super) fn strip_of(&self, session: Option<&SessionRef>, title: String) -> Vec<StripItem> {
+        let start = Start::default();
+        let planned = session.and_then(|session| self.goes_on(session, &start));
+        let machine = session.map_or("", |session| &session.machine);
+        let parts = match &planned {
+            Some(planned) => self.parts(planned, machine),
+            None => {
+                let agent = session.and_then(|session| self.info(session)?.agent.as_deref());
+                let mark = agent.map(|agent| icon::agent(Some(agent)));
+                vec![(StripPart::Agent, mark, title)]
+            }
+        };
+        let keys = self.keys_of("agent.model").unwrap_or_default();
+        let parts = parts.into_iter().map(|(part, icon, text)| StripItem {
+            part,
+            icon,
+            text,
+            key: if part == StripPart::Model {
+                keys.clone()
+            } else {
+                String::new()
+            },
+            open: false,
+        });
+        parts.collect()
+    }
+
     pub(super) fn strip(&self, picker: &Picker) -> Vec<StripItem> {
         let Kind::Start(start) = &picker.kind else {
             return Vec::new();
         };
         let open = start.choosing.as_ref().map(|choosing| choosing.part);
-        let item = |part, icon, text: String| StripItem {
+        let item = |(part, icon, text)| StripItem {
             part,
             icon,
             text,
             key: symbols(&[key(part)], self.mac),
             open: open == Some(part),
         };
-        let mut strip = Vec::new();
         let planned = self.planned(start, folder(start, &picker.rows, picker.chosen));
-        if let Some(Planned {
-            harness,
-            model,
-            effort,
-        }) = planned
-        {
-            strip.push(item(
-                StripPart::Agent,
-                Some(icon::agent(Some(&harness.name))),
-                harness.title.clone(),
-            ));
-            let is_ready = harness.state == HarnessState::Ready;
-            if is_ready && (!harness.models.is_empty() || self.is_asked(&start.machine)) {
-                let text = model.map_or_else(
-                    || {
-                        self.own_model(harness).unwrap_or_else(|| {
-                            self.tr("Default model", "デフォルトのモデル").into()
-                        })
-                    },
-                    |id| harness.model(id).map_or(id, |model| &model.title).into(),
-                );
-                strip.push(item(StripPart::Model, None, text));
-            }
-            if let Some(model) = harness
-                .runs(model)
-                .filter(|model| is_ready && !model.efforts.is_empty())
-            {
-                let text = match effort.or(harness.own_effort(model)) {
-                    Some(effort) => effort_title(effort),
-                    None => self.tr("Default effort", "デフォルトのエフォート").into(),
-                };
-                strip.push(item(StripPart::Effort, None, text));
-            }
-        }
-        if self.start_machines().nth(1).is_some()
+        let parts = planned.map(|planned| self.parts(&planned, &start.machine));
+        let mut strip: Vec<_> = parts.into_iter().flatten().map(item).collect();
+        if start.running.is_none()
+            && self.start_machines().nth(1).is_some()
             && let Some(machine) = self.machine(&start.machine)
         {
-            strip.push(item(
-                StripPart::Machine,
-                Some(icon::machine(machine.here).into()),
-                machine.name.clone(),
-            ));
+            let mark = icon::machine(machine.here).into();
+            strip.push(item((StripPart::Machine, Some(mark), machine.name.clone())));
         }
         strip
     }
@@ -238,14 +291,33 @@ impl Desk {
         Some(title.into())
     }
 
-    /// The names of what the rows are, for the title.
-    pub(super) fn part_title(&self, part: StripPart) -> &'static str {
-        match part {
-            StripPart::Agent => self.tr("Agent", "エージェント"),
-            StripPart::Model => self.tr("Model", "モデル"),
-            StripPart::Effort => self.tr("Effort", "エフォート"),
-            StripPart::Machine => self.tr("Machine", "マシン"),
-        }
+    /// What the rows are, for the title.
+    pub(super) fn part_title(&self, start: &Start, part: StripPart) -> String {
+        let running = start
+            .running
+            .as_ref()
+            .and_then(|session| self.info(session));
+        let Some(info) = running else {
+            return match part {
+                StripPart::Agent => self.tr("Agent", "エージェント"),
+                StripPart::Model => self.tr("Model", "モデル"),
+                StripPart::Effort => self.tr("Effort", "エフォート"),
+                StripPart::Machine => self.tr("Machine", "マシン"),
+            }
+            .into();
+        };
+        let title = match part {
+            StripPart::Agent => self.tr("Hand {} over to", "{}を引き継ぐエージェント"),
+            StripPart::Model => self.tr("Model of {}", "{}のモデル"),
+            StripPart::Effort | StripPart::Machine => self.tr("Effort of {}", "{}のエフォート"),
+        };
+        // The effort of a model that was chosen a moment ago.
+        let model = start.picked.model.as_ref().and_then(|model| {
+            let harness = self.harness_of(&start.machine, info.agent.as_deref()?)?;
+            harness.model(model.as_deref()?)
+        });
+        let of = model.map_or_else(|| label(info), |model| model.title.clone());
+        title.replace("{}", &of)
     }
 
     // ── Choosing ───────────────────────────────────────────────────────
@@ -302,16 +374,31 @@ impl Desk {
         let detail = self
             .planned(start, folder(start, &picker.rows, picker.chosen))
             .and_then(|planned| planned.harness.detail.clone());
-        if let Some(detail) = detail {
+        let none = || {
+            let text = self.tr(
+                "There are no models to choose from",
+                "選べるモデルがありません",
+            );
+            start.running.is_some().then(|| text.into())
+        };
+        if let Some(detail) = detail.or_else(none) {
             self.say(&detail, false);
         }
     }
 
-    /// Back to the folders, with what was typed and chosen there.
+    /// Back to the folders, with what was typed and chosen there; of an agent
+    /// that runs, from the efforts of a model back to the models.
     pub(super) fn leave_choices(&mut self, picker: &mut Picker, out: &mut Vec<Effect>) -> bool {
         let Kind::Start(start) = &mut picker.kind else {
             return false;
         };
+        if start.running.is_some() {
+            let is_back = start.picked.model.take().is_some();
+            if is_back {
+                self.choose_part(picker, StripPart::Model, out);
+            }
+            return is_back;
+        }
         let Some(Choosing { query, folder, .. }) = start.choosing.take() else {
             return false;
         };
@@ -332,11 +419,15 @@ impl Desk {
         &mut self,
         mut picker: Box<Picker>,
         choice: Choice,
+        place: Where,
         out: &mut Vec<Effect>,
     ) {
         let Kind::Start(start) = &mut picker.kind else {
             return;
         };
+        if let Some(session) = start.running.clone() {
+            return self.change(picker, session, choice, place, out);
+        }
         match choice {
             Choice::Agent(name) => {
                 let harness = self
@@ -348,9 +439,9 @@ impl Desk {
                     return self.set_up(picker, machine, harness, out);
                 }
                 if start.picked.harness.as_ref() != Some(&name) {
-                    start.picked = crate::picker::Picked {
+                    start.picked = Picked {
                         harness: Some(name),
-                        ..Default::default()
+                        ..Picked::default()
                     };
                 }
             }
@@ -359,7 +450,7 @@ impl Desk {
             Choice::Machine(machine) if machine != start.machine => {
                 let choosing = start.choosing.take();
                 let picked = std::mem::take(&mut start.picked);
-                *start = Start {
+                **start = Start {
                     picked,
                     choosing,
                     ..self.start_on(machine, self.session_near().as_ref())
@@ -371,9 +462,173 @@ impl Desk {
         self.over = Some(Over::Picker(picker));
     }
 
+    // ── An agent that runs ─────────────────────────────────────────────
+
+    /// Lists what the agent here can go on with: other models, their efforts,
+    /// or other agents.
+    pub(super) fn pick_change(&mut self, part: StripPart, out: &mut Vec<Effect>) {
+        let Some(session) = self.some_session() else {
+            return;
+        };
+        if self.machine_problem(&session) {
+            return;
+        }
+        let info = self.info(&session);
+        let Some(agent) = info.and_then(|info| info.agent.clone()) else {
+            let text = self.tr("There is no agent here", "ここにエージェントはいません");
+            return self.say(text, false);
+        };
+        let harness = self.harness_of(&session.machine, &agent);
+        if part != StripPart::Agent && harness.is_some_and(|harness| !harness.switches) {
+            let title = self.harness_title(&session.machine, &agent);
+            let text = self.tr(
+                "{} changes this only on its own screen",
+                "{}では、エージェントの画面でのみ変更できます",
+            );
+            let mut text = text.replace("{}", &title);
+            if let Some(keys) = self.keys_of("agent.dialog") {
+                text = format!("{text}: {keys}");
+            }
+            return self.say(&text, false);
+        }
+        let start = Start {
+            machine: session.machine.clone(),
+            running: Some(session),
+            ..Start::default()
+        };
+        let mut picker = Picker::new(Kind::Start(Box::new(start)));
+        self.choose_part(&mut picker, part, out);
+        if matches!(&picker.kind, Kind::Start(start) if start.choosing.is_some()) {
+            self.over = Some(Over::Picker(Box::new(picker)));
+        }
+    }
+
+    /// A row was taken for an agent that runs. A model with several efforts
+    /// asks for one of them before anything changes.
+    fn change(
+        &mut self,
+        mut picker: Box<Picker>,
+        session: SessionRef,
+        choice: Choice,
+        place: Where,
+        out: &mut Vec<Effect>,
+    ) {
+        let Kind::Start(start) = &mut picker.kind else {
+            return;
+        };
+        match choice {
+            Choice::Model(model) => {
+                start.picked.model = Some(model.clone());
+                let start = &*start;
+                let planned = self.goes_on(&session, start);
+                let model_of = |planned: Planned| planned.harness.runs(planned.model).cloned();
+                let efforts = planned
+                    .and_then(model_of)
+                    .map_or(0, |one| one.efforts.len());
+                if efforts > 1 {
+                    self.choose_part(&mut picker, StripPart::Effort, out);
+                    self.over = Some(Over::Picker(picker));
+                } else {
+                    self.set_model(session, model, None, out);
+                }
+            }
+            Choice::Effort(effort) => {
+                let model = start.picked.model.take().flatten();
+                self.set_model(session, model, effort, out);
+            }
+            Choice::Agent(name) => self.hand_over(picker, session, name, place, out),
+            Choice::Machine(_) => {}
+        }
+    }
+
+    fn set_model(
+        &mut self,
+        session: SessionRef,
+        model: Option<String>,
+        effort: Option<String>,
+        out: &mut Vec<Effect>,
+    ) {
+        let agent = self.info(&session).and_then(|info| info.agent.as_deref());
+        let harness = agent.and_then(|agent| self.harness_of(&session.machine, agent));
+        let model_title = model.as_ref().map(|id| {
+            let known = harness.and_then(|harness| harness.model(id));
+            known.map_or_else(|| id.clone(), |model| model.title.clone())
+        });
+        let to: Vec<_> = model_title
+            .into_iter()
+            .chain(effort.as_deref().map(effort_title))
+            .collect();
+        let text = self.tr("Switching to {}…", "{}に切り替えています…");
+        let text = text.replace("{}", &to.join(" · "));
+        self.say(&text, false);
+        out.push(Effect::SetModel {
+            session,
+            model,
+            effort,
+        });
+    }
+
+    /// Another agent goes on with the work: it starts in the same folder and
+    /// gets the conversation so far as a file, with a message to send that the
+    /// user may change first. The one that was here stays as it is.
+    fn hand_over(
+        &mut self,
+        picker: Box<Picker>,
+        session: SessionRef,
+        name: String,
+        place: Where,
+        out: &mut Vec<Effect>,
+    ) {
+        let Some(info) = self.info(&session) else {
+            return;
+        };
+        if info.agent.as_ref() == Some(&name) {
+            return;
+        }
+        let machine = session.machine.clone();
+        let cwd = self.folder_of(Some(&session), &machine);
+        let has_words = info.chat;
+        let start = Start {
+            machine: machine.clone(),
+            picked: Picked {
+                harness: Some(name.clone()),
+                ..Picked::default()
+            },
+            ..Start::default()
+        };
+        let Some(harness) = self.harness_of(&machine, &name) else {
+            return;
+        };
+        if harness.state != HarnessState::Ready {
+            let harness = harness.clone();
+            return self.set_up(picker, machine, harness, out);
+        }
+        let run = self.planned(&start, None).map(|planned| planned.run());
+        let Some(window) = self.window_for(place) else {
+            return;
+        };
+        let new = New {
+            machine,
+            cwd,
+            run,
+            ..New::default()
+        };
+        self.start(window, new, out);
+        if has_words {
+            let text = self.tr(
+                "Go on with the work in the attached conversation. Read it first, then tell me in a few lines where things stand.",
+                "添付した会話の作業を引き継いでください。まず会話を読み、現在の状況を数行で教えてください。",
+            );
+            self.write_for(window, text);
+            out.push(Effect::TakeAlong { window, session });
+        }
+    }
+
+    // ── What is missing ────────────────────────────────────────────────
+
     /// Opens the terminal that installs a harness or signs the user in to it;
     /// where the hub can do neither, the picker stays.
-    fn set_up(
+    pub(super) fn set_up(
         &mut self,
         picker: Box<Picker>,
         machine: String,
@@ -434,7 +689,13 @@ impl Desk {
         if let Some(window) = self.window_for(place) {
             self.memory.keep(&machine, &cwd, &run);
             self.harness = Some(run.harness.clone());
-            self.start(window, machine, cwd, Some(run), None, out);
+            let new = New {
+                machine,
+                cwd,
+                run: Some(run),
+                ..New::default()
+            };
+            self.start(window, new, out);
         }
     }
 
@@ -465,14 +726,18 @@ impl Desk {
             return Vec::new();
         };
         let planned = self.planned(start, choosing.folder.as_deref());
-        let default = |detail: Option<String>, current, choice| Row {
-            shown: PickerRow {
-                text: self.tr("Default", "デフォルト").into(),
-                detail: detail.unwrap_or_default(),
-                current,
-                ..PickerRow::default()
-            },
-            go: Go::Choose(choice),
+        // An agent that runs has a model already.
+        let runs = start.running.is_some();
+        let default = |detail: Option<String>, current, choice| {
+            (!runs).then(|| Row {
+                shown: PickerRow {
+                    text: self.tr("Default", "デフォルト").into(),
+                    detail: detail.unwrap_or_default(),
+                    current,
+                    ..PickerRow::default()
+                },
+                go: Go::Choose(choice),
+            })
         };
         let mut rows: Vec<Row> = Vec::new();
         match (choosing.part, planned) {
@@ -490,43 +755,35 @@ impl Desk {
             (StripPart::Agent, Some(planned)) => {
                 let harnesses = self.start_options.get(&start.machine);
                 let harnesses = harnesses.map_or(&[][..], |options| &options.harnesses);
-                rows.extend(harnesses.iter().map(|harness| {
-                    Row {
-                        shown: PickerRow {
-                            text: harness.title.clone(),
-                            detail: match (harness.state, &harness.account) {
-                                (HarnessState::Ready, Some(account)) => self.account_title(account),
-                                (state, _) => self.state_title(state).into(),
-                            },
-                            icon: Some(icon::agent(Some(&harness.name))),
-                            current: harness.name == planned.harness.name
-                                && harness.state == HarnessState::Ready,
-                            action: harness
-                                .set_up
-                                .filter(|_| harness.state != HarnessState::Ready)
-                                .map(|step| match step {
-                                    SetUpStep::Install => self.tr("Install", "インストール"),
-                                    SetUpStep::SignIn => self.tr("Sign in", "サインイン"),
-                                })
-                                .map(Into::into),
-                            quiet: harness.state != HarnessState::Ready,
-                            ..PickerRow::default()
+                rows.extend(harnesses.iter().map(|harness| Row {
+                    shown: PickerRow {
+                        text: harness.title.clone(),
+                        detail: match (harness.state, &harness.account) {
+                            (HarnessState::Ready, Some(account)) => self.account_title(account),
+                            (state, _) => self.state_title(state).into(),
                         },
-                        go: Go::Choose(Choice::Agent(harness.name.clone())),
-                    }
+                        icon: Some(icon::agent(Some(&harness.name))),
+                        current: harness.name == planned.harness.name
+                            && harness.state == HarnessState::Ready,
+                        action: self.action(harness),
+                        quiet: harness.state != HarnessState::Ready,
+                        ..PickerRow::default()
+                    },
+                    go: Go::Choose(Choice::Agent(harness.name.clone())),
                 }));
             }
             (StripPart::Model, Some(Planned { harness, model, .. })) => {
-                rows.push(default(
+                rows.extend(default(
                     self.own_model(harness),
                     model.is_none(),
                     Choice::Model(None),
                 ));
+                let own = harness.model.as_deref().filter(|_| runs);
                 rows.extend(harness.models.iter().map(|one| Row {
                     shown: PickerRow {
                         text: one.title.clone(),
                         detail: one.detail.clone(),
-                        current: model == Some(&one.id),
+                        current: model.or(own) == Some(&one.id),
                         ..PickerRow::default()
                     },
                     go: Go::Choose(Choice::Model(Some(one.id.clone()))),
@@ -541,15 +798,17 @@ impl Desk {
                 }),
             ) => {
                 if let Some(model) = harness.runs(model) {
-                    rows.push(default(
-                        harness.own_effort(model).map(effort_title),
+                    let own = harness.own_effort(model);
+                    rows.extend(default(
+                        own.map(effort_title),
                         effort.is_none(),
                         Choice::Effort(None),
                     ));
+                    let own = own.filter(|_| runs);
                     rows.extend(model.efforts.iter().map(|one| Row {
                         shown: PickerRow {
                             text: effort_title(one),
-                            current: effort == Some(one),
+                            current: effort.or(own) == Some(one),
                             ..PickerRow::default()
                         },
                         go: Go::Choose(Choice::Effort(Some(one.clone()))),
@@ -568,6 +827,69 @@ impl Desk {
             .collect();
         found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
         found.into_iter().map(|(_, row)| row).collect()
+    }
+
+    /// What the button for a harness that cannot be used yet says.
+    fn action(&self, harness: &Harness) -> Option<String> {
+        let step = harness.set_up?;
+        let title = match step {
+            SetUpStep::Install => self.tr("Install", "インストール"),
+            SetUpStep::SignIn => self.tr("Sign in", "サインイン"),
+        };
+        (harness.state != HarnessState::Ready).then(|| title.into())
+    }
+
+    // ── The settings ───────────────────────────────────────────────────
+
+    /// Every harness Miniphant knows, as a machine has it: those that can be
+    /// used first, then those that need something. Empty until the machine
+    /// has said.
+    pub fn harnesses(&self, machine: &str) -> Vec<HarnessRow> {
+        let options = self.start_options.get(machine);
+        let mut harnesses: Vec<&Harness> = options
+            .map_or(&[][..], |options| &options.harnesses)
+            .iter()
+            .collect();
+        harnesses.sort_by_key(|harness| match harness.state {
+            HarnessState::Ready => 0,
+            HarnessState::SignedOut => 1,
+            HarnessState::NotInstalled => 2,
+        });
+        let row = |harness: &&Harness| {
+            let ready = harness.state == HarnessState::Ready;
+            let state = self.state_title(harness.state);
+            let does = match (harness.resumes, harness.switches) {
+                (true, true) => self.tr(
+                    "Conversations, resuming, changing the model",
+                    "会話表示・再開・モデル変更",
+                ),
+                (true, false) => self.tr("Conversations, resuming", "会話表示・再開"),
+                (false, _) => self.tr("As a terminal", "ターミナルとして表示"),
+            };
+            let facts = [harness.version.as_deref(), Some(state), Some(does)];
+            let facts = facts.into_iter().flatten().filter(|fact| !fact.is_empty());
+            HarnessRow {
+                group: if ready {
+                    self.tr("Ready", "利用できます")
+                } else {
+                    self.tr("Supported", "対応しています（準備が必要）")
+                }
+                .into(),
+                name: harness.name.clone(),
+                icon: icon::agent(Some(&harness.name)),
+                title: harness.title.clone(),
+                detail: facts.collect::<Vec<_>>().join(" · "),
+                ready,
+                account: harness
+                    .account
+                    .as_deref()
+                    .filter(|_| ready)
+                    .map(|account| self.account_title(account)),
+                set_up: harness.set_up.filter(|_| !ready),
+                action: self.action(harness),
+            }
+        };
+        harnesses.iter().map(row).collect()
     }
 }
 

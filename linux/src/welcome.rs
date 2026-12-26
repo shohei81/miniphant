@@ -125,10 +125,7 @@ impl Welcome {
                 ),
             )],
         );
-        let agents = Section::new(
-            tr("Agents", "エージェント"),
-            pages::agents_here(&state.machines),
-        );
+        let agents = Section::new(tr("Agents", "エージェント"), pages::agents_here(app));
         let is_ready = state.machines.iter().any(|m| m.shown && m.connected());
         drop(state);
         let of_the_desk = |keys: [&str; 2]| -> Vec<Row> {

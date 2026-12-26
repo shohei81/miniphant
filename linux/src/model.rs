@@ -460,6 +460,9 @@ impl Machine {
                         added: changes.added,
                         removed: changes.removed,
                     }),
+                    conversation: s.conversation.clone(),
+                    model: s.model.clone(),
+                    effort: s.effort.clone(),
                 })
                 .collect(),
         }

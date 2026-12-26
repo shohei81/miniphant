@@ -20,7 +20,7 @@ use crate::desk::empty::EmptyWindow;
 use crate::desk::head::{self, WindowHead};
 use crate::desk::icon::{self, Icon};
 use crate::desk::set_class;
-use crate::desk::talk::{self, Agent, Talk};
+use crate::desk::talk::{self, Talk};
 use crate::desk::text::TextView;
 use crate::hub;
 use crate::l10n::tr;
@@ -300,7 +300,7 @@ impl App {
             talk
         });
         drop(panes);
-        talk.show(window, &agent_of(window, None));
+        talk.show(window, None);
     }
 
     /// The conversation on show in a window, or the one that begins there.
@@ -695,12 +695,13 @@ impl App {
             (talk, conversation)
         });
         pane.stage.set_cover(Some(&talk.root));
-        let harness = self
+        let mark = self
             .state
             .borrow()
             .session(&pane.session)
-            .and_then(|(_, session)| session.agent.clone());
-        talk.show(window, &agent_of(window, harness.as_deref()));
+            .and_then(|(_, session)| session.agent.as_deref())
+            .map(|harness| mphant_desk::icon::agent(Some(harness)));
+        talk.show(window, mark.as_deref());
         self.show_log(conversation, &pane.session, window);
     }
 
@@ -917,22 +918,31 @@ impl App {
         });
     }
 
-    /// The desk's cursor walks through what the conversation is now.
+    /// The desk's cursor walks through what the conversation is now. It gets
+    /// only what is another than before.
     pub(super) fn chat_changed(self: &Rc<Self>, session: &SessionRef) {
-        let blocks = {
+        let (same, blocks) = {
             let state = self.state.borrow();
             let Some((machine, info)) = state.session(session) else {
                 return;
             };
-            machine
-                .chats
-                .get(&session.session)
-                .map(|log| log.blocks(is_running(info)))
+            let Some(log) = machine.chats.get(&session.session) else {
+                return;
+            };
+            let mut handed = self.handed.borrow_mut();
+            let known = handed.entry(session.clone()).or_default();
+            let (same, blocks) = log.blocks_after(known, is_running(info));
+            if blocks.is_empty() && same == known.len() {
+                drop((handed, state));
+                // That it was read, or could not be, is drawn all the same.
+                return self.changed();
+            }
+            known.truncate(same);
+            known.extend_from_slice(&blocks);
+            (same as u32, blocks)
         };
-        if let Some(blocks) = blocks {
-            let response = self.desk.borrow_mut().set_blocks(session, blocks);
-            self.respond(response);
-        }
+        let response = self.desk.borrow_mut().set_blocks(session, same, blocks);
+        self.respond(response);
     }
 
     /// Where the windows and the lines between them stand, by their widgets.
@@ -1150,20 +1160,6 @@ fn is_running(session: &Session) -> bool {
     )
 }
 
-/// Who a window's conversation is with; `harness` is its short name, once
-/// it runs.
-fn agent_of(window: &Window, harness: Option<&str>) -> Agent {
-    let about = window.composer.as_ref().map(|composer| &composer.about);
-    let title = match (&window.popup, about.and_then(|about| about.first())) {
-        (Some(popup), _) => popup.title.clone(),
-        (None, title) => title.cloned().unwrap_or_default(),
-    };
-    Agent {
-        title,
-        icon: harness.map(|harness| mphant_desk::icon::agent(Some(harness))),
-    }
-}
-
 /// Where the pointer takes hold of a divider.
 fn handle(divider: &Divider) -> Rect {
     const AROUND: f64 = 4.0;
@@ -1207,5 +1203,6 @@ fn info(state: mphant_protocol::TerminalState) -> TerminalInfo {
             about: agent.about,
             activity: agent.activity,
         }),
+        starting: state.starting,
     }
 }

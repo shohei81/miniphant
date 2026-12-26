@@ -148,14 +148,20 @@ impl Desk {
 
     // ── What the hub says ──────────────────────────────────────────────
 
+    /// The first `same` blocks stay, `blocks` follow them.
     pub(super) fn blocks_said(
         &mut self,
         session: &SessionRef,
+        same: usize,
         blocks: Vec<Block>,
         out: &mut Vec<Effect>,
     ) {
-        let old = self.blocks.insert(session.clone(), blocks);
-        let old = old.unwrap_or_default();
+        let all = self.blocks.entry(session.clone()).or_default();
+        let same = same.min(all.len());
+        let old = all.split_off(same);
+        let changed = [old.first(), blocks.first()].into_iter().flatten();
+        let first = changed.map(|block| block.seq).min().unwrap_or(u64::MAX);
+        all.extend(blocks);
         let find = |blocks: &[Block], seq: u64| -> Option<Step> {
             let mut steps = blocks.iter().flat_map(|block| &block.steps);
             steps.find(|step| step.seq == seq).cloned()
@@ -172,8 +178,9 @@ impl Desk {
         let mut all: Vec<u64> = known.copied().chain(shown.iter().copied()).collect();
         all.sort_unstable();
         all.dedup();
-        for seq in all {
-            let (Some(old), Some(new)) = (find(&old, seq), find(&self.blocks[session], seq)) else {
+        for seq in all.into_iter().filter(|seq| *seq >= first) {
+            let new = find(&self.blocks[session][same..], seq);
+            let (Some(old), Some(new)) = (find(&old, seq), new) else {
                 self.forget_step(session, seq);
                 continue;
             };
@@ -291,9 +298,12 @@ impl Desk {
                 Some(path) => self.open_beside(path, out),
                 None => self.fold(None, out),
             },
+            "read.right" if self.file_of(here, 1).is_some() => {
+                self.read_talk("read.open", count, out);
+            }
             "read.toggle_fold" => self.fold(None, out),
-            "read.unfold" => self.fold(Some(false), out),
-            "read.fold" => self.fold(Some(true), out),
+            "read.unfold" | "read.right" => self.fold(Some(false), out),
+            "read.fold" | "read.left" => self.fold(Some(true), out),
             "read.unfold_all" => {
                 let blocks = self.talk_blocks(self.pane()).unwrap_or_default();
                 let all = blocks.iter().filter(|block| block.folds);
@@ -361,6 +371,13 @@ impl Desk {
 
     fn detail_here(&self, seq: u64) -> Option<&StepDetail> {
         self.step_detail(self.pane().content.session()?, seq)
+    }
+
+    /// The text of what the cursor is on.
+    pub(super) fn said_here(&self) -> Option<String> {
+        let spots = self.spots(self.pane());
+        let at = self.spot(self.pane(), &spots)?;
+        Some(self.text_of(spots[at]))
     }
 
     /// What `y` copies.

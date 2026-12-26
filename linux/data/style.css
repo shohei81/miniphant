@@ -356,6 +356,29 @@ button.row.cursor {
   background: var(--fill-pressed);
 }
 
+/* Under the pointer the button that ends a session is in the place of its
+   mark. It lies over the row, which does not see the pointer there. */
+.session-row:hover button.row:not(.cursor) {
+  background: var(--fill);
+}
+
+.session-row button.end {
+  opacity: 0;
+  margin: 4px 5px 0 0;
+}
+
+.session-row:hover button.end {
+  opacity: 1;
+}
+
+.session-row button.end:hover {
+  background: var(--fill-pressed);
+}
+
+.session-row.ends:hover .slot {
+  opacity: 0;
+}
+
 /* Its words stand under the names of the rows. */
 .list-note {
   padding: 6px 10px 6px 38px;

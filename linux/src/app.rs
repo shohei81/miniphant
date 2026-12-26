@@ -24,8 +24,8 @@ use mphant_client::Device;
 use mphant_client::nearby::{Found, Nearby};
 use mphant_desk::palette::{self, TerminalColors};
 use mphant_desk::{
-    Click, CommandInfo, ConnectState, Desk, Mode, Part, Response, SessionRef, Setting,
-    SettingValue, Shown, View, WindowId,
+    Block, Click, CommandInfo, ConnectState, Desk, HarnessRow, Mode, Part, Response, SessionRef,
+    Setting, SettingValue, Shown, View, WindowId,
 };
 use mphant_protocol::hex;
 
@@ -259,6 +259,9 @@ pub struct App {
     /// The sessions of every tab's windows, on show or not, so that each is
     /// there at once when its turn comes.
     sessions: RefCell<Vec<Rc<SessionPane>>>,
+    /// What the desk was told of each conversation last, for as long as it
+    /// remembers that.
+    handed: RefCell<HashMap<SessionRef, Vec<Block>>>,
     /// The lines between the windows on show, by their number.
     dividers: RefCell<Vec<(u32, gtk::Widget)>>,
     /// The lines on top of them.
@@ -273,7 +276,9 @@ pub struct App {
     asking: RefCell<HashSet<MachineId>>,
     refresh_queued: Cell<bool>,
     save_queued: Cell<bool>,
-    saved_desk: RefCell<String>,
+    /// What [`save_soon`](Self::save_soon) looks at, as it was written last:
+    /// the width of the sidebar and the desk.
+    saved: RefCell<(i32, String)>,
     generations: Cell<u64>,
     /// This end of every connection to another machine; none without the key
     /// it is known by.
@@ -331,6 +336,7 @@ impl App {
                 machine
             })
             .collect();
+        let sidebar_width = sidebar::width(saved.sidebar_width.unwrap_or(sidebar::DEFAULT));
         let mut desk = Desk::new(saved.desk.as_deref());
         desk.set_japanese(japanese());
         desk.set_symbols(false);
@@ -343,7 +349,7 @@ impl App {
                 machines,
                 here: Here::default(),
                 tells: saved.tells,
-                sidebar_width: sidebar::width(saved.sidebar_width.unwrap_or(sidebar::DEFAULT)),
+                sidebar_width,
                 hidden: saved.hidden,
                 settings: None,
                 problems: Vec::new(),
@@ -360,6 +366,7 @@ impl App {
             thumbnails: RefCell::default(),
             panes: RefCell::default(),
             sessions: RefCell::default(),
+            handed: RefCell::default(),
             dividers: RefCell::default(),
             heads: RefCell::default(),
             held: RefCell::default(),
@@ -369,7 +376,7 @@ impl App {
             asking: RefCell::default(),
             refresh_queued: Cell::new(false),
             save_queued: Cell::new(false),
-            saved_desk: RefCell::new(saved.desk.unwrap_or_default()),
+            saved: RefCell::new((sidebar_width, saved.desk.unwrap_or_default())),
             generations: Cell::new(0),
             device: RefCell::new(None),
             logins: store::Logins::new(),
@@ -441,10 +448,11 @@ impl App {
         strip.append(&unfold.root);
         let detail = widgets::label("", &["detail"]);
         detail.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        // Either of them is there, and has all of the room.
+        detail.set_hexpand(true);
         strip.append(&detail);
         tabs.root.set_hexpand(true);
         strip.append(&tabs.root);
-        strip.append(&widgets::spacer());
         strip.append(&controls[1]);
         let bar = gtk::WindowHandle::new();
         bar.set_child(Some(&strip));
@@ -543,6 +551,14 @@ impl App {
         tabs.on_tab(move |index| click(Click::Tab { index }));
         let click = with(App::click);
         tabs.on_close(move |index| click(Click::CloseTab { index }));
+        let weak = Rc::downgrade(self);
+        tabs.on_room(move |count| {
+            if let Some(app) = weak.upgrade() {
+                app.desk.borrow_mut().set_tabs_room(count);
+                // Once GTK is through with the bar.
+                app.changed();
+            }
+        });
         let click = with(App::click);
         picker.on_pick(move |index| click(Click::Pick { index }));
         let click = with(App::click);
@@ -745,7 +761,8 @@ impl App {
         end.set_visible(hidden || !shown.sidebar.right);
         ui.sidebar.show(self, &shown.sidebar, session);
         ui.sidebar.show_keys(&self.commands.borrow());
-        ui.tabs.show(&shown.tabs);
+        ui.tabs
+            .show(&shown.tabs, shown.tabs_before, shown.tabs_after);
         let one = shown.tabs.len() < 2;
         ui.bar
             .set_visible(!one || hidden || self.has_buttons(shown.sidebar.right));
@@ -1073,6 +1090,11 @@ impl App {
         self.desk.borrow().settings()
     }
 
+    /// What a machine can run agents with; nothing until it has said.
+    pub fn harnesses(&self, machine: &str) -> Vec<HarnessRow> {
+        self.desk.borrow().harnesses(machine)
+    }
+
     /// One of them, by its key.
     pub fn setting(&self, key: &str) -> Option<Setting> {
         let pages = self.settings().pages.into_iter();
@@ -1285,7 +1307,8 @@ impl App {
 
     // MARK: - What is kept
 
-    /// Writes the state down in a moment, when it changed.
+    /// Writes the state down in a moment, when it changed: at most once a
+    /// second, however much is typed.
     fn save_soon(self: &Rc<Self>) {
         if self.save_queued.replace(true) {
             return;
@@ -1294,17 +1317,21 @@ impl App {
         glib::timeout_add_local_once(Duration::from_secs(1), move || {
             if let Some(app) = weak.upgrade() {
                 app.save_queued.set(false);
-                let sidebar = app.state.borrow().sidebar_width;
-                let desk = format!("{sidebar} {}", app.desk.borrow().save());
-                if *app.saved_desk.borrow() != desk {
-                    app.save();
-                    app.saved_desk.replace(desk);
+                let now = (app.state.borrow().sidebar_width, app.desk.borrow().save());
+                if *app.saved.borrow() != now {
+                    app.write_down(now.1);
                 }
             }
         });
     }
 
     pub fn save(&self) {
+        let desk = self.desk.borrow().save();
+        self.write_down(desk);
+    }
+
+    /// `desk` is what [`Desk::save`] says now.
+    fn write_down(&self, desk: String) {
         let state = self.state.borrow();
         let saved = store::Saved {
             tells: state.tells.clone(),
@@ -1330,10 +1357,12 @@ impl App {
             hidden: state.hidden,
             sidebar_width: Some(state.sidebar_width),
             size: Some(self.window.default_size()),
-            desk: Some(self.desk.borrow().save()),
+            desk: Some(desk),
         };
         if let Err(e) = store::save(&saved) {
             eprintln!("miniphant: cannot save the app's state: {e}");
         }
+        self.saved
+            .replace((state.sidebar_width, saved.desk.unwrap_or_default()));
     }
 }

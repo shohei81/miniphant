@@ -12,9 +12,12 @@ pub(crate) enum Scope {
     Always,
     /// Beside an agent's own Normal mode.
     Normal,
-    /// In a text, a conversation or the sidebar; the keys of `Normal` work
-    /// there too.
+    /// In a text or a conversation; the keys of `Normal` work there too.
     Reading,
+    /// In the sidebar, those of `Reading` too.
+    Sidebar,
+    /// In the composer's Normal mode, those of `Normal` too.
+    Composer,
 }
 
 #[derive(Debug)]
@@ -30,6 +33,8 @@ pub(crate) struct Keymap {
     always: Vec<Bind>,
     normal: Vec<Bind>,
     reading: Vec<Bind>,
+    sidebar: Vec<Bind>,
+    composer: Vec<Bind>,
 }
 
 /// What keys typed so far lead to.
@@ -70,6 +75,14 @@ impl Keymap {
                 }
             }
         }
+        let more = |keys: &'static [(&'static str, &'static str)]| {
+            keys.iter().filter_map(|(keys, command)| {
+                let keys = key::read(keys, Some(config.leader));
+                debug_assert!(keys.is_ok(), "{keys:?}");
+                Some((keys.ok()?, *command))
+            })
+        };
+        reading.extend(more(command::READING));
         let always = always.iter().filter_map(|(key, name)| {
             let command = command::find(name)?.name;
             Some((vec![key.canonical()], command))
@@ -78,17 +91,25 @@ impl Keymap {
             leader: vec![config.leader],
             always: merged(&config.always, always),
             normal: merged(&config.normal, normal),
+            // A key the user gave another meaning in texts has it there too.
+            sidebar: merged(&config.reading, more(command::SIDEBAR)),
+            composer: merged(&[], more(command::READING))
+                .into_iter()
+                .filter(|bind| config.reading.iter().all(|(taken, _)| *taken != bind.keys))
+                .collect(),
             reading: merged(&config.reading, reading),
         }
     }
 
     fn binds(&self, scope: Scope) -> impl Iterator<Item = &Bind> {
-        let (first, then): (&[Bind], &[Bind]) = match scope {
-            Scope::Always => (&self.always, &[]),
-            Scope::Normal => (&self.normal, &[]),
-            Scope::Reading => (&self.reading, &self.normal),
+        let lists: [&[Bind]; 3] = match scope {
+            Scope::Always => [&self.always, &[], &[]],
+            Scope::Normal => [&self.normal, &[], &[]],
+            Scope::Reading => [&self.reading, &self.normal, &[]],
+            Scope::Sidebar => [&self.sidebar, &self.reading, &self.normal],
+            Scope::Composer => [&self.composer, &self.normal, &[]],
         };
-        first.iter().chain(then)
+        lists.into_iter().flatten()
     }
 
     pub fn look(&self, scope: Scope, keys: &[Key]) -> Hit {

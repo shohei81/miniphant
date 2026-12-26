@@ -30,6 +30,7 @@ enum Glyph: String, CaseIterable {
     case folder
     case gauge
     case gitBranch = "git-branch"
+    case history
     case info
     case keyboard
     case keySpace = "key-space"
@@ -64,6 +65,7 @@ enum Glyph: String, CaseIterable {
     case tablet
     case terminal
     case trash = "trash-2"
+    case undo = "undo-2"
     case waypoints
     case x
     case wifiOff = "wifi-off"
@@ -138,7 +140,9 @@ enum Icons {
     private static var drawn: [Key: NSImage?] = [:]
 
     /// Tests, which run without the app's bundle, say where it is.
-    static var folder = Bundle.main.bundleURL.appending(path: "Contents/Resources/icons")
+    static var folder = Bundle.main.bundleURL.appending(path: "Contents/Resources/icons") {
+        didSet { drawn = [:] }
+    }
 
     static func has(_ name: String) -> Bool { image(name, size: Size.icon) != nil }
 

@@ -441,6 +441,32 @@ button.desk-answer.danger .desk-row-text {
   margin-top: 8px;
 }
 
+/* What the session runs. The first icon stands under the text. */
+.desk-runs {
+  margin-left: -6px;
+}
+
+button.desk-run {
+  min-height: 24px;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: none;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--secondary);
+}
+
+button.desk-run desk-icon {
+  color: inherit;
+}
+
+button.desk-run:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+
 .desk-files {
   margin-bottom: 10px;
 }
@@ -759,15 +785,34 @@ button.desk-status-waiting:hover {
 /* The tabs over the windows. */
 
 .desk-tabs {
+  padding: 3px 6px 4px 6px;
   border-bottom: 1px solid var(--line);
 }
 
-.desk-tabs viewport>box {
-  padding: 3px 6px 4px 6px;
+/* The tabs there is no room for, at an end of the bar. */
+button.desk-more-tabs {
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 2px;
+  border-radius: 8px;
+  background: none;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 400;
+  font-feature-settings: "tnum";
+  color: var(--secondary);
+}
+
+button.desk-more-tabs desk-icon {
+  color: inherit;
+}
+
+button.desk-more-tabs:hover {
+  background: var(--fill);
+  color: var(--ink);
 }
 
 .desk-tab {
-  min-width: 192px;
   min-height: 28px;
   padding: 0 2px 0 26px;
   border-radius: 8px;

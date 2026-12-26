@@ -263,8 +263,11 @@ final class AppModel {
             NotificationCenter.default.addObserver(
                 forName: NSApplication.willTerminateNotification, object: nil, queue: .main
             ) { [weak self] _ in
-                // Those that answer now did so until now.
-                MainActor.assumeIsolated { self?.saveRecords() }
+                MainActor.assumeIsolated {
+                    // Those that answer now did so until now.
+                    self?.saveRecords()
+                    self?.desk.saveNow()
+                }
             })
         reconnectTriggers = ReconnectTriggers { [weak self] in
             self?.device.networkChanged()

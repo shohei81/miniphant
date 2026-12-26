@@ -133,7 +133,9 @@ fn what_is_not_set_comes_from_the_terminal() {
         ..TerminalLook::default()
     });
     let opacity = app.setting("appearance.opacity");
-    assert_eq!(opacity.source.as_deref(), Some("From Ghostty"));
+    // On a light desktop the app has its own colours, which are light.
+    let source = opacity.source.as_deref();
+    assert_eq!(source, Some("From Ghostty, while dark"));
     assert_eq!((opacity.shown.as_str(), opacity.set), ("80%", false));
     assert_eq!(app.setting("appearance.blur").source, None);
     let look = app.desk.look(true);
@@ -145,6 +147,34 @@ fn what_is_not_set_comes_from_the_terminal() {
     assert!(app.file().contains("\nopacity = 0.75\n"));
     assert_eq!(app.setting("appearance.opacity").source, None);
     assert_eq!(app.desk.look(true).opacity, 0.75);
+}
+
+#[test]
+fn an_opacity_of_the_terminal_that_does_not_count_is_not_told() {
+    let mut app = App::new();
+    let dark = Some(palette::own(true));
+    app.desk.set_terminal_look(TerminalLook {
+        light: dark.clone(),
+        dark,
+        opacity: Some(0.7),
+        ..TerminalLook::default()
+    });
+    let mut told = |file: &str| {
+        app.desk.configure(&format!("[appearance]\n{file}"));
+        let setting = app.setting("appearance.opacity");
+        (setting.shown, setting.source.unwrap_or_default())
+    };
+    let theirs = |source: &str| ("70%".to_string(), source.to_string());
+    // Its colours are dark on a light desktop, too.
+    assert_eq!(told("theme = \"light\""), theirs("From Ghostty"));
+    let own = "colors = \"miniphant\"\n";
+    assert_eq!(told(own), theirs("From Ghostty, while dark"));
+    assert_eq!(
+        told(&format!("{own}theme = \"dark\"")),
+        theirs("From Ghostty")
+    );
+    let solid = ("100%".to_string(), String::new());
+    assert_eq!(told(&format!("{own}theme = \"light\"")), solid);
 }
 
 #[test]

@@ -1,9 +1,11 @@
 //! The desk as a user has it: keys go in, and what is shown, what the apps
 //! are asked to do and what reached a terminal comes out.
 
+mod changing;
 mod compose;
 mod connect;
 mod keys;
+mod past;
 mod pickers;
 mod reading;
 mod settings;
@@ -42,6 +44,9 @@ fn machines() -> Vec<Machine> {
         status,
         chat: agent.is_some(),
         changes: None,
+        conversation: None,
+        model: None,
+        effort: None,
     };
     let machine = |id: &str, name: &str, sessions| Machine {
         id: id.into(),

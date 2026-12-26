@@ -5,9 +5,9 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use mphant_desk::{
-    AgentCommand, Choice, ChoiceKind, Effect, Folder, Found, Harness, HarnessState, Model,
-    Question, QuestionKind, SessionRef, SetUpStep, StartOptions, StepDetail, Text, TextLine, View,
-    WindowId, palette,
+    AgentCommand, Choice, ChoiceKind, Conversation, Effect, Folder, Found, Harness, HarnessState,
+    Model, Question, QuestionKind, SessionRef, SetUpStep, StartOptions, StepDetail, Text, TextLine,
+    View, WindowId, palette,
 };
 use mphant_protocol::{AgentAccount, Command, NewSession, ServerMessage, Viewport};
 
@@ -18,6 +18,8 @@ use crate::{config, hub, texts};
 
 /// How many results a search asks for.
 const FOUND: u32 = 200;
+/// How many earlier conversations of a machine are listed.
+const CONVERSATIONS: u32 = 300;
 
 impl App {
     /// Sends a command to a machine's hub; `done` gets the answer, or the
@@ -78,6 +80,7 @@ impl App {
                 vim,
                 model,
                 effort,
+                resume,
             } => {
                 let new = NewSession {
                     cwd,
@@ -85,10 +88,25 @@ impl App {
                     model,
                     effort,
                     vim,
+                    resume,
                     ..NewSession::default()
                 };
                 self.start(window, machine, new);
             }
+            Effect::SetModel {
+                session,
+                model,
+                effort,
+            } => {
+                let command = Command::SetModel {
+                    session: session.session,
+                    model,
+                    effort,
+                };
+                self.report(&session.machine, command);
+            }
+            Effect::TakeAlong { window, session } => self.take_along(window, session),
+            Effect::ListConversations { machine } => self.list_conversations(machine),
             Effect::SetUpAgent {
                 window,
                 machine,
@@ -292,6 +310,51 @@ impl App {
         });
     }
 
+    /// Writes a conversation down on its machine, for the agent that starts
+    /// in a window.
+    fn take_along(self: &Rc<Self>, window: WindowId, session: SessionRef) {
+        let command = Command::WriteConversation {
+            session: session.session,
+        };
+        self.call(&session.machine, command, move |app, answer| {
+            match answer {
+                Ok(ServerMessage::Uploaded { path, .. }) => {
+                    app.desk.borrow_mut().took_along(window, &path);
+                }
+                Ok(_) => {}
+                Err(why) => app.desk.borrow_mut().say(&why, true),
+            }
+            app.changed();
+        });
+    }
+
+    fn list_conversations(self: &Rc<Self>, machine: String) {
+        let command = Command::Conversations {
+            limit: CONVERSATIONS,
+        };
+        let of = machine.clone();
+        self.call(&machine, command, move |app, answer| {
+            // A hub of an earlier version knows of none.
+            let conversations = match answer {
+                Ok(ServerMessage::Conversations { conversations, .. }) => conversations,
+                _ => Vec::new(),
+            };
+            let conversations = conversations
+                .into_iter()
+                .map(|kept| Conversation {
+                    agent: kept.agent,
+                    id: kept.id,
+                    title: kept.title,
+                    cwd: kept.cwd,
+                    used_at: kept.used_at,
+                    session: kept.session,
+                })
+                .collect();
+            app.desk.borrow_mut().set_conversations(&of, conversations);
+            app.changed();
+        });
+    }
+
     fn send(self: &Rc<Self>, session: SessionRef, text: String) {
         let command = Command::Prompt {
             session: session.session.clone(),
@@ -441,7 +504,10 @@ impl App {
             };
             let Some(app) = weak.upgrade() else { return };
             match uploaded {
-                Ok(path) => app.desk.borrow_mut().attached(window, &name, &path, size),
+                Ok(path) => {
+                    let mut desk = app.desk.borrow_mut();
+                    desk.attached(window, &name, &path, size);
+                }
                 Err(why) => app.desk.borrow_mut().say(&why, true),
             }
             app.changed();
@@ -727,6 +793,7 @@ fn harness(harness: mphant_protocol::Harness) -> Harness {
         name: harness.name,
         title: harness.title,
         state,
+        version: harness.version,
         account,
         models: harness
             .models
@@ -751,6 +818,8 @@ fn harness(harness: mphant_protocol::Harness) -> Harness {
             }
             _ => None,
         }),
+        resumes: harness.resumes,
+        switches: harness.switches,
     }
 }
 

@@ -43,7 +43,9 @@ struct WindowsView: View {
         VStack(spacing: 0) {
             if shown.tabs.count > 1 {
                 DeskTabBar(
-                    tabs: shown.tabs, onSelect: { desk.click(.tab(index: UInt32($0))) },
+                    tabs: shown.tabs, before: shown.tabsBefore, after: shown.tabsAfter,
+                    onRoom: desk.setTabsRoom,
+                    onSelect: { desk.click(.tab(index: UInt32($0))) },
                     onClose: { desk.click(.closeTab(index: UInt32($0))) })
             }
             GeometryReader { area in
@@ -218,7 +220,8 @@ private struct WindowView: View {
 
     /// What a window without anything in it offers, with its keys.
     private static let offered = [
-        "agent.new", "terminal.new", "session.find", "agent.waiting", "help.keys",
+        "agent.new", "session.resume", "session.find", "terminal.new", "agent.waiting",
+        "help.keys",
     ]
 
     private var empty: some View {

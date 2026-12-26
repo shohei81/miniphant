@@ -2,18 +2,21 @@
 //! is found in it. What the rows of the other lists are is up to the desk.
 
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::{PickerRow, SessionRef, StartOptions, StripPart, fuzzy, icon};
+use crate::{Conversation, PickerRow, SessionRef, StartOptions, StripPart, fuzzy, icon};
 
 #[derive(Debug)]
 pub(crate) enum Kind {
-    /// A new session.
-    Start(Start),
+    /// A new session, or what one goes on with.
+    Start(Box<Start>),
+    /// Those there are, then the conversations of earlier ones.
     Sessions,
+    /// The conversations alone.
+    Past,
     Files(SessionRef),
     /// Lines in the files.
     Text(SessionRef),
@@ -28,6 +31,8 @@ pub(crate) enum Go {
     /// A session starts in this folder.
     Folder(String),
     Session(SessionRef),
+    /// Of this machine.
+    Conversation(String, Conversation),
     File {
         path: String,
         line: Option<u32>,
@@ -127,6 +132,9 @@ pub(crate) struct Choosing {
 #[derive(Debug, Default)]
 pub(crate) struct Start {
     pub machine: String,
+    /// The session whose agent goes on with something else: only the choices
+    /// are listed, no folders.
+    pub running: Option<SessionRef>,
     pub picked: Picked,
     pub choosing: Option<Choosing>,
     /// The folder of the session the picker was opened from.
@@ -226,16 +234,16 @@ impl Start {
         typed(query, &options.home, self.here.as_deref()).map(|typed| typed.folder)
     }
 
-    /// The rows for a query; `now` in seconds since the Unix epoch.
-    pub fn rows(&self, query: &str, options: &StartOptions, now: u64, japanese: bool) -> Vec<Row> {
+    pub fn rows(&self, query: &str, options: &StartOptions, japanese: bool) -> Vec<Row> {
         match typed(query, &options.home, self.here.as_deref()) {
             Some(typed) => self.inside(&typed, options, japanese),
-            None => self.known(query, options, now, japanese),
+            None => self.known(query, options, japanese),
         }
     }
 
     /// Where the user works now, then the folders the hub knows.
-    fn known(&self, query: &str, options: &StartOptions, now: u64, japanese: bool) -> Vec<Row> {
+    fn known(&self, query: &str, options: &StartOptions, japanese: bool) -> Vec<Row> {
+        let now = now();
         let here = self.here.iter().map(|path| {
             let detail = if japanese { "ここ" } else { "here" };
             (path, detail.to_string())
@@ -415,7 +423,13 @@ pub(crate) fn by_name(path: &str, matched: Vec<u32>) -> (&str, &str, Vec<u32>) {
     (&path[start..], folder, matched)
 }
 
-fn age(now: u64, at: u64, japanese: bool) -> String {
+/// In seconds since the Unix epoch.
+pub(crate) fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |now| now.as_secs())
+}
+
+pub(crate) fn age(now: u64, at: u64, japanese: bool) -> String {
     let minutes = now.saturating_sub(at) / 60;
     let (count, english, unit) = match minutes {
         0 => return if japanese { "今" } else { "now" }.into(),

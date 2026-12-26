@@ -20,7 +20,10 @@
 //! | `agent.stop` `agent.commands` | `<leader>as` `<leader>a/` |
 //! | `agent.attach` `agent.dialog`: its own screen | `<leader>af` `<leader>ap` |
 //! | `agent.steps`: all it did | `<leader>ax` |
+//! | `agent.model`: another model, effort or agent | `<leader>am` |
 //! | `session.find` `session.last` | `<leader>fb` `<leader>al` |
+//! | `session.resume`: an earlier conversation | `<leader>fr` |
+//! | `session.reopen`: what ended last | `<leader>au` |
 //! | `session.next` `session.previous` | `<leader>]` `<leader>[` |
 //! | `session.rename` `session.close` | `<leader>ar` `<leader>ak` |
 //! | `terminal.new` `terminal.toggle` `terminal.kill` | `<leader>tn` `<leader>tt` `<leader>tk` |
@@ -32,6 +35,11 @@
 //! | `machine.add`: adds one to this app | `<leader>ma` |
 //! | `app.settings` `app.config` `app.welcome` `app.quit` | `<leader>,` and none for the rest |
 //! | `read.*`: what moves through a text, see [`crate::reader`] | Vim's |
+//!
+//! Where nothing else reads letters, that is in a text, the messages, the
+//! sidebar and the composer's Normal mode, `H` and `L` go to the previous and
+//! the next tab ([`READING`]). The sidebar has keys of its own for what one does
+//! with a session ([`SIDEBAR`]).
 //!
 //! What the names leave open:
 //!
@@ -51,7 +59,14 @@
 //! - `session.*` and `terminal.kill` are about the session under the
 //!   sidebar's cursor while the sidebar has the keyboard.
 //! - `session.close` and `terminal.kill` ask while the session works; the
-//!   same command again within five seconds ends it.
+//!   same command again within five seconds ends it. What ended comes back with
+//!   `session.reopen`, the last one first: an agent goes on with its
+//!   conversation, a shell starts anew in its folder.
+//! - `session.find` lists the sessions there are and below them the earlier
+//!   conversations of all agents, `session.resume` those alone.
+//! - `agent.model` lists the models of the agent here, then the efforts of the
+//!   one taken. `<C-a>` lists the other agents: one of them starts in the same
+//!   folder with the conversation so far as a file.
 //! - `terminal.new` opens below, or in the focused window when it is empty.
 //!   From an empty window it starts, as `agent.new` does, in the folder of
 //!   the session the user was in last.
@@ -118,9 +133,10 @@
 //! # The picker
 //!
 //! `<CR>` opens in the focused window, `<C-v>` to the right, `<C-x>` below,
-//! `<C-t>` in a new tab. `<C-n>`, `<C-p>` and the arrows choose, `<C-w>`
-//! takes the last word away, `<Esc>` and `<C-c>` close it. In the one for a
-//! new agent:
+//! `<C-t>` in a new tab. `<C-j>`, `<C-k>`, `<C-n>`, `<C-p>` and the arrows
+//! choose, `<C-w>` takes the last word away, `<Esc>` and `<C-c>` close it.
+//! Among sessions `<C-d>` ends the chosen one, and the list stays. In the one
+//! for a new agent:
 //!
 //! - `<C-a>` lists the agents, `<C-o>` the models, `<C-e>` the efforts and,
 //!   where there are several, `<C-r>` the machines. The same key again goes
@@ -172,8 +188,12 @@ impl Spec {
             "agent.attach" => "paperclip",
             "agent.dialog" => "app-window",
             "agent.steps" => "activity",
+            "agent.model" => "bot",
+            "session.resume" => "history",
+            "session.reopen" => "undo-2",
+            "read.quote" => "message-square",
             "session.find" => "search",
-            "session.last" => "undo-2",
+            "session.last" => "arrow-left-right",
             "session.next" => "arrow-down",
             "session.previous" => "arrow-up",
             "session.rename" => "pencil",
@@ -283,12 +303,15 @@ pub(crate) const ALL: &[Spec] = &[
     spec("agent.attach", &["<leader>af"], "Attach files", "ファイルを添付"),
     spec("agent.dialog", &["<leader>ap"], "Agent's own screen", "エージェントの画面を開く"),
     spec("agent.steps", &["<leader>ax"], "Everything the agent did", "エージェントの実行内容"),
+    spec("agent.model", &["<leader>am"], "Change model, effort or agent", "モデル・エフォート・エージェントを変える"),
     spec("session.find", &["<leader>fb"], "Find session", "セッションを探す"),
     spec("session.last", &["<leader>al"], "Last session", "直前のセッション"),
     spec("session.next", &["<leader>]"], "Next session", "次のセッション"),
     spec("session.previous", &["<leader>["], "Previous session", "前のセッション"),
     spec("session.rename", &["<leader>ar"], "Rename session", "セッションの名前を変える"),
     spec("session.close", &["<leader>ak"], "End session", "セッションを終了"),
+    spec("session.reopen", &["<leader>au"], "Open what ended last again", "最後に終了したものを開き直す"),
+    spec("session.resume", &["<leader>fr"], "Earlier conversations", "以前の会話"),
     spec("terminal.new", &["<leader>tn"], "New terminal", "新しいターミナル"),
     spec("terminal.toggle", &["<leader>tt"], "Show or hide terminal", "ターミナルを表示・隠す"),
     spec("terminal.kill", &["<leader>tk"], "End terminal", "ターミナルを終了"),
@@ -386,5 +409,22 @@ pub(crate) const ALL: &[Spec] = &[
     spec("read.parent", &["-"], "Folder above", "上のフォルダ"),
     spec("read.reload", &["r"], "Load again", "読み直す"),
     spec("read.close", &["q"], "Close", "閉じる"),
+    spec("read.quote", &["c"], "Quote to the agent", "エージェントに引用"),
     spec("read.type", &["i", "a"], "Back to the terminal", "ターミナルに戻る"),
+];
+
+/// More default keys of commands that are not `read.*`, for where nothing else
+/// reads letters: in a text, the messages, the sidebar and the composer's
+/// Normal mode.
+pub(crate) const READING: &[(&str, &str)] = &[("H", "tab.previous"), ("L", "tab.next")];
+
+/// The same in the sidebar alone, where they come before all others.
+pub(crate) const SIDEBAR: &[(&str, &str)] = &[
+    ("l", "read.open"),
+    ("<Right>", "read.open"),
+    ("o", "read.open"),
+    ("a", "agent.new"),
+    ("r", "session.rename"),
+    ("x", "session.close"),
+    ("u", "session.reopen"),
 ];

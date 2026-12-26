@@ -22,7 +22,7 @@ private final class Bench {
         view.actions = ComposerActions(
             written: { [unowned self] in written.append("\($0)|\($1)") },
             compose: { [unowned self] in composed.append("\($0) \($1)") }, ground: {},
-            offer: { _ in }, send: {}, attach: {}, detach: { _ in }, open: { _ in },
+            run: { _ in }, offer: { _ in }, send: {}, attach: {}, detach: { _ in }, open: { _ in },
             drop: { [unowned self] in dropped += $0 })
     }
 
@@ -33,7 +33,8 @@ private final class Bench {
         view.show(
             DeskComposer(
                 text: text, revision: revision, cursor: cursor, selected: selected,
-                insert: insert, placeholder: "", attachments: [], about: [], working: false,
+                insert: insert, placeholder: "", attachments: [], strip: [], about: [],
+                working: false,
                 offers: nil),
             of: session.map { DeskSessionRef(machine: "m", session: $0) }, focused: focused,
             theme: .light)
@@ -232,12 +233,13 @@ private final class Foot {
                 DeskComposerView(
                     composer: DeskComposer(
                         text: said.text, revision: 1, cursor: said.cursor, selected: nil,
-                        insert: true, placeholder: "", attachments: [], about: ["omp"],
+                        insert: true, placeholder: "", attachments: [], strip: [], about: ["omp"],
                         working: false, offers: nil),
                     session: nil, icon: nil, focused: true, limit: 240,
                     actions: ComposerActions(
                         written: { (said.text, said.cursor) = ($0, UInt32($1)) },
-                        compose: { _, _ in }, ground: {}, offer: { _ in }, send: {}, attach: {},
+                        compose: { _, _ in }, ground: {}, run: { _ in }, offer: { _ in },
+                        send: {}, attach: {},
                         detach: { _ in }, open: { _ in }, drop: { _ in }))
             }
             .environment(\.theme, .light)

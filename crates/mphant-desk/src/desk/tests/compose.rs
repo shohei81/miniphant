@@ -23,6 +23,7 @@ fn info(input: Option<InputArea>) -> TerminalInfo {
         rows: 30,
         input,
         agent: Some(AgentField::default()),
+        starting: false,
     }
 }
 
@@ -33,6 +34,11 @@ impl App {
         app.runs("agent.chat");
         app.terminal(&mac("1"), info(input(26, 28, false)));
         app
+    }
+
+    fn strip(&self) -> Vec<String> {
+        let items = self.composer().strip.into_iter();
+        items.map(|item| item.text).collect()
     }
 
     /// The same, writing.
@@ -212,7 +218,7 @@ fn the_messages_scroll_and_are_searched_from_the_field() {
         ..Block::default()
     };
     app.desk
-        .set_blocks(&mac("1"), vec![block(1, "first"), block(2, "second")]);
+        .set_blocks(&mac("1"), 0, vec![block(1, "first"), block(2, "second")]);
     let scroll = |by| Effect::Scroll { window: 1, by };
     assert_eq!(app.keys("<C-u>"), [scroll(Scroll::HalfPages(-1))]);
     app.keys("/");
@@ -231,7 +237,7 @@ fn what_was_sent_before_comes_back() {
         text: "from another device".into(),
         ..Block::default()
     };
-    app.desk.set_blocks(&mac("1"), vec![said]);
+    app.desk.set_blocks(&mac("1"), 0, vec![said]);
     for text in ["one", "two\nlines"] {
         app.writes(text);
         app.keys("<CR>");
@@ -517,10 +523,12 @@ fn an_agent_can_be_written_to_while_it_starts() {
         (app.mode(), app.window().part),
         (Mode::Insert, Part::Composer)
     );
-    assert_eq!(app.composer().about, ["omp"]);
+    assert_eq!(app.strip(), ["omp"]);
     app.writes("fix the tests");
     assert_eq!(app.keys("<CR>"), []);
     assert_eq!(app.field(), "fix the tests");
+    assert_eq!(app.strip(), [""; 0]);
+    assert_eq!(app.composer().about, ["Sent as soon as omp is there"]);
     app.desk.opened(1, mac("9"));
     assert_eq!(app.views(), ["9 chat*"], "no terminal flashes up before it");
     app.machines(machines());
@@ -529,9 +537,22 @@ fn an_agent_can_be_written_to_while_it_starts() {
         session: mac("9"),
         text: "fix the tests".into(),
     };
-    assert_eq!(app.terminal(&mac("9"), info(None)), []);
+    let starting = TerminalInfo {
+        starting: true,
+        ..info(None)
+    };
+    assert_eq!(app.terminal(&mac("9"), starting.clone()), []);
+    let window = app.window();
+    assert_eq!(window.activity.as_deref(), Some("Starting…"));
+    assert!(
+        !window.composer.unwrap().working,
+        "there is nothing to stop"
+    );
+    // It may ask something first, e.g. whether it trusts the folder.
+    assert_eq!(app.terminal(&mac("9"), info(input(10, 14, true))), []);
     assert_eq!(app.terminal(&mac("9"), info(input(26, 28, false))), [sent]);
     assert_eq!(app.field(), "");
+    assert_eq!(app.window().activity, None);
 
     // What was written for one that fails is there for the next one.
     let mut app = App::new();
@@ -540,6 +561,33 @@ fn an_agent_can_be_written_to_while_it_starts() {
     app.desk.failed(1, "no omp");
     app.keys("<Space>an<CR>");
     assert_eq!(app.field(), "fix the tests");
+
+    // An agent whose field nobody can find gets it all the same.
+    app.keys("<CR>");
+    app.desk.opened(1, mac("9"));
+    assert!(matches!(
+        app.terminal(&mac("9"), info(None)),
+        [Effect::Send { .. }]
+    ));
+}
+
+#[test]
+fn an_agent_that_starts_shows_no_screen_of_its_own() {
+    let mut app = App::talk();
+    let starting = TerminalInfo {
+        starting: true,
+        ..info(None)
+    };
+    app.terminal(&mac("1"), starting.clone());
+    assert_eq!(app.window().popup, None);
+    assert_eq!(app.wait_ms, None, "nothing is waited for");
+    // One that is there and still shows no field has something to say.
+    app.terminal(&mac("1"), info(None));
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    app.waits();
+    assert!(app.window().popup.is_some());
+    app.terminal(&mac("1"), starting);
+    assert_eq!(app.window().popup, None);
 }
 
 #[test]
@@ -552,7 +600,9 @@ fn a_working_agent_shows_what_it_does() {
     app.terminal(&mac("1"), works);
     let window = app.window();
     assert_eq!(window.activity.as_deref(), Some("Catapulting… 2s"));
-    assert_eq!(app.composer().about, ["omp", "Opus 5.6", "5%"]);
+    assert!(app.composer().working);
+    assert_eq!(app.strip(), ["omp"]);
+    assert_eq!(app.composer().about, ["Opus 5.6", "5%"]);
 }
 
 #[test]

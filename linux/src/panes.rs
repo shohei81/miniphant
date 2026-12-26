@@ -107,7 +107,7 @@ mod area {
 }
 
 /// Gives a child exactly this place.
-fn put(child: &impl IsA<gtk::Widget>, x: i32, y: i32, width: i32, height: i32) {
+pub fn put(child: &impl IsA<gtk::Widget>, x: i32, y: i32, width: i32, height: i32) {
     // GTK insists on being asked, whatever comes of it.
     child.measure(gtk::Orientation::Horizontal, -1);
     let to = gsk::Transform::new().translate(&graphene::Point::new(x as f32, y as f32));

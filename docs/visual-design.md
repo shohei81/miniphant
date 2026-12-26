@@ -332,12 +332,13 @@ Vim's own notation stays in the documents and the configuration file.
 ```
 
 **Sidebar.** 280 wide by default, on the ground, a hairline at its right. The
-first row is New session, a row like the others with `plus` and its keys. Then
+first rows are New session (`plus`) and Earlier conversations (`history`), rows
+like the others with their keys. Then
 a header per machine, 36 tall (12, tertiary, `laptop` or `server`), and its
 sessions. A row is 32 tall: the agent's mark, 16 in a slot of 20; 8; the name;
 quietly (12, tertiary) the session's title, led by its number when two rows
 would read the same; and one trailing slot, at least 28 wide, with the mark or
-the age. A second line (12 / 16, secondary) makes it 48, only for what matters
+the age or, under the pointer, `x`, which ends the session. A second line (12 / 16, secondary) makes it 48, only for what matters
 now: what a waiting session asks, what a working one does. The session of the
 focused window has the fill and its mark `ink`; while the sidebar has the
 keyboard its cursor row has `pressed`. At the bottom, for each agent with
@@ -351,11 +352,14 @@ leaves its button there, 28, always visible: 12 beside the window's buttons, or 
 from the right edge. When a session waits, the attention dot stands on its upper
 right corner with a ring of 2 in the ground.
 
-**Tabs.** A bar 36 tall, only with two tabs or more. Each at most 220 wide, 28
+**Tabs.** A bar 36 tall, only with two tabs or more. Each 120 to 220 wide, 28
 tall, radius 8; the current one on the fill, medium. The mark (14) of its
 focused session stands before the name; a text has that of its session. The
 slot at the right holds the attention dot or, under the pointer, the close
-button.
+button. Where not all fit, the ends of the bar say how many more there are on
+each side: `chevron-left` and a number, a number and `chevron-right`, 12 in
+secondary, 44 wide, with the attention dot when one of them waits. The bar moves
+no further than it has to for the current tab to be in it.
 
 **Windows.** Divided by hairlines, 8 pt wide to grab. When a tab has two or
 more, each has a head of 28 with a hairline under it: 12, the mark (14), the
@@ -387,7 +391,9 @@ not move while the list grows. Its title (12 semibold, secondary); the query,
 likeliest completion behind it in tertiary; a hairline; at most 12 rows of 32:
 an icon or a session's mark, the text, its matched letters semibold and the
 others secondary, a quiet detail at the right. The chosen row has the pressed
-fill. No dimming behind it; an empty window shows nothing meanwhile.
+fill. No dimming behind it; an empty window shows nothing meanwhile. Rows of
+several kinds stand under names (12, tertiary): *Open* sessions and *Earlier*
+conversations, machines nearby and those of the SSH configuration.
 
 **New session.** The picker again, and it asks for a folder. The list keeps the
 room of 8 rows, 268, whatever it holds, so that what stands under it does not
@@ -466,9 +472,12 @@ tertiary at the right; under it the timeline.
 **Composer.** The last thing in the column, a panel without a shadow, 14
 inside. The attachments as the tiles of a message, each with `x` (12) in a
 circle of 18 on `raised`, 4 from its upper right corner; the text, with the
-placeholder in tertiary; then one quiet row: the agent's mark (14), its name
-and what it says of itself in secondary 12, `Claude Code · Opus 5.6 · auto mode
-on`, cut at its end, and at the right two icon buttons of 28, attach and send.
+placeholder in tertiary; then one quiet row in secondary 12: the agent with its
+mark (14), its model and its effort, each a flat button of 28 with
+`chevron-down` behind it that lists the others; what else the agent says of
+itself, `5% · auto mode on`, cut first where there is little room; and at the
+right two icon buttons of 28, attach and send. While a message waits for an agent
+that starts, the row says so instead.
 Send is on the accent when there is something to send, on the fill otherwise;
 while the agent works and the text is empty it is a stop square. The composer
 grows to two fifths of the window, then its text scrolls. In Insert mode it has
@@ -578,6 +587,12 @@ with six of its colours as dots, as its terminals have them, its name, and
 for that the scrim is away while the list is open. When the configuration file
 cannot be read, a card on the removed line's colour says so on top of the page
 with *Open*, and the rows are at half opacity.
+
+**Agents** has two cards for each machine, *Ready* and *Supported*: every agent
+Miniphant knows, with its mark, its version and what it can do here as second
+line (*Conversations, resuming, changing the model*, or *As a terminal*), and at
+the right how you are signed in, or *Sign in* or *Install* where the hub can do
+that.
 
 **Devices** is one page. *This Mac*: whether agents run on it, start at login, how
 it is reached. *Your devices*: one row for each, whichever way it is connected:

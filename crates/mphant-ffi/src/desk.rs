@@ -6,8 +6,9 @@ use std::sync::{Mutex, MutexGuard};
 use mphant_client::{StartOptions, StepDetail, WantsIn};
 use mphant_desk::palette::TerminalColors;
 use mphant_protocol::{
-    AgentAccount, AgentCommand, AgentField, AskAnswer, Choice, ChoiceKind, DeviceKind, Harness,
-    InputArea, Question, QuestionKind, SessionStatus, SetUpStep, StepKind, TerminalState, Typing,
+    AgentAccount, AgentCommand, AgentField, AskAnswer, Choice, ChoiceKind, Conversation,
+    DeviceKind, Harness, InputArea, Question, QuestionKind, SessionStatus, SetUpStep, StepKind,
+    TerminalState, Typing,
 };
 
 use crate::palette::ColorPalette;
@@ -27,6 +28,7 @@ pub type DeskConnectState = mphant_desk::ConnectState;
 pub type DeskDivider = mphant_desk::Divider;
 pub type DeskEffect = mphant_desk::Effect;
 pub type DeskFound = mphant_desk::Found;
+pub type DeskHarnessRow = mphant_desk::HarnessRow;
 pub type DeskHead = mphant_desk::Head;
 pub type DeskHeld = mphant_desk::Held;
 pub type DeskHint = mphant_desk::Hint;
@@ -42,6 +44,7 @@ pub type DeskLook = mphant_desk::Look;
 pub type DeskMachine = mphant_desk::Machine;
 pub type DeskMessage = mphant_desk::Message;
 pub type DeskMode = mphant_desk::Mode;
+pub type DeskMoreTabs = mphant_desk::MoreTabs;
 pub type DeskNearby = mphant_desk::Nearby;
 pub type DeskOffers = mphant_desk::Offers;
 pub type DeskOptions = mphant_desk::config::Options;
@@ -187,6 +190,13 @@ same!(DeskChanges, WorkingChanges, (files, added, removed));
 pub type DeskAgentCommand = mphant_desk::AgentCommand;
 same!(DeskAgentCommand, AgentCommand, (name, detail));
 
+pub type DeskConversation = mphant_desk::Conversation;
+same!(
+    DeskConversation,
+    Conversation,
+    (agent, id, title, cwd, used_at, session)
+);
+
 pub type DeskTerminalInfo = mphant_desk::TerminalInfo;
 same!(DeskTerminalInfo, TerminalState);
 
@@ -208,7 +218,7 @@ impl Same<TerminalState> for DeskTerminalInfo {
                 about: agent.about,
                 activity: agent.activity,
             }),
-            starting: false,
+            starting: self.starting,
         }
     }
 
@@ -228,6 +238,7 @@ impl Same<TerminalState> for DeskTerminalInfo {
                 about: agent.about,
                 activity: agent.activity,
             }),
+            starting: state.starting,
         }
     }
 }
@@ -409,6 +420,35 @@ pub struct DeskSession {
     pub chat: bool,
     /// Of its working tree; none outside of a repository.
     pub changes: Option<DeskChanges>,
+    /// What is said in it can be gone on with once it has ended.
+    #[uniffi(default = None)]
+    pub conversation: Option<String>,
+    /// The [`DeskModel::id`] and the effort the agent uses now, as far as its
+    /// hub can tell.
+    #[uniffi(default = None)]
+    pub model: Option<String>,
+    #[uniffi(default = None)]
+    pub effort: Option<String>,
+}
+
+/// A harness as the settings list it: whether a machine has it, and what for.
+#[uniffi::remote(Record)]
+pub struct DeskHarnessRow {
+    /// What heads this row and those after it that have the same.
+    pub group: String,
+    /// A [`Harness::name`].
+    pub name: String,
+    pub icon: String,
+    pub title: String,
+    /// Its version, what it needs, and what Miniphant can do with it.
+    pub detail: String,
+    /// It can be used now.
+    pub ready: bool,
+    /// How the user is signed in, at the right.
+    pub account: Option<String>,
+    /// What a button at the right does for it, and what the button says.
+    pub set_up: Option<DeskSetUpStep>,
+    pub action: Option<String>,
 }
 
 /// The text of a window that shows [`DeskView::Files`], [`DeskView::File`],
@@ -646,6 +686,15 @@ pub enum DeskClick {
     Strip {
         part: DeskStripPart,
     },
+    /// The same on [`DeskComposer::strip`].
+    Run {
+        window: u32,
+        part: DeskStripPart,
+    },
+    /// On the button of a session in the sidebar that ends it.
+    End {
+        session: DeskSessionRef,
+    },
     /// Beside the picker or the sheet: closes it.
     Away,
     /// On a button of the sheet.
@@ -754,7 +803,29 @@ pub enum DeskEffect {
         /// Of those the hub lists; none for the harness's own choice.
         model: Option<String>,
         effort: Option<String>,
+        /// A conversation of the harness to go on with
+        /// ([`crate::session::NewSession::resume`]).
+        resume: Option<String>,
     },
+    /// Has a running agent go on with another model or effort; what is none
+    /// stays ([`crate::Hub::set_model`]). Why it does not is said with
+    /// [`Desk::say`].
+    SetModel {
+        session: DeskSessionRef,
+        model: Option<String>,
+        effort: Option<String>,
+    },
+    /// Writes the conversation of `session` into a file on its machine, for
+    /// the agent that starts in `window` to read
+    /// ([`crate::Hub::write_conversation`]), then [`Desk::took_along`].
+    TakeAlong {
+        window: u32,
+        session: DeskSessionRef,
+    },
+    /// Lists what the harnesses of a machine kept of earlier conversations
+    /// ([`crate::Hub::conversations`]), then [`Desk::set_conversations`], with
+    /// none when it cannot tell.
+    ListConversations { machine: String },
     /// Opens a session that installs a harness or signs the user in to it
     /// ([`crate::Hub::set_up_agent`]), then [`Desk::opened`] or
     /// [`Desk::failed`] with the same `window`.
@@ -914,8 +985,13 @@ pub enum DeskScroll {
 #[uniffi::remote(Record)]
 pub struct DeskShown {
     pub mode: DeskMode,
-    /// All of them; drawn when there are two or more.
+    /// All of them; drawn when there are two or more, those that are
+    /// [`DeskTab::shown`].
     pub tabs: Vec<DeskTab>,
+    /// Those there is no room for, on both sides: how many, to draw at the
+    /// ends of the others. A click goes to the nearest of them.
+    pub tabs_before: DeskMoreTabs,
+    pub tabs_after: DeskMoreTabs,
     /// The current tab's windows, from the top left to the bottom right; the
     /// focused one alone while it is zoomed.
     pub windows: Vec<DeskWindow>,
@@ -939,11 +1015,23 @@ pub struct DeskTab {
     /// The mark of the session its focused window is about.
     pub icon: Option<String>,
     pub current: bool,
+    /// There is room for it: see [`Desk::set_tabs_room`].
+    pub shown: bool,
     /// A session in it waits for the user.
     pub waiting: bool,
     /// Every session a window of this tab shows, or goes back to when its
-    /// text is closed. Their terminals stay alive, on show or not.
+    /// text is closed. Their terminals stay alive, on show or not. Empty for a
+    /// tab nobody was in lately: a terminal is there again as soon as one
+    /// goes to it.
     pub held: Vec<DeskHeld>,
+}
+
+/// Tabs there is no room for.
+#[uniffi::remote(Record)]
+pub struct DeskMoreTabs {
+    pub count: u32,
+    /// A session in one of them waits for the user.
+    pub waiting: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -1043,7 +1131,11 @@ pub struct DeskComposer {
     pub placeholder: String,
     /// The files that go with the message.
     pub attachments: Vec<DeskAttachment>,
-    /// The agent's title, then what it says of itself.
+    /// The agent, its model and its effort, each with what lists its others:
+    /// [`DeskClick::Run`]. Empty while a message waits for the agent.
+    pub strip: Vec<DeskStripItem>,
+    /// What else there is to say: that a message waits, or what the agent
+    /// says of its mode and how full its context is.
     pub about: Vec<String>,
     /// The agent works: the button stops it while the field is empty.
     pub working: bool,
@@ -1491,14 +1583,14 @@ pub struct DeskAttachment {
     pub size: Option<u64>,
 }
 
-/// One of the choices a new session starts with.
+/// One of the choices a session starts with, or goes on with.
 #[uniffi::remote(Record)]
 pub struct DeskStripItem {
     pub part: DeskStripPart,
     pub icon: Option<String>,
     /// e.g. `Claude Code`.
     pub text: String,
-    /// In symbols, to draw, e.g. `⌃A`.
+    /// In symbols, to draw, e.g. `⌃A`; empty for none.
     pub key: String,
     /// The rows are what it can be.
     pub open: bool,
@@ -1835,6 +1927,23 @@ impl Desk {
             .set_start_options(&machine, start_options(options));
     }
 
+    /// Every harness Miniphant knows, as a machine has it: those that can be
+    /// used first. Empty until the machine has said.
+    pub fn harnesses(&self, machine: String) -> Vec<DeskHarnessRow> {
+        self.desk().harnesses(&machine)
+    }
+
+    /// Answers [`DeskEffect::ListConversations`].
+    pub fn set_conversations(&self, machine: String, conversations: Vec<DeskConversation>) {
+        self.desk().set_conversations(&machine, conversations);
+    }
+
+    /// How many tabs the bar has room for, each wide enough to be read, with
+    /// what stands at its ends when there are more.
+    pub fn set_tabs_room(&self, count: u32) {
+        self.desk().set_tabs_room(count);
+    }
+
     /// Answers [`DeskEffect::ListFolders`]: the names of the folders in
     /// `path`.
     pub fn set_folders(&self, machine: String, path: String, folders: Vec<String>) {
@@ -1881,6 +1990,11 @@ impl Desk {
         self.desk().attached(window, &name, &path, size);
     }
 
+    /// Answers [`DeskEffect::TakeAlong`] with where the conversation is.
+    pub fn took_along(&self, window: u32, path: String) {
+        self.desk().took_along(window, &path);
+    }
+
     /// An [`DeskEffect::Send`] failed: the text comes back into the
     /// composer.
     pub fn unsent(&self, session: DeskSessionRef, text: String, problem: String) {
@@ -1892,9 +2006,16 @@ impl Desk {
         self.desk().set_text(window, text);
     }
 
-    /// The conversation of a session, whichever windows show it.
-    pub fn set_blocks(&self, session: DeskSessionRef, blocks: Vec<DeskBlock>) -> DeskResponse {
-        self.desk().set_blocks(&session, blocks)
+    /// The conversation of a session, whichever windows show it. The first
+    /// `same` blocks are as they were handed in last, `blocks` all that
+    /// follow: of a long conversation only the end changes.
+    pub fn set_blocks(
+        &self,
+        session: DeskSessionRef,
+        same: u32,
+        blocks: Vec<DeskBlock>,
+    ) -> DeskResponse {
+        self.desk().set_blocks(&session, same, blocks)
     }
 
     /// What went into a step and came out, as [`DeskEffect::LoadStep`] asked;
@@ -2092,6 +2213,9 @@ fn harness(harness: Harness) -> mphant_desk::Harness {
         name: harness.name,
         title: harness.title,
         state,
+        version: harness.version,
+        resumes: harness.resumes,
+        switches: harness.switches,
         account: match harness.account {
             AgentAccount::SignedIn { with } if !with.is_empty() => Some(with),
             _ => None,
@@ -2163,7 +2287,7 @@ mod tests {
                 about: vec!["Opus 5.6".into()],
                 activity: Some("Catapulting… 2s".into()),
             }),
-            starting: false,
+            starting: true,
         };
         let info = DeskTerminalInfo::desk(state.clone());
         assert_eq!(info.hub(), state);

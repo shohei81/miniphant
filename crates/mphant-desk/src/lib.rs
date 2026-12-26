@@ -153,6 +153,8 @@ pub struct TerminalInfo {
     pub input: Option<InputArea>,
     /// None for a shell, or when it cannot be read.
     pub agent: Option<AgentField>,
+    /// An agent is on its way, and there is nothing of it to see yet.
+    pub starting: bool,
 }
 
 /// The rows where an agent takes input, from 0, both ends included.
@@ -265,6 +267,30 @@ pub struct SessionInfo {
     pub chat: bool,
     /// Of its working tree; none outside of a repository.
     pub changes: Option<Changes>,
+    /// A [`Conversation::id`]: what is said in it can be gone on with once it
+    /// has ended.
+    pub conversation: Option<String>,
+    /// The [`Model::id`] and the effort the agent uses now, as far as its hub
+    /// can tell.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+/// What a harness kept of a conversation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Conversation {
+    /// A [`Harness::name`].
+    pub agent: String,
+    /// The harness's own for it.
+    pub id: String,
+    /// What it is about, in one line.
+    pub title: String,
+    /// The folder the harness worked in.
+    pub cwd: String,
+    /// When something was last said in it, in seconds since the Unix epoch.
+    pub used_at: u64,
+    /// The session of the same machine that has it open now.
+    pub session: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -305,6 +331,8 @@ pub struct Harness {
     /// e.g. `Claude Code`.
     pub title: String,
     pub state: HarnessState,
+    /// e.g. `2.1.358`, once the hub has asked it.
+    pub version: Option<String>,
     /// How the user is signed in, in two or three words, e.g. `Claude Max`.
     pub account: Option<String>,
     /// Empty when it names none, or has not yet.
@@ -317,6 +345,30 @@ pub struct Harness {
     pub detail: Option<String>,
     /// What it needs before it can be used, when the hub can do that.
     pub set_up: Option<SetUpStep>,
+    /// Its earlier conversations can be gone on with.
+    pub resumes: bool,
+    /// It takes another model or effort while it runs.
+    pub switches: bool,
+}
+
+/// A harness as the settings list it: whether a machine has it, and what for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HarnessRow {
+    /// What heads this row and those after it that have the same.
+    pub group: String,
+    /// A [`Harness::name`].
+    pub name: String,
+    pub icon: String,
+    pub title: String,
+    /// Its version, what it needs, and what Miniphant can do with it.
+    pub detail: String,
+    /// It can be used now.
+    pub ready: bool,
+    /// How the user is signed in, at the right.
+    pub account: Option<String>,
+    /// What a button at the right does for it, and what the button says.
+    pub set_up: Option<SetUpStep>,
+    pub action: Option<String>,
 }
 
 /// Whether a session can be started with a harness.
@@ -695,6 +747,15 @@ pub enum Click {
     Strip {
         part: StripPart,
     },
+    /// The same on [`Composer::strip`].
+    Run {
+        window: WindowId,
+        part: StripPart,
+    },
+    /// On the button of a session in the sidebar that ends it.
+    End {
+        session: SessionRef,
+    },
     /// Beside the picker or the sheet: closes it.
     Away,
     /// On a button of the sheet.
@@ -804,7 +865,25 @@ pub enum Effect {
         /// choice.
         model: Option<String>,
         effort: Option<String>,
+        /// A [`Conversation::id`] of the harness to go on with.
+        resume: Option<String>,
     },
+    /// Has a running agent go on with another model or effort; what is none
+    /// stays. Why it does not is said with [`Desk::say`].
+    SetModel {
+        session: SessionRef,
+        model: Option<String>,
+        effort: Option<String>,
+    },
+    /// Writes the conversation of `session` into a file on its machine, for
+    /// the agent that starts in `window` to read, then [`Desk::took_along`].
+    TakeAlong {
+        window: WindowId,
+        session: SessionRef,
+    },
+    /// Lists what the harnesses of a machine kept of earlier conversations,
+    /// then [`Desk::set_conversations`].
+    ListConversations { machine: String },
     /// Opens a session that installs a harness or signs the user in to it,
     /// then [`Desk::opened`] or [`Desk::failed`] with the same `window`.
     SetUpAgent {
@@ -961,8 +1040,13 @@ pub enum Scroll {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shown {
     pub mode: Mode,
-    /// All of them; drawn when there are two or more.
+    /// All of them; drawn when there are two or more, those that are
+    /// [`Tab::shown`].
     pub tabs: Vec<Tab>,
+    /// Those there is no room for, on both sides: how many, to draw at the
+    /// ends of the others. A click goes to the nearest of them.
+    pub tabs_before: MoreTabs,
+    pub tabs_after: MoreTabs,
     /// The current tab's windows, from the top left to the bottom right; the
     /// focused one alone while it is zoomed.
     pub windows: Vec<Window>,
@@ -987,11 +1071,23 @@ pub struct Tab {
     /// The mark of the session its focused window is about.
     pub icon: Option<String>,
     pub current: bool,
+    /// There is room for it: see [`Desk::set_tabs_room`].
+    pub shown: bool,
     /// A session in it waits for the user.
     pub waiting: bool,
     /// Every session a window of this tab shows, or goes back to when its
-    /// text is closed. Their terminals stay alive, on show or not.
+    /// text is closed. Their terminals stay alive, on show or not. Empty for a
+    /// tab nobody was in lately: a terminal is there again as soon as one
+    /// goes to it.
     pub held: Vec<Held>,
+}
+
+/// Tabs there is no room for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MoreTabs {
+    pub count: u32,
+    /// A session in one of them waits for the user.
+    pub waiting: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1091,7 +1187,11 @@ pub struct Composer {
     pub placeholder: String,
     /// The files that go with the message.
     pub attachments: Vec<Attachment>,
-    /// The agent's title, then what it says of itself.
+    /// The agent, its model and its effort, each with what lists its others:
+    /// [`Click::Run`]. Empty while a message waits for the agent.
+    pub strip: Vec<StripItem>,
+    /// What else there is to say: that a message waits, or what the agent
+    /// says of its mode and how full its context is.
     pub about: Vec<String>,
     /// The agent works: the button stops it while the field is empty.
     pub working: bool,
@@ -1275,14 +1375,14 @@ pub struct Picker {
     pub strip: Vec<StripItem>,
 }
 
-/// One of the choices a new session starts with.
+/// One of the choices a session starts with, or goes on with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StripItem {
     pub part: StripPart,
     pub icon: Option<String>,
     /// e.g. `Claude Code`.
     pub text: String,
-    /// In symbols, to draw, e.g. `⌃A`.
+    /// In symbols, to draw, e.g. `⌃A`; empty for none.
     pub key: String,
     /// The rows are what it can be.
     pub open: bool,

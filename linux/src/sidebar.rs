@@ -13,6 +13,7 @@ use crate::desk::icon::{self, Icon};
 use crate::desk::{self, set_class};
 use crate::l10n::tr;
 use crate::model::{self, ConnState, Machine};
+use crate::notify::Target;
 use crate::widgets::{self, MenuItem, Pill};
 
 pub const DEFAULT: i32 = 280;
@@ -106,9 +107,55 @@ struct Session {
     status: Status,
     age: Option<String>,
     offline: bool,
+    /// It can be ended from here.
+    ends: bool,
 }
 
 impl Session {
+    /// The row with the button that ends the session over its end, there
+    /// while the pointer is on it, and a menu.
+    fn with_ways(&self, app: &Rc<App>, row: &gtk::Button) -> gtk::Box {
+        let whole = widgets::hbox(0);
+        whole.add_css_class("session-row");
+        let over = gtk::Overlay::new();
+        over.set_hexpand(true);
+        over.set_child(Some(row));
+        whole.append(&over);
+        let mut menu = Vec::new();
+        if self.ends {
+            let title = tr("End session", "セッションを終了");
+            whole.add_css_class("ends");
+            let end = icon::button("x", 14, title);
+            for class in ["icon", "small", "end"] {
+                end.add_css_class(class);
+            }
+            end.set_focusable(false);
+            end.set_halign(gtk::Align::End);
+            end.set_valign(gtk::Align::Start);
+            let (weak, session) = (Rc::downgrade(app), self.session.clone());
+            end.connect_clicked(move |_| {
+                // The row goes with it: not while the button is at work.
+                let (weak, session) = (weak.clone(), session.clone());
+                gtk::glib::idle_add_local_once(move || {
+                    if let Some(app) = weak.upgrade() {
+                        app.click(mphant_desk::Click::End { session });
+                    }
+                });
+            });
+            over.add_overlay(&end);
+            let target = Target::Session(self.session.clone()).encode();
+            menu.push(MenuItem::new("x", title, "win.end-session", target).danger());
+        }
+        menu.push(MenuItem::new(
+            "undo-2",
+            tr("Open what ended last again", "最後に終了したものを開き直す"),
+            "win.run",
+            "session.reopen",
+        ));
+        widgets::context_menu(&whole, menu);
+        whole
+    }
+
     fn row(&self) -> gtk::Button {
         let button = gtk::Button::new();
         button.add_css_class("row");
@@ -187,7 +234,7 @@ pub struct Sidebar {
     usage: gtk::Grid,
     used: RefCell<Vec<EngineUsage>>,
     /// The rows that run a command.
-    commands: [CommandRow; 3],
+    commands: [CommandRow; 4],
     /// The row last brought into view.
     revealed: RefCell<Option<SessionRef>>,
 }
@@ -216,6 +263,13 @@ impl Sidebar {
             "agent.new",
         );
         root.append(&new.button);
+        let past = CommandRow::new(
+            app,
+            "history",
+            tr("Earlier conversations", "以前の会話"),
+            "session.resume",
+        );
+        root.append(&past.button);
 
         let list = widgets::vbox(0);
         let scroller = gtk::ScrolledWindow::new();
@@ -279,7 +333,7 @@ impl Sidebar {
             rows: RefCell::default(),
             usage,
             used: RefCell::default(),
-            commands: [new, phone, settings],
+            commands: [new, past, phone, settings],
             revealed: RefCell::new(None),
         })
     }
@@ -331,7 +385,7 @@ impl Sidebar {
             row.update_state(&[gtk::accessible::State::Selected(Some(on))]);
         }
         self.show_usage(app, current);
-        self.commands[1].button.set_visible(shown.add_phone);
+        self.commands[2].button.set_visible(shown.add_phone);
         let wanted = if shown.focused {
             shown.cursor.as_ref()
         } else {
@@ -462,8 +516,9 @@ impl Sidebar {
                 Item::Session(item) => {
                     let row = item.row();
                     self.listen(app, &row, &item.session);
-                    rows.push((item.session.clone(), row.clone()));
-                    row.upcast()
+                    let whole = item.with_ways(app, &row);
+                    rows.push((item.session.clone(), row));
+                    whole.upcast()
                 }
             };
             self.list.append(&widget);
@@ -681,6 +736,7 @@ fn items(machines: &[Machine], shown: &mphant_desk::Sidebar) -> Vec<Item> {
                 status: model::status(session.status),
                 age: session.active_at.map(model::age_of),
                 offline: !machine.connected(),
+                ends: machine.connected() && machine.control,
             }))
         }));
     }

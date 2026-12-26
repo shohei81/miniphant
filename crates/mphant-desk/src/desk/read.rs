@@ -5,7 +5,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::run::Where;
-use super::{Content, Desk, Land};
+use super::{Asks, Content, Desk, Land, label};
 use crate::key::written;
 use crate::motion::Lines;
 use crate::reader::{Reader, Search, Step};
@@ -20,6 +20,8 @@ impl Desk {
     pub(super) fn read(&mut self, command: &str, count: Option<u32>, out: &mut Vec<Effect>) {
         if self.sidebar.focused {
             self.read_sidebar(command, count);
+        } else if command == "read.quote" {
+            self.quote();
         } else if self.reads_text() {
             self.read_text(command, count, out);
         } else if self.talks(self.pane()) {
@@ -103,6 +105,7 @@ impl Desk {
         let window = self.layout.focus();
         let pane = self.pane_mut();
         let is_frozen = pane.frozen;
+        let is_list = matches!(pane.content, Content::Text(View::Files { .. }));
         match command {
             "read.type" if is_frozen => {
                 // `viw` typed out of habit is not meant for the shell.
@@ -124,6 +127,14 @@ impl Desk {
                 return;
             }
             "read.parent" => return self.go_up(out),
+            // In a list of files the sides are the folders above and below.
+            "read.left" | "read.right" if is_list => {
+                return if command == "read.left" {
+                    self.go_up(out);
+                } else {
+                    self.open_target(Where::Here, out);
+                };
+            }
             _ => {}
         }
         let Some(text) = &mut pane.text else { return };
@@ -238,6 +249,125 @@ impl Desk {
         self.open_view(view, Some(Land::On(target)), Where::Here, out);
     }
 
+    // ── Quoting ────────────────────────────────────────────────────────
+
+    /// Asks what the user has to say to the lines that are selected, or to the
+    /// line or the message here. Both go into the message to the agent, which
+    /// is sent when the user is through.
+    fn quote(&mut self) {
+        let Some(quote) = self.quoted().filter(|quote| !quote.is_empty()) else {
+            return;
+        };
+        match self.agent_near() {
+            Some(to) if self.machine_problem(&to) => {}
+            Some(to) => self.prompt(Asks::Comment { to, quote }, String::new()),
+            None => {
+                let text = self.tr(
+                    "No agent works in this folder",
+                    "このフォルダで動いているエージェントはありません",
+                );
+                self.say(text, false);
+            }
+        }
+    }
+
+    pub(super) fn add_quote(&mut self, to: SessionRef, quote: String, comment: &str) {
+        let gap = if comment.is_empty() { "" } else { "\n" };
+        self.add_to_draft(to.clone(), &format!("{quote}{gap}{comment}"));
+        if let Some(text) = &mut self.pane_mut().text {
+            text.unselect();
+        }
+        let name = self.info(&to).map(label).unwrap_or_default();
+        let text = self.tr(
+            "Added to your message to {}",
+            "{}へのメッセージに追加しました",
+        );
+        self.say(&text.replace("{}", &name), false);
+    }
+
+    /// The agent that what is read here is about: the one of the session, the
+    /// one a shell belongs to, or the one of this folder the user was with
+    /// last.
+    fn agent_near(&self) -> Option<SessionRef> {
+        let here = self.session_here()?;
+        let folder_of = |session: &SessionRef| {
+            let info = self.info(session)?;
+            info.agent.as_ref()?;
+            info.cwd.as_deref()
+        };
+        if folder_of(&here).is_some() {
+            return Some(here);
+        }
+        let mut shells = self.shells.iter();
+        let parent = shells.find(|(_, shell)| **shell == here);
+        if let Some((parent, _)) = parent.filter(|(parent, _)| folder_of(parent).is_some()) {
+            return Some(parent.clone());
+        }
+        let folder = self.info(&here)?.cwd.as_deref()?;
+        let mut others = self.recent.iter();
+        others
+            .find(|other| other.machine == here.machine && folder_of(other) == Some(folder))
+            .cloned()
+    }
+
+    /// What is selected, or the line or the message here, as one writes it to
+    /// an agent: where it stands, and the lines themselves unless they are
+    /// many.
+    fn quoted(&self) -> Option<String> {
+        let pane = self.pane();
+        if !self.reads_text() {
+            let text = self.said_here()?;
+            let lines: Vec<_> = text.lines().map(|line| format!("> {line}")).collect();
+            return Some(lines.join("\n"));
+        }
+        let (first, lines) = pane.text.as_ref()?.lines_here();
+        let texts = || lines.iter().map(|line| line.text.as_str());
+        match &pane.content {
+            Content::Text(View::File { path, .. }) => {
+                let first = first + 1;
+                let place = place(path, first, first + lines.len() as u32 - 1);
+                let ending = path.rsplit_once('.').map_or("", |(_, ending)| ending);
+                Some(place + &fenced(ending, texts()))
+            }
+            Content::Text(View::Diff { .. }) => {
+                let targets = || {
+                    lines.iter().filter_map(|line| match &line.target {
+                        Some(Target::File { path, line }) => Some((path, *line)),
+                        _ => None,
+                    })
+                };
+                let (path, _) = targets().next()?;
+                let mut numbers = targets().filter(|(other, _)| *other == path);
+                let from = numbers.find_map(|(_, line)| line);
+                let to = numbers.filter_map(|(_, line)| line).next_back().or(from);
+                let place = match (from, to) {
+                    (Some(from), Some(to)) => place(path, from.min(to), from.max(to)),
+                    _ => format!("`{path}`\n"),
+                };
+                let marked: Vec<String> = lines
+                    .iter()
+                    .filter(|line| !matches!(line.kind, LineKind::Heading | LineKind::Quiet))
+                    .map(|line| match line.kind {
+                        LineKind::Added => format!("+{}", line.text),
+                        LineKind::Removed => format!("-{}", line.text),
+                        LineKind::Hunk => line.text.clone(),
+                        _ => format!(" {}", line.text),
+                    })
+                    .collect();
+                Some(place + &fenced("diff", marked.iter().map(String::as_str)))
+            }
+            Content::Text(View::Files { .. }) => {
+                let paths = lines.iter().filter_map(|line| match line.target.as_ref()? {
+                    Target::Folder { path } => Some(format!("`{path}/`")),
+                    Target::File { path, .. } => Some(format!("`{path}`")),
+                });
+                Some(paths.collect::<Vec<_>>().join("\n"))
+            }
+            Content::Session(_) => Some(fenced("", texts())),
+            _ => None,
+        }
+    }
+
     // ── Searching, in a text and in a conversation ─────────────────────
 
     pub(super) fn match_again(&mut self, command: &str, count: Option<u32>, out: &mut Vec<Effect>) {
@@ -319,7 +449,7 @@ impl Desk {
         self.sidebar.cursor = self.session_here();
         self.sidebar.visible = true;
         self.sidebar.focused = true;
-        self.keep_sidebar_cursor();
+        self.keep_sidebar_cursor(0);
     }
 
     pub(super) fn hide_sidebar(&mut self) {
@@ -358,16 +488,18 @@ impl Desk {
             .collect()
     }
 
-    /// The cursor stands on a session that is listed.
-    pub(super) fn keep_sidebar_cursor(&mut self) {
-        let listed = self.listed();
+    /// The cursor stands on a session that is listed: when its own is not, on
+    /// the one that has this place now.
+    pub(super) fn keep_sidebar_cursor(&mut self, place: usize) {
+        let mut listed = self.listed();
         if !self
             .sidebar
             .cursor
             .as_ref()
             .is_some_and(|cursor| listed.contains(cursor))
         {
-            self.sidebar.cursor = listed.into_iter().next();
+            let place = place.min(listed.len().saturating_sub(1));
+            self.sidebar.cursor = (place < listed.len()).then(|| listed.swap_remove(place));
         }
     }
 
@@ -561,6 +693,35 @@ impl Desk {
 const EDGE: f64 = 16.0;
 /// What stands right of the keys has at least so many cells.
 const LEAST: usize = 16;
+
+/// How many lines of a file go along with their place: an agent reads more of
+/// them itself.
+const QUOTED: usize = 60;
+
+/// `src/main.rs:10-14` on a line of its own.
+fn place(path: &str, from: u32, to: u32) -> String {
+    if from == to {
+        format!("`{path}:{from}`\n")
+    } else {
+        format!("`{path}:{from}-{to}`\n")
+    }
+}
+
+/// Lines as a block of code, whatever they have in them.
+fn fenced<'a>(ending: &str, lines: impl Iterator<Item = &'a str> + Clone) -> String {
+    if lines.clone().nth(QUOTED).is_some() && !ending.is_empty() {
+        return String::new();
+    }
+    let ticks = |line: &str| line.len() - line.trim_start_matches('`').len();
+    let longest = lines.clone().map(|line| ticks(line.trim_start())).max();
+    let fence = "`".repeat(longest.unwrap_or(0).max(2) + 1);
+    let mut block = format!("{fence}{ending}\n");
+    for line in lines {
+        block.push_str(line);
+        block.push('\n');
+    }
+    block + &fence
+}
 
 /// Keys beside each other, in lines of at most so many cells.
 fn packed(keys: &[String], cells: usize) -> Vec<String> {

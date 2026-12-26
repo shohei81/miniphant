@@ -247,10 +247,15 @@ impl Desk {
                 Fate::Pass
             }
             Place::Nobody => {
+                let scope = if self.sidebar.focused {
+                    Scope::Sidebar
+                } else {
+                    Scope::Reading
+                };
                 let is_count = key.text().is_some_and(|c| matches!(c, '1'..='9'));
                 if is_count {
-                    self.follow(Sequence::new(Scope::Reading), key, out);
-                } else if !self.begins(Scope::Reading, key, out) && key.is(Code::Esc) {
+                    self.follow(Sequence::new(scope), key, out);
+                } else if !self.begins(scope, key, out) && key.is(Code::Esc) {
                     self.escape(out);
                 }
                 Fate::Taken

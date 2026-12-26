@@ -26,12 +26,14 @@ tried is at the end.
 
 ## The window
 
-- **Sidebar**: New session, a row like the others, then every session under
-  its machine (named only when there are several), with its agent's mark in
-  front, what the agent does or asks on a second line, and one sign at the
-  end: the spinner while it works, the orange dot while it waits for you, a
-  dot in ink when it finished unseen, and else its age. Ctrl and a click
-  open a session beside the window with the keyboard. At the bottom the
+- **Sidebar**: New session and Earlier conversations, rows like the others,
+  then every session under its machine (named only when there are several),
+  with its agent's mark in front, what the agent does or asks on a second
+  line, and one sign at the end: the spinner while it works, the orange dot
+  while it waits for you, a dot in ink when it finished unseen, and else its
+  age. Under the pointer a button in the place of that sign ends the session,
+  as the row's menu does, which also opens again what ended last. Ctrl and a
+  click open a session beside the window with the keyboard. At the bottom the
   agents' usage and the settings. It stands at the left or the right; hidden,
   a button in its corner of the window brings it back, with the orange dot
   while a session waits.
@@ -40,6 +42,8 @@ tried is at the end.
   can be dragged. With several windows each has a head that names what it
   shows; the one with the keyboard has a line in the accent colour. Above
   them the tabs, or with one tab what the window with the keyboard shows.
+  Tabs there is no room for are counted at the bar's ends: a click goes to
+  the nearest one, a right click lists them.
 - **First start**: one page in place of the empty window, until a machine is
   there or it was left: agents on this computer, each agent with its account
   (`Sign in` and `Install` run the vendor's own command in a popup terminal,
@@ -50,8 +54,10 @@ tried is at the end.
   run in it: agent, model, effort and, with several, the machine, each with
   its key.
 - **Conversation**: messages are marked only while the user goes through them
-  with keys. Attached files are tiles, in the text field and in the message
-  that was sent; Return or a click on one opens it in a window beside.
+  with keys. Under the text field stand the agent, its model and its effort;
+  a click on one lists its others. Attached files are tiles, in the text field
+  and in the message that was sent; Return or a click on one opens it in a
+  window beside.
 - **Steps**: a line for each, with its icon, what it worked on, the lines it
   added and removed and how long it took. Return or a click opens what went
   in and came out below it: the lines that matter, then all of them.
@@ -62,6 +68,7 @@ tried is at the end.
   and the place in a text.
 - **Settings**: General, Agents, Appearance, Keys, Notifications, Devices,
   Permissions, About, with `j` `k` between rows, `h` `l` to change a value,
+  `l` or Return to go into a page, a row or its list, `h` to go back,
   Return to act and Tab between the pages and a page; `x` takes back what the
   file sets. Going through the colours paints the whole app, Return keeps
   them, Esc does not. While the file has an error nothing is written, and the

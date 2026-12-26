@@ -488,6 +488,19 @@ impl Reader {
         Some((from.min(self.cursor), from.max(self.cursor), lines))
     }
 
+    /// The lines something is selected in, or the one here, and the number of
+    /// the first of them, from 0.
+    pub fn lines_here(&self) -> (u32, &[TextLine]) {
+        if self.lines.is_empty() {
+            return (0, &[]);
+        }
+        let (from, to, _) = self.selected().unwrap_or((self.cursor, self.cursor, true));
+        (
+            from.line,
+            &self.lines[from.line as usize..=to.line as usize],
+        )
+    }
+
     /// Ends the selection and gives its text.
     pub fn take_selected(&mut self) -> Option<String> {
         let (from, to, lines) = self.selected()?;

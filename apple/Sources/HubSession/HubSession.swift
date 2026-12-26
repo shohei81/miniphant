@@ -266,14 +266,34 @@ public final class HubSession: Identifiable {
     /// shell, sends `text` to it first, and returns it with why `text` was
     /// not sent when it was not. Without `model` and `effort` the harness
     /// decides. With `vim`, its text field starts in its Vim mode, this once.
+    /// With `resume`, the harness goes on with that conversation of its own,
+    /// in the folder it has.
     public func newSession(
         in folder: String, harness: String?, model: String? = nil, effort: String? = nil,
-        text: String?, viewport: Viewport? = nil, vim: Bool
+        text: String?, viewport: Viewport? = nil, vim: Bool, resume: String? = nil
     ) async throws -> OpenedSession {
         try await liveHub().newSession(
             new: NewSession(
                 cwd: folder, harness: harness, model: model, effort: effort, text: text,
-                viewport: viewport, vim: vim))
+                viewport: viewport, vim: vim, resume: resume))
+    }
+
+    /// What the harnesses of the machine kept of earlier conversations and
+    /// can go on with, the one used last first.
+    public func conversations(limit: UInt32 = 300) async throws -> [Conversation] {
+        try await liveHub().conversations(limit: limit)
+    }
+
+    /// Has the session's agent go on with another model or effort; what is
+    /// `nil` stays.
+    public func setModel(session: String, model: String?, effort: String?) async throws {
+        try await liveHub().setModel(session: session, model: model, effort: effort)
+    }
+
+    /// Writes the session's conversation into a file on its machine, for
+    /// another agent to read, and returns its absolute path there.
+    public func writeConversation(session: String) async throws -> String {
+        try await liveHub().writeConversation(session: session)
     }
 
     /// Opens a session in which the harness's own command installs it or

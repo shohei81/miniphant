@@ -118,7 +118,7 @@ fn a_window_of_an_agent_that_ended_says_so() {
     let windows = app.shown().windows;
     assert_eq!(
         windows[0].problem.as_deref(),
-        Some("omp  miniphant has ended")
+        Some("omp  miniphant has ended. ␣au opens it again")
     );
 }
 
@@ -271,6 +271,7 @@ fn a_shell_starts_in_the_folder_of_the_session() {
         vim: false,
         model: None,
         effort: None,
+        resume: None,
     };
     assert_eq!(app.effects, [start]);
     assert_eq!(app.views(), ["1", "starting*"]);
@@ -518,7 +519,12 @@ fn a_saved_layout_opens_as_it_was() {
     let mut app = App::from(desk);
     let after = app.shown();
     assert_eq!(after.windows, before.windows);
-    assert_eq!(after.tabs, before.tabs);
+    let bar = |shown: &Shown| -> Vec<_> {
+        let tabs = shown.tabs.iter();
+        tabs.map(|tab| (tab.title.clone(), tab.icon.clone(), tab.current))
+            .collect()
+    };
+    assert_eq!(bar(&after), bar(&before));
     assert!(!after.sidebar.visible);
     app.runs("tab.previous");
     assert_eq!(app.views(), ["1", "2*"]);
@@ -907,4 +913,132 @@ fn rows_that_read_alike_are_told_apart_by_their_numbers() {
         details,
         ["2  ~/repo/dotfiles  mac", "8  ~/repo/dotfiles  mac"]
     );
+}
+
+/// So many tabs, each with a session of its own, in the last of them.
+fn many(count: usize) -> App {
+    let mut app = App::new();
+    app.desk.configure("[agents]\nview = \"terminal\"\n");
+    let mut machines = machines();
+    let one = machines[0].sessions[0].clone();
+    machines[0].sessions = (1..=count)
+        .map(|id| SessionInfo {
+            id: id.to_string(),
+            name: format!("s{id}"),
+            ..one.clone()
+        })
+        .collect();
+    app.machines(machines);
+    for id in 1..=count {
+        if id > 1 {
+            app.runs("tab.new");
+        }
+        app.desk.open(mac(&id.to_string()));
+    }
+    app
+}
+
+/// The tabs in the bar, `*` at the current one, and how many stand at its ends.
+fn bar(app: &App) -> (u32, Vec<String>, u32) {
+    let shown = app.shown();
+    let tabs = shown.tabs.iter().filter(|tab| tab.shown);
+    let tabs = tabs.map(|tab| format!("{}{}", tab.title, if tab.current { "*" } else { "" }));
+    (
+        shown.tabs_before.count,
+        tabs.collect(),
+        shown.tabs_after.count,
+    )
+}
+
+#[test]
+fn many_tabs_stand_in_the_bar_as_far_as_there_is_room() {
+    let mut app = many(9);
+    assert_eq!(bar(&app).1.len(), 9, "nobody said how many");
+    app.desk.set_tabs_room(3);
+    let names = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| (*name).into())
+            .collect::<Vec<String>>()
+    };
+    assert_eq!(bar(&app), (6, names(&["s7", "s8", "s9*"]), 0));
+    // They stay where they are while the current one is among them.
+    app.runs("tab.previous");
+    assert_eq!(bar(&app), (6, names(&["s7", "s8*", "s9"]), 0));
+    app.keys("2<Space>");
+    app.runs("tab.1");
+    assert_eq!(bar(&app), (0, names(&["s1*", "s2", "s3"]), 6));
+    app.runs("tab.previous");
+    assert_eq!(bar(&app), (6, names(&["s7", "s8", "s9*"]), 0));
+
+    // One that waits is told, on whichever side it is.
+    app.status_of(&mac("2"), Status::Blocked);
+    let shown = app.shown();
+    assert_eq!(
+        (shown.tabs_before.waiting, shown.tabs_after.waiting),
+        (true, false)
+    );
+
+    // Room for all of them again, also when some are closed.
+    app.desk.set_tabs_room(4);
+    app.runs("tab.close");
+    app.runs("tab.close");
+    assert_eq!(bar(&app), (3, names(&["s4", "s5", "s6", "s7*"]), 0));
+    app.desk.set_tabs_room(20);
+    assert_eq!(bar(&app).1.len(), 7);
+    app.desk.set_tabs_room(0);
+    assert_eq!(bar(&app), (6, names(&["s7*"]), 0));
+}
+
+#[test]
+fn only_the_tabs_used_lately_keep_their_terminals() {
+    let mut app = many(30);
+    let held = |app: &App| -> Vec<usize> {
+        let tabs = app.shown().tabs.into_iter().enumerate();
+        tabs.filter(|(_, tab)| !tab.held.is_empty())
+            .map(|(at, _)| at + 1)
+            .collect()
+    };
+    assert_eq!(held(&app), [23, 24, 25, 26, 27, 28, 29, 30]);
+    app.runs("tab.1");
+    assert_eq!(held(&app), [1, 24, 25, 26, 27, 28, 29, 30]);
+    app.runs("session.last");
+    assert_eq!(held(&app), [1, 24, 25, 26, 27, 28, 29, 30]);
+}
+
+#[test]
+fn shift_h_and_l_go_through_the_tabs_where_nobody_types() {
+    let mut app = many(3);
+    app.runs("diff.show");
+    app.desk.set_text(app.focus(), text(&["one"]));
+    app.keys("H");
+    assert_eq!(app.views(), ["2*"]);
+    app.runs("tab.next");
+    app.keys("L");
+    assert_eq!(app.views(), ["1*"], "and round again");
+    // In the sidebar and the composer's Normal mode too, not beside an agent.
+    app.keys("<Space>s");
+    app.runs("sidebar.focus");
+    app.keys("L");
+    assert_eq!(app.views(), ["2*"]);
+    app.says(&mac("2"), Typing::Normal);
+    app.keys("L");
+    assert_eq!(app.views(), ["2*"]);
+    app.runs("agent.chat");
+    assert_eq!(app.window().part, Part::Composer);
+    app.keys("<Esc>L");
+    assert!(app.shown().tabs[2].current);
+}
+
+#[test]
+fn the_sidebar_has_keys_for_what_one_does_with_a_session() {
+    let mut app = App::on(mac("2"), Typing::Normal);
+    app.runs("sidebar.focus");
+    app.keys("ggr");
+    assert_eq!(app.shown().prompt.unwrap().text, "miniphant");
+    app.keys("<Esc>l");
+    assert_eq!(app.views(), ["1*"]);
+    app.runs("sidebar.focus");
+    app.keys("a");
+    assert_eq!(app.picker().title, "New session");
 }

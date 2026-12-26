@@ -12,8 +12,8 @@ use crate::key::{Code, Key, symbols};
 use crate::keymap::Scope;
 use crate::{
     AgentCommand, Attachment, CardChoice, Choice, Composer, Effect, Found, Mode, Offers, PickerRow,
-    Popup, Question, QuestionCard, QuestionKind, Response, Rows, SessionRef, Status, WindowId,
-    fuzzy, icon,
+    Popup, Question, QuestionCard, QuestionKind, Response, Rows, SessionRef, Status, StripPart,
+    WindowId, fuzzy, icon,
 };
 
 /// How many messages are remembered for each session.
@@ -66,7 +66,7 @@ impl Default for Draft {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct SavedDraft {
     text: String,
     files: Vec<SavedFile>,
@@ -74,7 +74,7 @@ pub(super) struct SavedDraft {
 }
 
 /// The size came later: versions up to 0.1.7 wrote the name and the path.
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 enum SavedFile {
     Sized(String, String, Option<u64>),
@@ -160,14 +160,25 @@ impl Desk {
     /// A file the user pasted, dropped or chose is on the hub's machine, at
     /// `path` and `size` bytes long.
     pub fn attached(&mut self, window: WindowId, name: &str, path: &str, size: u64) {
+        self.attach_file(
+            window,
+            Attachment::new(name.into(), path.into(), Some(size)),
+        );
+    }
+
+    /// Answers [`crate::Effect::TakeAlong`] with where the conversation is.
+    pub fn took_along(&mut self, window: WindowId, path: &str) {
+        let name = "conversation.md".into();
+        self.attach_file(window, Attachment::new(name, path.into(), None));
+    }
+
+    fn attach_file(&mut self, window: WindowId, file: Attachment) {
         let is_own = self.panes.get(&window).is_some_and(|p| self.writes_own(p));
         if let Some(draft) = self.draft_mut(window) {
             if is_own {
-                draft.editor.write(&format!("{path} "));
+                draft.editor.write(&format!("{} ", file.path));
             } else {
-                draft
-                    .files
-                    .push(Attachment::new(name.into(), path.into(), Some(size)));
+                draft.files.push(file);
             }
         }
         self.tidy();
@@ -251,6 +262,7 @@ impl Desk {
         };
         let input = terminal.info.input;
         let is_blank = is_agent
+            && !terminal.info.starting
             && input.is_none()
             && terminal.info.rows > 0
             && status != Status::Working
@@ -332,11 +344,19 @@ impl Desk {
         }
     }
 
+    /// The agent is there and asks nothing. One whose field cannot be found
+    /// gets the message all the same: its hub tells when it cannot take it.
     fn is_ready(&self, session: &SessionRef) -> bool {
-        self.terminals
-            .get(session)
-            .and_then(|terminal| terminal.info.input)
-            .is_some_and(|input| !input.dialog)
+        self.terminals.get(session).is_some_and(|terminal| {
+            let info = &terminal.info;
+            let asks = info.input.is_some_and(|input| input.dialog);
+            info.rows > 0 && !info.starting && !asks
+        })
+    }
+
+    fn is_starting(&self, session: &SessionRef) -> bool {
+        let terminal = self.terminals.get(session);
+        terminal.is_some_and(|terminal| terminal.info.starting)
     }
 
     /// Every conversation has a draft, and the native fields hear of what
@@ -611,7 +631,7 @@ impl Desk {
         }
         if !editor.waits() {
             let is_visual = editor.selects_lines().is_some();
-            if self.begins(Scope::Normal, key, out) {
+            if self.begins(Scope::Composer, key, out) {
                 return;
             }
             let scrolls = match key.code {
@@ -770,7 +790,7 @@ impl Desk {
             return;
         };
         let session = session.clone();
-        if pane.fresh && !self.is_ready(&session) {
+        if (pane.fresh || self.is_starting(&session)) && !self.is_ready(&session) {
             if let Some(draft) = self.draft_here() {
                 draft.waits = true;
             }
@@ -809,6 +829,24 @@ impl Desk {
             session: session.clone(),
             text,
         });
+    }
+
+    /// Writes a message for the agent that starts in a window, for the user to
+    /// send, also where agents show their terminals else.
+    pub(super) fn write_for(&mut self, window: WindowId, text: &str) {
+        if let Some(pane) = self.panes.get_mut(&window) {
+            let draft = pane.draft.get_or_insert_default();
+            draft.editor.set(text);
+        }
+    }
+
+    /// Adds to what is written to an agent, on lines of its own.
+    pub(super) fn add_to_draft(&mut self, session: SessionRef, text: &str) {
+        let draft = self.drafts.entry(session).or_default();
+        let before = draft.editor.whole();
+        let before = before.trim_end();
+        let gap = if before.is_empty() { "" } else { "\n\n" };
+        draft.editor.set(&format!("{before}{gap}{text}"));
     }
 
     /// What a file of a message, sent or not, is called.
@@ -1247,7 +1285,7 @@ impl Desk {
     // ── What is drawn ──────────────────────────────────────────────────
 
     fn works(&self, pane: &Pane) -> bool {
-        self.activity(pane).is_some()
+        self.said_activity(pane).is_some()
             || self.is_chat(pane)
                 && pane
                     .content
@@ -1263,9 +1301,18 @@ impl Desk {
         self.terminals.get(pane.content.session()?)
     }
 
-    pub(super) fn activity(&self, pane: &Pane) -> Option<String> {
+    /// What the agent says that it does.
+    fn said_activity(&self, pane: &Pane) -> Option<&str> {
         let agent = self.chat_terminal(pane)?.info.agent.as_ref()?;
-        agent.activity.clone()
+        agent.activity.as_deref()
+    }
+
+    /// The same, or that it is on its way.
+    pub(super) fn activity(&self, pane: &Pane) -> Option<String> {
+        if self.chat_terminal(pane)?.info.starting {
+            return Some(self.tr("Starting…", "起動しています…").into());
+        }
+        self.said_activity(pane).map(Into::into)
     }
 
     pub(super) fn popup(&self, pane: &Pane) -> Option<Popup> {
@@ -1400,17 +1447,24 @@ impl Desk {
             (true, false) => format!("Sent as soon as {title} is there"),
             (true, true) => format!("{title}の準備ができたら送信します"),
         };
-        let mut about = vec![if draft.waits {
-            placeholder.clone()
+        let (strip, about) = if draft.waits {
+            (Vec::new(), vec![placeholder.clone()])
         } else {
-            title
-        }];
-        if let Some(agent) = self
-            .chat_terminal(pane)
-            .and_then(|terminal| terminal.info.agent.as_ref())
-        {
-            about.extend(agent.about.iter().cloned());
-        }
+            let strip = self.strip_of(pane.content.session(), title);
+            let agent = self.chat_terminal(pane);
+            let agent = agent.and_then(|terminal| terminal.info.agent.as_ref());
+            // What stands beside it is not told twice.
+            let is_new = |one: &&String| {
+                strip.iter().all(|item| match item.part {
+                    StripPart::Model => !one.to_lowercase().contains(&item.text.to_lowercase()),
+                    StripPart::Effort => !one.eq_ignore_ascii_case(&item.text),
+                    StripPart::Agent | StripPart::Machine => true,
+                })
+            };
+            let about = agent.into_iter().flat_map(|agent| &agent.about);
+            let about = about.filter(is_new).cloned().collect();
+            (strip, about)
+        };
         Some(Composer {
             text: draft.native.0.clone(),
             revision: draft.revision,
@@ -1419,6 +1473,7 @@ impl Desk {
             insert: draft.editor.is_insert(),
             placeholder,
             attachments: draft.files.clone(),
+            strip,
             about,
             working: self.works(pane),
             offers: draft

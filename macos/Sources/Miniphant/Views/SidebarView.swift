@@ -13,11 +13,17 @@ struct SidebarView: View {
 
     var body: some View {
         let right = model.desk.shown.sidebar.right
+        let usable = model.machines.contains { $0.state == .connected && $0.control }
         VStack(spacing: Space.x10) {
-            CommandRow(
-                model: model, icon: .plus, title: lang.t("New session", "新規セッション"),
-                command: "agent.new",
-                usable: model.machines.contains { $0.state == .connected && $0.control })
+            VStack(spacing: 0) {
+                CommandRow(
+                    model: model, icon: .plus, title: lang.t("New session", "新規セッション"),
+                    command: "agent.new", usable: usable)
+                CommandRow(
+                    model: model, icon: .history,
+                    title: lang.t("Earlier conversations", "以前の会話"), command: "session.resume",
+                    usable: usable)
+            }
             SessionList(model: model)
             if !model.notices.isEmpty { NoticeList(model: model) }
             if model.showsUsage { UsageFooter(model: model) }
@@ -124,7 +130,9 @@ private struct SessionList: View {
                                     SessionRow(
                                         session: session, row: row, selected: ref == front,
                                         here: sidebar.focused && ref == sidebar.cursor,
-                                        dimmed: machine.state != .connected
+                                        dimmed: machine.state != .connected,
+                                        end: machine.state == .connected && machine.control
+                                            ? { model.desk.click(.end(session: ref)) } : nil
                                     ) { split in
                                         model.desk.click(.session(session: ref, split: split))
                                     }
@@ -161,10 +169,12 @@ private struct SessionList: View {
         }
         .disabled(!machine.control)
         MenuButton(.x, lang.t("End Session", "セッションを終了")) {
-            model.desk.click(.session(session: ref, split: false))
-            model.desk.run("session.close")
+            model.desk.click(.end(session: ref))
         }
         .disabled(!machine.control)
+        MenuButton(.undo, lang.t("Open What Ended Last Again", "最後に終了したものを開き直す")) {
+            model.desk.run("session.reopen")
+        }
     }
 
     /// The machine's name above its rows, only when there is more than one
@@ -257,9 +267,12 @@ private struct SessionRow: View {
     let here: Bool
     /// Its machine cannot be reached.
     let dimmed: Bool
+    /// Ends it; nil where this Mac may not.
+    let end: (() -> Void)?
     let open: (_ split: Bool) -> Void
     @Environment(\.appLanguage) private var lang
     @Environment(\.theme) private var theme
+    @ViewState private var hovered = false
 
     var body: some View {
         HStack(alignment: .top, spacing: Space.x8) {
@@ -298,6 +311,7 @@ private struct SessionRow: View {
         .rowFace(selected: selected, chosen: here)
         .opacity(dimmed ? Strength.dimmed : 1)
         .onTapGesture { open(NSEvent.modifierFlags.contains(.command)) }
+        .onHover { hovered = $0 }
         .help(
             [session.title, session.cwd, session.branch, changes].compactMap { $0 }
                 .joined(separator: "\n")
@@ -313,7 +327,10 @@ private struct SessionRow: View {
         )
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { open(false) }
+        .accessibilityAction(named: endWords) { end?() }
     }
+
+    private var endWords: String { lang.t("End session", "セッションを終了") }
 
     /// What tells sessions of the same name apart: their number, and what the
     /// terminal is called, which is what the agent works on.
@@ -329,7 +346,17 @@ private struct SessionRow: View {
 
     @ViewBuilder private var trailing: some View {
         let mark = Mark(session.status)
-        if mark != .none {
+        if hovered, let end {
+            Button(action: end) {
+                Icon(.x, size: Size.smallIcon)
+                    .foregroundStyle(theme.secondary)
+                    .frame(width: Space.x18, height: Space.x18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .help(endWords)
+        } else if mark != .none {
             MarkView(mark: mark)
         } else if let at = session.activeAt {
             TimelineView(.everyMinute) { context in

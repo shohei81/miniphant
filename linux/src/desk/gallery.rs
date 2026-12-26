@@ -15,8 +15,9 @@ use gtk::{gdk, glib, pango};
 use mphant_desk::palette::{TerminalColors, own, palette};
 use mphant_desk::{
     Attachment, CardChoice, ChoiceKind, CommandInfo, Composer, Head, Hint, Line, LineKind, Message,
-    Mode, Offers, Part, PickerRow, Popup, Position, Prompt, QuestionCard, QuestionKind, SessionRef,
-    Status, StatusLine, Step, StepDetail, StepKind, StripItem, StripPart, Tab, View, Window,
+    Mode, MoreTabs, Offers, Part, PickerRow, Popup, Position, Prompt, QuestionCard, QuestionKind,
+    SessionRef, Status, StatusLine, Step, StepDetail, StepKind, StripItem, StripPart, Tab, View,
+    Window,
 };
 
 use super::steps::Timeline;
@@ -459,10 +460,12 @@ fn bars() -> gtk::Widget {
         title: title.into(),
         icon: Some("agent-codex".into()),
         current,
+        shown: true,
         waiting,
         held: Vec::new(),
     };
-    bar.show(&[
+    let more = |count, waiting| MoreTabs { count, waiting };
+    let mut all = vec![
         tab("miniphant", true, false),
         tab("リリース作業", false, true),
         tab(
@@ -470,7 +473,14 @@ fn bars() -> gtk::Widget {
             false,
             false,
         ),
-    ]);
+    ];
+    let hidden = Tab {
+        shown: false,
+        ..tab("hidden", false, true)
+    };
+    all.resize(60, hidden.clone());
+    all.splice(0..0, vec![hidden; 12]);
+    bar.show(&all, more(12, false), more(57, true));
     root.append(&bar.root);
     keep(&root, bar);
 
@@ -678,21 +688,30 @@ fn conversation(change: impl Fn(&mut Window) + 'static, rows: &'static [&str]) -
     shown.part = Part::Composer;
     shown.composer = Some(Composer {
         placeholder: "Message to Claude Code".into(),
-        about: ["Claude Code", "Opus 5.6", "auto mode on", "5%"]
-            .map(String::from)
-            .to_vec(),
+        strip: vec![
+            run(StripPart::Agent, "Claude Code"),
+            run(StripPart::Model, "Opus 5.6"),
+            run(StripPart::Effort, "High"),
+        ],
+        about: ["auto mode on", "5%"].map(String::from).to_vec(),
         ..Composer::default()
     });
     change(&mut shown);
     talk.set_images(pictures());
-    let agent = talk::Agent {
-        title: "Claude Code".into(),
-        icon: Some("agent-claude".into()),
-    };
-    talk.show(&shown, &agent);
+    talk.show(&shown, Some("agent-claude"));
     let root = talk.root.clone();
     keep(&root, talk);
     root
+}
+
+fn run(part: StripPart, text: &str) -> StripItem {
+    StripItem {
+        part,
+        icon: (part == StripPart::Agent).then(|| "agent-claude".into()),
+        text: text.into(),
+        key: String::new(),
+        open: false,
+    }
 }
 
 fn written(window: &mut Window) -> &mut Composer {

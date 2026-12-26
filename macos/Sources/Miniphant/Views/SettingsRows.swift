@@ -313,12 +313,11 @@ struct SettingsRows {
 
     // MARK: - Agents
 
-    /// The agents of every machine that can be worked from here.
+    /// The agents of every machine that can be worked from here: those that
+    /// can be used, then the others Miniphant knows.
     private var agents: [RowSection] {
-        model.machines.filter { $0.state == .connected && $0.control }.map { machine in
-            RowSection(
-                id: "agents.\(machine.id)", title: lang.t("On \(machine.name)", machine.name),
-                rows: AgentRows(model: model).rows(on: machine))
+        model.machines.filter { $0.state == .connected && $0.control }.flatMap { machine in
+            AgentRows(model: model).sections(on: machine)
         }
     }
 
@@ -712,53 +711,54 @@ struct AgentRows {
         ("opencode", "opencode"), ("grok", "Grok Build"),
     ]
 
+    /// All of them, under what they are good for now.
+    func sections(on machine: HubSession) -> [RowSection] {
+        let harnesses = harnesses(on: machine)
+        guard !harnesses.isEmpty else {
+            return [
+                RowSection(id: "agents.\(machine.id)", title: machine.name, rows: Self.placeholders)
+            ]
+        }
+        return Dictionary(grouping: harnesses.indices) { harnesses[$0].group }
+            .sorted { $0.value[0] < $1.value[0] }
+            .map { group, members in
+                RowSection(
+                    id: "agents.\(machine.id).\(group)", title: "\(machine.name) · \(group)",
+                    rows: members.map { row(harnesses[$0], on: machine) })
+            }
+    }
+
+    /// Those that can be used, or be made so from here.
     func rows(on machine: HubSession?) -> [PageRow] {
-        guard let machine, let options = model.agents.options[machine.id] else {
-            return Self.usual.map { name, title in
-                PageRow(
-                    id: "agent.\(name)", icon: agentIcon(harness: name) ?? "", title: title,
-                    off: true)
-            }
-        }
-        // One that is not here and that nothing can bring is no news.
-        return options.harnesses.filter { $0.installed || !$0.steps.isEmpty }
-            .map { row($0, on: machine) }
+        guard let machine else { return Self.placeholders }
+        let harnesses = harnesses(on: machine)
+        guard !harnesses.isEmpty else { return Self.placeholders }
+        return harnesses.filter { $0.ready || $0.setUp != nil }.map { row($0, on: machine) }
     }
 
-    /// The hub says it in English.
-    private func account(_ said: String) -> String {
-        guard model.language.resolved == .ja else { return said }
-        if said == "API key" { return "APIキー" }
-        for ending in [" providers", " provider"] where said.hasSuffix(ending) {
-            return "プロバイダ\(said.dropLast(ending.count))件"
+    private static var placeholders: [PageRow] {
+        usual.map { name, title in
+            PageRow(
+                id: "agent.\(name)", icon: agentIcon(harness: name) ?? "", title: title, off: true)
         }
-        return said
     }
 
-    private func row(_ harness: Harness, on machine: HubSession) -> PageRow {
-        let lang = model.language.resolved
+    private func harnesses(on machine: HubSession) -> [DeskHarnessRow] {
+        // The desk hears the same, and says it in the user's language.
+        guard model.agents.options[machine.id] != nil else { return [] }
+        return model.desk.harnesses(on: machine.id)
+    }
+
+    private func row(_ harness: DeskHarnessRow, on machine: HubSession) -> PageRow {
         var row = PageRow(
-            id: "agent.\(machine.id).\(harness.name)", icon: agentIcon(harness: harness.name) ?? "",
-            title: harness.title)
-        var step: SetUpStep?
-        if !harness.installed {
-            row.detail = lang.t("Not installed", "未インストール")
-            step = .install
-        } else {
-            var facts = [harness.version].compactMap { $0 }
-            switch harness.account {
-            case .signedOut:
-                facts.append(lang.t("Not signed in", "未サインイン"))
-                step = .signIn
-            case .signedIn(let with): row.control = .value(account(with))
-            case .unknown: break
+            id: "agent.\(machine.id).\(harness.name)", icon: harness.icon, title: harness.title,
+            detail: harness.detail)
+        if let step = harness.setUp, let action = harness.action {
+            row.control = .button(action) {
+                model.agents.setUp(harness.name, title: harness.title, step, on: machine)
             }
-            row.detail = facts.joined(separator: " · ")
-        }
-        if let step, harness.steps.contains(step) {
-            row.control = .button(
-                step == .install ? lang.t("Install", "インストール") : lang.t("Sign in", "サインイン")
-            ) { model.agents.setUp(harness, step, on: machine) }
+        } else if let account = harness.account {
+            row.control = .value(account)
         }
         return row
     }

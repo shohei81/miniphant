@@ -1,5 +1,7 @@
 //! What the apps draw.
 
+use std::collections::HashMap;
+
 use super::read::ruler;
 use super::{Asks, Content, Desk, Over, Pane};
 use crate::key::symbols;
@@ -8,9 +10,25 @@ use crate::layout::HEAD;
 use crate::motion::Lines;
 use crate::picker::Kind;
 use crate::{
-    ConnectState, Head, Held, Hint, Listed, Mode, Part, Picker, Prompt, Rect, SessionRef, Shown,
-    Sidebar, Status, StatusLine, Tab, Typing, View, Window, icon,
+    ConnectState, Head, Held, Hint, Listed, Machine, Mode, MoreTabs, Part, Picker, Prompt, Rect,
+    SessionInfo, SessionRef, Shown, Sidebar, Status, StatusLine, Tab, Typing, View, Window, icon,
 };
+
+/// How many tabs keep their terminals: the one here and those the user was in
+/// last. Each costs a terminal's memory, and as many as one likes may be open.
+const HELD: usize = 8;
+
+/// How many sessions of a machine are called the same and run the same.
+pub(super) struct Alike<'a>(HashMap<(&'a str, &'a str, Option<&'a str>), u32>);
+
+impl Alike<'_> {
+    /// The number of a session that others look like.
+    pub fn mark(&self, machine: &Machine, info: &SessionInfo) -> Option<String> {
+        let key = (&*machine.id, &*info.name, info.agent.as_deref());
+        let count = self.0.get(&key).copied().unwrap_or_default();
+        (count > 1).then(|| info.id.clone())
+    }
+}
 
 impl Desk {
     pub fn shown(&self) -> Shown {
@@ -62,9 +80,18 @@ impl Desk {
             })
             .collect();
         let mode = self.mode();
+        let tabs = self.tabs();
+        let count = |tabs: &[Tab]| MoreTabs {
+            count: tabs.iter().filter(|tab| !tab.shown).count() as u32,
+            waiting: tabs.iter().any(|tab| !tab.shown && tab.waiting),
+        };
+        let (before, after) = tabs.split_at(self.first_tab.min(tabs.len()));
+        let alike = self.alike();
         Shown {
             mode,
-            tabs: self.tabs(),
+            tabs_before: count(before),
+            tabs_after: count(after),
+            tabs,
             windows,
             dividers,
             sidebar: Sidebar {
@@ -79,10 +106,13 @@ impl Desk {
                     .into_iter()
                     .map(|session| {
                         let (added, removed) = self.changes(&session);
-                        let agent = self.info(&session).and_then(|info| info.agent.as_deref());
+                        let info = self.info(&session);
+                        let machine = self.machine(&session.machine);
                         Listed {
-                            mark: self.mark(&session),
-                            icon: icon::agent(agent),
+                            mark: info
+                                .zip(machine)
+                                .and_then(|(info, of)| alike.mark(of, info)),
+                            icon: icon::agent(info.and_then(|info| info.agent.as_deref())),
                             note: self.note(&session),
                             added,
                             removed,
@@ -109,15 +139,15 @@ impl Desk {
         })
     }
 
-    /// The number of a session that others look like.
-    pub(super) fn mark(&self, session: &SessionRef) -> Option<String> {
-        let info = self.info(session)?;
-        let machine = self.machine(&session.machine)?;
-        let alike = machine
-            .sessions
-            .iter()
-            .filter(|other| other.name == info.name && other.agent == info.agent);
-        (alike.count() > 1).then(|| info.id.clone())
+    pub(super) fn alike(&self) -> Alike<'_> {
+        let mut count = HashMap::new();
+        for machine in &self.machines {
+            for info in &machine.sessions {
+                let key = (&*machine.id, &*info.name, info.agent.as_deref());
+                *count.entry(key).or_default() += 1;
+            }
+        }
+        Alike(count)
     }
 
     fn view(&self, pane: &Pane) -> View {
@@ -176,7 +206,40 @@ impl Desk {
         }
     }
 
+    /// As many tabs stand in the bar as there is room for, the current one
+    /// among them. They move no further than they have to.
+    pub(super) fn fit_tabs(&mut self) {
+        let count = self.layout.tab_count();
+        let current = self.layout.current();
+        let room = self.tabs_room.unwrap_or(count).min(count);
+        self.first_tab = self
+            .first_tab
+            .clamp((current + 1).saturating_sub(room), current)
+            .min(count - room);
+    }
+
+    /// The tabs the user was in last, this one first.
+    fn tabs_used(&self) -> Vec<usize> {
+        let mut used = vec![self.layout.current()];
+        for tab in self
+            .visited
+            .iter()
+            .filter_map(|window| self.layout.tab_of(*window))
+        {
+            if used.len() == HELD {
+                break;
+            }
+            if !used.contains(&tab) {
+                used.push(tab);
+            }
+        }
+        used
+    }
+
     fn tabs(&self) -> Vec<Tab> {
+        let used = self.tabs_used();
+        let room = self.tabs_room.unwrap_or(usize::MAX);
+        let shown = self.first_tab..self.first_tab.saturating_add(room);
         (0..self.layout.tab_count())
             .map(|tab| {
                 let windows = self.layout.windows_of(tab);
@@ -203,8 +266,13 @@ impl Desk {
                     icon: self.head(focused).icon,
                     title: self.tab_title(&self.panes[&self.layout.focus_of(tab)]),
                     current: tab == self.layout.current(),
+                    shown: shown.contains(&tab),
                     waiting: held.iter().any(waits),
-                    held,
+                    held: if used.contains(&tab) {
+                        held
+                    } else {
+                        Vec::new()
+                    },
                 }
             })
             .collect()
@@ -336,7 +404,8 @@ impl Desk {
     fn searches(&self) -> bool {
         matches!(
             &self.over,
-            Some(Over::Prompt(prompt)) if !matches!(prompt.asks, Asks::Name(_))
+            Some(Over::Prompt(prompt))
+                if matches!(prompt.asks, Asks::Search { .. } | Asks::Filter { .. })
         )
     }
 
@@ -371,6 +440,7 @@ impl Desk {
                 Asks::Search { back: true, .. } => "?",
                 Asks::Search { .. } | Asks::Filter { .. } => "/",
                 Asks::Name(_) => self.tr("Name", "名前"),
+                Asks::Comment { .. } => self.tr("Comment", "コメント"),
             }
             .into(),
             text: prompt.text.clone(),
@@ -388,7 +458,7 @@ impl Desk {
         let (title, placeholder) = match &picker.kind {
             Kind::Start(start) => match &start.choosing {
                 Some(choosing) => (
-                    self.part_title(choosing.part).into(),
+                    self.part_title(start, choosing.part),
                     self.tr("Search", "検索"),
                 ),
                 None => (
@@ -399,6 +469,10 @@ impl Desk {
             Kind::Sessions => (
                 self.tr("Sessions", "セッション").into(),
                 self.tr("Name, agent or title", "名前・エージェント・タイトル"),
+            ),
+            Kind::Past => (
+                self.tr("Earlier conversations", "以前の会話").into(),
+                self.tr("Title, folder or agent", "タイトル・フォルダ・エージェント"),
             ),
             Kind::Files(session) => (
                 self.tr("Find a file in {}", "{}のファイルを探す")

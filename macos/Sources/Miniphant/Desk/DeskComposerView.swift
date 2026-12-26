@@ -12,6 +12,8 @@ struct ComposerActions {
     let compose: (_ at: Int, _ extend: Bool) -> Void
     /// A click beside the text: the composer gets the keyboard.
     let ground: () -> Void
+    /// Lists what the agent, its model or its effort can be instead.
+    let run: (DeskStripPart) -> Void
     let offer: (Int) -> Void
     /// Sends, or stops the agent.
     let send: () -> Void
@@ -113,7 +115,16 @@ struct DeskComposerView: View {
 
     private var quiet: some View {
         HStack(spacing: Space.x6) {
-            if let icon {
+            if !composer.strip.isEmpty {
+                HStack(spacing: Space.x2) {
+                    ForEach(composer.strip, id: \.part) { item in
+                        RunButton(item: item) { actions.run(item.part) }
+                    }
+                }
+                // Its first button's icon stands under the text.
+                .padding(.leading, -Space.x6)
+                .layoutPriority(1)
+            } else if let icon {
                 AgentMark(icon: icon, size: Size.smallIcon)
                     .foregroundStyle(theme.secondary)
             }
@@ -190,6 +201,52 @@ struct DeskComposerView: View {
             }
         }
         return drops
+    }
+}
+
+/// The agent, its model or its effort: what it is, and a click lists what else
+/// it can be.
+private struct RunButton: View {
+    let item: DeskStripItem
+    let action: () -> Void
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.theme) private var theme
+    @ViewState private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Space.x4) {
+                if let icon = item.icon { AgentMark(icon: icon, size: Size.smallIcon) }
+                Text(item.text)
+                    .font(TextStyle.detail.font())
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Icon(.chevronDown, size: Size.smallIcon)
+                    .foregroundStyle(theme.tertiary)
+            }
+            .foregroundStyle(hovered ? theme.ink : theme.secondary)
+            .padding(.horizontal, Space.x6)
+            .frame(height: Size.tab)
+            .background(
+                hovered ? theme.fill : .clear, in: RoundedRectangle(cornerRadius: Radius.row)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .onHover { hovered = $0 }
+        .help(item.key.isEmpty ? words : "\(words)  \(item.key)")
+        .accessibilityLabel(words)
+        .accessibilityValue(item.text)
+    }
+
+    private var words: String {
+        switch item.part {
+        case .agent: lang.t("Change agent", "エージェントを変える")
+        case .model: lang.t("Change model", "モデルを変える")
+        case .effort: lang.t("Change effort", "エフォートを変える")
+        case .machine: lang.t("Machine", "マシン")
+        }
     }
 }
 

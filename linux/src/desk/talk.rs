@@ -28,15 +28,6 @@ const MARGIN: i32 = 16;
 /// How many offers are on show.
 const OFFERS: usize = 8;
 
-/// Who a conversation is with.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Agent {
-    /// e.g. `Claude Code`.
-    pub title: String,
-    /// Its mark.
-    pub icon: Option<String>,
-}
-
 /// The width of everything in a window this wide.
 pub fn column(width: i32) -> i32 {
     let share = (f64::from(width) * 0.64).round() as i32;
@@ -182,7 +173,8 @@ impl Talk {
         self.composer.paste();
     }
 
-    pub fn show(&self, window: &Window, agent: &Agent) {
+    /// `agent` is the mark of who the conversation is with.
+    pub fn show(&self, window: &Window, agent: Option<&str>) {
         self.window.set(window.id);
         let Some(parts) = self.place.imp().parts.get() else {
             return;
@@ -211,7 +203,7 @@ impl Talk {
             .set_visible(writes && offers.is_some_and(|offers| !offers.rows.is_empty()));
 
         if let Some(popup) = &window.popup {
-            self.mark.set_or_hide(agent.icon.as_deref());
+            self.mark.set_or_hide(agent);
             self.title.set_text(&popup.title);
             parts
                 .popup
@@ -284,6 +276,13 @@ impl Talk {
         self.composer.on_detach(with(|talk, window, index| {
             talk.click(Click::Detach { window, index });
         }));
+        let weak = Rc::downgrade(self);
+        self.composer.on_run(move |part| {
+            if let Some(talk) = weak.upgrade() {
+                let window = talk.window.get();
+                talk.click(Click::Run { window, part });
+            }
+        });
         let weak = Rc::downgrade(self);
         self.composer.on_open(move |path| {
             if let Some(talk) = weak.upgrade() {

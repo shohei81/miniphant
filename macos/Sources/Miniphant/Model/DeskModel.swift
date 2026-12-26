@@ -64,7 +64,11 @@ final class DeskModel {
     @ObservationIgnored private var followed: Set<SessionRef> = []
     @ObservationIgnored private var machines: [DeskMachine] = []
     @ObservationIgnored private var connected: Set<UUID> = []
+    /// The conversations as the desk has them.
+    @ObservationIgnored private var handed: [SessionRef: [DeskBlock]] = [:]
     @ObservationIgnored private var saved = ""
+    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var tabsRoom = 0
     @ObservationIgnored private var area = CGSize.zero
     /// How large a character of the terminals is, as they last drew it.
     @ObservationIgnored private var cell: CGSize?
@@ -259,6 +263,9 @@ final class DeskModel {
                     && app.machine(id: $0.machine)?.session(id: $0.session) == nil
             }
         }
+        // The desk forgets a session with its end, so its conversation goes
+        // in anew when it is there again.
+        handed = handed.filter { app.machine(id: $0.key.machine)?.session(id: $0.key.session) != nil }
         let reached = Set(app.machines.filter { $0.state == .connected }.map(\.id))
         for id in reached.subtracting(connected) {
             app.machine(id: id).map(app.agents.load)
@@ -288,13 +295,35 @@ final class DeskModel {
                 DeskSession(
                     id: session.id, agent: session.agent, name: session.name,
                     title: session.title, cwd: session.cwd, branch: session.branch,
-                    status: session.status, chat: session.chat, changes: session.changes)
+                    status: session.status, chat: session.chat, changes: session.changes,
+                    conversation: session.conversation, model: session.model,
+                    effort: session.effort)
             })
     }
 
-    /// The conversation of a session as its window shows it.
+    /// The conversation of a session as its window shows it. Of a long one only
+    /// what changed goes to the desk.
     func setBlocks(_ blocks: [DeskBlock], of ref: SessionRef) {
-        carryOut(desk.setBlocks(session: ref.desk, blocks: blocks))
+        let before = handed[ref] ?? []
+        let same = zip(before, blocks).prefix { $0 == $1 }.count
+        guard same < max(before.count, blocks.count) else { return }
+        handed[ref] = blocks
+        carryOut(
+            desk.setBlocks(
+                session: ref.desk, same: UInt32(clamping: same), blocks: Array(blocks[same...])))
+    }
+
+    /// How many tabs the bar has room for.
+    func setTabsRoom(_ count: Int) {
+        guard count != tabsRoom else { return }
+        tabsRoom = count
+        desk.setTabsRoom(count: UInt32(clamping: count))
+        refresh()
+    }
+
+    /// The harnesses Miniphant knows, as a machine has them.
+    func harnesses(on machine: UUID) -> [DeskHarnessRow] {
+        desk.harnesses(machine: machine.uuidString)
     }
 
     /// What went into a step and what came out, once it was read.
@@ -576,10 +605,24 @@ final class DeskModel {
             retyped += take(numbers)
         case .drop(let numbers):
             _ = take(numbers)
-        case .start(let window, let machine, let cwd, let harness, let vim, let model, let effort):
+        case .start(
+            let window, let machine, let cwd, let harness, let vim, let model, let effort,
+            let resume):
             start(
                 window: window, machine: machine, cwd: cwd, harness: harness, model: model,
-                effort: effort, vim: vim)
+                effort: effort, vim: vim, resume: resume)
+        case .setModel(let session, let model, let effort):
+            command(on: session) {
+                try await $0.setModel(session: session.session, model: model, effort: effort)
+            }
+        case .takeAlong(let window, let session):
+            command(on: session) { [weak self] machine in
+                let path = try await machine.writeConversation(session: session.session)
+                self?.desk.tookAlong(window: window, path: path)
+                self?.refresh()
+            }
+        case .listConversations(let machine):
+            listConversations(of: machine)
         case .setUpAgent(let window, let machine, let harness, let step):
             setUp(harness, step, window: window, on: machine)
         case .close(let session):
@@ -683,12 +726,13 @@ final class DeskModel {
 
     private func start(
         window: UInt32, machine id: String, cwd: String, harness: String?, model: String?,
-        effort: String?, vim: Bool
+        effort: String?, vim: Bool, resume: String?
     ) {
         open(window, on: id) { [self] machine in
             let opened = try await machine.newSession(
                 in: cwd, harness: harness, model: model, effort: effort, text: nil,
-                viewport: viewport(of: window, chat: harness != nil && options.chat), vim: vim)
+                viewport: viewport(of: window, chat: harness != nil && options.chat), vim: vim,
+                resume: resume)
             // Folders and choices are proposed as they were last.
             app.agents.load(of: machine)
             return opened
@@ -852,7 +896,8 @@ final class DeskModel {
                     let data = try await file.data()
                     let path = try await machine.upload(name: name, data: data)
                     await Pictures.keep(data, machine: machine.id.uuidString, path: path)
-                    desk.attached(window: window, name: name, path: path, size: UInt64(data.count))
+                    desk.attached(
+                        window: window, name: name, path: path, size: UInt64(data.count))
                 } catch {
                     desk.say(text: "\(name): \(error.userMessage)", error: true)
                 }
@@ -932,6 +977,16 @@ final class DeskModel {
             // One that cannot be read has none to offer.
             let folders = (try? await hub.folders(in: path))?.folders.map(\.name) ?? []
             desk.setFolders(machine: machine, path: path, folders: folders)
+            refresh()
+        }
+    }
+
+    private func listConversations(of machine: String) {
+        guard let hub = app.machine(id: machine) else { return }
+        Task {
+            // A hub from before there was such a list has none to offer.
+            let kept = (try? await hub.conversations()) ?? []
+            desk.setConversations(machine: machine, conversations: kept)
             refresh()
         }
     }
@@ -1088,7 +1143,19 @@ final class DeskModel {
         }
     }
 
+    /// Writes down soon how things are. Not at every key: with what is written
+    /// to all agents and was sent to them, that can be much.
     private func save() {
+        guard saving == nil else { return }
+        saving = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { self?.saveNow() }
+        }
+    }
+
+    func saveNow() {
+        saving?.cancel()
+        saving = nil
         let now = desk.save()
         guard now != saved else { return }
         saved = now

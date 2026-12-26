@@ -172,7 +172,7 @@ impl App {
 
     /// Tells the desk what the machines are now.
     pub(super) fn machines_changed(self: &Rc<Self>) {
-        let machines = self
+        let machines: Vec<mphant_desk::Machine> = self
             .state
             .borrow()
             .machines
@@ -180,6 +180,14 @@ impl App {
             .filter(|machine| machine.shown)
             .map(crate::model::Machine::for_desk)
             .collect();
+        // The desk forgets what was said in the others.
+        self.handed.borrow_mut().retain(|session, _| {
+            let mut machines = machines.iter().filter(|machine| machine.connected);
+            machines.any(|machine| {
+                let mut sessions = machine.sessions.iter();
+                machine.id == session.machine && sessions.any(|known| known.id == session.session)
+            })
+        });
         let response = self.desk.borrow_mut().set_machines(machines);
         self.respond(response);
         self.changed();

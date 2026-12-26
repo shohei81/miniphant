@@ -28,6 +28,18 @@ From a phone the same sessions can be read, answered and started, by touch.
 | Client core | One Rust library for all apps (`crates/mphant-client`), given to Swift and Kotlin through UniFFI (`crates/mphant-ffi`). |
 | License | Apache-2.0. |
 
+## What belongs in it
+
+Other places to run agents, T3 Code and Orca among them, were looked at for
+this. What such a place needs, whoever makes it, and what is left to other
+programs:
+
+| | |
+| --- | --- |
+| Here | Every agent the user has, side by side; starting, answering, stopping, ending and going on again; another model, effort or agent for work under way; what waits for the user, on every device; what an agent did and changed, and saying something to it line by line; its real terminal and a shell beside it |
+| Later | A working tree of its own for a session, so that two agents can work in one repository |
+| Not here | A browser, an editor, staging, commits and pull requests: an agent or a shell does them, and there are better programs. Boards, issue trackers and schedules: they plan work, this is where it is done. A market of plugins: the agents have theirs. States a user has to keep up, such as archived or settled: a session that ended is among the earlier conversations by itself |
+
 ## The parts
 
 ```

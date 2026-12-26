@@ -8,10 +8,10 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, graphene, gsk, pango};
-use mphant_desk::Attachment;
+use mphant_desk::{Attachment, StripPart};
 
 use super::icon::{self, Icon};
-use super::talk::Agent;
+use super::runs::Runs;
 use super::{Callback, label, theme, tiles};
 use crate::l10n::tr;
 use crate::markdown::LoadImage;
@@ -30,7 +30,9 @@ pub struct Composer {
     /// The files that go with the message.
     files: gtk::Box,
     images: RefCell<Option<LoadImage>>,
+    /// Who a message waits for; else that is in `runs`.
     mark: Icon,
+    runs: Runs,
     about: gtk::Label,
     send: gtk::Button,
     shown: RefCell<Option<mphant_desk::Composer>>,
@@ -97,7 +99,11 @@ impl Composer {
         quiet.add_css_class("desk-quiet");
         let mark = Icon::new("agent-shell", 14);
         quiet.append(&mark);
+        let runs = Runs::new();
+        quiet.append(&runs.root);
         let about = label(&[], pango::EllipsizeMode::End);
+        // It gets what the others leave, so it is cut first.
+        about.set_max_width_chars(1);
         about.set_hexpand(true);
         quiet.append(&about);
         let attach = button("paperclip", tr("Attach files", "ファイルを添付"));
@@ -115,6 +121,7 @@ impl Composer {
             files,
             images: RefCell::default(),
             mark,
+            runs,
             about,
             send,
             shown: RefCell::default(),
@@ -176,6 +183,11 @@ impl Composer {
         *self.on_attach.borrow_mut() = Some(Box::new(action));
     }
 
+    /// One of what the session runs is to be another.
+    pub fn on_run(&self, action: impl Fn(StripPart) + 'static) {
+        self.runs.on_run(action);
+    }
+
     /// An attachment is to go: its index.
     pub fn on_detach(&self, action: impl Fn(u32) + 'static) {
         *self.on_detach.borrow_mut() = Some(Box::new(action));
@@ -204,12 +216,17 @@ impl Composer {
         }
     }
 
-    /// `solid`: the window and the composer in it have the keyboard, so a
-    /// block cursor is filled.
-    pub fn show(self: &Rc<Self>, composer: &mphant_desk::Composer, agent: &Agent, solid: bool) {
+    /// `agent` is its mark. `solid`: the window and the composer in it have
+    /// the keyboard, so a block cursor is filled.
+    pub fn show(
+        self: &Rc<Self>,
+        composer: &mphant_desk::Composer,
+        agent: Option<&str>,
+        solid: bool,
+    ) {
         // Beside words of one's own for an answer stands nobody's name.
-        let icon = agent.icon.as_deref().filter(|_| !composer.about.is_empty());
-        self.mark.set_or_hide(icon);
+        let names = composer.strip.is_empty() && !composer.about.is_empty();
+        self.mark.set_or_hide(agent.filter(|_| names));
         self.field.imp().set_solid(solid);
         if self.shown.borrow().as_ref() == Some(composer) {
             return;
@@ -229,6 +246,7 @@ impl Composer {
         if old.as_ref().is_none_or(|old| old.about != composer.about) {
             self.about.set_text(&composer.about.join(" · "));
         }
+        self.runs.show(&composer.strip);
         let files = &composer.attachments;
         if old.as_ref().is_none_or(|old| old.attachments != *files) {
             self.show_files(files);
